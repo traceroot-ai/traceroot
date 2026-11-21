@@ -24,6 +24,8 @@ offline `len(text) // 4`, so the tests never depend on tiktoken downloads or pri
 
 from unittest.mock import patch
 
+import pytest
+
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.otel_transform import transform_otel_to_clickhouse
 
@@ -126,6 +128,45 @@ def test_explicit_traceroot_agent_type_gets_no_estimated_tokens():
     fallback that would otherwise classify a modeled span as LLM."""
     spans = _transform([_span_with(_model_and_text([make_attr("traceroot.span.type", "agent")]))])
     _assert_no_fabricated_tokens(spans[0])
+
+
+@pytest.mark.parametrize(
+    ("wrapper_method", "call_method"), [("predict", "chat"), ("apredict", "achat")]
+)
+def test_llamaindex_openai_predict_does_not_duplicate_provider_usage(wrapper_method, call_method):
+    attrs = _model_and_text([make_attr("openinference.span.kind", "LLM")])
+    wrapper = _span_with(attrs, span_id="11" * 8, name=f"OpenAI.{wrapper_method}")
+    call = make_span(
+        TRACE_ID,
+        "22" * 8,
+        name=f"OpenAI.{call_method}",
+        parent_span_id_hex="11" * 8,
+        attributes=[
+            *attrs,
+            make_attr("llm.token_count.prompt", 17),
+            make_attr("llm.token_count.completion", 7),
+        ],
+    )
+    uncounted_call = _span_with(attrs, span_id="33" * 8, name=f"OpenAI.{call_method}")
+    prices = {"input": 0.000003, "output": 0.000015}
+    with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+        # The BatchSpanProcessor can export the child before the wrapper ends.
+        scope = "openinference.instrumentation.llama_index"
+        counted, estimated = _transform([call, uncounted_call], scope_name=scope)
+        (parent,) = _transform([wrapper], scope_name=scope)
+
+    _assert_no_fabricated_tokens(parent)
+    assert parent["span_kind"] == "LLM"
+    assert parent["output"] == OUTPUT_TEXT
+    assert counted["total_tokens"] == 24
+    assert counted["cost"] == pytest.approx(17 * prices["input"] + 7 * prices["output"])
+    _assert_estimated_tokens(estimated)
+
+
+def test_predict_span_from_another_instrumentor_keeps_estimation():
+    attrs = _model_and_text([make_attr("openinference.span.kind", "LLM")])
+    (span,) = _transform([_span_with(attrs, name="OpenAI.predict")])
+    _assert_estimated_tokens(span)
 
 
 # ---------------------------------------------------------------------------

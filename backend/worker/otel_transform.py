@@ -78,8 +78,13 @@ def _has_recorded_response(output: Any) -> bool:
     return True
 
 
-def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
-    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES
+def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
+    # LlamaIndex's OpenAI predict methods delegate to an instrumented chat or
+    # completion call. The wrapper can arrive in a separate OTLP batch (#1173).
+    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES or (
+        scope_name == "openinference.instrumentation.llama_index"
+        and span_name in ("OpenAI.predict", "OpenAI.apredict")
+    )
 
 
 # GenAI semconv operation names whose spans AGGREGATE the usage of their model-call
@@ -1141,7 +1146,7 @@ def transform_otel_to_clickhouse(
                         and span_kind == SpanKind.LLM
                         and not _is_embedding_span(span_attrs)
                         and not errored_without_response
-                        and not _scope_skips_text_token_estimation(scope_name)
+                        and not _skip_text_token_estimation(scope_name, span_name)
                     ):
                         # Fall back to text-based estimation — only for LLM (completion)
                         # spans. Embedding parents can restate a provider child's input,
