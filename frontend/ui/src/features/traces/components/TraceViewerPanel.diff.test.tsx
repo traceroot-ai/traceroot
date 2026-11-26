@@ -78,8 +78,6 @@ vi.mock("./SpanInfoPanel", () => ({
   SpanInfoPanel: (props: {
     diff?: {
       node: { id: string } | null;
-      layout: string;
-      onLayoutChange: (layout: string) => void;
       root?: { body?: React.ReactNode };
       sides?: { candidate: { label: string } };
       reconstructed?: { baseline: boolean; candidate: boolean };
@@ -88,7 +86,6 @@ vi.mock("./SpanInfoPanel", () => ({
     <div
       data-testid="span-info"
       data-diff-node={props.diff ? (props.diff.node?.id ?? "root") : "none"}
-      data-layout={props.diff?.layout}
       data-candidate={props.diff?.sides?.candidate.label}
       data-reconstructed={
         props.diff?.reconstructed &&
@@ -96,9 +93,6 @@ vi.mock("./SpanInfoPanel", () => ({
       }
     >
       {props.diff?.root?.body}
-      <button type="button" onClick={() => props.diff?.onLayoutChange("inline")}>
-        inline-layout
-      </button>
     </div>
   ),
 }));
@@ -457,14 +451,6 @@ describe("TraceViewerPanel diff mode in the details", () => {
       traceOverride: CANDIDATE,
     });
     expect(info().dataset.reconstructed).toBe("candidate");
-  });
-
-  it("keeps the diff layout as the selection moves", () => {
-    renderPanel({ diffBaseline: { trace: BASELINE }, defaultDiffOn: true });
-    expect(info().dataset.layout).toBe("columns");
-    fireEvent.click(screen.getByText("inline-layout"));
-    fireEvent.click(screen.getByText("select-baseline-search"));
-    expect(info().dataset.layout).toBe("inline");
   });
 
   it("shows the host's case at the root even with no baseline trace", () => {

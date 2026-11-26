@@ -19,9 +19,9 @@ import type { Span, TraceDetail } from "@/types/api";
 import { useSpanIO } from "../hooks";
 import { beforeAfter, moveClass, traceFigures, UNION_STATE_CLASS } from "../utils/diff";
 import { isPathOnlyMetadata, splitInternalMetadata } from "../utils/metadata";
-import { DiffBox, DiffLayoutToggle } from "./DiffBox";
+import { DiffBox } from "./DiffBox";
 import { TraceIOSection } from "./TraceIOValue";
-import { ValueDiff, type DiffLayout, type DiffSide } from "./ValueDiff";
+import { ValueDiff, type DiffSide } from "./ValueDiff";
 
 /** How one side of a diff is named: "Baseline · #1", with its run's dot. */
 export interface DiffSideLabel {
@@ -49,8 +49,6 @@ export interface SpanInfoDiff {
   root?: { tags?: ReactNode; body?: ReactNode };
   /** How each side is named in a diff; "Baseline" and "This run" unless the host says. */
   sides?: { baseline: DiffSideLabel; candidate: DiffSideLabel };
-  layout: DiffLayout;
-  onLayoutChange: (layout: DiffLayout) => void;
 }
 
 const DEFAULT_SIDES = {
@@ -312,24 +310,20 @@ function missingText(side: SideValues, field: Field): string {
   return `No ${field}`;
 }
 
-/** One field compared across both runs, in its box with the layout toggle. A long value
- *  shows its start until asked for in full; the whole values are still compared. */
+/** One field compared across both runs, in its box. A long value shows its start until
+ *  asked for in full; the whole values are still compared. */
 function DiffField({
   field,
   title,
   before,
   after,
   sides,
-  layout,
-  onLayoutChange,
 }: {
   field: Field;
   title: string;
   before: SideValues;
   after: SideValues;
   sides: NonNullable<SpanInfoDiff["sides"]>;
-  layout: DiffLayout;
-  onLayoutChange: (layout: DiffLayout) => void;
 }) {
   const [full, setFull] = useState(false);
   const rawBefore = before.values[field];
@@ -343,7 +337,7 @@ function DiffField({
     missing: missingText(values, field),
   });
   return (
-    <DiffBox title={title} actions={<DiffLayoutToggle layout={layout} onChange={onLayoutChange} />}>
+    <DiffBox title={title}>
       <div className="space-y-2">
         {long && (
           <div className="flex items-center gap-2 text-muted-foreground">
@@ -366,7 +360,6 @@ function DiffField({
         <ValueDiff
           before={side(sides.baseline, before, textBefore)}
           after={side(sides.candidate, after, textAfter)}
-          layout={layout}
           valueName={field}
           previewChars={full ? undefined : IO_PREVIEW_CHARS}
         />
@@ -407,8 +400,6 @@ export function SpanDiffIO({
             before={baseline}
             after={candidate}
             sides={diff.sides ?? DEFAULT_SIDES}
-            layout={diff.layout}
-            onLayoutChange={diff.onLayoutChange}
           />
         ))}
       </>
