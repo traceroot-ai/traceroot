@@ -384,13 +384,13 @@ describe("A comparison case in the trace panel", () => {
     await waitFor(() => expect(divergence()).toBe("Loading #1's trace…"));
   });
 
-  it("drops the position and the stepping when the open case is filtered out", () => {
+  it("keeps the case's name but drops the stepping when the open case is filtered out", () => {
     open("sso");
-    expect(screen.getByRole("dialog", { name: "Case 1 of 4" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case sso" })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Search cases" }), {
       target: { value: "Billing" },
     });
-    expect(screen.getByRole("dialog", { name: "Case" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case sso" })).toBeTruthy();
     expect(
       (within(inspector()).getByRole("button", { name: "Previous case" }) as HTMLButtonElement)
         .disabled,
@@ -405,7 +405,7 @@ describe("A comparison case in the trace panel", () => {
     open("sso");
     await traceShown();
     fireEvent.click(within(inspector()).getByRole("button", { name: "Next case" }));
-    expect(screen.getByRole("dialog", { name: "Case 2 of 4" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case refund" })).toBeTruthy();
     expect(
       within(inspector()).getByRole("button", { name: "Diff" }).getAttribute("aria-pressed"),
     ).toBe("true");
