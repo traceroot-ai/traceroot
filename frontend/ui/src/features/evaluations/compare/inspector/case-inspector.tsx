@@ -85,8 +85,8 @@ export function CaseInspector({
   returnFocus,
 }: CaseInspectorProps) {
   const [fullscreen, setFullscreen] = React.useState(false);
-  // How the root compares the outputs, kept as the panel moves from case to case.
-  const [outputMode, setOutputMode] = React.useState<OutputMode>("side_by_side");
+  // What the root compares the candidate's output with, kept from case to case.
+  const [outputMode, setOutputMode] = React.useState<OutputMode>("vs_baseline");
   // A save opened from the root stays open while the panel moves on.
   const [save, setSave] = React.useState<DatasetSave | null>(null);
   const saveTrigger = React.useRef<HTMLButtonElement>(null);

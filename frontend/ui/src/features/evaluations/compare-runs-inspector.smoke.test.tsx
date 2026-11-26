@@ -393,8 +393,9 @@ describe("CompareRunsView — a case in the trace panel", () => {
 const sidePicker = (side: "Baseline" | "Candidate") =>
   within(inspector()).getByRole("combobox", { name: `${side} run` });
 /** The output block for one side, e.g. "Baseline · #2". */
-const outputHeading = (side: "Baseline" | "Candidate") =>
-  within(inspector()).getByRole("heading", { name: new RegExp(`^${side} · `) }).textContent;
+/** Whether the case's outputs have a side headed so, as read out (its −/+ sign is hidden). */
+const hasOutputHeading = (name: string) =>
+  within(inspector()).queryByRole("heading", { name }) !== null;
 
 describe("CompareRunsView — the trace panel's two runs", () => {
   it("opens with the run whose value was clicked as the candidate", () => {
@@ -431,8 +432,8 @@ describe("CompareRunsView — the trace panel's two runs", () => {
     expect(sidePicker("Baseline").textContent).toBe("#2 candidate-v2");
     expect(sidePicker("Candidate").textContent).toBe("#1 baseline-v1");
     // The case's outputs follow the swap, each under its run.
-    expect(outputHeading("Baseline")).toBe("Baseline · #2");
-    expect(outputHeading("Candidate")).toBe("Candidate · #1");
+    expect(hasOutputHeading("Baseline · #2")).toBe(true);
+    expect(hasOutputHeading("Candidate · #1")).toBe(true);
     // The table still compares against #1.
     const legend = runsLegendNow();
     expect(within(legend).getByRole("button", { name: /#1 baseline-v1/ }).textContent).toContain(
