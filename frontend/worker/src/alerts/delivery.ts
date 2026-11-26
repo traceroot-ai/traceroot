@@ -1,10 +1,9 @@
+import type { AlertDeliveryTargets, AlertSeverity } from "@traceroot/core";
 import {
   ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
-  type AlertDeliveryTargets,
-  type AlertSeverity,
   RETRIES_EXHAUSTED,
   SLACK_CONFIGURATION_FAILURES,
-} from "@traceroot/core";
+} from "@traceroot/core/alert-delivery";
 import type { AlertRule } from "./rule.js";
 
 /** Only retry a standing emission, and only the routes it still owes. */

@@ -1,16 +1,18 @@
 import { Queue, Worker, type Job } from "bullmq";
 import {
   ALERT_CLOSE_MAX_RESENDS,
-  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
   decryptKey,
-  PERMANENT_SLACK_ERROR,
   prisma,
-  RETRIES_EXHAUSTED,
   deliveredAlertTargets,
-  SLACK_CONFIGURATION_FAILURES,
   type AlertDeliveryTargets,
   type AlertStatus,
 } from "@traceroot/core";
+import {
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
+  PERMANENT_SLACK_ERROR,
+  RETRIES_EXHAUSTED,
+  SLACK_CONFIGURATION_FAILURES,
+} from "@traceroot/core/alert-delivery";
 import {
   deletedAlertEmailFingerprint,
   metricAlertEmail,

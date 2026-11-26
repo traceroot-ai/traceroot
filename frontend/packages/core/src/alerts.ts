@@ -606,14 +606,10 @@ export function describeAlertFilter(filter: AlertFilter): string {
   return `${subject} ${filter.op} ${String(filter.value)}`;
 }
 
-// Delivery-reason vocabulary lives in `./alert-delivery.ts`, a leaf module
-// with no imports: the alerts UI reads it through the
-// `@traceroot/core/alert-delivery` subpath so the client bundle never
-// evaluates this file's `./constants.ts` import chain (which reaches
-// `@prisma/client`). Server consumers use the barrel re-export below.
-export {
-  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
-  PERMANENT_SLACK_ERROR,
-  RETRIES_EXHAUSTED,
-  SLACK_CONFIGURATION_FAILURES,
-} from "./alert-delivery.ts";
+// The delivery-reason vocabulary lives in `./alert-delivery.ts`, a leaf module
+// with no imports, so client and worker consumers read it through the
+// `@traceroot/core/alert-delivery` subpath without evaluating this file's
+// `./constants.ts` import chain (which reaches `@prisma/client`). The partial
+// delivery marker is re-exported for the server-only callers that already read
+// it from this barrel.
+export { ALERT_PARTIAL_SMTP_NOT_CONFIGURED } from "./alert-delivery.ts";
