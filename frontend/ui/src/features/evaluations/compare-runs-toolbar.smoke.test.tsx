@@ -107,6 +107,12 @@ describe("CompareRunsView — the Runs menu", () => {
     ]);
   });
 
+  it("keeps a run's whole name on hover, for a name the menu cuts short", async () => {
+    mount();
+    const legend = within(await runsLegend());
+    expect(legend.getByText("#2 candidate-v2").getAttribute("title")).toBe("#2 candidate-v2");
+  });
+
   it("makes a run the baseline, removes one, or opens one", async () => {
     const onChangeBaseline = vi.fn();
     const onChangeRuns = vi.fn();
