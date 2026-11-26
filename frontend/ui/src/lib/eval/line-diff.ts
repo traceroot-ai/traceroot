@@ -30,13 +30,6 @@ export interface DetailedDiff {
   truncated: boolean;
 }
 
-/** One row of a two-column view: a line of each side, or nothing on the side that has
- *  no counterpart. */
-export interface SideBySideRow {
-  left: DiffLine | null;
-  right: DiffLine | null;
-}
-
 /**
  * The LCS table is O(m·n) in time and memory. Past this many cells a large output would
  * freeze the tab, so the diff falls back to a whole-value replace, which is O(m+n).
@@ -154,31 +147,6 @@ export function diffLinesDetailed(before: string, after: string): DetailedDiff {
   return { lines, truncated: false };
 }
 
-/** A diff as two aligned columns: shared lines side by side, and each changed stretch
- *  with its removed lines on the left and added lines on the right, row by row. */
-export function sideBySide(lines: readonly DiffLine[]): SideBySideRow[] {
-  const rows: SideBySideRow[] = [];
-  let removed: DiffLine[] = [];
-  let added: DiffLine[] = [];
-  const flush = () => {
-    for (let k = 0; k < Math.max(removed.length, added.length); k++) {
-      rows.push({ left: removed[k] ?? null, right: added[k] ?? null });
-    }
-    removed = [];
-    added = [];
-  };
-  for (const line of lines) {
-    if (line.type === "remove") removed.push(line);
-    else if (line.type === "add") added.push(line);
-    else {
-      flush();
-      rows.push({ left: line, right: line });
-    }
-  }
-  flush();
-  return rows;
-}
-
 /** A word, a run of whitespace, or any other character (punctuation) on its own. */
 const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
 
@@ -234,9 +202,9 @@ function segmentsOf(tokens: readonly string[], changed: readonly boolean[]): Dif
 
 /**
  * The diff with the words that changed marked inside changed lines. In each changed
- * stretch the k-th removed line is compared with the k-th added one, the two `sideBySide`
- * puts on one row. A line with no counterpart, with nothing but spaces in common with it,
- * or past the work budget keeps its whole-line marking (no `segments`).
+ * stretch the k-th removed line is compared with the k-th added one. A line with no
+ * counterpart, with nothing but spaces in common with it, or past the work budget keeps
+ * its whole-line marking (no `segments`).
  */
 export function markChangedWords(lines: readonly DiffLine[]): DiffLine[] {
   const marked = [...lines];
