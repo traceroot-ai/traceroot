@@ -48,7 +48,12 @@ export function RunsMenu({
       <PopoverContent
         align="start"
         aria-label={adding ? "Add runs" : "Runs"}
-        className={adding ? "w-[360px] p-0" : "w-[300px] p-1 text-[12px]"}
+        // The runs list is as wide as its longest run, within the room beside the button.
+        className={
+          adding
+            ? "w-[360px] p-0"
+            : "w-auto min-w-[300px] max-w-[min(480px,var(--radix-popover-content-available-width))] p-1 text-[12px]"
+        }
       >
         {adding ? (
           <RunPickerList {...picker} />
