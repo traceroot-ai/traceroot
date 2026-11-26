@@ -40,7 +40,6 @@ import { traceUnion } from "@/lib/eval/union-tree";
 import { DiffToggle, DivergenceChip } from "./TraceDiffControls";
 import { findUnionNode } from "../utils/diff";
 import type { SpanInfoDiff } from "./SpanDiffDetail";
-import type { DiffLayout } from "./ValueDiff";
 
 /** A baseline trace of the same case, for the viewer's diff mode. */
 export interface TraceDiffBaseline {
@@ -281,8 +280,6 @@ export function TraceViewerPanel({
   // Diff mode is only on offer with a baseline; it then stays as left while the host moves
   // the panel from case to case.
   const [diffOn, setDiffOn] = useState(defaultDiffOn ?? false);
-  // Side by side or inline, for every box, as the selection and the case move.
-  const [diffLayout, setDiffLayout] = useState<DiffLayout>("columns");
   const diffing = !!diffBaseline && diffOn;
   // With a notice there is no trace to fetch, stream or look findings up for.
   const showsTrace = !notice;
@@ -420,8 +417,6 @@ export function TraceViewerPanel({
       reconstructed: { baseline: !!diffBaseline.reconstructed, candidate: !!traceOverride },
       root: diffBaseline.root,
       sides: diffBaseline.sides,
-      layout: diffLayout,
-      onLayoutChange: setDiffLayout,
     };
     if (selection.type === "trace") {
       return baselineTrace || diffBaseline.root ? { ...common, node: null } : undefined;
@@ -429,7 +424,7 @@ export function TraceViewerPanel({
     const node =
       union && findUnionNode(union.nodes, selection.span, baselineTrace?.trace_id ?? null);
     return node ? { ...common, node } : undefined;
-  }, [diffing, diffBaseline, baselineTrace, measured, traceOverride, diffLayout, selection, union]);
+  }, [diffing, diffBaseline, baselineTrace, measured, traceOverride, selection, union]);
 
   // A span only the baseline has, picked in diff mode, isn't in this trace: once the union
   // no longer has it (diff mode off, another baseline), the selection goes back to the root.

@@ -131,7 +131,6 @@ const node = (name: string) => NODES.find((n) => (n.candidate ?? n.baseline)!.na
 const shown = (n: UnionNode) => (n.candidate ?? n.baseline)!;
 
 function renderPanel(selection: TraceSelection, diff: Partial<SpanInfoDiff> = {}) {
-  const onLayoutChange = vi.fn();
   const props = {
     projectId: "p1",
     trace: CANDIDATE,
@@ -141,17 +140,9 @@ function renderPanel(selection: TraceSelection, diff: Partial<SpanInfoDiff> = {}
     baseline: BASELINE,
     node: selection.type === "span" ? NODES.find((n) => shown(n) === selection.span)! : null,
     measured: true,
-    layout: "columns",
-    onLayoutChange,
     ...diff,
   };
-  const utils = render(<SpanInfoPanel {...props} diff={full} />);
-  return {
-    ...utils,
-    onLayoutChange,
-    rerender: (d: Partial<SpanInfoDiff>) =>
-      utils.rerender(<SpanInfoPanel {...props} diff={{ ...full, ...d }} />),
-  };
+  return render(<SpanInfoPanel {...props} diff={full} />);
 }
 
 /** The box titled `title` (Input, Output, Metadata): a diff box, or the panel's usual one. */
@@ -201,7 +192,9 @@ describe("SpanInfoPanel in diff mode", () => {
   it("diffs its input, output and metadata in the panel's boxes, word by word", () => {
     renderPanel({ type: "span", span: shown(node("plan")) });
 
-    expect(within(box("Input")).getByText("No differences.")).toBeTruthy();
+    // The same input both sides: the value itself, nothing marked and no note.
+    expect(within(box("Input")).queryByText("No differences.")).toBeNull();
+    expect(box("Input").querySelector("[data-line='add'], [data-line='remove']")).toBeNull();
     const output = box("Output");
     expect(
       [...output.querySelectorAll("[data-line='remove'] [data-line-text]")].map(
@@ -220,18 +213,15 @@ describe("SpanInfoPanel in diff mode", () => {
     expect(io.calls).toEqual(expect.arrayContaining(["tb/b1", "tc/c1"]));
   });
 
-  it("switches the boxes between side by side and inline", () => {
-    const { onLayoutChange, rerender } = renderPanel({ type: "span", span: shown(node("plan")) });
-    const toggle = (layout: string) => within(box("Output")).getByRole("button", { name: layout });
-
-    expect(toggle("Side by side").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(toggle("Inline"));
-    expect(onLayoutChange).toHaveBeenCalledWith("inline");
-
-    rerender({ layout: "inline" });
-    expect(
-      within(box("Input")).getByRole("button", { name: "Inline" }).getAttribute("aria-pressed"),
-    ).toBe("true");
+  it("shows each box as one diff, with no layout to choose", () => {
+    renderPanel({ type: "span", span: shown(node("plan")) });
+    const changed = [...box("Output").querySelectorAll("[data-line='add'], [data-line='remove']")];
+    expect(changed.map((l) => l.textContent)).toEqual([
+      "−Refunds within 14 days.",
+      "+Refunds within 30 days.",
+    ]);
+    expect(within(box("Output")).queryByRole("button", { name: "Side by side" })).toBeNull();
+    expect(within(box("Output")).queryByRole("button", { name: "Inline" })).toBeNull();
   });
 
   it("shows a span only this run has on its own, from this trace", () => {
@@ -357,7 +347,7 @@ function renderPair(baseline: TraceDetail, candidate: TraceDetail, spanId: strin
       projectId="p1"
       trace={candidate}
       selection={{ type: "span", span: n.candidate! }}
-      diff={{ baseline, node: n, measured: true, layout: "columns", onLayoutChange: vi.fn() }}
+      diff={{ baseline, node: n, measured: true }}
     />,
   );
 }
@@ -493,14 +483,13 @@ describe("SpanInfoPanel in diff mode, before a span's stored metadata arrives", 
     expect(added()).toBeNull();
   });
 
-  it("says both couldn't load, rather than No differences.", () => {
+  it("says both couldn't load", () => {
     io.byKey.delete("tc7/c1");
     io.failed.add("tb7/b1");
     io.failed.add("tc7/c1");
     const [baseline, candidate] = traces();
     renderPair(baseline, candidate, "c1");
     expect(metadata().getAllByText("Couldn't load this span's metadata")).toHaveLength(2);
-    expect(metadata().queryByText("No differences.")).toBeNull();
   });
 
   it("compares metadata a span carries in full though its fetch failed", () => {
@@ -590,7 +579,7 @@ describe("SpanInfoPanel in diff mode with long values", () => {
   });
 
   it("shows the first 20,000 characters of each until Show full, then Show less", () => {
-    const { rerender } = renderPanel(plan());
+    renderPanel(plan());
     const output = within(box("Output"));
     expect(output.getByText("Showing the first 20,000 characters of each value.")).toBeTruthy();
     expect(
@@ -608,10 +597,6 @@ describe("SpanInfoPanel in diff mode with long values", () => {
     expect(markedWords()).toEqual(["before", "after"]);
 
     fireEvent.click(output.getByRole("button", { name: "Show less" }));
-    expect(shownLines("add")).toEqual([20_000]);
-
-    // The inline diff is cut the same way.
-    rerender({ layout: "inline" });
     expect(shownLines("remove")).toEqual([20_000]);
     expect(shownLines("add")).toEqual([20_000]);
   });
@@ -659,7 +644,7 @@ describe("SpanInfoPanel in diff mode with redaction", () => {
       metadata: JSON.stringify({ temperature: 0, "traceroot.span.ids_path": ["c0", "c1"] }),
     });
     renderPanel(plan());
-    expect(within(box("Metadata")).getByText("No differences.")).toBeTruthy();
+    expect(box("Metadata").querySelector("[data-line='add'], [data-line='remove']")).toBeNull();
     expect(box("Metadata").textContent).not.toContain("traceroot.");
     // Either run's redaction shows.
     expect(screen.getByText("Redacted by your app")).toBeTruthy();

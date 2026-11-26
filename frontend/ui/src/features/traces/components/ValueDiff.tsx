@@ -2,13 +2,7 @@
 
 import * as React from "react";
 import { CopyButton } from "@/components/ui/copy-button";
-import {
-  diffLinesDetailed,
-  markChangedWords,
-  sideBySide,
-  type DiffLine,
-  type SideBySideRow,
-} from "@/lib/eval/line-diff";
+import { diffLinesDetailed, markChangedWords, type DiffLine } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
 
 /** One side of a comparison: a value (an output, a span's input) as shown, or why there is
@@ -28,9 +22,6 @@ export interface DiffSide {
   /** A task error the run reported, shown above its output. */
   error?: { label: string; message: string } | null;
 }
-
-/** Two aligned columns, or one unified diff. */
-export type DiffLayout = "columns" | "inline";
 
 const LINE_TINT: Record<DiffLine["type"], string> = {
   add: "bg-success-soft",
@@ -75,7 +66,7 @@ function Line({ line }: { line: DiffLine }) {
   );
 }
 
-/** A side's name and copy button; in an inline diff, also the sign its lines carry. */
+/** A side's name and copy button; over the diff, also the sign its lines carry. */
 function SideHeading({
   side,
   sign,
@@ -104,8 +95,8 @@ function SideHeading({
   );
 }
 
-/** A side's task error. Under its own heading it needs no name; above a shared inline diff
- *  it says whose it is (`named`). */
+/** A side's task error. Under its own heading it needs no name; above the shared diff it
+ *  says whose it is (`named`). */
 function SideError({ side, named = false }: { side: DiffSide; named?: boolean }) {
   if (!side.error) return null;
   const whose = side.tag ? `${side.label} · ${side.tag}` : side.label;
@@ -146,20 +137,6 @@ function cutLine(line: DiffLine, max: number): DiffLine {
     return [{ ...s, text }];
   });
   return { ...line, text: line.text.slice(0, max), segments };
-}
-
-/** Two columns cut to the first `max` characters of each value. */
-function previewRows(rows: readonly SideBySideRow[], max: number): SideBySideRow[] {
-  const left = room(max);
-  const right = room(max);
-  const out: SideBySideRow[] = [];
-  for (const row of rows) {
-    if (left.empty() && right.empty()) break;
-    const l = row.left && left.take(row.left);
-    const r = row.right && right.take(row.right);
-    if (l || r) out.push({ left: l, right: r });
-  }
-  return out;
 }
 
 /** A unified diff cut to the first `max` characters of each value: a shared line counts
@@ -206,20 +183,19 @@ const pluralName = (valueName: string) =>
   valueName === "metadata" ? "metadata values" : `${valueName}s`;
 
 /**
- * Two values compared line by line: as two aligned columns with the changed lines tinted,
- * or as one unified diff, the changed words inside each changed line marked. A side with
- * no value, or a pair too large to align, shows each value whole.
+ * Two values compared line by line as one diff: the lines only the first has marked −,
+ * the lines only the second has marked +, and the words that changed marked inside each
+ * changed line. Two equal values read as the value itself, unmarked. A side with no value,
+ * or a pair too large to align, shows each value whole under its own heading.
  */
 export function ValueDiff({
   before,
   after,
-  layout,
   valueName = "output",
   previewChars,
 }: {
   before: DiffSide;
   after: DiffSide;
-  layout: DiffLayout;
   /** What the two values are, for the copy buttons' names. */
   valueName?: string;
   /** Show only the first this-many characters of each value. They are still compared
@@ -231,22 +207,19 @@ export function ValueDiff({
     const detailed = diffLinesDetailed(before.text, after.text);
     return detailed.truncated ? detailed : { ...detailed, lines: markChangedWords(detailed.lines) };
   }, [before.text, after.text]);
-  const unchanged = !!diff && diff.lines.every((l) => l.type === "context");
   const cut =
     previewChars !== undefined &&
     [before.text, after.text].some((t) => t !== null && t.length > previewChars);
   const note = diff?.truncated
     ? `These ${pluralName(valueName)} are too long to compare line by line.`
-    : unchanged
-      ? "No differences."
-      : cut &&
-          before.text !== null &&
-          after.text !== null &&
-          before.text.slice(0, previewChars) === after.text.slice(0, previewChars)
-        ? `The first ${previewChars.toLocaleString("en-US")} characters match; the values differ after that.`
-        : null;
+    : cut &&
+        before.text !== null &&
+        after.text !== null &&
+        before.text.slice(0, previewChars) === after.text.slice(0, previewChars)
+      ? `The first ${previewChars.toLocaleString("en-US")} characters match; the values differ after that.`
+      : null;
 
-  if (layout === "inline" && diff && !diff.truncated) {
+  if (diff && !diff.truncated) {
     return (
       <div className="space-y-1.5">
         {note && <p className="text-muted-foreground">{note}</p>}
@@ -269,43 +242,19 @@ export function ValueDiff({
     );
   }
 
-  const allRows = diff && !diff.truncated ? sideBySide(diff.lines) : null;
-  const rows = allRows && previewChars !== undefined ? previewRows(allRows, previewChars) : allRows;
   return (
     <div className="space-y-1.5">
       {note && <p className="text-muted-foreground">{note}</p>}
-      <div className="grid min-w-0 grid-cols-2 rounded-md border border-border">
-        <div className="min-w-0 border-r border-border">
-          <SideHeading side={before} valueName={valueName} />
-          <SideError side={before} />
-        </div>
-        <div className="min-w-0">
-          <SideHeading side={after} valueName={valueName} />
-          <SideError side={after} />
-        </div>
-        {rows ? (
-          <div className="col-span-2 grid grid-cols-2 py-1 font-mono text-[12px] leading-relaxed">
-            {rows.map((row, i) => (
-              <React.Fragment key={i}>
-                <div className="min-w-0 border-r border-border">
-                  {row.left ? <Line line={row.left} /> : <div className="h-full bg-muted/50" />}
-                </div>
-                <div className="min-w-0">
-                  {row.right ? <Line line={row.right} /> : <div className="h-full bg-muted/50" />}
-                </div>
-              </React.Fragment>
-            ))}
+      <div className="min-w-0 rounded-md border border-border">
+        {[before, after].map((side, i) => (
+          <div key={i} className={cn("min-w-0", i > 0 && "border-t border-border")}>
+            <SideHeading side={side} valueName={valueName} />
+            <SideError side={side} />
+            <div className="font-mono text-[12px] leading-relaxed">
+              <PlainValue side={side} max={previewChars} />
+            </div>
           </div>
-        ) : (
-          <>
-            <div className="min-w-0 border-r border-border font-mono text-[12px] leading-relaxed">
-              <PlainValue side={before} max={previewChars} />
-            </div>
-            <div className="min-w-0 font-mono text-[12px] leading-relaxed">
-              <PlainValue side={after} max={previewChars} />
-            </div>
-          </>
-        )}
+        ))}
       </div>
     </div>
   );
