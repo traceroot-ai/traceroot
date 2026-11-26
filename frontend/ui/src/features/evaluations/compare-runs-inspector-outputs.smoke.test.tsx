@@ -210,7 +210,7 @@ describe("Comparison case — the case's outputs", () => {
     expect(input.textContent).not.toContain("How do I reset SSO?");
   });
 
-  it("lines the two outputs up side by side, marking only what changed", () => {
+  it("compares the two outputs line by line, marking only what changed", () => {
     open("sso");
     // Key order is not a change: the outputs are compared as canonical, indented JSON.
     expect(linesOf("context")).toContain('  "answer": "Open Settings",');
@@ -218,9 +218,8 @@ describe("Comparison case — the case's outputs", () => {
     expect(linesOf("add")).toEqual(['    "SSO",', '    "Reset"']);
   });
 
-  it("shows the same change as one inline diff", () => {
+  it("shows the change as one diff, each changed line signed", () => {
     open("sso");
-    outputView("Inline diff");
     const changed = [...inspector().querySelectorAll('[data-line="add"], [data-line="remove"]')];
     expect(changed.map((el) => el.textContent)).toEqual([
       '−    "SSO"',
@@ -229,9 +228,13 @@ describe("Comparison case — the case's outputs", () => {
     ]);
   });
 
-  it("compares the candidate with the expected output", () => {
+  it("compares the candidate with the baseline, or with the expected output", () => {
     open("sso");
+    const choice = (name: string) =>
+      within(inspector()).getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(choice("Candidate vs baseline")).toBe("true");
     outputView("Candidate vs expected");
+    expect(choice("Candidate vs expected")).toBe("true");
     expect(within(inspector()).getByRole("heading", { name: "Expected" })).toBeTruthy();
     expect(linesOf("remove")).toEqual(["Settings → SSO → Reset"]);
     expect(linesOf("add")).toContain('    "Reset"');
@@ -279,22 +282,19 @@ describe("Comparison case — comparing outputs", () => {
     expect(linesOf("add")).toEqual(["1.5"]);
   });
 
-  it("finds no differences between objects whose keys are in another order", () => {
+  it("shows outputs whose keys are in another order as the output itself, unmarked", () => {
     open("same");
-    expect(within(inspector()).getByText("No differences.")).toBeTruthy();
+    expect(within(inspector()).queryByText("No differences.")).toBeNull();
     expect(linesOf("add")).toEqual([]);
     expect(linesOf("remove")).toEqual([]);
   });
 
-  it("marks the words that changed inside a changed line, in both layouts", () => {
+  it("marks the words that changed inside a changed line", () => {
     /** The marked words of each kind, in order. */
     const words = (kind: "add" | "remove") =>
       [...inspector().querySelectorAll(`[data-word="${kind}"]`)].map((el) => el.textContent);
     open("partial");
     expect(linesOf("remove")).toEqual(["full answer"]);
-    expect(words("remove")).toEqual(["full"]);
-    expect(words("add")).toEqual(["partial"]);
-    outputView("Inline diff");
     expect(words("remove")).toEqual(["full"]);
     expect(words("add")).toEqual(["partial"]);
     cleanup();
@@ -304,9 +304,8 @@ describe("Comparison case — comparing outputs", () => {
     expect(words("add")).toEqual([","]);
   });
 
-  it("says whose task failed in the inline diff", () => {
+  it("says whose task failed above the diff", () => {
     open("partial");
-    outputView("Inline diff");
     expect(within(inspector()).getByText("Candidate · #2: Task error")).toBeTruthy();
     expect(within(inspector()).getByText("Ran out of time")).toBeTruthy();
   });
@@ -314,7 +313,7 @@ describe("Comparison case — comparing outputs", () => {
   it("opens from a Version mismatch label in the table", () => {
     withQueries(<Page initial={null} />);
     fireEvent.click(screen.getByText("Version mismatch"));
-    expect(screen.getByRole("dialog", { name: "Case 1 of 7" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case sso" })).toBeTruthy();
   });
 });
 
