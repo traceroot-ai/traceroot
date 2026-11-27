@@ -1,5 +1,6 @@
-"""Reading staged OTLP batches back from S3: raw protobuf, gzip and JSON."""
+"""Reading staged OTLP batches back from S3: raw protobuf, raw OTLP/JSON, gzip and JSON."""
 
+import base64
 import gzip
 import io
 import json
@@ -21,6 +22,7 @@ from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
 from rest.services.s3 import S3Service
 from shared.bounded_gzip import GzipTooLargeError
 from shared.config import settings
+from shared.otlp import InvalidOtlpJsonError
 from worker.batch_budget import BudgetExceededError
 from worker.ingest_tasks import process_s3_traces
 from worker.otel_transform import transform_otel_to_clickhouse
@@ -372,3 +374,60 @@ def test_worker_module_does_not_import_the_api_routers():
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
+
+
+def as_otlp_json(req: ExportTraceServiceRequest) -> bytes:
+    """``req`` the way an OTLP/HTTP JSON exporter sends it: protobuf JSON, but hex IDs."""
+    data = MessageToDict(req)
+    for resource_spans in data.get("resourceSpans", []):
+        for scope_spans in resource_spans.get("scopeSpans", []):
+            for span in scope_spans.get("spans", []):
+                for entry in [span, *span.get("links", [])]:
+                    for name in ("traceId", "spanId", "parentSpanId"):
+                        if name in entry:
+                            entry[name] = base64.b64decode(entry[name]).hex()
+    return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+class TestOtlpJsonBatches:
+    """A raw OTLP/JSON body reads like the same request sent as protobuf."""
+
+    @pytest.mark.parametrize("suffix", [".otlp.json", ".otlp.json.gz"])
+    def test_loads_to_the_same_dict_as_protobuf(self, suffix):
+        body = as_otlp_json(make_request())
+        s3 = FakeS3({f"{KEY}{suffix}": gzip.compress(body) if suffix.endswith(".gz") else body})
+
+        assert load_staged_batch(s3, f"{KEY}{suffix}") == MessageToDict(make_request())
+        assert s3.calls == [("download_bytes", f"{KEY}{suffix}")]
+
+    def test_transforms_identically_to_protobuf(self):
+        s3 = staged_three_ways(make_request())
+        s3.objects[f"{KEY}.otlp.json"] = as_otlp_json(make_request())
+        expected = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}.pb"), "proj-1")
+
+        got = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}.otlp.json"), "proj-1")
+
+        assert got == expected
+        assert {span["trace_id"] for span in got[1]} == {TRACE_ID.hex()}
+
+    def test_an_invalid_body_raises_undecodable(self):
+        s3 = FakeS3({f"{KEY}.otlp.json": b"not json"})
+
+        with pytest.raises(UndecodableBatchError) as raised:
+            load_staged_batch(s3, f"{KEY}.otlp.json")
+        assert isinstance(raised.value.__cause__, InvalidOtlpJsonError)
+
+    def test_a_truncated_gzip_body_raises_undecodable(self):
+        body = gzip.compress(as_otlp_json(make_request()))
+        s3 = FakeS3({f"{KEY}.otlp.json.gz": body[: len(body) // 2]})
+
+        with pytest.raises(UndecodableBatchError):
+            load_staged_batch(s3, f"{KEY}.otlp.json.gz")
+
+    def test_the_span_budget_applies_to_json(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_spans", 1)
+        s3 = FakeS3({f"{KEY}.otlp.json": as_otlp_json(make_request())})
+
+        with pytest.raises(UndecodableBatchError, match="more than 1 spans") as raised:
+            load_staged_batch(s3, f"{KEY}.otlp.json")
+        assert isinstance(raised.value.__cause__, BudgetExceededError)

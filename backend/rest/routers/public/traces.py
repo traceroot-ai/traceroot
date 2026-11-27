@@ -4,8 +4,9 @@ This endpoint receives OTLP trace data from SDKs and:
 1. Stores the request body to S3/MinIO exactly as received (durable buffer)
 2. Enqueues a Celery task with S3 reference for async processing
 
-The endpoint accepts OTLP protobuf format only:
-- application/x-protobuf: Stored as sent; the ingest worker decodes it
+The endpoint accepts both OTLP/HTTP encodings, each stored as sent:
+- application/x-protobuf: binary protobuf; the ingest worker decodes it
+- application/json: OTLP/JSON; the ingest worker converts it to protobuf first
 
 Authentication is via API key in the Authorization header:
     Authorization: Bearer <api_key>
@@ -45,6 +46,13 @@ router = APIRouter(prefix="/public/traces", tags=["Traces"])
 # Ingest shares the workspace/plan stamping wrapper with the public read routes
 # (defined in deps); the limiter keys ingest by its own bucket via ``key_ingest``.
 IngestAuth = KeyStampedAuth
+
+# Accepted request encodings, by MIME type: (staged key suffix, storage content type).
+_ENCODINGS = {
+    "application/x-protobuf": (".pb", "application/x-protobuf"),
+    "application/json": (".otlp.json", "application/json"),
+}
+_UNSUPPORTED_TYPE = "Content-Type must be application/x-protobuf or application/json"
 
 # How long an exporter should wait before resending a batch that could not be queued.
 _ENQUEUE_RETRY_AFTER_SECONDS = 5
@@ -103,12 +111,13 @@ async def ingest_traces(
 ):
     """Ingest OTLP trace data.
 
-    Accepts OTLP protobuf format only (optionally gzip compressed).
+    Accepts OTLP protobuf or OTLP/JSON (either optionally gzip compressed).
     The body is stored in S3 exactly as received and decoded asynchronously,
     so a 200 means the batch was stored and queued, not that it decoded.
 
     S3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz
-    (``.pb`` when the body is not gzip-compressed)
+    (``.pb`` when the body is not gzip-compressed; ``.otlp.json`` or
+    ``.otlp.json.gz`` for a JSON body)
 
     Size limits: by default the body may be at most 16 MiB as sent and 32 MiB
     once unzipped. A larger request gets 413.
@@ -116,10 +125,10 @@ async def ingest_traces(
     Headers:
         Authorization: Bearer <api_key>
         Content-Encoding: gzip (optional; any other coding gets 400)
-        Content-Type: application/x-protobuf
+        Content-Type: application/x-protobuf or application/json
 
     Body:
-        OTLP trace data in protobuf format
+        OTLP trace data, protobuf or OTLP/JSON (hex trace and span IDs)
     """
     # The batch's rows are versioned by when it arrived, so of two versions of a
     # span the one sent later wins whatever order the worker processes them in.
@@ -136,21 +145,16 @@ async def ingest_traces(
 
     project_id = auth.project_id
 
-    # Validate Content-Type before reading body
-    # Accept exactly 'application/x-protobuf' and variants with parameters
-    content_type = request.headers.get("content-type")
-    if not content_type:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Content-Type must be application/x-protobuf",
-        )
-    # handle parameters like 'application/x-protobuf; charset=utf-8'
+    # Validate Content-Type before reading body. Parameters such as
+    # 'application/x-protobuf; charset=utf-8' are allowed.
+    content_type = request.headers.get("content-type") or ""
     mime = content_type.split(";", 1)[0].strip().lower()
-    if mime != "application/x-protobuf":
+    if mime not in _ENCODINGS:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Content-Type must be application/x-protobuf",
+            detail=_UNSUPPORTED_TYPE,
         )
+    base_suffix, stored_type = _ENCODINGS[mime]
 
     # Validate Content-Encoding before reading body too. Repeated header lines are
     # one list of codings, so they are read together.
@@ -187,7 +191,7 @@ async def ingest_traces(
 
     # 3. Generate S3 key (time-partitioned); the suffix tells the worker the format
     file_id = str(uuid.uuid4())
-    suffix = ".pb.gz" if gzipped else ".pb"
+    suffix = f"{base_suffix}.gz" if gzipped else base_suffix
     s3_key = (
         f"events/ingest/{project_id}/"
         f"{received_at.year}/{received_at.month:02d}/{received_at.day:02d}/"
@@ -198,7 +202,7 @@ async def ingest_traces(
     try:
         s3_service = get_s3_service()
         s3_service.ensure_bucket_exists()
-        s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
+        s3_service.upload_bytes(s3_key, body, content_type=stored_type)
         logger.info(f"Stored OTLP batch to {s3_key} for project {project_id}")
     except Exception as e:
         logger.error(f"Failed to upload OTLP batch to S3: {e}")

@@ -3,12 +3,15 @@
 The suffix of a batch's key names its format, whatever prefix the batch is
 stored under:
 
+- ``.otlp.json.gz``: a gzip-encoded OTLP/HTTP JSON request body, stored as received.
+- ``.otlp.json``: an uncompressed OTLP/HTTP JSON request body, stored as received.
 - ``.pb.gz``: a gzip-encoded OTLP protobuf request body, stored as received.
 - ``.pb``: an uncompressed OTLP protobuf request body, stored as received.
-- ``.json``: the request already decoded to OTLP JSON.
+- ``.json``: legacy, the request already decoded by an older API.
 
 Every format loads to the same dict, so the transform cannot tell them apart.
-A ``.pb`` or ``.pb.gz`` body that doesn't decode raises ``UndecodableBatchError``:
+A JSON body is converted to protobuf and then read like a ``.pb`` body, so the
+same budgets apply. A body that doesn't decode raises ``UndecodableBatchError``:
 the stored bytes never change, so no later attempt could decode them either.
 """
 
@@ -19,7 +22,7 @@ from google.protobuf.message import DecodeError
 
 from shared.bounded_gzip import GzipTooLargeError, gunzip
 from shared.config import settings
-from shared.otlp import decode_otlp_protobuf
+from shared.otlp import InvalidOtlpJsonError, decode_otlp_protobuf, otlp_json_to_protobuf
 from worker.batch_budget import BudgetExceededError, check_batch_budget
 
 if TYPE_CHECKING:  # pragma: no cover - annotation only
@@ -45,6 +48,17 @@ def _decode_body(body: bytes, gzipped: bool) -> dict[str, Any]:
         raise UndecodableBatchError(f"{type(e).__name__}: {e}") from e
 
 
+def _decode_json_body(body: bytes, gzipped: bool) -> dict[str, Any]:
+    """Convert a raw OTLP/JSON body to protobuf, then decode it as a ``.pb`` body."""
+    try:
+        if gzipped:
+            body = gunzip(body, settings.ingest.max_unzipped_bytes)
+        protobuf = otlp_json_to_protobuf(body)
+    except (InvalidOtlpJsonError, GzipTooLargeError, zlib.error, EOFError) as e:
+        raise UndecodableBatchError(f"{type(e).__name__}: {e}") from e
+    return _decode_body(protobuf, gzipped=False)
+
+
 def load_staged_batch(s3_service: "S3Service", s3_key: str) -> dict:
     """Download a staged batch and return it as OTLP JSON.
 
@@ -63,6 +77,11 @@ def load_staged_batch(s3_service: "S3Service", s3_key: str) -> dict:
             ``INGEST_MAX_OBJECTS`` allow. The original error is its ``__cause__``.
             A failed download raises as it is, since another attempt may succeed.
     """
+    # Before the legacy ".json" check: ".otlp.json" also ends in ".json".
+    if s3_key.endswith(".otlp.json.gz"):
+        return _decode_json_body(s3_service.download_bytes(s3_key), gzipped=True)
+    if s3_key.endswith(".otlp.json"):
+        return _decode_json_body(s3_service.download_bytes(s3_key), gzipped=False)
     if s3_key.endswith(".pb.gz"):
         return _decode_body(s3_service.download_bytes(s3_key), gzipped=True)
     if s3_key.endswith(".pb"):

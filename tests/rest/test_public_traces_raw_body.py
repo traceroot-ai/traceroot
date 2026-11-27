@@ -1,5 +1,6 @@
 """The ingest route stages the original request body, and the worker reads it back."""
 
+import base64
 import gzip
 import json
 import zlib
@@ -282,3 +283,61 @@ class TestApiToWorkerRoundTrip:
 
         key = response.json()["file_key"]
         assert load_staged_batch(_StagedObjects(s3.upload_bytes), key) == _old_json_path(req)
+
+
+JSON = {"Content-Type": "application/json"}
+GZIP_JSON = {**JSON, "Content-Encoding": "gzip"}
+
+
+def _otlp_json(req: ExportTraceServiceRequest) -> bytes:
+    """``req`` as an OTLP/HTTP JSON exporter sends it: hex trace and span IDs."""
+    data = MessageToDict(req)
+    for span in data["resourceSpans"][0]["scopeSpans"][0]["spans"]:
+        for name in ("traceId", "spanId", "parentSpanId"):
+            if name in span:
+                span[name] = base64.b64decode(span[name]).hex()
+    return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+class TestOtlpJsonIngest:
+    """An OTLP/JSON request is staged as sent and transforms like its protobuf twin."""
+
+    @pytest.mark.parametrize(
+        ("headers", "encode", "suffix"),
+        [(JSON, lambda b: b, ".otlp.json"), (GZIP_JSON, gzip.compress, ".otlp.json.gz")],
+        ids=["json", "json.gz"],
+    )
+    def test_staged_as_sent_and_transformed_like_protobuf(self, ingest, headers, encode, suffix):
+        client, s3, task = ingest
+        req = make_request()
+        body = encode(_otlp_json(req))
+
+        response = client.post(INGEST_URL, content=body, headers=headers)
+
+        assert response.status_code == 200
+        key, staged = s3.upload_bytes.call_args.args
+        assert key.endswith(suffix)
+        assert staged == body
+        assert s3.upload_bytes.call_args.kwargs == {"content_type": "application/json"}
+        assert task.delay.call_args.kwargs["s3_key"] == key
+        loaded = load_staged_batch(_StagedObjects(s3.upload_bytes), key)
+        expected = transform_otel_to_clickhouse(_old_json_path(req), "test-project")
+        assert transform_otel_to_clickhouse(loaded, "test-project") == expected
+        assert {span["trace_id"] for span in expected[1]} == {TRACE_ID.hex()}
+
+    def test_charset_parameter_is_accepted(self, ingest):
+        client, _, _ = ingest
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+
+        response = client.post(INGEST_URL, content=_otlp_json(make_request()), headers=headers)
+
+        assert response.status_code == 200
+
+    def test_invalid_gzip_json_is_refused_before_staging(self, ingest):
+        client, s3, task = ingest
+
+        response = client.post(INGEST_URL, content=b"\x1f\x8b not gzip", headers=GZIP_JSON)
+
+        assert response.status_code == 400
+        s3.upload_bytes.assert_not_called()
+        task.delay.assert_not_called()
