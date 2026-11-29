@@ -2,7 +2,7 @@
  * Shared API types for traceroot UI
  */
 
-import type { Role, SpanKind, SpanStatus } from "@traceroot/core";
+import type { Invite as StoredInvite, Role, SpanKind, SpanStatus } from "@traceroot/core";
 import type { FilterValue } from "@/features/filters/registry";
 
 export type { Role };
@@ -77,6 +77,10 @@ export interface Member {
 
 // Invite types
 export interface Invite {
+  status: StoredInvite["status"];
+  expire_time: string;
+  resolved_by_user_id: string | null;
+  resolved_time: string | null;
   id: string;
   email: string;
   role: Role;

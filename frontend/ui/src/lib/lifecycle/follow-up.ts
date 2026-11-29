@@ -145,8 +145,8 @@ export function decideFollowUp(facts: FollowUpFacts): FollowUpDecision {
 
 /**
  * Whether someone only joined workspaces that others created: a member of at
- * least one workspace other than the demo, and the creator of none. Pending
- * invites cannot answer this, because an accepted invite's row is deleted.
+ * least one workspace other than the demo, and the creator of none. Memberships
+ * cover direct joins too, so invitation history alone cannot answer this.
  *
  * The demo workspace is left out, since everyone is a member of it. Someone in
  * no workspace at all is not invited-only: they signed up and did not finish

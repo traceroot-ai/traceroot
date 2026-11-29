@@ -36,20 +36,32 @@ model AccessKey {
   @@map("access_keys")
 }
 
-// Invites - Pending workspace invitations
-model Invite {
-  id              String     @id @db.VarChar
-  email           String     @db.VarChar
-  workspaceId     String     @map("workspace_id") @db.VarChar
-  role            MemberRole
-  invitedByUserId String?    @map("invited_by_user_id") @db.VarChar
-  createTime      DateTime   @default(now()) @map("create_time") @db.Timestamp(6)
-  updateTime      DateTime   @default(now()) @map("update_time") @db.Timestamp(6)
-  invitedBy       User?      @relation(fields: [invitedByUserId], references: [id], onUpdate: NoAction)
-  workspace       Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
 
-  @@unique([email, workspaceId], map: "uq_invite_email_workspace")
-  @@index([workspaceId], map: "ix_invite_workspace_id")
+// Invites - Workspace invitation grants and their history
+model Invite {
+  id               String       @id @db.VarChar
+  email            String       @db.VarChar
+  workspaceId      String       @map("workspace_id") @db.VarChar
+  role             MemberRole
+  invitedByUserId  String?      @map("invited_by_user_id") @db.VarChar
+  status           InviteStatus @default(PENDING)
+  // A new grant lasts seven days; resending creates a new row.
+  expireTime       DateTime     @default(dbgenerated("(CURRENT_TIMESTAMP + '7 days'::interval)")) @map("expire_time") @db.Timestamp(6)
+  resolvedByUserId String?      @map("resolved_by_user_id") @db.VarChar
+  resolvedTime     DateTime?    @map("resolved_time") @db.Timestamp(6)
+  createTime       DateTime     @default(now()) @map("create_time") @db.Timestamp(6)
+  updateTime       DateTime     @default(now()) @map("update_time") @db.Timestamp(6)
+  invitedBy        User?        @relation(fields: [invitedByUserId], references: [id], onUpdate: NoAction)
+  workspace        Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([email, workspaceId], map: "ix_invite_email_workspace")
+  @@index([workspaceId, status, expireTime], map: "ix_invite_workspace_status_expire")
   @@map("invites")
 }
 
