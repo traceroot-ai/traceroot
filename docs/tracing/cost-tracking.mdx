@@ -158,6 +158,30 @@ For custom or unsupported providers, report token usage manually:
   In TypeScript, use `input`, `output`, `cacheRead`, `cacheWrite`, and `total`.
 </Note>
 
+## How usage counts combine
+
+traceroot reads token counts from a span in this order:
+
+- If the span carries counts from an instrumentation library, such as OpenInference `llm.token_count.*` or OpenTelemetry GenAI `gen_ai.usage.*` attributes, those counts are used for the whole span. Usage you report through `update_current_span` / `updateCurrentSpan` is ignored, including its cache counts.
+- Otherwise, the usage you report is used, as long as it includes input or output tokens. A usage dict with only cache or reasoning counts is ignored.
+
+Report all of a span's counts through one channel, either your instrumentation library or the update-span API, never split between the two.
+
+Token counting also needs a model name on the span. Usage on a span without one is not counted. A span emitted with plain OpenTelemetry can carry it in `llm.model_name` or `gen_ai.request.model`.
+
+### Spans from plain OpenTelemetry
+
+If you emit spans from your own OpenTelemetry tracer, set these OpenInference attributes alongside the model name:
+
+| Count | Attribute |
+| --- | --- |
+| Input | `llm.token_count.prompt` |
+| Output | `llm.token_count.completion` |
+| Cache read | `llm.token_count.prompt_details.cache_read` |
+| Cache write | `llm.token_count.prompt_details.cache_write` |
+
+`llm.token_count.prompt` is the total input, including cached tokens. traceroot subtracts the cache read and cache write counts from it to get the uncached input, so do not report an already-reduced input count.
+
 ## Report cost directly
 
 When you already know what a call cost (a negotiated rate, a gateway's bill, an unpriced model), report it with the usage:
