@@ -20,7 +20,8 @@ import {
 type Selection = { projectName: string; workspaceName: string | null };
 
 // What the mcp:read scope lets an assistant read in the chosen project.
-const READABLE = "Traces and sessions, findings, detectors, alerts, dashboards, datasets and SQL";
+const READABLE =
+  "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
 
 // Step two: confirm. The page says who is asking (and who vouches for it), who
 // is granting (the signed-in account), exactly what is granted (one project,
