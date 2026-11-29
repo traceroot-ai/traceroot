@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   inviteDelete: vi.fn((args: unknown) => ({ delete: args })),
   txMemberCreate: vi.fn(),
   txInviteDelete: vi.fn(),
+  txInviteDeleteMany: vi.fn(),
   notify: vi.fn(),
 }));
 
@@ -74,7 +75,7 @@ beforeEach(() => {
       invite: {
         findUnique: async () => m.invite,
         delete: m.txInviteDelete,
-        deleteMany: m.txInviteDelete,
+        deleteMany: m.txInviteDeleteMany,
       },
       workspace: { findUniqueOrThrow: async () => m.invite!.workspace },
       workspaceMember: { findUnique: async () => m.member, create: m.txMemberCreate },
@@ -84,6 +85,7 @@ beforeEach(() => {
   m.inviteDelete.mockClear();
   m.txMemberCreate.mockClear();
   m.txInviteDelete.mockClear();
+  m.txInviteDeleteMany.mockClear();
   m.notify.mockReset();
 });
 
@@ -102,7 +104,8 @@ describe("POST /api/invites/[inviteId]/accept", () => {
       data: expect.objectContaining({ workspaceId: "w1", userId: "u1", role: "MEMBER" }),
     });
     // The invite is used up in the same transaction as the membership.
-    expect(m.txInviteDelete).toHaveBeenCalledWith({ where: { id: "inv1" } });
+    expect(m.txInviteDelete).toHaveBeenCalledExactlyOnceWith({ where: { id: "inv1" } });
+    expect(m.txInviteDeleteMany).not.toHaveBeenCalled();
     expect(m.lock).toHaveBeenCalledExactlyOnceWith(
       ["SELECT id FROM workspaces WHERE id = ", " FOR UPDATE"],
       "w1",
@@ -161,6 +164,8 @@ describe("POST /api/invites/[inviteId]/accept", () => {
   it("keeps the existing member and seat rules", async () => {
     m.member = { userId: "u1" };
     expect((await accept()).status).toBe(409);
+    expect(m.txInviteDeleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: "inv1" } });
+    expect(m.txInviteDelete).not.toHaveBeenCalled();
     m.member = null;
     m.invite = {
       ...m.invite!,
