@@ -62,6 +62,7 @@ model Invite {
 
   @@index([email, workspaceId], map: "ix_invite_email_workspace")
   @@index([workspaceId, status, expireTime], map: "ix_invite_workspace_status_expire")
+  @@index([workspaceId, createTime, id], map: "ix_invite_workspace_create_id")
   @@map("invites")
 }
 

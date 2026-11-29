@@ -156,23 +156,24 @@ describe("workspace invite lifecycle", () => {
     const body = await response.json();
     expect(body.invites).toHaveLength(100);
     expect(body.next_cursor).toBe("inv99");
-    expect(m.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        take: 101,
-        orderBy: [{ createTime: "desc" }, { id: "desc" }],
-      }),
-    );
+    expect(m.findMany).toHaveBeenCalledWith({
+      where: { workspaceId: "w1" },
+      include: { invitedBy: { select: { id: true, email: true, name: true } } },
+      orderBy: [{ createTime: "desc" }, { id: "desc" }],
+      take: 101,
+    });
     m.findMany.mockResolvedValue([{ ...fixture(), id: "inv100" }]);
     const last = await GET(request("GET", undefined, "?include_history=true&cursor=inv99"), params);
     expect(await last.json()).toMatchObject({ invites: [{ id: "inv100" }], next_cursor: null });
     expect(m.findFirst).toHaveBeenCalledWith({ where: { id: "inv99", workspaceId: "w1" } });
-    expect(m.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        cursor: { id: "inv99" },
-        skip: 1,
-        take: 101,
-      }),
-    );
+    expect(m.findMany).toHaveBeenLastCalledWith({
+      where: { workspaceId: "w1" },
+      include: { invitedBy: { select: { id: true, email: true, name: true } } },
+      orderBy: [{ createTime: "desc" }, { id: "desc" }],
+      cursor: { id: "inv99" },
+      skip: 1,
+      take: 101,
+    });
   });
   it("rejects a missing or foreign history cursor without reading another workspace", async () => {
     m.findFirst.mockResolvedValue(null);

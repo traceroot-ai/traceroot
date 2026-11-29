@@ -26,6 +26,8 @@ vi.mock("@traceroot/core", async () => {
     process.env.INVITE_TEST_DATABASE_URL ?? "postgresql://unused:unused@localhost/unused",
   );
   url.searchParams.set("application_name", m.applicationName);
+  // One holder and two contenders; observation reuses the holder's connection.
+  url.searchParams.set("connection_limit", "3");
   m.db = new PrismaClient({ datasources: { db: { url: url.toString() } } });
   return {
     ...billing,
@@ -103,7 +105,8 @@ async function contend<T>(start: () => Promise<T>[]): Promise<T[]> {
       requests = start();
       await vi.waitFor(
         async () => {
-          const [waiting] = await db().$queryRaw<{ count: number }[]>`
+          await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+          const [waiting] = await tx.$queryRaw<{ count: number }[]>`
           SELECT count(*)::int AS count FROM pg_stat_activity
           WHERE datname = current_database()
             AND application_name = ${m.applicationName} AND wait_event_type = 'Lock'`;

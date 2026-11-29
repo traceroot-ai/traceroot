@@ -22,3 +22,4 @@ DROP INDEX "uq_invite_email_workspace";
 DROP INDEX "ix_invite_workspace_id";
 CREATE INDEX "ix_invite_email_workspace" ON "invites"("email", "workspace_id");
 CREATE INDEX "ix_invite_workspace_status_expire" ON "invites"("workspace_id", "status", "expire_time");
+CREATE INDEX "ix_invite_workspace_create_id" ON "invites"("workspace_id", "create_time", "id");
