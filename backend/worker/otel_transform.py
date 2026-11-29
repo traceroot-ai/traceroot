@@ -396,7 +396,7 @@ _MANUAL_USAGE_KEYS = (
 )
 
 
-def parse_manual_usage(raw: Any) -> dict[str, int]:
+def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str, int]:
     """Parse the manual usage dict reported via the SDKs' update-span API.
 
     The ``traceroot.llm.usage`` attribute is untrusted wire input: a non-JSON
@@ -411,6 +411,10 @@ def parse_manual_usage(raw: Any) -> dict[str, int]:
     Args:
         raw (Any): The raw attribute value (a JSON string as the SDK writes it,
             or an already-decoded dict).
+        warn_unrecognized (bool): Whether to log the "fields not recognized"
+            warning. Callers parsing a blob they will not price from (the
+            TypeScript SDK's camelCase one, alongside instrumentor counts)
+            pass False so it does not fire on every span.
 
     Returns:
         dict[str, int]: The recognized usage fields with non-negative int
@@ -433,7 +437,7 @@ def parse_manual_usage(raw: Any) -> dict[str, int]:
     # yet (audio, image, a new cache variant) reads as if it was never reported.
     # Bounded because the payload is client-controlled.
     unrecognized = sorted(k for k in raw if k not in _MANUAL_USAGE_KEYS)
-    if unrecognized:
+    if unrecognized and warn_unrecognized:
         logger.warning(
             "Manual usage fields %s are not recognized and were ignored; recognized fields are %s",
             unrecognized[:10],
@@ -1072,6 +1076,35 @@ def transform_otel_to_clickhouse(
                                 "Manual usage reported only %s with no input_tokens or "
                                 "output_tokens; ignoring it",
                                 sorted(manual_usage),
+                            )
+                    elif not aggregate_wrapper:
+                        # Instrumentor counts win whole-dict (above), so any
+                        # recognized manual field they lack is dropped. Say so, as
+                        # every other discard here does. The unrecognized-fields
+                        # warning is off: the TypeScript SDK writes a camelCase blob
+                        # on every LLM span and also stamps instrumentor counts.
+                        ignored = parse_manual_usage(
+                            span_attrs.get("traceroot.llm.usage"), warn_unrecognized=False
+                        )
+                        instrumentor_counts = {
+                            "input_tokens": api_input_tokens,
+                            "output_tokens": api_output_tokens,
+                            "cache_read_tokens": api_cache_read_tokens,
+                            "cache_write_tokens": api_cache_write_tokens,
+                            "cache_write_1h_tokens": api_cache_write_1h_tokens,
+                            "reasoning_tokens": api_reasoning_tokens,
+                        }
+                        dropped = sorted(
+                            k
+                            for k, v in ignored.items()
+                            if v > 0 and instrumentor_counts[k] is None
+                        )
+                        if dropped:
+                            logger.warning(
+                                "Manual usage fields %s were ignored because the span also "
+                                "carries instrumentor token counts, which take precedence "
+                                "for the whole span",
+                                dropped,
                             )
 
                     if not aggregate_wrapper and (

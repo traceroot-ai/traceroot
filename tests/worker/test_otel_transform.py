@@ -2222,6 +2222,54 @@ class TestManualUsageAttribute:
         assert "audio_tokens" in warning
         assert "image_tokens" in warning
 
+    @staticmethod
+    def _transform_with_instrumentor_counts(usage, caplog):
+        import logging
+        from unittest.mock import patch
+
+        payload = make_otel_payload(
+            [
+                TestManualUsageAttribute._manual_span(
+                    usage,
+                    make_attr("llm.token_count.prompt", 1000),
+                    make_attr("llm.token_count.completion", 50),
+                )
+            ],
+            scope_name="traceroot",
+        )
+        with (
+            caplog.at_level(logging.WARNING),
+            patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
+        ):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        manual = [r.getMessage() for r in caplog.records if "anual usage" in r.getMessage()]
+        return spans[0], manual
+
+    def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
+        """Instrumentor counts win whole-dict, so cache counts in the manual blob
+        are dropped. That discard must be diagnosable from the logs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert "take precedence" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        """The TypeScript SDK writes a camelCase blob on every LLM span and also
+        stamps OpenInference counts; that must not warn on every span."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog
+        )
+        assert manual == []
+
+    def test_totals_only_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50}, caplog
+        )
+        assert manual == []
+
     def test_fully_recognized_usage_logs_no_warning(self, caplog):
         import logging
 
