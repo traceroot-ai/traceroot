@@ -457,12 +457,20 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, tuple[exp.Expression, ex
             and source.name.lower() in TABLE_VIEW_MAP
         ]
         qualified = len(public) > 1
+        # Every name the scope resolves, derived tables included, since any of them
+        # can own the bare table name.
+        keys = {name.lower() for name in scope.sources}
 
         for name, source in public:
             column = _TIME_COLUMN[source.name.lower()]
-            aliases = {name.lower(), source.name.lower()}
-            if source.alias:
-                aliases.add(source.alias.lower())
+            # ``name`` is the alias when there is one, else the table name.
+            aliases = {name.lower()}
+            # The bare table name also qualifies an aliased source, unless another
+            # source in the scope answers to it: in ``spans JOIN spans AS p``,
+            # ``spans.span_start_time`` bounds the unaliased side only, and lending it
+            # to ``p`` would drop parent spans that started before the window.
+            if source.name.lower() not in keys - {name.lower()}:
+                aliases.add(source.name.lower())
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             bounds[id(source)] = (
                 start.copy() if start is not None else _open(_OPEN_START),
