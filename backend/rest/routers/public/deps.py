@@ -328,6 +328,7 @@ async def authenticate_api_key(
         )
 
     api_key = parts[1]
+    await _refuse_oauth_token(api_key, "This endpoint takes an API key, not an OAuth token")
     # SHA256 is appropriate for API keys (high-entropy random UUIDs, not user passwords).
     # codeql[py/weak-sensitive-data-hashing]
     key_hash = hashlib.sha256(api_key.encode()).hexdigest()
@@ -818,6 +819,30 @@ def _require_oauth_read_only(request: Request) -> None:
     )
 
 
+async def _refuse_oauth_token(token: str, detail: str) -> None:
+    """Refuse a valid OAuth token on a route that takes another credential.
+
+    API-key-only and account routes (the dataset proxy, the detector and
+    dashboard writes, workspace discovery) never accept an OAuth token, but the
+    token is a real credential: once it passes the same checks as on a read
+    route, the answer is 403, so an assistant does not take it for an expired
+    sign-in and ask the user to connect again. A token that fails those checks
+    keeps its 401. Anything that is not an OAuth token returns untouched.
+
+    Args:
+        token (str): The raw bearer token. Never logged.
+        detail (str): The 403 message, naming the credential the route takes.
+
+    Raises:
+        HTTPException: 403 for a valid OAuth token; the 401 or 503 that
+            :func:`authenticate_oauth_token` raises for an invalid one.
+    """
+    if not (_is_jwt(token) and is_oauth_token(token)):
+        return
+    await authenticate_oauth_token(token, None)
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 def _account_result_for_user(user_id: str, session_id: str | None = None) -> AuthResult:
     """Build the account-scope AuthResult for a resolved user id.
 
@@ -1058,7 +1083,8 @@ async def authenticate_account_caller(
 
     Raises:
         HTTPException: 401 for a missing/malformed header or an invalid/expired
-            token, 403 when an API key is presented (account ops are user-only),
+            token, 403 when an API key or a valid OAuth token is presented
+            (account ops take a user login),
             and 503 (fail closed) for any introspection ambiguity — network
             error, unexpected status, or a malformed/incomplete 200 body.
     """
@@ -1092,6 +1118,8 @@ async def authenticate_account_caller(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="this operation requires a user login; API keys are project-scoped",
         )
+
+    await _refuse_oauth_token(token, "This endpoint takes a user login, not an OAuth token")
 
     user_id, sid = await _resolve_user_identity(token)
     return _account_result_for_user(user_id, session_id=sid)

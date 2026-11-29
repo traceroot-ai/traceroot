@@ -22,6 +22,7 @@ from rest.routers.public import deps
 from rest.routers.public.deps import (
     authenticate_account_caller,
     authenticate_and_stamp_public_caller,
+    authenticate_api_key,
     authenticate_public_caller,
 )
 from rest.routers.public.jwks_cache import JwksCache
@@ -174,10 +175,43 @@ class TestRejections:
         assert await self._status(_mint(signer.priv)) == 503
 
     async def test_account_routes_refuse_it(self, signer):
-        # The account and write paths pin the CLI issuer, so this token cannot
-        # enumerate workspaces or reach anything built on them.
+        # Account routes (workspace discovery, detector and dashboard writes)
+        # take a user login, so a valid token is forbidden, not unauthenticated.
+        _grant(signer.respx)
         with pytest.raises(HTTPException) as e:
             await authenticate_account_caller(authorization=f"Bearer {_mint(signer.priv)}")
+        assert e.value.status_code == 403
+        assert e.value.detail == "This endpoint takes a user login, not an OAuth token"
+
+    async def test_api_key_routes_refuse_it(self, signer):
+        # The dataset proxy takes an API key; a valid token is forbidden there too.
+        _grant(signer.respx)
+        with pytest.raises(HTTPException) as e:
+            await authenticate_api_key(authorization=f"Bearer {_mint(signer.priv)}")
+        assert e.value.status_code == 403
+        assert e.value.detail == "This endpoint takes an API key, not an OAuth token"
+
+    @pytest.mark.parametrize("dependency", ["account", "api_key"])
+    async def test_other_routes_keep_401_for_an_invalid_token(self, signer, dependency):
+        authenticate = {
+            "account": authenticate_account_caller,
+            "api_key": authenticate_api_key,
+        }[dependency]
+        _grant(signer.respx)
+        expired = _mint(signer.priv, exp=int(time.time()) - 600)
+        with pytest.raises(HTTPException) as e:
+            await authenticate(authorization=f"Bearer {expired}")
+        assert e.value.status_code == 401
+
+    @pytest.mark.parametrize("dependency", ["account", "api_key"])
+    async def test_other_routes_keep_401_for_a_revoked_grant(self, signer, dependency):
+        authenticate = {
+            "account": authenticate_account_caller,
+            "api_key": authenticate_api_key,
+        }[dependency]
+        signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
+        with pytest.raises(HTTPException) as e:
+            await authenticate(authorization=f"Bearer {_mint(signer.priv)}")
         assert e.value.status_code == 401
 
 
