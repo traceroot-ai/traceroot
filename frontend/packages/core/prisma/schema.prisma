@@ -52,7 +52,7 @@ model Invite {
   invitedByUserId  String?      @map("invited_by_user_id") @db.VarChar
   status           InviteStatus @default(PENDING)
   // A new grant lasts seven days; resending creates a new row.
-  expireTime       DateTime     @default(dbgenerated("(CURRENT_TIMESTAMP + '7 days'::interval)")) @map("expire_time") @db.Timestamp(6)
+  expireTime       DateTime     @default(dbgenerated("(timezone('UTC'::text, CURRENT_TIMESTAMP) + '7 days'::interval)")) @map("expire_time") @db.Timestamp(6)
   resolvedByUserId String?      @map("resolved_by_user_id") @db.VarChar
   resolvedTime     DateTime?    @map("resolved_time") @db.Timestamp(6)
   createTime       DateTime     @default(now()) @map("create_time") @db.Timestamp(6)

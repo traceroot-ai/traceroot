@@ -10,13 +10,13 @@ ALTER TABLE "invites"
 UPDATE "invites"
 SET "expire_time" = "create_time" + INTERVAL '7 days',
     "status" = CASE
-        WHEN "create_time" + INTERVAL '7 days' <= CURRENT_TIMESTAMP THEN 'EXPIRED'::"InviteStatus"
+        WHEN "create_time" + INTERVAL '7 days' <= timezone('UTC', CURRENT_TIMESTAMP) THEN 'EXPIRED'::"InviteStatus"
         ELSE 'PENDING'::"InviteStatus"
     END;
 
 ALTER TABLE "invites"
     ALTER COLUMN "expire_time" SET NOT NULL,
-    ALTER COLUMN "expire_time" SET DEFAULT (CURRENT_TIMESTAMP + INTERVAL '7 days');
+    ALTER COLUMN "expire_time" SET DEFAULT (timezone('UTC', CURRENT_TIMESTAMP) + INTERVAL '7 days');
 
 DROP INDEX "uq_invite_email_workspace";
 DROP INDEX "ix_invite_workspace_id";

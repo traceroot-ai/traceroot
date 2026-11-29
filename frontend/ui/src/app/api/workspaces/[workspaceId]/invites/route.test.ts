@@ -38,7 +38,10 @@ vi.mock("@traceroot/core", async () => {
     PlanType: { FREE: "free" },
     getSeatLimit: () => 3,
     canAddSeat: (_plan: string, seats: number) => seats < 3,
-    prisma: { invite: { findMany: m.findMany }, $transaction: m.transaction },
+    prisma: {
+      invite: { findMany: m.findMany, findFirst: m.findFirst },
+      $transaction: m.transaction,
+    },
   };
 });
 vi.mock("@/lib/email", () => ({ sendInviteEmail: m.mail }));
@@ -144,6 +147,43 @@ describe("workspace invite lifecycle", () => {
     expect(m.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { workspaceId: "w1" } }),
     );
+  });
+  it("bounds history pages and returns an opaque cursor for the next page", async () => {
+    m.findMany.mockResolvedValue(
+      Array.from({ length: 101 }, (_, i) => ({ ...fixture(), id: `inv${i}` })),
+    );
+    const response = await GET(request("GET", undefined, "?include_history=true"), params);
+    const body = await response.json();
+    expect(body.invites).toHaveLength(100);
+    expect(body.next_cursor).toBe("inv99");
+    expect(m.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: 101,
+        orderBy: [{ createTime: "desc" }, { id: "desc" }],
+      }),
+    );
+    m.findMany.mockResolvedValue([{ ...fixture(), id: "inv100" }]);
+    const last = await GET(request("GET", undefined, "?include_history=true&cursor=inv99"), params);
+    expect(await last.json()).toMatchObject({ invites: [{ id: "inv100" }], next_cursor: null });
+    expect(m.findFirst).toHaveBeenCalledWith({ where: { id: "inv99", workspaceId: "w1" } });
+    expect(m.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: { id: "inv99" },
+        skip: 1,
+        take: 101,
+      }),
+    );
+  });
+  it("rejects a missing or foreign history cursor without reading another workspace", async () => {
+    m.findFirst.mockResolvedValue(null);
+    const response = await GET(
+      request("GET", undefined, "?include_history=true&cursor=foreign"),
+      params,
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid cursor" });
+    expect(m.findFirst).toHaveBeenCalledWith({ where: { id: "foreign", workspaceId: "w1" } });
+    expect(m.findMany).not.toHaveBeenCalled();
   });
   it.each(["GET", "POST", "DELETE"])(
     "requires auth and admin membership for %s",
@@ -258,15 +298,20 @@ describe("workspace invite lifecycle", () => {
     expect((await DELETE(request("DELETE"), params)).status).toBe(409);
     expect(m.updateMany).not.toHaveBeenCalled();
   });
-  it("keeps expiry terminal and repeated revocation harmless", async () => {
+  it("keeps expiry terminal on repeated cancellation", async () => {
     m.findFirst
       .mockResolvedValueOnce(fixture("PENDING", now))
-      .mockResolvedValueOnce(fixture("REVOKED"));
+      .mockResolvedValueOnce(fixture("EXPIRED"));
     expect((await DELETE(request("DELETE"), params)).status).toBe(410);
     expect(m.updateMany).toHaveBeenCalledWith({
       where: { id: "inv1", status: "PENDING" },
       data: { status: "EXPIRED", updateTime: now },
     });
+    expect((await DELETE(request("DELETE"), params)).status).toBe(410);
+  });
+  it("keeps repeated revocation harmless", async () => {
+    m.findFirst.mockResolvedValue(fixture("REVOKED"));
+    expect((await DELETE(request("DELETE"), params)).status).toBe(200);
     expect((await DELETE(request("DELETE"), params)).status).toBe(200);
   });
 });

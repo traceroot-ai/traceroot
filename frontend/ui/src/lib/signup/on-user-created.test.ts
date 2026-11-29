@@ -174,6 +174,14 @@ it("sends the sign-up event, sharing one invite lookup with the Slack post", asy
   });
   expect(notifySignupSlack).toHaveBeenCalledWith(expect.objectContaining({ viaInvite: true }));
   expect(inviteFindFirst).toHaveBeenCalledTimes(1);
+  expect(inviteFindFirst).toHaveBeenCalledWith({
+    where: {
+      email: { equals: user.email, mode: "insensitive" },
+      status: "PENDING",
+      expireTime: { gt: expect.any(Date) },
+    },
+    select: { id: true },
+  });
 });
 
 it.each([

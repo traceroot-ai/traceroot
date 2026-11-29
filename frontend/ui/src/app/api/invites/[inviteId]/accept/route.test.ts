@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   invite: null as Record<string, unknown> | null,
   member: null as Record<string, unknown> | null,
   findInvite: vi.fn(),
+  findUser: vi.fn(),
   claim: vi.fn(),
   createMember: vi.fn(),
   lock: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock("@traceroot/core", () => ({
   getSeatLimit: () => 3,
   canAddSeat: (_plan: string, members: number) => members < 3,
   prisma: {
-    user: { findUnique: async () => m.account },
+    user: { findUnique: m.findUser },
     invite: { findUnique: m.findInvite },
     $transaction: m.transaction,
   },
@@ -67,6 +68,7 @@ beforeEach(() => {
     workspace: { id: "w1", name: "Acme", billingPlan: "free", _count: { members: 1 } },
   };
   m.member = null;
+  m.findUser.mockReset().mockImplementation(async () => m.account);
   m.findInvite.mockReset().mockImplementation(async () => m.invite);
   m.claim.mockReset().mockResolvedValue({ count: 1 });
   m.createMember.mockReset().mockResolvedValue({});
@@ -123,7 +125,10 @@ describe("invitation acceptance lifecycle", () => {
   });
   it("refuses the wrong email before revealing state or checking identity", async () => {
     m.invite!.email = "someone@acme.test";
-    expect((await accept()).status).toBe(403);
+    const response = await accept();
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe("This invite is not for your email address");
+    expect(m.findUser).not.toHaveBeenCalled();
     expect(m.transaction).not.toHaveBeenCalled();
   });
   it("requires sign-in and reports missing invites", async () => {

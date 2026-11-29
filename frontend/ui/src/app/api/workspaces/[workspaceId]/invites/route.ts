@@ -16,6 +16,7 @@ const createInviteSchema = z.object({
   role: RoleSchema,
 });
 
+const HISTORY_PAGE_SIZE = 100;
 const inviterSelect = { id: true, email: true, name: true };
 type RouteParams = { params: Promise<{ workspaceId: string }> };
 
@@ -30,12 +31,23 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
 
   const now = new Date();
   const history = request.nextUrl.searchParams.get("include_history") === "true";
+  const cursor = history ? request.nextUrl.searchParams.get("cursor") : null;
+  if (cursor && !(await prisma.invite.findFirst({ where: { id: cursor, workspaceId } }))) {
+    return errorResponse("Invalid cursor", 400);
+  }
   const invites = await prisma.invite.findMany({
     where: { workspaceId, ...(history ? {} : pendingInvitesWhere(now)) },
     include: { invitedBy: { select: inviterSelect } },
-    orderBy: { createTime: "desc" },
+    orderBy: [{ createTime: "desc" }, { id: "desc" }],
+    ...(history ? { take: HISTORY_PAGE_SIZE + 1 } : {}),
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
   });
-  return successResponse({ invites: invites.map((invite) => serializeInvite(invite, now)) });
+  const hasMore = history && invites.length > HISTORY_PAGE_SIZE;
+  const page = hasMore ? invites.slice(0, HISTORY_PAGE_SIZE) : invites;
+  return successResponse({
+    invites: page.map((invite) => serializeInvite(invite, now)),
+    ...(history ? { next_cursor: hasMore ? page[page.length - 1].id : null } : {}),
+  });
 }
 
 // POST /api/workspaces/[workspaceId]/invites - Issue a fresh grant, replacing any pending one.
