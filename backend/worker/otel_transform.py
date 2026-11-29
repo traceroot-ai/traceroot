@@ -1079,8 +1079,8 @@ def transform_otel_to_clickhouse(
                             )
                     elif not aggregate_wrapper:
                         # Instrumentor counts win whole-dict (above), so any
-                        # recognized manual field they lack is dropped. Say so, as
-                        # every other discard here does. The unrecognized-fields
+                        # recognized manual field they lack is dropped. Log which
+                        # fields were dropped. The unrecognized-fields
                         # warning is off: the TypeScript SDK writes a camelCase blob
                         # on every LLM span and also stamps instrumentor counts.
                         ignored = parse_manual_usage(

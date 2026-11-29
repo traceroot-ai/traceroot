@@ -2242,7 +2242,12 @@ class TestManualUsageAttribute:
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
-        manual = [r.getMessage() for r in caplog.records if "anual usage" in r.getMessage()]
+        manual = [
+            r.getMessage()
+            for r in caplog.records
+            if "were ignored because the span also carries instrumentor token counts"
+            in r.getMessage()
+        ]
         return spans[0], manual
 
     def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
