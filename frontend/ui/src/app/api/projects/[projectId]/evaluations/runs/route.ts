@@ -2,8 +2,7 @@ import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma } from "@traceroot/core";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
-import { compareRuns } from "@/lib/eval/comparison";
-import { toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
+import { listComparableRunIds } from "@/lib/eval/list-comparable-runs";
 import { countResultStatuses, excludedSummary } from "@/lib/eval/result-status-counts";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
@@ -232,72 +231,9 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
     else groupsByRun.set(g.runId, [g]);
   }
 
-  // Restrained per-run comparison summary from the SAME engine as run detail. This is
-  // the one derivation that genuinely needs per-case rows, so it is narrowed twice:
-  // to the runs that actually declare a baseline (plus those baselines), and to the
-  // columns the engine reads. Still batched — a bounded number of queries per page,
-  // never a per-row N+1.
-  const baselineIds = [
-    ...new Set(runs.map((r) => r.baselineRunId).filter((x): x is string => !!x)),
-  ];
-  const baselineRuns =
-    baselineIds.length > 0
-      ? await prisma.evaluationRun.findMany({
-          where: { id: { in: baselineIds }, projectId },
-          select: {
-            id: true,
-            runNumber: true,
-            evaluationId: true,
-            datasetVersionId: true,
-            candidateVersion: true,
-            status: true,
-            baselineRunId: true,
-            scorers: true,
-          },
-        })
-      : [];
-  const baselineById = new Map(baselineRuns.map((b) => [b.id, b]));
-
-  const comparedRunIds = runs.filter((r) => r.baselineRunId).map((r) => r.id);
-  const resultRunIds = [...new Set([...comparedRunIds, ...baselineIds])];
-  const allResults =
-    resultRunIds.length > 0
-      ? await prisma.evaluationResult.findMany({
-          where: { runId: { in: resultRunIds }, projectId },
-          select: {
-            runId: true,
-            testCaseId: true,
-            status: true,
-            candidateOutput: true,
-            durationMs: true,
-            scores: {
-              select: {
-                scorerName: true,
-                scorerVersion: true,
-                numericValue: true,
-                boolValue: true,
-                stringValue: true,
-                error: true,
-              },
-            },
-          },
-        })
-      : [];
-  const resultsByRun = new Map<string, typeof allResults>();
-  for (const r of allResults) {
-    const list = resultsByRun.get(r.runId);
-    if (list) list.push(r);
-    else resultsByRun.set(r.runId, [r]);
-  }
+  const comparableRunIds = await listComparableRunIds(projectId, runs);
 
   const data = runs.map((r) => {
-    const baseline = r.baselineRunId ? (baselineById.get(r.baselineRunId) ?? null) : null;
-    const { comparison } = compareRuns({
-      candidate: toComparisonRun(r),
-      candidateResults: toComparisonResults(resultsByRun.get(r.id) ?? []),
-      baseline: baseline ? toComparisonRun(baseline) : null,
-      baselineResults: baseline ? toComparisonResults(resultsByRun.get(baseline.id) ?? []) : [],
-    });
     const groups = groupsByRun.get(r.id) ?? [];
     const statusCounts = countResultStatuses(
       groups.map((g) => ({ status: g.status, count: g._count._all })),
@@ -316,7 +252,7 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
       // baseline (per-metric deltas live in the comparison block); kept null for back-compat.
       changeFromBaseline: null,
       regressedCaseCount: null,
-      baselineComparable: comparison.trustworthy,
+      baselineComparable: comparableRunIds.has(r.id),
       errorCount: r.taskErrorCount + r.scorerErrorCount,
       elapsedMs: caseDurationMs,
       ...statusCounts,
