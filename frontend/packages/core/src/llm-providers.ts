@@ -108,6 +108,9 @@ export const DETECTOR_SYSTEM_DEFAULT_MODEL_ID = "gpt-6-luna";
  */
 export const DETECTOR_SYSTEM_FALLBACK_MODEL_ID = "claude-haiku-5-5";
 
+/** Hosted model for RCA code investigation, independent of screening and general Agent defaults. */
+export const RCA_SYSTEM_DEFAULT_MODEL_ID = "claude-opus-5-5";
+
 /**
  * Hosted model for the finding-digest summary paragraph. Kept apart from the
  * detector default: that digest is the path deployments without OPENAI_API_KEY
@@ -134,6 +137,11 @@ export const SYSTEM_MODELS: {
     // (ADAPTER_MODELS.anthropic).
     models: [
       { id: "claude-opus-4-8", label: "claude-opus-4-8" },
+      {
+        id: RCA_SYSTEM_DEFAULT_MODEL_ID,
+        label: RCA_SYSTEM_DEFAULT_MODEL_ID,
+        requiresExplicitSource: true,
+      },
       { id: "claude-opus-4-7", label: "claude-opus-4-7" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
       { id: "claude-sonnet-5", label: "claude-sonnet-5" },

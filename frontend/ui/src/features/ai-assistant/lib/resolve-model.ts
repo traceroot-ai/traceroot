@@ -12,7 +12,7 @@
  *   default even though the workspace has no real models configured.
  * - When the API response is defined, BYOK models come first, then system models.
  *   No deduplication — both consumers depend on this ordering.
- * - Default-pick walks PROVIDER_PRIORITY by adapter, then falls back to models[0].
+ * - RCA can prefer an available hosted model; other defaults walk PROVIDER_PRIORITY.
  * - Decision models (a TypeSafe provider, or a detector-only alias such as
  *   gpt-6-luna-decisions on an OpenAI row) cannot run chat or RCA; anything
  *   outside a detector picker filters the list with `chatModels` first.
@@ -83,12 +83,17 @@ export function chatModels<M extends { id: string; adapter: string }>(models: M[
   return models.filter(isChatModel);
 }
 
-export function pickDefaultModel(models: ResolvedModel[]): ResolvedModel | undefined {
+export function pickDefaultModel(
+  models: ResolvedModel[],
+  preferredSystemModelId?: string,
+): ResolvedModel | undefined {
   // Skip BYOK entries marked `supported: false` (model in the BYOK provider's
   // catalog but flagged unsupported by us). Auto-selecting one would put the
   // selector into an unrunnable state on first render.
   const usable = models.filter((m) => m.supported !== false);
   if (usable.length === 0) return undefined;
+  const preferred = usable.find((m) => m.source === "system" && m.id === preferredSystemModelId);
+  if (preferred) return preferred;
   for (const adapter of PROVIDER_PRIORITY) {
     const match = usable.find((m) => m.adapter === adapter);
     if (match) return match;

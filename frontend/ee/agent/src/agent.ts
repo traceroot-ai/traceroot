@@ -114,6 +114,7 @@ export interface AgentRunnerConfig {
   systemPrompt: string;
   tools: AgentTool<any>[];
   model?: string;
+  defaultModelId?: string;
   providerName?: string; // BYOK provider name
   source?: ModelSource; // where the model comes from
 }
@@ -131,7 +132,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   agent: Agent;
   sessionManager: SessionManager;
 }> {
-  const requestedModel = config.model || "claude-sonnet-4-5";
+  const requestedModel = config.model || config.defaultModelId || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
   const cachedModel = sessionModels.get(config.sessionId);
   const existingAgent = sessionAgents.get(config.sessionId);
@@ -168,9 +169,9 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     }
   }
 
-  const model = resolvePiModel(config.model, providerConfig);
+  const model = resolvePiModel(config.model, providerConfig, config.defaultModelId);
   console.log(
-    `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
+    `[Agent] Using model="${model.id}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
     JSON.stringify(model),
   );
 

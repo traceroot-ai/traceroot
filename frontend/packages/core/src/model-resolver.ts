@@ -63,19 +63,19 @@ export function isSystemModelId(modelId: string): boolean {
 // These hosted models are absent from the pinned pi-ai registry.
 type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
+// Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
+const anthropicAdaptiveHostedFallback = {
+  contextWindow: 1_000_000,
+  reasoning: false,
+  headers: { "anthropic-beta": "" },
+  compat: { supportsTemperature: false },
+};
 const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-5.6-sol": openAIHostedFallback,
   "gpt-5.6-terra": openAIHostedFallback,
   "gpt-6-sol": openAIHostedFallback,
-  "claude-sonnet-5-5": {
-    contextWindow: 1_000_000,
-    // The Agent SDK sends an unsupported explicit thinking mode for reasoning
-    // models. Omit it so Sonnet uses the provider's adaptive thinking default.
-    reasoning: false,
-    // Both pinned SDKs otherwise opt into the legacy interleaved-thinking beta.
-    headers: { "anthropic-beta": "" },
-    compat: { supportsTemperature: false },
-  },
+  "claude-opus-5-5": anthropicAdaptiveHostedFallback,
+  "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
 };
 
 /**
@@ -120,8 +120,8 @@ function buildFallbackModel(
   } as Model<Api>;
 }
 
-/** Pick the first available system model by provider priority (env-var present). */
-function getDefaultSystemModel(): {
+/** Pick an available provider, optionally preferring a model within its catalog. */
+function getDefaultSystemModel(preferredModelId?: string): {
   modelId: string;
   piAIProvider: string;
   apiProtocol: string;
@@ -129,10 +129,11 @@ function getDefaultSystemModel(): {
   for (const adapter of PROVIDER_PRIORITY) {
     const sys = SYSTEM_MODELS.find((s) => s.piAIProvider === adapter && process.env[s.envVar]);
     if (sys && sys.models.length > 0) {
+      const model = sys.models.find((m) => m.id === preferredModelId) ?? sys.models[0];
       return {
-        modelId: sys.models[0].id,
+        modelId: model.id,
         piAIProvider: sys.piAIProvider,
-        apiProtocol: sys.models[0].apiProtocol || sys.apiProtocol,
+        apiProtocol: model.apiProtocol || sys.apiProtocol,
       };
     }
   }
@@ -151,12 +152,13 @@ function getDefaultSystemModel(): {
 export function resolvePiModel(
   modelId: string | undefined,
   providerConfig: ProviderModelConfig | null,
+  preferredSystemModelId?: string,
 ): Model<Api> {
   // A decision model id would otherwise fall through to a system model below.
   if (modelId && isDecisionModelId(modelId)) {
     throw new Error(`Model "${modelId}" is a decision model and cannot run as a chat model`);
   }
-  const defaultSystemModel = !modelId ? getDefaultSystemModel() : null;
+  const defaultSystemModel = !modelId ? getDefaultSystemModel(preferredSystemModelId) : null;
   const effectiveModelId = modelId || defaultSystemModel?.modelId || "claude-sonnet-4-5";
 
   // 1. BYOK
