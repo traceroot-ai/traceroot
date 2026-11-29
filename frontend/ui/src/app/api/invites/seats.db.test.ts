@@ -10,9 +10,12 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@traceroot/core", async (load) => {
   const actual = await load<typeof import("@traceroot/core")>();
-  state.db = new actual.PrismaClient({
-    datasourceUrl: process.env.WORKSPACE_SEATS_TEST_DATABASE_URL ?? "postgresql://unused/unused",
-  });
+  const url = new URL(
+    process.env.WORKSPACE_SEATS_TEST_DATABASE_URL ?? "postgresql://unused/unused",
+  );
+  // The held transaction, five requests, and polling each need a connection.
+  url.searchParams.set("connection_limit", "10");
+  state.db = new actual.PrismaClient({ datasourceUrl: url.toString() });
   return { ...actual, prisma: state.db };
 });
 vi.mock("@/lib/support/route-guard", () => ({
