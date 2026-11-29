@@ -1157,7 +1157,9 @@ class TestInternalTraceIngest:
 
 
     @pytest.mark.parametrize("path", [URL, AGENT_URL])
-    def test_rejects_request_body_over_byte_cap(self, path, client, secret, mock_ch, monkeypatch):
+    def test_rejects_request_body_over_byte_cap(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
         monkeypatch.setattr(settings.ingest, "max_request_bytes", 8)
         response = client.post(
             path,
@@ -1170,7 +1172,9 @@ class TestInternalTraceIngest:
         mock_ch.insert_traces_batch.assert_not_called()
 
     @pytest.mark.parametrize("path", [URL, AGENT_URL])
-    def test_rejects_chunked_body_over_byte_cap(self, path, client, secret, mock_ch, monkeypatch):
+    def test_rejects_chunked_body_over_byte_cap(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
         monkeypatch.setattr(settings.ingest, "max_request_bytes", 16)
 
         def chunks():
