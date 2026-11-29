@@ -207,7 +207,7 @@ class TestApiQueuesTheReceiveTime:
         before = datetime.now(UTC)
         response = client.post(
             "/api/v1/public/traces",
-            content=b"protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         after = datetime.now(UTC)
@@ -231,7 +231,7 @@ class TestApiQueuesTheReceiveTime:
         client, task = api
         client.post(
             "/api/v1/public/traces",
-            content=b"protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         received_at = task.delay.call_args.kwargs["received_at"]

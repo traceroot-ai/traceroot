@@ -79,6 +79,7 @@ describe("POST /api/internal/validate-api-key", () => {
       projectName: "My Project",
       workspaceId: "ws-456",
       workspaceName: "My Workspace",
+      keyId: "key-1",
       keyName: "CI key",
       keyHint: "tr-d0a3-57e3",
       scope: "ingest",

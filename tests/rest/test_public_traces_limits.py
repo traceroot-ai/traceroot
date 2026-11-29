@@ -235,9 +235,11 @@ def _chunks(total: int, size: int = 256):
 class TestRequestSizeLimit:
     def test_body_at_the_cap_is_accepted(self, ingest):
         client, s3, task = ingest
-        response = client.post(INGEST_URL, content=b"x" * REQUEST_CAP, headers=PROTOBUF)
+        response = client.post(
+            INGEST_URL, content=b"\x0a\x00" * (REQUEST_CAP // 2), headers=PROTOBUF
+        )
         assert response.status_code == 200
-        assert _staged_body(s3) == b"x" * REQUEST_CAP
+        assert _staged_body(s3) == b"\x0a\x00" * (REQUEST_CAP // 2)
         task.delay.assert_called_once()
 
     def test_body_over_the_cap_is_413(self, ingest):
@@ -282,7 +284,7 @@ class TestRequestSizeLimit:
 class TestUnzippedSizeLimit:
     def test_gzip_under_the_cap_is_accepted(self, ingest):
         client, s3, _ = ingest
-        body = gzip.compress(b"y" * UNZIPPED_CAP)
+        body = gzip.compress(b"\x0a\x00" * (UNZIPPED_CAP // 2))
         response = client.post(INGEST_URL, content=body, headers=GZIP_PROTOBUF)
         assert response.status_code == 200
         assert _staged_body(s3) == body

@@ -104,6 +104,7 @@ class TestAuthenticateApiKey:
                     "workspaceName": "My Workspace",
                     "keyName": "CI key",
                     "keyHint": "tr_ab…yz",
+                    "keyId": "key-123",
                     "billingPlan": "pro",
                     "ingestionBlocked": False,
                 },
@@ -114,6 +115,7 @@ class TestAuthenticateApiKey:
         assert result.workspace_name == "My Workspace"
         assert result.key_name == "CI key"
         assert result.key_hint == "tr_ab…yz"
+        assert result.key_id == "key-123"
 
     @respx.mock
     async def test_valid_key_without_identity_defaults_to_none(self):
@@ -133,6 +135,7 @@ class TestAuthenticateApiKey:
         result = await authenticate_api_key("Bearer test-api-key")
         assert result.project_name is None
         assert result.key_hint is None
+        assert result.key_id is None
 
     async def test_missing_header(self):
         with pytest.raises(HTTPException) as exc_info:

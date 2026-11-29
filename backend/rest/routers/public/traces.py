@@ -1,11 +1,12 @@
 """Public traces endpoint for OTEL ingestion.
 
 This endpoint receives OTLP trace data from SDKs and:
-1. Stores the request body to S3/MinIO exactly as received (durable buffer)
-2. Enqueues a Celery task with S3 reference for async processing
+1. Validates the batch within the ingest size and structural budgets
+2. Stores the request body to S3/MinIO exactly as received (durable buffer)
+3. Enqueues a Celery task with S3 reference for async processing
 
 The endpoint accepts OTLP protobuf format only:
-- application/x-protobuf: Stored as sent; the ingest worker decodes it
+- application/x-protobuf: Validated up front, then stored as sent
 
 Authentication is via API key in the Authorization header:
     Authorization: Bearer <api_key>
@@ -16,6 +17,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from google.protobuf.message import DecodeError
 from pydantic import BaseModel
 
 from ee.license import is_billing_enabled
@@ -31,8 +33,10 @@ from rest.routers.public.deps import (
 )
 from rest.routers.public.request_body import read_capped_body
 from rest.services.s3 import get_s3_service
-from shared.bounded_gzip import GzipTooLargeError, iter_gunzip
+from shared.bounded_gzip import GzipTooLargeError, gunzip
 from shared.config import settings
+from shared.otlp import parse_otlp_protobuf
+from worker.batch_budget import BudgetExceededError, check_batch_budget
 from worker.ingest_tasks import process_s3_traces
 
 __all__ = ["AuthResult", "KeyAuth", "authenticate_api_key", "router"]
@@ -59,8 +63,8 @@ def _body_too_large(detail: str) -> HTTPException:
 def _is_gzipped(content_encoding: str) -> bool:
     """Read ``Content-Encoding``, refusing any coding the worker can't undo.
 
-    The body is stored as sent and only the worker decodes it, from the key's
-    suffix, so the only codings accepted are none and a single gzip layer
+    The body is stored as sent and the worker uses the key's suffix to decode
+    it, so the only codings accepted are none and a single gzip layer
     (``x-gzip`` is the same coding). Anything else would be stored only to fail
     in the worker, so it gets 400 here, which an exporter does not retry.
 
@@ -91,7 +95,7 @@ class IngestResponse(BaseModel):
     """Response for trace ingestion."""
 
     status: str
-    file_key: str
+    receipt_id: str
 
 
 @router.post("", response_model=IngestResponse, operation_id="ingest_traces")
@@ -104,11 +108,9 @@ async def ingest_traces(
     """Ingest OTLP trace data.
 
     Accepts OTLP protobuf format only (optionally gzip compressed).
-    The body is stored in S3 exactly as received and decoded asynchronously,
-    so a 200 means the batch was stored and queued, not that it decoded.
-
-    S3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz
-    (``.pb`` when the body is not gzip-compressed)
+    The batch is validated before storage, then stored as received and queued
+    for asynchronous processing. A 200 acknowledges storage and queueing, not
+    completion. The receipt identifies the batch without exposing its storage key.
 
     Size limits: by default the body may be at most 16 MiB as sent and 32 MiB
     once unzipped. A larger request gets 413.
@@ -168,22 +170,35 @@ async def ingest_traces(
             detail="Empty request body",
         )
 
-    # 2. A gzip body must unzip cleanly within the cap. The output is only
-    #    counted, never kept: the worker decodes the batch from the body as sent.
+    # 2. Validate the decoded bytes, retaining the original body for storage.
+    payload = body
     if gzipped:
         try:
-            for _ in iter_gunzip(body, settings.ingest.max_unzipped_bytes):
-                pass
+            payload = gunzip(body, settings.ingest.max_unzipped_bytes)
         except GzipTooLargeError as e:
             raise _body_too_large(
                 f"Decompressed request body exceeds {settings.ingest.max_unzipped_bytes} bytes"
             ) from e
         except Exception as e:
-            logger.warning(f"Failed to decompress gzip: {e}")
+            logger.warning("Invalid ingest gzip: project_id=%s key_id=%s", project_id, auth.key_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid gzip payload",
             ) from e
+
+    try:
+        check_batch_budget(payload, settings.ingest.max_spans, settings.ingest.max_objects)
+        parse_otlp_protobuf(payload)
+    except BudgetExceededError as e:
+        logger.warning("Ingest budget exceeded: project_id=%s key_id=%s", project_id, auth.key_id)
+        raise _body_too_large(str(e)) from e
+    except DecodeError as e:
+        logger.warning("Invalid ingest protobuf: project_id=%s key_id=%s", project_id, auth.key_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OTLP protobuf payload",
+        ) from e
+    del payload
 
     # 3. Generate S3 key (time-partitioned); the suffix tells the worker the format
     file_id = str(uuid.uuid4())
@@ -199,12 +214,17 @@ async def ingest_traces(
         s3_service = get_s3_service()
         s3_service.ensure_bucket_exists()
         s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
-        logger.info(f"Stored OTLP batch to {s3_key} for project {project_id}")
+        logger.info(
+            "Stored validated OTLP batch %s for project %s key_id=%s",
+            s3_key,
+            project_id,
+            auth.key_id,
+        )
     except Exception as e:
         logger.error(f"Failed to upload OTLP batch to S3: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Storage error: {e}",
+            detail="Could not store the batch",
         ) from e
 
     # 5. Enqueue Celery task for async processing (S3 reference only, not full payload)
@@ -225,4 +245,4 @@ async def ingest_traces(
         ) from e
 
     # 6. Return success (async processing happens in background)
-    return IngestResponse(status="ok", file_key=s3_key)
+    return IngestResponse(status="ok", receipt_id=file_id)

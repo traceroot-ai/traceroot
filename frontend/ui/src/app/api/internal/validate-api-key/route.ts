@@ -83,6 +83,7 @@ export async function POST(request: NextRequest) {
     projectName: accessKey.project.name,
     workspaceId: accessKey.project.workspace.id,
     workspaceName: accessKey.project.workspace.name,
+    keyId: accessKey.id,
     keyName: accessKey.name ?? null,
     keyHint: accessKey.keyHint,
     // Reported so the Python service can enforce scope on its own routes, which

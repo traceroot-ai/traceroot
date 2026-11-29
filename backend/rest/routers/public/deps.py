@@ -284,6 +284,8 @@ class AuthResult:
     workspace_name: str | None = None
     key_name: str | None = None
     key_hint: str | None = None
+    # Internal, non-secret identifier for attributing ingest validation outcomes.
+    key_id: str | None = None
     # What the authenticating key may do, as the control plane reported it and
     # ``parse_scope`` narrowed it. Set only on the API-key path: a user
     # credential has no key scope — its authority is its project role — so this
@@ -422,6 +424,7 @@ async def authenticate_api_key(
         workspace_name=data.get("workspaceName"),
         key_name=data.get("keyName"),
         key_hint=data.get("keyHint"),
+        key_id=data.get("keyId"),
         # Narrowed, never taken as given: an unrecognised value and an absent
         # field both become ``ingest`` rather than a full-access grant. Unlike
         # the fields above, a malformed scope is deliberately NOT a 503 —
