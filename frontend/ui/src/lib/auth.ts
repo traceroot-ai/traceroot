@@ -9,7 +9,7 @@ import { DEVICE_CLIENT_IDS } from "@/lib/auth-clients";
 import { generateUserCode } from "@/lib/device-user-code";
 import { oauthDefaultResource } from "@/lib/oauth/default-resource";
 import { oauthImpersonationGuard } from "@/lib/oauth/impersonation-guard";
-import { oauthRefreshReuseLog } from "@/lib/oauth/refresh-reuse-log";
+import { oauthRefreshReuseGuard } from "@/lib/oauth/refresh-reuse-guard";
 import { mcpOAuthProviderOptions } from "@/lib/oauth/provider-options";
 import { trustedProxyCidrs } from "@/lib/trusted-proxies";
 import { createAccessControl } from "better-auth/plugins/access";
@@ -224,7 +224,7 @@ export const auth = betterAuth({
       ? [
           oauthImpersonationGuard(),
           oauthDefaultResource(env.MCP_RESOURCE_URL),
-          oauthRefreshReuseLog(),
+          oauthRefreshReuseGuard(),
           oauthProvider(mcpOAuthProviderOptions(env.MCP_RESOURCE_URL)),
         ]
       : []),

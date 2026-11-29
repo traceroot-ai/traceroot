@@ -13,7 +13,7 @@ vi.mock("@/lib/oauth/project-selection", () => ({
 }));
 
 import { oauthDefaultResource } from "./default-resource";
-import { oauthRefreshReuseLog, type RefreshTokenLookup } from "./refresh-reuse-log";
+import { oauthRefreshReuseGuard, type RefreshReuseStore } from "./refresh-reuse-guard";
 import { mcpOAuthProviderOptions } from "./provider-options";
 
 // Real better-auth handlers with the provider configured as in auth.ts, on an
@@ -24,8 +24,11 @@ const baseURL = "http://localhost:3000";
 const RESOURCE = "https://mcp.example.com/mcp";
 const SCOPE = "mcp:read offline_access";
 
+type Row = Record<string, unknown>;
+let tables: Record<string, Row[]>;
+
 function testAuth() {
-  const tables = {
+  tables = {
     user: [],
     session: [],
     account: [],
@@ -35,13 +38,25 @@ function testAuth() {
     oauthClientResource: [],
     oauthResource: [],
     oauthAccessToken: [],
-    oauthRefreshToken: [] as Awaited<ReturnType<RefreshTokenLookup>>[],
+    oauthRefreshToken: [],
     oauthConsent: [],
     oauthClientAssertion: [],
   };
-  // The reuse log reads the same rows the provider wrote, by their stored form.
-  const lookup: RefreshTokenLookup = async (stored) =>
-    tables.oauthRefreshToken.find((row) => (row as { token?: string })?.token === stored) ?? null;
+  // The reuse guard reads and deletes the same rows the provider wrote.
+  const store: RefreshReuseStore = {
+    lookup: async (stored) =>
+      (tables.oauthRefreshToken.find((row) => row.token === stored) as Awaited<
+        ReturnType<RefreshReuseStore["lookup"]>
+      >) ?? null,
+    revokeConnection: async (userId, clientId) => {
+      const consents = tables.oauthConsent;
+      for (let i = consents.length - 1; i >= 0; i--) {
+        if (consents[i].userId === userId && consents[i].clientId === clientId) {
+          consents.splice(i, 1);
+        }
+      }
+    },
+  };
   return betterAuth({
     baseURL,
     secret: "local-test-secret-012345678901234567890123",
@@ -50,7 +65,7 @@ function testAuth() {
     plugins: [
       jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }),
       oauthDefaultResource(RESOURCE),
-      oauthRefreshReuseLog(lookup),
+      oauthRefreshReuseGuard(store),
       oauthProvider(mcpOAuthProviderOptions(RESOURCE)),
     ],
   });
@@ -327,7 +342,7 @@ describe("a rotated refresh token", () => {
   }
 
   it("replays the same response when reused within the hour", async () => {
-    const { form, rotated } = await rotateOnce();
+    const { form, rotated, clientId } = await rotateOnce();
     vi.advanceTimersByTime(3_599_000);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const replayed = await token(form);
@@ -336,6 +351,7 @@ describe("a rotated refresh token", () => {
     );
     warn.mockRestore();
     expect(replayed.status).toBe(200);
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toHaveLength(1);
     expect(replayed.body).toMatchObject({
       access_token: rotated.access_token,
       refresh_token: rotated.refresh_token,
@@ -355,6 +371,9 @@ describe("a rotated refresh token", () => {
     warn.mockRestore();
     expect(reused.status).toBe(400);
     expect(reused.body.error).toBe("invalid_grant");
+    // The consent is what the backend checks on every request, so removing it
+    // stops the access token already issued, which nothing else can revoke.
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toEqual([]);
 
     const successor = await token({
       grant_type: "refresh_token",
