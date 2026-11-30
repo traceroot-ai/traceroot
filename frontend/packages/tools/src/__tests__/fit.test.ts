@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAX_VALUE_CHARS, fitToBudget } from "../fit.js";
+import { CURSOR_WITHHELD, DEFAULT_MAX_VALUE_CHARS, fitToBudget } from "../fit.js";
 
 const hint = "Ask for less and call again.";
 
@@ -34,7 +34,8 @@ describe("fitToBudget", () => {
     expect(parsed._truncated).toEqual({ data: 200 - parsed.data.length });
     // Smaller lists and scalars are left alone.
     expect(parsed.tags).toEqual(tags);
-    expect(parsed.next_cursor).toBe("abc");
+    // Following the cursor would skip the dropped rows.
+    expect(parsed.next_cursor).toBeNull();
   });
 
   it("reaches into nested lists with an indexed path", () => {
@@ -80,5 +81,36 @@ describe("fitToBudget", () => {
   it("encodes a scalar result as-is when it fits", () => {
     expect(fitToBudget("hello", 100).text).toBe('"hello"');
     expect(fitToBudget(null, 100).text).toBe("null");
+  });
+});
+
+describe("a page that lost items", () => {
+  const page = {
+    items: Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, body: "x".repeat(500) })),
+    next_cursor: "after-c19",
+  };
+
+  it("withholds next_cursor, which would skip the dropped items, and says what to do", () => {
+    const { value } = fitToBudget(page, 8_000, { hint: "Ask for less." });
+    const fitted = value as { items: unknown[]; next_cursor: unknown; _hint: string };
+    expect(fitted.items.length).toBeLessThan(20);
+    expect(fitted.next_cursor).toBeNull();
+    expect(fitted._hint).toBe(`Ask for less. ${CURSOR_WITHHELD}`);
+  });
+
+  it("keeps next_cursor when only strings were cut", () => {
+    const one = { items: [{ id: "c0", body: "x".repeat(20_000) }], next_cursor: "after-c0" };
+    const { value } = fitToBudget(one, 15_000, { hint: "Ask for less." });
+    expect((value as { next_cursor: unknown }).next_cursor).toBe("after-c0");
+  });
+});
+
+describe("a cut string", () => {
+  it("never ends on half of a surrogate pair", () => {
+    const value = { text: "a".repeat(199) + "😀".repeat(200) };
+    const { value: fitted } = fitToBudget(value, 600, { maxValueChars: 200 });
+    const text = (fitted as { text: string }).text;
+    expect(text.startsWith("a".repeat(199) + "…")).toBe(true);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text)).toBe(false);
   });
 });

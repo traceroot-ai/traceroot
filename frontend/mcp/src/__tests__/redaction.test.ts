@@ -178,3 +178,72 @@ describe("redactCredentials", () => {
     expect(redactions).toBe(0);
   });
 });
+
+describe("shapes the key pass cannot see", () => {
+  it("redacts run_sql cells by their column's name", () => {
+    const { value, redactions } = redact({
+      columns: [{ name: "trace_id" }, { name: "arrayElement(metadata, 'api_key')" }, { name: "n" }],
+      rows: [
+        ["t1", "plain-secret-value-456", 3],
+        ["t2", "", 4],
+      ],
+    });
+    expect(value.rows).toEqual([
+      ["t1", REDACTED, 3],
+      ["t2", "", 4],
+    ]);
+    expect(redactions).toBe(1);
+  });
+
+  it("leaves a table with no credential column untouched", () => {
+    const table = { columns: [{ name: "total_tokens" }], rows: [[12]] };
+    expect(redact(table).value).toBe(table);
+  });
+
+  it("redacts a credential in JSON too long to parse", () => {
+    const filler = "x".repeat(210_000);
+    const text = JSON.stringify({
+      headers: { "x-api-key": "plain-secret-value-789" },
+      body: filler,
+    });
+    const { value } = redact({ metadata: text });
+    expect(value.metadata).not.toContain("plain-secret-value-789");
+    expect(value.metadata).toContain(`"x-api-key":"${REDACTED}"`);
+  });
+
+  it.each([
+    ['{"headers":{"x-api-key":"AIzaSecret123"},"body":"cut off', "AIzaSecret123"],
+    ["authorization: bearer abcdefgh12345678", "abcdefgh12345678"],
+    ["GOOGLE_API_KEY=AIzaSecret456 HF_TOKEN=hf_secret789", "AIzaSecret456"],
+    ["GOOGLE_API_KEY=AIzaSecret456 HF_TOKEN=hf_secret789", "hf_secret789"],
+    ["api_key=tr-1234-abcd", "tr-1234-abcd"],
+    ["password: hunter2", "hunter2"],
+  ])("redacts a named credential in free text: %s", (text, secret) => {
+    expect(redact({ log: text }).value.log).not.toContain(secret);
+  });
+
+  it.each(["token_count=12", '"total_tokens": 3', '"max_tokens": 100', "monkey=banana"])(
+    "keeps a count or an unrelated name in free text: %s",
+    (text) => {
+      expect(redact({ log: text }).value.log).toBe(text);
+    },
+  );
+
+  it("replaces a value nested too deep to inspect instead of failing", () => {
+    let nested: unknown = { password: "deep-secret" };
+    for (let i = 0; i < 2000; i++) nested = { child: nested };
+    expect(() => redact({ nested })).not.toThrow();
+    expect(JSON.stringify(redact({ nested }).value)).not.toContain("deep-secret");
+  });
+});
+
+describe("redaction time", () => {
+  it.each([
+    ["scheme characters with no ://", "ab-".repeat(70_000)],
+    ["name characters with no separator", "a_".repeat(100_000)],
+  ])("stays linear on a long run of %s", (_name, text) => {
+    const started = performance.now();
+    redact({ log: text });
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});

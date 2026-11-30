@@ -111,6 +111,32 @@ describe("checkArguments", () => {
     expect(message).toContain('- filters[0]: unknown field "extra"');
   });
 
+  it("names a union's accepted tags, and the closest, when the value claims none of them", () => {
+    const result = checkArguments("list_traces", schema, {
+      trace_id: "t1",
+      filters: [{ field: "duration", value: 5 }],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain(
+      'filters[0].field: must be one of "status", "duration_ms", got "duration"; did you mean "duration_ms"?',
+    );
+    expect(result.message).not.toContain("does not match any accepted shape");
+  });
+
+  it("explains a union without a shared tag by the branch with the fewest problems", () => {
+    const loose: InputSchema = {
+      type: "object",
+      properties: { when: { anyOf: [{ type: "string", minLength: 3 }, { type: "integer" }] } },
+      required: [],
+    };
+    const result = checkArguments("t", loose, { when: "ab" });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).not.toContain("does not match any accepted shape");
+    expect(result.message).toContain("when");
+  });
+
   it("unwraps arguments sent inside a single wrapper object", () => {
     for (const key of ["arguments", "params", "input", "args"]) {
       expect(checkArguments("get_trace", schema, { [key]: { trace_id: "t1" } })).toEqual({
@@ -147,5 +173,12 @@ describe("checkArguments", () => {
     expect(
       describeShape({ type: "object", properties: {}, required: [], additionalProperties: false }),
     ).toBe("{}");
+  });
+});
+
+describe("inherited property names", () => {
+  it.each(["toString", "constructor", "__proto__"])("calls %s an unknown argument", (name) => {
+    const result = checkArguments("get_trace", schema, JSON.parse(`{"trace_id":"t1","${name}":1}`));
+    expect(result.ok).toBe(false);
   });
 });

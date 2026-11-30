@@ -280,7 +280,9 @@ describe("toMcpTool", () => {
       expect(isError).toBeUndefined();
       expect(text.length).toBeLessThanOrEqual(1_500);
       const parsed = JSON.parse(text);
-      expect(parsed.next_cursor).toBe("c2");
+      // Items were dropped, so the cursor that would skip them is withheld.
+      expect(parsed.next_cursor).toBeNull();
+      expect(parsed._hint).toContain("Call this page again with a smaller limit");
       expect(parsed._truncated.data).toBe(40 - parsed.data.length);
       expect(parsed._hint).toContain("over the 1500-character limit");
       expect(parsed._hint).toContain("a smaller limit");
