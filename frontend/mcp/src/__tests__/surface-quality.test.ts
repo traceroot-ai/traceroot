@@ -74,9 +74,9 @@ describe("every exposed tool", () => {
       tools.map((tool) => ({
         name: tool.name,
         title: tool.title,
+        description: tool.description,
         annotations: tool.annotations,
-        required: tool.inputSchema.required,
-        params: properties(tool).map(([name]) => name),
+        inputSchema: tool.inputSchema,
       })),
     ).toMatchSnapshot();
   });
