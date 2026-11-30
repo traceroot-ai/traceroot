@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Clock, Mail } from "lucide-react";
 import { FaSlack } from "react-icons/fa";
@@ -17,15 +17,9 @@ import {
   ALERT_WINDOWS,
   DEFAULT_ALERT_WINDOW,
   requiresExplicitHostedSource,
-  RCA_SYSTEM_DEFAULT_MODEL_ID,
   type AlertWindow,
 } from "@traceroot/core";
-import { getAvailableLLMModels, updateProject } from "@/lib/api";
-import {
-  chatModels,
-  flattenAvailableModels,
-  pickDefaultModel,
-} from "@/features/ai-assistant/lib/resolve-model";
+import { updateProject } from "@/lib/api";
 import { useProject } from "@/features/projects/hooks";
 import { useSlackStatus } from "@/features/integrations/hooks/useSlackIntegration";
 import {
@@ -42,16 +36,6 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
   const queryClient = useQueryClient();
   const { data: project, isLoading } = useProject(projectId);
   const { data: slack } = useSlackStatus(project?.workspace_id);
-  const workspaceId = project?.workspace_id;
-  const { data: llmModels, isPending: modelsPending } = useQuery({
-    queryKey: ["llm-models", workspaceId],
-    queryFn: () => getAvailableLLMModels(workspaceId!),
-    enabled: !!workspaceId,
-  });
-  const defaultModel = pickDefaultModel(
-    chatModels(flattenAvailableModels(llmModels, modelsPending)),
-    RCA_SYSTEM_DEFAULT_MODEL_ID,
-  );
 
   const [agentModelSelection, setAgentModelSelection] = useState<ModelSelection>({
     model: "",
@@ -144,7 +128,6 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
             <ModelSelector
               value={agentModelSelection}
               onChange={setAgentModelSelection}
-              defaultModelId={defaultModel?.source === "system" ? defaultModel.id : undefined}
               workspaceId={project?.workspace_id}
               allowModelOnlyMatch={
                 project?.rca_source === "system" ||

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { RCA_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import { getAvailableLLMModels } from "@/lib/api";
 import {
   chatModels,
@@ -32,7 +31,7 @@ export function AgentModelLink({ projectId, rcaModel, workspaceId }: AgentModelL
       const match = models.find((m) => m.id === rcaModel);
       return match?.label ?? rcaModel;
     }
-    const pick = pickDefaultModel(models, RCA_SYSTEM_DEFAULT_MODEL_ID);
+    const pick = pickDefaultModel(models);
     return pick?.label ?? pick?.id ?? "Default";
   })();
 

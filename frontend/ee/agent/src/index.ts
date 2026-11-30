@@ -3,7 +3,6 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
-import { RCA_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   createSession,
@@ -342,7 +341,6 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
       systemPrompt,
       tools,
       model: body.model,
-      defaultModelId: ownedSession.userId === null ? RCA_SYSTEM_DEFAULT_MODEL_ID : undefined,
       providerName: body.providerName,
       source: body.source,
     }));

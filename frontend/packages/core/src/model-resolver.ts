@@ -120,8 +120,8 @@ function buildFallbackModel(
   } as Model<Api>;
 }
 
-/** Pick an available provider, optionally preferring a model within its catalog. */
-function getDefaultSystemModel(preferredModelId?: string): {
+/** Pick the first available system model by provider priority (env-var present). */
+function getDefaultSystemModel(): {
   modelId: string;
   piAIProvider: string;
   apiProtocol: string;
@@ -129,11 +129,10 @@ function getDefaultSystemModel(preferredModelId?: string): {
   for (const adapter of PROVIDER_PRIORITY) {
     const sys = SYSTEM_MODELS.find((s) => s.piAIProvider === adapter && process.env[s.envVar]);
     if (sys && sys.models.length > 0) {
-      const model = sys.models.find((m) => m.id === preferredModelId) ?? sys.models[0];
       return {
-        modelId: model.id,
+        modelId: sys.models[0].id,
         piAIProvider: sys.piAIProvider,
-        apiProtocol: model.apiProtocol || sys.apiProtocol,
+        apiProtocol: sys.models[0].apiProtocol || sys.apiProtocol,
       };
     }
   }
@@ -152,13 +151,12 @@ function getDefaultSystemModel(preferredModelId?: string): {
 export function resolvePiModel(
   modelId: string | undefined,
   providerConfig: ProviderModelConfig | null,
-  preferredSystemModelId?: string,
 ): Model<Api> {
   // A decision model id would otherwise fall through to a system model below.
   if (modelId && isDecisionModelId(modelId)) {
     throw new Error(`Model "${modelId}" is a decision model and cannot run as a chat model`);
   }
-  const defaultSystemModel = !modelId ? getDefaultSystemModel(preferredSystemModelId) : null;
+  const defaultSystemModel = !modelId ? getDefaultSystemModel() : null;
   const effectiveModelId = modelId || defaultSystemModel?.modelId || "claude-sonnet-4-5";
 
   // 1. BYOK
