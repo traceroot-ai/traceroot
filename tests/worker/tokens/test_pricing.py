@@ -272,6 +272,7 @@ XAI_MODEL_CASES = [
     ("x-ai/grok-4.7", "grok-4.7"),
     ("global.xai.grok-4.7", "grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
+    ("grok-4.7-latest", "grok-4.7"),
 ]
 
 # (pattern owner, id it must not absorb): adjacent versions, a longer version, -fast variants.
