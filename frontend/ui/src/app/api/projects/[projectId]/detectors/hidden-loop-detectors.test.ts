@@ -42,12 +42,12 @@ describe("detector reads skip Loop detectors", () => {
     await list(req(""), params);
     expect(prismaMock.detector.findMany.mock.calls[0][0].where).toEqual({
       projectId: "proj-1",
-      template: { not: "loop" },
+      owner: "user",
     });
     await list(req("?search_query=daily"), params);
     expect(prismaMock.detector.findMany.mock.calls[1][0].where).toMatchObject({
       projectId: "proj-1",
-      template: { not: "loop" },
+      owner: "user",
     });
   });
 
@@ -60,7 +60,7 @@ describe("detector reads skip Loop detectors", () => {
     expect(prismaMock.detector.findFirst.mock.calls[0][0].where).toEqual({
       id: "det-loop",
       projectId: "proj-1",
-      template: { not: "loop" },
+      owner: "user",
     });
   });
 });

@@ -17,7 +17,7 @@ import {
   detectorModelProblem,
   listWorkspaceModels,
 } from "@traceroot/core";
-import { USER_DETECTOR_WHERE, reservedDetectorProblem } from "@traceroot/core/loops/pure";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { z } from "zod";
 import { isNameCollision, isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { captureDetectorCreated, type CreatedDetector } from "@/lib/detector-created-event";
@@ -184,12 +184,6 @@ export async function createDetector(input: {
         };
       }
       const { name, template, detectionSource, enableRca, enableSignals, enabled } = parsed.data;
-      // Before the idempotent lookup, which would otherwise hand back a Loop's
-      // hidden detector by name.
-      const reserved = reservedDetectorProblem(parsed.data);
-      if (reserved !== null) {
-        return { result: { ok: false, status: 400, error: reserved } };
-      }
       let prompt = parsed.data.prompt;
       let outputSchema = parsed.data.outputSchema;
       if (prompt === undefined) {
@@ -227,7 +221,7 @@ export async function createDetector(input: {
       // findFirst is the fast path; uq_detector_project_name is the backstop
       // that makes the idempotency atomic under concurrency.
       const existing = await tx.detector.findFirst({
-        where: { projectId: input.projectId, name },
+        where: { projectId: input.projectId, name, ...USER_DETECTOR_WHERE },
         select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
       });
       if (existing) {
@@ -295,7 +289,7 @@ export async function createDetector(input: {
     // answer idempotently, exactly as the fast path would have. The create
     // only ran after validation, so the parsed name is the raw input name.
     const raced = await prisma.detector.findFirst({
-      where: { projectId: input.projectId, name: input.name },
+      where: { projectId: input.projectId, name: input.name, ...USER_DETECTOR_WHERE },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     if (!raced) throw e;
@@ -407,12 +401,6 @@ export async function updateDetector(input: {
         include: { trigger: true },
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
-      // Only a new name is checked, so an existing detector named "loop:…" can
-      // still be edited with its name sent back unchanged.
-      if (patch.name !== undefined && patch.name !== existing.name) {
-        const reserved = reservedDetectorProblem({ name: patch.name });
-        if (reserved !== null) return { result: { ok: false, status: 400, error: reserved } };
-      }
 
       const { changed, data } = diffPatch(patch, {
         ...existing,

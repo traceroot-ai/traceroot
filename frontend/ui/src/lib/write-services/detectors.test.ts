@@ -161,23 +161,6 @@ describe("createDetector", () => {
     });
   });
 
-  it("rejects the Loop template and a loop: name with 400, before the idempotent lookup", async () => {
-    mockAccess();
-    expect(await run({ template: "loop" })).toEqual({
-      ok: false,
-      status: 400,
-      error: 'template "loop" is reserved for loops',
-    });
-    // A Loop's hidden detector has this name; the lookup must not return it.
-    expect(await run({ name: "loop:Checkout" })).toEqual({
-      ok: false,
-      status: 400,
-      error: 'name must not start with "loop:", which is reserved for loops',
-    });
-    expect(tx.detector.findFirst).not.toHaveBeenCalled();
-    expect(tx.detector.create).not.toHaveBeenCalled();
-  });
-
   it("rejects a whitespace-only prompt with 400", async () => {
     mockAccess();
     const r = await run({ prompt: "  " });
@@ -416,7 +399,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(tx.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(tx.detector.create).not.toHaveBeenCalled();
@@ -431,7 +414,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(root.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(root.auditLog.create).not.toHaveBeenCalled();

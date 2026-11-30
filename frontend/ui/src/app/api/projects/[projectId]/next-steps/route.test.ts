@@ -34,7 +34,7 @@ vi.mock("@/lib/first-trace-backfill", () => ({
   resolveFirstTraceReceiveTime: (...args: unknown[]) => resolveMock(...args),
 }));
 
-import { USER_DETECTOR_WHERE } from "@traceroot/core/loops/pure";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { GET } from "./route";
 
 const call = () =>

@@ -11,9 +11,8 @@ import { PlanType, prisma } from "@traceroot/core";
 import {
   SIGNAL_STATUSES,
   listSignals,
+  readSignalSource,
   recentSignalHits,
-  signalSources,
-  sourceOf,
 } from "@traceroot/core/signals";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { clampStartAfter } from "@/lib/server/retention";
@@ -99,17 +98,14 @@ async function readOne(projectId: string, signalId: string) {
     },
   });
   if (!signal) return null;
-  const [sources, hits] = await Promise.all([
-    // Signals keep no relation to detectors (a detector can be deleted first).
-    signalSources(prisma, [signal.detectorId]),
+  const [sourceFields, hits] = await Promise.all([
+    readSignalSource(prisma, signal.detectorId),
     recentHits(projectId, signal.id),
   ]);
-  const source = sourceOf(sources, signal.detectorId);
   return {
     id: signal.id,
     detectorId: signal.detectorId,
-    detectorName: source.kind === "detector" ? source.name : null,
-    source,
+    ...sourceFields,
     title: signal.title,
     status: signal.status,
     hitCount: signal.hitCount,

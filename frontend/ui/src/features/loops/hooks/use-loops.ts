@@ -20,7 +20,7 @@ import {
   type ResolvedModel,
 } from "@/features/ai-assistant/lib/resolve-model";
 import { broadcastQueryInvalidation } from "@/lib/cross-tab-sync";
-import { ApiError } from "@/lib/api/client";
+import { fetchNextApi } from "@/lib/api/client";
 
 export type Loop = LoopSummaryDto;
 
@@ -72,37 +72,17 @@ export const loopKeys = {
   memory: (projectId: string) => ["loops", "memory", projectId] as const,
 };
 
-/** The route's `{ error }` (or a fallback) as an ApiError a form can show. */
-async function failFromResponse(res: Response, fallback: string): Promise<never> {
-  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-  throw new ApiError(res.status, typeof body.error === "string" ? body.error : fallback);
-}
-
 async function fetchLoopList(projectId: string, query: LoopListQuery): Promise<Paged<Loop>> {
   const params = new URLSearchParams();
   if (query.page !== undefined) params.set("page", String(query.page));
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.search_query) params.set("search_query", query.search_query);
   const qs = params.toString();
-  const res = await fetch(`/api/projects/${projectId}/loops${qs ? `?${qs}` : ""}`);
-  if (!res.ok) return failFromResponse(res, `Failed to fetch loops: ${res.status}`);
-  return res.json() as Promise<Paged<Loop>>;
+  return fetchNextApi<Paged<Loop>>(`/projects/${projectId}/loops${qs ? `?${qs}` : ""}`);
 }
 
 async function fetchLoop(projectId: string, loopId: string): Promise<Loop> {
-  const res = await fetch(`/api/projects/${projectId}/loops/${loopId}`);
-  if (!res.ok) return failFromResponse(res, `Failed to fetch loop: ${res.status}`);
-  return ((await res.json()) as { loop: Loop }).loop;
-}
-
-async function send<T>(url: string, method: string, body: unknown, fallback: string): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) return failFromResponse(res, `${fallback}: ${res.status}`);
-  return res.json() as Promise<T>;
+  return (await fetchNextApi<{ loop: Loop }>(`/projects/${projectId}/loops/${loopId}`)).loop;
 }
 
 /** After a Loop changes: every Loop read, in this tab and the others. */
@@ -146,12 +126,10 @@ export function useCreateLoop(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateLoopInput) =>
-      send<{ loop: Loop }>(
-        `/api/projects/${projectId}/loops`,
-        "POST",
-        input,
-        "Failed to create loop",
-      ),
+      fetchNextApi<{ loop: Loop }>(`/projects/${projectId}/loops`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
     onSuccess: () => invalidateLoopReads(queryClient),
   });
 }
@@ -160,12 +138,10 @@ export function useUpdateLoop(projectId: string, loopId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: UpdateLoopInput) =>
-      send<{ loop: Loop }>(
-        `/api/projects/${projectId}/loops/${loopId}`,
-        "PATCH",
-        input,
-        "Failed to update loop",
-      ),
+      fetchNextApi<{ loop: Loop }>(`/projects/${projectId}/loops/${loopId}`, {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      }),
     onSuccess: () => invalidateLoopReads(queryClient),
   });
 }
@@ -175,12 +151,10 @@ export function useSetLoopStatus(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { loopId: string; action: "pause" | "resume" }) =>
-      send<{ loop: Loop }>(
-        `/api/projects/${projectId}/loops/${input.loopId}/status`,
-        "POST",
-        { action: input.action },
-        "Failed to change status",
-      ),
+      fetchNextApi<{ loop: Loop }>(`/projects/${projectId}/loops/${input.loopId}/status`, {
+        method: "POST",
+        body: JSON.stringify({ action: input.action }),
+      }),
     onSuccess: () => invalidateLoopReads(queryClient),
   });
 }
@@ -189,12 +163,9 @@ export function useDeleteLoop(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (loopId: string) =>
-      send<{ deleted: true }>(
-        `/api/projects/${projectId}/loops/${loopId}`,
-        "DELETE",
-        undefined,
-        "Failed to delete loop",
-      ),
+      fetchNextApi<{ deleted: true }>(`/projects/${projectId}/loops/${loopId}`, {
+        method: "DELETE",
+      }),
     // The deleted loop's own reads (its detail, runs, memory) would only 404 if
     // refetched while its page navigates away: cancel them and mark them stale
     // without refetching, then refresh every other loop read.
@@ -223,15 +194,15 @@ export function useLoopRuns(
 ) {
   return useQuery({
     queryKey: loopKeys.runs(projectId, loopId, query),
-    queryFn: async (): Promise<Paged<LoopRunDto>> => {
+    queryFn: () => {
       const params = new URLSearchParams({
         page: String(query.page ?? 0),
         limit: String(query.limit ?? 50),
         ...(query.signalId ? { signal_id: query.signalId } : {}),
       });
-      const res = await fetch(`/api/projects/${projectId}/loops/${loopId}/runs?${params}`);
-      if (!res.ok) return failFromResponse(res, `Failed to fetch runs: ${res.status}`);
-      return res.json() as Promise<Paged<LoopRunDto>>;
+      return fetchNextApi<Paged<LoopRunDto>>(
+        `/projects/${projectId}/loops/${loopId}/runs?${params}`,
+      );
     },
     enabled: enabled && !!projectId && !!loopId,
     placeholderData: (prev) => prev,
@@ -247,11 +218,12 @@ export function useLoopRuns(
 export function useLoopRun(projectId: string, loopId: string, runId: string | null) {
   return useQuery({
     queryKey: loopKeys.run(projectId, loopId, runId),
-    queryFn: async (): Promise<LoopRunDto> => {
-      const res = await fetch(`/api/projects/${projectId}/loops/${loopId}/runs/${runId}`);
-      if (!res.ok) return failFromResponse(res, `Failed to fetch run: ${res.status}`);
-      return ((await res.json()) as { run: LoopRunDto }).run;
-    },
+    queryFn: async () =>
+      (
+        await fetchNextApi<{ run: LoopRunDto }>(
+          `/projects/${projectId}/loops/${loopId}/runs/${runId}`,
+        )
+      ).run,
     enabled: !!projectId && !!loopId && !!runId,
     refetchInterval: (q) => (isActiveRun(q.state.data) ? ACTIVE_RUN_POLL_MS : false),
   });
@@ -261,11 +233,8 @@ export function useLoopRun(projectId: string, loopId: string, runId: string | nu
 export function useLoopMemory(projectId: string) {
   return useQuery({
     queryKey: loopKeys.memory(projectId),
-    queryFn: async (): Promise<LoopMemoryDto[]> => {
-      const res = await fetch(`/api/projects/${projectId}/loop-memory`);
-      if (!res.ok) return failFromResponse(res, `Failed to fetch memory: ${res.status}`);
-      return ((await res.json()) as { data: LoopMemoryDto[] }).data;
-    },
+    queryFn: async () =>
+      (await fetchNextApi<{ data: LoopMemoryDto[] }>(`/projects/${projectId}/loop-memory`)).data,
     enabled: !!projectId,
   });
 }
@@ -275,12 +244,9 @@ export function useRunLoop(projectId: string, loopId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      send<{ run: LoopRunDto }>(
-        `/api/projects/${projectId}/loops/${loopId}/run`,
-        "POST",
-        undefined,
-        "Failed to start a run",
-      ),
+      fetchNextApi<{ run: LoopRunDto }>(`/projects/${projectId}/loops/${loopId}/run`, {
+        method: "POST",
+      }),
     onSuccess: () => invalidateLoopReads(queryClient),
     // Either answer can change the plan state (a refusal means the runs are used up), so the
     // workspace, which the plan banner and Run now read, is read again.

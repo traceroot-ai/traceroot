@@ -78,11 +78,7 @@ vi.mock("./schedule-section", async (importOriginal) => {
   };
 });
 
-import {
-  LOOP_INSTRUCTIONS_REQUIRED,
-  LOOP_NAME_TAKEN,
-  LOOP_NAME_TAKEN_BY_DETECTOR,
-} from "@traceroot/core/loops/pure";
+import { LOOP_INSTRUCTIONS_REQUIRED, LOOP_NAME_TAKEN } from "@traceroot/core/loops/pure";
 import { LoopForm, type LoopFormValues } from "./loop-form";
 import { loopModelDefaults } from "../hooks/use-loops";
 import type { LLMModelsResponse } from "@/lib/api";
@@ -306,20 +302,18 @@ describe("create", () => {
   });
 
   it("shows a taken name under the field, and any other failure beside the buttons", () => {
-    for (const taken of [LOOP_NAME_TAKEN, LOOP_NAME_TAKEN_BY_DETECTOR]) {
-      const { unmount } = render(
-        <LoopForm
-          projectId="p"
-          isPending={false}
-          error={new ApiError(409, taken)}
-          onSubmit={() => {}}
-          onCancel={() => {}}
-        />,
-      );
-      const message = screen.getByText(taken);
-      expect(message.closest("div")?.querySelector("input")).not.toBeNull(); // in the Name section
-      unmount();
-    }
+    const { unmount } = render(
+      <LoopForm
+        projectId="p"
+        isPending={false}
+        error={new ApiError(409, LOOP_NAME_TAKEN)}
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const message = screen.getByText(LOOP_NAME_TAKEN);
+    expect(message.closest("div")?.querySelector("input")).not.toBeNull(); // in the Name section
+    unmount();
     render(
       <LoopForm
         projectId="p"

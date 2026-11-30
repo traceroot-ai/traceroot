@@ -66,7 +66,7 @@ const signalDetail = vi.hoisted(() => ({
     id: "sig-1",
     detectorId: "det-1",
     detectorName: "Det" as string | null,
-    source: { kind: "detector", id: "det-1", name: "Det" } as SignalSource,
+    source: { kind: "detector" } as SignalSource,
     title: "Tool times out",
     status: "open",
     hitCount: 1,
@@ -155,7 +155,7 @@ afterEach(() => {
   signalDetail.signal.rcaHistory = [];
   signalDetail.grouping = false;
   signalDetail.signal.detectorName = "Det";
-  signalDetail.signal.source = { kind: "detector", id: "det-1", name: "Det" };
+  signalDetail.signal.source = { kind: "detector" };
   signalDetail.hitSeries = [];
   chart.rows = [];
   useLoopRuns.mockClear();
@@ -281,9 +281,8 @@ describe("SignalDetailPanel provenance", () => {
     signalDetail.signal.detectorName = null;
     signalDetail.signal.source = {
       kind: "loop",
-      id: "loop-1",
-      name: "Coding agents",
-      detectorId: "det-1",
+      loopId: "loop-1",
+      loopName: "Coding agents",
     };
     renderPanel();
     const link = screen.getByRole("link", { name: /Found by loop Coding agents/ });
@@ -302,9 +301,8 @@ describe("SignalDetailPanel provenance", () => {
     signalDetail.signal.detectorName = null;
     signalDetail.signal.source = {
       kind: "loop",
-      id: "loop-1",
-      name: "Coding agents",
-      detectorId: "det-1",
+      loopId: "loop-1",
+      loopName: "Coding agents",
     };
     useLoopRuns.mockReturnValue({
       data: { data: [{ id: "run-12", seq: 12 }], meta: { page: 0, limit: 3, total: 1 } },
@@ -397,9 +395,8 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     signalDetail.signal.detectorName = null;
     signalDetail.signal.source = {
       kind: "loop",
-      id: "loop-1",
-      name: "Coding agents",
-      detectorId: "det-1",
+      loopId: "loop-1",
+      loopName: "Coding agents",
     };
     // A Loop's detector checks no traces, so the route sends no unaffected count.
     signalDetail.hitSeries = [
@@ -431,7 +428,7 @@ describe("SignalDetailPanel for a Loop's signal", () => {
 
   it("says a deleted Loop found it, and still counts example traces", () => {
     loopSignal();
-    signalDetail.signal.source = { kind: "deletedLoop", detectorId: "det-1" };
+    signalDetail.signal.source = { kind: "deleted_loop" };
     renderPanel();
     expect(screen.getByText("Found by a deleted loop")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Found by loop/ })).toBeNull();

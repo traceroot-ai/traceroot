@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@traceroot/core";
-import { USER_DETECTOR_WHERE } from "@traceroot/core/loops/pure";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { errorResponse, requireAuth, requireProjectAccess } from "@/lib/auth-helpers";
 import { resolveFirstTraceReceiveTime } from "@/lib/first-trace-backfill";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";

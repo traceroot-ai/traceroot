@@ -121,9 +121,6 @@ export const LOOP_INSTRUCTIONS_REQUIRED =
 
 /** Why a create or rename is refused: another Loop has the name. The form shows it under Name. */
 export const LOOP_NAME_TAKEN = "A loop with this name already exists";
-/** Why a create or rename is refused: a user detector already has the Loop's detector name. */
-export const LOOP_NAME_TAKEN_BY_DETECTOR =
-  'A detector already has this name with the "loop:" prefix; rename that detector to use this name';
 
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";

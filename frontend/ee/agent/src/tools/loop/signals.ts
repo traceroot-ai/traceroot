@@ -31,7 +31,7 @@ interface SignalRow {
   title?: string;
   status?: string;
   detectorName?: string | null;
-  source?: { kind?: string; name?: string | null } | null;
+  source?: { kind?: string; loopName?: string | null } | null;
   hitCount?: number;
   reopenCount?: number;
   firstSeenAt?: string;
@@ -42,8 +42,8 @@ interface SignalRow {
 }
 
 function source(s: SignalRow): string {
-  if (s.source?.kind === "loop" && s.source.name) return `loop ${s.source.name}`;
-  if (s.source?.kind === "deletedLoop") return "a deleted loop";
+  if (s.source?.kind === "loop" && s.source.loopName) return `loop ${s.source.loopName}`;
+  if (s.source?.kind === "deleted_loop") return "a deleted loop";
   return s.detectorName ? `detector ${s.detectorName}` : "detector";
 }
 

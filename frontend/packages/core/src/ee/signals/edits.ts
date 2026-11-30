@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { lockSignalPartition } from "./partition-lock.ts";
-import { signalSources, sourceOf } from "./reads.ts";
+import { readSignalSource } from "./reads.ts";
 
 type Tx = Prisma.TransactionClient;
 
@@ -268,9 +268,7 @@ export async function requestSignalRca(
       select: { detectorId: true },
     });
     if (!found) return NOT_FOUND;
-    if (
-      sourceOf(await signalSources(tx, [found.detectorId]), found.detectorId).kind !== "detector"
-    ) {
+    if ((await readSignalSource(tx, found.detectorId)).source.kind !== "detector") {
       return {
         ok: false,
         status: 409,
