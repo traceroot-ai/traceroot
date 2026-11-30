@@ -42,13 +42,12 @@ export function mcpOAuthProviderOptions(resource: string) {
     // dropped connection, a retry, a second session refreshing later) gets the
     // same response again for this many seconds. Two refreshes in the same
     // instant are not covered: the slower one is refused. Reusing a rotated token
-    // after the window is
-    // treated as theft and revokes every token the assistant holds for the user
-    // (refresh-reuse-guard.ts also removes the connection, which is what stops
-    // the access tokens already issued). An hour, the access token's lifetime,
-    // so a client that missed one rotation keeps working until its next
-    // refresh. Every reuse is logged with its age to check this against real
-    // clients.
+    // after the window is treated as theft: the provider deletes every refresh
+    // token the assistant holds for the user, and the grant check
+    // (oauth-grant-access) then refuses the access tokens already issued. An
+    // hour, the access token's lifetime, so a client that missed one rotation
+    // keeps working until its next refresh. Every reuse is logged with its age
+    // (refresh-reuse-log.ts) to check this against real clients.
     refreshTokenReuseInterval: 3600,
     postLogin: {
       page: OAUTH_SELECT_PROJECT_PAGE,
