@@ -394,6 +394,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-cyber",
+    "modelName": "gpt-6-cyber",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-cyber)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00002,
+      "output": 0.0001,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.000025
+    }
+  },
+  {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
