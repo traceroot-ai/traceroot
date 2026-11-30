@@ -27,7 +27,7 @@ function checkWith(answer: (bearer: string) => { status: number; body?: unknown 
 }
 
 describe("CredentialCheck", () => {
-  it("asks the schema endpoint with the caller's bearer and no project", async () => {
+  it("asks the credential-check endpoint with the caller's bearer", async () => {
     const { check, fetchImpl } = checkWith(() => ({ status: 200, body: {} }));
     expect(await check.check("tr-key")).toEqual({ status: "accepted" });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -94,21 +94,11 @@ describe("CredentialCheck", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(5);
   });
 
-  it("turns an accepted credential invalid when a tool call is refused", async () => {
-    const { check, fetchImpl } = checkWith(() => ({ status: 200 }));
-    await check.check("tok");
-    check.markInvalid("tok");
-    expect((await check.check("tok")).status).toBe("invalid");
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
   it("never keeps the credential itself", async () => {
     const { check } = checkWith(() => ({ status: 401 }));
     const secret = "tr-very-secret-key";
     await check.check(secret);
-    check.markInvalid("another-secret");
     const held = JSON.stringify([...(check as unknown as { cache: Map<string, unknown> }).cache]);
     expect(held).not.toContain(secret);
-    expect(held).not.toContain("another-secret");
   });
 });

@@ -5,9 +5,7 @@
  * is answered 401 with a pointer to this server's metadata, which names the
  * authorization server to sign in with. The server does not verify OAuth tokens
  * itself: like an API key, a token is passed through to the backend, which
- * verifies it (see credential-check.ts for how its verdict becomes a 401). The
- * one thing read here is expiry, so an expired token gets the 401 that makes a
- * client refresh without a round trip to the backend.
+ * verifies it (see credential-check.ts for how its verdict becomes a 401).
  */
 
 /** The scope this server needs: read access to one project's data. */
@@ -118,21 +116,4 @@ export function challenge(
 /** Keep only the characters RFC 6750 allows in a quoted challenge parameter. */
 function quotable(text: string): string {
   return text.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "");
-}
-
-/**
- * True when the token is a JWT whose `exp` has passed. Only reads the claim to
- * decide which 401 to send; it proves nothing, and the backend verifies the token.
- */
-export function isExpiredJwt(token: string, now: number = Date.now()): boolean {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return false;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
-      exp?: unknown;
-    };
-    return typeof payload.exp === "number" && payload.exp * 1000 <= now;
-  } catch {
-    return false;
-  }
 }
