@@ -87,8 +87,8 @@ export function createApp(config: AppConfig): Hono {
     const authorization = ctx.requestInfo?.headers.get("authorization") ?? "";
     const bearer = bearerOf(authorization);
     return createServer(authorization, config, {
-      // A credential revoked since its check: the tool call already answered with
-      // an error, and the next request gets the 401.
+      // A credential revoked since its check: the request that saw it is
+      // answered with 401 (below), and so is every request after it.
       onUnauthorized: bearer ? () => credentials.markInvalid(bearer) : undefined,
       userAgent: ctx.requestInfo?.headers.get("user-agent") ?? undefined,
     });
@@ -142,16 +142,25 @@ export function createApp(config: AppConfig): Hono {
     // refresh or sign in. When the backend gives no answer (an outage), the
     // request goes on: the backend still checks every tool call, and an outage is
     // not a reason to make the user sign in again.
-    const verdict = await credentials.check(bearer);
-    if (verdict.status === "invalid") {
-      return c.json({ error: verdict.detail }, 401, {
-        "WWW-Authenticate": challenge(oauth, {
-          code: "invalid_token",
-          description: verdict.detail,
-        }),
+    const refuse = (detail: string) =>
+      c.json({ error: detail }, 401, {
+        "WWW-Authenticate": challenge(oauth, { code: "invalid_token", description: detail }),
       });
-    }
-    return mcp.fetch(c.req.raw);
+    const verdict = await credentials.check(bearer);
+    if (verdict.status === "invalid") return refuse(verdict.detail);
+
+    const response = await mcp.fetch(c.req.raw);
+    if (c.req.method !== "POST" || response.status !== 200) return response;
+    // A verdict is cached for a while, so a credential revoked since its check
+    // passes it, and the backend refuses the tool call instead. The SDK reports
+    // that as a tool error in a 200, which a client does not read as "sign in
+    // again". So the body is read to its end (a stateless POST's event stream
+    // closes after its one result) and, if a tool call found the credential
+    // refused, this request is answered with the 401 instead.
+    const body = await response.arrayBuffer();
+    const refused = credentials.invalidVerdict(bearer);
+    if (refused) return refuse(refused.detail);
+    return new Response(body, response);
   });
   return app;
 }

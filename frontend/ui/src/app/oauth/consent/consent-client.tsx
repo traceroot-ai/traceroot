@@ -17,7 +17,13 @@ import {
   type OAuthClientDisplay,
 } from "@/lib/oauth/client-display";
 
-type Selection = { projectName: string; workspaceName: string | null };
+type Selection = { projectId: string; projectName: string; workspaceName: string | null };
+
+async function currentProjectId(): Promise<string | null> {
+  const response = await fetch("/api/oauth/select-project");
+  const body = (await response.json()) as { selection?: Selection | null };
+  return body.selection?.projectId ?? null;
+}
 
 // What the mcp:read scope lets an assistant read in the chosen project.
 const READABLE =
@@ -62,6 +68,14 @@ export function ConsentClient({
     setPending(accept ? "allow" : "cancel");
     setError(null);
     try {
+      // Allow grants the project chosen in this browser session now, which another
+      // tab may have changed since this page loaded. Stop rather than grant a
+      // project this page did not show.
+      if (accept && (await currentProjectId()) !== selection?.projectId) {
+        setError("The project was changed in another tab. Reload this page to see it.");
+        setPending(null);
+        return;
+      }
       const { data, error: consentError } = await authClient.oauth2.consent({ accept });
       if (consentError || !data?.url) throw new Error("consent failed");
       if (accept) setDone(true);

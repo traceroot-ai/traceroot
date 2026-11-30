@@ -7,6 +7,8 @@ const grantAccessSchema = z.object({
   userId: z.string().min(1, "userId is required"),
   projectId: z.string().min(1, "projectId is required"),
   clientId: z.string().min(1, "clientId is required"),
+  // The token's `iat`, in seconds.
+  issuedAt: z.number().int().nonnegative({ message: "issuedAt is required" }),
 });
 
 // POST /api/internal/oauth-grant-access
@@ -17,7 +19,10 @@ const grantAccessSchema = z.object({
 // user has not revoked the connection, the client has not been disabled), and does
 // the user still belong to the project the token names. Answering per request is
 // what makes revoking a connection, or removing someone from a project, take
-// effect at once instead of when the token expires. Same response shape as
+// effect at once instead of when the token expires. The consent must also be
+// older than the token: Disconnect deletes it, and connecting again creates a new
+// one (re-consenting keeps the row and its createdAt), so a token issued before a
+// Disconnect never comes back to life. Same response shape as
 // user-project-access. A revoked grant is a 401, a lost membership a 403. Never log
 // ids.
 export async function POST(request: NextRequest) {
@@ -35,11 +40,13 @@ export async function POST(request: NextRequest) {
   if (!result.success) {
     return NextResponse.json({ error: result.error.issues[0].message }, { status: 400 });
   }
-  const { userId, projectId, clientId } = result.data;
+  const { userId, projectId, clientId, issuedAt } = result.data;
+  // `iat` is whole seconds, rounded down; the consent is stored to the millisecond.
+  const issuedBy = new Date((issuedAt + 1) * 1000);
 
   const [consent, client] = await Promise.all([
     prisma.oauthConsent.findFirst({
-      where: { userId, clientId, referenceId: projectId },
+      where: { userId, clientId, referenceId: projectId, createdAt: { lte: issuedBy } },
       select: { id: true },
     }),
     prisma.oauthClient.findUnique({ where: { clientId }, select: { disabled: true } }),

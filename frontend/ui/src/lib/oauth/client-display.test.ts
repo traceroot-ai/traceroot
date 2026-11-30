@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@traceroot/core", () => ({ prisma: {} }));
 
 import {
+  isKnownAssistant,
   CONTINUE_PATH,
   clientIdFromCallbackUrl,
   describeOAuthClient,
@@ -151,5 +152,20 @@ describe("workspaceSuffix", () => {
 
   it("has nothing to add without a workspace", () => {
     expect(workspaceSuffix("mcp-e2e", null)).toBeNull();
+  });
+});
+
+describe("isKnownAssistant", () => {
+  it("trusts only the known assistants' hosts, never a self-registered client", () => {
+    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai" })).toBe(true);
+    expect(isKnownAssistant({ name: "Cursor", verifiedHost: "cursor.com" })).toBe(true);
+    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai.evil.example" })).toBe(
+      false,
+    );
+    expect(isKnownAssistant({ name: "Gemini", verifiedHost: "storage.googleapis.com" })).toBe(
+      false,
+    );
+    expect(isKnownAssistant({ name: "Acme", verifiedHost: null })).toBe(false);
+    expect(isKnownAssistant(null)).toBe(false);
   });
 });
