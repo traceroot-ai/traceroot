@@ -974,3 +974,29 @@ describe("processTrace — notifications", () => {
     vi.unstubAllEnvs();
   });
 });
+
+
+describe("handleDetectorRunJob — span download retries (#3434)", () => {
+  it("rethrows without writing failed run rows while attempts remain", async () => {
+    mockFetches(60_000, '{"span":1}\n');
+    const err = new Error("503 Service Unavailable");
+    mockDownloadSpans.mockRejectedValueOnce(err);
+    const job = makeJob({ attemptsMade: 0, opts: { attempts: 5 } } as Partial<Job<DetectorRunJob>>);
+
+    await expect(handleDetectorRunJob(job)).rejects.toBe(err);
+    expect(mockWriteRun).not.toHaveBeenCalled();
+  });
+
+  it("writes failed run rows and rethrows on the final attempt", async () => {
+    mockFetches(60_000, '{"span":1}\n');
+    const err = new Error("503 Service Unavailable");
+    mockDownloadSpans.mockRejectedValueOnce(err);
+    const job = makeJob({ attemptsMade: 4, opts: { attempts: 5 } } as Partial<Job<DetectorRunJob>>);
+
+    await expect(handleDetectorRunJob(job)).rejects.toBe(err);
+    expect(mockWriteRun).toHaveBeenCalledTimes(1);
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", usedInference: false }),
+    );
+  });
+});

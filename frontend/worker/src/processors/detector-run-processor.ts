@@ -317,6 +317,7 @@ export async function processTrace(
   projectId: string,
   detectorIds: string[],
   saveResult?: (result: DetectorRunResult) => Promise<void>,
+  isFinalAttempt = true,
 ): Promise<void> {
   console.log(`[Detector] Processing trace ${traceId} with ${detectorIds.length} detector(s)`);
 
@@ -325,22 +326,24 @@ export async function processTrace(
     spansJsonl = await downloadSpansJsonl(projectId, traceId);
   } catch (e) {
     console.error(`[Detector] Failed to download spans for trace ${traceId}:`, e);
-    await Promise.allSettled(
-      detectorIds.map((detectorId) =>
-        writeDetectorRun({
-          runId: deterministicRunId(projectId, traceId, detectorId),
-          detectorId,
-          projectId,
-          traceId,
-          findingId: null,
-          status: "failed",
-          // No detector ever ran, so nothing was billed: this failure must not
-          // consume detector-scan quota.
-          usedInference: false,
-        }).catch((err) => console.error("[Detector] Failed to write run:", err)),
-      ),
-    );
-    return;
+    if (isFinalAttempt) {
+      await Promise.allSettled(
+        detectorIds.map((detectorId) =>
+          writeDetectorRun({
+            runId: deterministicRunId(projectId, traceId, detectorId),
+            detectorId,
+            projectId,
+            traceId,
+            findingId: null,
+            status: "failed",
+            // No detector ever ran, so nothing was billed: this failure must not
+            // consume detector-scan quota.
+            usedInference: false,
+          }).catch((err) => console.error("[Detector] Failed to write run:", err)),
+        ),
+      );
+    }
+    throw e;
   }
 
   await evaluateTrace(traceId, projectId, detectorIds, spansJsonl, saveResult);
@@ -573,8 +576,14 @@ export async function handleDetectorRunJob(
   const timeSinceLastSpanMs = await fetchTimeSinceLastSpanMs(projectId, traceId);
 
   if (timeSinceLastSpanMs >= EVALUATOR_DELAY) {
-    await processTrace(traceId, projectId, detectorIds, (result) =>
-      job.updateData({ ...job.data, result }),
+    const maxAttempts = job.opts?.attempts ?? 1;
+    const isFinalAttempt = (job.attemptsMade ?? 0) + 1 >= maxAttempts;
+    await processTrace(
+      traceId,
+      projectId,
+      detectorIds,
+      (result) => job.updateData({ ...job.data, result }),
+      isFinalAttempt,
     );
     return;
   }
