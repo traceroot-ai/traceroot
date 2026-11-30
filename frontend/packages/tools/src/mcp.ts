@@ -1,16 +1,13 @@
+import { callArgs, visibleSchema, type TextContent } from "./adapter.js";
 import { ApiError, type ApiClient } from "./client.js";
 import { dispatch } from "./dispatch.js";
 import { fitToBudget } from "./fit.js";
-import { stripOversizedNumericBounds } from "./sanitize.js";
 import { toolAnnotations, type ToolAnnotations } from "./annotations.js";
 import type { InputSchema, RegistryEntry } from "./types.js";
 import { checkArguments } from "./validate.js";
 
 /** One text block of an MCP tool result. */
-export interface McpToolResultContent {
-  type: "text";
-  text: string;
-}
+export type McpToolResultContent = TextContent;
 
 export interface McpToolResult {
   content: McpToolResultContent[];
@@ -165,25 +162,14 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpT
   } = options;
 
   const hidden = new Set([...(entry.agentHiddenParams ?? []), ...hiddenParams]);
-  const properties: InputSchema["properties"] = {};
-  for (const [name, schema] of Object.entries(entry.inputSchema.properties)) {
-    if (!hidden.has(name)) {
-      const described = stripOversizedNumericBounds(schema);
-      const fallback = paramDescriptions[name];
-      properties[name] = {
-        ...(fallback && !("description" in described)
-          ? { ...described, description: fallback }
-          : described),
-        ...paramOverrides[name],
-      };
-    }
+  const inputSchema = visibleSchema(entry, hidden);
+  for (const [name, schema] of Object.entries(inputSchema.properties)) {
+    const fallback = paramDescriptions[name];
+    inputSchema.properties[name] = {
+      ...(fallback && !("description" in schema) ? { ...schema, description: fallback } : schema),
+      ...paramOverrides[name],
+    };
   }
-  const inputSchema: InputSchema = {
-    type: "object",
-    properties,
-    required: entry.inputSchema.required.filter((name) => !hidden.has(name)),
-    additionalProperties: false,
-  };
 
   const annotations = toolAnnotations(entry);
   const hint = narrowingHint(inputSchema, maxResultChars);
@@ -200,21 +186,8 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpT
       if (!checked.ok) {
         return failure(checked.message, { errorKind: "invalid_arguments" });
       }
-      const params = { ...checked.args };
-      // The schema says these fields do not exist, so a value for one is never
-      // the caller's.
-      for (const name of hidden) {
-        delete params[name];
-      }
-      const supplied = Object.fromEntries(
-        Object.entries(params).filter(([, value]) => value !== undefined),
-      );
       try {
-        const args: Record<string, unknown> = { ...(defaults?.(supplied) ?? {}), ...supplied };
-        // A default must not bring a hidden field back.
-        for (const name of hidden) {
-          delete args[name];
-        }
+        const args = callArgs(checked.args, hidden, defaults);
         const result = await dispatch(entry, args, client, { signal });
         const notes: ResultNotes = { redactions: 0 };
         const shaped = transformResult ? transformResult(result, args, notes) : result;

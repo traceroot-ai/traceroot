@@ -4,6 +4,7 @@
 // everything not re-exported here is private implementation detail.
 export type { InputSchema, ParamSchema, RegistryEntry, ToolMethod, ToolPolicy } from "./types.js";
 export { humanizeName, toolAnnotations, type ToolAnnotations } from "./annotations.js";
+export { callArgs, visibleSchema, type TextContent } from "./adapter.js";
 export { generateRegistry, type OpenApiDocument } from "./generate.js";
 export { REGISTRY } from "./registry.generated.js";
 export { ApiClient, ApiError, bearerAuth, internalAuth, type ApiClientOptions } from "./client.js";
