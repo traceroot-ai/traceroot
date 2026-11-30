@@ -25,6 +25,7 @@ from typing import NoReturn
 import jwt
 from fastapi import HTTPException, Request, status
 
+from rest.openapi_public import _TOOL_CURATION
 from rest.routers.public.auth_core import (
     AuthResult,
     auth_service_error,
@@ -181,10 +182,13 @@ async def authenticate_oauth_token(
     return result
 
 
-# Endpoints an OAuth token may call besides GET: read-only queries that take
-# their input in a POST body. Anything else that is not a GET is refused, so a
-# token a user granted for reading can never write, whatever route accepts it.
-_OAUTH_READ_ONLY_POSTS = frozenset({"run_sql", "run_widget_query"})
+# Operations an OAuth token may call besides GET: the reads whose input travels
+# in a POST body, as the tool curation marks them. Anything else that is not a
+# GET is refused, so a token a user granted for reading can never write,
+# whatever route accepts it.
+_READ_ONLY_OPERATIONS = frozenset(
+    op_id for op_id, entry in _TOOL_CURATION.items() if entry.get("readOnly") is True
+)
 
 
 def require_oauth_read_only(request: Request) -> None:
@@ -194,13 +198,13 @@ def require_oauth_read_only(request: Request) -> None:
         request (Request): The incoming request, routed by the time dependencies run.
 
     Raises:
-        HTTPException: 403 unless the request is a GET/HEAD or one of the
-            read-only POST endpoints.
+        HTTPException: 403 unless the request is a GET/HEAD or an operation
+            the tool curation marks ``readOnly``.
     """
     if request.method in ("GET", "HEAD"):
         return
     route = request.scope.get("route")
-    if getattr(route, "name", None) in _OAUTH_READ_ONLY_POSTS:
+    if getattr(route, "operation_id", None) in _READ_ONLY_OPERATIONS:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
