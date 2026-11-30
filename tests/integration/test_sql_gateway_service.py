@@ -337,6 +337,50 @@ def test_a_value_the_declared_type_cannot_hold_is_a_client_error(http, label, sq
     assert value not in resp.text, f"{label}: the refused value came back"
 
 
+#: Mistakes in the caller's own aggregates or calls. Each one fails while
+#: ClickHouse analyses the query, before any row is read, so the result does not
+#: depend on what the fixture inserted. Run live because the code is the contract.
+CALLER_MISTAKES = [
+    (
+        "a column neither aggregated nor grouped",
+        "SELECT name, count() FROM spans",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an ungrouped column in ORDER BY",
+        "SELECT count() FROM spans ORDER BY name",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an aggregate inside an aggregate",
+        "SELECT sum(count()) FROM spans",
+        "Query uses an aggregate function where one is not allowed, such as in WHERE "
+        "or inside another aggregate.",
+    ),
+    (
+        "an aggregate in WHERE",
+        "SELECT count() FROM spans WHERE count() > 1",
+        "Query uses an aggregate function where one is not allowed, such as in WHERE "
+        "or inside another aggregate.",
+    ),
+    (
+        "a call with too many arguments",
+        "SELECT round(duration_ms, 1, 2) FROM spans",
+        "Query calls a function with the wrong number of arguments.",
+    ),
+]
+
+
+@pytest.mark.parametrize("label,sql,detail", CALLER_MISTAKES, ids=[m[0] for m in CALLER_MISTAKES])
+def test_a_mistake_in_the_caller_s_aggregates_or_calls_is_a_client_error(http, label, sql, detail):
+    # These used to answer 500 with a generic message, so the caller could not tell
+    # a typo in their GROUP BY from an outage, and every one paged the gateway.
+    resp = http(PROJECT_A).post(SQL_URL, json={"query": sql}, headers=AUTH_HEADER)
+    assert resp.status_code == 400, f"{label}: {resp.status_code} {resp.text}"
+    assert resp.json()["detail"] == detail
+    _assert_no_leak(resp.text)
+
+
 # ---------------------------------------------------------------------------
 # 3. The row cap and its truncation sentinel
 # ---------------------------------------------------------------------------
