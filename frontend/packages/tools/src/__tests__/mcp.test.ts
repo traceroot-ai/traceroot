@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../client.js";
 import { DEFAULT_MAX_RESULT_CHARS, narrowingHint, toMcpTool } from "../mcp.js";
-import type { RegistryEntry, ToolAnnotations } from "../types.js";
+import type { RegistryEntry } from "../types.js";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(
@@ -17,13 +17,6 @@ function clientWith(fetchImpl: ReturnType<typeof fakeFetch>) {
   return new ApiClient({ baseUrl: "https://api.test", headers: {}, fetchImpl });
 }
 
-const annotations: ToolAnnotations = {
-  title: "List traces",
-  readOnlyHint: true,
-  destructiveHint: false,
-  openWorldHint: false,
-};
-
 const listTraces: RegistryEntry = {
   name: "list_traces",
   description: "List traces.",
@@ -38,7 +31,6 @@ const listTraces: RegistryEntry = {
     required: ["project_id"],
     additionalProperties: false,
   },
-  annotations,
 };
 
 const requestedUrl = (fetchImpl: ReturnType<typeof fakeFetch>) =>
@@ -135,17 +127,15 @@ describe("toMcpTool", () => {
     ).toBe("10");
   });
 
-  it("passes the entry's annotations through and titles the tool from them", () => {
+  it("derives the entry's annotations and titles the tool from them", () => {
     const tool = toMcpTool(listTraces, { client: clientWith(fakeFetch(200, {})) });
-    expect(tool.annotations).toEqual(annotations);
+    expect(tool.annotations).toEqual({
+      title: "List traces",
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
     expect(tool.title).toBe("List traces");
-  });
-
-  it("refuses an entry without annotations", () => {
-    const { annotations: _omitted, ...bare } = listTraces;
-    expect(() => toMcpTool(bare, { client: clientWith(fakeFetch(200, {})) })).toThrow(
-      "has no annotations",
-    );
   });
 
   it("renders a result as JSON text, after transformResult", async () => {

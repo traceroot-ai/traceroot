@@ -1,6 +1,6 @@
 import { ApiError, type ApiClient } from "./client.js";
 import { dispatch } from "./dispatch.js";
-import { humanizeName } from "./generate.js";
+import { humanizeName } from "./annotations.js";
 import { stripOversizedNumericBounds } from "./sanitize.js";
 import type { ParamSchema, RegistryEntry } from "./types.js";
 

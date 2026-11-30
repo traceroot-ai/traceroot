@@ -1,4 +1,4 @@
-import { REGISTRY, type RegistryEntry } from "@traceroot-ai/tools";
+import { REGISTRY, toolAnnotations, type RegistryEntry } from "@traceroot-ai/tools";
 
 /**
  * The tools this surface exposes. The registry decides what a tool is; this
@@ -54,7 +54,8 @@ export function exposedEntries(
     if (entry === undefined) {
       throw new Error(`Exposed tool "${name}" is not in the registry`);
     }
-    if (entry.annotations?.readOnlyHint !== true || entry.annotations.destructiveHint) {
+    const { readOnlyHint, destructiveHint } = toolAnnotations(entry);
+    if (!readOnlyHint || destructiveHint) {
       throw new Error(
         `Exposed tool "${name}" is not annotated read-only; milestone 1 exposes reads only`,
       );
