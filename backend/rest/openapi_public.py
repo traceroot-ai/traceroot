@@ -476,7 +476,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     "get_session": {
         "name": "get_session",
         "description": (
-            "Fetch one session with all its traces (ids, names, status, I/O summaries). "
+            "Fetch one session with all its traces (ids, names, status). "
             "Use before deep-diving individual traces of a conversation."
         ),
         "enabled": True,
@@ -537,8 +537,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "description": (
             "Run a widget query and return its rows — the way to answer a "
             "metric question (error counts, p95 latency, cost by model) without "
-            "a dashboard existing. Takes the same spec shape as create_widget "
-            "(view, metric, breakdown, display, filters) plus a window: a "
+            "a dashboard existing. Takes a widget spec (view, metric, "
+            "breakdown, display, filters) plus a window: a "
             "range preset by the site picker's id (1h, 1d, 7d, 30d, …) or "
             "explicit start_time/end_time; neither means the site's default "
             "24-hour window. The response echoes the window it was answered "
