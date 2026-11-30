@@ -2,8 +2,7 @@
 // assistants list say about an OAuth client. Pure, so client components can use
 // it; lib/oauth/load-client-display.ts reads the row on the server.
 
-// Same as OAUTH_CONTINUE_PAGE in provider-options.ts (a test keeps them equal),
-// which cannot be imported here because it pulls in the database.
+// The page better-auth sends a signed-out user to (provider-options.ts imports it).
 export const CONTINUE_PATH = "/oauth/continue";
 
 export interface OAuthClientDisplay {
