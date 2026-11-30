@@ -56,9 +56,7 @@ it("renders text with the greeting, bullets and raw opt-out URL, and html with e
   );
   expect(html).toContain("<p>Best,<br>The traceroot Devs</p>");
   // The note itself, under the header: no Markdown left over.
-  const note = html
-    .slice(html.indexOf("<!-- header:end -->") + "<!-- header:end -->".length)
-    .replace(/<!--[\s\S]*?-->/g, "");
+  const note = html.slice(html.indexOf("<!-- header:end -->") + "<!-- header:end -->".length);
   expect(note).not.toMatch(/\[|- |Discord/);
   expect(html).toContain(
     `<a href="${base.unsubscribeUrl.replace(/&/g, "&amp;")}" ${LINK}>let us know</a>.`,
