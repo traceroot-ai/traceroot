@@ -12,11 +12,18 @@
  *    from which path;
  * 3. when no array can shrink, the string cap halves and the steps repeat.
  *
- * The output always parses, and `_hint` says how to ask for less.
+ * The output always parses, and `_hint` says how to ask for less. When items
+ * were dropped, a `next_cursor` would page past them, so it is withheld (set to
+ * null) and the hint says to call the same page again with a smaller limit.
  */
 
 /** Strings longer than this are cut first, whatever the budget. */
 export const DEFAULT_MAX_VALUE_CHARS = 10_000;
+
+/** Added to the hint when a page lost items and its cursor was withheld. */
+export const CURSOR_WITHHELD =
+  "Items were dropped from this page, so next_cursor is withheld: following it would skip " +
+  "them. Call this page again with a smaller limit.";
 
 /** The string cap never goes below this; a value cut further says nothing. */
 const MIN_VALUE_CHARS = 200;
@@ -52,11 +59,14 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   }
   const dropped: Record<string, number> = {};
   const finish = (): FittedResult => {
+    const anyDropped = Object.keys(dropped).length > 0;
+    const withheld = anyDropped && isObject(root) && root.next_cursor != null;
     const fitted = isObject(root)
       ? {
           ...root,
-          ...(Object.keys(dropped).length > 0 ? { _truncated: dropped } : {}),
-          _hint: hint,
+          ...(withheld ? { next_cursor: null } : {}),
+          ...(anyDropped ? { _truncated: dropped } : {}),
+          _hint: withheld ? `${hint} ${CURSOR_WITHHELD}` : hint,
         }
       : root;
     return { value: fitted, text: JSON.stringify(fitted), truncated: true };
@@ -109,8 +119,11 @@ function isObject(value: unknown): value is { [key: string]: Json } {
 function capStrings(value: Json, cap: number): Json {
   if (typeof value === "string") {
     if (value.length <= cap) return value;
-    const kept = value.slice(0, cap);
-    return `${kept}…[truncated ${value.length - cap} chars]`;
+    // Never end on the first half of a surrogate pair: a lone surrogate is not
+    // valid UTF-16 text, and strict clients refuse it.
+    const end = /[\uD800-\uDBFF]/.test(value[cap - 1] ?? "") ? cap - 1 : cap;
+    const kept = value.slice(0, end);
+    return `${kept}…[truncated ${value.length - end} chars]`;
   }
   if (Array.isArray(value)) {
     return value.map((item) => capStrings(item, cap));

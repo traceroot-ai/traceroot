@@ -76,7 +76,7 @@ function wrappedArguments(
   const keys = Object.keys(args);
   if (keys.length !== 1) return undefined;
   const key = keys[0]!;
-  if (!(WRAPPER_KEYS as readonly string[]).includes(key) || key in schema.properties) {
+  if (!(WRAPPER_KEYS as readonly string[]).includes(key) || Object.hasOwn(schema.properties, key)) {
     return undefined;
   }
   const inner = args[key];
@@ -96,7 +96,7 @@ function checkTopLevel(
   }
   const known = Object.keys(schema.properties);
   for (const [name, value] of Object.entries(args)) {
-    const property = schema.properties[name];
+    const property = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined;
     if (property === undefined) {
       if (value === undefined) continue;
       if (options.hidden?.has(name)) {
@@ -208,7 +208,7 @@ function checkObject(
   const known = Object.keys(properties);
   for (const [name, item] of Object.entries(value)) {
     const child = `${path}.${name}`;
-    if (name in properties) {
+    if (Object.hasOwn(properties, name)) {
       checkValue(properties[name]!, item, child, issues);
     } else if (schema.additionalProperties === false) {
       const guess = closest(name, known);
@@ -224,23 +224,57 @@ function checkObject(
 
 /**
  * A union passes when any branch does. When it fails, the branch whose `const`
- * fields the value already matches (a discriminated union) explains why;
- * otherwise the branch with the fewest problems does.
+ * fields the value already matches (a discriminated union) explains why. When
+ * none matches and every branch is told apart by one `const` field, the error
+ * names that field's accepted values (and the closest one); otherwise the
+ * branch with the fewest problems explains.
  */
 function checkAnyOf(branches: Schema[], value: unknown, path: string, issues: Issue[]): void {
   let best: Issue[] | undefined;
-  let bestScore = -1;
+  let bestScore = -Infinity;
+  let anyDiscriminated = false;
   for (const branch of branches) {
     const found: Issue[] = [];
     checkValue(branch, value, path, found);
     if (found.length === 0) return;
-    const score = discriminatorMatches(branch, value) * 1000 - found.length;
+    const matches = discriminatorMatches(branch, value);
+    anyDiscriminated ||= matches > 0;
+    const score = matches * 1000 - found.length;
     if (score > bestScore) {
       best = found;
       bestScore = score;
     }
   }
-  issues.push(...(best ?? [{ path, message: "does not match any accepted shape" }]));
+  const tag = anyDiscriminated ? undefined : discriminatorIssue(branches, value, path);
+  issues.push(
+    ...(tag ? [tag] : (best ?? [{ path, message: "does not match any accepted shape" }])),
+  );
+}
+
+/**
+ * For a union whose branches all fix the same field to a `const` string (a
+ * `field` or `type` tag), the issue for a value whose tag is none of them.
+ */
+function discriminatorIssue(branches: Schema[], value: unknown, path: string): Issue | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const first = branches[0]?.properties as Record<string, Schema> | undefined;
+  for (const name of Object.keys(first ?? {})) {
+    const values = branches.map(
+      (branch) => (branch.properties as Record<string, Schema> | undefined)?.[name]?.const,
+    );
+    if (!values.every((v): v is string => typeof v === "string")) continue;
+    if (!(name in value)) return undefined;
+    const accepted = [...new Set(values)];
+    const guess = typeof value[name] === "string" ? closest(value[name], accepted) : undefined;
+    return {
+      path: `${path}.${name}`,
+      message:
+        `must be one of ${accepted.map((v) => JSON.stringify(v)).join(", ")}, ` +
+        `got ${JSON.stringify(value[name])}` +
+        (guess ? `; did you mean ${JSON.stringify(guess)}?` : ""),
+    };
+  }
+  return undefined;
 }
 
 function discriminatorMatches(branch: Schema, value: unknown): number {

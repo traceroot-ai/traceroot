@@ -26,8 +26,17 @@
  *   like credentials on their own (a `Bearer …` token, `sk-…` provider keys,
  *   PEM private keys, AWS access key ids, GitHub and Slack tokens, JWTs) are
  *   replaced.
+ * - In a string that is not parsed as JSON (prose, a log line, a header dump,
+ *   truncated JSON, or JSON too long to parse): a credential-named assignment
+ *   or colon pair (`API_KEY=…`, `"x-api-key": "…"`, `password: …`) has its
+ *   value replaced, and `bearer …` matches in any case.
  * - A string holding a JSON object or array (how OpenTelemetry attributes carry
  *   structured values) is parsed, redacted by the same rule and re-encoded.
+ * - A table (`columns` naming each position, `rows` of positional cells, as
+ *   run_sql returns) has every cell in a credential-named column redacted, so
+ *   `SELECT metadata['api_key']` returns no key.
+ * - Anything nested deeper than MAX_DEPTH is replaced whole: a value that deep
+ *   is not worth the stack it would take to inspect.
  *
  * Each object that lost a value gets `_redactedKeys` listing the keys, so the
  * model knows something was there and why it cannot see it.
@@ -100,8 +109,9 @@ const SECRET_QUERY_PARAMS = new Set([
 /** Values that are credentials whatever key they sit under. */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-  // A bearer token: long, or with a digit, so "Bearer instruments" in prose survives.
-  /\bBearer\s+(?:[A-Za-z0-9\-._~+/]{16,}|(?=[A-Za-z\-._~+/]*\d)[A-Za-z0-9\-._~+/]{8,})=*/g,
+  // A bearer token, in any case (`authorization: bearer …`): long, or with a
+  // digit, so "Bearer instruments" in prose survives.
+  /\bbearer\s+(?:[A-Za-z0-9\-._~+/]{16,}|(?=[A-Za-z\-._~+/]*\d)[A-Za-z0-9\-._~+/]{8,})=*/gi,
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/g,
@@ -109,7 +119,27 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 
-const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+// A credential-named assignment or colon pair in free text, as core's
+// capture-policy.ts redacts them: `API_KEY=…`, `export DB_PASSWORD='…'`,
+// `"x-api-key": "…"`, `password: …`. The pattern takes any name (from the start
+// of a run of name characters only, so a long run is scanned once) and the
+// replacement keeps the pair unless the name's last `_`- or `-`-separated word
+// is key, token, secret, password or credential(s): `monkey=`, `token_count=`
+// and `"total_tokens": 3` are left alone.
+const NAMED_PAIR_PATTERN = new RegExp(
+  String.raw`(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+"?\s*[=:]\s*)` +
+    // An already-redacted value first, so it is matched whole and left as it is.
+    String.raw`(\[REDACTED\]|"[^"]*"|'[^']*'|[^\s"',}\]&]+)`,
+  "g",
+);
+const SECRET_NAME_END = /(?:^|[_-])(?:key|token|secret|password|passwd|credentials?)$/i;
+
+/** Deepest nesting inspected; anything below is replaced whole. */
+const MAX_DEPTH = 256;
+
+// Starts only where a run of scheme characters starts, so a long run with no
+// "://" is scanned once rather than once per position.
+const URL_PATTERN = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
 
 /** Longest string parsed as embedded JSON; longer ones only get the pattern pass. */
 const MAX_EMBEDDED_JSON_CHARS = 200_000;
@@ -147,7 +177,7 @@ export function redactCredentials(
   value: unknown,
   tally: RedactionTally = { redactions: 0 },
 ): unknown {
-  return redactValue(value, tally).value;
+  return redactValue(value, tally, 0).value;
 }
 
 interface Redacted {
@@ -155,26 +185,36 @@ interface Redacted {
   changed: boolean;
 }
 
-function redactValue(value: unknown, tally: RedactionTally): Redacted {
+function redactValue(value: unknown, tally: RedactionTally, depth: number): Redacted {
   if (typeof value === "string") {
-    return redactString(value, tally);
+    return redactString(value, tally, depth);
+  }
+  if (depth >= MAX_DEPTH && typeof value === "object" && value !== null) {
+    tally.redactions++;
+    return { value: REDACTED, changed: true };
   }
   if (Array.isArray(value)) {
     let changed = false;
     const items = value.map((item) => {
-      const result = redactValue(item, tally);
+      const result = redactValue(item, tally, depth + 1);
       changed ||= result.changed;
       return result.value;
     });
     return { value: changed ? items : value, changed };
   }
   if (typeof value === "object" && value !== null) {
-    return redactObject(value as Record<string, unknown>, tally);
+    return redactObject(value as Record<string, unknown>, tally, depth);
   }
   return { value, changed: false };
 }
 
-function redactObject(object: Record<string, unknown>, tally: RedactionTally): Redacted {
+function redactObject(
+  object: Record<string, unknown>,
+  tally: RedactionTally,
+  depth: number,
+): Redacted {
+  const table = redactTable(object, tally);
+  if (table) object = table;
   const out: Record<string, unknown> = {};
   const redactedKeys: string[] = [];
   let changed = false;
@@ -194,18 +234,51 @@ function redactObject(object: Record<string, unknown>, tally: RedactionTally): R
       changed = true;
       continue;
     }
-    const result = redactValue(item, tally);
+    const result = redactValue(item, tally, depth + 1);
     if (result.changed) {
       changed = true;
       if (typeof item === "string") redactedKeys.push(key);
     }
     out[key] = result.value;
   }
+  if (table) changed = true;
   if (!changed) return { value: object, changed: false };
   if (redactedKeys.length > 0 && !(REDACTED_KEYS_FIELD in object)) {
     out[REDACTED_KEYS_FIELD] = redactedKeys;
   }
   return { value: out, changed: true };
+}
+
+/**
+ * A table whose rows are positional (run_sql's `columns` + `rows`): a cell has
+ * no key of its own, so it is judged by its column's name. Returns a copy with
+ * those cells redacted, or undefined when there is nothing to redact.
+ */
+function redactTable(
+  object: Record<string, unknown>,
+  tally: RedactionTally,
+): Record<string, unknown> | undefined {
+  const { columns, rows } = object;
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined;
+  const secret = columns.flatMap((column, index) => {
+    const name = (column as { name?: unknown } | null)?.name;
+    return typeof name === "string" && isCredentialKey(name) ? [index] : [];
+  });
+  if (secret.length === 0) return undefined;
+  let changed = false;
+  const redactedRows = rows.map((row) => {
+    if (!Array.isArray(row)) return row;
+    const cells = [...row];
+    for (const index of secret) {
+      if (isSecretCarrier(cells[index])) {
+        cells[index] = REDACTED;
+        tally.redactions++;
+        changed = true;
+      }
+    }
+    return cells;
+  });
+  return changed ? { ...object, rows: redactedRows } : undefined;
 }
 
 /** A count, flag or empty value carries no secret; anything else under a credential key does. */
@@ -216,21 +289,33 @@ function isSecretCarrier(value: unknown): boolean {
   return true;
 }
 
-function redactString(text: string, tally: RedactionTally): Redacted {
-  const embedded = redactEmbeddedJson(text, tally);
+function redactString(text: string, tally: RedactionTally, depth: number): Redacted {
+  const embedded = redactEmbeddedJson(text, tally, depth);
   if (embedded) return embedded;
   let out = text.replace(URL_PATTERN, (url) => redactUrl(url, tally));
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, (match) => {
       tally.redactions++;
-      return match.startsWith("Bearer") ? `Bearer ${REDACTED}` : REDACTED;
+      const bearer = /^bearer\s/i.exec(match);
+      return bearer ? `${match.slice(0, 6)} ${REDACTED}` : REDACTED;
     });
   }
+  out = out.replace(NAMED_PAIR_PATTERN, (match, kept: string, secret: string) => {
+    const name = kept.replace(/"?\s*[=:]\s*$/, "");
+    if (!SECRET_NAME_END.test(name) || secret === REDACTED) return match;
+    tally.redactions++;
+    const quote = /^["']/.exec(secret)?.[0] ?? "";
+    return `${kept}${quote}${REDACTED}${quote}`;
+  });
   return out === text ? { value: text, changed: false } : { value: out, changed: true };
 }
 
 /** A string that is a JSON object or array, redacted inside and re-encoded. */
-function redactEmbeddedJson(text: string, tally: RedactionTally): Redacted | undefined {
+function redactEmbeddedJson(
+  text: string,
+  tally: RedactionTally,
+  depth: number,
+): Redacted | undefined {
   const trimmed = text.trimStart();
   if (
     !(trimmed.startsWith("{") || trimmed.startsWith("[")) ||
@@ -245,7 +330,7 @@ function redactEmbeddedJson(text: string, tally: RedactionTally): Redacted | und
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null) return undefined;
-  const result = redactValue(parsed, tally);
+  const result = redactValue(parsed, tally, depth + 1);
   return result.changed
     ? { value: JSON.stringify(result.value), changed: true }
     : { value: text, changed: false };
