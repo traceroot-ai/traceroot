@@ -97,29 +97,20 @@ async function http(baseline: {
   return response.json();
 }
 
-function drop(value: unknown, names: string[]): unknown {
+/** `value` without the key at `path`; `list[].rest` drops `rest` from each row of `list`. */
+function dropPath(value: unknown, path: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([name]) => !names.includes(name)));
-}
-
-/** `drop` applied to each row of a result's `key` list (a list result's `data` by default). */
-function dropFromRows(value: unknown, names: string[], key = "data"): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-  const rows = (value as Record<string, unknown>)[key];
+  const record = value as Record<string, unknown>;
+  const at = path.indexOf("[].");
+  if (at === -1) return Object.fromEntries(Object.entries(record).filter(([k]) => k !== path));
+  const list = path.slice(0, at);
+  const rows = record[list];
   if (!Array.isArray(rows)) return value;
-  return { ...value, [key]: rows.map((row) => drop(row, names)) };
+  return { ...record, [list]: rows.map((row) => dropPath(row, path.slice(at + 3))) };
 }
 
 function normalise(value: unknown, entries: (keyof typeof NORMALISE)[] = []): unknown {
-  return entries.reduce((acc, name) => {
-    const entry: {
-      drop: readonly string[];
-      dropFromRows?: readonly string[];
-      dropFromTraces?: readonly string[];
-    } = NORMALISE[name];
-    const rows = dropFromRows(drop(acc, [...entry.drop]), [...(entry.dropFromRows ?? [])]);
-    return dropFromRows(rows, [...(entry.dropFromTraces ?? [])], "traces");
-  }, value);
+  return entries.flatMap((name) => NORMALISE[name]).reduce(dropPath, value);
 }
 
 /** Canonical JSON: keys sorted at every depth. */
@@ -228,7 +219,7 @@ async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
     // The MCP surface redacts credentials by design (src/redaction.ts); the
     // baseline goes through the same rule, so that is the only difference allowed.
     const right = canonical(
-      normalise(normalise(redactCredentials(fromBaseline), c.normaliseCli), c.normaliseBoth),
+      normalise(normalise(redactCredentials(fromBaseline), c.normaliseBaseline), c.normaliseBoth),
     );
     return left === right ? verdict("PASS") : verdict("FAIL", firstDifference(left, right));
   } catch (error) {
