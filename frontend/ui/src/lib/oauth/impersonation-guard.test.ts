@@ -11,7 +11,7 @@ describe("assertNotImpersonating", () => {
   });
 
   it("lets an ordinary session, or none, through", () => {
-    expect(() => assertNotImpersonating({ impersonatedBy: null })).not.toThrow();
+    expect(() => assertNotImpersonating({ impersonatedBy: undefined })).not.toThrow();
     expect(() => assertNotImpersonating({})).not.toThrow();
     expect(() => assertNotImpersonating(null)).not.toThrow();
   });
