@@ -329,7 +329,7 @@ describe("Signals page provenance", () => {
     const found = screen.getByRole("link", { name: /Found by loop Coding agents/ });
     expect(found.getAttribute("href")).toBe("/projects/p1/loops/loop-1");
     // The hidden detector's own name is not shown for it; the other signal keeps its detector.
-    expect(screen.queryByText("loop:Coding agents")).toBeNull();
+    expect(screen.queryByText("loop:det-loop")).toBeNull();
     expect(screen.getByText("Failures")).toBeTruthy();
     // The in-house headers stay: the Loop shows in the Detector name column.
     expect(screen.getByRole("columnheader", { name: "Detector name" })).toBeTruthy();

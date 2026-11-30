@@ -275,8 +275,8 @@ describe("POST /api/internal/project-signals", () => {
     db.detector.findMany.mockResolvedValue([
       {
         id: "det-loop",
-        name: "loop:Checkout watch",
-        template: "loop",
+        name: "loop:det-loop",
+        owner: "loop",
         loop: { id: "loop-1", name: "Checkout watch" },
       },
     ]);
@@ -307,7 +307,7 @@ describe("POST /api/internal/project-signals", () => {
     });
     // The Loop is gone; its hidden detector is kept.
     db.detector.findMany.mockResolvedValue([
-      { id: "det-gone", name: "loop:deleted:det-gone", template: "loop", loop: null },
+      { id: "det-gone", name: "loop:det-gone", owner: "loop", loop: null },
     ]);
     const res = await handleInternalSignalRead(request({ projectId: "p1", signalId: "sig-1" }));
     expect((await res.json()).signal).toMatchObject({

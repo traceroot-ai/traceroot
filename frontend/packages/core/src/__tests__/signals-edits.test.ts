@@ -1100,8 +1100,8 @@ describe("requestSignalRca", () => {
       detector: {
         findMany: async () => [
           opts.loop === undefined
-            ? { id: "d", name: "Det", template: "failure", loop: null }
-            : { id: "d", name: "loop:x", template: "loop", loop: opts.loop },
+            ? { id: "d", name: "Det", owner: "user", loop: null }
+            : { id: "d", name: "loop:d", owner: "loop", loop: opts.loop },
         ],
       },
       signalRca: {
