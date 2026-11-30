@@ -21,6 +21,7 @@ from rest.schemas.detectors import (
     RunListResponse,
     TraceCountsResponse,
 )
+from rest.services.detector_reader import DETECTOR_ROWS, detector_rows
 from rest.services.trace_reader import _evaluation_exclusion, customer_traffic_only
 from rest.sql_utils import escape_ilike, to_utc_naive
 
@@ -464,10 +465,10 @@ async def get_trace_findings(trace_id: str, project_id: str):
     """
     ch = get_clickhouse_client()
     result = ch.query(
-        """SELECT finding_id, project_id, trace_id, summary, payload, timestamp
+        f"""SELECT finding_id, project_id, trace_id, summary, payload, timestamp
            FROM detector_findings FINAL
-           WHERE trace_id = {trace_id:String} AND project_id = {project_id:String}
-             AND source = 'detector'
+           WHERE trace_id = {{trace_id:String}} AND project_id = {{project_id:String}}
+             AND {DETECTOR_ROWS}
            ORDER BY timestamp DESC""",
         parameters={"trace_id": trace_id, "project_id": project_id},
     )
@@ -525,7 +526,7 @@ async def list_trace_detector_runs(trace_id: str, project_id: str):
           ON r.finding_id = f.finding_id AND r.project_id = f.project_id
         WHERE r.trace_id = {{trace_id:String}}
           AND r.project_id = {{project_id:String}}
-          AND r.source = 'detector'
+          AND {detector_rows("r")}
         ORDER BY r.detector_id
     """
     result = ch.query(query, parameters={"trace_id": trace_id, "project_id": project_id})
@@ -591,7 +592,7 @@ def _fetch_sample_summaries(
                             max(timestamp)                AS ts
                         FROM detector_runs
                         WHERE project_id = {{project_id:String}}
-                          AND source = 'detector'
+                          AND {DETECTOR_ROWS}
                         GROUP BY detector_id, run_id
                     )
                     WHERE {window_clause} AND latest_finding_id IS NOT NULL
@@ -626,7 +627,7 @@ def _fetch_sample_summaries(
                     -- project's whole finding history.
                     SELECT finding_id, payload FROM detector_findings FINAL
                     WHERE project_id = {{project_id:String}}
-                      AND source = 'detector'
+                      AND {DETECTOR_ROWS}
                       AND finding_id IN (
                         SELECT latest_finding_id FROM ({sampled_probe})
                       )
@@ -747,7 +748,7 @@ async def list_detector_window_summary(
                 max(timestamp)              AS ts
             FROM detector_runs
             WHERE project_id = {{project_id:String}}
-              AND source = 'detector'
+              AND {DETECTOR_ROWS}
             GROUP BY detector_id, run_id
         )
         WHERE {window_clause}

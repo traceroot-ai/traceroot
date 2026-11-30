@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
+from rest.services.detector_reader import DETECTOR_ROWS
 from rest.sql_utils import to_utc_naive
 
 router = APIRouter()
@@ -172,7 +173,7 @@ async def get_usage_details(
     # written as runs of its hidden detector (source 'loop') so signals group
     # them, and Loops are metered by their loop runs.
     detector_runs_result = ch.query(
-        """
+        f"""
         SELECT count() as total
         FROM (
             SELECT
@@ -180,12 +181,12 @@ async def get_usage_details(
                 argMax(used_inference, (timestamp, status, used_inference)) AS latest_used_inference,
                 max(timestamp) AS ts
             FROM detector_runs
-            WHERE project_id IN {project_ids:Array(String)}
-              AND source = 'detector'
+            WHERE project_id IN {{project_ids:Array(String)}}
+              AND {DETECTOR_ROWS}
             GROUP BY project_id, detector_id, run_id
         )
-        WHERE ts >= {start:String}
-          AND ts < {end:String}
+        WHERE ts >= {{start:String}}
+          AND ts < {{end:String}}
           AND (latest_status = 'completed' OR latest_used_inference)
         """,
         parameters={

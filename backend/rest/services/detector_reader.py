@@ -40,6 +40,25 @@ logger = logging.getLogger(__name__)
 LOOP_DETECTOR_TEMPLATE = "loop"
 
 
+def detector_rows(alias: str = "") -> str:
+    """WHERE condition keeping detectors' own rows of ``detector_runs`` / ``detector_findings``.
+
+    A Loop writes its findings into the same tables with ``source = 'loop'``.
+    A read already scoped to a user detector's id, or to finding ids, needs no filter.
+
+    Args:
+        alias (str): Table alias qualifying the column (e.g. ``"r"``), or ``""`` for none.
+
+    Returns:
+        str: The SQL condition.
+    """
+    column = f"{alias}.source" if alias else "source"
+    return f"{column} = 'detector'"
+
+
+DETECTOR_ROWS = detector_rows()
+
+
 class DetectorReaderService:
     """Read detector findings (ClickHouse) plus RCA/templates (Postgres)."""
 
@@ -228,7 +247,7 @@ class DetectorReaderService:
         params: dict[str, Any] = {"project_id": project_id, "limit": limit}
 
         # Pre-dedup filters (see the docstring: safe here + they prune the scan).
-        base_conditions = ["project_id = {project_id:String}", "source = 'detector'"]
+        base_conditions = ["project_id = {project_id:String}", DETECTOR_ROWS]
         if trace_id is not None:
             base_conditions.append("trace_id = {trace_id:String}")
             params["trace_id"] = trace_id
@@ -400,7 +419,7 @@ class DetectorReaderService:
             SELECT finding_id, project_id, trace_id, summary, payload, timestamp
             FROM detector_findings
             WHERE project_id = {{project_id:String}} AND {predicate}
-              AND source = 'detector'
+              AND {DETECTOR_ROWS}
             ORDER BY timestamp DESC
             LIMIT 1
         """
