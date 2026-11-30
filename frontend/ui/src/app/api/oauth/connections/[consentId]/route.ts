@@ -30,7 +30,9 @@ async function handleDELETE(
   await prisma.$transaction([
     prisma.oauthAccessToken.deleteMany({ where: tokenScope }),
     prisma.oauthRefreshToken.deleteMany({ where: tokenScope }),
-    prisma.oauthConsent.delete({ where: { id: consent.id } }),
+    // Every row for this assistant and project: nothing stops two simultaneous
+    // Allows from storing two, and either would keep the grant alive.
+    prisma.oauthConsent.deleteMany({ where: tokenScope }),
   ]);
   return NextResponse.json({ ok: true });
 }
