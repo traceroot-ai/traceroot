@@ -173,6 +173,7 @@ export const LOOP_FINDING_TEXT_MAX = { title: 120, covers: 500, summary: 1_000 }
 const findingKey = z.string().regex(LOOP_FINDING_KEY_PATTERN);
 const findingTitle = z.string().min(1).max(LOOP_FINDING_TEXT_MAX.title);
 const findingCovers = z.string().min(1).max(LOOP_FINDING_TEXT_MAX.covers);
+const unique = (values: readonly string[]) => new Set(values).size === values.length;
 
 /** A recurring problem a run recorded; the worker writes one hit per trace. */
 export const loopFindingSchema = z.object({
@@ -180,7 +181,11 @@ export const loopFindingSchema = z.object({
   title: findingTitle,
   covers: findingCovers,
   summary: z.string().min(1).max(LOOP_FINDING_TEXT_MAX.summary),
-  traceIds: z.array(z.string().min(1)).min(1).max(LOOP_LIMITS.tracesPerFinding),
+  traceIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(LOOP_LIMITS.tracesPerFinding)
+    .refine(unique, "traceIds must be unique"),
 });
 export type LoopFinding = z.infer<typeof loopFindingSchema>;
 
@@ -242,7 +247,10 @@ export const loopAgentResultSchema = z.object({
   /** Null when the turn never started. */
   modelUsed: loopRunModelSchema.nullable(),
   /** Empty when the run recorded none, and on a dry run. */
-  findings: z.array(loopFindingSchema).max(LOOP_LIMITS.findingsPerRun),
+  findings: z
+    .array(loopFindingSchema)
+    .max(LOOP_LIMITS.findingsPerRun)
+    .refine((findings) => unique(findings.map((f) => f.key)), "finding keys must be unique"),
 });
 export type LoopAgentResult = z.infer<typeof loopAgentResultSchema>;
 

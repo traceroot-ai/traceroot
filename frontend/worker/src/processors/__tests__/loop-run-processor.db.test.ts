@@ -30,13 +30,7 @@ import {
   startLoopRun,
 } from "../../loops/start.js";
 import { loopFindingRunId } from "../../loops/findings.js";
-import {
-  LOOP_FINDINGS_FAILED,
-  LOOP_PUBLISH_MAX_TRIES,
-  PENDING_FINDINGS_KEY,
-  publishLoopFindings,
-  recoverPendingFindings,
-} from "../../loops/publish.js";
+import { PENDING_FINDINGS_KEY, publishLoopFindings } from "../../loops/publish.js";
 import {
   LOOP_SESSION_TIMEOUT_ERROR,
   LOOP_SESSION_TIMEOUT_MS,
@@ -76,11 +70,10 @@ vi.mock("../../loops/publish.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../loops/publish.js")>();
   return {
     ...actual,
-    // Only the worker's own call: the tick's recovery calls the module's publish.
-    publishLoopFindings: (runId: string, tries: number) =>
+    publishLoopFindings: (runId: string) =>
       mocks.crashBeforePublish
         ? Promise.reject(new Error("worker stopped"))
-        : actual.publishLoopFindings(runId, tries),
+        : actual.publishLoopFindings(runId),
   };
 });
 
@@ -760,7 +753,7 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
     async function pendingOf(runId: string) {
       const { metadata } = await runRow(runId);
       return (metadata as Record<string, unknown> | null)?.[PENDING_FINDINGS_KEY] as
-        | { tries: number; findings: unknown[] }
+        | { findings: unknown[] }
         | undefined;
     }
 
@@ -813,12 +806,12 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         findingKeys: ["tool-timeouts", "wrong-city"],
         error: null,
       });
-      expect(await pendingOf(run.id)).toMatchObject({ tries: 1 });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
       // The hit that landed is enqueued now.
       expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
 
       mocks.writeDetectorRun.mockReset().mockResolvedValue(undefined);
-      expect(await recoverPendingFindings({ id: run.id, tries: 1 }, new Date())).toBe("published");
+      expect(await publishLoopFindings(run.id)).toBe(true);
       expect(await pendingOf(run.id)).toBeUndefined();
       expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
       expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(2);
@@ -850,12 +843,12 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         error: null,
         summary: "Nothing recurring in the last 24 hours.",
       });
-      expect(await pendingOf(run.id)).toMatchObject({ tries: 1, findings });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
       expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
       expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
 
       mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
-      expect(await recoverPendingFindings({ id: run.id, tries: 1 }, new Date())).toBe("published");
+      expect(await publishLoopFindings(run.id)).toBe(true);
       expect(await pendingOf(run.id)).toBeUndefined();
       expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
       expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
@@ -871,52 +864,14 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         status: "succeeded",
         findingKeys: ["tool-timeouts", "wrong-city"],
       });
-      expect(await pendingOf(run.id)).toMatchObject({ tries: 1 });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
       expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
 
-      expect(await recoverPendingFindings({ id: run.id, tries: 1 }, new Date())).toBe("published");
+      mocks.crashBeforePublish = false;
+      expect(await publishLoopFindings(run.id)).toBe(true);
       expect(await pendingOf(run.id)).toBeUndefined();
       expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
       expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not let an earlier publish try publish or clear a later try's claim", async () => {
-      const ids = await setup();
-      const run = await addRun(ids);
-      agentAnswers({ findings });
-      mocks.crashBeforePublish = true;
-      await runJob(run.id);
-      mocks.crashBeforePublish = false;
-      // The tick took the payload over as try 2 and failed to write it.
-      mocks.writeDetectorFinding.mockRejectedValue(new Error("Backend API error 500"));
-      expect(await recoverPendingFindings({ id: run.id, tries: 1 }, new Date())).toBe("retry");
-      mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
-
-      expect(await publishLoopFindings(run.id, 1)).toBe("not_pending");
-      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
-      expect(await pendingOf(run.id)).toMatchObject({ tries: 2 });
-    });
-
-    it("gives up after its last publish try, keeping the run succeeded with an error", async () => {
-      const ids = await setup();
-      const run = await addRun(ids);
-      agentAnswers({ findings });
-      mocks.writeDetectorRun.mockRejectedValue(new Error("Backend API error 500: secret detail"));
-      await runJob(run.id);
-      for (let tries = 1; tries < LOOP_PUBLISH_MAX_TRIES - 1; tries++) {
-        expect(await recoverPendingFindings({ id: run.id, tries }, new Date())).toBe("retry");
-      }
-      expect(
-        await recoverPendingFindings({ id: run.id, tries: LOOP_PUBLISH_MAX_TRIES - 1 }, new Date()),
-      ).toBe("gave_up");
-      expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3 * LOOP_PUBLISH_MAX_TRIES);
-      expect(await runRow(run.id)).toMatchObject({
-        status: "succeeded",
-        error: LOOP_FINDINGS_FAILED,
-        findingKeys: ["tool-timeouts", "wrong-city"],
-        summary: "Nothing recurring in the last 24 hours.",
-      });
-      expect(await pendingOf(run.id)).toBeUndefined();
     });
 
     it("accepts and publishes nothing when the run is reclaimed while the agent works", async () => {

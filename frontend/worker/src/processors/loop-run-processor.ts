@@ -23,7 +23,7 @@ import {
 } from "@traceroot/core/loops";
 import { resolveProjectModel, type ResolvedModel } from "../agent/resolve-model.js";
 import { finishLoopRun, type LoopRunFinish } from "../loops/finish.js";
-import { PENDING_FINDINGS_KEY, pendingFindingsOf, publishLoopFindings } from "../loops/publish.js";
+import { PENDING_FINDINGS_KEY, publishLoopFindings } from "../loops/publish.js";
 import { startLoopRun } from "../loops/start.js";
 import { windowHasTraces } from "../loops/window-traces.js";
 import {
@@ -206,17 +206,14 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
 
   // Accepted in the finish's one write: a try that outlived its reclaim, or
   // whose run already finished, accepts nothing and so publishes nothing.
-  const now = new Date();
-  const pending = pendingFindingsOf(findings, now.getTime());
   const accepted = await finishLoopRun(
     running,
     withModel({
       ...finish,
       status: "succeeded",
-      findingKeys: pending.findings.map((f) => f.key),
-      metadata: { ...finish.metadata, [PENDING_FINDINGS_KEY]: pending },
+      findingKeys: findings.map((f) => f.key),
+      metadata: { ...finish.metadata, [PENDING_FINDINGS_KEY]: { findings } },
     }),
-    now,
   );
   if (!accepted) {
     console.log(
@@ -225,7 +222,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
     return;
   }
   // The tick republishes whatever this leaves pending.
-  await publishLoopFindings(run.id, pending.tries).catch((error: unknown) =>
+  await publishLoopFindings(run.id).catch((error: unknown) =>
     console.error(`[Loops] run=${run.id} could not publish its findings:`, error),
   );
 }

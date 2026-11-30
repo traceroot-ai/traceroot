@@ -22,10 +22,9 @@ import { finishLoopRun } from "../finish.js";
 import {
   LOOP_FINDINGS_FAILED,
   LOOP_PUBLISH_BATCH,
+  LOOP_PUBLISH_GIVE_UP_MS,
   LOOP_PUBLISH_GRACE_MS,
-  LOOP_PUBLISH_MAX_TRIES,
   PENDING_FINDINGS_KEY,
-  pendingFindingsOf,
   republishPendingFindings,
 } from "../publish.js";
 import { startLoopRun } from "../start.js";
@@ -113,25 +112,18 @@ function fakeQueue() {
   };
 }
 
-/**
- * A succeeded run that accepted one finding and whose publish try `tries`
- * claimed it at `claimedAt`, never clearing it.
- */
-async function acceptedRun(loopId: string, claimedAt: Date, tries = 1) {
+/** A run that accepted one finding at `finishedAt` and never published it. */
+async function acceptedRun(loopId: string, finishedAt: Date) {
   const pending = {
-    ...pendingFindingsOf(
-      [
-        {
-          key: "tool-timeouts",
-          title: "Tool calls time out",
-          covers: "Traces where a tool call times out.",
-          summary: "Two traces hit the tool timeout.",
-          traceIds: ["t1", "t2"],
-        },
-      ],
-      claimedAt.getTime(),
-    ),
-    tries,
+    findings: [
+      {
+        key: "tool-timeouts",
+        title: "Tool calls time out",
+        covers: "Traces where a tool call times out.",
+        summary: "Two traces hit the tool timeout.",
+        traceIds: ["t1", "t2"],
+      },
+    ],
   };
   return prisma.$transaction((tx) =>
     createRun(tx, {
@@ -140,7 +132,7 @@ async function acceptedRun(loopId: string, claimedAt: Date, tries = 1) {
       trigger: "schedule",
       status: "succeeded",
       data: {
-        finishedAt: claimedAt,
+        finishedAt,
         findingKeys: ["tool-timeouts"],
         metadata: { model: "m", [PENDING_FINDINGS_KEY]: pending },
       },
@@ -151,7 +143,7 @@ async function acceptedRun(loopId: string, claimedAt: Date, tries = 1) {
 async function pendingOf(runId: string) {
   const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: runId } });
   return (metadata as Record<string, unknown> | null)?.[PENDING_FINDINGS_KEY] as
-    | { tries: number; claimedAtMs: number }
+    | { findings: unknown[] }
     | undefined;
 }
 
@@ -384,7 +376,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
 
       const counts = await republishPendingFindings(NOW);
 
-      expect(counts).toMatchObject({ published: 1, retry: 0, gave_up: 0 });
+      expect(counts).toEqual({ published: 1, gave_up: 0 });
       expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(2);
       expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(2);
       // The hits keep the time the run accepted them.
@@ -400,7 +392,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       expect(await pendingOf(run.id)).toBeUndefined();
     });
 
-    it("leaves runs without findings to publish, and claims inside the grace period, alone", async () => {
+    it("leaves runs with nothing pending, and runs inside the grace period, alone", async () => {
       const loop = await loopDueAt(null);
       const fresh = await acceptedRun(loop.id, new Date(NOW.getTime() - 60_000));
       const done = await prisma.$transaction((tx) =>
@@ -417,7 +409,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
 
       expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
       expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
-      expect(await pendingOf(fresh.id)).toMatchObject({ tries: 1 });
+      expect(await pendingOf(fresh.id)).toBeDefined();
       expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: done.id } })).toMatchObject({
         metadata: { model: "m" },
         error: null,
@@ -426,29 +418,29 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       await prisma.loopRun.delete({ where: { id: fresh.id } });
     });
 
-    it("keeps the findings pending, as the next try, when the writes fail again", async () => {
+    it("keeps the findings pending when the writes fail, and retries them every tick", async () => {
       const loop = await loopDueAt(null);
       const run = await acceptedRun(loop.id, PAST_GRACE);
       mocks.writeDetectorFinding.mockRejectedValue(new Error("Backend API error 503"));
       vi.spyOn(console, "error").mockImplementation(() => {});
 
-      expect(await republishPendingFindings(NOW)).toMatchObject({ retry: 1 });
-      // Claimed now, so the next tick inside the grace period leaves it alone.
-      expect(await pendingOf(run.id)).toEqual(
-        expect.objectContaining({ tries: 2, claimedAtMs: NOW.getTime() }),
-      );
-      mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
-      expect(await republishPendingFindings(NOW)).toMatchObject({ published: 0, retry: 0 });
+      expect(await republishPendingFindings(NOW)).toEqual({ published: 0, gave_up: 0 });
+      expect(await republishPendingFindings(NOW)).toEqual({ published: 0, gave_up: 0 });
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        error: null,
+        metadata: { [PENDING_FINDINGS_KEY]: expect.anything() },
+      });
 
-      const later = new Date(NOW.getTime() + LOOP_PUBLISH_GRACE_MS + 1);
-      expect(await republishPendingFindings(later)).toMatchObject({ published: 1 });
+      mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
+      expect(await republishPendingFindings(NOW)).toMatchObject({ published: 1 });
       expect(await pendingOf(run.id)).toBeUndefined();
       vi.mocked(console.error).mockRestore();
     });
 
-    it("gives up on a run that used every publish try, keeping it succeeded", async () => {
+    it("gives up on a run pending past the give-up age, keeping it succeeded", async () => {
       const loop = await loopDueAt(null);
-      const run = await acceptedRun(loop.id, PAST_GRACE, LOOP_PUBLISH_MAX_TRIES);
+      const pastGiveUp = new Date(NOW.getTime() - LOOP_PUBLISH_GIVE_UP_MS - 60_000);
+      const run = await acceptedRun(loop.id, pastGiveUp);
       vi.spyOn(console, "error").mockImplementation(() => {});
 
       expect(await republishPendingFindings(NOW)).toMatchObject({ gave_up: 1 });
@@ -463,18 +455,21 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       vi.mocked(console.error).mockRestore();
     });
 
-    it("publishes each run once when several ticks republish at once", async () => {
+    it("rewrites the same hits when several ticks republish at once", async () => {
       const loop = await loopDueAt(null);
       const run = await acceptedRun(loop.id, PAST_GRACE);
 
       await Promise.all(Array.from({ length: 4 }, () => republishPendingFindings(NOW)));
 
-      expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(2);
-      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+      const runIds = mocks.writeDetectorRun.mock.calls.map(([row]) => row.runId);
+      expect(new Set(runIds).size).toBe(2);
       expect(await pendingOf(run.id)).toBeUndefined();
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        error: null,
+      });
     });
 
-    it("republishes at most a batch of runs per tick, oldest claim first", async () => {
+    it("republishes at most a batch of runs per tick, oldest finish first", async () => {
       const loop = await loopDueAt(null);
       const runs = [];
       for (let i = 0; i <= LOOP_PUBLISH_BATCH; i++) {
@@ -484,8 +479,8 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       expect(await republishPendingFindings(NOW)).toMatchObject({
         published: LOOP_PUBLISH_BATCH,
       });
-      // The newest claim waits for the next tick.
-      expect(await pendingOf(runs[0]!.id)).toMatchObject({ tries: 1 });
+      // The newest finish waits for the next tick.
+      expect(await pendingOf(runs[0]!.id)).toBeDefined();
       for (const run of runs.slice(1)) expect(await pendingOf(run.id)).toBeUndefined();
 
       expect(await republishPendingFindings(NOW)).toMatchObject({ published: 1 });

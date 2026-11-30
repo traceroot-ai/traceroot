@@ -66,21 +66,20 @@ describe("recordLoopFindings", () => {
       projectId: "p",
       loop,
       findings: [finding("a-key", traces), finding("b-key", traces)],
+      atMs: 1_000,
     });
-    expect(result).toEqual({ keys: ["a-key", "b-key"], failed: 0 });
+    expect(result).toEqual({ failed: 0 });
     expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(40);
     expect(most).toBe(HIT_WRITE_CONCURRENCY);
   });
 
-  it("writes a finding and a completed run per trace, one timestamp per finding", async () => {
-    let clock = 1_000;
-    const { keys } = await recordLoopFindings({
+  it("writes a finding and a completed run per trace, stamped atMs", async () => {
+    await recordLoopFindings({
       projectId: "p",
       loop,
       findings: [finding("tool-timeouts", ["t1", "t2"])],
-      now: () => clock++,
+      atMs: 1_000,
     });
-    expect(keys).toEqual(["tool-timeouts"]);
     expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(2);
     expect(mocks.writeDetectorFinding).toHaveBeenCalledWith({
       findingId: loopFindingId("p", "t1", "det-loop", "tool-timeouts"),
@@ -116,12 +115,12 @@ describe("recordLoopFindings", () => {
   });
 
   it("gives a trace in two findings two runs, and enqueues the round once", async () => {
-    const { keys } = await recordLoopFindings({
+    await recordLoopFindings({
       projectId: "p",
       loop,
       findings: [finding("a-key", ["t1"]), finding("b-key", ["t1", "t2"])],
+      atMs: 1_000,
     });
-    expect(keys).toEqual(["a-key", "b-key"]);
     const runIds = mocks.writeDetectorRun.mock.calls.map((c) => c[0].runId);
     expect(new Set(runIds).size).toBe(3);
     const t1Runs = mocks.writeDetectorRun.mock.calls.filter((c) => c[0].traceId === "t1");
@@ -132,16 +131,6 @@ describe("recordLoopFindings", () => {
       detectors: [{ id: "det-loop", enableSignals: true }],
       triggered: [{ detectorId: "det-loop" }],
     });
-  });
-
-  it("lists a repeated key once, writing its first finding", async () => {
-    const { keys } = await recordLoopFindings({
-      projectId: "p",
-      loop,
-      findings: [finding("a-key", ["t1"]), finding("a-key", ["t2"])],
-    });
-    expect(keys).toEqual(["a-key"]);
-    expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the hits that were written when others fail, and enqueues them", async () => {
@@ -159,8 +148,9 @@ describe("recordLoopFindings", () => {
       projectId: "p",
       loop,
       findings: [finding("a-key", ["t1", "t2"]), finding("b-key", ["t3"])],
+      atMs: 1_000,
     });
-    expect(result).toEqual({ keys: ["a-key"], failed: 2 });
+    expect(result).toEqual({ failed: 2 });
     // Every write was attempted: one failure does not abort the others.
     expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(3);
     expect(errors.mock.calls.map((c) => c[0])).toEqual([
@@ -175,7 +165,12 @@ describe("recordLoopFindings", () => {
     mocks.writeDetectorRun.mockRejectedValue(new Error("Backend API error 500"));
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(
-      recordLoopFindings({ projectId: "p", loop, findings: [finding("a-key", ["t1", "t2"])] }),
+      recordLoopFindings({
+        projectId: "p",
+        loop,
+        findings: [finding("a-key", ["t1", "t2"])],
+        atMs: 1_000,
+      }),
     ).rejects.toThrow("none of 2 finding hits of detector det-loop were written");
     errors.mockRestore();
     expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
@@ -184,12 +179,13 @@ describe("recordLoopFindings", () => {
   it("keeps the findings when the enqueue fails: the sweeper picks the hits up", async () => {
     mocks.enqueueSignalHits.mockRejectedValueOnce(new Error("redis down"));
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { keys } = await recordLoopFindings({
+    const result = await recordLoopFindings({
       projectId: "p",
       loop,
       findings: [finding("a-key", ["t1"])],
+      atMs: 1_000,
     });
-    expect(keys).toEqual(["a-key"]);
+    expect(result).toEqual({ failed: 0 });
     errors.mockRestore();
   });
 });
