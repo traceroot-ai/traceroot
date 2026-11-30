@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({ continue: vi.fn() }));
 
@@ -38,6 +39,15 @@ function stubWorkspaces(
   return fetchMock;
 }
 
+function renderPicker() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <SelectProjectClient client={CLAUDE} />
+    </QueryClientProvider>,
+  );
+}
+
 let location: { href: string; search: string };
 
 beforeEach(() => {
@@ -65,7 +75,7 @@ describe("SelectProjectClient", () => {
       { id: "w2", name: "Side", projects: [{ id: "p3", name: "blog" }] },
       { id: "demo", name: "Demo", is_demo: true, projects: [{ id: "d1", name: "sample" }] },
     ]);
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
 
     const acme = await screen.findByRole("region", { name: "Acme" });
     expect(
@@ -91,7 +101,7 @@ describe("SelectProjectClient", () => {
       },
     ]);
     mocks.continue.mockResolvedValue({ data: { url: "/oauth/consent?x=1" }, error: null });
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
 
     const continueButton = await screen.findByRole("button", { name: "Continue" });
     expect((continueButton as HTMLButtonElement).disabled).toBe(true);
@@ -117,7 +127,7 @@ describe("SelectProjectClient", () => {
       name: `project-${i}`,
     }));
     stubWorkspaces([{ id: "w1", name: "Acme", projects: many }]);
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
 
     const search = await screen.findByRole("searchbox", { name: "Search projects" });
     fireEvent.change(search, { target: { value: "project-3" } });
@@ -125,7 +135,7 @@ describe("SelectProjectClient", () => {
     cleanup();
 
     stubWorkspaces([{ id: "w1", name: "Acme", projects: many.slice(0, SEARCH_THRESHOLD) }]);
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
     await screen.findByRole("radio", { name: "project-0" });
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
@@ -151,7 +161,7 @@ describe("SelectProjectClient", () => {
       }
       return undefined;
     });
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
 
     fireEvent.change(await screen.findByRole("textbox", { name: "Project name" }), {
       target: { value: "agent" },
@@ -168,7 +178,7 @@ describe("SelectProjectClient", () => {
 
   it("sends a user with no workspace through setup and back to this authorization", async () => {
     stubWorkspaces([]);
-    render(<SelectProjectClient client={CLAUDE} />);
+    renderPicker();
 
     const link = await screen.findByRole("link", { name: "Set up a project" });
     expect(link.getAttribute("href")).toBe(
