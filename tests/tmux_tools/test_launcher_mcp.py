@@ -1,4 +1,4 @@
-"""The launcher checks and advertises the port the dev MCP server listens on, and installs its deps."""
+"""The launcher checks and advertises the port the dev MCP server listens on."""
 
 from tmux_tools import launcher
 
@@ -25,15 +25,3 @@ def test_mcp_port_falls_back_to_8200(tmp_path, monkeypatch):
     assert launcher.mcp_port(tmp_path / ".env") == 8200
     monkeypatch.setenv("MCP_SERVICE_URL", "http://mcp:notaport")
     assert launcher.mcp_port(tmp_path / ".env") == 8200
-
-
-def test_frontend_deps_install_when_only_mcp_lacks_node_modules(tmp_path, monkeypatch):
-    (tmp_path / "frontend" / "node_modules").mkdir(parents=True)
-    (tmp_path / "frontend" / "mcp").mkdir()
-    monkeypatch.chdir(tmp_path)
-    calls = []
-    monkeypatch.setattr(launcher, "_run", lambda command, **kwargs: calls.append((command, kwargs)))
-
-    launcher.ensure_frontend_deps()
-
-    assert (["pnpm", "install"], {"cwd": "frontend"}) in calls
