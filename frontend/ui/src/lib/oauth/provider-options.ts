@@ -1,9 +1,8 @@
+import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
 import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
 import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
-
-type AuthSession = { id: string; impersonatedBy?: string | null };
 
 export const OAUTH_SELECT_PROJECT_PAGE = "/oauth/select-project";
 export const OAUTH_CONSENT_PAGE = "/oauth/consent";
@@ -36,7 +35,7 @@ export function mcpOAuthProviderOptions(resource: string) {
     // http://127.0.0.1, http://[::1]) or custom-scheme callback and often leave
     // out application_type. Such a client is registered as native, which is what
     // those callbacks mean; any other plain-http callback is still refused.
-    clientRegistrationDefaultApplicationType: "infer" as const,
+    clientRegistrationDefaultApplicationType: "infer",
     // Refresh tokens rotate on every use, as the MCP authorization spec requires
     // for public clients. An assistant that lost the response to a refresh (a
     // dropped connection, a retry, a second session refreshing later) gets the
@@ -54,13 +53,11 @@ export function mcpOAuthProviderOptions(resource: string) {
       // The first pass of every authorization asks the user to choose again. A
       // return from the picker is only trusted once the choice is on record: the
       // continue request is the client's to send, so it proves nothing by itself.
-      shouldRedirect: async ({
-        session,
-        isContinuation,
-      }: {
-        session: AuthSession;
-        isContinuation: boolean;
-      }) => {
+      // The impersonation check is here as well as in impersonation-guard.ts
+      // because the provider also starts an authorization after any sign-in that
+      // carries one (including starting an impersonation), on a path that guard
+      // does not see; this is the first callback every such authorization runs.
+      shouldRedirect: async ({ session, isContinuation }) => {
         assertNotImpersonating(session);
         if (!isContinuation) {
           await clearProjectSelection(session.id);
@@ -68,8 +65,9 @@ export function mcpOAuthProviderOptions(resource: string) {
         }
         return (await readProjectSelection(session.id)) === null;
       },
-      consentReferenceId: async ({ session }: { session: AuthSession }) => {
-        assertNotImpersonating(session);
+      // Runs on an /oauth2 endpoint or after shouldRedirect let the user through,
+      // so an impersonated session has already been refused.
+      consentReferenceId: async ({ session }) => {
         const projectId = await readProjectSelection(session.id);
         if (!projectId) {
           throw new APIError("BAD_REQUEST", { message: "Choose a project first" });
@@ -79,7 +77,6 @@ export function mcpOAuthProviderOptions(resource: string) {
     },
     // The project the user chose is the consent's reference. It is carried in the
     // token so the API can serve that project and no other.
-    customAccessTokenClaims: ({ referenceId }: { referenceId?: string }) =>
-      referenceId ? { project_id: referenceId } : {},
-  };
+    customAccessTokenClaims: ({ referenceId }) => (referenceId ? { project_id: referenceId } : {}),
+  } satisfies OAuthOptions<Scope[]>;
 }
