@@ -1,10 +1,8 @@
 /**
  * A stand-in for the public API that answers the 24 exposed routes from
  * fixtures/*.json. FIXTURES, NOT THE REAL BACKEND: it gives the parity harness
- * a fast loop and never counts as the live result. It checks the bearer the way
- * the real API does: a key that does not start with `tr-` (in any case) is a
- * 400 (it takes the user-credential path and asks for a project_id), a wrong
- * `tr-` key is 401.
+ * a fast loop and never counts as the live result. Any bearer but the key it
+ * was started with is a 401.
  */
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -77,13 +75,9 @@ export function startMockRest(apiKey: string, port = 0): Promise<{ server: Serve
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
       };
-      const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-      if (bearer === undefined) return send(401, { detail: "Missing credentials" });
-      // The API picks the key path on the trimmed, lowercased token.
-      if (!bearer.trim().toLowerCase().startsWith("tr-")) {
-        return send(400, { detail: "project_id query parameter is required for user credentials" });
+      if (req.headers.authorization !== `Bearer ${apiKey}`) {
+        return send(401, { detail: "Invalid API key" });
       }
-      if (bearer !== apiKey) return send(401, { detail: "Invalid API key" });
       const answer = match(req.method ?? "GET", new URL(req.url ?? "/", "http://mock").pathname);
       if (answer === undefined) return send(404, { detail: "Not found" });
       const text = Buffer.concat(chunks).toString("utf8");
