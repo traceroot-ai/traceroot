@@ -111,6 +111,11 @@ describe("redactCredentials", () => {
     expect(value._redactedKeys).toEqual(["llm.invocation_parameters"]);
   });
 
+  it("keeps paging cursors, which the model passes back for the next page", () => {
+    const page = { data: [], next_cursor: "cmh3xk2a90001qz8l5d2e7f4g", next_page_token: "c2tp" };
+    expect(redact(page)).toEqual({ value: page, redactions: 0 });
+  });
+
   it("returns the same value when there is nothing to redact", () => {
     const input = { a: [1, "two", { b: null }], embedded: '{"x":1}' };
     const { value, redactions } = redact(input);
