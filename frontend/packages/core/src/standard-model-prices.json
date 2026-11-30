@@ -454,6 +454,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-astra-law",
+    "modelName": "gpt-6-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra)$",

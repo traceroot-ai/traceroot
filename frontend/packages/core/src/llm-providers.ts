@@ -202,6 +202,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
     { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
     { id: "gpt-6-astra", label: "gpt-6-astra" },
+    { id: "gpt-6-astra-law", label: "gpt-6-astra-law" },
     { id: "gpt-6-sol", label: "gpt-6-sol" },
     { id: "gpt-6-luna", label: "gpt-6-luna" },
     // Detector-only: gpt-6-luna on the Decisions API.
