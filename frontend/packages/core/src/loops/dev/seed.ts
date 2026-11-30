@@ -9,7 +9,7 @@
  * Run through scripts/seed-loops.ts; it refuses outside development and test.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { LOOP_DETECTOR_TEMPLATE, loopSignalGroupKey } from "../keys.ts";
+import { loopSignalGroupKey } from "../keys.ts";
 import { createLoopWithDetector, createRun, upsertMemory } from "../writes.ts";
 import { COUNTED_RUN_STATUSES, type LoopRunStatus } from "../contracts.ts";
 import type { LoopSchedule } from "../schedule.ts";
@@ -301,7 +301,7 @@ export async function cleanLoops(db: PrismaClient, projectId: string): Promise<v
     // A seeded Loop deleted since (in the UI, say) left its detector and signals; the
     // seed's hit marker tells them from a real deleted Loop's, which stay.
     const orphans = await tx.detector.findMany({
-      where: { projectId, template: LOOP_DETECTOR_TEMPLATE, loop: { is: null } },
+      where: { projectId, owner: "loop", loop: { is: null } },
       select: { id: true },
     });
     const leftBehind = await tx.signal.findMany({
