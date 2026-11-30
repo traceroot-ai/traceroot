@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { CredentialCheck, INVALID_DETAIL } from "./credential-check.js";
 import {
   challenge,
+  issuerLookup,
   protectedResourceMetadata,
   resourceMetadataPath,
   type OAuthConfig,
@@ -129,9 +130,15 @@ export function createApp(config: AppConfig): Hono {
   if (oauth) {
     // Public metadata: assistants read it before they hold any credential, and a
     // browser-based client may read it cross-origin.
-    app.get(resourceMetadataPath(oauth), (c) =>
-      c.json(protectedResourceMetadata(oauth), 200, { "Access-Control-Allow-Origin": "*" }),
-    );
+    const issuer = issuerLookup(oauth.webUrl, config.fetchImpl);
+    app.get(resourceMetadataPath(oauth), async (c) => {
+      const cors = { "Access-Control-Allow-Origin": "*" };
+      const authorizationServer = await issuer();
+      if (!authorizationServer) {
+        return c.json({ error: "The authorization server is unavailable" }, 503, cors);
+      }
+      return c.json(protectedResourceMetadata(oauth, authorizationServer), 200, cors);
+    });
   }
 
   /**
