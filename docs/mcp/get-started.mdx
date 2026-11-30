@@ -3,7 +3,7 @@ title: MCP server
 description: Ask Claude, ChatGPT, Cursor or Gemini about your traces, findings, alerts and datasets
 ---
 
-The TraceRoot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "how did the last evaluation run do?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
+The TraceRoot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "which datasets do I have, and what changed in the latest version?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
 
 It is **read-only**, and each connection can read **one project**. You choose which when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
 
@@ -13,7 +13,13 @@ It offers 24 tools: list and read traces, sessions, findings, detectors, alerts,
 
 ## Connect
 
-Use your MCP server's URL wherever `YOUR_MCP_URL` appears below. If you self-host, it is the value you set as `MCP_RESOURCE_URL`; see [Self-hosting](#self-hosting).
+TraceRoot Cloud's MCP server is at:
+
+```
+https://mcp.traceroot.ai/mcp
+```
+
+The steps below use it. If you self-host, use the value you set as `MCP_RESOURCE_URL` instead; see [Self-hosting](#self-hosting).
 
 Connecting asks you to sign in to TraceRoot, pick the project the assistant may read, and approve. No API key is needed.
 
@@ -22,7 +28,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     **Claude on the web and Claude Desktop**
 
     1. Open **Settings → Connectors** and choose **Add custom connector**.
-    2. Enter `YOUR_MCP_URL` and add it.
+    2. Enter `https://mcp.traceroot.ai/mcp` and add it.
     3. Connect, then sign in to TraceRoot, pick a project and approve.
 
     Claude connects to your server from Anthropic's cloud, so the URL must be reachable from the public internet. Claude Desktop does not accept remote servers in its configuration file; add them under Connectors. Team and Enterprise organizations add the connector once, as an owner, and members then connect it themselves.
@@ -30,7 +36,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     **Claude Code**
 
     ```bash
-    claude mcp add --transport http traceroot YOUR_MCP_URL
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
     ```
 
     Then run `/mcp` inside Claude Code and follow the browser sign-in. From a shell, `claude mcp login traceroot` does the same.
@@ -39,7 +45,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     ChatGPT connects to a custom MCP server from its web app. Full MCP is available in Business and Enterprise/Edu workspaces, where admins and owners add the server (Enterprise and Edu admins can also let chosen members add one). Pro users can connect custom MCP servers with read/fetch permissions. OpenAI changes these menus often, so follow ChatGPT's own help if a label differs.
 
     1. Open **Plugins**, select the plus button, then **Add custom MCP server**.
-    2. Enter a name and, under **Connection**, `YOUR_MCP_URL`.
+    2. Enter a name and, under **Connection**, `https://mcp.traceroot.ai/mcp`.
     3. Choose OAuth as the authentication, accept the warning about custom servers and select **Create as a plugin**.
     4. Sign in to TraceRoot, pick a project and approve.
 
@@ -54,7 +60,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     {
       "mcpServers": {
         "traceroot": {
-          "url": "YOUR_MCP_URL"
+          "url": "https://mcp.traceroot.ai/mcp"
         }
       }
     }
@@ -68,10 +74,12 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     In the Gemini CLI:
 
     ```bash
-    gemini mcp add --transport http traceroot YOUR_MCP_URL
+    gemini mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
     ```
 
     Then run `/mcp auth traceroot` and follow the browser sign-in. The sign-in needs a browser on the same machine, so it does not work over a plain SSH session or in a container.
+
+    Google has moved individual and free Gemini accounts from the Gemini CLI to Antigravity; the CLI still works for Gemini Code Assist Standard and Enterprise and for Gemini API keys.
   </Tab>
 </Tabs>
 
@@ -82,7 +90,7 @@ Where sign-in is not possible (a script, CI, or a server with no browser), send 
 <Tabs>
   <Tab title="Claude Code">
     ```bash
-    claude mcp add --transport http traceroot YOUR_MCP_URL \
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp \
       --header "Authorization: Bearer $TRACEROOT_API_KEY"
     ```
 
@@ -93,7 +101,7 @@ Where sign-in is not possible (a script, CI, or a server with no browser), send 
     {
       "mcpServers": {
         "traceroot": {
-          "url": "YOUR_MCP_URL",
+          "url": "https://mcp.traceroot.ai/mcp",
           "headers": { "Authorization": "Bearer ${env:TRACEROOT_API_KEY}" }
         }
       }
@@ -102,7 +110,7 @@ Where sign-in is not possible (a script, CI, or a server with no browser), send 
   </Tab>
   <Tab title="Gemini CLI">
     ```bash
-    gemini mcp add --transport http --header "Authorization: Bearer $TRACEROOT_API_KEY" traceroot YOUR_MCP_URL
+    gemini mcp add --transport http --header "Authorization: Bearer $TRACEROOT_API_KEY" traceroot https://mcp.traceroot.ai/mcp
     ```
   </Tab>
 </Tabs>
