@@ -25,6 +25,7 @@ import {
   LOOP_DAILY_CAP_SKIP,
   LOOP_PAUSED_SKIP,
   LOOP_PLAN_SKIP,
+  LOOP_PROJECT_DELETED_SKIP,
   startLoopRun,
 } from "../../loops/start.js";
 import {
@@ -294,7 +295,10 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         data: { deleteTime: new Date() },
       });
       await runJob(run.id);
-      expect(await runRow(run.id)).toMatchObject({ status: "skipped_paused" });
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PROJECT_DELETED_SKIP,
+      });
       expect(fetchMock).not.toHaveBeenCalled();
     });
 

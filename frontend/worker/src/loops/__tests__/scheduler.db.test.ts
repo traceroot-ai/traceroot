@@ -165,6 +165,18 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
         0,
       );
     });
+
+    it("leaves a Loop of a deleted project alone", async () => {
+      const projectId = `p_gone_${suffix}`;
+      await prisma.project.create({
+        data: { id: projectId, workspaceId: ids.workspace, name: "gone", deleteTime: NOW },
+      });
+      const loop = await loopDueAt(SLOT, "active", projectId);
+
+      await claimDueLoops(NOW);
+
+      expect(await prisma.loopRun.count({ where: { loopId: loop.id } })).toBe(0);
+    });
   });
 
   describe("reclaimStaleRuns", () => {

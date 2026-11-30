@@ -67,7 +67,7 @@ export function slotAfter(
  */
 export async function claimDueLoops(now: Date): Promise<string[]> {
   const due = await prisma.loop.findMany({
-    where: { status: "active", nextRunAt: { lte: now } },
+    where: { status: "active", nextRunAt: { lte: now }, project: { deleteTime: null } },
     select: {
       id: true,
       projectId: true,
