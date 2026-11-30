@@ -1618,6 +1618,22 @@ JOINED = [
         "ARRAY JOIN",
         "SELECT span_id, k FROM spans ARRAY JOIN mapKeys(metadata) AS k WHERE trace_id = 'abc'",
     ),
+    # In a bracketed join the SELECT has no joins of its own: both tables sit in FROM.
+    (
+        "a bracketed join",
+        "SELECT count() FROM (spans AS a JOIN traces AS b ON a.trace_id = b.trace_id)"
+        " WHERE a.trace_id = 'abc'",
+    ),
+    (
+        "a bracketed SEMI JOIN",
+        "SELECT count() FROM (spans AS a LEFT SEMI JOIN spans AS b ON a.span_id = b.parent_span_id)"
+        " WHERE a.trace_id = 'abc'",
+    ),
+    (
+        "a bracketed self-join that repeats the table's name",
+        "SELECT count() FROM (spans JOIN spans ON spans.span_id = spans.parent_span_id)"
+        " WHERE trace_id = 'abc'",
+    ),
 ]
 
 LEFT_ALONE = (

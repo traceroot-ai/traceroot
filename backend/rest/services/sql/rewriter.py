@@ -535,7 +535,9 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
         where_arg = select.args.get("where") if isinstance(select, exp.Expression) else None
         where = where_arg.this if isinstance(where_arg, exp.Where) else None
         # Trace IDs are read only in a scope whose one source is the spans table,
-        # with no join of any kind (comma joins and ARRAY JOIN included). Beside a
+        # with no join of any kind (comma joins, ARRAY JOIN and a bracketed join
+        # inside FROM included). `references` counts the tables inside brackets
+        # too, where `selected_sources` raises if a name repeats. Beside a
         # second source a hoist can change the answer: the qualifier `spans.`
         # matches both sides of an aliased self-join here but only one in
         # ClickHouse, a bare name both sides carry is read from the left table,
@@ -543,7 +545,7 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
         # ANY, ASOF or SEMI join picks its match from, changes which rows match.
         # A join reads every trace, as it did before.
         joins = select.args.get("joins") if isinstance(select, exp.Expression) else None
-        alone = not joins and len(scope.selected_sources) == 1
+        alone = not joins and len(scope.references) == 1
 
         public = [
             (name, source)

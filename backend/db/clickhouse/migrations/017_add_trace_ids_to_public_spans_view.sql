@@ -20,8 +20,9 @@
 --
 -- An empty list means every trace. A view parameter cannot be optional, so every
 -- direct caller has to pass trace_ids, and one that omits it fails with Code 456.
--- The SQL gateway's rewriter always passes it, an empty list when the query names no
--- trace, and the Helm chart's verification probe passes an empty list.
+-- The SQL gateway's rewriter always passes it, an empty list when it cannot narrow
+-- the query to named traces, and the Helm chart's verification probe passes an empty
+-- list.
 --
 -- Everything else is 015's definition unchanged. The traces view is not touched.
 --
