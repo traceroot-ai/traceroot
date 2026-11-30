@@ -98,11 +98,14 @@ class TestAcceptPath:
         )
 
         # The verified claims, not anything the caller sent, are forwarded.
-        assert json.loads(route.calls.last.request.content) == {
+        sent = json.loads(route.calls.last.request.content)
+        assert sent == {
             "userId": "user-1",
             "projectId": "proj-123",
             "clientId": "client-1",
+            "issuedAt": sent["issuedAt"],
         }
+        assert isinstance(sent["issuedAt"], int) and abs(sent["issuedAt"] - time.time()) < 60
         assert result.kind == "user"
         assert result.project_id == "proj-123"
         assert result.user_id == "user-1"
@@ -141,7 +144,7 @@ class TestRejections:
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, scope=scope)) == 401
 
-    @pytest.mark.parametrize("claim", ["project_id", "client_id", "jti", "sub", "scope"])
+    @pytest.mark.parametrize("claim", ["project_id", "client_id", "jti", "sub", "scope", "iat"])
     async def test_missing_claim(self, signer, claim):
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, drop=(claim,))) == 401
@@ -161,6 +164,15 @@ class TestRejections:
     async def test_revoked_grant(self, signer):
         signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
         assert await self._status(_mint(signer.priv)) == 401
+
+    async def test_revoked_grant_naming_another_project_is_still_401(self, signer):
+        signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
+        assert await self._status(_mint(signer.priv), project_id="proj-other") == 401
+
+    @pytest.mark.parametrize("iat", ["1700000000", 1700000000.5, True])
+    async def test_a_non_integer_issued_at(self, signer, iat):
+        _grant(signer.respx)
+        assert await self._status(_mint(signer.priv, iat=iat)) == 401
 
     async def test_user_removed_from_project(self, signer):
         signer.respx.post(GRANT_URL).mock(return_value=Response(403, json={}))
