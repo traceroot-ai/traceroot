@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EXPOSED_TOOLS } from "../src/exposure.js";
 import { startMockRest } from "./mock-rest.js";
-import { CASES, coverageGaps } from "./parity-cases.js";
+import { CASES, coverageGaps, NORMALISE, type Seeds } from "./parity-cases.js";
 
 const run = promisify(execFile);
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -107,5 +107,53 @@ describe("parity coverage", () => {
       "list_traces: exposed but has no parity verdict; add a case",
       "delete_trace: has a parity case but is not exposed",
     ]);
+  });
+});
+
+describe("parity cases", () => {
+  const seeds: Seeds = {
+    traceId: "trace-1",
+    sessionId: "session-1",
+    findingId: "finding-1",
+    findingTraceId: "trace-2",
+    detectorId: "detector-1",
+    alertId: "alert-1",
+    dashboardId: "dashboard-1",
+    widgetId: "widget-1",
+    datasetId: "dataset-1",
+    versionId: "version-1",
+    runId: "run-1",
+    start: "2026-01-01T00:00:00Z",
+    end: "2026-01-02T00:00:00Z",
+  };
+
+  it.each(CASES.map((c) => [c.label, c] as const))(
+    "%s builds its call and one baseline from full seeds",
+    (_label, c) => {
+      expect(c.args(seeds)).toEqual(expect.any(Object));
+      // Exactly one baseline: the CLI command, or plain HTTP where there is none.
+      expect(Boolean(c.cli) !== Boolean(c.http)).toBe(true);
+      if (c.cli) {
+        const argv = c.cli(seeds);
+        expect(argv.length).toBeGreaterThan(0);
+        expect(argv.every((arg) => typeof arg === "string" && arg !== "")).toBe(true);
+      } else {
+        const request = c.http!(seeds);
+        expect(["GET", "POST"]).toContain(request.method);
+        expect(request.path).toMatch(/^\/[^\s]*$/);
+        expect(request.path).not.toContain("undefined");
+      }
+      for (const name of [...(c.normaliseCli ?? []), ...(c.normaliseBoth ?? [])]) {
+        expect(NORMALISE).toHaveProperty(name);
+      }
+    },
+  );
+
+  it("skips a case whose seed is missing rather than calling with undefined", () => {
+    const bare: Seeds = { start: seeds.start, end: seeds.end };
+    for (const c of CASES) {
+      const args = c.args(bare);
+      if (args !== null) expect(JSON.stringify(args)).not.toContain("undefined");
+    }
   });
 });
