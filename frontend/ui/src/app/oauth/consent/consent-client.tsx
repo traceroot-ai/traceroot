@@ -28,12 +28,12 @@ const READABLE =
 // and sends the user back to the assistant; Cancel tells the assistant it was
 // refused.
 export function ConsentClient({
-  client = null,
-  accountEmail = null,
+  client,
+  accountEmail,
   selection,
 }: {
-  client?: OAuthClientDisplay | null;
-  accountEmail?: string | null;
+  client: OAuthClientDisplay | null;
+  accountEmail: string | null;
   // The project chosen on the previous step, loaded with the page; null when none is.
   selection: ProjectSelection | null;
 }) {

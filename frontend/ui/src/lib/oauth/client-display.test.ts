@@ -147,15 +147,27 @@ describe("workspaceSuffix", () => {
 
 describe("isKnownAssistant", () => {
   it("trusts only the known assistants' hosts, never a self-registered client", () => {
-    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai" })).toBe(true);
-    expect(isKnownAssistant({ name: "Cursor", verifiedHost: "cursor.com" })).toBe(true);
-    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai.evil.example" })).toBe(
-      false,
+    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai", localOnly: false })).toBe(
+      true,
     );
-    expect(isKnownAssistant({ name: "Gemini", verifiedHost: "storage.googleapis.com" })).toBe(
-      false,
+    expect(isKnownAssistant({ name: "Cursor", verifiedHost: "cursor.com", localOnly: false })).toBe(
+      true,
     );
-    expect(isKnownAssistant({ name: "Acme", verifiedHost: null })).toBe(false);
+    expect(
+      isKnownAssistant({
+        name: "Claude",
+        verifiedHost: "claude.ai.evil.example",
+        localOnly: false,
+      }),
+    ).toBe(false);
+    expect(
+      isKnownAssistant({
+        name: "Gemini",
+        verifiedHost: "storage.googleapis.com",
+        localOnly: false,
+      }),
+    ).toBe(false);
+    expect(isKnownAssistant({ name: "Acme", verifiedHost: null, localOnly: false })).toBe(false);
     expect(isKnownAssistant(null)).toBe(false);
   });
 });
