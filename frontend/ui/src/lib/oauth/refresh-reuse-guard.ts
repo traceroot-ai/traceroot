@@ -6,6 +6,7 @@ import { prisma } from "@traceroot/core";
 type RefreshTokenRow = {
   clientId: string;
   userId: string;
+  expiresAt: Date;
   revoked: Date | null;
   rotatedAt: Date | null;
   rotationReplayExpiresAt: Date | null;
@@ -26,6 +27,7 @@ const prismaStore: RefreshReuseStore = {
       select: {
         clientId: true,
         userId: true,
+        expiresAt: true,
         revoked: true,
         rotatedAt: true,
         rotationReplayExpiresAt: true,
@@ -63,9 +65,13 @@ export async function checkRefreshTokenReuse(
   refreshToken: string,
   store: RefreshReuseStore = prismaStore,
   now: Date = new Date(),
+  clientId?: string,
 ): Promise<void> {
   const row = await store.lookup(storedRefreshToken(refreshToken));
   if (!row?.revoked) return;
+  // The provider refuses a token presented by another client, or past its
+  // expiry, without revoking anything; so does this.
+  if ((clientId !== undefined && clientId !== row.clientId) || row.expiresAt < now) return;
   const withinWindow = row.rotationReplayExpiresAt !== null && row.rotationReplayExpiresAt >= now;
   if (!row.rotatedAt) {
     // Revoked without a rotation (/oauth2/revoke, e.g. when the user unlinks):
@@ -105,7 +111,8 @@ export const oauthRefreshReuseGuard = (store: RefreshReuseStore = prismaStore) =
               return;
             }
             try {
-              await checkRefreshTokenReuse(token, store);
+              const clientId = typeof body.client_id === "string" ? body.client_id : undefined;
+              await checkRefreshTokenReuse(token, store, new Date(), clientId);
             } catch (error) {
               console.error("[oauth] refresh token reuse check failed:", error);
             }

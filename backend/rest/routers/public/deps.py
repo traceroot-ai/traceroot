@@ -745,18 +745,14 @@ async def authenticate_oauth_token(token: str, project_id: str | None) -> AuthRe
             503 (fail closed) for any JWKS or introspection ambiguity.
     """
     claims = await verify_oauth_access_token(token, get_jwks_cache())
-    if project_id and project_id != claims.project_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"No access to project '{project_id}'",
-        )
-
+    # The live grant first, so a revoked token gets 401 whatever project it names.
     data = await _post_internal_auth(
         "/api/internal/oauth-grant-access",
         {
             "userId": claims.user_id,
             "projectId": claims.project_id,
             "clientId": claims.client_id,
+            "issuedAt": claims.issued_at,
         },
         log_label="oauth access token",
         invalid_detail="Invalid token",
@@ -766,6 +762,11 @@ async def authenticate_oauth_token(token: str, project_id: str | None) -> AuthRe
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"No access to project '{claims.project_id}'",
+        )
+    if project_id and project_id != claims.project_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"No access to project '{project_id}'",
         )
 
     try:

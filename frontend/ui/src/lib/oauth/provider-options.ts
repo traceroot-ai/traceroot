@@ -46,8 +46,10 @@ export function mcpOAuthProviderOptions(resource: string) {
     clientRegistrationDefaultApplicationType: "infer" as const,
     // Refresh tokens rotate on every use, as the MCP authorization spec requires
     // for public clients. An assistant that lost the response to a refresh (a
-    // dropped connection, a retry, two sessions refreshing at once) gets the same
-    // response again for this many seconds; reusing a rotated token after that is
+    // dropped connection, a retry, a second session refreshing later) gets the
+    // same response again for this many seconds. Two refreshes in the same
+    // instant are not covered: the slower one is refused. Reusing a rotated token
+    // after the window is
     // treated as theft and revokes every token the assistant holds for the user
     // (refresh-reuse-guard.ts also removes the connection, which is what stops
     // the access tokens already issued). An hour, the access token's lifetime,
