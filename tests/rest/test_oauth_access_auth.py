@@ -81,10 +81,10 @@ def _grant(respx_mock, status=200, **body):
     return respx_mock.post(GRANT_URL).mock(return_value=Response(status, json=base))
 
 
-def _request(method="GET", route_name="list_traces"):
+def _request(method="GET", operation_id="list_traces"):
     return SimpleNamespace(
         method=method,
-        scope={"route": SimpleNamespace(name=route_name)},
+        scope={"route": SimpleNamespace(operation_id=operation_id)},
         state=SimpleNamespace(),
     )
 
@@ -234,19 +234,19 @@ class TestRejections:
 
 
 class TestReadOnly:
-    async def _stamped(self, signer, method, route_name):
+    async def _stamped(self, signer, method, operation_id):
         _grant(signer.respx)
         auth = await authenticate_public_caller(
             authorization=f"Bearer {_mint(signer.priv)}", project_id=None
         )
-        return await authenticate_and_stamp_public_caller(_request(method, route_name), auth)
+        return await authenticate_and_stamp_public_caller(_request(method, operation_id), auth)
 
     async def test_get_is_allowed(self, signer):
         assert (await self._stamped(signer, "GET", "list_traces")).project_id == "proj-123"
 
-    @pytest.mark.parametrize("route_name", ["run_sql", "run_widget_query"])
-    async def test_read_only_posts_are_allowed(self, signer, route_name):
-        assert (await self._stamped(signer, "POST", route_name)).project_id == "proj-123"
+    @pytest.mark.parametrize("operation_id", ["run_sql", "run_widget_query"])
+    async def test_read_only_posts_are_allowed(self, signer, operation_id):
+        assert (await self._stamped(signer, "POST", operation_id)).project_id == "proj-123"
 
     @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
     async def test_any_other_write_is_refused(self, signer, method):
