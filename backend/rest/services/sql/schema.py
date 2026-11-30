@@ -196,9 +196,7 @@ VIEW_ROW_FILTERS: tuple[str, ...] = ("source = 'user'",)
 #: read another tenant's rows. Neither is time-bounded, because a parameterized
 #: view cannot see the caller's ``WHERE`` clause -- the cost is one project-scoped
 #: probe of two narrow columns per query, and a maintained per-project evaluation
-#: set is the optimization if that ever shows up in a profile. The spans view also
-#: narrows both sub-selects to the trace IDs a query names (migration 017). That is
-#: exact, because every row the view returns already carries one of them.
+#: set is the optimization if that ever shows up in a profile.
 VIEW_EVALUATION_EXCLUSION: str = (
     "trace_id NOT IN ("
     "SELECT trace_id FROM traces WHERE project_id = {project_id:String} AND is_evaluation = 1"

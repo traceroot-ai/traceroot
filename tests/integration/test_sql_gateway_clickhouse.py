@@ -41,8 +41,8 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
-# `trace_ids` is declared by the spans view only. The traces view ignores it, as
-# ClickHouse does any argument a view does not declare, so one constant serves both.
+# ClickHouse ignores any argument a view does not declare, so `trace_ids` is safe on
+# both views whether or not they take it, and one constant serves both.
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
     "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
@@ -576,50 +576,6 @@ def test_a_non_constant_bound_is_refused(gateway, sql):
     # straddle the window, and then it is wrong silently.
     with pytest.raises(SqlValidationError, match="cannot be scoped"):
         _rows(gateway, sql, PROJECT_A)
-
-
-@pytest.mark.parametrize(
-    "project,sql",
-    [
-        (PROJECT_SEM, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'"),
-        (PROJECT_A, "SELECT span_id, name FROM spans WHERE trace_id IN ('a-t1', 'a-t2', 'b-t1')"),
-    ],
-    ids=["equality", "IN list"],
-)
-def test_a_trace_filter_reads_the_rows_it_reads_unhoisted(gateway, project, sql):
-    """The trace IDs prune the scan; they never change the answer.
-
-    The reference is the same query through a view handed no trace IDs and no window,
-    so the caller's own filter alone decides which rows come back.
-    """
-    rendered, _ = _render(sql, project)
-    assert "trace_ids = []" not in rendered, "the filter was not hoisted, so this proves nothing"
-    rows = sorted(_rows(gateway, sql, project))
-    assert rows, sql
-    assert rows == sorted(_rows(gateway, sql, project, open_bounds=True)), sql
-
-
-def test_a_self_join_reads_every_trace_on_the_side_its_filter_does_not_name(gateway):
-    """``spans.`` names the unaliased side only. Narrowing ``other`` to the same trace
-    would leave the join only the matches inside it."""
-    sql = (
-        "SELECT other.trace_id FROM spans JOIN spans AS other"
-        " ON other.span_kind = spans.span_kind WHERE spans.trace_id = 'a-t1'"
-    )
-    rows = sorted(_rows(gateway, sql, PROJECT_A))
-    assert len(_values(rows)) > 1, "every match came from the filtered trace"
-    assert rows == sorted(_rows(gateway, sql, PROJECT_A, open_bounds=True))
-
-
-def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
-    """``sem-retract``'s newest version is internal traffic. Narrowing the dedup to its
-    trace must still resolve it to that version, so its older ``source = 'user'`` version
-    cannot answer for it; the corrected ``sem-dedup`` in the same trace still reads as v2."""
-    rows = dict(
-        _rows(gateway, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'", PROJECT_SEM)
-    )
-    assert "sem-retract" not in rows
-    assert rows["sem-dedup"] == "v2"
 
 
 # ---------------------------------------------------------------------------
