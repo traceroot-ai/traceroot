@@ -104,6 +104,9 @@ _TIME_COLUMN: dict[str, str] = {"spans": "span_start_time", "traces": "trace_sta
 #: trace IDs lets the primary key skip every other trace.
 _TRACE_ID_COLUMN: dict[str, str] = {"spans": "trace_id"}
 
+#: What one table reference is handed: its start, its end and its trace IDs.
+_Bounds = tuple[exp.Expression, exp.Expression, list[exp.Literal]]
+
 #: Passed when the caller's query carries no bound we can express exactly. These
 #: must sit outside the STORABLE range, not merely outside the plausible one: a
 #: row at 1969 or 2150 is storable, and a sentinel inside the domain would hide
@@ -455,7 +458,7 @@ def _extract_trace_ids(
     Only top-level ``AND`` conjuncts are read, in two shapes: the column compared
     with ``=`` to a string literal, either way round, and the column ``IN`` a
     plain list of string literals. The column is matched by ``_is_time_column``,
-    so a bare one in a scope with two public tables is not read. Anything else,
+    and only in a scope whose one source is the spans table. Anything else,
     such as a predicate under ``OR`` or ``NOT``, ``!=``, ``NOT IN``, a subquery,
     a parameter or a function around the column, yields nothing. Unlike a time
     filter the rewriter cannot read, that is not refused: the view then reads
@@ -498,18 +501,14 @@ def _extract_trace_ids(
         found = values(node) or []
         literals = [value for value in found if isinstance(value, exp.Literal) and value.is_string]
         if found and len(literals) == len(found):
-            unique: dict[str, exp.Literal] = {}
-            for literal in literals:
-                unique.setdefault(literal.this, literal)
-            candidates.append(list(unique.values()))
+            # Keyed by value: repeats collapse, first-seen order is kept.
+            candidates.append(list({literal.this: literal for literal in literals}.values()))
 
     visit(where)
     return min(candidates, key=len, default=[])
 
 
-def _bounds_by_table(
-    tree: exp.Expression,
-) -> dict[int, tuple[exp.Expression, exp.Expression, list[exp.Literal]]]:
+def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
 
@@ -519,7 +518,7 @@ def _bounds_by_table(
     the outer call would be bounded at 1999, which is still tenant-scoped but
     defeats the pruning the bounds exist to provide.
     """
-    bounds: dict[int, tuple[exp.Expression, exp.Expression, list[exp.Literal]]] = {}
+    bounds: dict[int, _Bounds] = {}
     root = build_scope(tree)
     if root is None:
         return bounds
@@ -535,6 +534,16 @@ def _bounds_by_table(
         select = scope.expression
         where_arg = select.args.get("where") if isinstance(select, exp.Expression) else None
         where = where_arg.this if isinstance(where_arg, exp.Where) else None
+        # Trace IDs are read only in a scope whose one source is the spans table,
+        # with no join of any kind (comma joins and ARRAY JOIN included). Beside a
+        # second source a hoist can change the answer: the qualifier `spans.`
+        # matches both sides of an aliased self-join here but only one in
+        # ClickHouse, a bare name both sides carry is read from the left table,
+        # and narrowing the null-supplying side of an outer join, or the side an
+        # ANY, ASOF or SEMI join picks its match from, changes which rows match.
+        # A join reads every trace, as it did before.
+        joins = select.args.get("joins") if isinstance(select, exp.Expression) else None
+        alone = not joins and len(scope.selected_sources) == 1
 
         public = [
             (name, source)
@@ -552,11 +561,9 @@ def _bounds_by_table(
                 aliases.add(source.alias.lower())
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
-            trace_ids = (
-                _extract_trace_ids(where, trace_column, aliases, qualified)
-                if trace_column is not None and trace_column not in aliased
-                else []
-            )
+            trace_ids: list[exp.Literal] = []
+            if alone and trace_column is not None and trace_column not in aliased:
+                trace_ids = _extract_trace_ids(where, trace_column, aliases, qualified)
             bounds[id(source)] = (
                 start.copy() if start is not None else _open(_OPEN_START),
                 end.copy() if end is not None else _open(_OPEN_END),
@@ -629,7 +636,7 @@ def _rewrite_table(
     node: exp.Table,
     cte_aliases: set[str],
     param_value: exp.Expression,
-    bounds: dict[int, tuple[exp.Expression, exp.Expression, list[exp.Literal]]] | None = None,
+    bounds: dict[int, _Bounds] | None = None,
     floor: exp.Expression | None = None,
 ) -> exp.Expression:
     """Rewrite a single whitelisted physical ``exp.Table`` to its curated view.

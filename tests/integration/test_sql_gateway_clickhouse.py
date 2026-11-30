@@ -599,6 +599,18 @@ def test_a_trace_filter_reads_the_rows_it_reads_unhoisted(gateway, project, sql)
     assert rows == sorted(_rows(gateway, sql, project, open_bounds=True)), sql
 
 
+def test_a_self_join_reads_every_trace_on_the_side_its_filter_does_not_name(gateway):
+    """``spans.`` names the unaliased side only. Narrowing ``other`` to the same trace
+    would leave the join only the matches inside it."""
+    sql = (
+        "SELECT other.trace_id FROM spans JOIN spans AS other"
+        " ON other.span_kind = spans.span_kind WHERE spans.trace_id = 'a-t1'"
+    )
+    rows = sorted(_rows(gateway, sql, PROJECT_A))
+    assert len(_values(rows)) > 1, "every match came from the filtered trace"
+    assert rows == sorted(_rows(gateway, sql, PROJECT_A, open_bounds=True))
+
+
 def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
     """``sem-retract``'s newest version is internal traffic. Narrowing the dedup to its
     trace must still resolve it to that version, so its older ``source = 'user'`` version

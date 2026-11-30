@@ -1564,6 +1564,68 @@ SHADOWED = [
 
 JOIN = "SELECT s.span_id FROM spans AS s JOIN traces AS t ON s.trace_id = t.trace_id WHERE "
 
+# A scope with a join of any kind hoists nothing, whichever side its filter names:
+# every spans call reads every trace, as it did before. In the first three, a
+# hoist changed the answer.
+JOINED = [
+    (
+        "a self-join qualified by the table's own name",
+        "SELECT count() FROM spans JOIN spans AS other ON other.name = spans.name"
+        " WHERE spans.trace_id = 'abc'",
+    ),
+    (
+        "a bare name read from the left table",
+        "WITH e AS (SELECT trace_id, name FROM spans)"
+        " SELECT count() FROM e JOIN spans ON e.name = spans.name WHERE trace_id = 'abc'",
+    ),
+    (
+        "the null-supplying side of a LEFT JOIN",
+        "SELECT count() FROM spans AS a LEFT JOIN spans AS p ON a.parent_span_id = p.span_id"
+        " WHERE a.trace_id = 'abc' AND p.trace_id = ''",
+    ),
+    ("INNER JOIN qualified to spans", JOIN + "s.trace_id = 'abc'"),
+    ("INNER JOIN bare", JOIN + "trace_id = 'abc'"),
+    ("INNER JOIN qualified to traces", JOIN + "t.trace_id = 'abc'"),
+    (
+        "traces on the left",
+        "SELECT count() FROM traces AS t JOIN spans AS s ON s.trace_id = t.trace_id"
+        " WHERE s.trace_id = 'abc'",
+    ),
+    (
+        "the preserved side of a LEFT JOIN",
+        "SELECT count() FROM spans AS a LEFT JOIN spans AS p ON a.parent_span_id = p.span_id"
+        " WHERE a.trace_id = 'abc'",
+    ),
+    ("CROSS JOIN", "SELECT count() FROM spans CROSS JOIN traces WHERE spans.trace_id = 'abc'"),
+    ("a comma join", "SELECT count() FROM spans, traces WHERE spans.trace_id = 'abc'"),
+    (
+        "ANY JOIN",
+        "SELECT count() FROM spans AS a ANY LEFT JOIN spans AS b ON a.span_id = b.parent_span_id"
+        " WHERE b.trace_id = 'abc'",
+    ),
+    (
+        "ASOF JOIN",
+        "SELECT count() FROM spans AS a ASOF JOIN spans AS b"
+        " ON a.trace_id = b.trace_id AND a.span_end_time >= b.span_end_time"
+        " WHERE a.trace_id = 'abc'",
+    ),
+    (
+        "SEMI JOIN",
+        "SELECT count() FROM spans AS a LEFT SEMI JOIN spans AS b ON a.span_id = b.parent_span_id"
+        " WHERE a.trace_id = 'abc'",
+    ),
+    (
+        "ARRAY JOIN",
+        "SELECT span_id, k FROM spans ARRAY JOIN mapKeys(metadata) AS k WHERE trace_id = 'abc'",
+    ),
+]
+
+LEFT_ALONE = (
+    [(label, f"SELECT count() FROM spans WHERE {clause}") for label, clause in NOT_HOISTED]
+    + SHADOWED
+    + JOINED
+)
+
 
 def _without_hoisting(sql: str, monkeypatch: pytest.MonkeyPatch) -> str:
     """*sql* rendered with nothing read out of its WHERE clause, as before the hoist."""
@@ -1584,23 +1646,15 @@ class TestTraceIds:
         # The caller's predicate still filters, unchanged.
         assert _where(rendered) == _where(sql), label
 
-    @pytest.mark.parametrize("label,clause", NOT_HOISTED, ids=[n[0] for n in NOT_HOISTED])
+    @pytest.mark.parametrize("label,sql", LEFT_ALONE, ids=[n[0] for n in LEFT_ALONE])
     def test_any_other_trace_filter_is_left_alone(
-        self, label: str, clause: str, monkeypatch: pytest.MonkeyPatch
+        self, label: str, sql: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Not refused: the view resolves each row over every trace, as it did
         # before, and the caller's predicate filters the result.
-        sql = f"SELECT count() FROM spans WHERE {clause}"
         rendered, _ = scope_and_render(sql, PID)
-        assert _trace_ids(rendered) == {"spans": []}, label
-        assert rendered == _without_hoisting(sql, monkeypatch), label
-
-    @pytest.mark.parametrize("label,sql", SHADOWED, ids=[s[0] for s in SHADOWED])
-    def test_an_alias_named_trace_id_stops_the_hoist(
-        self, label: str, sql: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        rendered, _ = scope_and_render(sql, PID)
-        assert _trace_ids(rendered) == {"spans": []}, label
+        trace_ids = _trace_ids(rendered)
+        assert trace_ids == {alias: [] for alias in trace_ids}, label
         assert rendered == _without_hoisting(sql, monkeypatch), label
 
     @pytest.mark.parametrize(
@@ -1641,21 +1695,15 @@ class TestTraceIds:
         )
         assert _trace_ids(rendered) == {"spans": ["abc"]}
 
-    @pytest.mark.parametrize(
-        "where,expected",
-        [
-            ("s.trace_id = 'abc'", ["abc"]),
-            # Two public tables in the scope: a bare column could be either.
-            ("trace_id = 'abc'", []),
-            ("t.trace_id = 'abc'", []),
-        ],
-        ids=["qualified to spans", "bare", "qualified to traces"],
-    )
-    def test_a_join_hoists_only_a_filter_qualified_to_the_spans_side(
-        self, where: str, expected: list[str]
-    ) -> None:
-        rendered, _ = scope_and_render(JOIN + where, PID)
-        assert _trace_ids(rendered) == {"s": expected}
+    def test_a_cte_body_read_alone_still_hoists_when_joined_elsewhere(self) -> None:
+        # The bare `trace_id` outside names `e`, the left table, so only the
+        # body's own filter narrows a spans call.
+        rendered, _ = scope_and_render(
+            "WITH e AS (SELECT trace_id, name FROM spans AS f WHERE f.trace_id = 'abc')"
+            " SELECT count() FROM e JOIN spans AS s ON e.name = s.name WHERE trace_id = 'abc'",
+            PID,
+        )
+        assert _trace_ids(rendered) == {"f": ["abc"], "s": []}
 
     @pytest.mark.parametrize(
         "sql",
