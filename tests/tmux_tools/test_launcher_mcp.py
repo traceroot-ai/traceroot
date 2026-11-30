@@ -32,8 +32,8 @@ def test_frontend_deps_install_when_only_mcp_lacks_node_modules(tmp_path, monkey
     (tmp_path / "frontend" / "mcp").mkdir()
     monkeypatch.chdir(tmp_path)
     calls = []
-    monkeypatch.setattr(launcher, "_run", lambda command, **kwargs: calls.append(command))
+    monkeypatch.setattr(launcher, "_run", lambda command, **kwargs: calls.append((command, kwargs)))
 
     launcher.ensure_frontend_deps()
 
-    assert ["pnpm", "install"] in calls
+    assert (["pnpm", "install"], {"cwd": "frontend"}) in calls
