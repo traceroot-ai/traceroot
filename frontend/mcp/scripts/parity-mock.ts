@@ -3,56 +3,45 @@
  * local ports, then run the parity harness against them. FIXTURES, NOT THE LIVE
  * RESULT: the numbers this prints say the harness and the service agree on fake
  * data, nothing more.
+ *
+ *   pnpm --filter @traceroot/mcp parity:mock [--only get_trace]
  */
 import { serve } from "@hono/node-server";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { createApp } from "../src/app.js";
 import { startMockRest } from "./mock-rest.js";
+import { report, runParity, type Verdict } from "./parity.js";
 
-const key = "tr-fixture-key";
-// These point the harness at the fixtures; a user value would quietly run
-// against something else under the fixture banner.
-const fixed = ["--url", "--key", "--host", "--run-id"];
-const userArgs = process.argv.slice(2).filter((arg) => arg !== "--");
-const clash = userArgs.find((arg) =>
-  fixed.some((flag) => arg === flag || arg.startsWith(`${flag}=`)),
-);
-if (clash !== undefined) {
-  throw new Error(
-    `${clash}: parity:mock sets ${fixed.join(", ")} to the fixtures; use \`pnpm parity\` for a live run`,
-  );
+const KEY = "tr-fixture-key";
+
+export async function runParityMock(only?: string): Promise<Verdict[]> {
+  const rest = await startMockRest(KEY);
+  const app = serve({
+    fetch: createApp({ backendUrl: rest.url }).fetch,
+    port: 0,
+    hostname: "127.0.0.1",
+  });
+  await new Promise((resolve) => app.once("listening", resolve));
+  const url = `http://127.0.0.1:${(app.address() as { port: number }).port}/mcp`;
+  try {
+    return await runParity({ url, key: KEY, host: rest.url, runId: "run-001", only });
+  } finally {
+    app.close();
+    rest.server.close();
+  }
 }
-const rest = await startMockRest(key);
-const app = serve({
-  fetch: createApp({ backendUrl: rest.url }).fetch,
-  port: 0,
-  hostname: "127.0.0.1",
-});
-await new Promise((resolve) => app.once("listening", resolve));
-const mcpUrl = `http://127.0.0.1:${(app.address() as { port: number }).port}/mcp`;
 
-console.log(`FIXTURE-BACKED RUN (mock rest ${rest.url}, mcp ${mcpUrl})\n`);
-const viteNode = fileURLToPath(new URL("../node_modules/.bin/vite-node", import.meta.url));
-const child = spawn(
-  viteNode,
-  [
-    fileURLToPath(new URL("./parity.ts", import.meta.url)),
-    // User args first: parseArgs keeps the last value, so the fixed ones win.
-    ...userArgs,
-    "--url",
-    mcpUrl,
-    "--key",
-    key,
-    "--host",
-    rest.url,
-    "--run-id",
-    "run-001",
-  ],
-  { stdio: "inherit" },
-);
-child.on("exit", (code) => {
-  app.close();
-  rest.server.close();
-  process.exit(code ?? 1);
-});
+async function main() {
+  // Only --only: the fixtures fix the endpoint, key, host and run id, so a flag
+  // that would point the run somewhere else is refused as unknown.
+  const { values } = parseArgs({
+    args: process.argv.slice(2).filter((arg) => arg !== "--"),
+    options: { only: { type: "string" } },
+  });
+  console.log("FIXTURE-BACKED RUN\n");
+  process.exit(report(await runParityMock(values.only), values.only) ? 0 : 1);
+}
+
+// `vite-node --script` puts this file in argv[1]; importing it runs nothing.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();
