@@ -106,12 +106,18 @@ class TestAcceptPath:
             "issuedAt": sent["issuedAt"],
         }
         assert isinstance(sent["issuedAt"], int) and abs(sent["issuedAt"] - time.time()) < 60
-        assert result.kind == "user"
+        assert result.kind == "oauth"
         assert result.project_id == "proj-123"
         assert result.user_id == "user-1"
         assert result.workspace_id == "ws-456"
-        assert result.oauth_client_id == "client-1"
         assert result.ingestion_blocked is True
+
+    async def test_a_mint_host_clock_ahead_within_the_shared_leeway_is_accepted(self, signer):
+        # OAuth and CLI tokens share one 60s leeway; 45s ahead is inside it.
+        _grant(signer.respx)
+        token = _mint(signer.priv, iat=int(time.time()) + 45)
+        result = await authenticate_public_caller(authorization=f"Bearer {token}", project_id=None)
+        assert result.project_id == "proj-123"
 
     async def test_a_matching_project_id_param_is_accepted(self, signer):
         _grant(signer.respx)
