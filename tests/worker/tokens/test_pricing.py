@@ -289,6 +289,7 @@ XAI_NON_MATCHES = [
     ("grok-4.7", "grok-4.6"),
     ("grok-4.7", "grok-4.70"),
     ("grok-4.7", "grok-4.7-fast"),
+    ("grok-4.7", "grok-4.7-20260601-latest"),
 ]
 
 GEMINI_4_CARBON_NON_MATCHES = [
