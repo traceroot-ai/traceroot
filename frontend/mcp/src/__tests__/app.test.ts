@@ -352,6 +352,17 @@ describe("MCP app", () => {
     expect((await callListTraces(app, "tr-revoked-later")).status).toBe(401);
   });
 
+  it("answers a 2026-07-28 tool call that finds the key revoked with 401", async () => {
+    const { app, state } = revocable();
+    const statuses: number[] = [];
+    const client = await connect(app, "tr-modern-revoked", { modern: true });
+    const watched = vi.spyOn(app, "fetch");
+    state.revoked = true;
+    await expect(client.callTool({ name: "list_traces", arguments: {} })).rejects.toThrow();
+    for (const result of watched.mock.results) statuses.push((await result.value).status);
+    expect(statuses).toContain(401);
+  });
+
   it("keeps a tool call's 401 to its own request", async () => {
     const { app, state } = revocable();
     state.revoked = true;
