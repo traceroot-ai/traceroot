@@ -115,6 +115,7 @@ EXPECTED_ROUTE_SCOPES = (
     ("GET", "/api/v1/public/traces/{trace_id}", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/traces/{trace_id}/export", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/whoami", "key", "ingest"),
+    ("GET", "/api/v1/public/whoami/check", "key-or-user", "ingest"),
     ("POST", "/api/v1/public/widgets", "user", "n/a"),
     ("POST", "/api/v1/public/widgets/query", "key-or-user", "ingest"),
     ("DELETE", "/api/v1/public/widgets/{widget_id}", "user", "n/a"),
