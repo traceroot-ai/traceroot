@@ -2,7 +2,8 @@ import { ApiError, type ApiClient } from "./client.js";
 import { dispatch } from "./dispatch.js";
 import { fitToBudget } from "./fit.js";
 import { stripOversizedNumericBounds } from "./sanitize.js";
-import type { InputSchema, RegistryEntry, ToolAnnotations } from "./types.js";
+import { toolAnnotations, type ToolAnnotations } from "./annotations.js";
+import type { InputSchema, RegistryEntry } from "./types.js";
 import { checkArguments } from "./validate.js";
 
 /** One text block of an MCP tool result. */
@@ -147,7 +148,7 @@ export function narrowingHint(schema: InputSchema, limit: number): string {
 /**
  * Adapt a registry entry to an MCP tool: hide the entry's agentHiddenParams
  * and the surface's hiddenParams from the schema and drop them from calls,
- * apply defaults, pass the entry's annotations through, dispatch through the
+ * apply defaults, derive the entry's annotations, dispatch through the
  * shared engine, and return failures as `isError` results carrying the
  * backend's own detail so the model can read it and adapt.
  */
@@ -184,12 +185,7 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpT
     additionalProperties: false,
   };
 
-  // Generated entries always carry their hints; a hand-written entry without
-  // them would reach a client unannotated, so refuse it here.
-  const annotations = entry.annotations;
-  if (annotations === undefined) {
-    throw new Error(`Registry entry ${entry.name} has no annotations; regenerate the registry`);
-  }
+  const annotations = toolAnnotations(entry);
   const hint = narrowingHint(inputSchema, maxResultChars);
   return {
     name: entry.name,
