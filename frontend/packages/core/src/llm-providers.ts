@@ -132,9 +132,8 @@ export const SYSTEM_MODELS: {
     // SYSTEM_MODELS: they require 30-day data retention (not available under
     // zero-data-retention configurations). They are available exclusively via BYOK
     // (ADAPTER_MODELS.anthropic).
-    // The first model is the default for Agent chats and RCA.
     models: [
-      { id: "claude-opus-5-5", label: "claude-opus-5-5", requiresExplicitSource: true },
+      { id: "claude-opus-5-5", label: "claude-opus-5-5" },
       { id: "claude-opus-4-8", label: "claude-opus-4-8" },
       { id: "claude-opus-4-7", label: "claude-opus-4-7" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
