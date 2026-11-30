@@ -285,6 +285,7 @@ XAI_NON_MATCHES = [
     ("grok-4.6", "grok-4.5"),
     ("grok-4.6", "grok-4.60"),
     ("grok-4.6", "grok-4.6-fast"),
+    ("grok-4.6", "grok-4.6-20260601-latest"),
     ("grok-4.7", "grok-4"),
     ("grok-4.7", "grok-4.6"),
     ("grok-4.7", "grok-4.70"),
