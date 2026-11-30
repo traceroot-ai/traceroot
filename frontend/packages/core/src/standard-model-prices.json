@@ -442,6 +442,18 @@
     }
   },
   {
+    "id": "tr-gpt-rosalind-discovery",
+    "modelName": "gpt-rosalind-discovery",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-rosalind-discovery)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000005,
+      "output": 0.000025,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra)$",
