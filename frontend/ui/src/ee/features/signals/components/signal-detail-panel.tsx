@@ -333,67 +333,71 @@ function SignalBlocks({
         )}
       </Block>
 
-      <Block
-        title="Root Cause Analysis"
-        headerAction={
-          rca?.sessionId ? (
-            <button
-              type="button"
-              onClick={() => onOpenAgent(rca.sessionId ?? undefined)}
-              className="flex items-center gap-0.5 text-[12px] font-medium text-foreground hover:underline"
-            >
-              Open in agent <ArrowUpRight className="h-3 w-3" />
-            </button>
-          ) : undefined
-        }
-      >
-        <div className="px-4 py-3">
-          {rca?.result ? (
-            <div className="space-y-3">
-              {(earlier || mergedIn) && (
-                <div className="space-y-2">
-                  <p className="text-[12px] text-muted-foreground">
-                    {earlier ? (
-                      <>
-                        This analysis is from{" "}
-                        {earlierAt ? (
-                          <span title={formatDate(earlierAt)}>{formatRelativeTime(earlierAt)}</span>
-                        ) : (
-                          "earlier"
-                        )}
-                        , before the signal reopened. {reopeningState(ownState, detail.grouping)}
-                      </>
-                    ) : (
-                      <>
-                        This analysis is from a signal merged into this one. This signal&apos;s own
-                        analysis {ownState === "failed" ? "failed" : "is running"}.
-                      </>
-                    )}
-                  </p>
-                  <RunRca
-                    projectId={projectId}
-                    signalId={signal.id}
-                    state={ownState}
-                    available={detail.grouping}
-                    showState={false}
-                  />
-                </div>
-              )}
-              <MarkdownView
-                content={rca.result}
-                className="text-[13px] leading-6 [&_code]:text-[12px] [&_h1]:text-[15px] [&_h2]:text-[14px] [&_h3]:text-[13px] [&_ol]:mb-3 [&_p]:mb-3 [&_ul]:mb-3"
+      {signal.source.kind === "detector" && (
+        <Block
+          title="Root Cause Analysis"
+          headerAction={
+            rca?.sessionId ? (
+              <button
+                type="button"
+                onClick={() => onOpenAgent(rca.sessionId ?? undefined)}
+                className="flex items-center gap-0.5 text-[12px] font-medium text-foreground hover:underline"
+              >
+                Open in agent <ArrowUpRight className="h-3 w-3" />
+              </button>
+            ) : undefined
+          }
+        >
+          <div className="px-4 py-3">
+            {rca?.result ? (
+              <div className="space-y-3">
+                {(earlier || mergedIn) && (
+                  <div className="space-y-2">
+                    <p className="text-[12px] text-muted-foreground">
+                      {earlier ? (
+                        <>
+                          This analysis is from{" "}
+                          {earlierAt ? (
+                            <span title={formatDate(earlierAt)}>
+                              {formatRelativeTime(earlierAt)}
+                            </span>
+                          ) : (
+                            "earlier"
+                          )}
+                          , before the signal reopened. {reopeningState(ownState, detail.grouping)}
+                        </>
+                      ) : (
+                        <>
+                          This analysis is from a signal merged into this one. This signal&apos;s
+                          own analysis {ownState === "failed" ? "failed" : "is running"}.
+                        </>
+                      )}
+                    </p>
+                    <RunRca
+                      projectId={projectId}
+                      signalId={signal.id}
+                      state={ownState}
+                      available={detail.grouping}
+                      showState={false}
+                    />
+                  </div>
+                )}
+                <MarkdownView
+                  content={rca.result}
+                  className="text-[13px] leading-6 [&_code]:text-[12px] [&_h1]:text-[15px] [&_h2]:text-[14px] [&_h3]:text-[13px] [&_ol]:mb-3 [&_p]:mb-3 [&_ul]:mb-3"
+                />
+              </div>
+            ) : (
+              <RunRca
+                projectId={projectId}
+                signalId={signal.id}
+                state={signal.rca.currentState}
+                available={detail.grouping}
               />
-            </div>
-          ) : (
-            <RunRca
-              projectId={projectId}
-              signalId={signal.id}
-              state={signal.rca.currentState}
-              available={detail.grouping}
-            />
-          )}
-        </div>
-      </Block>
+            )}
+          </div>
+        </Block>
+      )}
 
       <Block
         title={noun === "example" ? "Examples over time" : "Count over time"}
