@@ -1,42 +1,42 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Check, Loader2, Search } from "lucide-react";
+import { hasMinRole, Role } from "@traceroot/core";
 import { authClient } from "@/lib/auth-client";
+import { createProject } from "@/lib/api/projects";
+import { setProjectSelection } from "@/lib/api/oauth";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { ClientVerifiedBy, UnverifiedClientNotice } from "@/features/oauth-connect";
+import { useWorkspaces } from "@/features/workspaces/hooks";
 import { CONTINUE_PATH, type OAuthClientDisplay } from "@/lib/oauth/client-display";
+import type { Project, Workspace } from "@/types/api";
 
-type WorkspaceRow = {
-  id: string;
-  name: string;
-  role?: string;
-  is_demo?: boolean;
-  projects?: { id: string; name: string }[];
-};
+// GET /api/workspaces also lists each workspace's project names.
+type WorkspaceWithProjectNames = Workspace & { projects?: Pick<Project, "id" | "name">[] };
 
 type WorkspaceGroup = {
   id: string;
   name: string;
   canCreate: boolean;
-  projects: { id: string; name: string }[];
+  projects: Pick<Project, "id" | "name">[];
 };
 
 // Past this many projects the list gets a search box.
 export const SEARCH_THRESHOLD = 6;
 
-function toGroups(workspaces: WorkspaceRow[]): WorkspaceGroup[] {
+function toGroups(workspaces: WorkspaceWithProjectNames[]): WorkspaceGroup[] {
   return workspaces
     .filter((w) => !w.is_demo)
     .map((w) => ({
       id: w.id,
       name: w.name,
-      canCreate: w.role !== "VIEWER",
+      canCreate: hasMinRole(w.role, Role.MEMBER),
       projects: [...(w.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     }));
 }
@@ -46,33 +46,19 @@ function toGroups(workspaces: WorkspaceRow[]): WorkspaceGroup[] {
 // page. It is asked every time, so a user never grants a project they did not just
 // pick.
 export function SelectProjectClient({ client = null }: { client?: OAuthClientDisplay | null }) {
-  const [groups, setGroups] = useState<WorkspaceGroup[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const { data: workspaces, isError: loadFailed, refetch } = useWorkspaces();
+  const groups = useMemo(() => (workspaces ? toGroups(workspaces) : null), [workspaces]);
+  const [picked, setPicked] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  const error = continueError ?? (loadFailed ? "Could not load your projects." : null);
   const assistant = client?.name ?? "The assistant";
 
-  async function loadProjects(select?: string) {
-    try {
-      const response = await fetch("/api/workspaces");
-      if (!response.ok) throw new Error("workspaces");
-      const { workspaces }: { workspaces: WorkspaceRow[] } = await response.json();
-      const next = toGroups(workspaces);
-      setGroups(next);
-      const all = next.flatMap((g) => g.projects);
-      if (select) setSelected(select);
-      else if (all.length === 1) setSelected(all[0].id);
-    } catch {
-      setError("Could not load your projects.");
-    }
-  }
-
-  useEffect(() => {
-    void loadProjects();
-  }, []);
-
-  const total = groups?.reduce((n, g) => n + g.projects.length, 0) ?? 0;
+  const all = groups?.flatMap((g) => g.projects) ?? [];
+  const total = all.length;
+  // A lone project is picked for the user.
+  const selected = picked ?? (total === 1 ? all[0].id : null);
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!groups || !needle) return groups;
@@ -89,21 +75,16 @@ export function SelectProjectClient({ client = null }: { client?: OAuthClientDis
   async function handleContinue() {
     if (!selected) return;
     setPending(true);
-    setError(null);
+    setContinueError(null);
     try {
-      const response = await fetch("/api/oauth/select-project", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: selected }),
-      });
-      if (!response.ok) throw new Error("select failed");
+      await setProjectSelection(selected);
       const { data, error: continueError } = await authClient.oauth2.continue({
         postLogin: true,
       });
       if (continueError || !data?.url) throw new Error("continue failed");
       window.location.href = data.url;
     } catch {
-      setError("Something went wrong. Go back to the assistant and try connecting again.");
+      setContinueError("Something went wrong. Go back to the assistant and try connecting again.");
       setPending(false);
     }
   }
@@ -128,7 +109,7 @@ export function SelectProjectClient({ client = null }: { client?: OAuthClientDis
             You&apos;ll review what it can see next.
           </p>
 
-          {groups === null && !error && (
+          {groups === null && !loadFailed && (
             <div className="flex flex-col items-center gap-2 py-6 text-[13px] text-muted-foreground">
               <Loader2 className="h-5 w-5 animate-spin" />
               <p>Loading projects...</p>
@@ -136,7 +117,13 @@ export function SelectProjectClient({ client = null }: { client?: OAuthClientDis
           )}
 
           {groups !== null && total === 0 && (
-            <EmptyState groups={groups} onCreated={(id) => loadProjects(id)} />
+            <EmptyState
+              groups={groups}
+              onCreated={(id) => {
+                setPicked(id);
+                void refetch();
+              }}
+            />
           )}
 
           {groups !== null && total > SEARCH_THRESHOLD && (
@@ -182,7 +169,7 @@ export function SelectProjectClient({ client = null }: { client?: OAuthClientDis
                             type="button"
                             role="radio"
                             aria-checked={checked}
-                            onClick={() => setSelected(p.id)}
+                            onClick={() => setPicked(p.id)}
                             className={cn(
                               "flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                               checked ? "bg-accent" : "hover:bg-muted",
@@ -262,14 +249,8 @@ function EmptyState({
     setCreating(true);
     setError(null);
     try {
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(workspace.id)}/projects`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? "Could not create the project.");
-      onCreated(body.id);
+      const project = await createProject(workspace.id, name.trim());
+      onCreated(project.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the project.");
       setCreating(false);

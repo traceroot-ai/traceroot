@@ -2,6 +2,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const session = vi.hoisted(() => ({
+  current: { data: { session: { userId: "u1" } }, isPending: false } as {
+    data: { session: { userId: string } } | null;
+    isPending: boolean;
+  },
+}));
+vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.current } }));
+
 import { ConnectedAssistants } from "../ConnectedAssistants";
 
 const connection = {
@@ -31,9 +40,19 @@ function renderComponent() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  session.current = { data: { session: { userId: "u1" } }, isPending: false };
 });
 
 describe("ConnectedAssistants", () => {
+  it("waits for the signed-in user before loading, so the list is cached per user", () => {
+    session.current = { data: null, isPending: true };
+    const fetchMock = vi.fn(async () => json({ connections: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderComponent();
+    expect(screen.getByText("Loading connections...")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("says so when no assistant is connected", async () => {
     vi.stubGlobal(
       "fetch",
