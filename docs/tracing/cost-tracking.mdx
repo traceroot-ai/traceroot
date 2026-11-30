@@ -167,7 +167,7 @@ In Python, `update_current_span(usage=...)` is stored apart from the counts an i
 
 Report all of a span's counts through one channel, either your instrumentation library or `update_current_span`, never split between the two.
 
-In TypeScript, `updateCurrentSpan` writes the counts you report as the same OpenInference `llm.token_count.*` attributes, so they are read like any other instrumentation counts and these two rules do not apply.
+In TypeScript, `updateCurrentSpan` writes the counts you report as the same OpenInference `llm.token_count.*` attributes, so they are the instrumentation counts and are used directly.
 
 Usage is only counted on a span that has a model name. Plain OpenTelemetry spans can carry it in `llm.model_name` or `gen_ai.request.model`.
 
