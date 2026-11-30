@@ -200,7 +200,7 @@ function oneLine(error: unknown): string {
 }
 
 async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
-  const baseline = c.cli ? "cli" : "http";
+  const baseline = "cli" in c.baseline ? "cli" : "http";
   const verdict = (status: Verdict["status"], detail = ""): Verdict => ({
     label: c.label,
     tool: c.tool,
@@ -208,12 +208,12 @@ async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
     status,
     detail,
   });
-  const args = c.args(s);
-  if (args === null) return verdict("SKIP", "no seed data for this call");
+  const id = c.seed === undefined ? "" : s[c.seed];
+  if (id === undefined) return verdict("SKIP", `no ${c.seed} in the seed data`);
   try {
     const [fromMcp, fromBaseline] = await Promise.all([
-      mcp(c.tool, args),
-      c.cli ? cli(c.cli(s)) : http(c.http!(s)),
+      mcp(c.tool, c.args(id, s)),
+      "cli" in c.baseline ? cli(c.baseline.cli(id, s)) : http(c.baseline.http(id, s)),
     ]);
     const left = canonical(normalise(fromMcp, c.normaliseBoth));
     // The MCP surface redacts credentials by design (src/redaction.ts); the
