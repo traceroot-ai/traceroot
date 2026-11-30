@@ -1,12 +1,5 @@
 import { stripOversizedNumericBounds } from "./sanitize.js";
-import type {
-  InputSchema,
-  ParamSchema,
-  RegistryEntry,
-  ToolAnnotations,
-  ToolMethod,
-  ToolPolicy,
-} from "./types.js";
+import type { InputSchema, ParamSchema, RegistryEntry, ToolMethod, ToolPolicy } from "./types.js";
 
 /**
  * Verbs an enabled operation may use. `put` (full replacement: the caller
@@ -361,46 +354,24 @@ function validatePolicy(policy: unknown, route: string): ToolPolicy {
   return { ...(candidate as unknown as ToolPolicy) };
 }
 
-/** "list_traces" -> "List traces" for a tool's human-readable label. */
-export function humanizeName(name: string): string {
-  const words = name.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+const READ_ONLY_RULE =
+  'x-tool readOnly is only legal as true on a POST whose policy approvalClass is "none"';
 
 /**
- * Derive a tool's behavior hints from its method and policy. A GET reads; a
- * POST reads only when the curation says `readOnly`, which is legal only on a
- * POST with `approvalClass: "none"` (the backend schema build enforces the
- * same rule). A DELETE, or any tool that needs approval, is destructive.
+ * A write's `readOnly` mark: legal only as `true` on a POST whose
+ * approvalClass is "none" (the backend schema build enforces the same rule).
  */
-function deriveAnnotations(
-  method: ToolMethod,
-  name: string,
-  policy: ToolPolicy | undefined,
-  readOnly: boolean,
-): ToolAnnotations {
-  return {
-    title: humanizeName(name),
-    readOnlyHint: method === "get" || readOnly,
-    destructiveHint: method === "delete" || policy?.approvalClass === "approval",
-    openWorldHint: false,
-  };
-}
-
-/** Reject `readOnly` anywhere but as `true` on a POST whose approvalClass is "none". */
 function validateReadOnly(
   tool: ToolCuration,
-  method: string,
-  policy: ToolPolicy | undefined,
+  method: ToolMethod,
+  policy: ToolPolicy,
   route: string,
 ): boolean {
   if (tool.readOnly === undefined) {
     return false;
   }
-  if (tool.readOnly !== true || method !== "post" || policy?.approvalClass !== "none") {
-    throw new Error(
-      `Enabled tool on ${route}: x-tool readOnly is only legal as true on a POST whose policy approvalClass is "none"`,
-    );
+  if (tool.readOnly !== true || method !== "post" || policy.approvalClass !== "none") {
+    throw new Error(`Enabled tool on ${route}: ${READ_ONLY_RULE}`);
   }
   return true;
 }
@@ -440,14 +411,15 @@ export function generateRegistry(doc: OpenApiDocument): RegistryEntry[] {
         if (tool.policy !== undefined) {
           throw new Error(`Enabled read tool on ${route}: x-tool policy is write-only`);
         }
-        validateReadOnly(tool, method, undefined, route);
+        if (tool.readOnly !== undefined) {
+          throw new Error(`Enabled read tool on ${route}: ${READ_ONLY_RULE}`);
+        }
         entries.push({
           name: tool.name,
           description: tool.description,
           method: "get",
           path,
           inputSchema,
-          annotations: deriveAnnotations("get", tool.name, undefined, false),
         });
         continue;
       }
@@ -486,7 +458,7 @@ export function generateRegistry(doc: OpenApiDocument): RegistryEntry[] {
         ...(bodyParams !== undefined && { bodyParams }),
         ...(agentHiddenParams !== undefined && { agentHiddenParams }),
         policy,
-        annotations: deriveAnnotations(method, tool.name, policy, readOnly),
+        ...(readOnly && { readOnly: true as const }),
       });
     }
   }
