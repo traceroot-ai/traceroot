@@ -431,6 +431,7 @@ REPARSE_CASES = [
     "SELECT count() FROM x WHERE trace_id IN (SELECT trace_id FROM spans)",
     "SELECT trace_id FROM (SELECT trace_id FROM traces) s",
     "SELECT span_id FROM spans UNION ALL SELECT span_id FROM spans",
+    "SELECT count() FROM spans WHERE trace_id IN ('a', 'b')",
 ]
 
 
@@ -524,8 +525,8 @@ def test_layer3_rejects_an_injected_view_it_does_not_recognise(
 
     real_build = rewriter_module._build_view_table
 
-    def _wrong_view(view_name, alias_node, param_value, start, end):  # type: ignore[no-untyped-def]
-        return real_build("somewhere_else_v1", alias_node, param_value, start, end)
+    def _wrong_view(view_name, alias_node, param_value, start, end, **kwargs):  # type: ignore[no-untyped-def]
+        return real_build("somewhere_else_v1", alias_node, param_value, start, end, **kwargs)
 
     monkeypatch.setattr(rewriter_module, "_build_view_table", _wrong_view)
 
@@ -973,6 +974,7 @@ class TestTimeRange:
         assert (
             "end_time = toTimeZone(toDateTime64('2299-12-31 23:59:59.999', 3), timezone())" in call
         )
+        assert call.endswith(", trace_ids = [])")
 
     @pytest.mark.parametrize(
         "label,sql", UNSCOPEABLE_BOUNDS, ids=[u[0] for u in UNSCOPEABLE_BOUNDS]
@@ -1059,8 +1061,8 @@ def _patch_view_arguments(monkeypatch: pytest.MonkeyPatch, change) -> None:  # t
     """Build the real view call, then let *change* edit its argument list."""
     real_build = rewriter_mod._build_view_table
 
-    def _build(view_name, alias_node, param_value, start, end):  # type: ignore[no-untyped-def]
-        table = real_build(view_name, alias_node, param_value, start, end)
+    def _build(view_name, alias_node, param_value, start, end, **kwargs):  # type: ignore[no-untyped-def]
+        table = real_build(view_name, alias_node, param_value, start, end, **kwargs)
         table.this.set("expressions", change(list(table.this.expressions)))
         return table
 
@@ -1102,8 +1104,10 @@ class TestLayer3ViewCallArguments:
         # argument is not the value this render bound. The name check passed this.
         real_build = rewriter_mod._build_view_table
 
-        def _build(view_name, alias_node, param_value, start, end):  # type: ignore[no-untyped-def]
-            return real_build(view_name, alias_node, exp.Literal.string("someone-else"), start, end)
+        def _build(view_name, alias_node, param_value, start, end, **kwargs):  # type: ignore[no-untyped-def]
+            return real_build(
+                view_name, alias_node, exp.Literal.string("someone-else"), start, end, **kwargs
+            )
 
         monkeypatch.setattr(rewriter_mod, "_build_view_table", _build)
         with pytest.raises(SqlValidationError, match="not scoped to the bound project"):
@@ -1113,8 +1117,10 @@ class TestLayer3ViewCallArguments:
         monkeypatch.setattr(rewriter_mod, "USE_BOUND_PARAM", False)
         real_build = rewriter_mod._build_view_table
 
-        def _build(view_name, alias_node, param_value, start, end):  # type: ignore[no-untyped-def]
-            return real_build(view_name, alias_node, exp.Literal.string("other.proj"), start, end)
+        def _build(view_name, alias_node, param_value, start, end, **kwargs):  # type: ignore[no-untyped-def]
+            return real_build(
+                view_name, alias_node, exp.Literal.string("other.proj"), start, end, **kwargs
+            )
 
         monkeypatch.setattr(rewriter_mod, "_build_view_table", _build)
         with pytest.raises(SqlValidationError, match="not scoped to the bound project"):
@@ -1186,6 +1192,84 @@ class TestLayer3ViewCallArguments:
         )
         assert "toDateTime64({since: DateTime64(3)}, 3)" in _view_call(rendered, "spans_public_v1")
         assert binds == {"scope_project_id": PID}
+
+    def test_a_spans_call_without_trace_ids_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The view declares the parameter, so the call would fail with Code 456.
+        _patch_view_arguments(
+            monkeypatch, lambda args: [a for a in args if a.this.name != "trace_ids"]
+        )
+        with pytest.raises(SqlValidationError, match="missing an argument"):
+            scope_and_render("SELECT count() FROM spans WHERE trace_id = 'abc'", PID)
+
+    def test_a_traces_call_with_trace_ids_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The traces view does not declare it, so ClickHouse would ignore it.
+        _patch_view_arguments(
+            monkeypatch,
+            lambda args: [*args, _argument("trace_ids", exp.Array(expressions=[]))],
+        )
+        with pytest.raises(SqlValidationError, match="unexpected arguments"):
+            scope_and_render("SELECT count() FROM traces", PID)
+
+    def test_a_repeated_trace_ids_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _patch_view_arguments(
+            monkeypatch,
+            lambda args: [
+                *args,
+                _argument("trace_ids", exp.Array(expressions=[exp.Literal.string("other")])),
+            ],
+        )
+        with pytest.raises(SqlValidationError, match="unexpected arguments"):
+            scope_and_render("SELECT count() FROM spans WHERE trace_id = 'abc'", PID)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(
+                lambda: exp.Array(expressions=[exp.column("span_id")]), id="a column in the list"
+            ),
+            pytest.param(
+                lambda: exp.Array(
+                    expressions=[exp.Anonymous(this="lower", expressions=[exp.Literal.string("A")])]
+                ),
+                id="a function in the list",
+            ),
+            pytest.param(
+                lambda: exp.Array(
+                    expressions=[
+                        exp.Placeholder(
+                            this=exp.Var(this="t"),
+                            kind=exp.DataType(this=exp.DataType.Type.TEXT),
+                        )
+                    ]
+                ),
+                id="a placeholder in the list",
+            ),
+            pytest.param(
+                lambda: exp.Array(
+                    expressions=[exp.Subquery(this=exp.select(exp.Literal.string("a")))]
+                ),
+                id="a subquery in the list",
+            ),
+            pytest.param(
+                lambda: exp.Array(expressions=[exp.Literal.number(1)]), id="a number in the list"
+            ),
+            pytest.param(lambda: exp.Literal.string("abc"), id="a string, not a list"),
+            pytest.param(lambda: exp.column("trace_id"), id="a column, not a list"),
+        ],
+    )
+    def test_trace_ids_holding_anything_but_string_literals_are_refused(
+        self, value, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_view_arguments(
+            monkeypatch,
+            lambda args: [
+                _argument("trace_ids", value()) if a.this.name == "trace_ids" else a for a in args
+            ],
+        )
+        with pytest.raises(SqlValidationError, match="unverified trace ID list"):
+            scope_and_render("SELECT count() FROM spans WHERE trace_id = 'abc'", PID)
 
 
 # ---------------------------------------------------------------------------
@@ -1334,6 +1418,13 @@ class TestRetentionFloor:
         assert call.upper().count("GREATEST(") == 1
         assert binds == {"scope_project_id": PID}
 
+    def test_floor_applies_beside_trace_ids(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT count() FROM spans WHERE trace_id = 'abc'", PID, retention_floor=self.FLOOR
+        )
+        assert f"start_time = {self.FLOOR_BOUND}" in _view_call(rendered, "spans_public_v1")
+        assert _trace_ids(rendered) == {"spans": ["abc"]}
+
     @pytest.mark.parametrize(
         "sql",
         [
@@ -1364,3 +1455,228 @@ class TestRetentionFloor:
             match="Post-rewrite verification failed: a view call is not bounded by the retention window",
         ):
             scope_and_render(sql, PID, retention_floor=self.FLOOR)
+
+
+# ---------------------------------------------------------------------------
+# Trace IDs. The spans view also takes the trace IDs a query filters on and
+# applies them inside its dedup, where the sort key can prune on them. The
+# caller's own predicate is left in place, so the list only ever narrows the
+# scan: a query whose filter is not hoisted runs exactly as it did before.
+# ---------------------------------------------------------------------------
+def _view_calls(rendered: str) -> list[tuple[str, str, dict[str, exp.Expression]]]:
+    """Every curated view call in *rendered*: its view, its alias, and its arguments."""
+    import sqlglot
+
+    return [
+        (
+            table.this.name,
+            table.alias,
+            {argument.this.name: argument.expression for argument in table.this.expressions},
+        )
+        for table in sqlglot.parse_one(rendered, read="clickhouse").find_all(exp.Table)
+        if isinstance(table.this, exp.Anonymous)
+    ]
+
+
+def _trace_ids(rendered: str) -> dict[str, list[str] | None]:
+    """The ``trace_ids`` each spans view call carries, keyed by the call's alias.
+
+    Read off the re-parsed SQL, so the values are the strings ClickHouse reads
+    rather than their quoted spelling. ``None`` marks a call without the argument.
+    """
+    return {
+        alias: (
+            [value.this for value in arguments["trace_ids"].expressions]
+            if "trace_ids" in arguments
+            else None
+        )
+        for view, alias, arguments in _view_calls(rendered)
+        if view == "spans_public_v1"
+    }
+
+
+def _where(sql: str) -> exp.Expression:
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read="clickhouse").args["where"]
+
+
+HOISTED = [
+    ("equality", "SELECT count() FROM spans WHERE trace_id = 'abc'", {"spans": ["abc"]}),
+    ("mirrored equality", "SELECT count() FROM spans WHERE 'abc' = trace_id", {"spans": ["abc"]}),
+    (
+        "IN list, in order and without repeats",
+        "SELECT count() FROM spans WHERE trace_id IN ('b', 'a', 'b')",
+        {"spans": ["b", "a"]},
+    ),
+    (
+        "alias-qualified column",
+        "SELECT s.span_id FROM spans AS s WHERE s.trace_id = 'abc'",
+        {"s": ["abc"]},
+    ),
+    (
+        "beside other conjuncts, in parentheses",
+        "SELECT count() FROM spans WHERE name = 'x' AND (span_kind = 'LLM' AND trace_id = 'abc')",
+        {"spans": ["abc"]},
+    ),
+    (
+        "beside a time window",
+        "SELECT count() FROM spans WHERE span_start_time >= '2026-09-01' AND trace_id = 'abc'",
+        {"spans": ["abc"]},
+    ),
+    (
+        "an alias with another name",
+        "SELECT trace_id AS t, span_id FROM spans WHERE trace_id = 'abc'",
+        {"spans": ["abc"]},
+    ),
+]
+
+# Each of these either does not say which traces the row belongs to, or says it in a
+# form the rewriter does not read. All of them run exactly as they did before.
+NOT_HOISTED = [
+    ("under an OR", "trace_id = 'a' OR name = 'x'"),
+    ("an OR of two equalities", "(trace_id = 'a' OR trace_id = 'b')"),
+    ("inside a NOT", "NOT (trace_id = 'a')"),
+    ("an inequality", "trace_id != 'a'"),
+    ("NOT IN", "trace_id NOT IN ('a', 'b')"),
+    ("IN a subquery", "trace_id IN (SELECT trace_id FROM traces)"),
+    ("GLOBAL IN", "trace_id GLOBAL IN ('a', 'b')"),
+    ("a number", "trace_id = 1"),
+    ("a list holding a number", "trace_id IN ('a', 1)"),
+    ("a list holding an expression", "trace_id IN ('a', concat('a', 'b'))"),
+    ("an expression", "trace_id = concat('a', 'b')"),
+    ("the caller's own parameter", "trace_id = {t:String}"),
+    ("a function around the column", "lower(trace_id) = 'a'"),
+    ("another column", "trace_id = span_id"),
+]
+
+# ClickHouse prefers an alias to a column of the same name anywhere in the query
+# level, so in each of these a bare `trace_id` names the alias and filters nothing
+# by trace. Hoisting the literal would drop rows the query returns.
+SHADOWED = [
+    ("a projection alias", "SELECT 'x' AS trace_id, span_id FROM spans WHERE trace_id = 'x'"),
+    ("a WITH alias", "WITH 'x' AS trace_id SELECT span_id FROM spans WHERE trace_id = 'x'"),
+    (
+        "an ARRAY JOIN alias",
+        "SELECT span_id FROM spans ARRAY JOIN mapKeys(metadata) AS trace_id WHERE trace_id = 'x'",
+    ),
+]
+
+JOIN = "SELECT s.span_id FROM spans AS s JOIN traces AS t ON s.trace_id = t.trace_id WHERE "
+
+
+def _without_hoisting(sql: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """*sql* rendered with nothing read out of its WHERE clause, as before the hoist."""
+    with monkeypatch.context() as patch:
+        patch.setattr(rewriter_mod, "_bounds_by_table", lambda tree: {})
+        return scope_and_render(sql, PID)[0]
+
+
+class TestTraceIds:
+    def test_a_query_without_a_trace_filter_passes_an_empty_list(self) -> None:
+        rendered, _ = scope_and_render("SELECT count() FROM spans", PID)
+        assert _trace_ids(rendered) == {"spans": []}
+
+    @pytest.mark.parametrize("label,sql,expected", HOISTED, ids=[h[0] for h in HOISTED])
+    def test_an_exact_trace_filter_is_hoisted(self, label: str, sql: str, expected: dict) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        assert _trace_ids(rendered) == expected, label
+        # The caller's predicate still filters, unchanged.
+        assert _where(rendered) == _where(sql), label
+
+    @pytest.mark.parametrize("label,clause", NOT_HOISTED, ids=[n[0] for n in NOT_HOISTED])
+    def test_any_other_trace_filter_is_left_alone(
+        self, label: str, clause: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Not refused: the view resolves each row over every trace, as it did
+        # before, and the caller's predicate filters the result.
+        sql = f"SELECT count() FROM spans WHERE {clause}"
+        rendered, _ = scope_and_render(sql, PID)
+        assert _trace_ids(rendered) == {"spans": []}, label
+        assert rendered == _without_hoisting(sql, monkeypatch), label
+
+    @pytest.mark.parametrize("label,sql", SHADOWED, ids=[s[0] for s in SHADOWED])
+    def test_an_alias_named_trace_id_stops_the_hoist(
+        self, label: str, sql: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        assert _trace_ids(rendered) == {"spans": []}, label
+        assert rendered == _without_hoisting(sql, monkeypatch), label
+
+    @pytest.mark.parametrize(
+        "clause",
+        [
+            "trace_id IN ('a', 'b', 'c') AND name = 'x' AND trace_id = 'b'",
+            "trace_id = 'b' AND name = 'x' AND trace_id IN ('a', 'b', 'c')",
+            "trace_id IN ('a', 'b') AND trace_id IN ('b', 'b', 'b')",
+        ],
+        ids=["list first", "equality first", "repeats counted once"],
+    )
+    def test_the_filter_with_the_fewest_values_is_hoisted(self, clause: str) -> None:
+        # Any one of them alone is exact, since the caller's WHERE still applies
+        # them all, and the shortest prunes the most.
+        rendered, _ = scope_and_render(f"SELECT count() FROM spans WHERE {clause}", PID)
+        assert _trace_ids(rendered) == {"spans": ["b"]}
+
+    def test_a_subquery_filter_does_not_reach_the_outer_call(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT o.span_id FROM spans AS o WHERE o.span_id IN"
+            " (SELECT i.span_id FROM spans AS i WHERE i.trace_id = 'inner')",
+            PID,
+        )
+        assert _trace_ids(rendered) == {"o": [], "i": ["inner"]}
+
+    def test_an_outer_filter_does_not_reach_a_subquery_call(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT o.span_id FROM spans AS o WHERE o.trace_id = 'outer' AND o.span_id IN"
+            " (SELECT i.span_id FROM spans AS i)",
+            PID,
+        )
+        assert _trace_ids(rendered) == {"o": ["outer"], "i": []}
+
+    def test_a_cte_body_is_its_own_scope(self) -> None:
+        rendered, _ = scope_and_render(
+            "WITH x AS (SELECT span_id FROM spans WHERE trace_id = 'abc') SELECT count() FROM x",
+            PID,
+        )
+        assert _trace_ids(rendered) == {"spans": ["abc"]}
+
+    @pytest.mark.parametrize(
+        "where,expected",
+        [
+            ("s.trace_id = 'abc'", ["abc"]),
+            # Two public tables in the scope: a bare column could be either.
+            ("trace_id = 'abc'", []),
+            ("t.trace_id = 'abc'", []),
+        ],
+        ids=["qualified to spans", "bare", "qualified to traces"],
+    )
+    def test_a_join_hoists_only_a_filter_qualified_to_the_spans_side(
+        self, where: str, expected: list[str]
+    ) -> None:
+        rendered, _ = scope_and_render(JOIN + where, PID)
+        assert _trace_ids(rendered) == {"s": expected}
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT count() FROM traces",
+            "SELECT count() FROM traces WHERE trace_id = 'abc'",
+            JOIN + "s.trace_id = 'abc' AND t.trace_id = 'abc'",
+        ],
+        ids=["traces alone", "traces filtered by trace_id", "join"],
+    )
+    def test_traces_calls_never_carry_trace_ids(self, sql: str) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        calls = [args for view, _, args in _view_calls(rendered) if view == "traces_public_v1"]
+        assert calls
+        for arguments in calls:
+            assert set(arguments) == {"project_id", "start_time", "end_time"}
+
+    def test_a_literal_with_a_quote_and_a_backslash_round_trips(self) -> None:
+        sql = r"SELECT count() FROM spans WHERE trace_id = 'it\'s a\\b'"
+        written = _where(sql).this.expression.this
+        assert written == "it's a\\b"
+        rendered, _ = scope_and_render(sql, PID)
+        assert _trace_ids(rendered) == {"spans": [written]}
+        assert _where(rendered).this.expression.this == written

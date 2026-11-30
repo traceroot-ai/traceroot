@@ -48,7 +48,8 @@ SQL_URL = "/api/v1/public/sql"
 AUTH_HEADER = {"Authorization": "Bearer tr_integration"}
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1970-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3)"
+    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 #: Nothing a caller receives may contain these. The raw ClickHouse errors do, which is

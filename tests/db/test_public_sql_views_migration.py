@@ -7,9 +7,9 @@ projection, the parameterized + DEFINER + dedup shape, and that no forbidden
 column is projected.
 
 Migration 012 created both views, and a later migration may replace one of them
-(015 replaces the spans view to add ``error_type``). What is deployed is the last
-``CREATE VIEW`` for each view, so that is what is read here: a check
-pinned to 012 would keep passing on a definition no server runs any more.
+(015 replaces the spans view to add ``error_type``, and 017 to take ``trace_ids``).
+What is deployed is the last ``CREATE VIEW`` for each view, so that is what is read
+here: a check pinned to 012 would keep passing on a definition no server runs any more.
 
 The projection and the row scope are also compared against the public schema
 contract in ``rest.services.sql.schema``, which the validator and rewriter are built
@@ -41,6 +41,12 @@ MIGRATION = MIGRATIONS_DIR / "012_create_public_sql_views.sql"
 
 # The migration that replaced the spans view to add `error_type`.
 ERROR_TYPE_MIGRATION = MIGRATIONS_DIR / "015_add_error_type_to_public_spans_view.sql"
+
+# The migration that replaced the spans view to take the trace IDs a query filters on.
+TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "017_add_trace_ids_to_public_spans_view.sql"
+
+# The one predicate 017 adds, inside the spans view's dedup subquery.
+TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
 
 # Every contract table paired with the view it rewrites to, for per-view parametrizing.
 VIEWS = sorted(TABLE_VIEW_MAP.items())
@@ -376,7 +382,8 @@ def test_every_direct_view_caller_passes_the_bounds(sql):
 
     Adding these placeholders breaks every existing direct call with
     `Code: 456 ... Substitution 'start_time' is not set`, so the checked-in probes have
-    to pass explicit open bounds.
+    to pass explicit open bounds. The spans view also declares `trace_ids` (017), so a
+    direct spans call has to pass that too, an empty list for every trace.
     """
     root = MIGRATION.parents[4]
     scripts = root / "scripts"
@@ -388,8 +395,12 @@ def test_every_direct_view_caller_passes_the_bounds(sql):
             # shell variable, and keying on `_public_v1(` missed it entirely.
             if "(project_id=" in line.replace(" ", "") and "start_time" not in line:
                 offenders.append(f"{path.name}:{num}")
+            # Only where the spans view is named outright. A call that builds the name
+            # from a variable cannot be told apart from a traces call here.
+            if "spans_public_v1(" in line.replace(" ", "") and "trace_ids" not in line:
+                offenders.append(f"{path.name}:{num}")
     assert not offenders, (
-        "these call the views without the required bounds and would fail with Code 456: "
+        "these call the views without the required arguments and would fail with Code 456: "
         + ", ".join(offenders)
     )
 
@@ -485,6 +496,50 @@ def test_error_type_migration_replaces_the_spans_view_and_down_restores_it():
         "error_type",
     ]
     assert added.args["where"] == original.args["where"]
+
+    # The traces view is not this migration's to change, in either direction.
+    for section in (up, down):
+        assert TABLE_VIEW_MAP["traces"] not in section
+
+
+def test_trace_ids_migration_narrows_the_dedup_scan_and_down_restores_it():
+    """017 adds one predicate to the spans view and nothing else.
+
+    It sits inside the dedup subquery, beside the project and time bounds, so the sort
+    key can prune on it. That is exact only because the dedup key contains `trace_id`:
+    every version of a span shares its trace, so filtering on it first cannot change
+    which version wins. Anything else moved inside would, which is why the rest of the
+    body has to be 015's exactly. Down puts back 015's view, definer clause included.
+    """
+    up, down = _sections(TRACE_IDS_MIGRATION)
+    previous, _ = _sections(ERROR_TYPE_MIGRATION)
+    view = TABLE_VIEW_MAP["spans"]
+
+    replaced = _create_statement(up, view)
+    restored = _create_statement(down, view)
+    assert replaced, "017 Up must replace the spans view"
+    assert restored, "017 Down must restore the spans view, not drop it"
+    for statement in (replaced, restored):
+        assert re.search(r"DEFINER\s*=\s*sql_gateway_writer\s+SQL SECURITY DEFINER", statement), (
+            "017 must keep sql_gateway_writer as the spans view definer, in Up and in Down"
+        )
+
+    original = _view_select(_create_statement(previous, view), view)
+    assert _view_select(restored, view) == original, "017 Down is not the 015 spans view"
+
+    expected = original.copy()
+    inner = expected.args["from"].this.this
+    inner.set(
+        "where",
+        exp.Where(
+            this=exp.And(this=inner.args["where"].this, expression=_predicate(TRACE_IDS_PREDICATE))
+        ),
+    )
+    assert _view_select(replaced, view) == expected, (
+        "017 Up must be 015's spans view plus the trace_ids predicate inside the dedup"
+    )
+    assert f"\n      AND {TRACE_IDS_PREDICATE}\n    ORDER BY ch_update_time DESC\n" in replaced
+    assert replaced.index("{trace_ids:Array(String)}") < replaced.index("LIMIT 1 BY")
 
     # The traces view is not this migration's to change, in either direction.
     for section in (up, down):
