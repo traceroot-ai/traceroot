@@ -454,6 +454,18 @@
     }
   },
   {
+    "id": "tr-gpt-5-5-cyber-preview",
+    "modelName": "gpt-5.5-cyber-preview",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5[.-]5-cyber-preview)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.0000125,
+      "output": 0.000075,
+      "cacheRead": 0.00000125,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-5-4",
     "modelName": "gpt-5.4",
     "matchPattern": "(?i)^(openai\\/)?(gpt-5[.-]4)(-[\\d-]+)?$",

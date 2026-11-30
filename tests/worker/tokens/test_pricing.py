@@ -142,6 +142,10 @@ OPENAI_MODEL_CASES = [
     ("gpt-5.5-2026-03-15", "gpt-5.5"),
     ("gpt-5.5-pro", "gpt-5.5-pro"),
     ("azure/gpt-5.5-pro", "gpt-5.5-pro"),
+    ("gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("openai/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("azure/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("gpt-5-5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5.4", "gpt-5.4"),
     ("gpt-5-4", "gpt-5.4"),
     ("gpt-5-5", "gpt-5.5"),
@@ -664,6 +668,32 @@ class TestGpt6CyberModel:
         assert entry["prices"]["cacheWrite"] == pytest.approx(2.5e-5)  # $25 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GPT_6_CYBER_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_5_5_CYBER_PREVIEW_NON_MATCHES = [
+    ("gpt-5.5-cyber-preview", "gpt-5.5"),
+    ("gpt-5.5-cyber-preview", "gpt-5.5-cyber"),
+]
+
+
+class TestGpt55CyberPreviewModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-5.5-cyber-preview")
+        assert entry["prices"]["input"] == pytest.approx(1.25e-5)  # $12.50 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-5)  # $75 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.25e-6)  # $1.25 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_5_5_CYBER_PREVIEW_NON_MATCHES)
     def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
