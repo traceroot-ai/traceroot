@@ -37,6 +37,10 @@ class OAuthClaims:
     project_id: str
     client_id: str
     token_id: str
+    # When the token was minted (``iat``, seconds). The grant check accepts it
+    # only against a consent that already existed then, so a token issued
+    # before a Disconnect stays dead after the user connects again.
+    issued_at: int
 
 
 def configured_audiences() -> list[str]:
@@ -70,7 +74,7 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
     """Verify an OAuth access token offline and return its claims.
 
     Pins ``EdDSA``, the issuer, the audience, expiry, the read scope and the
-    presence of the project, client and token-id claims.
+    presence of the project, client, token-id and issued-at claims.
 
     Args:
         token (str): The raw JWT. Never logged.
@@ -115,7 +119,7 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
             audience=audiences,
             issuer=settings.traceroot_oauth_issuer,
             leeway=_CLOCK_SKEW_LEEWAY_SECONDS,
-            options={"require": ["exp", "sub", "iss", "aud", "jti"]},
+            options={"require": ["exp", "iat", "sub", "iss", "aud", "jti"]},
         )
     except jwt.InvalidTokenError:
         raise invalid from None
@@ -127,9 +131,13 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
     values = {k: claims.get(k) for k in ("sub", "project_id", "client_id", "jti")}
     if not all(isinstance(v, str) and v for v in values.values()):
         raise invalid
+    issued_at = claims.get("iat")
+    if not isinstance(issued_at, int) or isinstance(issued_at, bool):
+        raise invalid
     return OAuthClaims(
         user_id=values["sub"],
         project_id=values["project_id"],
         client_id=values["client_id"],
         token_id=values["jti"],
+        issued_at=issued_at,
     )
