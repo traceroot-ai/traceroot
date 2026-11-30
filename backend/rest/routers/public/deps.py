@@ -19,6 +19,11 @@ scope the route needs:
   surface that answers "which project?" before one is known —
   ``list_workspaces`` / ``list_projects``.
 
+
+An OAuth access token (an assistant connector's credential) is accepted only by
+``DualStampedAuth``, for its one granted project and read-only; see
+``routers/public/oauth_access.py``. The key-only and account entry points refuse it.
+
 Each ``*StampedAuth`` annotation stamps the rate-limit identity onto the request
 during dependency resolution, so always depend on the stamped variant on a
 rate-limited route — never on the unstamped intermediates.
@@ -44,16 +49,28 @@ shipping unchecked.
 
 import hashlib
 import logging
-from dataclasses import dataclass
 from typing import Annotated, Literal
 
 import httpx
-import jwt
 from fastapi import Depends, Header, HTTPException, Query, Request, status
 
 from rest.rate_limit import clear_request_rate_limit_exempt, set_rate_limit_identity
-from rest.routers.public.jwks_cache import JwksUnavailableError, get_jwks_cache
-from rest.routers.public.oauth_access import is_oauth_token, verify_oauth_access_token
+from rest.routers.public.auth_core import (
+    ApiKeyScope,
+    AuthResult,
+    auth_service_error,
+    decode_jwks_jwt,
+    invalid_token,
+    post_internal_auth,
+    project_auth_result,
+)
+from rest.routers.public.jwks_cache import get_jwks_cache
+from rest.routers.public.oauth_access import (
+    authenticate_oauth_token,
+    is_oauth_token,
+    refuse_oauth_token,
+    require_oauth_read_only,
+)
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -65,13 +82,9 @@ logger = logging.getLogger(__name__)
 _ACCESS_TOKEN_ISSUER = "traceroot"
 _ACCESS_TOKEN_AUDIENCE = "traceroot-api"
 
-# The Next app (which mints the JWT and stamps `iat`/`exp`) and this backend run
-# on separate hosts with independent clocks. Without leeway, even a small forward
-# skew on the mint host makes `iat` look future-dated and pyjwt rejects every
-# token with ImmatureSignatureError. Allow a modest skew both directions; it
-# extends the 10-minute token's effective life by at most this much, which is
-# negligible against the offline-verify model.
-_CLOCK_SKEW_LEEWAY_SECONDS = 60
+# What a bearer token is, decided once per request from its shape (and, for a
+# JWT, its issuer) so each entry point dispatches on one value.
+BearerKind = Literal["api_key", "oauth", "cli_jwt", "session"]
 
 
 def _is_api_key_token(token: str) -> bool:
@@ -114,15 +127,89 @@ def _is_jwt(token: str) -> bool:
     return len(parts) == 3 and all(parts)
 
 
+def _classify_bearer(token: str) -> BearerKind:
+    """Return which credential class a bearer token belongs to.
+
+    Routing only: nothing here is trusted. The API-key check comes first, so a
+    ``tr-`` key never reaches a JWT or session validator (see
+    :func:`_is_api_key_token`); a JWT naming the configured OAuth issuer is an
+    OAuth token, any other JWT a CLI token, and anything else a session token.
+
+    Args:
+        token (str): The raw bearer token, already stripped of the ``Bearer``
+            scheme. Never logged.
+
+    Returns:
+        BearerKind: ``"api_key"``, ``"oauth"``, ``"cli_jwt"`` or ``"session"``.
+    """
+    if _is_api_key_token(token):
+        return "api_key"
+    if not _is_jwt(token):
+        return "session"
+    return "oauth" if is_oauth_token(token) else "cli_jwt"
+
+
+def _bearer_token(authorization: str | None, placeholder: str = "<token>") -> str:
+    """Return the token from an ``Authorization: Bearer <token>`` header.
+
+    Args:
+        authorization (str | None): The raw header value.
+        placeholder (str): What the format error names as the expected token.
+
+    Returns:
+        str: Everything after ``Bearer ``.
+
+    Raises:
+        HTTPException: 401 for a missing header or one not in bearer format.
+    """
+    if not authorization:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization header",
+        )
+
+    parts = authorization.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid Authorization header format. Expected: Bearer {placeholder}",
+        )
+    return parts[1]
+
+
+def _nonempty_bearer_token(authorization: str | None) -> str:
+    """Return a non-blank bearer token, as the user-credential entry points need.
+
+    An empty/whitespace-only token is a malformed credential, not an upstream
+    outage — reject it here as 401 rather than letting it reach a validator and
+    surface as a misleading 503.
+
+    Args:
+        authorization (str | None): The raw header value.
+
+    Returns:
+        str: The bearer token.
+
+    Raises:
+        HTTPException: 401 for a missing, malformed or blank credential.
+    """
+    token = _bearer_token(authorization)
+    if not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Authorization header. Expected: Bearer <token>",
+        )
+    return token
+
+
 async def _verify_access_jwt(token: str) -> tuple[str, str]:
     """Verify a CLI access JWT offline and return its subject and session id.
 
-    The trust anchor for the CLI JWT path. Pins ``EdDSA`` (rejecting
-    ``alg=none``/HS*/RS* and any algorithm-confusion), validates the issuer,
-    audience, and expiry, and requires ``sub``. The signing key is resolved by
-    ``kid`` from the cached JWKS. The ``sid`` claim (the minting session's id)
-    is surfaced alongside so the write path can check the session is still
-    live, and is required: a token without one would silently skip that check.
+    The trust anchor for the CLI JWT path: :func:`decode_jwks_jwt` checks the
+    signature, issuer, audience and expiry and requires ``sub``. The ``sid``
+    claim (the minting session's id) is surfaced alongside so the write path can
+    check the session is still live, and is required: a token without one would
+    silently skip that check.
 
     Args:
         token (str): The raw JWT (already known to be JWT-shaped).
@@ -137,53 +224,17 @@ async def _verify_access_jwt(token: str) -> tuple[str, str]:
             unknown/absent/malformed ``kid``); 503 (fail closed) if the JWKS
             cannot be fetched.
     """
-    invalid = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid token",
+    claims = await decode_jwks_jwt(
+        token,
+        get_jwks_cache(),
+        issuer=_ACCESS_TOKEN_ISSUER,
+        audience=_ACCESS_TOKEN_AUDIENCE,
+        require=["exp", "sub"],
     )
-
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError:
-        raise invalid from None
-
-    # The header is attacker-controlled JSON, so pin the type too: a non-string
-    # kid (e.g. a list) would raise inside the JWKS lookup and turn a bad token
-    # into a 500 on the public auth path instead of a 401.
-    kid = header.get("kid")
-    if not kid or not isinstance(kid, str):
-        raise invalid
-
-    try:
-        signing_key = await get_jwks_cache().get_signing_key(kid)
-    except JwksUnavailableError as e:
-        logger.error(f"JWKS unavailable while verifying access token: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-
-    # An unknown kid means the token was signed by a key not in our JWKS — an
-    # untrusted signer, not an outage.
-    if signing_key is None:
-        raise invalid
-
-    try:
-        claims = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["EdDSA"],
-            audience=_ACCESS_TOKEN_AUDIENCE,
-            issuer=_ACCESS_TOKEN_ISSUER,
-            leeway=_CLOCK_SKEW_LEEWAY_SECONDS,
-            options={"require": ["exp", "sub"]},
-        )
-    except jwt.InvalidTokenError:
-        raise invalid from None
 
     sub = claims.get("sub")
     if not sub or not isinstance(sub, str):
-        raise invalid
+        raise invalid_token()
 
     # The write path checks this against the live session row, and skips the
     # check whenever it is absent. Treating a missing/malformed sid as "no
@@ -191,22 +242,12 @@ async def _verify_access_jwt(token: str) -> tuple[str, str]:
     # session, so reject it here instead: every token this issuer mints has one.
     sid = claims.get("sid")
     if not isinstance(sid, str) or not sid:
-        raise invalid
+        raise invalid_token()
     return sub, sid
 
 
 # ── Access-key scope ────────────────────────────────────────────────────
 
-# What an access key is allowed to do. Two values rather than a permission
-# matrix, and the vocabulary is the control plane's: these are the strings stored
-# in ``access_keys.scope`` and reported by ``validate-api-key``, so the two sides
-# cannot drift (frontend/ui/src/lib/public-auth.ts).
-#
-# ``ingest`` is the credential an instrumented application carries. It travels to
-# wherever that application runs — into CI, containers and images — so it may
-# send telemetry and read, and nothing else. ``admin`` is everything the project
-# allows, including managing the project's keys.
-ApiKeyScope = Literal["ingest", "admin"]
 
 # The body the control plane answers an under-scoped key with, character for
 # character (``requireApiKeyProject`` in lib/public-auth.ts). Both layers
@@ -246,89 +287,37 @@ def parse_scope(value: object) -> ApiKeyScope:
     return "admin" if value == "admin" else "ingest"
 
 
-@dataclass
-class AuthResult:
-    """Result of API key authentication.
-
-    The billing fields drive ingestion gating. The identity fields
-    (``project_name``/``workspace_name``/``key_name``/``key_hint``) power the
-    ``whoami`` endpoint; they are optional because ``validate-api-key`` may not
-    return them, and ingestion does not need them.
-
-    ``kind`` discriminates the credential that produced this result: an API key
-    (``"api_key"``, the default so every existing construction stays valid) or a
-    user session token (``"user"``). ``user_id``/``role`` are populated only on
-    the user path; they are ``None`` for API-key results. ``scope`` is the mirror
-    image: populated only on the API-key path, ``None`` for a user.
-
-    Which fields are meaningful depends on how the result was constructed:
-
-    - **API key** (``kind="api_key"``): ``project_id``/``workspace_id``/
-      ``billing_plan``/``ingestion_blocked`` all resolve to the key's real
-      project; the identity fields may be set; ``user_id``/``role`` are ``None``.
-    - **User, project-scoped** (``kind="user"`` from a project read):
-      ``project_id``/``workspace_id``/``billing_plan``/``user_id``/``role`` are
-      real; ``ingestion_blocked`` is always ``True`` (a user token must never
-      ingest).
-    - **User, account-scoped** (``kind="user"`` from account discovery): only
-      ``user_id`` is real. ``project_id``/``workspace_id`` are fabricated empty
-      strings and ``billing_plan`` is a fabricated ``"free"`` (an account has no
-      single project/workspace/plan); they exist only to satisfy the rate-limit
-      keying, which buckets account ops per user.
-    """
-
-    project_id: str
-    workspace_id: str
-    billing_plan: str
-    ingestion_blocked: bool
-    project_name: str | None = None
-    workspace_name: str | None = None
-    key_name: str | None = None
-    key_hint: str | None = None
-    # What the authenticating key may do, as the control plane reported it and
-    # ``parse_scope`` narrowed it. Set only on the API-key path: a user
-    # credential has no key scope — its authority is its project role — so this
-    # stays None rather than being fabricated as the narrow scope, which a scope
-    # check would otherwise read as grounds to refuse a signed-in member.
-    scope: ApiKeyScope | None = None
-    kind: Literal["api_key", "user"] = "api_key"
-    user_id: str | None = None
-    # Reserved for the Epic B guardrails layer (role-based authorization); no
-    # consumer reads it yet, so a new reader need not hunt for one.
-    role: str | None = None
-    # Populated only for JWT credentials (from the token's ``sid`` claim); the
-    # write-path liveness dependency (require_live_session) keys on it. Stays
-    # None for API keys and for session-token credentials, whose introspection
-    # already proved the session live.
-    session_id: str | None = None
-    # Set only for an OAuth access token: the client it was issued to. A result
-    # carrying it is read-only, enforced where the request is known.
-    oauth_client_id: str | None = None
-
-
 async def authenticate_api_key(
     authorization: Annotated[str | None, Header()] = None,
 ) -> AuthResult:
     """Authenticate the request via the Next.js internal validate-api-key route.
 
     Expects ``Authorization: Bearer <api_key>``. The raw key is hashed before it
-    leaves this process; the full token is never forwarded or logged.
+    leaves this process; the full token is never forwarded or logged. An OAuth
+    token is refused (see :func:`refuse_oauth_token`).
     """
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header",
+    api_key = _bearer_token(authorization, "<api_key>")
+    if _classify_bearer(api_key) == "oauth":
+        await refuse_oauth_token(
+            api_key, "This endpoint takes an API key, not an OAuth token", get_jwks_cache()
         )
+    return await _validate_api_key(api_key)
 
-    parts = authorization.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header format. Expected: Bearer <api_key>",
-        )
 
-    api_key = parts[1]
-    await _refuse_oauth_token(api_key, "This endpoint takes an API key, not an OAuth token")
+async def _validate_api_key(api_key: str) -> AuthResult:
+    """Resolve an API key to its project through the validate-api-key route.
+
+    Args:
+        api_key (str): The raw key. Hashed before it leaves this process; never
+            forwarded or logged.
+
+    Returns:
+        AuthResult: A ``kind="api_key"`` result for the key's project.
+
+    Raises:
+        HTTPException: 401 for an unknown or revoked key, 503 (fail closed) for
+            any introspection ambiguity.
+    """
     # SHA256 is appropriate for API keys (high-entropy random UUIDs, not user passwords).
     # codeql[py/weak-sensitive-data-hashing]
     key_hash = hashlib.sha256(api_key.encode()).hexdigest()
@@ -466,112 +455,11 @@ async def authenticate_and_stamp_identity(request: Request, auth: KeyAuth) -> Au
 KeyStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_identity)]
 
 
-async def _post_internal_auth(
-    path: str,
-    payload: dict,
-    *,
-    log_label: str,
-    invalid_detail: str,
-    forbidden_detail: str | None = None,
-) -> dict:
-    """POST to an internal auth route and return its validated response body.
-
-    Centralises the fail-closed introspection block shared by the user-token
-    flows: it performs the httpx POST with the internal secret and maps every
-    failure mode to the same controlled status the callers produced inline — a
-    network error or any unexpected/malformed 200 becomes 503 (never an uncaught
-    500), a 401 becomes 401, and a ``valid: false`` body becomes 401. The raw
-    token lives in ``payload`` and is never logged.
-
-    The API-key flow (:func:`authenticate_api_key`) deliberately keeps its own
-    copy and does not route through here, so the key path stays byte-identical.
-
-    Args:
-        path (str): Internal route path (appended to the UI base URL), e.g.
-            ``"/api/internal/validate-user-token"``.
-        payload (dict): JSON body to POST (carries the raw token; never logged).
-        log_label (str): Human-readable label for error logs (e.g. ``"user token"``).
-        invalid_detail (str): Fallback ``detail`` for the ``valid: false`` 401 when
-            the response body carries no ``error`` string.
-        forbidden_detail (str | None): When set, a 403 from the route is mapped to
-            a 403 with this detail (the project-scoped "no access" case). When
-            ``None``, a 403 is treated as an unexpected status → 503.
-
-    Returns:
-        dict: The parsed ``valid: true`` response body, for the caller to read
-            its scope-specific fields from.
-
-    Raises:
-        HTTPException: 401 (auth failed / invalid), 403 (``forbidden_detail``
-            when provided), or 503 (fail closed) per the mapping above.
-    """
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                f"{settings.traceroot_ui_url}{path}",
-                json=payload,
-                headers={"X-Internal-Secret": settings.internal_api_secret},
-            )
-    except httpx.RequestError as e:
-        logger.error(f"Failed to validate {log_label}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service unavailable",
-        ) from e
-
-    if response.status_code == 401:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication failed",
-        )
-
-    # A valid token that simply lacks access to this project — instructive, not a 503.
-    if forbidden_detail is not None and response.status_code == 403:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=forbidden_detail,
-        )
-
-    if response.status_code != 200:
-        logger.error(f"Unexpected response from auth service: {response.status_code}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
-
-    # A 200 with a malformed body (non-JSON, or a non-object) is an auth-service
-    # error, not a client error — surface a controlled 503, never an uncaught 500.
-    try:
-        data = response.json()
-    except ValueError as e:
-        logger.error(f"Malformed JSON from auth service: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-
-    if not isinstance(data, dict):
-        logger.error("Auth service returned a non-object JSON body")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
-
-    if not data.get("valid"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=data.get("error", invalid_detail),
-        )
-
-    return data
-
-
 async def authenticate_user_token(token: str, project_id: str) -> AuthResult:
     """Authenticate a user session token against the internal validate-user-token route.
 
-    Mirrors :func:`authenticate_api_key`'s httpx structure and fail-closed 503
-    mapping. The token is a better-auth session token (the CLI's credential), not
-    an API key; it is POSTed to the internal route for introspection and is never
+    The token is a better-auth session token (the CLI's credential), not an API
+    key; it is POSTed to the internal route for introspection and is never
     logged. A non-empty ``project_id`` is required — the caller guarantees it.
 
     Args:
@@ -582,7 +470,7 @@ async def authenticate_user_token(token: str, project_id: str) -> AuthResult:
     Returns:
         AuthResult: A ``kind="user"`` result carrying the resolved project,
             workspace, plan, role, and user id. ``ingestion_blocked`` is always
-            ``True`` for user credentials (see below).
+            ``True`` for user credentials.
 
     Raises:
         HTTPException: 401 for an invalid/expired token, 403 when the token is
@@ -590,57 +478,14 @@ async def authenticate_user_token(token: str, project_id: str) -> AuthResult:
             any introspection ambiguity — network error, unexpected status, or a
             malformed/incomplete 200 body.
     """
-    data = await _post_internal_auth(
+    data = await post_internal_auth(
         "/api/internal/validate-user-token",
         {"token": token, "projectId": project_id},
         log_label="user token",
         invalid_detail="Invalid token",
         forbidden_detail=f"No access to project '{project_id}'",
     )
-
-    # Defense-in-depth: a 200 body that explicitly denies access is a contract
-    # violation (the route should 403 instead) — never read it as a grant.
-    if data.get("hasAccess") is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"No access to project '{project_id}'",
-        )
-
-    # A valid:true (200) response missing required project fields is malformed → 503.
-    try:
-        resolved_project_id = data["projectId"]
-        workspace_id = data["workspaceId"]
-        billing_plan = data["billingPlan"]
-        role = data["role"]
-        user_id = data["userId"]
-    except KeyError as e:
-        logger.error(f"Auth service response missing required field: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-
-    # An empty workspaceId would key every such tenant into one shared rate-limit
-    # bucket. Reject it too (parity with the API-key path).
-    if not workspace_id:
-        logger.error("Auth service response has an empty workspaceId")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
-
-    return AuthResult(
-        kind="user",
-        project_id=resolved_project_id,
-        workspace_id=workspace_id,
-        billing_plan=billing_plan,
-        # ingestion is API-key-only: a user session token must never be usable to
-        # ingest. Block it defensively even though no route wires user auth to
-        # ingest, so the invariant holds regardless of future route wiring.
-        ingestion_blocked=True,
-        role=role,
-        user_id=user_id,
-    )
+    return project_auth_result(data, project_id)
 
 
 async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
@@ -667,180 +512,14 @@ async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
     """
     user_id, session_id = await _verify_access_jwt(token)
 
-    data = await _post_internal_auth(
+    data = await post_internal_auth(
         "/api/internal/user-project-access",
         {"userId": user_id, "projectId": project_id},
         log_label="cli access token",
         invalid_detail="Invalid token",
         forbidden_detail=f"No access to project '{project_id}'",
     )
-
-    # Defense-in-depth: a 200 body that explicitly denies access is a contract
-    # violation (the route should 403 instead) — never read it as a grant.
-    if data.get("hasAccess") is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"No access to project '{project_id}'",
-        )
-
-    # A 200 response missing required project fields is malformed → 503.
-    try:
-        resolved_project_id = data["projectId"]
-        workspace_id = data["workspaceId"]
-        billing_plan = data["billingPlan"]
-        role = data["role"]
-    except KeyError as e:
-        logger.error(f"Auth service response missing required field: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-
-    # An empty workspaceId would key every such tenant into one shared rate-limit
-    # bucket (parity with the API-key and session-token paths).
-    if not workspace_id:
-        logger.error("Auth service response has an empty workspaceId")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
-
-    return AuthResult(
-        kind="user",
-        project_id=resolved_project_id,
-        workspace_id=workspace_id,
-        billing_plan=billing_plan,
-        ingestion_blocked=True,
-        role=role,
-        user_id=user_id,
-        session_id=session_id,
-    )
-
-
-# Endpoints an OAuth token may call besides GET: read-only queries that take
-# their input in a POST body. Anything else that is not a GET is refused, so a
-# token a user granted for reading can never write, whatever route accepts it.
-_OAUTH_READ_ONLY_POSTS = frozenset({"run_sql", "run_widget_query"})
-
-
-async def authenticate_oauth_token(token: str, project_id: str | None) -> AuthResult:
-    """Authenticate an OAuth access token for the project it was granted on.
-
-    The token names one project (chosen at consent). A caller-supplied
-    ``project_id`` may only repeat it. Membership and the live consent are
-    re-checked per request through the internal ``oauth-grant-access`` route, so
-    removing the user from the project or revoking the connection takes effect
-    at once rather than when the token expires.
-
-    Args:
-        token (str): The raw OAuth access JWT. Never logged.
-        project_id (str | None): The caller's ``project_id`` query parameter, if any.
-
-    Returns:
-        AuthResult: A ``kind="user"`` result for the token's project.
-
-    Raises:
-        HTTPException: 401 for an invalid token or revoked grant, 403 when the
-            requested project is not the granted one or the user lost access, and
-            503 (fail closed) for any JWKS or introspection ambiguity.
-    """
-    claims = await verify_oauth_access_token(token, get_jwks_cache())
-    if project_id and project_id != claims.project_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"No access to project '{project_id}'",
-        )
-
-    data = await _post_internal_auth(
-        "/api/internal/oauth-grant-access",
-        {
-            "userId": claims.user_id,
-            "projectId": claims.project_id,
-            "clientId": claims.client_id,
-        },
-        log_label="oauth access token",
-        invalid_detail="Invalid token",
-        forbidden_detail=f"No access to project '{claims.project_id}'",
-    )
-    if data.get("hasAccess") is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"No access to project '{claims.project_id}'",
-        )
-
-    try:
-        resolved_project_id = data["projectId"]
-        workspace_id = data["workspaceId"]
-        billing_plan = data["billingPlan"]
-        role = data["role"]
-    except KeyError as e:
-        logger.error(f"Auth service response missing required field: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-    if not workspace_id or resolved_project_id != claims.project_id:
-        logger.error("Auth service response is empty or names another project")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
-
-    return AuthResult(
-        kind="user",
-        project_id=resolved_project_id,
-        workspace_id=workspace_id,
-        billing_plan=billing_plan,
-        ingestion_blocked=True,
-        role=role,
-        user_id=claims.user_id,
-        oauth_client_id=claims.client_id,
-    )
-
-
-def _require_oauth_read_only(request: Request) -> None:
-    """Refuse an OAuth token on anything that is not a read.
-
-    Args:
-        request (Request): The incoming request, routed by the time dependencies run.
-
-    Raises:
-        HTTPException: 403 unless the request is a GET/HEAD or one of the
-            read-only POST endpoints.
-    """
-    if request.method in ("GET", "HEAD"):
-        return
-    route = request.scope.get("route")
-    if getattr(route, "name", None) in _OAUTH_READ_ONLY_POSTS:
-        return
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="OAuth tokens are read-only",
-    )
-
-
-async def _refuse_oauth_token(token: str, detail: str) -> None:
-    """Refuse a valid OAuth token on a route that takes another credential.
-
-    API-key-only and account routes (the dataset proxy, the detector and
-    dashboard writes, workspace discovery) never accept an OAuth token, but the
-    token is a real credential: once it passes the same checks as on a read
-    route, the answer is 403, so an assistant does not take it for an expired
-    sign-in and ask the user to connect again. A token that fails those checks
-    keeps its 401. Anything that is not an OAuth token returns untouched.
-
-    Args:
-        token (str): The raw bearer token. Never logged.
-        detail (str): The 403 message, naming the credential the route takes.
-
-    Raises:
-        HTTPException: 403 for a valid OAuth token; the 401 or 503 that
-            :func:`authenticate_oauth_token` raises for an invalid one.
-    """
-    if not (_is_jwt(token) and is_oauth_token(token)):
-        return
-    await authenticate_oauth_token(token, None)
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+    return project_auth_result(data, project_id, user_id=user_id, session_id=session_id)
 
 
 def _account_result_for_user(user_id: str, session_id: str | None = None) -> AuthResult:
@@ -871,16 +550,20 @@ def _account_result_for_user(user_id: str, session_id: str | None = None) -> Aut
     )
 
 
-async def _resolve_user_identity(token: str) -> tuple[str, str | None]:
+async def _resolve_user_identity(
+    token: str, kind: Literal["cli_jwt", "session"]
+) -> tuple[str, str | None]:
     """Resolve a user credential to its user, with no project in view.
 
-    A JWT-shaped credential is a CLI access token, verified offline against the
-    JWKS with no introspection call. Anything else is a session token,
-    introspected WITHOUT a ``projectId`` (no 403 access branch: a live session
-    alone is sufficient). The raw token is never logged.
+    A CLI access token is verified offline against the JWKS with no
+    introspection call. A session token is introspected WITHOUT a ``projectId``
+    (no 403 access branch: a live session alone is sufficient). The raw token is
+    never logged.
 
     Args:
-        token (str): The raw user credential (not API-key-shaped). Never logged.
+        token (str): The raw user credential. Never logged.
+        kind (Literal["cli_jwt", "session"]): Its class, from
+            :func:`_classify_bearer`.
 
     Returns:
         tuple[str, str | None]: The user id, and the JWT's ``sid`` claim on the
@@ -891,10 +574,10 @@ async def _resolve_user_identity(token: str) -> tuple[str, str | None]:
         HTTPException: 401 for an invalid/expired credential, and 503 (fail
             closed) for any JWKS or introspection ambiguity.
     """
-    if _is_jwt(token):
+    if kind == "cli_jwt":
         return await _verify_access_jwt(token)
 
-    data = await _post_internal_auth(
+    data = await post_internal_auth(
         "/api/internal/validate-user-token",
         {"token": token},
         log_label="user token",
@@ -906,10 +589,7 @@ async def _resolve_user_identity(token: str) -> tuple[str, str | None]:
     user_id = data.get("userId")
     if not user_id:
         logger.error("Auth service response missing userId for account scope")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        )
+        raise auth_service_error()
     return user_id, None
 
 
@@ -926,11 +606,12 @@ async def authenticate_public_caller(
         ),
     ] = None,
 ) -> AuthResult:
-    """Authenticate a public caller by either an API key or a user session token.
+    """Authenticate a public caller by an API key, a user credential or an OAuth token.
 
-    The unified public-API auth dependency. It parses the bearer token exactly
-    like :func:`authenticate_api_key`, then discriminates on the ``tr-`` prefix:
-    API keys are ``tr-<uuid>``; user session tokens never start with ``tr-``.
+    The unified public-API auth dependency. It classifies the bearer once
+    (:func:`_classify_bearer`) and dispatches: an API key to the key validator, an
+    OAuth token to its own project, and a user credential (CLI JWT or session
+    token) to the project named by ``project_id``.
 
     Security invariant: a ``tr-``-prefixed value can never reach
     :func:`authenticate_user_token` — it always routes to the API-key validator.
@@ -943,8 +624,8 @@ async def authenticate_public_caller(
             (a user credential is only meaningful scoped to a project).
 
     Returns:
-        AuthResult: The API-key result (``kind="api_key"``) or the user result
-            (``kind="user"``).
+        AuthResult: The API-key (``kind="api_key"``), user (``kind="user"``) or
+            OAuth (``kind="oauth"``) result.
 
     Raises:
         HTTPException: 401 for a missing/malformed header (or failed auth), 400
@@ -952,36 +633,11 @@ async def authenticate_public_caller(
             contradicts the API key's project, 403/503 per the delegated
             validators.
     """
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header",
-        )
+    token = _nonempty_bearer_token(authorization)
+    kind = _classify_bearer(token)
 
-    parts = authorization.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header format. Expected: Bearer <token>",
-        )
-
-    token = parts[1]
-
-    # An empty/whitespace-only token is a malformed credential, not an upstream
-    # outage — reject it here as 401 rather than letting it reach a validator and
-    # surface as a misleading 503.
-    if not token.strip():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header. Expected: Bearer <token>",
-        )
-
-    # Discriminate on the shared API-key predicate: a key-shaped value routes to
-    # the key validator (which hashes the raw key before it leaves this process),
-    # never to the user endpoint, which would POST the raw key unhashed.
-    if _is_api_key_token(token):
-        # Key path: reuse the existing validator verbatim (do not duplicate it).
-        result = await authenticate_api_key(authorization)
+    if kind == "api_key":
+        result = await _validate_api_key(token)
         # An API key already fixes its project; a provided project_id may only
         # confirm it, never override it.
         if project_id and project_id != result.project_id:
@@ -993,15 +649,15 @@ async def authenticate_public_caller(
 
     # An OAuth access token names its own project, so it is handled before the
     # project_id requirement below.
-    if _is_jwt(token) and is_oauth_token(token):
-        return await authenticate_oauth_token(token, project_id)
+    if kind == "oauth":
+        return await authenticate_oauth_token(token, project_id, get_jwks_cache())
 
     # User path: a user credential is only meaningful scoped to a project. The
     # credential is checked first, so one that is not valid (an unknown or
     # revoked token) gets the 401 that sends a client to sign in again, not a 400
     # telling it to pick a project it could never read.
     if not project_id:
-        await _resolve_user_identity(token)
+        await _resolve_user_identity(token, kind)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
@@ -1009,9 +665,7 @@ async def authenticate_public_caller(
                 "call list_projects to find one."
             ),
         )
-    # A JWT-shaped user credential is a CLI access token: verified offline against
-    # the JWKS. Anything else is a raw session token: introspected over HTTP.
-    if _is_jwt(token):
+    if kind == "cli_jwt":
         return await authenticate_user_jwt(token, project_id)
     return await authenticate_user_token(token, project_id)
 
@@ -1041,14 +695,14 @@ async def authenticate_and_stamp_public_caller(request: Request, auth: _DualAuth
     Returns:
         AuthResult: The authenticated result, passed through to the route handler.
     """
-    if auth.oauth_client_id:
-        _require_oauth_read_only(request)
+    if auth.kind == "oauth":
+        require_oauth_read_only(request)
     clear_request_rate_limit_exempt()
     set_rate_limit_identity(
         request,
         auth.workspace_id,
         auth.billing_plan,
-        auth.user_id if auth.kind == "user" else None,
+        None if auth.kind == "api_key" else auth.user_id,
     )
     return auth
 
@@ -1088,40 +742,23 @@ async def authenticate_account_caller(
             and 503 (fail closed) for any introspection ambiguity — network
             error, unexpected status, or a malformed/incomplete 200 body.
     """
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header",
-        )
-
-    parts = authorization.split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header format. Expected: Bearer <token>",
-        )
-
-    token = parts[1]
-
-    # An empty/whitespace-only token is a malformed credential, not an outage.
-    if not token.strip():
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header. Expected: Bearer <token>",
-        )
+    token = _nonempty_bearer_token(authorization)
+    kind = _classify_bearer(token)
 
     # Account ops are user-credential-only. A key-shaped value (per the shared
     # discriminator) is a project-scoped credential and can never enumerate an
     # account → 403.
-    if _is_api_key_token(token):
+    if kind == "api_key":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="this operation requires a user login; API keys are project-scoped",
         )
+    if kind == "oauth":
+        await refuse_oauth_token(
+            token, "This endpoint takes a user login, not an OAuth token", get_jwks_cache()
+        )
 
-    await _refuse_oauth_token(token, "This endpoint takes a user login, not an OAuth token")
-
-    user_id, sid = await _resolve_user_identity(token)
+    user_id, sid = await _resolve_user_identity(token, kind)
     return _account_result_for_user(user_id, session_id=sid)
 
 

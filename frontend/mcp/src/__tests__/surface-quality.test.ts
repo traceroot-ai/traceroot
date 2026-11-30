@@ -1,14 +1,12 @@
-import { ApiClient, REGISTRY } from "@traceroot-ai/tools";
+import { REGISTRY } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
 import { EXPOSED_TOOLS } from "../exposure.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
 import { PARAM_DESCRIPTIONS } from "../param-docs.js";
-import { buildTools } from "../server.js";
+import { TOOLS as tools } from "../server.js";
 
 // What an assistant reads decides whether it calls a tool well. These checks
 // hold every exposed tool to the same bar, so adding one cannot quietly lower it.
-
-const tools = buildTools(new ApiClient({ baseUrl: "http://backend", headers: {} }));
 
 // Cursor limits a server name plus a tool name to 60 characters, and the server
 // is called "traceroot" (9), so leave a little room under 51.
@@ -76,9 +74,9 @@ describe("every exposed tool", () => {
       tools.map((tool) => ({
         name: tool.name,
         title: tool.title,
+        description: tool.description,
         annotations: tool.annotations,
-        required: tool.inputSchema.required,
-        params: properties(tool).map(([name]) => name),
+        inputSchema: tool.inputSchema,
       })),
     ).toMatchSnapshot();
   });

@@ -81,10 +81,10 @@ def _grant(respx_mock, status=200, **body):
     return respx_mock.post(GRANT_URL).mock(return_value=Response(status, json=base))
 
 
-def _request(method="GET", route_name="list_traces"):
+def _request(method="GET", operation_id="list_traces"):
     return SimpleNamespace(
         method=method,
-        scope={"route": SimpleNamespace(name=route_name)},
+        scope={"route": SimpleNamespace(operation_id=operation_id)},
         state=SimpleNamespace(),
     )
 
@@ -98,17 +98,26 @@ class TestAcceptPath:
         )
 
         # The verified claims, not anything the caller sent, are forwarded.
-        assert json.loads(route.calls.last.request.content) == {
+        sent = json.loads(route.calls.last.request.content)
+        assert sent == {
             "userId": "user-1",
             "projectId": "proj-123",
             "clientId": "client-1",
+            "issuedAt": sent["issuedAt"],
         }
-        assert result.kind == "user"
+        assert isinstance(sent["issuedAt"], int) and abs(sent["issuedAt"] - time.time()) < 60
+        assert result.kind == "oauth"
         assert result.project_id == "proj-123"
         assert result.user_id == "user-1"
         assert result.workspace_id == "ws-456"
-        assert result.oauth_client_id == "client-1"
         assert result.ingestion_blocked is True
+
+    async def test_a_mint_host_clock_ahead_within_the_shared_leeway_is_accepted(self, signer):
+        # OAuth and CLI tokens share one 60s leeway; 45s ahead is inside it.
+        _grant(signer.respx)
+        token = _mint(signer.priv, iat=int(time.time()) + 45)
+        result = await authenticate_public_caller(authorization=f"Bearer {token}", project_id=None)
+        assert result.project_id == "proj-123"
 
     async def test_a_matching_project_id_param_is_accepted(self, signer):
         _grant(signer.respx)
@@ -141,7 +150,7 @@ class TestRejections:
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, scope=scope)) == 401
 
-    @pytest.mark.parametrize("claim", ["project_id", "client_id", "jti", "sub", "scope"])
+    @pytest.mark.parametrize("claim", ["project_id", "client_id", "jti", "sub", "scope", "iat"])
     async def test_missing_claim(self, signer, claim):
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, drop=(claim,))) == 401
@@ -161,6 +170,15 @@ class TestRejections:
     async def test_revoked_grant(self, signer):
         signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
         assert await self._status(_mint(signer.priv)) == 401
+
+    async def test_revoked_grant_naming_another_project_is_still_401(self, signer):
+        signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
+        assert await self._status(_mint(signer.priv), project_id="proj-other") == 401
+
+    @pytest.mark.parametrize("iat", ["1700000000", 1700000000.5, True])
+    async def test_a_non_integer_issued_at(self, signer, iat):
+        _grant(signer.respx)
+        assert await self._status(_mint(signer.priv, iat=iat)) == 401
 
     async def test_user_removed_from_project(self, signer):
         signer.respx.post(GRANT_URL).mock(return_value=Response(403, json={}))
@@ -204,31 +222,32 @@ class TestRejections:
         assert e.value.status_code == 401
 
     @pytest.mark.parametrize("dependency", ["account", "api_key"])
-    async def test_other_routes_keep_401_for_a_revoked_grant(self, signer, dependency):
+    async def test_other_routes_refuse_without_a_grant_check(self, signer, dependency):
         authenticate = {
             "account": authenticate_account_caller,
             "api_key": authenticate_api_key,
         }[dependency]
-        signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
+        grant = _grant(signer.respx)
         with pytest.raises(HTTPException) as e:
             await authenticate(authorization=f"Bearer {_mint(signer.priv)}")
-        assert e.value.status_code == 401
+        assert e.value.status_code == 403
+        assert not grant.called
 
 
 class TestReadOnly:
-    async def _stamped(self, signer, method, route_name):
+    async def _stamped(self, signer, method, operation_id):
         _grant(signer.respx)
         auth = await authenticate_public_caller(
             authorization=f"Bearer {_mint(signer.priv)}", project_id=None
         )
-        return await authenticate_and_stamp_public_caller(_request(method, route_name), auth)
+        return await authenticate_and_stamp_public_caller(_request(method, operation_id), auth)
 
     async def test_get_is_allowed(self, signer):
         assert (await self._stamped(signer, "GET", "list_traces")).project_id == "proj-123"
 
-    @pytest.mark.parametrize("route_name", ["run_sql", "run_widget_query"])
-    async def test_read_only_posts_are_allowed(self, signer, route_name):
-        assert (await self._stamped(signer, "POST", route_name)).project_id == "proj-123"
+    @pytest.mark.parametrize("operation_id", ["run_sql", "run_widget_query"])
+    async def test_read_only_posts_are_allowed(self, signer, operation_id):
+        assert (await self._stamped(signer, "POST", operation_id)).project_id == "proj-123"
 
     @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
     async def test_any_other_write_is_refused(self, signer, method):

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toolAnnotations } from "../annotations.js";
 import { generateRegistry, type OpenApiDocument } from "../generate.js";
 import { REGISTRY } from "../registry.generated.js";
 import type { ParamSchema } from "../types.js";
@@ -1061,41 +1062,15 @@ describe("generateRegistry edit operations", () => {
   });
 });
 
-describe("generateRegistry annotations", () => {
+describe("generateRegistry readOnly", () => {
   const writePost = (doc: OpenApiDocument) => doc.paths["/api/v1/public/workspaces"].post!;
   const none = { approvalClass: "none", minRole: "VIEWER", tenancy: "project" };
 
-  it("marks a GET read-only and non-destructive, titled from the tool name", () => {
-    const get = generateRegistry(fakeDoc()).find((e) => e.name === "list_traces")!;
-    expect(get.annotations).toEqual({
-      title: "List traces",
-      readOnlyHint: true,
-      destructiveHint: false,
-      openWorldHint: false,
-    });
-  });
-
-  it("marks a DELETE destructive and a confirm-class write neither read-only nor destructive", () => {
-    const entries = generateRegistry(fakeEditDoc());
-    const del = entries.find((e) => e.method === "delete")!;
-    const patch = entries.find((e) => e.method === "patch")!;
-    expect(del.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect(patch.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
-  });
-
-  it("marks an approval-class POST destructive", () => {
-    const doc = fakeWriteDoc();
-    writePost(doc)["x-tool"]!.policy = { ...none, approvalClass: "approval" };
-    expect(generateRegistry(doc)[0]!.annotations).toMatchObject({ destructiveHint: true });
-  });
-
-  it("marks a readOnly POST read-only", () => {
+  it("marks a readOnly POST, and nothing else", () => {
     const doc = fakeWriteDoc();
     Object.assign(writePost(doc)["x-tool"]!, { policy: none, readOnly: true });
-    expect(generateRegistry(doc)[0]!.annotations).toMatchObject({
-      readOnlyHint: true,
-      destructiveHint: false,
-    });
+    expect(generateRegistry(doc)[0]!.readOnly).toBe(true);
+    expect(generateRegistry(fakeDoc()).every((e) => !("readOnly" in e))).toBe(true);
   });
 
   it("throws on readOnly on a GET", () => {
@@ -1124,22 +1099,46 @@ describe("generateRegistry annotations", () => {
   });
 });
 
-describe("REGISTRY annotations", () => {
-  it("gives every generated entry all four hints", () => {
-    for (const entry of REGISTRY) {
-      expect(entry.annotations, entry.name).toBeDefined();
-      const { title, readOnlyHint, destructiveHint, openWorldHint } = entry.annotations!;
-      expect(title.length).toBeGreaterThan(0);
-      expect(
-        [readOnlyHint, destructiveHint, openWorldHint].every((v) => typeof v === "boolean"),
-      ).toBe(true);
-      expect(openWorldHint).toBe(false);
-    }
+describe("toolAnnotations", () => {
+  const base = { name: "list_traces", method: "get" } as const;
+  const policy = { approvalClass: "none", minRole: "MEMBER", tenancy: "project" } as const;
+
+  it("marks a GET read-only and non-destructive, titled from the tool name", () => {
+    expect(toolAnnotations(base)).toEqual({
+      title: "List traces",
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
   });
 
+  it("marks a DELETE destructive and a plain write neither read-only nor destructive", () => {
+    expect(toolAnnotations({ ...base, method: "delete", policy })).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(toolAnnotations({ ...base, method: "patch", policy })).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+    });
+  });
+
+  it("marks an approval-class POST destructive and a readOnly POST read-only", () => {
+    const approval = { ...policy, approvalClass: "approval" } as const;
+    expect(toolAnnotations({ ...base, method: "post", policy: approval })).toMatchObject({
+      destructiveHint: true,
+    });
+    expect(toolAnnotations({ ...base, method: "post", policy, readOnly: true })).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
+  });
+});
+
+describe("REGISTRY annotations", () => {
   it("keeps GETs read-only, DELETEs destructive, and never both hints at once", () => {
     for (const entry of REGISTRY) {
-      const { readOnlyHint, destructiveHint } = entry.annotations!;
+      const { readOnlyHint, destructiveHint } = toolAnnotations(entry);
       if (entry.method === "get") expect(readOnlyHint, entry.name).toBe(true);
       if (entry.method === "delete") expect(destructiveHint, entry.name).toBe(true);
       expect(readOnlyHint && destructiveHint, entry.name).toBe(false);
@@ -1148,7 +1147,7 @@ describe("REGISTRY annotations", () => {
 
   it("marks exactly run_sql and run_widget_query as read-only POSTs", () => {
     const readOnlyPosts = REGISTRY.filter(
-      (e) => e.method === "post" && e.annotations!.readOnlyHint,
+      (e) => e.method === "post" && toolAnnotations(e).readOnlyHint,
     ).map((e) => e.name);
     expect(readOnlyPosts.sort()).toEqual(["run_sql", "run_widget_query"]);
   });

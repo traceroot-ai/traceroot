@@ -658,12 +658,11 @@ services:
       BACKEND_INTERNAL_URL: http://rest:8000
       # Hostnames the endpoint answers to (comma-separated); empty answers any.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
-      # OAuth discovery, so an assistant can sign in instead of using a key. The
-      # public URL of this endpoint and the issuer of the web app's OAuth provider
-      # (BETTER_AUTH_URL plus /api/auth). Both set turns it on; either blank leaves
-      # the endpoint key-only. Tokens are still verified by rest, not here.
+      # OAuth discovery, so an assistant can sign in instead of using a key: the
+      # public URL of this endpoint. Blank leaves the endpoint key-only. The
+      # issuer is read from the web app (TRACEROOT_UI_URL below); tokens are
+      # still verified by rest, not here.
       MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
-      MCP_OAUTH_ISSUER: ${TRACEROOT_OAUTH_ISSUER:-}
       # Domain-verification token from the OpenAI apps dashboard, served as plain
       # text at /.well-known/openai-apps-challenge; blank serves 404.
       MCP_OPENAI_APPS_CHALLENGE: ${MCP_OPENAI_APPS_CHALLENGE:-}
@@ -673,15 +672,12 @@ services:
       MCP_GOOGLE_CONNECTED_APPS_TOKENS: ${MCP_GOOGLE_CONNECTED_APPS_TOKENS:-}
       # Longest tool result, in characters; blank keeps the default (80000).
       MCP_MAX_RESULT_CHARS: ${MCP_MAX_RESULT_CHARS:-}
-      # Per-call telemetry spans over OTLP/HTTP protobuf (no arguments, no
-      # results). For a TraceRoot project: http://rest:8000/api/v1/public/traces
-      # with headers "Authorization=Bearer%20tr-...". Blank endpoint: stdout only.
-      MCP_TELEMETRY_OTLP_ENDPOINT: ${MCP_TELEMETRY_OTLP_ENDPOINT:-}
-      MCP_TELEMETRY_OTLP_HEADERS: ${MCP_TELEMETRY_OTLP_HEADERS:-}
-      MCP_TELEMETRY_SERVICE_NAME: ${MCP_TELEMETRY_SERVICE_NAME:-}
+      # Per-call telemetry spans (no arguments, no results), exported by the
+      # TraceRoot SDK to the project that owns this API key. Blank key: stdout only.
+      TRACEROOT_API_KEY: ${MCP_TELEMETRY_API_KEY:-}
+      TRACEROOT_HOST_URL: ${MCP_TELEMETRY_HOST_URL:-http://rest:8000}
       # Where the web app answers inside this network. With OAuth on, the server
-      # checks at startup that the web app's issuer is MCP_OAUTH_ISSUER exactly,
-      # and exits if not.
+      # advertises the issuer the web app's metadata names.
       TRACEROOT_UI_URL: http://web:3000
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8200/health"]

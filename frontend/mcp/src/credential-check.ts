@@ -5,10 +5,10 @@ import { createHash } from "node:crypto";
  * reaches the MCP SDK, so a credential the backend refuses gets an HTTP 401 a
  * client acts on (refresh, or sign in again) instead of a tool error.
  *
- * The probe is `GET /api/v1/public/sql/schema`: it takes every credential the
- * tools take (API key, OAuth token, CLI token) without a `project_id`, needs
- * no project data (the schema is static), and refuses a GET only on the
- * credential, never on the method, so its answer is about the credential.
+ * The probe is `GET /api/v1/public/whoami/check`, which runs the tools' own
+ * auth and answers only about the credential: 401 invalid, expired or revoked
+ * (an OAuth grant is checked live), 403 genuine without access, 400 a user
+ * credential with no project.
  *
  * Verdicts are cached briefly by a hash of the credential, never the
  * credential itself: a revoked token is refused again within `ttlMs`.
@@ -41,11 +41,11 @@ export interface CredentialCheckOptions {
   now?: () => number;
 }
 
-export const PROBE_PATH = "/api/v1/public/sql/schema";
+export const PROBE_PATH = "/api/v1/public/whoami/check";
 const DEFAULT_TTL_MS = 30_000;
 const DEFAULT_MAX_ENTRIES = 10_000;
 const DEFAULT_TIMEOUT_MS = 5_000;
-const INVALID_DETAIL = "The credential is invalid, expired or revoked";
+export const INVALID_DETAIL = "The credential is invalid, expired or revoked";
 
 type Cached = { verdict: CredentialVerdict; expiresAt: number };
 
@@ -82,11 +82,6 @@ export class CredentialCheck {
     const verdict = await pending;
     if (verdict.status !== "unknown") this.remember(key, verdict);
     return verdict;
-  }
-
-  /** Record that the backend refused `bearer` on a tool call, so the next request gets the 401. */
-  markInvalid(bearer: string, detail: string = INVALID_DETAIL): void {
-    this.remember(hashCredential(bearer), { status: "invalid", detail });
   }
 
   private remember(key: string, verdict: CredentialVerdict): void {

@@ -28,7 +28,7 @@ vi.mock("@/env", () => ({ env: {} }));
 
 // The page reads the assistant being connected from the database.
 vi.mock("@/lib/oauth/load-client-display", () => ({
-  loadOAuthClientDisplay: (...args: unknown[]) => mocks.loadClient(...args),
+  loadConnectionForCallback: (...args: unknown[]) => mocks.loadClient(...args),
 }));
 
 import { env } from "@/env";
@@ -311,11 +311,15 @@ describe("SignUpPage", () => {
   it("names the assistant and returns to its authorization after onboarding", async () => {
     const callback = "/oauth/continue?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Fdoc";
     setParams({ callbackUrl: callback });
-    mocks.loadClient.mockResolvedValue({ name: "Claude", verifiedHost: "claude.ai" });
+    mocks.loadClient.mockResolvedValue({
+      name: "Claude",
+      verifiedHost: "claude.ai",
+      localOnly: false,
+    });
     mocks.signUpEmail.mockResolvedValue({ error: null });
 
     await renderPage();
-    expect(mocks.loadClient).toHaveBeenCalledWith("https://claude.ai/doc");
+    expect(mocks.loadClient).toHaveBeenCalledWith({ callbackUrl: callback });
     expect(
       screen.getByRole("heading", { name: "Create an account to connect Claude" }),
     ).toBeTruthy();
@@ -334,7 +338,11 @@ describe("SignUpPage", () => {
 
   it("warns that a self-registered assistant is unverified", async () => {
     setParams({ callbackUrl: "/oauth/continue?client_id=dcr-1" });
-    mocks.loadClient.mockResolvedValue({ name: "Acme Helper", verifiedHost: null });
+    mocks.loadClient.mockResolvedValue({
+      name: "Acme Helper",
+      verifiedHost: null,
+      localOnly: false,
+    });
 
     await renderPage();
     expect(

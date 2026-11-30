@@ -169,12 +169,12 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+        connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
       />,
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Claude" })).toBeTruthy();
     expect(screen.getByText("Then choose the project Claude can read.")).toBeTruthy();
-    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Verified by claude.ai");
+    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
     expect(screen.queryByRole("alert")).toBeNull();
     // The connection is carried to sign-up too.
     expect(screen.getByRole("link", { name: "Sign up" }).getAttribute("href")).toBe(
@@ -188,12 +188,12 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Acme Helper", verifiedHost: null }}
+        connection={{ name: "Acme Helper", verifiedHost: null, localOnly: false }}
       />,
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Acme Helper" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("Unverified application");
-    expect(screen.queryByText(/Verified by/)).toBeNull();
+    expect(screen.queryByText(/Published by/)).toBeNull();
   });
 
   it("words a self-registered app on this computer as a note, not a warning", () => {
@@ -219,7 +219,7 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+        connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
       />,
     );
     fillAndSubmit();
@@ -314,7 +314,7 @@ describe("SignInClient social buttons while connecting an assistant", () => {
       render(
         <SignInClient
           socialProviders={["google", "agentid"]}
-          connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+          connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
         />,
       );
       fireEvent.click(

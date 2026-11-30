@@ -20,21 +20,44 @@ vi.mock("@/lib/auth-client", () => ({
   },
 }));
 
+import type { ProjectSelection } from "@/lib/api/oauth";
+import type { OAuthClientDisplay } from "@/lib/oauth/client-display";
 import { ConsentClient } from "./consent-client";
 
-const CLAUDE = { name: "Claude", verifiedHost: "claude.ai" };
-const SELF_REGISTERED = { name: "Acme Helper", verifiedHost: null };
+const CLAUDE = { name: "Claude", verifiedHost: "claude.ai", localOnly: false };
+const SELF_REGISTERED = { name: "Acme Helper", verifiedHost: null, localOnly: false };
 const QUERY = {
   client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
   redirect_uri: "https://claude.ai/api/mcp/auth_callback",
   sig: "signed",
 };
 
-function stubSelection(selection: { projectName: string; workspaceName: string | null } | null) {
+const SELECTION: ProjectSelection = {
+  projectId: "p1",
+  projectName: "mcp-e2e",
+  workspaceName: null,
+};
+const ACME: ProjectSelection = { ...SELECTION, workspaceName: "Acme" };
+
+// The project re-read when Allow is clicked; defaults to the one the page shows.
+function stubRecheck(selection: ProjectSelection | null) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(JSON.stringify({ selection }))),
   );
+}
+
+function renderConsent({
+  client,
+  accountEmail = null,
+  selection = SELECTION,
+}: {
+  client: OAuthClientDisplay;
+  accountEmail?: string | null;
+  selection?: ProjectSelection | null;
+}) {
+  stubRecheck(selection);
+  render(<ConsentClient client={client} accountEmail={accountEmail} selection={selection} />);
 }
 
 let location: { href: string };
@@ -53,39 +76,34 @@ afterEach(() => {
 
 describe("ConsentClient", () => {
   it("says who vouches for a metadata-document client, with no unverified warning", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: "Acme" });
-    render(<ConsentClient client={CLAUDE} accountEmail="kai@example.com" />);
+    renderConsent({ client: CLAUDE, accountEmail: "kai@example.com", selection: ACME });
 
     await screen.findByTestId("consent-project");
-    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Verified by claude.ai");
+    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/registered itself/)).toBeNull();
   });
 
   it("warns, as a banner, that a self-registered client's name is unverified", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: "Acme" });
-    render(<ConsentClient client={SELF_REGISTERED} accountEmail="kai@example.com" />);
+    renderConsent({ client: SELF_REGISTERED, accountEmail: "kai@example.com", selection: ACME });
 
     const banner = await screen.findByRole("alert");
     expect(banner.textContent).toContain("Unverified application");
     expect(banner.textContent).toContain("Acme Helper");
-    expect(screen.queryByText(/Verified by/)).toBeNull();
+    expect(screen.queryByText(/Published by/)).toBeNull();
   });
 
   it("shows the workspace next to the project only when it differs", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: "mcp-e2e" });
-    render(<ConsentClient client={CLAUDE} />);
+    renderConsent({ client: CLAUDE, selection: { ...SELECTION, workspaceName: "mcp-e2e" } });
     expect((await screen.findByTestId("consent-project")).textContent).toBe("mcp-e2e");
     cleanup();
 
-    stubSelection({ projectName: "mcp-e2e", workspaceName: "Acme" });
-    render(<ConsentClient client={CLAUDE} />);
+    renderConsent({ client: CLAUDE, selection: ACME });
     expect((await screen.findByTestId("consent-project")).textContent).toBe("mcp-e2e · Acme");
   });
 
   it("shows who is granting access and that the access is read-only", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: "Acme" });
-    render(<ConsentClient client={CLAUDE} accountEmail="kai@example.com" />);
+    renderConsent({ client: CLAUDE, accountEmail: "kai@example.com", selection: ACME });
 
     await screen.findByTestId("consent-project");
     expect(screen.getByText("as kai@example.com")).toBeTruthy();
@@ -93,9 +111,8 @@ describe("ConsentClient", () => {
   });
 
   it("names the action on the primary button and approves with it", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: null });
     mocks.consent.mockResolvedValue({ data: { url: "https://claude.ai/cb?code=x" }, error: null });
-    render(<ConsentClient client={CLAUDE} />);
+    renderConsent({ client: CLAUDE });
 
     const allow = await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" });
     expect(screen.getByText("Returns to").nextElementSibling?.textContent).toBe(
@@ -110,10 +127,34 @@ describe("ConsentClient", () => {
     );
   });
 
+  it("does not grant a project another tab chose after this page loaded", async () => {
+    renderConsent({ client: CLAUDE });
+    stubRecheck({ projectId: "p2", projectName: "other", workspaceName: null });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" }));
+
+    expect(await screen.findByText(/changed in another tab/)).toBeTruthy();
+    expect(mocks.consent).not.toHaveBeenCalled();
+    expect(location.href).toBe("");
+  });
+
+  it("warns about a metadata document published by a host it does not recognize", async () => {
+    renderConsent({
+      client: { name: "Gemini", verifiedHost: "storage.googleapis.com", localOnly: false },
+      accountEmail: "kai@example.com",
+    });
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("Unrecognized application");
+    expect(banner.textContent).toContain("published by storage.googleapis.com");
+    expect(
+      screen.getByText("storage.googleapis.com", { selector: "span" }).parentElement?.textContent,
+    ).toBe("Published by storage.googleapis.com");
+  });
+
   it("refuses with Cancel", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: null });
     mocks.consent.mockResolvedValue({ data: { url: "https://claude.ai/cb?error=x" }, error: null });
-    render(<ConsentClient client={CLAUDE} />);
+    renderConsent({ client: CLAUDE });
 
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
@@ -121,9 +162,8 @@ describe("ConsentClient", () => {
   });
 
   it("signs out and restarts the same authorization to switch account", async () => {
-    stubSelection({ projectName: "mcp-e2e", workspaceName: null });
     mocks.signOut.mockResolvedValue({});
-    render(<ConsentClient client={CLAUDE} accountEmail="kai@example.com" />);
+    renderConsent({ client: CLAUDE, accountEmail: "kai@example.com" });
 
     fireEvent.click(await screen.findByRole("button", { name: "Not you? Sign out" }));
 
@@ -134,11 +174,16 @@ describe("ConsentClient", () => {
     expect(restarted.get("sig")).toBe("signed");
   });
 
+  it("sends the user back to the assistant when no project is chosen", () => {
+    renderConsent({ client: CLAUDE, selection: null });
+    expect(screen.getByText(/No project is chosen for this connection/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Allow/ })).toBeNull();
+  });
+
   it("tells the user they can close the tab when the assistant is a desktop app", async () => {
     searchParams = new URLSearchParams({ ...QUERY, redirect_uri: "cursor://cursor-mcp/callback" });
-    stubSelection({ projectName: "mcp-e2e", workspaceName: null });
     mocks.consent.mockResolvedValue({ data: { url: "cursor://cursor-mcp/callback?code=x" } });
-    render(<ConsentClient client={{ name: "Cursor", verifiedHost: "cursor.com" }} />);
+    renderConsent({ client: { name: "Cursor", verifiedHost: "cursor.com", localOnly: false } });
 
     fireEvent.click(await screen.findByRole("button", { name: "Allow Cursor to read mcp-e2e" }));
 

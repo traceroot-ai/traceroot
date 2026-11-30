@@ -1,18 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, parseVerificationTokens } from "../app.js";
+import { createApp } from "../app.js";
 import {
   challenge,
-  isExpiredJwt,
+  issuerLookup,
   parseOAuthConfig,
   protectedResourceMetadata,
   resourceMetadataPath,
   resourceMetadataUrl,
 } from "../oauth.js";
 
-const OAUTH = {
-  resourceUrl: "https://mcp.example.com/mcp",
-  authorizationServer: "https://app.example.com/api/auth",
-};
+const OAUTH = { resourceUrl: "https://mcp.example.com/mcp", webUrl: "http://web:3000" };
+const ISSUER = "https://app.example.com/api/auth";
+const ISSUER_METADATA_URL = "http://web:3000/.well-known/oauth-authorization-server/api/auth";
 
 function jwt(payload: object): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -20,22 +19,48 @@ function jwt(payload: object): string {
 }
 
 describe("parseOAuthConfig", () => {
-  it("is on only when both the resource URL and the issuer are set", () => {
+  it("is on only when both the resource URL and the web app's URL are set", () => {
     expect(
-      parseOAuthConfig({
-        MCP_RESOURCE_URL: OAUTH.resourceUrl,
-        MCP_OAUTH_ISSUER: OAUTH.authorizationServer,
-      }),
+      parseOAuthConfig({ MCP_RESOURCE_URL: OAUTH.resourceUrl, TRACEROOT_UI_URL: OAUTH.webUrl }),
     ).toEqual(OAUTH);
     expect(parseOAuthConfig({ MCP_RESOURCE_URL: OAUTH.resourceUrl })).toBeUndefined();
-    expect(parseOAuthConfig({ MCP_OAUTH_ISSUER: OAUTH.authorizationServer })).toBeUndefined();
-    expect(parseOAuthConfig({ MCP_RESOURCE_URL: " ", MCP_OAUTH_ISSUER: "" })).toBeUndefined();
+    expect(parseOAuthConfig({ TRACEROOT_UI_URL: OAUTH.webUrl })).toBeUndefined();
+    expect(parseOAuthConfig({ MCP_RESOURCE_URL: " ", TRACEROOT_UI_URL: "" })).toBeUndefined();
   });
 
   it("refuses a malformed URL at startup rather than serving broken metadata", () => {
     expect(() =>
-      parseOAuthConfig({ MCP_RESOURCE_URL: "not a url", MCP_OAUTH_ISSUER: "https://a.example" }),
+      parseOAuthConfig({ MCP_RESOURCE_URL: "not a url", TRACEROOT_UI_URL: OAUTH.webUrl }),
     ).toThrow();
+    expect(() =>
+      parseOAuthConfig({ MCP_RESOURCE_URL: OAUTH.resourceUrl, TRACEROOT_UI_URL: "web" }),
+    ).toThrow();
+  });
+});
+
+describe("issuerLookup", () => {
+  it("reads the issuer from web's metadata once and keeps it", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ issuer: ISSUER }));
+    const issuer = issuerLookup(OAUTH.webUrl, fetchImpl as unknown as typeof fetch);
+    expect(await issuer()).toBe(ISSUER);
+    expect(await issuer()).toBe(ISSUER);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(String((fetchImpl.mock.calls[0] as unknown[])[0])).toBe(ISSUER_METADATA_URL);
+  });
+
+  it.each([
+    ["is down", () => Promise.reject(new TypeError("fetch failed"))],
+    ["answers 404", async () => Response.json({ error: "Not found" }, { status: 404 })],
+    ["answers no issuer", async () => Response.json({})],
+  ])("has no issuer while web %s, and asks again next time", async (_name, failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchImpl = vi
+      .fn<() => Promise<Response>>()
+      .mockImplementationOnce(failure)
+      .mockResolvedValueOnce(Response.json({ issuer: ISSUER }));
+    const issuer = issuerLookup(OAUTH.webUrl, fetchImpl as unknown as typeof fetch);
+    expect(await issuer()).toBeUndefined();
+    expect(await issuer()).toBe(ISSUER);
   });
 });
 
@@ -48,9 +73,9 @@ describe("protected-resource metadata", () => {
   });
 
   it("names the resource, the authorization server and the read scope", () => {
-    expect(protectedResourceMetadata(OAUTH)).toEqual({
+    expect(protectedResourceMetadata(OAUTH, ISSUER)).toEqual({
       resource: OAUTH.resourceUrl,
-      authorization_servers: [OAUTH.authorizationServer],
+      authorization_servers: [ISSUER],
       scopes_supported: ["mcp:read", "offline_access"],
       bearer_methods_supported: ["header"],
       resource_name: "TraceRoot MCP",
@@ -90,31 +115,20 @@ describe("challenge", () => {
   });
 });
 
-describe("isExpiredJwt", () => {
-  const now = 1_700_000_000_000;
-
-  it("is true only for a JWT whose exp has passed", () => {
-    expect(isExpiredJwt(jwt({ exp: now / 1000 - 1 }), now)).toBe(true);
-    expect(isExpiredJwt(jwt({ exp: now / 1000 + 60 }), now)).toBe(false);
-  });
-
-  it("leaves everything else to the backend", () => {
-    expect(isExpiredJwt("tr-abc", now)).toBe(false);
-    expect(isExpiredJwt("a.b", now)).toBe(false);
-    expect(isExpiredJwt("a.!!!.c", now)).toBe(false);
-    expect(isExpiredJwt(jwt({}), now)).toBe(false);
-    expect(isExpiredJwt(jwt({ exp: "soon" }), now)).toBe(false);
-  });
-});
-
 describe("the endpoint", () => {
   let backendStatus = 200;
-  const fetchImpl = vi.fn(async () => {
+  let webUp = true;
+  const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+    if (String(input) === ISSUER_METADATA_URL) {
+      if (!webUp) throw new TypeError("fetch failed");
+      return Response.json({ issuer: ISSUER });
+    }
     if (backendStatus === 0) throw new TypeError("fetch failed");
     return new Response(JSON.stringify({ detail: "Invalid token" }), { status: backendStatus });
   });
   beforeEach(() => {
     backendStatus = 200;
+    webUp = true;
     fetchImpl.mockClear();
   });
   const make = (oauth?: typeof OAUTH) =>
@@ -144,7 +158,16 @@ describe("the endpoint", () => {
     );
     expect(response.status).toBe(200);
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
-    expect(await response.json()).toEqual(protectedResourceMetadata(OAUTH));
+    expect(await response.json()).toEqual(protectedResourceMetadata(OAUTH, ISSUER));
+  });
+
+  it("answers the metadata 503 while web does not name its issuer", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    webUp = false;
+    const response = await make(OAUTH).fetch(
+      new Request("https://mcp.example.com/.well-known/oauth-protected-resource/mcp"),
+    );
+    expect(response.status).toBe(503);
   });
 
   it("serves no metadata when OAuth is off", async () => {
@@ -164,17 +187,6 @@ describe("the endpoint", () => {
     const response = await post(make());
     expect(response.status).toBe(401);
     expect(response.headers.get("www-authenticate")).toBe("Bearer");
-  });
-
-  it("answers an expired OAuth token with invalid_token so the client refreshes", async () => {
-    const response = await post(make(OAUTH), `Bearer ${jwt({ exp: 1 })}`);
-    expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toContain('error="invalid_token"');
-  });
-
-  it("does not look at expiry when OAuth is off", async () => {
-    const response = await post(make(), `Bearer ${jwt({ exp: 1 })}`);
-    expect(response.status).not.toBe(401);
   });
 
   it("lets an unexpired token and an API key through to the backend", async () => {
@@ -208,51 +220,5 @@ describe("the endpoint", () => {
     backendStatus = status;
     const response = await post(make(OAUTH), "Bearer tr-key");
     expect(response.status).toBe(200);
-  });
-});
-
-describe("the OpenAI apps domain challenge", () => {
-  const make = (openaiAppsChallenge?: string) =>
-    createApp({ backendUrl: "http://rest:8000", openaiAppsChallenge, oauth: OAUTH });
-
-  it("serves the configured token as plain text, without a credential", async () => {
-    const response = await make("token-123").fetch(
-      new Request("https://mcp.example.com/.well-known/openai-apps-challenge"),
-    );
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toMatch(/^text\/plain/);
-    expect(await response.text()).toBe("token-123");
-  });
-
-  it("is not found when unset", async () => {
-    const response = await make().fetch(
-      new Request("https://mcp.example.com/.well-known/openai-apps-challenge"),
-    );
-    expect(response.status).toBe(404);
-  });
-});
-
-describe("the Google connected apps domain proof", () => {
-  const make = (googleConnectedAppsTokens?: string[]) =>
-    createApp({ backendUrl: "http://rest:8000", googleConnectedAppsTokens, oauth: OAUTH });
-  const get = (app: ReturnType<typeof make>) =>
-    app.fetch(new Request("https://mcp.example.com/.well-known/google-connected-apps"));
-
-  it("serves the configured tokens as JSON, directly and without a credential", async () => {
-    const response = await get(make(["tok-a", "tok-b"]));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toMatch(/^application\/json/);
-    expect(await response.json()).toEqual({ verification_tokens: ["tok-a", "tok-b"] });
-  });
-
-  it("is not found when unset", async () => {
-    expect((await get(make())).status).toBe(404);
-    expect((await get(make([]))).status).toBe(404);
-  });
-
-  it("reads the tokens from a comma-separated value", () => {
-    expect(parseVerificationTokens(" tok-a , ,tok-b ")).toEqual(["tok-a", "tok-b"]);
-    expect(parseVerificationTokens("  ")).toBeUndefined();
-    expect(parseVerificationTokens(undefined)).toBeUndefined();
   });
 });

@@ -5,40 +5,71 @@
  * is answered 401 with a pointer to this server's metadata, which names the
  * authorization server to sign in with. The server does not verify OAuth tokens
  * itself: like an API key, a token is passed through to the backend, which
- * verifies it (see credential-check.ts for how its verdict becomes a 401). The
- * one thing read here is expiry, so an expired token gets the 401 that makes a
- * client refresh without a round trip to the backend.
+ * verifies it (see credential-check.ts for how its verdict becomes a 401).
  */
 
-/** The scope this server needs: read access to one project's data. */
-export const MCP_READ_SCOPE = "mcp:read";
-/**
- * Lets a client keep the connection with a refresh token instead of sending the
- * user back through sign-in. Grants no access of its own. Listed so the scopes
- * advertised here are the ones the authorization server advertises.
- */
-export const REFRESH_SCOPE = "offline_access";
+import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 
 export interface OAuthConfig {
   /** This endpoint's public URL, as an assistant addresses it (the token audience). */
   resourceUrl: string;
-  /** Issuer URL of the authorization server the user signs in with. */
-  authorizationServer: string;
+  /** Where the web app, the authorization server, answers from this server. */
+  webUrl: string;
 }
 
 /** Both values set means OAuth is on; either missing leaves the server key-only. */
 export function parseOAuthConfig(env: {
   MCP_RESOURCE_URL?: string;
-  MCP_OAUTH_ISSUER?: string;
+  TRACEROOT_UI_URL?: string;
 }): OAuthConfig | undefined {
   const resourceUrl = (env.MCP_RESOURCE_URL ?? "").trim();
-  const authorizationServer = (env.MCP_OAUTH_ISSUER ?? "").trim();
-  if (!resourceUrl || !authorizationServer) return undefined;
+  const webUrl = (env.TRACEROOT_UI_URL ?? "").trim();
+  if (!resourceUrl || !webUrl) return undefined;
   // Fail at startup on a malformed value rather than serving broken metadata.
   const problem = resourceUrlProblem(resourceUrl);
   if (problem) throw new Error(`MCP_RESOURCE_URL ${JSON.stringify(resourceUrl)} ${problem}`);
-  new URL(authorizationServer);
-  return { resourceUrl, authorizationServer };
+  new URL(webUrl);
+  return { resourceUrl, webUrl };
+}
+
+/** Where web serves RFC 8414 metadata for its issuer, `<web>/api/auth`. */
+const AUTHORIZATION_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server/api/auth";
+
+/**
+ * The authorization server's issuer, read from web's own metadata so it is
+ * never configured twice. Read on first use and kept; while web does not
+ * answer, each call asks again and resolves undefined.
+ */
+export function issuerLookup(
+  webUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): () => Promise<string | undefined> {
+  let pending: Promise<string | undefined> | undefined;
+  return () => {
+    pending ??= fetchIssuer(webUrl, fetchImpl).then((issuer) => {
+      if (issuer === undefined) pending = undefined;
+      return issuer;
+    });
+    return pending;
+  };
+}
+
+async function fetchIssuer(webUrl: string, fetchImpl: typeof fetch): Promise<string | undefined> {
+  const url = new URL(AUTHORIZATION_SERVER_METADATA_PATH, webUrl).toString();
+  let failure: string;
+  try {
+    const response = await fetchImpl(url, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const metadata = (await response.json().catch(() => null)) as { issuer?: unknown } | null;
+    if (response.ok && typeof metadata?.issuer === "string") return metadata.issuer;
+    failure = `HTTP ${response.status} without an issuer`;
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  console.error(`OAuth issuer lookup at ${url} failed (${failure}); sign-in is unavailable`);
+  return undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -82,11 +113,11 @@ export function resourceMetadataUrl(config: OAuthConfig): string {
   return new URL(resourceMetadataPath(config), config.resourceUrl).toString();
 }
 
-export function protectedResourceMetadata(config: OAuthConfig) {
+export function protectedResourceMetadata(config: OAuthConfig, issuer: string) {
   return {
     resource: config.resourceUrl,
-    authorization_servers: [config.authorizationServer],
-    scopes_supported: [MCP_READ_SCOPE, REFRESH_SCOPE],
+    authorization_servers: [issuer],
+    scopes_supported: MCP_OAUTH_SCOPES,
     bearer_methods_supported: ["header"],
     resource_name: "TraceRoot MCP",
   };
@@ -110,7 +141,7 @@ export function challenge(
     params.push(`resource_metadata="${resourceMetadataUrl(config)}"`);
     // offline_access too: a client that asks for exactly these scopes still gets
     // a refresh token, so it can keep the connection past the first hour.
-    if (!error) params.push(`scope="${MCP_READ_SCOPE} ${REFRESH_SCOPE}"`);
+    if (!error) params.push(`scope="${MCP_OAUTH_SCOPES.join(" ")}"`);
   }
   return params.length > 0 ? `Bearer ${params.join(", ")}` : "Bearer";
 }
@@ -118,21 +149,4 @@ export function challenge(
 /** Keep only the characters RFC 6750 allows in a quoted challenge parameter. */
 function quotable(text: string): string {
   return text.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, "");
-}
-
-/**
- * True when the token is a JWT whose `exp` has passed. Only reads the claim to
- * decide which 401 to send; it proves nothing, and the backend verifies the token.
- */
-export function isExpiredJwt(token: string, now: number = Date.now()): boolean {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return false;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
-      exp?: unknown;
-    };
-    return typeof payload.exp === "number" && payload.exp * 1000 <= now;
-  } catch {
-    return false;
-  }
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,52 +11,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/ui/loading-state";
+import { Table, TBody, Td, Th, THead, TR, TRHead } from "@/components/ui/table";
 import { MCP_DOCS_URL } from "@/features/oauth-connect";
+import type { OAuthConnection } from "@/lib/api/oauth";
 import { formatRelativeTime } from "@/lib/utils";
-
-interface Connection {
-  id: string;
-  clientName: string;
-  // The host that vouches for the assistant; null when it registered itself.
-  verifiedHost?: string | null;
-  projectId: string | null;
-  projectName: string | null;
-  createdAt: string;
-}
-
-const QUERY_KEY = ["account-settings", "oauth-connections"] as const;
-
-async function listConnections(): Promise<Connection[]> {
-  const response = await fetch("/api/oauth/connections");
-  if (!response.ok) throw new Error("Could not load connections");
-  return (await response.json()).connections;
-}
-
-async function disconnect(id: string): Promise<void> {
-  const response = await fetch(`/api/oauth/connections/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-  if (!response.ok) throw new Error("Could not disconnect. Try again.");
-}
+import { useConnectedAssistants } from "./hooks";
 
 // The assistants (Claude, ChatGPT and others) this user has connected to a
 // project with a sign-in. Disconnecting removes the grant and its tokens; the
 // assistant loses access on its next call, so it asks first.
 export function ConnectedAssistants() {
-  const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState<Connection | null>(null);
-  const query = useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: listConnections,
-    // Rows name the user's projects; drop them as soon as the page unmounts.
-    gcTime: 0,
-  });
-  const remove = useMutation({
-    mutationFn: disconnect,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-    onSettled: () => setConfirming(null),
-  });
-  const connections = query.data ?? [];
+  const [confirming, setConfirming] = useState<OAuthConnection | null>(null);
+  const { connections, isLoading, isError, disconnect: remove } = useConnectedAssistants();
 
   return (
     <div className="space-y-6">
@@ -72,16 +37,16 @@ export function ConnectedAssistants() {
 
       {remove.error && (
         <p role="alert" className="text-[13px] text-destructive">
-          {remove.error.message}
+          Could not disconnect. Try again.
         </p>
       )}
 
       <div className="overflow-x-auto border">
-        {query.isLoading ? (
+        {isLoading ? (
           <div className="px-3 py-4">
             <LoadingState label="Loading connections..." />
           </div>
-        ) : query.isError ? (
+        ) : isError ? (
           <div className="px-3 py-3 text-[13px] text-muted-foreground">
             Couldn&apos;t load your connections. Try refreshing the page.
           </div>
@@ -99,38 +64,34 @@ export function ConnectedAssistants() {
             in Claude, ChatGPT, Cursor or another assistant to let it read a project.
           </div>
         ) : (
-          <table className="data-table w-full">
-            <thead>
-              <tr className="border-b text-left">
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Assistant
-                </th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Project</th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Verified by
-                </th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Connected
-                </th>
-                <th className="w-28 px-3 py-2 text-[12px] font-medium text-muted-foreground" />
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <THead>
+              <TRHead>
+                <Th>Assistant</Th>
+                <Th>Project</Th>
+                <Th>Published by</Th>
+                <Th>Connected</Th>
+                <Th className="w-28">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </TRHead>
+            </THead>
+            <TBody>
               {connections.map((connection) => (
-                <tr key={connection.id} className="border-b last:border-b-0 hover:bg-muted">
-                  <td className="px-3 py-2">{connection.clientName}</td>
-                  <td className="px-3 py-2">
+                <TR key={connection.id} className="last:border-b-0 hover:bg-muted">
+                  <Td>{connection.clientName}</Td>
+                  <Td>
                     {connection.projectName ?? (
                       <span className="text-muted-foreground">Deleted project</span>
                     )}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
+                  </Td>
+                  <Td className="text-muted-foreground">
                     {connection.verifiedHost ?? "Self-registered"}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
+                  </Td>
+                  <Td className="text-muted-foreground">
                     {formatRelativeTime(connection.createdAt)}
-                  </td>
-                  <td className="px-3 py-2 text-right">
+                  </Td>
+                  <Td className="text-right">
                     <Button
                       variant="outline"
                       size="sm"
@@ -142,11 +103,11 @@ export function ConnectedAssistants() {
                     >
                       Disconnect
                     </Button>
-                  </td>
-                </tr>
+                  </Td>
+                </TR>
               ))}
-            </tbody>
-          </table>
+            </TBody>
+          </Table>
         )}
       </div>
 
@@ -178,7 +139,9 @@ export function ConnectedAssistants() {
             </Button>
             <Button
               variant="destructive"
-              onClick={() => confirming && remove.mutate(confirming.id)}
+              onClick={() =>
+                confirming && remove.mutate(confirming.id, { onSettled: () => setConfirming(null) })
+              }
               disabled={remove.isPending}
             >
               {remove.isPending ? "Disconnecting..." : "Disconnect"}

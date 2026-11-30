@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CREDENTIAL_KEY,
   applyCapturePolicy,
   boundedText,
   redactSecrets,
@@ -660,5 +661,129 @@ describe("redactValue", () => {
     expect(redactValue(7)).toBe(7);
     const depth = 2_000;
     expect(redactValue(JSON.parse("[".repeat(depth) + "]".repeat(depth)))).toBe("[REDACTED]");
+  });
+});
+
+describe("CREDENTIAL_KEY", () => {
+  it.each([
+    "proxy-authorization",
+    "apiKey",
+    "x-api-key",
+    "openai.api_key",
+    "client_secret",
+    "refreshToken",
+    "set-cookie",
+    "cookies",
+    "passphrase",
+    "secret_key",
+    "signingKey",
+    "encryption.key",
+    "http.request.header.authorization",
+    "arrayElement(metadata, 'api_key')",
+  ])("%s is a credential", (key) => {
+    expect(CREDENTIAL_KEY.test(key)).toBe(true);
+  });
+
+  it.each([
+    "prompt_tokens",
+    "llm.usage.total_tokens",
+    "llm.token_count.prompt",
+    "token_count",
+    "token_type",
+    "key",
+    "sort_key",
+    "secret_name",
+    "monkey",
+    "author",
+    "session_id",
+    "next_cursor",
+    "next_page_token",
+    "pageToken",
+  ])("%s is not a credential", (key) => {
+    expect(CREDENTIAL_KEY.test(key)).toBe(false);
+  });
+});
+
+describe("paging cursors", () => {
+  const page = {
+    data: [{ id: "cmh3xk2a90001qz8l5d2e7f4g" }],
+    next_cursor: "cmh3xk2a90001qz8l5d2e7f4g",
+    next_page_token: "c2tpcC0xMDA",
+    access_token: "review-dummy-secret",
+  };
+
+  it("keeps a page's cursor readable so the caller can fetch the next page", () => {
+    expect(redactValue(page)).toEqual({ ...page, access_token: "[REDACTED]" });
+    const stored = applyCapturePolicy(
+      { toolName: "list_datasets", args: {}, result: page, keepOutput: true },
+      { spentBytes: 0 },
+    ).result;
+    const text = typeof stored === "string" ? stored : JSON.stringify(stored);
+    expect(text).toContain('"next_cursor":"cmh3xk2a90001qz8l5d2e7f4g"');
+    expect(text).toContain('"next_page_token":"c2tpcC0xMDA"');
+    expect(text).not.toContain("review-dummy-secret");
+  });
+});
+
+describe("redactValue options", () => {
+  it("counts each replaced value and names the keys that lost one", () => {
+    const tally = { redactions: 0 };
+    const out = redactValue(
+      { api_key: "k-1", note: "sk-abcdefghijklmnopqrstuv", password: null, n: 1 },
+      { tally, redactedKeysField: "_redacted" },
+    );
+    expect(out).toEqual({
+      api_key: "[REDACTED]",
+      note: "sk-[REDACTED]",
+      password: null,
+      n: 1,
+      _redacted: ["api_key", "note"],
+    });
+    expect(tally.redactions).toBe(2);
+  });
+
+  it("judges a {key, value} entry by its key and a table cell by its column", () => {
+    expect(
+      redactValue({
+        attributes: [
+          { key: "x-api-key", value: { stringValue: "abc" } },
+          { key: "model", value: "m" },
+        ],
+        columns: [{ name: "trace_id" }, "metadata['api_key']"],
+        rows: [["t1", "plain-secret-value"]],
+      }),
+    ).toEqual({
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "model", value: "m" },
+      ],
+      columns: [{ name: "trace_id" }, "metadata['api_key']"],
+      rows: [["t1", "[REDACTED]"]],
+    });
+  });
+
+  it("returns the value itself when there is nothing to redact", () => {
+    const value = { a: [1, "two", { b: null }], embedded: '{"x":1}' };
+    expect(redactValue(value)).toBe(value);
+  });
+
+  it("keeps a re-encoded JSON string valid JSON", () => {
+    const out = redactValue('{"password":"hunter2xx","n":1}') as string;
+    expect(JSON.parse(out)).toEqual({ password: "[REDACTED]", n: 1 });
+  });
+});
+
+describe("redactSecrets credential shapes", () => {
+  it.each([
+    ["github_pat_" + "a".repeat(30), "github_pat_[REDACTED]"],
+    ["xoxb-1234567890-abcdef", "xoxb-[REDACTED]"],
+    ["jwt eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl", "jwt [REDACTED]"],
+    [
+      "https://x.test/a?api-version=1&sig=abc&code=xyz",
+      "https://x.test/a?api-version=1&sig=[REDACTED]&code=[REDACTED]",
+    ],
+    ["https://x.test/hook?token=t0k3n&limit=5", "https://x.test/hook?token=[REDACTED]&limit=5"],
+  ])("redacts %s", (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
   });
 });

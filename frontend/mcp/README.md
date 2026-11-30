@@ -5,15 +5,18 @@ The hosted MCP server. It serves tools from the shared registry
 caller's credential to the public API, which validates it. It stores nothing and
 holds no secret: it never reads `INTERNAL_API_SECRET`.
 
-| File                      | Role                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry        |
-| `src/server.ts`           | One `McpServer` per request, with tools built by `toMcpTool` and bound to the caller's bearer |
-| `src/trace-content.ts`    | A trace read defaults to the skeleton projection and withholds trace-level content            |
-| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)          |
-| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                          |
-| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer  |
-| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401     |
+| File                      | Role                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry       |
+| `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer             |
+| `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
+| `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
+| `src/fit.ts`              | Shrinks an oversized result structurally so it stays valid JSON                              |
+| `src/trace-content.ts`    | A trace read withholds trace-level content; list rows drop theirs                            |
+| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)         |
+| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                         |
+| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer |
+| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401    |
 
 The endpoint serves both the 2026-07-28 protocol and the earlier one.
 
@@ -37,17 +40,16 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   pnpm exec vite-node scripts/smoke.ts get_trace '{"trace_id":"…"}'
 ```
 
-| Variable                           | Default                 | Meaning                                                                                                                                     |
-| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_SERVICE_URL`                  | `http://localhost:8200` | Its port is the listen port                                                                                                                 |
-| `BACKEND_INTERNAL_URL`             | `http://localhost:8000` | The public API (`rest`)                                                                                                                     |
-| `MCP_ALLOWED_HOSTS`                | unset (any)             | Comma-separated hostnames the endpoint answers to                                                                                           |
-| `MCP_MAX_RESULT_CHARS`             | `80000`                 | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
-| `MCP_OPENAI_APPS_CHALLENGE`        | unset (404)             | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
-| `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)             | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
-| `MCP_TELEMETRY_OTLP_ENDPOINT`      | unset (off)             | OTLP/HTTP traces URL; set, each tool call is exported as a span (see below)                                                                 |
-| `MCP_TELEMETRY_OTLP_HEADERS`       | unset                   | Export headers, `name=value` pairs separated by commas, values URL-encoded                                                                  |
-| `MCP_TELEMETRY_SERVICE_NAME`       | `traceroot-mcp`         | `service.name` of the exported spans                                                                                                        |
+| Variable                           | Default                    | Meaning                                                                                                                                     |
+| ---------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_SERVICE_URL`                  | `http://localhost:8200`    | Its port is the listen port                                                                                                                 |
+| `BACKEND_INTERNAL_URL`             | `http://localhost:8000`    | The public API (`rest`)                                                                                                                     |
+| `MCP_ALLOWED_HOSTS`                | unset (any)                | Comma-separated hostnames the endpoint answers to                                                                                           |
+| `MCP_MAX_RESULT_CHARS`             | `80000`                    | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
+| `MCP_OPENAI_APPS_CHALLENGE`        | unset (404)                | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
+| `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
+| `TRACEROOT_API_KEY`                | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
+| `TRACEROOT_HOST_URL`               | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
 
 ## What a tool call returns
 
@@ -67,25 +69,23 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   `secret`, `token`, `cookie`, …; token counts such as `prompt_tokens` are kept),
   secret URL query parameters and passwords, and values that are credentials on
   their own (`Bearer …`, `sk-…`, private keys). The object that lost a value
-  lists the keys in `_redactedKeys`. The rule is documented in `src/redaction.ts`.
+  lists the keys in `_redactedKeys`. The rule is the shared capture policy,
+  `frontend/packages/core/src/lib/capture-policy.ts`.
 
 ## Telemetry
 
 Every tool call logs one JSON line to stdout:
 `{"event":"mcp_tool_call","tool":"get_trace","duration_ms":84,"is_error":false}`.
-With `MCP_TELEMETRY_OTLP_ENDPOINT` set, each call is also exported, batched, as a
-server span (`tools/call <tool>`) over OTLP/HTTP protobuf, with the tool name,
-the client's name and version (from its handshake, or the User-Agent), duration,
-outcome and error kind, backend status, result size, truncation, redaction
-count, and whether the arguments were unwrapped. Argument values and result
-content are never recorded. To send the spans to a TraceRoot project:
+With `TRACEROOT_API_KEY` set, the TraceRoot SDK also exports each call, batched,
+as a server span (`tools/call <tool>`) to the project that owns the key, with
+the tool name, the client's name and version (from its handshake, or the
+User-Agent), duration, outcome and error kind, backend status, result size,
+truncation, redaction count, and whether the arguments were unwrapped. Argument
+values and result content are never recorded. In `docker-compose.prod.yml` the
+key and host are set as `MCP_TELEMETRY_API_KEY` and `MCP_TELEMETRY_HOST_URL`
+(default `http://rest:8000`, the deployment's own API).
 
-```sh
-MCP_TELEMETRY_OTLP_ENDPOINT=https://<api origin>/api/v1/public/traces
-MCP_TELEMETRY_OTLP_HEADERS="Authorization=Bearer%20tr-…"   # that project's API key
-```
-
-A failed export is logged with its status and dropped; it never affects a call.
+A failed export is logged and dropped; it never affects a call.
 
 ## Parity check
 
@@ -118,24 +118,24 @@ By default the endpoint takes a project API key as a bearer. To let an assistant
 | Variable           | Value                                                                 |
 | ------------------ | --------------------------------------------------------------------- |
 | `MCP_RESOURCE_URL` | this endpoint's public URL, for example `https://mcp.example.com/mcp` |
-| `MCP_OAUTH_ISSUER` | the web app's OAuth issuer, `BETTER_AUTH_URL` plus `/api/auth`        |
+| `TRACEROOT_UI_URL` | where the web app answers from this service, e.g. `http://web:3000`   |
 
 The web app needs the same `MCP_RESOURCE_URL`, and rest needs
 `TRACEROOT_OAUTH_ISSUER` and `TRACEROOT_OAUTH_AUDIENCES` (see `docker-compose.prod.yml`).
 With both set, an unauthenticated request is answered 401 with a pointer to
-`/.well-known/oauth-protected-resource/mcp`, which names the sign-in server. The
+`/.well-known/oauth-protected-resource/mcp`, which names the sign-in server: the
+issuer the web app's own authorization-server metadata names, read on first use. The
 server does not verify OAuth tokens itself: like a key, a token is forwarded to
 rest, which checks the signature, the audience, the read scope, the project
 chosen at consent, and that the connection has not been revoked. API keys keep
 working.
 
 Before a request reaches the SDK, the server asks rest about its bearer
-(`GET /api/v1/public/sql/schema`, which takes every credential without a project)
-and answers a refused one with `401` and `WWW-Authenticate: Bearer
-error="invalid_token"`, which is what makes a client refresh or sign in again.
-The verdict is cached for 30 seconds by a hash of the credential, so a revoked
-connection is refused within that window; a tool call that rest answers 401 also
-marks the credential refused at once. A credential rest accepts but refuses for
+(`GET /api/v1/public/whoami/check`, which runs the tools' own auth) and answers a
+refused one with `401` and `WWW-Authenticate: Bearer error="invalid_token"`,
+which is what makes a client refresh or sign in again. The verdict is cached for
+30 seconds by a hash of the credential; within that window a request whose tool
+call rest answers 401 is itself answered with that `401`. A credential rest accepts but refuses for
 another reason (403, no access to the project) is let through, so the tool
 results say why. If rest does not answer, the request is let through too: rest
 still checks every tool call.

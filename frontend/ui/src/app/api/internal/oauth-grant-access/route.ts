@@ -1,25 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma, PlanType } from "@traceroot/core";
+import { prisma } from "@traceroot/core";
+import { OFFLINE_ACCESS_SCOPE } from "@traceroot/core/oauth-scopes";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { resolveUserProjectAccess } from "@/lib/user-project-access";
 
 const grantAccessSchema = z.object({
   userId: z.string().min(1, "userId is required"),
   projectId: z.string().min(1, "projectId is required"),
   clientId: z.string().min(1, "clientId is required"),
+  // The token's `iat`, in seconds.
+  issuedAt: z.number().int().nonnegative({ message: "issuedAt is required" }),
 });
 
 // POST /api/internal/oauth-grant-access
 //
 // Called by the Python backend for every request an OAuth access token makes. The
 // backend has already verified the token's signature, audience and scope offline;
-// this answers the two things a signature cannot: is the grant still live (the
-// user has not revoked the connection, the client has not been disabled), and does
-// the user still belong to the project the token names. Answering per request is
-// what makes revoking a connection, or removing someone from a project, take
-// effect at once instead of when the token expires. Same response shape as
-// user-project-access. A revoked grant is a 401, a lost membership a 403. Never log
-// ids.
+// this answers the two things a signature cannot: is the grant still live, and
+// does the user still belong to the project the token names. Answering per
+// request is what makes revoking a connection, or removing someone from a
+// project, take effect at once instead of when the token expires.
+//
+// A grant is live while the client is enabled, the consent is older than the
+// token (Disconnect deletes it; connecting again keeps the row and its
+// createdAt), and, for a consent that includes refresh tokens, the token's
+// refresh family still has a row as old as the token. The provider writes a
+// refresh row with the same timestamp as each access token it issues with one,
+// and deletes the whole family for the user and client when a revoked refresh
+// token is reused; the access tokens are JWTs it cannot revoke, so this is what
+// stops them. A revoked grant is a 401, a lost membership a 403. Never log ids.
 export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -35,41 +45,29 @@ export async function POST(request: NextRequest) {
   if (!result.success) {
     return NextResponse.json({ error: result.error.issues[0].message }, { status: 400 });
   }
-  const { userId, projectId, clientId } = result.data;
+  const { userId, projectId, clientId, issuedAt } = result.data;
+  // Rows created no later than the token. `iat` is whole seconds, rounded down;
+  // rows are stored to the millisecond.
+  const grant = {
+    userId,
+    clientId,
+    referenceId: projectId,
+    createdAt: { lte: new Date((issuedAt + 1) * 1000) },
+  };
 
-  const [consent, client] = await Promise.all([
-    prisma.oauthConsent.findFirst({
-      where: { userId, clientId, referenceId: projectId },
-      select: { id: true },
-    }),
+  const [consent, client, refreshFamilyRow] = await Promise.all([
+    prisma.oauthConsent.findFirst({ where: grant, select: { scopes: true } }),
     prisma.oauthClient.findUnique({ where: { clientId }, select: { disabled: true } }),
+    prisma.oauthRefreshToken.findFirst({ where: grant, select: { id: true } }),
   ]);
-  if (!consent || !client || client.disabled) {
+  const refreshFamilyGone = consent?.scopes.includes(OFFLINE_ACCESS_SCOPE) && !refreshFamilyRow;
+  if (!consent || !client || client.disabled || refreshFamilyGone) {
     return NextResponse.json({ valid: false }, { status: 401 });
   }
 
-  const project = await prisma.project.findUnique({
-    where: { id: projectId, deleteTime: null },
-    select: { id: true, workspaceId: true, workspace: { select: { billingPlan: true } } },
-  });
-  if (!project) {
+  const access = await resolveUserProjectAccess(userId, projectId);
+  if (!access) {
     return NextResponse.json({ hasAccess: false }, { status: 403 });
   }
-  const membership = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId: project.workspaceId, userId } },
-    select: { role: true },
-  });
-  if (!membership) {
-    return NextResponse.json({ hasAccess: false }, { status: 403 });
-  }
-
-  return NextResponse.json({
-    valid: true,
-    hasAccess: true,
-    userId,
-    role: membership.role,
-    workspaceId: project.workspaceId,
-    billingPlan: project.workspace?.billingPlan || PlanType.FREE,
-    projectId: project.id,
-  });
+  return NextResponse.json(access);
 }

@@ -300,7 +300,7 @@
   {
     "id": "tr-gpt-6-2-sol",
     "modelName": "gpt-6.2-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-sol)$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-sol)$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -828,7 +828,7 @@
   {
     "id": "tr-gpt-3.5-turbo-instruct",
     "modelName": "gpt-3.5-turbo-instruct",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-3\\.5-turbo-instruct)$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-3\\.5-turbo-instruct)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000015,
@@ -1423,7 +1423,7 @@
   {
     "id": "tr-glm-5-1",
     "modelName": "glm-5.1",
-    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]1(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]1(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000014,
@@ -1435,7 +1435,7 @@
   {
     "id": "tr-glm-5",
     "modelName": "glm-5",
-    "matchPattern": "(?i)^(zai\\/)?glm-5(-\\d{4})?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5(-\\d{4})?$",
     "provider": "zai",
     "prices": {
       "input": 0.000001,
@@ -1495,7 +1495,7 @@
   {
     "id": "tr-glm-4-5-air",
     "modelName": "glm-4.5-air",
-    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-air(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.5-air(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000002,
@@ -1545,7 +1545,7 @@
   {
     "id": "tr-grok-4-3",
     "modelName": "grok-4.3",
-    "matchPattern": "(?i)^(xai\\/)?grok-4[.-]3$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,
@@ -1557,7 +1557,7 @@
   {
     "id": "tr-grok-4-5",
     "modelName": "grok-4.5",
-    "matchPattern": "(?i)^(xai\\/)?grok-4[.-]5$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1569,7 +1569,7 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/)?grok-4[.-]6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1581,7 +1581,7 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/)?grok-4[.-]7(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1618,7 +1618,7 @@
   {
     "id": "tr-grok-4-20",
     "modelName": "grok-4.20",
-    "matchPattern": "(?i)^(xai\\/)?grok-4[.-]20(-[a-z0-9-]+)?$",
+    "matchPattern": "(?i)^((xai\\/)?grok-4[.-]20(-[a-z0-9-]+)?|x-ai\\/grok-4\\.20)$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,
