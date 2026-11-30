@@ -293,6 +293,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "glm-4.5-air", label: "glm-4.5-air" },
     { id: "glm-4.5-airx", label: "glm-4.5-airx" },
     { id: "glm-4.5-flash", label: "glm-4.5-flash" },
+    { id: "glm-4-32b-0414-128k", label: "glm-4-32b-0414-128k" },
   ],
   typesafe: [
     { id: "jev-1.13.0", label: "jev-1.13.0" },

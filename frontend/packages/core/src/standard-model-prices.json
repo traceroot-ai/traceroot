@@ -1601,6 +1601,18 @@
     }
   },
   {
+    "id": "tr-glm-4-32b-0414-128k",
+    "modelName": "glm-4-32b-0414-128k",
+    "matchPattern": "(?i)^(zai\\/)?glm-4-32b-0414-128k$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0.0000001,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-kimi-k3",
     "modelName": "kimi-k3",
     "matchPattern": "(?i)^(moonshot\\/)?kimi-k3(-[\\d-]+)?$",
