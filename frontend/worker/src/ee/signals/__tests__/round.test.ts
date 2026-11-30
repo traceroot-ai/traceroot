@@ -413,8 +413,8 @@ describe("runAssignmentRound", () => {
 
   describe("a Loop's detector", () => {
     const loopDetector = {
-      name: "loop:Coding agents",
-      template: "loop",
+      name: "loop:d",
+      owner: "loop",
       enableSignals: true,
       enableRca: false,
       signalsEnabledAt: ENABLED_AT,

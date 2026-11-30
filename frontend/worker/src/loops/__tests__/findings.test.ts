@@ -21,7 +21,7 @@ import {
   recordLoopFindings,
 } from "../findings.js";
 
-const loop = { name: "Coding agents", detectorId: "det-loop" };
+const loop = { detectorId: "det-loop" };
 const finding = (key: string, traceIds: string[]): LoopFinding => ({
   key,
   title: `Title ${key}`,
@@ -89,7 +89,7 @@ describe("recordLoopFindings", () => {
       payload: JSON.stringify([
         {
           detectorId: "det-loop",
-          detectorName: "loop:Coding agents",
+          detectorName: "loop:det-loop",
           summary: "Summary tool-timeouts",
           data: {
             loopFindingKey: "tool-timeouts",

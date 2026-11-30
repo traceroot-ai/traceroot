@@ -50,7 +50,7 @@ export async function publishLoopFindings(runId: string): Promise<boolean> {
       projectId: true,
       finishedAt: true,
       metadata: true,
-      loop: { select: { name: true, detectorId: true } },
+      loop: { select: { detectorId: true } },
     },
   });
   const findings = readPending(run?.metadata);

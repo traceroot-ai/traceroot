@@ -268,8 +268,8 @@ describe("createLoopTools", () => {
     const row = { status: "dismissed", title: "t", hitCount: 1, detectorName: null };
     signalHttp.request.mockResolvedValueOnce({
       signals: [
-        { ...row, id: "s1", source: { kind: "loop", name: "Errors" } },
-        { ...row, id: "s9", source: { kind: "loop", name: "Costs" } },
+        { ...row, id: "s1", source: { kind: "loop", loopId: "l1", loopName: "Errors" } },
+        { ...row, id: "s9", source: { kind: "loop", loopId: "l9", loopName: "Costs" } },
       ],
     } as never);
     const text = textOf(await tool("list_signals").execute("tc", { label: "x" }));

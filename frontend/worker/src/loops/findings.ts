@@ -5,7 +5,7 @@
  * of detector findings, runs or usage counts them, then the detector's
  * assignment round, which places each hit on the signal of its finding key.
  */
-import { loopDetectorName, type LoopFinding, type LoopHitData } from "@traceroot/core/loops";
+import type { LoopFinding, LoopHitData } from "@traceroot/core/loops";
 import { mapWithConcurrency } from "../alerts/concurrency.js";
 import { writeDetectorFinding, writeDetectorRun } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
@@ -48,12 +48,12 @@ export const HIT_WRITE_CONCURRENCY = 10;
  */
 export async function recordLoopFindings(params: {
   projectId: string;
-  loop: { name: string; detectorId: string };
+  loop: { detectorId: string };
   findings: readonly LoopFinding[];
   atMs: number;
 }): Promise<{ failed: number }> {
   const { projectId, loop, atMs: timestampMs } = params;
-  const detectorName = loopDetectorName(loop.name);
+  const detectorName = `loop:${loop.detectorId}`;
 
   const hits = params.findings.flatMap((finding) => {
     const data: LoopHitData = {

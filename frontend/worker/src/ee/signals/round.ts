@@ -1,6 +1,5 @@
 import type { PrismaClient } from "@traceroot/core";
 import { calculateCost } from "@traceroot/core";
-import { LOOP_DETECTOR_TEMPLATE } from "@traceroot/core/loops";
 import type { AssignmentRow, SignalsBackend, WaitingHitRow } from "./backend-client.js";
 import {
   ASSIGNMENT_FLUSH_ROWS,
@@ -138,10 +137,10 @@ function toWaitingHit(row: WaitingHitRow, projectId: string, detectorId: string)
  * Jev hit on its category's.
  */
 function fixedGroup(
-  detector: { name: string; template: string },
+  detector: { name: string; owner: string },
   hit: WaitingHit,
 ): Extract<Placement, { kind: "group" }> | null {
-  if (detector.template === LOOP_DETECTOR_TEMPLATE) return loopGroup(hit.data);
+  if (detector.owner === "loop") return loopGroup(hit.data);
   if (!hit.groupKey) return null;
   return {
     kind: "group",
@@ -192,7 +191,7 @@ export async function runAssignmentRound(
     where: { id: detectorId, projectId },
     select: {
       name: true,
-      template: true,
+      owner: true,
       enableSignals: true,
       enableRca: true,
       signalsEnabledAt: true,
