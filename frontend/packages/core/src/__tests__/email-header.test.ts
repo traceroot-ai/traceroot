@@ -184,6 +184,20 @@ describe("email header lines", () => {
     expect(L.detector(2, 3, 3_600_000).line2).toBe("3 DETECTORS · LAST 1 HOUR");
   });
 
+  // Expected lines from the reference implementation (header.py), which counts
+  // with the same Unicode table: emoji and fullwidth letters take two cells.
+  it.each([
+    ["🚀".repeat(8), "VIEWER", "JOIN 🚀🚀🚀🚀🚀🚀… AS A VIEWER"],
+    ["🫠".repeat(8), "MEMBER", "JOIN 🫠🫠🫠🫠🫠🫠… AS A MEMBER"],
+    ["☕".repeat(10), "ADMIN", "JOIN ☕☕☕☕☕☕… AS AN ADMIN"],
+    ["⌚".repeat(9), "VIEWER", "JOIN ⌚⌚⌚⌚⌚⌚… AS A VIEWER"],
+    ["数据平台团队数据平台团队", "MEMBER", "JOIN 数据平台团队… AS A MEMBER"],
+    ["Ｆｕｌｌｗｉｄｔｈ Ｎａｍｅ", "ADMIN", "JOIN ＦＵＬＬＷＩ… AS AN ADMIN"],
+  ])("fits a workspace named %s as header.py does", (name, role, line2) => {
+    expect(L.invite(name, role).line2).toBe(line2);
+    expect(emailHeaderWidth(line2)).toBe(EMAIL_HEADER_LINE2_MAX);
+  });
+
   it("counts wide characters as two cells and cuts with an ellipsis", () => {
     expect(emailHeaderWidth("数据")).toBe(4);
     expect(fitEmailHeaderLine("  hello   world  ", 30)).toBe("HELLO WORLD");

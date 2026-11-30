@@ -17,6 +17,7 @@ import {
   escapeHtml,
 } from "./email-card.ts";
 import type { EmailLogo } from "./email-card.ts";
+import { WIDE_CHARACTER } from "./email-header-wide.ts";
 
 const REPO_FILES = "https://raw.githubusercontent.com/traceroot-ai/traceroot";
 // Pinned to the commit that added the files, so emails already sent never change.
@@ -48,14 +49,10 @@ export interface EmailHeader {
   tone?: EmailHeaderTone;
 }
 
-// East Asian wide and fullwidth characters (and most emoji) take two monospace cells.
-const WIDE =
-  /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏ꥠ-꥿가-힣豈-﫿︐-︙︰-﹯＀-｠￠-￦\u{1F300}-\u{1F64F}\u{1F900}-\u{1F9FF}\u{20000}-\u{3FFFD}]/u;
-
 /** Monospace cells a line takes. */
 export function emailHeaderWidth(s: string): number {
   let cells = 0;
-  for (const ch of s) cells += WIDE.test(ch) ? 2 : 1;
+  for (const ch of s) cells += WIDE_CHARACTER.test(ch) ? 2 : 1;
   return cells;
 }
 
