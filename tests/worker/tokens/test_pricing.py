@@ -266,6 +266,7 @@ XAI_MODEL_CASES = [
     ("x-ai/grok-4.6", "grok-4.6"),
     ("global.xai.grok-4.6", "grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
+    ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
     ("grok-4-7", "grok-4.7"),
     ("xai/grok-4.7", "grok-4.7"),
