@@ -124,6 +124,9 @@ OPENAI_MODEL_CASES = [
     ("gpt-6-astra-law", "gpt-6-astra-law"),
     ("openai/gpt-6-astra-law", "gpt-6-astra-law"),
     ("azure/gpt-6-astra-law", "gpt-6-astra-law"),
+    ("gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("openai/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("azure/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
@@ -840,6 +843,32 @@ class TestGpt62AstraLawModel:
         assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GPT_6_2_ASTRA_LAW_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_ASTRA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6-astra-healthcare", "gpt-6-astra"),
+    ("gpt-6-astra-healthcare", "gpt-6.2-astra-healthcare"),
+]
+
+
+class TestGpt6AstraHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-astra-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(1e-5)  # $10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-5)  # $50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-6)  # $1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_ASTRA_HEALTHCARE_NON_MATCHES)
     def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
