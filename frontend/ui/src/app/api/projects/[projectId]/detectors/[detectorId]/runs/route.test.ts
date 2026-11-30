@@ -51,7 +51,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   }),
 }));
 
-import { USER_DETECTOR_WHERE } from "@traceroot/core/loops/pure";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { GET } from "./route";
 
 const backendFetchMock = vi.fn();

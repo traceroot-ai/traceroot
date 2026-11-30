@@ -552,7 +552,7 @@ describe("reads", () => {
       limit: 50,
     });
     expect(detector.findMany).toHaveBeenCalledWith({
-      where: { projectId: "p", name: { in: ["Failure"] }, template: { not: "loop" } },
+      where: { projectId: "p", name: { in: ["Failure"] }, owner: "user" },
       select: { id: true },
     });
     expect(count).toHaveBeenCalledWith({
@@ -1040,7 +1040,7 @@ describe("reads", () => {
     // A merged signal is listed under its target, so it is not counted.
     expect(db.signal.count).toHaveBeenCalledWith({ where: { projectId: "p", mergedIntoId: null } });
     // Loops' hidden detectors are not the user's to set up.
-    const detectors = { projectId: "p", template: { not: "loop" } };
+    const detectors = { projectId: "p", owner: "user" };
     expect(db.detector.count.mock.calls.map((c) => c[0])).toEqual([
       { where: detectors },
       { where: { ...detectors, enableSignals: true } },

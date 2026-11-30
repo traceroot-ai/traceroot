@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { pickCanonicalRca } from "./canonical-rca.ts";
-import { LOOP_DETECTOR_TEMPLATE, USER_DETECTOR_WHERE } from "../../loops/keys.ts";
+import { USER_DETECTOR_WHERE } from "../../lib/detectors.ts";
 import { tzOffsetMinutes } from "../../lib/timezone.ts";
 
 type ReadDb = Pick<
@@ -163,7 +163,7 @@ export async function listSignals(
 
 /**
  * Where a signal came from. A Loop's hidden detector has no name to show
- * ("loop:<name>" is internal), so its signals name the Loop instead, or read as
+ * ("loop:<id>" is internal), so its signals name the Loop instead, or read as
  * a deleted Loop's once the Loop is gone and its detector is not.
  */
 export type SignalSource =
@@ -188,13 +188,13 @@ async function signalSources(db: Pick<PrismaClient, "detector">, detectorIds: st
           select: {
             id: true,
             name: true,
-            template: true,
+            owner: true,
             loop: { select: { id: true, name: true } },
           },
         });
   const byId = new Map(
     detectors.map((d): [string, SourceFields] => {
-      if (d.template !== LOOP_DETECTOR_TEMPLATE) {
+      if (d.owner !== "loop") {
         return [d.id, { source: { kind: "detector" }, detectorName: d.name }];
       }
       const source: SignalSource = d.loop

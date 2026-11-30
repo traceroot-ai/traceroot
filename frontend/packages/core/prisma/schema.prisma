@@ -639,10 +639,17 @@ model StandardModelPrice {
 
 // Detectors — automatic production monitoring for AI agents
 
+// Who manages a detector: a user, or a Loop (its hidden detector, never listed).
+enum DetectorOwner {
+  user
+  loop
+}
+
 model Detector {
   id                  String    @id @default(cuid()) @db.VarChar
   projectId           String    @map("project_id") @db.VarChar
   name                String    @db.VarChar
+  owner               DetectorOwner @default(user)
   template            String    @db.VarChar // "failure"|"hallucination"|"logic"|"task"|"safety"|"intent"|"blank"
   prompt              String    @db.Text
   outputSchema        Json      @map("output_schema") @db.JsonB
@@ -681,7 +688,7 @@ model Detector {
 
 // A per-project agent that runs on a schedule, reads many traces and records
 // findings that land in Signals. Each Loop owns one hidden detector row
-// (template "loop", never enabled) so every signal it creates carries the
+// (owner "loop", never enabled) so every signal it creates carries the
 // Loop's detectorId. The detector outlives the Loop, so its signals still read
 // as a deleted Loop's.
 model Loop {

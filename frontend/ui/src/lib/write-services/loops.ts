@@ -18,7 +18,6 @@ import {
 import {
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
-  LOOP_NAME_TAKEN_BY_DETECTOR,
   LOOP_RUN_IN_PROGRESS,
   LOOP_RUN_PAUSED,
   LOOP_RUN_PLAN_BLOCKED,
@@ -33,7 +32,6 @@ import {
   loopToDto,
   nextRunAt,
   projectAtLoopCap,
-  renameLoopDetector,
   runToDto,
   scheduleFromColumns,
   scheduleToColumns,
@@ -48,21 +46,7 @@ import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult
 import { NO_FIELDS_MESSAGE, definedKeys, diffPatch, validateDeleteReason } from "./update-support";
 
 const LOOP_NOT_FOUND = { ok: false, status: 404, error: "Loop not found" } as const;
-
-/**
- * The answer to a name collision on `name`: the Loop's (projectId, name) index or
- * its hidden detector's ("loop:<name>"), which the error cannot tell apart. Read
- * after the rollback: a Loop has the name, or an existing user detector has
- * the hidden detector's name.
- */
-async function nameTakenResult(projectId: string, name: string) {
-  const loop = await prisma.loop.findFirst({ where: { projectId, name }, select: { id: true } });
-  return {
-    ok: false,
-    status: 409,
-    error: loop ? LOOP_NAME_TAKEN : LOOP_NAME_TAKEN_BY_DETECTOR,
-  } as const;
-}
+const NAME_TAKEN = { ok: false, status: 409, error: LOOP_NAME_TAKEN } as const;
 
 /** The model fields as the detector check reads them. */
 const modelChoice = (v: {
@@ -83,8 +67,6 @@ export async function createLoop(input: {
   provenance: Provenance;
 }): Promise<ServiceResult<LoopDto>> {
   let outcome: Awaited<EditOutcome<ServiceResult<LoopDto>>>;
-  // The validated (trimmed) name, for a name collision raised by the create.
-  let name = "";
   try {
     outcome = await prisma.$transaction(async (tx): EditOutcome<ServiceResult<LoopDto>> => {
       const access = await requireProjectMember(tx, input.projectId, input.actorUserId);
@@ -95,7 +77,6 @@ export async function createLoop(input: {
         return { result: { ok: false, status: 400, error: parsed.error.issues[0].message } };
       }
       const v = parsed.data;
-      name = v.name;
 
       if (v.model || v.source === "byok") {
         const problem = detectorModelProblem(
@@ -151,7 +132,7 @@ export async function createLoop(input: {
       };
     });
   } catch (e) {
-    if (isNameCollision(e)) return nameTakenResult(input.projectId, name);
+    if (isNameCollision(e)) return NAME_TAKEN;
     throw e;
   }
   if (outcome.audit) await writeAudit(prisma, outcome.audit);
@@ -167,8 +148,6 @@ export async function updateLoop(input: {
   provenance: Provenance;
 }): Promise<UpdateResult<LoopDto>> {
   let outcome: Awaited<EditOutcome<UpdateResult<LoopDto>>>;
-  // The validated (trimmed) new name, for a name collision raised by a rename.
-  let newName: string | undefined;
   try {
     outcome = await prisma.$transaction(async (tx): EditOutcome<UpdateResult<LoopDto>> => {
       const access = await requireProjectMember(tx, input.projectId, input.actorUserId);
@@ -179,7 +158,6 @@ export async function updateLoop(input: {
         return { result: { ok: false, status: 400, error: parsed.error.issues[0].message } };
       }
       const patch = parsed.data;
-      newName = patch.name;
       if (definedKeys(patch).length === 0) {
         return { result: { ok: false, status: 400, error: NO_FIELDS_MESSAGE } };
       }
@@ -229,7 +207,6 @@ export async function updateLoop(input: {
             : { ...scheduleToColumns(schedule), nextRunAt: nextRunAt(schedule, now) }),
         },
       });
-      if (columns.name !== undefined) await renameLoopDetector(tx, row, columns.name);
       return {
         result: { ok: true, data: loopToDto(row), changed },
         audit: {
@@ -248,8 +225,8 @@ export async function updateLoop(input: {
   } catch (e) {
     if (isPrismaKnownError(e, "P2025")) return LOOP_NOT_FOUND;
     // Only a rename can collide.
-    if (isNameCollision(e) && newName !== undefined) {
-      return nameTakenResult(input.projectId, newName);
+    if (isNameCollision(e) && updateLoopSchema.safeParse(input.patch).data?.name !== undefined) {
+      return NAME_TAKEN;
     }
     throw e;
   }

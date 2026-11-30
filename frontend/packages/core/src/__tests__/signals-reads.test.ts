@@ -223,9 +223,9 @@ describe("a Loop's signals", () => {
   /** A user detector, the Loop's hidden one and a deleted Loop's, as findMany narrows them. */
   function listDb() {
     const detectors = [
-      { id: "d", name: "Failure", template: "failure", loop: null },
-      { id: "d-loop", name: "loop:Checkout watch", template: "loop", loop: LOOP },
-      { id: "d-orphan", name: "loop:deleted:d-orphan", template: "loop", loop: null },
+      { id: "d", name: "Failure", owner: "user", loop: null },
+      { id: "d-loop", name: "loop:d-loop", owner: "loop", loop: LOOP },
+      { id: "d-orphan", name: "loop:d-orphan", owner: "loop", loop: null },
     ];
     return {
       signal: {
@@ -320,9 +320,7 @@ describe("a Loop's signals", () => {
     const db = {
       ...stubDb(),
       detector: {
-        findMany: vi.fn(async () => [
-          { id: "d", name: "loop:Checkout watch", template: "loop", loop: LOOP },
-        ]),
+        findMany: vi.fn(async () => [{ id: "d", name: "loop:d", owner: "loop", loop: LOOP }]),
       },
     };
     const result = await getSignal(db as never, { projectId: "p", signalId: "a", tz: "UTC" });

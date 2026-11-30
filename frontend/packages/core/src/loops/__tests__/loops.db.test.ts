@@ -5,7 +5,6 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { LOOP_DETECTOR_TEMPLATE } from "../keys.ts";
 import {
   createLoopWithDetector,
   createRun,
@@ -13,7 +12,6 @@ import {
   hasActiveRun,
   lockLoop,
   projectAtLoopCap,
-  renameLoopDetector,
   upsertMemory,
 } from "../writes.ts";
 import {
@@ -60,8 +58,8 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     const loop = await db.$transaction((tx) => createLoopWithDetector(tx, newLoop("alpha")));
     const detector = await db.detector.findUniqueOrThrow({ where: { id: loop.detectorId } });
     expect(detector).toMatchObject({
-      template: LOOP_DETECTOR_TEMPLATE,
-      name: "loop:alpha",
+      owner: "loop",
+      name: `loop:${loop.detectorId}`,
       enabled: false,
       enableRca: false,
       enableSignals: true,
@@ -71,8 +69,8 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
     expect(await db.loop.count({ where: { id: loop.id } })).toBe(0);
     expect(await db.detector.findUniqueOrThrow({ where: { id: loop.detectorId } })).toMatchObject({
-      template: LOOP_DETECTOR_TEMPLATE,
-      name: `loop:deleted:${loop.detectorId}`,
+      owner: "loop",
+      name: `loop:${loop.detectorId}`,
     });
     // The name is free again.
     const again = await db.$transaction((tx) => createLoopWithDetector(tx, newLoop("alpha")));
@@ -237,7 +235,7 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     expect(listed.meta.total).toBeGreaterThanOrEqual(3);
   });
 
-  it("finds Loops by name, renames the hidden detector, and reads one run only in its Loop", async () => {
+  it("finds Loops by name, keeps the detector name on rename, scopes runs", async () => {
     const loop = await db.$transaction((tx) =>
       createLoopWithDetector(tx, newLoop("Search Target")),
     );
@@ -255,9 +253,10 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     // A Loop that never ran has no last run and no mean cost.
     expect(found.data[0]).toMatchObject({ lastRun: null, runCount: 0, avgCostUsd: null });
 
-    await db.$transaction((tx) => renameLoopDetector(tx, loop, "Search Renamed"));
+    await db.loop.update({ where: { id: loop.id }, data: { name: "Search Renamed" } });
     expect(await db.detector.findUniqueOrThrow({ where: { id: loop.detectorId } })).toMatchObject({
-      name: "loop:Search Renamed",
+      owner: "loop",
+      name: `loop:${loop.detectorId}`,
     });
 
     const run = await db.$transaction((tx) =>
