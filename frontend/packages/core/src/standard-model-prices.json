@@ -1505,6 +1505,18 @@
     }
   },
   {
+    "id": "tr-glm-4-7-flashx",
+    "modelName": "glm-4.7-flashx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000007,
+      "output": 0.0000004,
+      "cacheRead": 0.00000001,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-6",
     "modelName": "glm-4.6",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.6(-[\\d-]+)?$",
