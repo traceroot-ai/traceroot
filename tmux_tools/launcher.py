@@ -300,16 +300,9 @@ def ensure_python_deps():
 
 
 def ensure_frontend_deps():
-    """Install frontend deps if node_modules missing."""
-    # A checkout installed before frontend/mcp joined the workspace has
-    # frontend/node_modules but not frontend/mcp/node_modules.
-    if not os.path.exists("frontend/node_modules") or not os.path.exists(
-        "frontend/mcp/node_modules"
-    ):
-        print("Installing frontend dependencies...")
-        _run(["pnpm", "install"], cwd="frontend")
-    else:
-        print("Frontend dependencies already installed.")
+    """Install frontend deps; a no-op when node_modules already matches the lockfile."""
+    print("Syncing frontend dependencies...")
+    _run(["pnpm", "install"], cwd="frontend")
     print("Generating Prisma client...")
     _run(
         ["pnpm", "db:generate"],
