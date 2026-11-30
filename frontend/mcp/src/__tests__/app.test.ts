@@ -154,7 +154,8 @@ describe("MCP app", () => {
     });
 
     const [url, init] = toolCalls(fetchImpl)[0];
-    expect(url).toBe("http://rest:8000/api/v1/public/traces/t-1?fields=skeleton");
+    // No fields: the API's own default is the skeleton projection.
+    expect(url).toBe("http://rest:8000/api/v1/public/traces/t-1");
     expect(init.headers).toEqual({ Authorization: "Bearer tr-abc" });
   });
 

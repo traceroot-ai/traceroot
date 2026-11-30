@@ -1,23 +1,28 @@
-import { callArgs, visibleSchema, type TextContent } from "./adapter.js";
-import { ApiError, type ApiClient } from "./client.js";
-import { dispatch } from "./dispatch.js";
-import { fitToBudget } from "./fit.js";
-import { toolAnnotations, type ToolAnnotations } from "./annotations.js";
-import type { InputSchema, RegistryEntry } from "./types.js";
-import { checkArguments } from "./validate.js";
-
-/** One text block of an MCP tool result. */
-export type McpToolResultContent = TextContent;
+import {
+  ApiError,
+  callArgs,
+  dispatch,
+  toolAnnotations,
+  visibleSchema,
+  type ApiClient,
+  type InputSchema,
+  type RegistryEntry,
+  type TextContent,
+  type ToolAnnotations,
+} from "@traceroot-ai/tools";
+import { fitToBudget, type FittedResult } from "./fit.js";
+import { redactCredentials } from "./redaction.js";
+import { argumentChecker, isPlainObject, type ArgumentCheck } from "./validate.js";
 
 export interface McpToolResult {
-  content: McpToolResultContent[];
+  content: TextContent[];
   /**
    * The result object the text encodes, for clients that read structured
    * output. Present only when the result is a JSON object.
    */
   structuredContent?: Record<string, unknown>;
   /** Set when the call failed; the text then carries the backend's detail. */
-  isError?: boolean;
+  isError?: true;
   /** How the call went, for the server's own telemetry. Never sent to the client. */
   report: McpCallReport;
 }
@@ -33,6 +38,7 @@ export type McpErrorKind =
 
 /** What a call did, without its arguments or result content. */
 export interface McpCallReport {
+  isError: boolean;
   errorKind?: McpErrorKind;
   /** The backend's status when it answered with an error. */
   httpStatus?: number;
@@ -40,55 +46,45 @@ export interface McpCallReport {
   resultChars: number;
   /** The result was shrunk to fit the character budget. */
   truncated: boolean;
-  /** Values withheld as credentials by transformResult. */
-  redactions: number;
-  /** The wrapper key the arguments were unwrapped from, if any. */
-  unwrappedFrom?: string;
-}
-
-/** Counters a transformResult may add to; they end up in the call's report. */
-export interface ResultNotes {
+  /** Values withheld as credentials. */
   redactions: number;
 }
 
-/**
- * The MCP server's tool shape, matched structurally so this package needs no
- * dependency on the MCP SDK. `inputSchema` is plain JSON Schema; the server
- * wraps it for its SDK.
- */
+/** The server's tool: its listing, its argument check and its call. */
 export interface McpTool {
   name: string;
   title: string;
   description: string;
   inputSchema: InputSchema;
   annotations: ToolAnnotations;
-  execute: (rawParams: unknown, signal?: AbortSignal) => Promise<McpToolResult>;
+  /** Compiled once; the server hands it to its SDK as the argument validator. */
+  checkArguments: (raw: unknown) => ArgumentCheck;
+  /** Run a call whose arguments already passed `checkArguments`. */
+  execute: (args: Readonly<Record<string, unknown>>, call: CallContext) => Promise<McpToolResult>;
+}
+
+/** What one call runs with: the caller's client and the server's result budget. */
+export interface CallContext {
+  client: ApiClient;
+  signal?: AbortSignal;
+  /** Longest result text returned. Defaults to DEFAULT_MAX_RESULT_CHARS. */
+  maxResultChars?: number;
 }
 
 export interface ToMcpToolOptions {
-  client: ApiClient;
   /**
    * Params this surface hides on top of the entry's agentHiddenParams, e.g.
    * the project id an API key already fixes. Dropped from calls the same way.
    */
   hiddenParams?: readonly string[];
-  /** Replaces the entry's description for this surface. */
-  description?: string;
+  /** This surface's description, from the entry's. */
+  describe?: (description: string) => string;
   /**
-   * Values for params the caller omits. Unlike the pi adapter's they stay in
-   * the schema and lose to a value the caller supplies.
+   * Shapes the API result before it is redacted and rendered, given the args
+   * the call was made with (defaults applied). The content-withholding default
+   * of a trace read is the motivating case.
    */
-  defaults?: (supplied: Readonly<Record<string, unknown>>) => Record<string, unknown>;
-  /**
-   * Shapes the API result before it is rendered, given the args the call was
-   * made with (defaults applied). The content-withholding default of a trace
-   * read is the motivating case.
-   */
-  transformResult?: (
-    result: unknown,
-    args: Readonly<Record<string, unknown>>,
-    notes: ResultNotes,
-  ) => unknown;
+  transformResult?: (result: unknown, args: Readonly<Record<string, unknown>>) => unknown;
   /**
    * Descriptions for params the registry leaves undescribed, by param name. A
    * description the registry already carries wins. A model picks arguments from
@@ -98,19 +94,11 @@ export interface ToMcpToolOptions {
   paramDescriptions?: Readonly<Record<string, string>>;
   /**
    * Schema keywords this surface sets on a param, by param name, over the
-   * registry's (e.g. a lower `maximum` and a `default` that `defaults` applies).
-   * Arguments are checked against the result, so a value outside it is refused
-   * with the usual argument error.
+   * registry's (e.g. a lower `maximum` and a `default`). Arguments are checked
+   * against the result, and a param's `default` is sent when the caller leaves
+   * it out.
    */
   paramOverrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
-  /**
-   * Longest result text returned. A longer result is shrunk structurally (long
-   * strings cut, then list tails dropped) so it stays valid JSON, and says what
-   * went and how to ask for less, so the model narrows the request instead of
-   * reasoning over a silently partial answer or overflowing its context.
-   * Defaults to DEFAULT_MAX_RESULT_CHARS.
-   */
-  maxResultChars?: number;
 }
 
 /** About 20k tokens of JSON: under the limit clients such as Claude Code apply to a tool result. */
@@ -145,20 +133,18 @@ export function narrowingHint(schema: InputSchema, limit: number): string {
 /**
  * Adapt a registry entry to an MCP tool: hide the entry's agentHiddenParams
  * and the surface's hiddenParams from the schema and drop them from calls,
- * apply defaults, derive the entry's annotations, dispatch through the
- * shared engine, and return failures as `isError` results carrying the
- * backend's own detail so the model can read it and adapt.
+ * send each param's schema default when the caller leaves it out, and run a
+ * call as dispatch → per-tool shaping → credential redaction → fit to the
+ * budget. Failures come back as `isError` results carrying the backend's own
+ * detail so the model can read it and adapt.
  */
-export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpTool {
+export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}): McpTool {
   const {
-    client,
     hiddenParams = [],
-    description,
-    defaults,
-    transformResult,
+    describe = (description) => description,
+    transformResult = (result) => result,
     paramDescriptions = {},
     paramOverrides = {},
-    maxResultChars = DEFAULT_MAX_RESULT_CHARS,
   } = options;
 
   const hidden = new Set([...(entry.agentHiddenParams ?? []), ...hiddenParams]);
@@ -170,39 +156,27 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpT
       ...paramOverrides[name],
     };
   }
-
+  const defaults = Object.fromEntries(
+    Object.entries(inputSchema.properties)
+      .filter(([, schema]) => schema.default !== undefined)
+      .map(([name, schema]) => [name, schema.default]),
+  );
   const annotations = toolAnnotations(entry);
-  const hint = narrowingHint(inputSchema, maxResultChars);
+
   return {
     name: entry.name,
     title: annotations.title,
-    description: description ?? entry.description,
+    description: describe(entry.description),
     inputSchema,
     annotations,
-    execute: async (rawParams, signal): Promise<McpToolResult> => {
-      // Checked here rather than by the server's SDK so the message can teach:
-      // it names each bad path, unknown keys and the accepted shape.
-      const checked = checkArguments(entry.name, inputSchema, rawParams, { hidden });
-      if (!checked.ok) {
-        return failure(checked.message, { errorKind: "invalid_arguments" });
-      }
+    checkArguments: argumentChecker(entry.name, inputSchema, hidden),
+    execute: async (args, { client, signal, maxResultChars = DEFAULT_MAX_RESULT_CHARS }) => {
       try {
-        const args = callArgs(checked.args, hidden, defaults);
-        const result = await dispatch(entry, args, client, { signal });
-        const notes: ResultNotes = { redactions: 0 };
-        const shaped = transformResult ? transformResult(result, args, notes) : result;
-        // Compact: the model reads it as well as indented JSON, in about a third fewer tokens.
-        const fitted = fitToBudget(shaped, maxResultChars, { hint });
-        return {
-          content: [{ type: "text", text: fitted.text }],
-          ...(isPlainObject(fitted.value) ? { structuredContent: fitted.value } : {}),
-          report: {
-            resultChars: fitted.text.length,
-            truncated: fitted.truncated,
-            redactions: notes.redactions,
-            ...(checked.unwrappedFrom ? { unwrappedFrom: checked.unwrappedFrom } : {}),
-          },
-        };
+        const sent = callArgs(args, hidden, () => defaults);
+        const result = await dispatch(entry, sent, client, { signal });
+        const { value, redactions } = redact(transformResult(result, sent));
+        const hint = narrowingHint(inputSchema, maxResultChars);
+        return success(fitToBudget(value, maxResultChars, { hint }), redactions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return failure(`Error calling ${entry.name}: ${message}`, classify(error, signal));
@@ -211,16 +185,46 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions): McpT
   };
 }
 
-function failure(text: string, report: Partial<McpCallReport>): McpToolResult {
+/**
+ * Withhold credentials from every result, after any per-tool shaping, so no
+ * `fields` value and no tool (run_sql can select any span attribute) returns
+ * one. See redaction.ts for the rule.
+ */
+function redact(value: unknown): { value: unknown; redactions: number } {
+  const tally = { redactions: 0 };
+  return { value: redactCredentials(value, tally), redactions: tally.redactions };
+}
+
+// Compact JSON: the model reads it as well as indented, in about a third fewer tokens.
+function success(fitted: FittedResult, redactions: number): McpToolResult {
   return {
-    content: [{ type: "text", text }],
-    isError: true,
-    report: { resultChars: text.length, truncated: false, redactions: 0, ...report },
+    content: [{ type: "text", text: fitted.text }],
+    ...(isPlainObject(fitted.value) ? { structuredContent: fitted.value } : {}),
+    report: {
+      isError: false,
+      resultChars: fitted.text.length,
+      truncated: fitted.truncated,
+      redactions,
+    },
   };
 }
 
-/** The error kind of a failed dispatch, from the error's class. */
-function classify(error: unknown, signal: AbortSignal | undefined): Partial<McpCallReport> {
+function failure(
+  text: string,
+  report: Pick<McpCallReport, "errorKind" | "httpStatus">,
+): McpToolResult {
+  return {
+    content: [{ type: "text", text }],
+    isError: true,
+    report: { isError: true, resultChars: text.length, truncated: false, redactions: 0, ...report },
+  };
+}
+
+/** The error kind of a failed call, from the error's class. */
+function classify(
+  error: unknown,
+  signal: AbortSignal | undefined,
+): Pick<McpCallReport, "errorKind" | "httpStatus"> {
   if (error instanceof ApiError) {
     return { errorKind: "api_error", httpStatus: error.status };
   }
@@ -235,8 +239,4 @@ function classify(error: unknown, signal: AbortSignal | undefined): Partial<McpC
     return { errorKind: "network" };
   }
   return { errorKind: "internal" };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

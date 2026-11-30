@@ -33,6 +33,8 @@ export const EXPOSED_TOOLS = [
   "run_widget_query",
 ] as const;
 
+export type ExposedTool = (typeof EXPOSED_TOOLS)[number];
+
 /**
  * Params hidden on every exposed tool. An API key already fixes the project,
  * and the backend rejects a project_id that disagrees with it.

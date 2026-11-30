@@ -5,15 +5,18 @@ The hosted MCP server. It serves tools from the shared registry
 caller's credential to the public API, which validates it. It stores nothing and
 holds no secret: it never reads `INTERNAL_API_SECRET`.
 
-| File                      | Role                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry        |
-| `src/server.ts`           | One `McpServer` per request, with tools built by `toMcpTool` and bound to the caller's bearer |
-| `src/trace-content.ts`    | A trace read defaults to the skeleton projection and withholds trace-level content            |
-| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)          |
-| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                          |
-| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer  |
-| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401     |
+| File                      | Role                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------- |
+| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry       |
+| `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer             |
+| `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
+| `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
+| `src/fit.ts`              | Shrinks an oversized result structurally so it stays valid JSON                              |
+| `src/trace-content.ts`    | A trace read withholds trace-level content; list rows drop theirs                            |
+| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)         |
+| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                         |
+| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer |
+| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401    |
 
 The endpoint serves both the 2026-07-28 protocol and the earlier one.
 

@@ -10,8 +10,8 @@
  * self-reported name and version, timing, outcome and sizes are all it has.
  */
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
-import type { McpErrorKind } from "@traceroot-ai/tools";
 import { TraceRoot } from "@traceroot-ai/traceroot";
+import type { McpErrorKind } from "./tool.js";
 
 /** One finished tool call. */
 export interface ToolCallRecord {
