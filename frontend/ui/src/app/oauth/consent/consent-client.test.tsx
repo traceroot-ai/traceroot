@@ -30,10 +30,18 @@ const QUERY = {
   sig: "signed",
 };
 
-function stubSelection(selection: { projectName: string; workspaceName: string | null } | null) {
+type StubSelection = { projectId?: string; projectName: string; workspaceName: string | null };
+
+// Each call answers the next selection in `later`, then keeps the last one.
+function stubSelection(selection: StubSelection | null, ...later: (StubSelection | null)[]) {
+  const answers = [selection, ...later].map((s) => (s ? { projectId: "p1", ...s } : null));
+  let call = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify({ selection }))),
+    vi.fn(async () => {
+      const answer = answers[Math.min(call++, answers.length - 1)];
+      return new Response(JSON.stringify({ selection: answer }));
+    }),
   );
 }
 
@@ -57,7 +65,7 @@ describe("ConsentClient", () => {
     render(<ConsentClient client={CLAUDE} accountEmail="kai@example.com" />);
 
     await screen.findByTestId("consent-project");
-    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Verified by claude.ai");
+    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/registered itself/)).toBeNull();
   });
@@ -69,7 +77,7 @@ describe("ConsentClient", () => {
     const banner = await screen.findByRole("alert");
     expect(banner.textContent).toContain("Unverified application");
     expect(banner.textContent).toContain("Acme Helper");
-    expect(screen.queryByText(/Verified by/)).toBeNull();
+    expect(screen.queryByText(/Published by/)).toBeNull();
   });
 
   it("shows the workspace next to the project only when it differs", async () => {
@@ -108,6 +116,37 @@ describe("ConsentClient", () => {
     expect(screen.getByRole("status").textContent).toContain(
       "Taking you back to https://claude.ai",
     );
+  });
+
+  it("does not grant a project another tab chose after this page loaded", async () => {
+    stubSelection(
+      { projectId: "p1", projectName: "mcp-e2e", workspaceName: null },
+      { projectId: "p2", projectName: "other", workspaceName: null },
+    );
+    render(<ConsentClient client={CLAUDE} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" }));
+
+    expect(await screen.findByText(/changed in another tab/)).toBeTruthy();
+    expect(mocks.consent).not.toHaveBeenCalled();
+    expect(location.href).toBe("");
+  });
+
+  it("warns about a metadata document published by a host it does not recognize", async () => {
+    stubSelection({ projectName: "mcp-e2e", workspaceName: null });
+    render(
+      <ConsentClient
+        client={{ name: "Gemini", verifiedHost: "storage.googleapis.com" }}
+        accountEmail="kai@example.com"
+      />,
+    );
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("Unrecognized application");
+    expect(banner.textContent).toContain("published by storage.googleapis.com");
+    expect(
+      screen.getByText("storage.googleapis.com", { selector: "span" }).parentElement?.textContent,
+    ).toBe("Published by storage.googleapis.com");
   });
 
   it("refuses with Cancel", async () => {

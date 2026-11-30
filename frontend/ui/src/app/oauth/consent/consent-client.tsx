@@ -73,7 +73,7 @@ export function ConsentClient({
       // project this page did not show.
       if (accept && (await currentProjectId()) !== selection?.projectId) {
         setError("The project was changed in another tab. Reload this page to see it.");
-        setPending(false);
+        setPending(null);
         return;
       }
       const { data, error: consentError } = await authClient.oauth2.consent({ accept });
