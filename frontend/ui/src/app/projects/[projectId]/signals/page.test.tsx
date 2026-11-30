@@ -308,15 +308,15 @@ describe("Signals page provenance", () => {
     detectorId,
     detectorName,
     source: loop
-      ? { kind: "loop", ...loop, detectorId }
-      : { kind: "detector", id: detectorId, name: detectorName },
+      ? { kind: "loop", loopId: loop.id, loopName: loop.name }
+      : { kind: "detector" },
     title: `Signal ${id}`,
     status: "open",
     hitCount: 2,
     rangeHitCount: 2,
     createTime: "2026-11-11T09:00:00Z",
   });
-  const deletedLoop = (detectorId: string) => ({ kind: "deletedLoop", detectorId });
+  const deletedLoop = { kind: "deleted_loop" };
 
   it("shows the Loop that found a signal, linking to it, and a detector's name for the rest", () => {
     list.rows = [
@@ -343,7 +343,7 @@ describe("Signals page provenance", () => {
   });
 
   it("says a deleted Loop found a signal, muted and with no link", () => {
-    list.rows = [{ ...row("s1", "det-gone", null), source: deletedLoop("det-gone") }];
+    list.rows = [{ ...row("s1", "det-gone", null), source: deletedLoop }];
     list.meta = { page: 0, limit: 50, total: 1 };
     render(<SignalsPage />);
     const name = screen.getByText("Deleted loop");
@@ -396,7 +396,7 @@ describe("Signals page provenance", () => {
     // Every row a Loop's, but no Loop filter: the header follows the query, not the page.
     list.rows = [
       row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" }),
-      { ...row("s2", "det-gone", null), source: deletedLoop("det-gone") },
+      { ...row("s2", "det-gone", null), source: deletedLoop },
     ];
     list.meta = { page: 0, limit: 50, total: 2 };
     const { unmount } = render(<SignalsPage />);

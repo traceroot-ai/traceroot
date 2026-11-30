@@ -655,28 +655,24 @@ SignalStatus = Literal["open", "resolved", "dismissed"]
 
 
 class SignalSourceDetector(BaseModel):
-    """A signal raised by a detector. ``name`` is null once the detector is deleted."""
+    """A signal raised by a detector, the one ``detector_id`` names."""
 
     kind: Literal["detector"]
-    id: str
-    name: str | None
 
 
 class SignalSourceLoop(BaseModel):
-    """A signal raised by a Loop. ``detector_id`` is the Loop's own detector, not
-    one the detector reads return; the Loop's findings open with their trace."""
+    """A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,
+    not one the detector reads return; the Loop's findings open with their trace."""
 
     kind: Literal["loop"]
-    id: str
-    name: str
-    detector_id: str
+    loop_id: str
+    loop_name: str
 
 
 class SignalSourceDeletedLoop(BaseModel):
     """A signal raised by a Loop that has since been deleted."""
 
-    kind: Literal["deletedLoop"]
-    detector_id: str
+    kind: Literal["deleted_loop"]
 
 
 # Mirrors SignalSource in frontend/packages/core/src/ee/signals/reads.ts, with

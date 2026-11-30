@@ -116,7 +116,7 @@ describe("POST /api/internal/project-signals", () => {
           criteriaVersion: 1,
           groupKey: null,
           rca: { currentState: "done", canonicalFindingId: "f1" },
-          source: { kind: "detector", id: "det-1", name: "Tool failures" },
+          source: { kind: "detector" },
         },
       ],
     });
@@ -136,7 +136,7 @@ describe("POST /api/internal/project-signals", () => {
           id: "sig-1",
           detectorId: "det-1",
           detectorName: "Tool failures",
-          source: { kind: "detector", id: "det-1", name: "Tool failures" },
+          source: { kind: "detector" },
           title: "Invokes a tool with an invalid date input",
           status: "open",
           hitCount: 4,
@@ -177,7 +177,7 @@ describe("POST /api/internal/project-signals", () => {
       id: "sig-1",
       detectorName: null,
       // Its detector was deleted: only the id is left.
-      source: { kind: "detector", id: "det-1", name: null },
+      source: { kind: "detector" },
       status: "resolved",
       resolvedAt: T0.toISOString(),
       mergedIntoId: "sig-2",
@@ -285,7 +285,7 @@ describe("POST /api/internal/project-signals", () => {
     expect(signal).toMatchObject({
       detectorId: "det-loop",
       detectorName: null,
-      source: { kind: "loop", id: "loop-1", name: "Checkout watch", detectorId: "det-loop" },
+      source: { kind: "loop", loopId: "loop-1", loopName: "Checkout watch" },
     });
     expect(JSON.stringify(signal)).not.toContain("loop:");
   });
@@ -312,7 +312,7 @@ describe("POST /api/internal/project-signals", () => {
     const res = await handleInternalSignalRead(request({ projectId: "p1", signalId: "sig-1" }));
     expect((await res.json()).signal).toMatchObject({
       detectorName: null,
-      source: { kind: "deletedLoop", detectorId: "det-gone" },
+      source: { kind: "deleted_loop" },
     });
   });
 
