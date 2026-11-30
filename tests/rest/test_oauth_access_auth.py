@@ -222,15 +222,16 @@ class TestRejections:
         assert e.value.status_code == 401
 
     @pytest.mark.parametrize("dependency", ["account", "api_key"])
-    async def test_other_routes_keep_401_for_a_revoked_grant(self, signer, dependency):
+    async def test_other_routes_refuse_without_a_grant_check(self, signer, dependency):
         authenticate = {
             "account": authenticate_account_caller,
             "api_key": authenticate_api_key,
         }[dependency]
-        signer.respx.post(GRANT_URL).mock(return_value=Response(401, json={"valid": False}))
+        grant = _grant(signer.respx)
         with pytest.raises(HTTPException) as e:
             await authenticate(authorization=f"Bearer {_mint(signer.priv)}")
-        assert e.value.status_code == 401
+        assert e.value.status_code == 403
+        assert not grant.called
 
 
 class TestReadOnly:
