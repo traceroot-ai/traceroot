@@ -12,12 +12,14 @@ vi.mock("next/server", () => ({
 
 const consentFindFirstMock = vi.fn();
 const clientFindUniqueMock = vi.fn();
+const refreshFindFirstMock = vi.fn();
 const projectFindUniqueMock = vi.fn();
 const memberFindUniqueMock = vi.fn();
 vi.mock("@traceroot/core", () => ({
   prisma: {
     oauthConsent: { findFirst: (...args: unknown[]) => consentFindFirstMock(...args) },
     oauthClient: { findUnique: (...args: unknown[]) => clientFindUniqueMock(...args) },
+    oauthRefreshToken: { findFirst: (...args: unknown[]) => refreshFindFirstMock(...args) },
     project: { findUnique: (...args: unknown[]) => projectFindUniqueMock(...args) },
     workspaceMember: { findUnique: (...args: unknown[]) => memberFindUniqueMock(...args) },
   },
@@ -42,6 +44,7 @@ beforeEach(() => {
   for (const m of [
     consentFindFirstMock,
     clientFindUniqueMock,
+    refreshFindFirstMock,
     projectFindUniqueMock,
     memberFindUniqueMock,
     verifyInternalSecretMock,
@@ -49,8 +52,9 @@ beforeEach(() => {
     m.mockReset();
   }
   verifyInternalSecretMock.mockReturnValue(true);
-  consentFindFirstMock.mockResolvedValue({ id: "consent-1" });
+  consentFindFirstMock.mockResolvedValue({ scopes: ["mcp:read", "offline_access"] });
   clientFindUniqueMock.mockResolvedValue({ disabled: false });
+  refreshFindFirstMock.mockResolvedValue({ id: "refresh-1" });
   projectFindUniqueMock.mockResolvedValue({
     id: "p1",
     workspaceId: "w1",
@@ -111,6 +115,39 @@ describe("POST /api/internal/oauth-grant-access", () => {
         },
       }),
     );
+  });
+
+  it("looks the refresh family up by the same user, client, project and age", async () => {
+    await POST(makeRequest(BODY));
+
+    expect(refreshFindFirstMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: "u1",
+          clientId: "c1",
+          referenceId: "p1",
+          createdAt: { lte: new Date((ISSUED_AT + 1) * 1000) },
+        },
+      }),
+    );
+  });
+
+  it("is a 401 once the provider has deleted the token's refresh family", async () => {
+    // A revoked refresh token was reused: the provider deleted every refresh
+    // row of this user and client, and left the consent.
+    refreshFindFirstMock.mockResolvedValue(null);
+
+    const res = await POST(makeRequest(BODY));
+
+    expect(res.status).toBe(401);
+    expect(projectFindUniqueMock).not.toHaveBeenCalled();
+  });
+
+  it("needs no refresh family for a grant without refresh tokens", async () => {
+    consentFindFirstMock.mockResolvedValue({ scopes: ["mcp:read"] });
+    refreshFindFirstMock.mockResolvedValue(null);
+
+    expect((await POST(makeRequest(BODY))).status).toBe(200);
   });
 
   it("is a 401 for a token issued before the user connected again", async () => {

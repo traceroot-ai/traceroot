@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { jwt } from "better-auth/plugins";
-import { oauthProvider } from "@better-auth/oauth-provider";
 
 // The project picker parks its choice in the database; here it is a fixed pick.
 const readMock = vi.fn();
@@ -12,11 +11,19 @@ vi.mock("@/lib/oauth/project-selection", () => ({
   readProjectSelection: (...args: unknown[]) => readMock(...args),
 }));
 
-import { oauthDefaultResource } from "./default-resource";
-import { oauthRefreshReuseGuard, type RefreshReuseStore } from "./refresh-reuse-guard";
-import { mcpOAuthProviderOptions } from "./provider-options";
+// The reuse log reads the refresh token rows the provider wrote.
+vi.mock("@traceroot/core", () => ({
+  prisma: {
+    oauthRefreshToken: {
+      findUnique: async ({ where }: { where: { token: string } }) =>
+        tables.oauthRefreshToken.find((row) => row.token === where.token) ?? null,
+    },
+  },
+}));
 
-// Real better-auth handlers with the provider configured as in auth.ts, on an
+import { mcpOAuthPlugins } from "./plugins";
+
+// Real better-auth handlers with the plugins auth.ts installs, on an
 // in-memory database: registration, authorization, token and refresh behave as
 // they do in production, without a server or a network.
 
@@ -42,32 +49,12 @@ function testAuth() {
     oauthConsent: [],
     oauthClientAssertion: [],
   };
-  // The reuse guard reads and deletes the same rows the provider wrote.
-  const store: RefreshReuseStore = {
-    lookup: async (stored) =>
-      (tables.oauthRefreshToken.find((row) => row.token === stored) as Awaited<
-        ReturnType<RefreshReuseStore["lookup"]>
-      >) ?? null,
-    revokeConnection: async (userId, clientId) => {
-      const consents = tables.oauthConsent;
-      for (let i = consents.length - 1; i >= 0; i--) {
-        if (consents[i].userId === userId && consents[i].clientId === clientId) {
-          consents.splice(i, 1);
-        }
-      }
-    },
-  };
   return betterAuth({
     baseURL,
     secret: "local-test-secret-012345678901234567890123",
     database: memoryAdapter(tables),
     emailAndPassword: { enabled: true },
-    plugins: [
-      jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }),
-      oauthDefaultResource(RESOURCE),
-      oauthRefreshReuseGuard(store),
-      oauthProvider(mcpOAuthProviderOptions(RESOURCE)),
-    ],
+    plugins: [jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }), ...mcpOAuthPlugins(RESOURCE)],
   });
 }
 
@@ -241,11 +228,19 @@ async function reconnect(clientId: string, cookie: string) {
   return (exchanged.body as TokenResponse).access_token;
 }
 
-/** The grant check's rule: a consent created by the second after the token's `iat`. */
-function consentAccepts(accessToken: string, clientId: string): boolean {
+/**
+ * The grant check's rule (oauth-grant-access): a consent created by the second
+ * after the token's `iat` and, when the consent includes refresh tokens, a
+ * refresh row of the same age or older.
+ */
+function grantAccepts(accessToken: string, clientId: string): boolean {
   const iat = decodeJwt(accessToken).iat as number;
-  return tables.oauthConsent.some(
-    (row) => row.clientId === clientId && (row.createdAt as Date).getTime() <= (iat + 1) * 1000,
+  const asOld = (row: Row) =>
+    row.clientId === clientId && (row.createdAt as Date).getTime() <= (iat + 1) * 1000;
+  const consent = tables.oauthConsent.find(asOld);
+  if (!consent) return false;
+  return (
+    !(consent.scopes as string[]).includes("offline_access") || tables.oauthRefreshToken.some(asOld)
   );
 }
 
@@ -400,7 +395,7 @@ describe("a rotated refresh token", () => {
     );
     warn.mockRestore();
     expect(replayed.status).toBe(200);
-    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toHaveLength(1);
+    expect(grantAccepts(rotated.access_token, clientId)).toBe(true);
     expect(replayed.body).toMatchObject({
       access_token: rotated.access_token,
       refresh_token: rotated.refresh_token,
@@ -420,9 +415,11 @@ describe("a rotated refresh token", () => {
     warn.mockRestore();
     expect(reused.status).toBe(400);
     expect(reused.body.error).toBe("invalid_grant");
-    // The consent is what the backend checks on every request, so removing it
-    // stops the access token already issued, which nothing else can revoke.
-    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toEqual([]);
+    // The provider deletes the refresh family and leaves the consent; the grant
+    // check then refuses the access token already issued, a JWT nothing revokes.
+    expect(tables.oauthRefreshToken.filter((row) => row.clientId === clientId)).toEqual([]);
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toHaveLength(1);
+    expect(grantAccepts(rotated.access_token, clientId)).toBe(false);
 
     const successor = await token({
       grant_type: "refresh_token",
@@ -442,17 +439,25 @@ describe("the consent an access token is checked against", () => {
     // Connecting again reuses the row (skipping the consent screen, or updating
     // the row if it is shown) and keeps its createdAt.
     expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toHaveLength(1);
-    expect(consentAccepts(first, clientId)).toBe(true);
+    expect(grantAccepts(first, clientId)).toBe(true);
   });
 
   it("is younger than a token issued before a revocation, so that token stays dead", async () => {
     const { clientId, exchanged, cookie } = await connect();
     const before = (exchanged.body as TokenResponse).access_token;
-    // Disconnect (or a stale refresh token's reuse) deletes the consent.
+    // Disconnect deletes the consent.
     tables.oauthConsent.splice(0, tables.oauthConsent.length);
     vi.advanceTimersByTime(5_000);
     const after = await reconnect(clientId, cookie);
-    expect(consentAccepts(before, clientId)).toBe(false);
-    expect(consentAccepts(after, clientId)).toBe(true);
+    expect(grantAccepts(before, clientId)).toBe(false);
+    expect(grantAccepts(after, clientId)).toBe(true);
+  });
+
+  it("needs no refresh family when the user granted no refresh tokens", async () => {
+    const { clientId, exchanged } = await connect({ authorize: { scope: "mcp:read" } });
+    const body = exchanged.body as Partial<TokenResponse>;
+    expect(body.refresh_token).toBeUndefined();
+    expect(tables.oauthRefreshToken).toEqual([]);
+    expect(grantAccepts(body.access_token as string, clientId)).toBe(true);
   });
 });
