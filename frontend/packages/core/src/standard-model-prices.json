@@ -1577,6 +1577,18 @@
     }
   },
   {
+    "id": "tr-glm-4-5-airx",
+    "modelName": "glm-4.5-airx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-airx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000011,
+      "output": 0.0000045,
+      "cacheRead": 0.00000022,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5-flash",
     "modelName": "glm-4.5-flash",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-flash(-[\\d-]+)?$",

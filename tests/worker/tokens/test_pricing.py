@@ -243,6 +243,8 @@ GLM_MODEL_CASES = [
     ("glm-4.5-air", "glm-4.5-air"),
     ("zai/glm-4.5-air", "glm-4.5-air"),
     ("z-ai/glm-4.5-air", "glm-4.5-air"),
+    ("glm-4.5-airx", "glm-4.5-airx"),
+    ("zai/glm-4.5-airx", "glm-4.5-airx"),
     ("glm-4.5-flash", "glm-4.5-flash"),
 ]
 
@@ -258,6 +260,7 @@ GLM_NON_MATCHES = [
     ("glm-4.7-flash", "glm-4.7-flashx"),
     ("glm-4.5-x", "glm-4.5-air"),
     ("glm-4.5-x", "glm-4.5-airx"),
+    ("glm-4.5-airx", "glm-4.5-air"),
 ]
 
 XAI_MODEL_CASES = [
@@ -1105,6 +1108,18 @@ class TestGlm45XPublishedPrices:
         assert entry["prices"]["input"] == pytest.approx(2.2e-06)  # $2.20 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(8.9e-06)  # $8.90 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(4.5e-07)  # $0.45 / 1M tokens
+
+
+class TestGlm45AirxPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.5-airx")
+        assert entry["prices"]["input"] == pytest.approx(1.1e-06)  # $1.10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4.5e-06)  # $4.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2.2e-07)  # $0.22 / 1M tokens
 
 
 class TestXAIModelIds:
