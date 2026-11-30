@@ -469,27 +469,38 @@ def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str,
     return usage
 
 
-def _warn_if_manual_usage_dropped(raw: Any, instrumentor_counts: dict[str, int | None]) -> None:
+def _warn_if_manual_usage_dropped(
+    raw: Any,
+    instrumentor_counts: dict[str, int | None],
+    *,
+    trace_id: str | None,
+    span_id: str | None,
+) -> None:
     """Warn when instrumentor token counts displaced recognized manual usage fields.
 
     Instrumentor counts win for the whole span, so a recognized manual field
-    they lack is dropped; this reports which. The unrecognized-fields warning
-    stays off because the TypeScript SDK writes a camelCase blob on spans that
-    report usage, next to instrumentor counts.
+    they lack or report as 0 is dropped; this reports which. An instrumentor
+    that always writes its cache counts reports 0 on an uncached call. The
+    unrecognized-fields warning stays off because the TypeScript SDK writes a
+    camelCase blob on spans that report usage, next to instrumentor counts.
 
     Args:
         raw (Any): The raw ``traceroot.llm.usage`` attribute value.
         instrumentor_counts (dict[str, int | None]): The instrumentor's value for
             each of ``_MANUAL_USAGE_KEYS``, ``None`` where it reported none.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
     """
     manual_usage = parse_manual_usage(raw, warn_unrecognized=False)
-    dropped = sorted(k for k, v in manual_usage.items() if v > 0 and instrumentor_counts[k] is None)
+    dropped = sorted(k for k, v in manual_usage.items() if v > 0 and not instrumentor_counts[k])
     if dropped:
         logger.warning(
-            "Manual usage fields %s were ignored because the span also "
-            "carries instrumentor token counts, which take precedence "
-            "for the whole span",
+            "Manual usage fields %s on span %s in trace %s were ignored because "
+            "the span also carries instrumentor token counts, which take "
+            "precedence for the whole span",
             dropped,
+            span_id,
+            trace_id,
         )
 
 
@@ -1111,6 +1122,8 @@ def transform_otel_to_clickhouse(
                                 "cache_write_1h_tokens": api_cache_write_1h_tokens,
                                 "reasoning_tokens": api_reasoning_tokens,
                             },
+                            trace_id=trace_id,
+                            span_id=span_id,
                         )
 
                     if not aggregate_wrapper and (

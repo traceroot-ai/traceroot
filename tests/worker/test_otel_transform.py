@@ -2262,6 +2262,39 @@ class TestManualUsageAttribute:
         assert "take precedence" in manual[0]
         assert span["usage_details"]["cache_read_tokens"] == 0
 
+    def test_the_ignored_fields_warning_names_the_span(self, caplog):
+        """The warning exists so a dropped count can be traced to the span a user is
+        looking at, which takes the span's IDs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert span["trace_id"] in manual[0]
+        assert span["span_id"] in manual[0]
+
+    def test_a_manual_count_beside_an_instrumentor_zero_is_reported(self, caplog):
+        """An instrumentor that always writes its cache counts reports 0 on an uncached
+        call. A manual count next to that 0 is dropped all the same."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 0),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_a_manual_count_the_instrumentor_also_reports_logs_nothing(self, caplog):
+        """When the instrumentor reports a count of its own, the manual one is not
+        what made the span read 0, so there is nothing to explain."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 900),
+        )
+        assert manual == []
+        assert span["usage_details"]["cache_read_tokens"] == 900
+
     @staticmethod
     def _manual_usage_warnings(caplog):
         import logging
