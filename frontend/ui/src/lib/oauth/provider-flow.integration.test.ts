@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { jwt } from "better-auth/plugins";
-import { oauthProvider } from "@better-auth/oauth-provider";
 
 // The project picker parks its choice in the database; here it is a fixed pick.
 const readMock = vi.fn();
@@ -12,11 +11,19 @@ vi.mock("@/lib/oauth/project-selection", () => ({
   readProjectSelection: (...args: unknown[]) => readMock(...args),
 }));
 
-import { oauthDefaultResource } from "./default-resource";
-import { oauthRefreshReuseLog, type FindRefreshToken } from "./refresh-reuse-log";
-import { mcpOAuthProviderOptions } from "./provider-options";
+// The reuse log reads the refresh token rows the provider wrote.
+vi.mock("@traceroot/core", () => ({
+  prisma: {
+    oauthRefreshToken: {
+      findUnique: async ({ where }: { where: { token: string } }) =>
+        tables.oauthRefreshToken.find((row) => row.token === where.token) ?? null,
+    },
+  },
+}));
 
-// Real better-auth handlers with the provider configured as in auth.ts, on an
+import { mcpOAuthPlugins } from "./plugins";
+
+// Real better-auth handlers with the plugins auth.ts installs, on an
 // in-memory database: registration, authorization, token and refresh behave as
 // they do in production, without a server or a network.
 
@@ -42,22 +49,12 @@ function testAuth() {
     oauthConsent: [],
     oauthClientAssertion: [],
   };
-  // The reuse log reads the same rows the provider wrote.
-  const find: FindRefreshToken = async (stored) =>
-    (tables.oauthRefreshToken.find((row) => row.token === stored) as Awaited<
-      ReturnType<FindRefreshToken>
-    >) ?? null;
   return betterAuth({
     baseURL,
     secret: "local-test-secret-012345678901234567890123",
     database: memoryAdapter(tables),
     emailAndPassword: { enabled: true },
-    plugins: [
-      jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }),
-      oauthDefaultResource(RESOURCE),
-      oauthRefreshReuseLog(find),
-      oauthProvider(mcpOAuthProviderOptions(RESOURCE)),
-    ],
+    plugins: [jwt({ jwks: { keyPairConfig: { alg: "EdDSA" } } }), ...mcpOAuthPlugins(RESOURCE)],
   });
 }
 
