@@ -5,7 +5,7 @@
  * of detector findings, runs or usage counts them, then the detector's
  * assignment round, which places each hit on the signal of its finding key.
  */
-import { loopDetectorName, type LoopFinding, type LoopHitData } from "@traceroot/core/loops";
+import type { LoopFinding, LoopHitData } from "@traceroot/core/loops";
 import { mapWithConcurrency } from "../alerts/concurrency.js";
 import { writeDetectorFinding, writeDetectorRun } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
@@ -41,24 +41,21 @@ export const HIT_WRITE_CONCURRENCY = 10;
 /**
  * Write every (finding, trace) hit, then enqueue the detector's assignment
  * round once. A hit is written when its finding row and its run both land; the
- * run is what the round reads, so a key is recorded once any of its hits is
- * written, and the run lists it. Failed writes are logged and the rest kept.
- * Returns the recorded keys, each once; throws when no hit was written.
+ * run is what the round reads. Every write has a deterministic id, so writing
+ * the same findings again rewrites the same rows. Every hit is stamped `atMs`.
+ * Failed writes are logged and the rest kept. Returns how many hits failed;
+ * throws when no hit was written.
  */
 export async function recordLoopFindings(params: {
   projectId: string;
-  loop: { name: string; detectorId: string };
+  loop: { detectorId: string };
   findings: readonly LoopFinding[];
-  now?: () => number;
-}): Promise<string[]> {
-  const { projectId, loop } = params;
-  const now = params.now ?? Date.now;
-  const detectorName = loopDetectorName(loop.name);
-  const seen = new Set<string>();
-  const findings = params.findings.filter((f) => !seen.has(f.key) && seen.add(f.key));
+  atMs: number;
+}): Promise<{ failed: number }> {
+  const { projectId, loop, atMs: timestampMs } = params;
+  const detectorName = `loop:${loop.detectorId}`;
 
-  const hits = findings.flatMap((finding) => {
-    const timestampMs = now();
+  const hits = params.findings.flatMap((finding) => {
     const data: LoopHitData = {
       loopFindingKey: finding.key,
       title: finding.title,
@@ -67,7 +64,7 @@ export async function recordLoopFindings(params: {
     const payload = JSON.stringify([
       { detectorId: loop.detectorId, detectorName, summary: finding.summary, data },
     ]);
-    return [...new Set(finding.traceIds)].map((traceId) => ({
+    return finding.traceIds.map((traceId) => ({
       key: finding.key,
       traceId,
       write: async () => {
@@ -106,18 +103,18 @@ export async function recordLoopFindings(params: {
         (reason: unknown) => ({ status: "rejected", reason }),
       ),
   );
-  const recorded = new Set<string>();
+  let failed = 0;
   results.forEach((result, i) => {
     const { key, traceId } = hits[i];
-    if (result.status === "fulfilled") recorded.add(key);
-    else {
+    if (result.status === "rejected") {
+      failed += 1;
       console.error(
         `[Loops] detector=${loop.detectorId} key=${key} trace=${traceId}: hit not written:`,
         result.reason,
       );
     }
   });
-  if (recorded.size === 0) {
+  if (failed === hits.length) {
     throw new Error(
       `none of ${hits.length} finding hits of detector ${loop.detectorId} were written`,
     );
@@ -132,5 +129,5 @@ export async function recordLoopFindings(params: {
   }).catch((err) =>
     console.error(`[Loops] Failed to enqueue signal assignment for ${loop.detectorId}:`, err),
   );
-  return findings.map((f) => f.key).filter((key) => recorded.has(key));
+  return { failed };
 }

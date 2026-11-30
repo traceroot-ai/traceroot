@@ -207,19 +207,19 @@ describe("loadDigestInput", () => {
       sig({ id: "s3", detectorId: "gone-det" }),
     ]);
     db.detector.findMany.mockResolvedValue([
-      { id: "d1", name: "Failure", template: "failure", enableSignals: true, loop: null },
+      { id: "d1", name: "Failure", owner: "user", enableSignals: true, loop: null },
       {
         id: "loop-det",
-        name: "loop:Coding agents",
-        template: "loop",
+        name: "loop:loop-det",
+        owner: "loop",
         enableSignals: true,
         loop: { id: "l1", name: "Coding agents" },
       },
-      // A deleted Loop's detector, renamed off the reserved prefix.
+      // A deleted Loop's detector, kept without its Loop.
       {
         id: "gone-det",
-        name: "loop:deleted:l1",
-        template: "loop",
+        name: "loop:gone-det",
+        owner: "loop",
         enableSignals: true,
         loop: null,
       },

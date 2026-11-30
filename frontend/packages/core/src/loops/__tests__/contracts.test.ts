@@ -154,6 +154,7 @@ describe("loopFindingSchema", () => {
     ["a 121-character title", { title: "x".repeat(121) }],
     ["no traces", { traceIds: [] }],
     ["21 traces", { traceIds: Array.from({ length: 21 }, (_, i) => `t${i}`) }],
+    ["a repeated trace", { traceIds: ["t1", "t1"] }],
   ])("rejects %s", (_name, override) => {
     expect(loopFindingSchema.safeParse({ ...finding, ...override }).success).toBe(false);
   });
@@ -210,5 +211,11 @@ describe("loopAgentResultSchema", () => {
     expect(
       loopAgentResultSchema.safeParse({ ...result, findings: findings(max + 1) }).success,
     ).toBe(false);
+  });
+
+  it("rejects a finding key recorded twice", () => {
+    const finding = { key: "same-key", title: "t", covers: "c", summary: "s", traceIds: ["t1"] };
+    const twice = [finding, { ...finding, traceIds: ["t2"] }];
+    expect(loopAgentResultSchema.safeParse({ ...result, findings: twice }).success).toBe(false);
   });
 });

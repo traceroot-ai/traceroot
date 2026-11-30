@@ -58,19 +58,6 @@ export const COUNTED_RUN_STATUSES: readonly LoopRunStatus[] = [
 ];
 
 /**
- * The loop_runs filter for runs that count against the project's daily cap:
- * runs that called the agent. (The plan's meter counts runs from their Loop
- * turns in ai_messages, which outlive a deleted Loop, and only those in which
- * the agent replied.) The worker gives a run its session just before
- * that call, so a run that failed before it (its BYOK provider is gone) has
- * none and does not count.
- */
-export const COUNTED_RUN_WHERE = {
-  status: { in: [...COUNTED_RUN_STATUSES] },
-  sessionId: { not: null },
-};
-
-/**
  * The rows of a Loop turn in which the agent replied: a tool call, or assistant
  * text. A model that fails before answering leaves only the kickoff and an
  * empty assistant row that carries the error. The plan counts a run from these.
@@ -134,9 +121,6 @@ export const LOOP_INSTRUCTIONS_REQUIRED =
 
 /** Why a create or rename is refused: another Loop has the name. The form shows it under Name. */
 export const LOOP_NAME_TAKEN = "A loop with this name already exists";
-/** Why a create or rename is refused: a user detector already has the Loop's detector name. */
-export const LOOP_NAME_TAKEN_BY_DETECTOR =
-  'A detector already has this name with the "loop:" prefix; rename that detector to use this name';
 
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";
@@ -186,6 +170,7 @@ export const LOOP_FINDING_TEXT_MAX = { title: 120, covers: 500, summary: 1_000 }
 const findingKey = z.string().regex(LOOP_FINDING_KEY_PATTERN);
 const findingTitle = z.string().min(1).max(LOOP_FINDING_TEXT_MAX.title);
 const findingCovers = z.string().min(1).max(LOOP_FINDING_TEXT_MAX.covers);
+const unique = (values: readonly string[]) => new Set(values).size === values.length;
 
 /** A recurring problem a run recorded; the worker writes one hit per trace. */
 export const loopFindingSchema = z.object({
@@ -193,7 +178,11 @@ export const loopFindingSchema = z.object({
   title: findingTitle,
   covers: findingCovers,
   summary: z.string().min(1).max(LOOP_FINDING_TEXT_MAX.summary),
-  traceIds: z.array(z.string().min(1)).min(1).max(LOOP_LIMITS.tracesPerFinding),
+  traceIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(LOOP_LIMITS.tracesPerFinding)
+    .refine(unique, "traceIds must be unique"),
 });
 export type LoopFinding = z.infer<typeof loopFindingSchema>;
 
@@ -255,7 +244,10 @@ export const loopAgentResultSchema = z.object({
   /** Null when the turn never started. */
   modelUsed: loopRunModelSchema.nullable(),
   /** Empty when the run recorded none, and on a dry run. */
-  findings: z.array(loopFindingSchema).max(LOOP_LIMITS.findingsPerRun),
+  findings: z
+    .array(loopFindingSchema)
+    .max(LOOP_LIMITS.findingsPerRun)
+    .refine((findings) => unique(findings.map((f) => f.key)), "finding keys must be unique"),
 });
 export type LoopAgentResult = z.infer<typeof loopAgentResultSchema>;
 

@@ -10,9 +10,9 @@
  */
 import { PlanType, isBillingEnabled, isLoopRunBlocked, prisma, type Prisma } from "@traceroot/core";
 import {
-  COUNTED_RUN_WHERE,
   LOOP_LIMITS,
   countFreeLoopRunsUsed,
+  countProjectLoopRunsSince,
   lockLoop,
   type LoopRunStatus,
 } from "@traceroot/core/loops";
@@ -20,6 +20,8 @@ import {
 const DAY_MS = 24 * 3_600_000;
 
 export const LOOP_PAUSED_SKIP = "Skipped: the loop was paused before this run started.";
+export const LOOP_PROJECT_DELETED_SKIP =
+  "Skipped: the project was deleted before this run started.";
 export const LOOP_PLAN_SKIP = "Skipped: the workspace reached its loop run limit.";
 export const LOOP_DAILY_CAP_SKIP = `Skipped: this project reached its limit of ${LOOP_LIMITS.runsPerProjectPerDay} loop runs in 24 hours.`;
 
@@ -63,21 +65,22 @@ export async function startLoopRun(run: {
     let skip: Skip | null = null;
     // A Loop paused (or a project deleted) after its run was queued: the run
     // never starts. Manual runs too, as "Run now" needs an active Loop.
-    if (loop?.status !== "active" || project.deleteTime !== null) {
+    if (project.deleteTime !== null) {
+      skip = { status: "skipped_paused", error: LOOP_PROJECT_DELETED_SKIP };
+    } else if (loop?.status !== "active") {
       skip = { status: "skipped_paused", error: LOOP_PAUSED_SKIP };
     } else if (
       await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType)
     ) {
       skip = { status: "skipped_blocked", error: LOOP_PLAN_SKIP };
     } else {
-      const runsToday = await tx.loopRun.count({
-        where: {
-          projectId: run.projectId,
-          createTime: { gte: new Date(now.getTime() - DAY_MS) },
-          // A run that started counts before it has its session.
-          OR: [{ status: "running" }, COUNTED_RUN_WHERE],
-        },
-      });
+      // Counted from the agent's sessions, not from loop_runs: deleting a Loop
+      // deletes its runs, and must not hand the project a fresh allowance.
+      const runsToday = await countProjectLoopRunsSince(
+        tx,
+        run.projectId,
+        new Date(now.getTime() - DAY_MS),
+      );
       if (runsToday >= LOOP_LIMITS.runsPerProjectPerDay) {
         skip = { status: "skipped_blocked", error: LOOP_DAILY_CAP_SKIP };
       }

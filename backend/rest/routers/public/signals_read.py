@@ -56,20 +56,12 @@ def _source(signal: Any) -> dict[str, Any]:
     """
     source = signal.get("source")
     if source is None:
-        return {"kind": "detector", "id": signal["detectorId"], "name": signal["detectorName"]}
+        return {"kind": "detector"}
     if not isinstance(source, dict):
         raise TypeError("source must be a mapping")
-    kind = source["kind"]
-    if kind == "detector":
-        return {"kind": kind, "id": source["id"], "name": source["name"]}
-    if kind == "loop":
-        return {
-            "kind": kind,
-            "id": source["id"],
-            "name": source["name"],
-            "detector_id": source["detectorId"],
-        }
-    return {"kind": kind, "detector_id": source["detectorId"]}
+    if source["kind"] == "loop":
+        return {"kind": "loop", "loop_id": source["loopId"], "loop_name": source["loopName"]}
+    return {"kind": source["kind"]}
 
 
 def _summary_fields(signal: Any) -> dict[str, Any]:

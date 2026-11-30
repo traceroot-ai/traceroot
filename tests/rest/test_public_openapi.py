@@ -1463,6 +1463,6 @@ def test_signal_reads_publish_the_source_as_a_closed_union():
     assert kinds == {
         "SignalSourceDetector": "detector",
         "SignalSourceLoop": "loop",
-        "SignalSourceDeletedLoop": "deletedLoop",
+        "SignalSourceDeletedLoop": "deleted_loop",
     }
-    assert set(schemas["SignalSourceLoop"]["required"]) == {"kind", "id", "name", "detector_id"}
+    assert set(schemas["SignalSourceLoop"]["required"]) == {"kind", "loop_id", "loop_name"}

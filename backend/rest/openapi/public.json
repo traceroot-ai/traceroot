@@ -5263,7 +5263,7 @@
           "source": {
             "discriminator": {
               "mapping": {
-                "deletedLoop": "#/components/schemas/SignalSourceDeletedLoop",
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
                 "detector": "#/components/schemas/SignalSourceDetector",
                 "loop": "#/components/schemas/SignalSourceLoop"
               },
@@ -5343,81 +5343,54 @@
       "SignalSourceDeletedLoop": {
         "description": "A signal raised by a Loop that has since been deleted.",
         "properties": {
-          "detector_id": {
-            "title": "Detector Id",
-            "type": "string"
-          },
           "kind": {
-            "const": "deletedLoop",
+            "const": "deleted_loop",
             "title": "Kind",
             "type": "string"
           }
         },
         "required": [
-          "kind",
-          "detector_id"
+          "kind"
         ],
         "title": "SignalSourceDeletedLoop",
         "type": "object"
       },
       "SignalSourceDetector": {
-        "description": "A signal raised by a detector. ``name`` is null once the detector is deleted.",
+        "description": "A signal raised by a detector, the one ``detector_id`` names.",
         "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
           "kind": {
             "const": "detector",
             "title": "Kind",
             "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
           }
         },
         "required": [
-          "kind",
-          "id",
-          "name"
+          "kind"
         ],
         "title": "SignalSourceDetector",
         "type": "object"
       },
       "SignalSourceLoop": {
-        "description": "A signal raised by a Loop. ``detector_id`` is the Loop's own detector, not\none the detector reads return; the Loop's findings open with their trace.",
+        "description": "A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,\nnot one the detector reads return; the Loop's findings open with their trace.",
         "properties": {
-          "detector_id": {
-            "title": "Detector Id",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
           "kind": {
             "const": "loop",
             "title": "Kind",
             "type": "string"
           },
-          "name": {
-            "title": "Name",
+          "loop_id": {
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "loop_name": {
+            "title": "Loop Name",
             "type": "string"
           }
         },
         "required": [
           "kind",
-          "id",
-          "name",
-          "detector_id"
+          "loop_id",
+          "loop_name"
         ],
         "title": "SignalSourceLoop",
         "type": "object"
@@ -5615,7 +5588,7 @@
           "source": {
             "discriminator": {
               "mapping": {
-                "deletedLoop": "#/components/schemas/SignalSourceDeletedLoop",
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
                 "detector": "#/components/schemas/SignalSourceDetector",
                 "loop": "#/components/schemas/SignalSourceLoop"
               },

@@ -40,7 +40,6 @@ import { createLoop, deleteLoop, requestLoopRun, setLoopStatus, updateLoop } fro
 import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_NAME_TAKEN,
-  LOOP_NAME_TAKEN_BY_DETECTOR,
   LOOP_RUN_IN_PROGRESS,
   LOOP_RUN_PAUSED,
   LOOP_RUN_PLAN_BLOCKED,
@@ -115,9 +114,11 @@ describe("createLoop", () => {
       created: true,
       data: { id: "l1", name: "Daily review" },
     });
+    const { data } = tx.detector.create.mock.calls[0][0];
+    expect(data.name).toBe(`loop:${data.id}`);
     expect(tx.detector.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        name: "loop:Daily review",
+        owner: "loop",
         template: "loop",
         enabled: false,
         enableRca: false,
@@ -223,25 +224,10 @@ describe("createLoop", () => {
   it("answers 409 when the name is taken, whichever name index tripped", async () => {
     // The hidden detector is created first, so a taken Loop name usually trips its index.
     tx.detector.create.mockRejectedValueOnce(p2002(["project_id", "name"]));
-    root.loop.findFirst.mockResolvedValueOnce({ id: "l0" });
     expect(await createLoop({ ...base, body: newLoop })).toEqual({
       ok: false,
       status: 409,
       error: LOOP_NAME_TAKEN,
-    });
-    expect(root.loop.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Daily review" },
-      select: { id: true },
-    });
-  });
-
-  it("names the user detector holding the hidden detector's name, not a taken Loop name", async () => {
-    tx.detector.create.mockRejectedValueOnce(p2002("uq_detector_project_name"));
-    root.loop.findFirst.mockResolvedValueOnce(null);
-    expect(await createLoop({ ...base, body: newLoop })).toEqual({
-      ok: false,
-      status: 409,
-      error: LOOP_NAME_TAKEN_BY_DETECTOR,
     });
   });
 
@@ -307,23 +293,15 @@ describe("updateLoop", () => {
 
   it("answers a rename onto a taken name with 409", async () => {
     tx.loop.update.mockRejectedValueOnce(p2002("uq_loop_project_name"));
-    root.loop.findFirst.mockResolvedValueOnce({ id: "l2" });
     expect(
       await updateLoop({ ...base, loopId: "l1", patch: { name: "Weekly review" }, provenance }),
     ).toEqual({ ok: false, status: 409, error: LOOP_NAME_TAKEN });
-    expect(root.loop.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Weekly review" },
-      select: { id: true },
-    });
   });
 
-  it("renames the hidden detector with the Loop", async () => {
+  it("leaves the hidden detector's name alone when the Loop is renamed", async () => {
     tx.loop.update.mockResolvedValueOnce(loopRow({ name: "Weekly review" }));
     await updateLoop({ ...base, loopId: "l1", patch: { name: "Weekly review" }, provenance });
-    expect(tx.detector.update).toHaveBeenCalledWith({
-      where: { id: "d1" },
-      data: { name: "loop:Weekly review" },
-    });
+    expect(tx.detector.update).not.toHaveBeenCalled();
   });
 
   it("will not blank a templated Loop's instructions", async () => {
@@ -425,16 +403,13 @@ describe("deleteLoop", () => {
     expect(tx.loop.delete).not.toHaveBeenCalled();
   });
 
-  it("deletes the Loop, keeps its detector under a name of its own, then audits", async () => {
+  it("deletes the Loop, keeps its detector as it is, then audits", async () => {
     tx.loop.findFirst.mockResolvedValue(loopRow());
     const result = await deleteLoop({ ...base, loopId: "l1", reason: "No longer needed" });
     expect(result).toMatchObject({ ok: true, data: { id: "l1", name: "Daily review" } });
     expect(tx.loop.delete).toHaveBeenCalledWith({ where: { id: "l1" } });
     expect(tx.detector.delete).not.toHaveBeenCalled();
-    expect(tx.detector.update).toHaveBeenCalledWith({
-      where: { id: "d1" },
-      data: { name: "loop:deleted:d1" },
-    });
+    expect(tx.detector.update).not.toHaveBeenCalled();
     expect(root.auditLog.create.mock.calls[0][0].data).toMatchObject({ operation: "delete_loop" });
   });
 });

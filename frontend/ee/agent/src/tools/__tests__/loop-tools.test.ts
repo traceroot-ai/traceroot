@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ApiClient } from "@traceroot-ai/tools";
 import { UNTRUSTED_TAG } from "../../untrusted.js";
-import { newLoopRunState } from "../loop/budget.js";
+import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
 import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
@@ -240,19 +240,19 @@ describe("createLoopTools", () => {
           ...row,
           id: "s1",
           detectorName: null,
-          source: { kind: "loop", id: "l1", name: "Costs", detectorId: "d1" },
+          source: { kind: "loop", loopId: "l1", loopName: "Costs" },
         },
         {
           ...row,
           id: "s2",
           detectorName: null,
-          source: { kind: "deletedLoop", detectorId: "d2" },
+          source: { kind: "deleted_loop" },
         },
         {
           ...row,
           id: "s3",
           detectorName: "Timeouts",
-          source: { kind: "detector", id: "d3", name: "Timeouts" },
+          source: { kind: "detector" },
         },
       ],
       meta: { total: 3 },
@@ -268,8 +268,8 @@ describe("createLoopTools", () => {
     const row = { status: "dismissed", title: "t", hitCount: 1, detectorName: null };
     signalHttp.request.mockResolvedValueOnce({
       signals: [
-        { ...row, id: "s1", source: { kind: "loop", name: "Errors" } },
-        { ...row, id: "s9", source: { kind: "loop", name: "Costs" } },
+        { ...row, id: "s1", source: { kind: "loop", loopId: "l1", loopName: "Errors" } },
+        { ...row, id: "s9", source: { kind: "loop", loopId: "l9", loopName: "Costs" } },
       ],
     } as never);
     const text = textOf(await tool("list_signals").execute("tc", { label: "x" }));
@@ -366,6 +366,19 @@ describe("createLoopTools", () => {
     expect(state.summary).toBe("Checked 40 traces.");
     expect(done.terminate).toBe(true);
     expect(textOf(done)).toContain("stop now");
+  });
+
+  it("stops a run that keeps submitting an empty summary", async () => {
+    const onRunaway = vi.fn();
+    const { tool, state } = build({ onRunaway });
+    for (let i = 0; i < BLOCKED_CALLS_BEFORE_STOP - 1; i++) {
+      await tool("loop_submit_summary").execute("tc", { summary: "" });
+    }
+    expect(onRunaway).not.toHaveBeenCalled();
+    await tool("loop_submit_summary").execute("tc", { summary: " " });
+    expect(onRunaway).toHaveBeenCalledTimes(1);
+    expect(state.blockedCalls).toBe(BLOCKED_CALLS_BEFORE_STOP);
+    expect(state.summary).toBeNull();
   });
 });
 

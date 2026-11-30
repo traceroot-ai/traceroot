@@ -1,6 +1,9 @@
 /**
  * The writes that end a Loop run: the run row, the Loop's lastRunAt, and the
- * failure streak that pauses a Loop whose scheduled runs keep failing.
+ * failure streak that pauses a Loop whose scheduled runs keep failing. Each
+ * finish lands only while the run is still the try's, so a run with findings
+ * stores them in the same write and only the try that owns the run accepts
+ * them (see publish.ts).
  */
 import { prisma, type Prisma } from "@traceroot/core";
 import { LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
@@ -18,7 +21,7 @@ export interface LoopRunFinish {
   status: LoopRunOutcome;
   summary?: string | null;
   error?: string | null;
-  /** The finding keys the run recorded, each once; set only when it succeeded. */
+  /** The finding keys the run accepted, each once; set only when it succeeded. */
   findingKeys?: string[];
   tracesRead?: number;
   costUsd?: number | null;
@@ -41,23 +44,23 @@ interface FinishTarget {
 }
 
 /**
- * Finish a run once: the update only lands while the run still has
- * `fromStatus` and is on the same try, so a reclaim and a late worker cannot
- * both finish it. Returns false when someone else already did.
+ * Finish a run once: the update only lands while the run is still this try's
+ * (it has `fromStatus` and was not reclaimed since), so a reclaim and a late
+ * worker cannot both finish it. Returns false when someone else already did.
  */
 export async function finishLoopRun(
   run: FinishTarget,
   finish: LoopRunFinish,
   now: Date = new Date(),
 ): Promise<boolean> {
+  const metadata =
+    finish.metadata === undefined
+      ? undefined
+      : ({
+          ...((run.metadata as Record<string, unknown> | null) ?? {}),
+          ...finish.metadata,
+        } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
-    const metadata =
-      finish.metadata === undefined
-        ? undefined
-        : ({
-            ...((run.metadata as Record<string, unknown> | null) ?? {}),
-            ...finish.metadata,
-          } as Prisma.InputJsonObject);
     const written = await tx.loopRun.updateMany({
       where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
       data: {

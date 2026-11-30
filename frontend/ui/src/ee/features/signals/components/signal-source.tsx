@@ -23,26 +23,28 @@ export function hitNoun(source: SignalSource): "affected" | "example" {
 export function SignalSourceCell({
   projectId,
   source,
+  detectorName,
 }: {
   projectId: string;
   source: SignalSource;
+  detectorName: string | null;
 }) {
   switch (source.kind) {
     case "loop":
       return (
         <FoundByLoopLink
           projectId={projectId}
-          loop={source}
+          loop={{ id: source.loopId, name: source.loopName }}
           onClick={(e) => e.stopPropagation()}
           className="flex max-w-[12rem] items-center gap-1 hover:underline"
         />
       );
-    case "deletedLoop":
+    case "deleted_loop":
       return <div className="max-w-[12rem] truncate text-muted-foreground">Deleted loop</div>;
     case "detector":
       return (
-        <div className="max-w-[12rem] truncate" title={source.name ?? undefined}>
-          {source.name ?? "—"}
+        <div className="max-w-[12rem] truncate" title={detectorName ?? undefined}>
+          {detectorName ?? "—"}
         </div>
       );
   }
@@ -62,14 +64,16 @@ export function SignalSourceSummary({
   signalId: string;
 }) {
   switch (source.kind) {
-    case "loop":
+    case "loop": {
+      const loop = { id: source.loopId, name: source.loopName };
       return (
         <div className="flex flex-wrap items-center gap-x-1.5 px-3 pb-2.5 text-[12px] text-muted-foreground">
-          <FoundByLoopLink projectId={projectId} loop={source} />
-          <FoundInRuns projectId={projectId} loop={source} signalId={signalId} />
+          <FoundByLoopLink projectId={projectId} loop={loop} />
+          <FoundInRuns projectId={projectId} loop={loop} signalId={signalId} />
         </div>
       );
-    case "deletedLoop":
+    }
+    case "deleted_loop":
       return (
         <p className="px-3 pb-2.5 text-[12px] text-muted-foreground">Found by a deleted loop</p>
       );

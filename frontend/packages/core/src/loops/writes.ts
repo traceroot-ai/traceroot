@@ -12,7 +12,6 @@ import {
   type LoopRunStatus,
   type LoopRunTrigger,
 } from "./contracts.ts";
-import { deletedLoopDetectorName, LOOP_DETECTOR_TEMPLATE, loopDetectorName } from "./keys.ts";
 import { nextRunAt, scheduleToColumns, type LoopSchedule } from "./schedule.ts";
 
 type Tx = Prisma.TransactionClient;
@@ -33,13 +32,16 @@ export interface NewLoop {
   now: Date;
 }
 
-/** Create a Loop and its hidden detector. */
+/** Create a Loop and its hidden detector, named by its own id so a Loop rename leaves it. */
 export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
+  const id = crypto.randomUUID();
   const detector = await tx.detector.create({
     data: {
+      id,
       projectId: input.projectId,
-      name: loopDetectorName(input.name),
-      template: LOOP_DETECTOR_TEMPLATE,
+      name: `loop:${id}`,
+      owner: "loop",
+      template: "loop",
       prompt: "",
       outputSchema: [],
       sampleRate: 0,
@@ -80,30 +82,10 @@ export async function projectAtLoopCap(tx: Tx, projectId: string): Promise<boole
 
 /**
  * Delete the Loop and keep its hidden detector, so the Loop's signals still
- * trace back to a Loop. The detector gives up "loop:<name>" for a name of its
- * own, so a new Loop can take the deleted one's name.
+ * trace back to a Loop.
  */
-export async function deleteLoopKeepingDetector(
-  tx: Tx,
-  loop: { id: string; detectorId: string },
-): Promise<void> {
+export async function deleteLoopKeepingDetector(tx: Tx, loop: { id: string }): Promise<void> {
   await tx.loop.delete({ where: { id: loop.id } });
-  await tx.detector.update({
-    where: { id: loop.detectorId },
-    data: { name: deletedLoopDetectorName(loop.detectorId) },
-  });
-}
-
-/** Keep the detector's name in step with a renamed Loop. */
-export async function renameLoopDetector(
-  tx: Tx,
-  loop: { detectorId: string },
-  newName: string,
-): Promise<void> {
-  await tx.detector.update({
-    where: { id: loop.detectorId },
-    data: { name: loopDetectorName(newName) },
-  });
 }
 
 /**

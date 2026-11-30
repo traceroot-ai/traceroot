@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor, cleanup, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/client";
+import { ImpersonationError } from "@/lib/api/errors";
 import { broadcastQueryInvalidation } from "@/lib/cross-tab-sync";
 import {
   loopKeys,
@@ -47,6 +48,7 @@ describe("use-loops", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/p1/loops?page=1&limit=10&search_query=daily",
+      expect.anything(),
     );
   });
 
@@ -77,6 +79,24 @@ describe("use-loops", () => {
     expect(result.current.error?.message).toBe("A project can have at most 5 loops");
   });
 
+  it("explains a change refused while impersonating, like the other API calls", async () => {
+    fetchMock.mockReturnValue(
+      Promise.resolve(
+        Response.json(
+          { error: "Read-only while impersonating" },
+          { status: 403, headers: { "x-impersonation-denied": "policy" } },
+        ),
+      ),
+    );
+    const { result } = renderHook(() => useRunLoop("p1", "l1"), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => {});
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toBeInstanceOf(ImpersonationError);
+    expect(result.current.error?.message).toMatch(/impersonation session is read-only/);
+  });
+
   it("posts pause and resume to the status route", async () => {
     fetchMock.mockReturnValue(json({ loop: {} }));
     const { result } = renderHook(() => useSetLoopStatus("p1"), { wrapper });
@@ -97,7 +117,10 @@ describe("use-loops", () => {
     fetchMock.mockReturnValue(json(page("succeeded")));
     const { result } = renderHook(() => useLoopRuns("p1", "l1"), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/loops/l1/runs?page=0&limit=50");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/p1/loops/l1/runs?page=0&limit=50",
+      expect.anything(),
+    );
 
     // The interval function the query registered, asked about different answers.
     const query = client.getQueryCache().find({ queryKey: loopKeys.runs("p1", "l1", {}) })!;
@@ -187,7 +210,7 @@ describe("use-loops", () => {
     fetchMock.mockReturnValue(json({ data: [{ key: "k" }] }));
     const { result } = renderHook(() => useLoopMemory("p1"), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/loop-memory");
+    expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/loop-memory", expect.anything());
     expect(result.current.data).toEqual([{ key: "k" }]);
   });
 
@@ -213,7 +236,9 @@ describe("use-loops", () => {
       await del.result.current.mutateAsync("l1");
     });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/loops"));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/projects/p1/loops", expect.anything()),
+    );
     const urls = fetchMock.mock.calls.map(([url]) => url as string);
     expect(urls.filter((u) => u === "/api/projects/p1/loops/l1")).toHaveLength(1); // the DELETE
     expect(client.getQueryState(loopKeys.detail("p1", "l1"))?.isInvalidated).toBe(true);

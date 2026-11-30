@@ -35,9 +35,24 @@ from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
-# A Loop's hidden detector is never listed or read as a detector. Keep in step
-# with USER_DETECTOR_WHERE in frontend/packages/core/src/loops/keys.ts.
-LOOP_DETECTOR_TEMPLATE = "loop"
+
+def detector_rows(alias: str = "") -> str:
+    """WHERE condition keeping detectors' own rows of ``detector_runs`` / ``detector_findings``.
+
+    A Loop writes its findings into the same tables with ``source = 'loop'``.
+    A read already scoped to a user detector's id, or to finding ids, needs no filter.
+
+    Args:
+        alias (str): Table alias qualifying the column (e.g. ``"r"``), or ``""`` for none.
+
+    Returns:
+        str: The SQL condition.
+    """
+    column = f"{alias}.source" if alias else "source"
+    return f"{column} = 'detector'"
+
+
+DETECTOR_ROWS = detector_rows()
 
 
 class DetectorReaderService:
@@ -106,8 +121,9 @@ class DetectorReaderService:
             by ``create_time`` DESC, plus the total number of catalog rows matching
             the filters (for pagination).
         """
-        conditions = ["project_id = %s", "template <> %s"]
-        params: list[Any] = [project_id, LOOP_DETECTOR_TEMPLATE]
+        # A Loop's hidden detector (owner 'loop') is never listed or read as a detector.
+        conditions = ["project_id = %s", "owner = 'user'"]
+        params: list[Any] = [project_id]
         if start_after is not None:
             conditions.append("create_time >= %s")
             params.append(to_utc_naive(start_after))
@@ -157,8 +173,8 @@ class DetectorReaderService:
             "d.detection_provider, d.detection_source, d.update_time, t.conditions "
             "FROM detectors d "
             "LEFT JOIN detector_triggers t ON t.detector_id = d.id "
-            "WHERE d.project_id = %s AND d.id = %s AND d.template <> %s",
-            (project_id, detector_id, LOOP_DETECTOR_TEMPLATE),
+            "WHERE d.project_id = %s AND d.id = %s AND d.owner = 'user'",
+            (project_id, detector_id),
         )
         if not rows:
             return None
@@ -228,7 +244,7 @@ class DetectorReaderService:
         params: dict[str, Any] = {"project_id": project_id, "limit": limit}
 
         # Pre-dedup filters (see the docstring: safe here + they prune the scan).
-        base_conditions = ["project_id = {project_id:String}", "source = 'detector'"]
+        base_conditions = ["project_id = {project_id:String}", DETECTOR_ROWS]
         if trace_id is not None:
             base_conditions.append("trace_id = {trace_id:String}")
             params["trace_id"] = trace_id
@@ -400,7 +416,7 @@ class DetectorReaderService:
             SELECT finding_id, project_id, trace_id, summary, payload, timestamp
             FROM detector_findings
             WHERE project_id = {{project_id:String}} AND {predicate}
-              AND source = 'detector'
+              AND {DETECTOR_ROWS}
             ORDER BY timestamp DESC
             LIMIT 1
         """

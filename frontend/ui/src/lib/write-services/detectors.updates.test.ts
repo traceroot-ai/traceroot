@@ -145,17 +145,6 @@ describe("updateDetector", () => {
     });
   });
 
-  it('rejects a rename to a "loop:" name with 400 and writes nothing', async () => {
-    mockAccess();
-    tx.detector.findFirst.mockResolvedValue(storedDetector);
-    expect(await runUpdate({ name: "loop:Checkout" })).toEqual({
-      ok: false,
-      status: 400,
-      error: 'name must not start with "loop:", which is reserved for loops',
-    });
-    expect(tx.detector.update).not.toHaveBeenCalled();
-  });
-
   it('accepts an unchanged "loop:" name on a detector named so before the reservation', async () => {
     mockAccess();
     tx.detector.findFirst.mockResolvedValue({ ...storedDetector, name: "loop:Legacy" });
@@ -178,7 +167,7 @@ describe("updateDetector", () => {
       error: "Detector not found",
     });
     expect(tx.detector.findFirst).toHaveBeenCalledWith({
-      where: { id: "d1", projectId: "p1", template: { not: "loop" } },
+      where: { id: "d1", projectId: "p1", owner: "user" },
       include: { trigger: true },
     });
   });

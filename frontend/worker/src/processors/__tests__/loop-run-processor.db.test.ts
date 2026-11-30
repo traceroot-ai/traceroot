@@ -14,8 +14,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { prisma } from "@traceroot/core";
 import {
   LOOP_LIMITS,
+  countFreeLoopRunsUsed,
+  countProjectLoopRunsSince,
   createLoopWithDetector,
   createRun,
+  deleteLoopKeepingDetector,
   type LoopAgentResult,
   type LoopRunStatus,
 } from "@traceroot/core/loops";
@@ -23,11 +26,12 @@ import {
   LOOP_DAILY_CAP_SKIP,
   LOOP_PAUSED_SKIP,
   LOOP_PLAN_SKIP,
+  LOOP_PROJECT_DELETED_SKIP,
   startLoopRun,
 } from "../../loops/start.js";
 import { loopFindingRunId } from "../../loops/findings.js";
+import { PENDING_FINDINGS_KEY, publishLoopFindings } from "../../loops/publish.js";
 import {
-  LOOP_FINDINGS_FAILED,
   LOOP_SESSION_TIMEOUT_ERROR,
   LOOP_SESSION_TIMEOUT_MS,
   noTracesSkip,
@@ -50,6 +54,8 @@ const mocks = vi.hoisted(() => ({
   writeDetectorRun: vi.fn(),
   enqueueSignalHits: vi.fn(),
   windowHasTraces: vi.fn(),
+  /** Set by a test to stop the worker right after its finish accepted the findings. */
+  crashBeforePublish: false,
 }));
 vi.mock("../../agent/resolve-model.js", () => ({
   resolveProjectModel: mocks.resolveProjectModel,
@@ -60,6 +66,16 @@ vi.mock("../../detection/clickhouse-writer.js", () => ({
 }));
 vi.mock("../../ee/signals/queue.js", () => ({ enqueueSignalHits: mocks.enqueueSignalHits }));
 vi.mock("../../loops/window-traces.js", () => ({ windowHasTraces: mocks.windowHasTraces }));
+vi.mock("../../loops/publish.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../loops/publish.js")>();
+  return {
+    ...actual,
+    publishLoopFindings: (runId: string) =>
+      mocks.crashBeforePublish
+        ? Promise.reject(new Error("worker stopped"))
+        : actual.publishLoopFindings(runId),
+  };
+});
 
 const url = process.env.TEST_DATABASE_URL;
 const billingAtLoad = process.env.ENABLE_BILLING;
@@ -82,9 +98,36 @@ async function createSession(target: string): Promise<Response> {
   return Response.json({ id: session.id });
 }
 
+/** The kickoff row the agent service writes when it starts a run's turn. */
+async function writeKickoff(sessionId: string, workspaceId: string) {
+  await prisma.aIMessage.create({
+    data: {
+      workspaceId,
+      sessionId,
+      kind: "loop",
+      turnKind: "loop_execution",
+      role: "user",
+      content: "Run the loop.",
+    },
+  });
+}
+
+/** A row of the agent's reply in a Loop turn, which the plan counts a run by. */
+async function writeReply(sessionId: string, workspaceId: string) {
+  await prisma.aIMessage.create({
+    data: { workspaceId, sessionId, kind: "loop", role: "tool_step", content: "list_traces" },
+  });
+}
+
 function agentAnswers(result: Partial<LoopAgentResult>) {
-  fetchMock.mockImplementation(async (target: string) => {
+  fetchMock.mockImplementation(async (target: string, init?: RequestInit) => {
     if (target.endsWith("/sessions")) return createSession(target);
+    const { sessionId } = JSON.parse(String(init?.body)) as { sessionId: string };
+    const { workspaceId } = await prisma.aISession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: { workspaceId: true },
+    });
+    await writeKickoff(sessionId, workspaceId);
     return Response.json({
       status: "submitted",
       summary: "Nothing recurring in the last 24 hours.",
@@ -151,17 +194,11 @@ async function addRun(
   options: {
     trigger?: "manual" | "schedule";
     status?: LoopRunStatus;
-    /** The run called the agent: it has a session. */
-    withSession?: boolean;
+    /** The agent started the run's turn: a session with its Loop kickoff row. */
+    withTurn?: boolean;
   } = {},
 ) {
-  const sessionId = options.withSession
-    ? (
-        await prisma.aISession.create({
-          data: { projectId: ids.projectId, workspaceId: ids.workspaceId },
-        })
-      ).id
-    : null;
+  const sessionId = options.withTurn ? await loopTurn(ids) : null;
   return prisma.$transaction((tx) =>
     createRun(tx, {
       loopId: ids.loopId,
@@ -173,8 +210,43 @@ async function addRun(
   );
 }
 
-/** Runs the workspace used: each a Loop session in which the agent replied. */
+/** A Loop session with its turn's kickoff row, as the agent service writes it. */
+async function loopTurn(ids: Ids): Promise<string> {
+  const session = await prisma.aISession.create({
+    data: { projectId: ids.projectId, workspaceId: ids.workspaceId },
+  });
+  await writeKickoff(session.id, ids.workspaceId);
+  return session.id;
+}
+
+/** Another active Loop in the same project. */
+async function addLoop(ids: Ids, name: string): Promise<Ids> {
+  const loop = await prisma.$transaction((tx) =>
+    createLoopWithDetector(tx, {
+      projectId: ids.projectId,
+      createdBy: "u1",
+      name,
+      template: null,
+      instructions: "look",
+      schedule: { kind: "interval", intervalHours: 1 },
+      dryRun: false,
+      lookbackHours: 24,
+      model: null,
+      provider: null,
+      source: null,
+      now: new Date(),
+    }),
+  );
+  await prisma.loop.update({ where: { id: loop.id }, data: { nextRunAt: null } });
+  return { ...ids, loopId: loop.id };
+}
+
+/**
+ * Runs the workspace used: each a Loop session in which the agent replied,
+ * two days ago, so they count toward the plan but not the project's daily cap.
+ */
 async function useRuns(ids: Ids, count: number) {
+  const createTime = new Date(Date.now() - 2 * 24 * 3_600_000);
   for (let i = 0; i < count; i++) {
     const session = await prisma.aISession.create({
       data: { projectId: ids.projectId, workspaceId: ids.workspaceId },
@@ -186,6 +258,7 @@ async function useRuns(ids: Ids, count: number) {
         kind: "loop",
         role: "tool_step",
         content: "list_traces",
+        createTime,
       },
     });
   }
@@ -209,6 +282,7 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
     mocks.writeDetectorRun.mockReset().mockResolvedValue(undefined);
     mocks.enqueueSignalHits.mockReset().mockResolvedValue(1);
     mocks.windowHasTraces.mockReset().mockResolvedValue(true);
+    mocks.crashBeforePublish = false;
     agentAnswers({});
   });
   afterEach(() => {
@@ -252,7 +326,10 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         data: { deleteTime: new Date() },
       });
       await runJob(run.id);
-      expect(await runRow(run.id)).toMatchObject({ status: "skipped_paused" });
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PROJECT_DELETED_SKIP,
+      });
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -342,7 +419,7 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
     it("skips as blocked when the project hit its daily run cap", async () => {
       const ids = await setup();
       for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay; i++) {
-        await addRun(ids, { status: "quiet", withSession: true });
+        await addRun(ids, { status: "quiet", withTurn: true });
       }
       const run = await addRun(ids);
       await runJob(run.id);
@@ -351,6 +428,45 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         error: LOOP_DAILY_CAP_SKIP,
       });
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("still counts a deleted loop's runs toward the project's daily cap", async () => {
+      const ids = await setup();
+      for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay; i++) {
+        await addRun(ids, { status: "quiet", withTurn: true });
+      }
+      const deleted = await loopRow(ids.loopId);
+      await prisma.$transaction((tx) => deleteLoopKeepingDetector(tx, deleted));
+      expect(await prisma.loopRun.count({ where: { projectId: ids.projectId } })).toBe(0);
+
+      const recreated = await addLoop(ids, "Tool errors");
+      const run = await addRun(recreated);
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_blocked",
+        error: LOOP_DAILY_CAP_SKIP,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("counts a running run that already wrote its loop turn once", async () => {
+      const ids = await setup();
+      // 23 of 24 used: 22 finished runs and one still running in its turn.
+      for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay - 2; i++) {
+        await addRun(ids, { status: "quiet", withTurn: true });
+      }
+      await addRun(ids, { status: "running", withTurn: true });
+      const other = await addLoop(ids, "Slow lookups");
+      const last = await addRun(other);
+      await runJob(last.id);
+      expect((await runRow(last.id)).status).toBe("quiet");
+
+      const over = await addRun(other);
+      await runJob(over.id);
+      expect(await runRow(over.id)).toMatchObject({
+        status: "skipped_blocked",
+        error: LOOP_DAILY_CAP_SKIP,
+      });
     });
 
     it("counts a running run toward the daily cap before it has its session", async () => {
@@ -503,6 +619,33 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect((await loopRow(ids.loopId)).lastRunAt).toBeInstanceOf(Date);
     });
 
+    it("retries a reclaimed run in its first try's session, so the run counts once", async () => {
+      vi.stubEnv("ENABLE_BILLING", "true");
+      const ids = await setup({ plan: "free" });
+      // The first try's agent replied before its worker died; the reclaim put
+      // the run back to pending as its second attempt.
+      const run = await addRun(ids, { withTurn: true });
+      await writeReply(run.sessionId!, ids.workspaceId);
+      await prisma.loopRun.update({ where: { id: run.id }, data: { attempts: 2 } });
+      const answer = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (target: string, init?: RequestInit) => {
+        const res = await answer(target, init);
+        if (!target.endsWith("/sessions")) {
+          await writeReply(JSON.parse(String(init?.body)).sessionId, ids.workspaceId);
+        }
+        return res;
+      });
+
+      await runJob(run.id);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body).sessionId).toBe(run.sessionId);
+      expect(await runRow(run.id)).toMatchObject({ status: "quiet", sessionId: run.sessionId });
+      expect(await countFreeLoopRunsUsed(prisma, ids.workspaceId)).toBe(1);
+      const dayAgo = new Date(Date.now() - 24 * 3_600_000);
+      expect(await countProjectLoopRunsSince(prisma, ids.projectId, dayAgo)).toBe(1);
+    });
+
     it("finishes timed_out when our own abort fires", async () => {
       const ids = await setup();
       const run = await addRun(ids);
@@ -606,18 +749,29 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       },
     ];
 
-    it("records the findings as hits of the loop's detector and succeeds with their keys", async () => {
+    /** The findings a run accepted and has not published yet, if any. */
+    async function pendingOf(runId: string) {
+      const { metadata } = await runRow(runId);
+      return (metadata as Record<string, unknown> | null)?.[PENDING_FINDINGS_KEY] as
+        | { findings: unknown[] }
+        | undefined;
+    }
+
+    it("accepts the findings, publishes them as hits of the loop's detector, and clears them", async () => {
       const ids = await setup();
       const { detectorId } = await loopRow(ids.loopId);
       const run = await addRun(ids);
       agentAnswers({ findings });
       await runJob(run.id);
-      expect(await runRow(run.id)).toMatchObject({
+      const row = await runRow(run.id);
+      expect(row).toMatchObject({
         status: "succeeded",
         findingKeys: ["tool-timeouts", "wrong-city"],
         summary: "Nothing recurring in the last 24 hours.",
         error: null,
       });
+      expect(row.metadata).toMatchObject({ model: "claude-sonnet", toolCalls: 12 });
+      expect(await pendingOf(run.id)).toBeUndefined();
       expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(3);
       expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
       for (const [row] of mocks.writeDetectorRun.mock.calls) {
@@ -632,10 +786,11 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       agentAnswers({ findings: [] });
       await runJob(run.id);
       expect(await runRow(run.id)).toMatchObject({ status: "quiet", findingKeys: [] });
+      expect(await pendingOf(run.id)).toBeUndefined();
       expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
     });
 
-    it("succeeds with the keys that have a written hit when some writes fail", async () => {
+    it("keeps the findings pending when some writes fail, until the tick republishes them", async () => {
       const ids = await setup();
       const { detectorId } = await loopRow(ids.loopId);
       const run = await addRun(ids);
@@ -648,9 +803,18 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       await runJob(run.id);
       expect(await runRow(run.id)).toMatchObject({
         status: "succeeded",
-        findingKeys: ["tool-timeouts"],
+        findingKeys: ["tool-timeouts", "wrong-city"],
+        error: null,
       });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
+      // The hit that landed is enqueued now.
       expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+
+      mocks.writeDetectorRun.mockReset().mockResolvedValue(undefined);
+      expect(await publishLoopFindings(run.id)).toBe(true);
+      expect(await pendingOf(run.id)).toBeUndefined();
+      expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
+      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(2);
     });
 
     it("fails a run whose agent answer does not match the contract", async () => {
@@ -665,17 +829,102 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
     });
 
-    it("fails, keeping the summary, when no finding can be written", async () => {
+    it("loses nothing when the backend times out after the accept: the tick publishes later", async () => {
       const ids = await setup();
       const run = await addRun(ids);
       agentAnswers({ findings });
-      mocks.writeDetectorRun.mockRejectedValue(new Error("Backend API error 500: secret detail"));
+      mocks.writeDetectorFinding.mockRejectedValue(
+        new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+      );
       await runJob(run.id);
       expect(await runRow(run.id)).toMatchObject({
-        status: "failed",
-        error: LOOP_FINDINGS_FAILED,
-        findingKeys: [],
+        status: "succeeded",
+        findingKeys: ["tool-timeouts", "wrong-city"],
+        error: null,
         summary: "Nothing recurring in the last 24 hours.",
+      });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
+      expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
+      expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
+
+      mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
+      expect(await publishLoopFindings(run.id)).toBe(true);
+      expect(await pendingOf(run.id)).toBeUndefined();
+      expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
+      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+    });
+
+    it("publishes after a crash between the accept and the publish", async () => {
+      const ids = await setup();
+      const run = await addRun(ids);
+      agentAnswers({ findings });
+      mocks.crashBeforePublish = true;
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "succeeded",
+        findingKeys: ["tool-timeouts", "wrong-city"],
+      });
+      expect(await pendingOf(run.id)).toMatchObject({ findings });
+      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+
+      mocks.crashBeforePublish = false;
+      expect(await publishLoopFindings(run.id)).toBe(true);
+      expect(await pendingOf(run.id)).toBeUndefined();
+      expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(3);
+      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+    });
+
+    it("accepts and publishes nothing when the run is reclaimed while the agent works", async () => {
+      const ids = await setup();
+      const run = await addRun(ids);
+      agentAnswers({ findings });
+      const answer = fetchMock.getMockImplementation()!;
+      // The tick reclaims the run mid-call and its retry is already running.
+      fetchMock.mockImplementation(async (target: string, init: RequestInit) => {
+        if (!target.endsWith("/sessions")) {
+          await prisma.loopRun.update({
+            where: { id: run.id },
+            data: { attempts: { increment: 1 } },
+          });
+        }
+        return answer(target, init);
+      });
+      await runJob(run.id);
+      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+      expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
+      expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
+      expect(await runRow(run.id)).toMatchObject({
+        status: "running",
+        attempts: 2,
+        finishedAt: null,
+        findingKeys: [],
+        metadata: null,
+      });
+    });
+
+    it("accepts and publishes nothing when the run already finished while the agent works", async () => {
+      const ids = await setup();
+      const run = await addRun(ids);
+      agentAnswers({ findings });
+      const answer = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (target: string, init: RequestInit) => {
+        if (!target.endsWith("/sessions")) {
+          await prisma.loopRun.update({
+            where: { id: run.id },
+            data: { status: "timed_out", error: "reclaimed", finishedAt: new Date() },
+          });
+        }
+        return answer(target, init);
+      });
+      await runJob(run.id);
+      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+      expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
+      expect(mocks.enqueueSignalHits).not.toHaveBeenCalled();
+      expect(await runRow(run.id)).toMatchObject({
+        status: "timed_out",
+        error: "reclaimed",
+        findingKeys: [],
+        metadata: null,
       });
     });
 
@@ -733,14 +982,32 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect((await runRow(run.id)).status).toBe("quiet");
     });
 
-    it("still fails a run whose model cannot be resolved", async () => {
-      const ids = await setup({ loop: { model: "gpt-5", provider: "my-openai", source: "byok" } });
+    it("skips a run whose BYOK provider is missing, without resolving its model", async () => {
+      const ids = await setup({
+        loop: {
+          model: "gpt-5",
+          provider: "my-openai",
+          source: "byok",
+          failureStreak: LOOP_LIMITS.failureStreakToPause - 1,
+        },
+      });
       mocks.resolveProjectModel.mockResolvedValue({ error: "BYOK provider is gone" });
       mocks.windowHasTraces.mockResolvedValue(false);
       const run = await addRun(ids, { trigger: "schedule" });
       await runJob(run.id);
-      expect((await runRow(run.id)).status).toBe("failed");
-      expect(mocks.windowHasTraces).not.toHaveBeenCalled();
+      const after = await runRow(run.id);
+      expect(after).toMatchObject({
+        status: "skipped_no_traces",
+        error: noTracesSkip(24),
+        sessionId: null,
+      });
+      expect(after.metadata).toMatchObject({ model: null, provider: null, source: null });
+      expect(mocks.resolveProjectModel).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await loopRow(ids.loopId)).toMatchObject({
+        failureStreak: LOOP_LIMITS.failureStreakToPause - 1,
+        status: "active",
+      });
     });
 
     it("calls the agent when the check itself fails", async () => {
