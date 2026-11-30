@@ -10,7 +10,7 @@ import { DEVICE_CLIENT_IDS } from "@/lib/auth-clients";
 import { generateUserCode } from "@/lib/device-user-code";
 import { oauthDefaultResource } from "@/lib/oauth/default-resource";
 import { oauthImpersonationGuard } from "@/lib/oauth/impersonation-guard";
-import { oauthRefreshReuseGuard } from "@/lib/oauth/refresh-reuse-guard";
+import { oauthRefreshReuseLog } from "@/lib/oauth/refresh-reuse-log";
 import { mcpOAuthProviderOptions } from "@/lib/oauth/provider-options";
 import { mcpCimdOptions } from "@/lib/oauth/client-metadata-documents";
 import { trustedProxyCidrs } from "@/lib/trusted-proxies";
@@ -226,7 +226,7 @@ export const auth = betterAuth({
       ? [
           oauthImpersonationGuard(),
           oauthDefaultResource(env.MCP_RESOURCE_URL),
-          oauthRefreshReuseGuard(),
+          oauthRefreshReuseLog(),
           oauthProvider(mcpOAuthProviderOptions(env.MCP_RESOURCE_URL)),
           // Accepts a client_id that is the URL of the assistant's metadata
           // document, so it can connect without registering first.
