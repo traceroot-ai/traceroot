@@ -118,12 +118,13 @@ By default the endpoint takes a project API key as a bearer. To let an assistant
 | Variable           | Value                                                                 |
 | ------------------ | --------------------------------------------------------------------- |
 | `MCP_RESOURCE_URL` | this endpoint's public URL, for example `https://mcp.example.com/mcp` |
-| `MCP_OAUTH_ISSUER` | the web app's OAuth issuer, `BETTER_AUTH_URL` plus `/api/auth`        |
+| `TRACEROOT_UI_URL` | where the web app answers from this service, e.g. `http://web:3000`   |
 
 The web app needs the same `MCP_RESOURCE_URL`, and rest needs
 `TRACEROOT_OAUTH_ISSUER` and `TRACEROOT_OAUTH_AUDIENCES` (see `docker-compose.prod.yml`).
 With both set, an unauthenticated request is answered 401 with a pointer to
-`/.well-known/oauth-protected-resource/mcp`, which names the sign-in server. The
+`/.well-known/oauth-protected-resource/mcp`, which names the sign-in server: the
+issuer the web app's own authorization-server metadata names, read on first use. The
 server does not verify OAuth tokens itself: like a key, a token is forwarded to
 rest, which checks the signature, the audience, the read scope, the project
 chosen at consent, and that the connection has not been revoked. API keys keep
