@@ -5,7 +5,7 @@ vi.mock("@traceroot/core", () => ({
   prisma: { oauthClient: { findUnique: (...args: unknown[]) => findUnique(...args) } },
 }));
 
-import { loadOAuthClientDisplay } from "./load-client-display";
+import { loadConnectionForCallback, loadOAuthClientDisplay } from "./load-client-display";
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -39,6 +39,29 @@ describe("loadOAuthClientDisplay", () => {
   it("does not look up an absent or oversized client id", async () => {
     await expect(loadOAuthClientDisplay(null)).resolves.toBeNull();
     await expect(loadOAuthClientDisplay("x".repeat(3000))).resolves.toBeNull();
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("loadConnectionForCallback", () => {
+  it("loads the client an authorization's callback names, and nothing otherwise", async () => {
+    findUnique.mockResolvedValue({
+      clientId: "c1",
+      name: "Claude",
+      clientDiscoveryId: null,
+      redirectUris: [],
+      disabled: false,
+    });
+    await expect(
+      loadConnectionForCallback({ callbackUrl: "/oauth/continue?client_id=c1" }),
+    ).resolves.toMatchObject({ name: "Claude" });
+    expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { clientId: "c1" } }));
+
+    findUnique.mockClear();
+    await expect(loadConnectionForCallback({ callbackUrl: "/projects" })).resolves.toBeNull();
+    await expect(
+      loadConnectionForCallback({ callbackUrl: ["/oauth/continue?client_id=c1"] }),
+    ).resolves.toBeNull();
     expect(findUnique).not.toHaveBeenCalled();
   });
 });
