@@ -1113,7 +1113,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "get_session",
     description:
-      "Fetch one session with all its traces (ids, names, status, I/O summaries). Use before deep-diving individual traces of a conversation.",
+      "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
     method: "get",
     path: "/api/v1/public/sessions/{session_id}",
     inputSchema: {
@@ -2115,7 +2115,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "run_widget_query",
     description:
-      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes the same spec shape as create_widget (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
     method: "post",
     path: "/api/v1/public/widgets/query",
     inputSchema: {
