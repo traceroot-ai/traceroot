@@ -1,7 +1,7 @@
 /**
  * Executes one Loop run: its start (every gate, under one lock), the check that
  * its window has traces, its model, then the agent service's loop-run route on
- * a fresh system session. The agent reads traces and answers with a summary;
+ * the run's system session. The agent reads traces and answers with a summary;
  * this processor owns the run's lifecycle (loop_runs.status) from pending to
  * its end state. A run records its summary and memory notes; no finding or signal.
  */
@@ -149,6 +149,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
         resolved = model;
         const result = await callAgent({
           runId: run.id,
+          sessionId: run.sessionId,
           projectId: project.id,
           workspaceId: project.workspaceId,
           title: `[Loop] ${loop.name} #${run.seq}`,
@@ -187,6 +188,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
 
 async function callAgent(params: {
   runId: string;
+  sessionId: string | null;
   projectId: string;
   workspaceId: string;
   title: string;
@@ -198,7 +200,39 @@ async function callAgent(params: {
     // a system call, not a user's: the session's userId is stored as null
     ...agentRequestHeaders({ workspaceId: params.workspaceId, system: true }),
   };
+  // A reclaimed run's retry goes on in its first try's session: the plan and
+  // the daily cap count a run by its session, so one run must keep one.
+  const sessionId = params.sessionId ?? (await createSession(params, headers));
 
+  const res = await fetch(
+    `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/loop-runs/${params.runId}`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        sessionId,
+        ...(params.resolved && {
+          model: params.resolved.model,
+          providerName: params.resolved.providerName,
+          source: params.resolved.source,
+        }),
+        deadlineMs: params.timeoutMs,
+      }),
+      signal: AbortSignal.timeout(params.timeoutMs + LOOP_AGENT_ABORT_SLACK_MS),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    console.error(`[Loops] run=${params.runId} agent HTTP ${res.status}: ${body.slice(0, 500)}`);
+    throw new Error(`The agent service failed to run this loop (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as LoopAgentResult;
+}
+
+async function createSession(
+  params: { runId: string; projectId: string; title: string },
+  headers: Record<string, string>,
+): Promise<string> {
   // Created first, as runRcaSession does, so the run links to its chat even
   // when the run itself fails.
   let sessionRes: Response;
@@ -219,30 +253,7 @@ async function callAgent(params: {
   }
   const session = (await sessionRes.json()) as { id: string };
   await prisma.loopRun.update({ where: { id: params.runId }, data: { sessionId: session.id } });
-
-  const res = await fetch(
-    `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/loop-runs/${params.runId}`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        sessionId: session.id,
-        ...(params.resolved && {
-          model: params.resolved.model,
-          providerName: params.resolved.providerName,
-          source: params.resolved.source,
-        }),
-        deadlineMs: params.timeoutMs,
-      }),
-      signal: AbortSignal.timeout(params.timeoutMs + LOOP_AGENT_ABORT_SLACK_MS),
-    },
-  );
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error(`[Loops] run=${params.runId} agent HTTP ${res.status}: ${body.slice(0, 500)}`);
-    throw new Error(`The agent service failed to run this loop (HTTP ${res.status}).`);
-  }
-  return (await res.json()) as LoopAgentResult;
+  return session.id;
 }
 
 export function startLoopRunWorker(): Worker<LoopRunJob> {

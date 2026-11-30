@@ -13,6 +13,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { prisma } from "@traceroot/core";
 import {
   LOOP_LIMITS,
+  countFreeLoopRunsUsed,
+  countProjectLoopRunsSince,
   createLoopWithDetector,
   createRun,
   deleteLoopKeepingDetector,
@@ -80,6 +82,13 @@ async function writeKickoff(sessionId: string, workspaceId: string) {
       role: "user",
       content: "Run the loop.",
     },
+  });
+}
+
+/** A row of the agent's reply in a Loop turn, which the plan counts a run by. */
+async function writeReply(sessionId: string, workspaceId: string) {
+  await prisma.aIMessage.create({
+    data: { workspaceId, sessionId, kind: "loop", role: "tool_step", content: "list_traces" },
   });
 }
 
@@ -573,6 +582,33 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(after.startedAt).toBeInstanceOf(Date);
       expect(after.finishedAt).toBeInstanceOf(Date);
       expect((await loopRow(ids.loopId)).lastRunAt).toBeInstanceOf(Date);
+    });
+
+    it("retries a reclaimed run in its first try's session, so the run counts once", async () => {
+      vi.stubEnv("ENABLE_BILLING", "true");
+      const ids = await setup({ plan: "free" });
+      // The first try's agent replied before its worker died; the reclaim put
+      // the run back to pending as its second attempt.
+      const run = await addRun(ids, { withTurn: true });
+      await writeReply(run.sessionId!, ids.workspaceId);
+      await prisma.loopRun.update({ where: { id: run.id }, data: { attempts: 2 } });
+      const answer = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (target: string, init?: RequestInit) => {
+        const res = await answer(target, init);
+        if (!target.endsWith("/sessions")) {
+          await writeReply(JSON.parse(String(init?.body)).sessionId, ids.workspaceId);
+        }
+        return res;
+      });
+
+      await runJob(run.id);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body).sessionId).toBe(run.sessionId);
+      expect(await runRow(run.id)).toMatchObject({ status: "quiet", sessionId: run.sessionId });
+      expect(await countFreeLoopRunsUsed(prisma, ids.workspaceId)).toBe(1);
+      const dayAgo = new Date(Date.now() - 24 * 3_600_000);
+      expect(await countProjectLoopRunsSince(prisma, ids.projectId, dayAgo)).toBe(1);
     });
 
     it("finishes timed_out when our own abort fires", async () => {
