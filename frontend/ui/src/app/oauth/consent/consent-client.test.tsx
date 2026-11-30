@@ -24,8 +24,8 @@ import type { ProjectSelection } from "@/lib/api/oauth";
 import type { OAuthClientDisplay } from "@/lib/oauth/client-display";
 import { ConsentClient } from "./consent-client";
 
-const CLAUDE = { name: "Claude", verifiedHost: "claude.ai" };
-const SELF_REGISTERED = { name: "Acme Helper", verifiedHost: null };
+const CLAUDE = { name: "Claude", verifiedHost: "claude.ai", localOnly: false };
+const SELF_REGISTERED = { name: "Acme Helper", verifiedHost: null, localOnly: false };
 const QUERY = {
   client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
   redirect_uri: "https://claude.ai/api/mcp/auth_callback",
@@ -140,7 +140,7 @@ describe("ConsentClient", () => {
 
   it("warns about a metadata document published by a host it does not recognize", async () => {
     renderConsent({
-      client: { name: "Gemini", verifiedHost: "storage.googleapis.com" },
+      client: { name: "Gemini", verifiedHost: "storage.googleapis.com", localOnly: false },
       accountEmail: "kai@example.com",
     });
 
@@ -183,7 +183,7 @@ describe("ConsentClient", () => {
   it("tells the user they can close the tab when the assistant is a desktop app", async () => {
     searchParams = new URLSearchParams({ ...QUERY, redirect_uri: "cursor://cursor-mcp/callback" });
     mocks.consent.mockResolvedValue({ data: { url: "cursor://cursor-mcp/callback?code=x" } });
-    renderConsent({ client: { name: "Cursor", verifiedHost: "cursor.com" } });
+    renderConsent({ client: { name: "Cursor", verifiedHost: "cursor.com", localOnly: false } });
 
     fireEvent.click(await screen.findByRole("button", { name: "Allow Cursor to read mcp-e2e" }));
 

@@ -11,7 +11,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 import { SelectProjectClient, SEARCH_THRESHOLD } from "./select-project-client";
 
-const CLAUDE = { name: "Claude", verifiedHost: "claude.ai" };
+const CLAUDE = { name: "Claude", verifiedHost: "claude.ai", localOnly: false };
 
 type Workspace = {
   id: string;

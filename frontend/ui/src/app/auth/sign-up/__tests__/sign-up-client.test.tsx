@@ -311,7 +311,11 @@ describe("SignUpPage", () => {
   it("names the assistant and returns to its authorization after onboarding", async () => {
     const callback = "/oauth/continue?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Fdoc";
     setParams({ callbackUrl: callback });
-    mocks.loadClient.mockResolvedValue({ name: "Claude", verifiedHost: "claude.ai" });
+    mocks.loadClient.mockResolvedValue({
+      name: "Claude",
+      verifiedHost: "claude.ai",
+      localOnly: false,
+    });
     mocks.signUpEmail.mockResolvedValue({ error: null });
 
     await renderPage();
@@ -334,7 +338,11 @@ describe("SignUpPage", () => {
 
   it("warns that a self-registered assistant is unverified", async () => {
     setParams({ callbackUrl: "/oauth/continue?client_id=dcr-1" });
-    mocks.loadClient.mockResolvedValue({ name: "Acme Helper", verifiedHost: null });
+    mocks.loadClient.mockResolvedValue({
+      name: "Acme Helper",
+      verifiedHost: null,
+      localOnly: false,
+    });
 
     await renderPage();
     expect(

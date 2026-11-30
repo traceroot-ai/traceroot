@@ -20,7 +20,7 @@ export interface OAuthClientDisplay {
   // code can only reach a program on the user's own computer, such as a CLI.
   // Still unverified, so it changes how the screens word the warning, not
   // what the client may do.
-  localOnly?: boolean;
+  localOnly: boolean;
 }
 
 // Hosts of the assistants whose metadata documents the connect screens trust

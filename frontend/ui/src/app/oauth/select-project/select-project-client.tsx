@@ -46,7 +46,7 @@ function toGroups(workspaces: WorkspaceWithProjectNames[]): WorkspaceGroup[] {
 // recorded for this sign-in, then the authorization carries on to the consent
 // page. It is asked every time, so a user never grants a project they did not just
 // pick.
-export function SelectProjectClient({ client = null }: { client?: OAuthClientDisplay | null }) {
+export function SelectProjectClient({ client }: { client: OAuthClientDisplay | null }) {
   const { data: workspaces, isError: loadFailed, refetch } = useWorkspaces();
   const groups = useMemo(() => (workspaces ? toGroups(workspaces) : null), [workspaces]);
   const [picked, setPicked] = useState<string | null>(null);
