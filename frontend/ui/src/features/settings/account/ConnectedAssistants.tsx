@@ -107,7 +107,7 @@ export function ConnectedAssistants() {
                 </th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Project</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Verified by
+                  Published by
                 </th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
                   Connected

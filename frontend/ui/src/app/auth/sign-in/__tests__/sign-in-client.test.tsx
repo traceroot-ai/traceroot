@@ -174,7 +174,7 @@ describe("SignInClient", () => {
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Claude" })).toBeTruthy();
     expect(screen.getByText("Then choose the project Claude can read.")).toBeTruthy();
-    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Verified by claude.ai");
+    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
     expect(screen.queryByRole("alert")).toBeNull();
     // The connection is carried to sign-up too.
     expect(screen.getByRole("link", { name: "Sign up" }).getAttribute("href")).toBe(
@@ -193,7 +193,7 @@ describe("SignInClient", () => {
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Acme Helper" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("Unverified application");
-    expect(screen.queryByText(/Verified by/)).toBeNull();
+    expect(screen.queryByText(/Published by/)).toBeNull();
   });
 
   it("words a self-registered app on this computer as a note, not a warning", () => {

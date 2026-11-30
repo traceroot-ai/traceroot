@@ -87,7 +87,7 @@ describe.each(PAGES)("$name page while connecting an assistant", (c) => {
 
     expect(mocks.loadClient).toHaveBeenCalledWith("https://claude.ai/doc");
     expect(screen.getByRole("heading", { name: c.heading })).toBeTruthy();
-    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Verified by claude.ai");
+    expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
   });
 
   it("warns when the assistant registered itself", async () => {
