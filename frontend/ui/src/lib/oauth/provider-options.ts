@@ -1,6 +1,7 @@
 import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
+import { CONTINUE_PATH as OAUTH_CONTINUE_PAGE } from "@/lib/oauth/client-display";
 
 // What an assistant is granted when a user connects it: read access to the
 // traces, sessions, findings and other data of ONE project, nothing more.
@@ -14,7 +15,6 @@ type AuthSession = { id: string; impersonatedBy?: string | null };
 
 export const OAUTH_SELECT_PROJECT_PAGE = "/oauth/select-project";
 export const OAUTH_CONSENT_PAGE = "/oauth/consent";
-export const OAUTH_CONTINUE_PAGE = "/oauth/continue";
 
 // Options for better-auth's oauthProvider, for the MCP server at `resource`.
 //
