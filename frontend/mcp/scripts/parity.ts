@@ -17,109 +17,103 @@ import { execFile } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { redactCredentials } from "../src/redaction.js";
-import { CASES, NORMALISE, type ParityCase, type Seeds, coverageGaps } from "./parity-cases.js";
 import { EXPOSED_TOOLS } from "../src/exposure.js";
+import { redactCredentials } from "../src/redaction.js";
+import {
+  CASES,
+  coverageGaps,
+  type HttpBaseline,
+  NORMALISE,
+  type ParityCase,
+  type Seeds,
+} from "./parity-cases.js";
 
 const run = promisify(execFile);
-const { values } = parseArgs({
-  options: {
-    url: { type: "string" },
-    key: { type: "string", default: process.env.TRACEROOT_API_KEY },
-    host: { type: "string", default: process.env.TRACEROOT_HOST_URL },
-    only: { type: "string" },
-    "run-id": { type: "string", default: process.env.PARITY_RUN_ID },
-  },
-});
-const { url, key, host, only } = values;
-if (!url || !key || !host) {
-  throw new Error(
-    "--url, --key (or TRACEROOT_API_KEY) and --host (or TRACEROOT_HOST_URL) are required",
-  );
-}
-const known = [...new Set(CASES.map((c) => c.tool))];
-if (only && !known.includes(only)) {
-  throw new Error(`--only ${only} matches no tool; known tools: ${known.join(", ")}`);
-}
 const cliBin = fileURLToPath(new URL("../node_modules/.bin/traceroot", import.meta.url));
-// A clean HOME so no stored login outranks the key.
-const home = mkdtempSync(join(tmpdir(), "parity-home-"));
 
-const client = new Client({ name: "traceroot-mcp-parity", version: "0.0.0" });
-await client.connect(
-  new StreamableHTTPClientTransport(new URL(url), {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } },
-  }),
-);
-
-async function mcp(tool: string, args: Record<string, unknown>): Promise<unknown> {
-  const result = await client.callTool({ name: tool, arguments: args });
-  const text = (result.content as { text: string }[])[0]?.text ?? "";
-  if (result.isError) throw new Error(`MCP error: ${text}`);
-  return JSON.parse(text);
+export interface ParityOptions {
+  /** The MCP endpoint, e.g. http://localhost:8200/mcp. */
+  url: string;
+  key: string;
+  /** The public API the CLI and the HTTP baseline call. */
+  host: string;
+  /** Seeds get_evaluation_run, which has no list tool. */
+  runId?: string;
+  /** Run only this tool's cases. */
+  only?: string;
 }
 
-async function cli(argv: string[]): Promise<unknown> {
-  const { stdout } = await run(cliBin, [...argv, "--json"], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      NO_COLOR: "1",
-      TRACEROOT_API_KEY: key,
-      TRACEROOT_HOST_URL: host,
+export type Verdict = {
+  label: string;
+  tool: string;
+  baseline: "cli" | "http";
+  status: "PASS" | "FAIL" | "SKIP";
+  detail: string;
+};
+
+/** The MCP surface and the two baselines, bound to one run's endpoint and key. */
+function sources(client: Client, { key, host }: ParityOptions) {
+  // A clean HOME so no stored login outranks the key.
+  const home = mkdtempSync(join(tmpdir(), "parity-home-"));
+  return {
+    async mcp(tool: string, args: Record<string, unknown>): Promise<unknown> {
+      const result = await client.callTool({ name: tool, arguments: args });
+      const text = (result.content as { text: string }[])[0]?.text ?? "";
+      if (result.isError) throw new Error(`MCP error: ${text}`);
+      return JSON.parse(text);
     },
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return JSON.parse(stdout);
-}
 
-/** Independent of the registry engine: a hand-built request, not dispatch(). */
-async function http(baseline: {
-  method: string;
-  path: string;
-  query?: Record<string, string>;
-  body?: unknown;
-}) {
-  const target = new URL(`/api/v1/public${baseline.path}`, host);
-  for (const [name, value] of Object.entries(baseline.query ?? {}))
-    target.searchParams.set(name, value);
-  const response = await fetch(target, {
-    method: baseline.method,
-    headers: {
-      Authorization: `Bearer ${key}`,
-      ...(baseline.body ? { "content-type": "application/json" } : {}),
+    async cli(argv: string[]): Promise<unknown> {
+      const { stdout } = await run(cliBin, [...argv, "--json"], {
+        env: {
+          PATH: process.env.PATH,
+          HOME: home,
+          NO_COLOR: "1",
+          TRACEROOT_API_KEY: key,
+          TRACEROOT_HOST_URL: host,
+        },
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return JSON.parse(stdout);
     },
-    body: baseline.body ? JSON.stringify(baseline.body) : undefined,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-  return response.json();
+
+    /** Independent of the registry engine: a hand-built request, not dispatch(). */
+    async http(baseline: HttpBaseline): Promise<unknown> {
+      const target = new URL(`/api/v1/public${baseline.path}`, host);
+      for (const [name, value] of Object.entries(baseline.query ?? {}))
+        target.searchParams.set(name, value);
+      const response = await fetch(target, {
+        method: baseline.method,
+        headers: {
+          Authorization: `Bearer ${key}`,
+          ...(baseline.body ? { "content-type": "application/json" } : {}),
+        },
+        body: baseline.body ? JSON.stringify(baseline.body) : undefined,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    },
+  };
 }
 
-function drop(value: unknown, names: string[]): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([name]) => !names.includes(name)));
-}
+type Sources = ReturnType<typeof sources>;
 
-/** `drop` applied to each row of a result's `key` list (a list result's `data` by default). */
-function dropFromRows(value: unknown, names: string[], key = "data"): unknown {
+/** `value` without the key at `path`; `list[].rest` drops `rest` from each row of `list`. */
+function dropPath(value: unknown, path: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-  const rows = (value as Record<string, unknown>)[key];
+  const record = value as Record<string, unknown>;
+  const at = path.indexOf("[].");
+  if (at === -1) return Object.fromEntries(Object.entries(record).filter(([k]) => k !== path));
+  const list = path.slice(0, at);
+  const rows = record[list];
   if (!Array.isArray(rows)) return value;
-  return { ...value, [key]: rows.map((row) => drop(row, names)) };
+  return { ...record, [list]: rows.map((row) => dropPath(row, path.slice(at + 3))) };
 }
 
 function normalise(value: unknown, entries: (keyof typeof NORMALISE)[] = []): unknown {
-  return entries.reduce((acc, name) => {
-    const entry: {
-      drop: readonly string[];
-      dropFromRows?: readonly string[];
-      dropFromTraces?: readonly string[];
-    } = NORMALISE[name];
-    const rows = dropFromRows(drop(acc, [...entry.drop]), [...(entry.dropFromRows ?? [])]);
-    return dropFromRows(rows, [...(entry.dropFromTraces ?? [])], "traces");
-  }, value);
+  return entries.flatMap((name) => NORMALISE[name]).reduce(dropPath, value);
 }
 
 /** Canonical JSON: keys sorted at every depth. */
@@ -149,20 +143,20 @@ const first = (value: unknown, list: string, id: string): string | undefined => 
   return rows?.[0]?.[id];
 };
 
-async function seeds(): Promise<Seeds> {
+async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
   const end = new Date();
   end.setSeconds(0, 0);
   const s: Seeds = {
     start: new Date(end.getTime() - 24 * 3600_000).toISOString(),
     end: end.toISOString(),
-    runId: values["run-id"],
+    runId,
   };
   // A failed seed call leaves its cases SKIPPED; say why, so a SKIP is not a mystery.
   const read = async (tool: string, args: Record<string, unknown> = {}) =>
-    mcp(tool, args).catch((error: unknown) => {
+    src.mcp(tool, args).catch((error: unknown) => {
       console.error(`seed ${tool} failed: ${oneLine(error)}`);
       return undefined;
-    }) as Promise<unknown>;
+    });
   const findings = await read("list_findings", { limit: 1 });
   Object.assign(s, {
     traceId: first(await read("list_traces", { limit: 1 }), "data", "trace_id"),
@@ -190,14 +184,6 @@ async function seeds(): Promise<Seeds> {
   return s;
 }
 
-type Verdict = {
-  label: string;
-  tool: string;
-  baseline: string;
-  status: "PASS" | "FAIL" | "SKIP";
-  detail: string;
-};
-
 /** The whole message (CLI stderr included) on one line, for the table. */
 function oneLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -208,8 +194,8 @@ function oneLine(error: unknown): string {
     .join(" | ");
 }
 
-async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
-  const baseline = c.cli ? "cli" : "http";
+async function check(src: Sources, c: ParityCase, s: Seeds): Promise<Verdict> {
+  const baseline = "cli" in c.baseline ? "cli" : "http";
   const verdict = (status: Verdict["status"], detail = ""): Verdict => ({
     label: c.label,
     tool: c.tool,
@@ -217,18 +203,18 @@ async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
     status,
     detail,
   });
-  const args = c.args(s);
-  if (args === null) return verdict("SKIP", "no seed data for this call");
+  const id = c.seed === undefined ? "" : s[c.seed];
+  if (id === undefined) return verdict("SKIP", `no ${c.seed} in the seed data`);
   try {
     const [fromMcp, fromBaseline] = await Promise.all([
-      mcp(c.tool, args),
-      c.cli ? cli(c.cli(s)) : http(c.http!(s)),
+      src.mcp(c.tool, c.args(id, s)),
+      "cli" in c.baseline ? src.cli(c.baseline.cli(id, s)) : src.http(c.baseline.http(id, s)),
     ]);
     const left = canonical(normalise(fromMcp, c.normaliseBoth));
     // The MCP surface redacts credentials by design (src/redaction.ts); the
     // baseline goes through the same rule, so that is the only difference allowed.
     const right = canonical(
-      normalise(normalise(redactCredentials(fromBaseline), c.normaliseCli), c.normaliseBoth),
+      normalise(normalise(redactCredentials(fromBaseline), c.normaliseBaseline), c.normaliseBoth),
     );
     return left === right ? verdict("PASS") : verdict("FAIL", firstDifference(left, right));
   } catch (error) {
@@ -236,24 +222,75 @@ async function check(c: ParityCase, s: Seeds): Promise<Verdict> {
   }
 }
 
-const seed = await seeds();
-const verdicts: Verdict[] = [];
-for (const c of CASES.filter((c) => !only || c.tool === only)) verdicts.push(await check(c, seed));
-await client.close();
-
-const width = Math.max(...verdicts.map((v) => v.label.length));
-for (const v of verdicts)
-  console.log(
-    `${v.status}  ${v.label.padEnd(width)}  vs ${v.baseline}${v.detail ? `  ${v.detail}` : ""}`,
+/** Every case's verdict against one MCP endpoint (only `only`'s cases, when given). */
+export async function runParity(options: ParityOptions): Promise<Verdict[]> {
+  const { url, key, only } = options;
+  const known = [...new Set(CASES.map((c) => c.tool))];
+  if (only && !known.includes(only)) {
+    throw new Error(`--only ${only} matches no tool; known tools: ${known.join(", ")}`);
+  }
+  const client = new Client({ name: "traceroot-mcp-parity", version: "0.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${key}` } },
+    }),
   );
-const tools = new Set(verdicts.map((v) => v.tool));
-const passed = new Set(
-  [...tools].filter((t) => verdicts.filter((v) => v.tool === t).every((v) => v.status === "PASS")),
-);
-console.log(
-  `\n${passed.size} of ${tools.size} tools PASS (${verdicts.filter((v) => v.baseline === "cli" && v.status === "PASS").length} cli rows, ${verdicts.filter((v) => v.baseline === "http" && v.status === "PASS").length} http rows)`,
-);
-// A full run must give every exposed tool a verdict, and only exposed tools.
-const gaps = only ? [] : coverageGaps(EXPOSED_TOOLS, tools);
-for (const gap of gaps) console.log(`FAIL  ${gap}`);
-process.exit(passed.size === tools.size && gaps.length === 0 ? 0 : 1);
+  try {
+    const src = sources(client, options);
+    const seed = await seeds(src, options.runId);
+    const verdicts: Verdict[] = [];
+    for (const c of CASES.filter((c) => !only || c.tool === only)) {
+      verdicts.push(await check(src, c, seed));
+    }
+    return verdicts;
+  } finally {
+    await client.close();
+  }
+}
+
+/** Print the verdict table and summary; true when the run passes. */
+export function report(verdicts: Verdict[], only?: string): boolean {
+  const width = Math.max(...verdicts.map((v) => v.label.length));
+  for (const v of verdicts)
+    console.log(
+      `${v.status}  ${v.label.padEnd(width)}  vs ${v.baseline}${v.detail ? `  ${v.detail}` : ""}`,
+    );
+  const tools = new Set(verdicts.map((v) => v.tool));
+  const passed = new Set(
+    [...tools].filter((t) =>
+      verdicts.filter((v) => v.tool === t).every((v) => v.status === "PASS"),
+    ),
+  );
+  console.log(
+    `\n${passed.size} of ${tools.size} tools PASS (${verdicts.filter((v) => v.baseline === "cli" && v.status === "PASS").length} cli rows, ${verdicts.filter((v) => v.baseline === "http" && v.status === "PASS").length} http rows)`,
+  );
+  // A full run must give every exposed tool a verdict, and only exposed tools.
+  const gaps = only ? [] : coverageGaps(EXPOSED_TOOLS, tools);
+  for (const gap of gaps) console.log(`FAIL  ${gap}`);
+  return passed.size === tools.size && gaps.length === 0;
+}
+
+async function main() {
+  const { values } = parseArgs({
+    // pnpm forwards a `--` separator; it is not one of ours.
+    args: process.argv.slice(2).filter((arg) => arg !== "--"),
+    options: {
+      url: { type: "string" },
+      key: { type: "string", default: process.env.TRACEROOT_API_KEY },
+      host: { type: "string", default: process.env.TRACEROOT_HOST_URL },
+      only: { type: "string" },
+      "run-id": { type: "string", default: process.env.PARITY_RUN_ID },
+    },
+  });
+  const { url, key, host, only } = values;
+  if (!url || !key || !host) {
+    throw new Error(
+      "--url, --key (or TRACEROOT_API_KEY) and --host (or TRACEROOT_HOST_URL) are required",
+    );
+  }
+  const verdicts = await runParity({ url, key, host, only, runId: values["run-id"] });
+  process.exit(report(verdicts, only) ? 0 : 1);
+}
+
+// `vite-node --script` puts this file in argv[1]; importing it runs nothing.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();
