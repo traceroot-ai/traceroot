@@ -1,7 +1,8 @@
 -- +goose Up
 
 -- Let the spans view take the trace IDs a query filters on, and apply them inside
--- the dedup subquery, beside the project and time bounds.
+-- the dedup subquery, beside the project and time bounds, and in both evaluation
+-- sub-selects.
 --
 -- The view dedups before any caller filter (see 012), and ClickHouse cannot push a
 -- predicate past LIMIT BY, so a query filtering on trace_id read every span of the
@@ -14,6 +15,12 @@
 -- version of a kept span wins. A column outside the key, such as source, can differ
 -- between versions and would change the winner, which is why the row filters stay
 -- outside the dedup.
+--
+-- The evaluation sub-selects take the same list, so a single-trace query does not
+-- read the project's evaluation flags for every other trace. That is exact too: every
+-- row the view returns already carries a listed trace_id, and whether one trace is an
+-- evaluation trace does not depend on the others. They stay unbounded in time (see
+-- 012).
 --
 -- `trace_id IN {trace_ids}` rather than has(): has() does not use the primary key,
 -- so it reads the same granules as no filter at all.
@@ -78,8 +85,10 @@ FROM
 WHERE source = 'user'
   AND trace_id NOT IN (
       SELECT trace_id FROM traces WHERE project_id = {project_id:String} AND is_evaluation = 1
+        AND (empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})
       UNION DISTINCT
       SELECT trace_id FROM spans  WHERE project_id = {project_id:String} AND is_evaluation = 1
+        AND (empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})
   );
 
 -- +goose Down

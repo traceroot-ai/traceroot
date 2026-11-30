@@ -45,7 +45,8 @@ ERROR_TYPE_MIGRATION = MIGRATIONS_DIR / "015_add_error_type_to_public_spans_view
 # The migration that replaced the spans view to take the trace IDs a query filters on.
 TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "017_add_trace_ids_to_public_spans_view.sql"
 
-# The one predicate 017 adds, inside the spans view's dedup subquery.
+# The predicate 017 adds to the spans view: inside the dedup subquery and in both
+# evaluation sub-selects.
 TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
 
 # Every contract table paired with the view it rewrites to, for per-view parametrizing.
@@ -168,6 +169,16 @@ def _conjuncts(select: exp.Select) -> list[exp.Expression]:
 
 def _predicate(text: str) -> exp.Expression:
     return sqlglot.parse_one(f"SELECT 1 WHERE {text}", read="clickhouse").args["where"].this
+
+
+def _narrow_to_trace_ids(select: exp.Select) -> None:
+    """AND 017's trace_ids predicate onto *select*'s WHERE, in place."""
+    select.set(
+        "where",
+        exp.Where(
+            this=exp.And(this=select.args["where"].this, expression=_predicate(TRACE_IDS_PREDICATE))
+        ),
+    )
 
 
 def test_migration_exists(text):
@@ -502,14 +513,19 @@ def test_error_type_migration_replaces_the_spans_view_and_down_restores_it():
         assert TABLE_VIEW_MAP["traces"] not in section
 
 
-def test_trace_ids_migration_narrows_the_dedup_scan_and_down_restores_it():
-    """017 adds one predicate to the spans view and nothing else.
+def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it():
+    """017 adds one predicate to the spans view, in three places, and nothing else.
 
-    It sits inside the dedup subquery, beside the project and time bounds, so the sort
+    Inside the dedup subquery it sits beside the project and time bounds, so the sort
     key can prune on it. That is exact only because the dedup key contains `trace_id`:
     every version of a span shares its trace, so filtering on it first cannot change
     which version wins. Anything else moved inside would, which is why the rest of the
-    body has to be 015's exactly. Down puts back 015's view, definer clause included.
+    body has to be 015's exactly.
+
+    It is also in both evaluation sub-selects, so they prune too. That is exact because
+    every row the view returns already carries one of the listed IDs, and a trace's
+    membership in the exclusion set does not depend on the other traces in it. Down
+    puts back 015's view, definer clause included.
     """
     up, down = _sections(TRACE_IDS_MIGRATION)
     previous, _ = _sections(ERROR_TYPE_MIGRATION)
@@ -528,15 +544,14 @@ def test_trace_ids_migration_narrows_the_dedup_scan_and_down_restores_it():
     assert _view_select(restored, view) == original, "017 Down is not the 015 spans view"
 
     expected = original.copy()
-    inner = expected.args["from"].this.this
-    inner.set(
-        "where",
-        exp.Where(
-            this=exp.And(this=inner.args["where"].this, expression=_predicate(TRACE_IDS_PREDICATE))
-        ),
-    )
+    _narrow_to_trace_ids(expected.args["from"].this.this)
+    exclusions = list(expected.args["where"].find_all(exp.Select))
+    assert len(exclusions) == 2, "015's spans view has two evaluation sub-selects"
+    for exclusion in exclusions:
+        _narrow_to_trace_ids(exclusion)
     assert _view_select(replaced, view) == expected, (
-        "017 Up must be 015's spans view plus the trace_ids predicate inside the dedup"
+        "017 Up must be 015's spans view plus the trace_ids predicate inside the dedup and"
+        " in both evaluation sub-selects"
     )
     assert f"\n      AND {TRACE_IDS_PREDICATE}\n    ORDER BY ch_update_time DESC\n" in replaced
     assert replaced.index("{trace_ids:Array(String)}") < replaced.index("LIMIT 1 BY")
@@ -633,8 +648,12 @@ def test_view_applies_the_contract_row_filters_to_the_deduped_row(text, table, v
 @pytest.mark.parametrize("table,view", VIEWS)
 def test_view_applies_the_contract_evaluation_exclusion(text, table, view):
     """The exclusion is compared as a whole expression, so both halves of the union, the
-    project scope inside each, and the membership shape all have to match the contract."""
+    project scope inside each, and the membership shape all have to match the contract.
+    The spans view also narrows both halves to the trace IDs a query names (017)."""
     exclusion = _predicate(VIEW_EVALUATION_EXCLUSION)
+    if view == TABLE_VIEW_MAP["spans"]:
+        for half in exclusion.find_all(exp.Select):
+            _narrow_to_trace_ids(half)
     assert exclusion in _conjuncts(_view_select(text, view)), (
         f"{view} does not apply the contract's evaluation exclusion"
     )
