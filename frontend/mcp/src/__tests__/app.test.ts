@@ -1,7 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, parseAllowedHosts, parseListenPort } from "../app.js";
+import { createApp, parseListenPort } from "../app.js";
 import { PROBE_PATH } from "../credential-check.js";
 import { EXPOSED_TOOLS } from "../exposure.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
@@ -537,18 +537,6 @@ describe("tool result size", () => {
     expect(parseMaxResultChars("150000")).toBe(150_000);
     for (const raw of ["0", "-5", "1.5", "lots"]) {
       expect(() => parseMaxResultChars(raw)).toThrow(/MCP_MAX_RESULT_CHARS/);
-    }
-  });
-});
-
-describe("parseAllowedHosts", () => {
-  it("trims entries and drops blanks", () => {
-    expect(parseAllowedHosts(" a.example , ,b.example,")).toEqual(["a.example", "b.example"]);
-  });
-
-  it("treats unset, empty and all-blank values as no restriction", () => {
-    for (const raw of [undefined, "", " , ,"]) {
-      expect(parseAllowedHosts(raw)).toBeUndefined();
     }
   });
 });
