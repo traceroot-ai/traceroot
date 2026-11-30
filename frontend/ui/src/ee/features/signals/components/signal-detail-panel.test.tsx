@@ -415,6 +415,8 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     expect(screen.getByRole("heading", { name: "Example traces" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Count over time" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Affected traces" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Root Cause Analysis" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /root cause analysis/i })).toBeNull();
     const summary = screen.getByText(
       (_, el) => el?.tagName === "P" && /^3 example traces/.test(el.textContent ?? ""),
     );
@@ -436,6 +438,7 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     expect(useLoopRuns).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Example traces" })).toBeTruthy();
     expect(screen.queryByText(/affected/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Root Cause Analysis" })).toBeNull();
   });
 
   it("keeps the affected share for a detector's signal", () => {
@@ -443,6 +446,7 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     renderPanel();
     expect(screen.getByRole("heading", { name: "Count over time" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Affected traces" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Root Cause Analysis" })).toBeTruthy();
     expect(screen.getByText(/1 of 4 traces affected/)).toBeTruthy();
     expect(chart.rows).toEqual([
       ["2026-01-01", "Affected", 1],
