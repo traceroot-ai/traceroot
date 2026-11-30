@@ -149,11 +149,22 @@ describe("parity cases", () => {
     },
   );
 
-  it("skips a case whose seed is missing rather than calling with undefined", () => {
-    const bare: Seeds = { start: seeds.start, end: seeds.end };
-    for (const c of CASES) {
+  // Every leaf of a built call, found by walking it rather than serialising it
+  // (JSON.stringify drops an undefined property).
+  const leaves = (value: unknown): unknown[] =>
+    value !== null && typeof value === "object" ? Object.values(value).flatMap(leaves) : [value];
+
+  it.each(CASES.map((c) => [c.label, c] as const))(
+    "%s is skipped, or unchanged, when the seeds are missing",
+    (_label, c) => {
+      const bare: Seeds = { start: seeds.start, end: seeds.end };
       const args = c.args(bare);
-      if (args !== null) expect(JSON.stringify(args)).not.toContain("undefined");
-    }
-  });
+      // A case either needs a seed, and then returns null so it is skipped, or
+      // never used one, and then builds exactly the same call.
+      if (args !== null) {
+        expect(args).toEqual(c.args(seeds));
+        expect(leaves(args)).not.toContain(undefined);
+      }
+    },
+  );
 });
