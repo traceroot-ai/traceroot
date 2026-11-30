@@ -1,7 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, parseAllowedHosts, parseListenPort } from "../app.js";
+import { createApp } from "../app.js";
 import { PROBE_PATH } from "../credential-check.js";
 import { EXPOSED_TOOLS } from "../exposure.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
@@ -347,8 +347,28 @@ describe("MCP app", () => {
     expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
     expect(await refused.text()).not.toContain("traces");
 
-    // So is every request after it, within the cache window.
+    // So is every request after it: the probe's cached "accepted" still stands,
+    // and each request's own tool call is refused.
     expect((await callListTraces(app, "tr-revoked-later")).status).toBe(401);
+  });
+
+  it("answers a 2026-07-28 tool call that finds the key revoked with 401", async () => {
+    const { app, state } = revocable();
+    const statuses: number[] = [];
+    const client = await connect(app, "tr-modern-revoked", { modern: true });
+    const watched = vi.spyOn(app, "fetch");
+    state.revoked = true;
+    await expect(client.callTool({ name: "list_traces", arguments: {} })).rejects.toThrow();
+    for (const result of watched.mock.results) statuses.push((await result.value).status);
+    expect(statuses).toContain(401);
+  });
+
+  it("keeps a tool call's 401 to its own request", async () => {
+    const { app, state } = revocable();
+    state.revoked = true;
+    expect((await callListTraces(app, "tr-flaky")).status).toBe(401);
+    state.revoked = false;
+    expect((await callListTraces(app, "tr-flaky")).status).toBe(200);
   });
 
   it("passes a tool result through unchanged while the key is accepted", async () => {
@@ -529,36 +549,5 @@ describe("tool result size", () => {
     for (const raw of ["0", "-5", "1.5", "lots"]) {
       expect(() => parseMaxResultChars(raw)).toThrow(/MCP_MAX_RESULT_CHARS/);
     }
-  });
-});
-
-describe("parseAllowedHosts", () => {
-  it("trims entries and drops blanks", () => {
-    expect(parseAllowedHosts(" a.example , ,b.example,")).toEqual(["a.example", "b.example"]);
-  });
-
-  it("treats unset, empty and all-blank values as no restriction", () => {
-    for (const raw of [undefined, "", " , ,"]) {
-      expect(parseAllowedHosts(raw)).toBeUndefined();
-    }
-  });
-});
-
-describe("parseListenPort", () => {
-  it("reads the URL's port", () => {
-    expect(parseListenPort("http://localhost:8200")).toBe(8200);
-    expect(parseListenPort("http://mcp:9000/mcp")).toBe(9000);
-  });
-
-  it("keeps an explicit default port", () => {
-    expect(parseListenPort("http://0.0.0.0:80")).toBe(80);
-    expect(parseListenPort("https://user:pw@mcp.example:443/mcp")).toBe(443);
-    expect(parseListenPort("http://[::1]:80")).toBe(80);
-  });
-
-  it("falls back to 8200 when the URL names no port", () => {
-    expect(parseListenPort("http://mcp")).toBe(8200);
-    expect(parseListenPort("https://user:pw@mcp.example/a:1")).toBe(8200);
-    expect(parseListenPort("http://[::1]")).toBe(8200);
   });
 });

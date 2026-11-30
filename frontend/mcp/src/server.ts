@@ -54,14 +54,6 @@ export interface ServerConfig {
 /** The fields of a telemetry record that the call itself decides. */
 type CallOutcome = McpCallReport & Pick<ToolCallRecord, "unwrappedArguments">;
 
-/** Per-request hooks around the caller's credential. */
-export interface RequestHooks {
-  /** Called when the backend answers a tool call 401: the credential stopped working. */
-  onUnauthorized?: () => void;
-  /** The request's User-Agent, for telemetry when the client names itself nowhere else. */
-  userAgent?: string;
-}
-
 /**
  * `MCP_MAX_RESULT_CHARS` as a positive integer; unset or blank keeps the
  * adapter's default. Anything else fails at startup rather than serving
@@ -127,17 +119,18 @@ export const TOOLS: readonly McpTool[] = exposedEntries().map((entry) =>
  * Build the server for one request. The caller's credential is forwarded
  * unchanged as the backend's bearer; the backend validates it and scopes the
  * call to the key's project, so nothing here holds or checks a credential.
+ * `userAgent` is for telemetry when the client names itself nowhere else.
  */
 export function createServer(
   authorization: string,
   config: ServerConfig,
-  hooks: RequestHooks = {},
+  userAgent?: string,
 ): McpServer {
   const client = new ApiClient({
     baseUrl: config.backendUrl,
     headers: { Authorization: authorization },
     timeoutMs: config.timeoutMs,
-    fetchImpl: watchUnauthorized(config.fetchImpl, hooks.onUnauthorized),
+    fetchImpl: config.fetchImpl,
   });
   const server = new McpServer(
     { name: "traceroot", version: "0.0.1" },
@@ -153,7 +146,7 @@ export function createServer(
       tool,
       clientName: peer?.name,
       clientVersion: peer?.version,
-      userAgent: peer ? undefined : hooks.userAgent?.slice(0, 200),
+      userAgent: peer ? undefined : userAgent?.slice(0, 200),
       startTimeMs,
       durationMs: Date.now() - startTimeMs,
       ...outcome,
@@ -199,21 +192,4 @@ export function createServer(
     );
   }
   return server;
-}
-
-/**
- * Wrap fetch to report a 401 from the backend. The tool result is already on
- * its way as an error by then (the response status is committed before a tool
- * runs), so the report is what turns the next request into a 401.
- */
-function watchUnauthorized(
-  fetchImpl: typeof fetch | undefined,
-  onUnauthorized: (() => void) | undefined,
-): typeof fetch | undefined {
-  if (!onUnauthorized) return fetchImpl;
-  return async (input, init) => {
-    const response = await (fetchImpl ?? fetch)(input, init);
-    if (response.status === 401) onUnauthorized();
-    return response;
-  };
 }

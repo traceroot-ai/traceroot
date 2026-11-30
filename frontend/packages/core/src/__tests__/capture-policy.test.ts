@@ -696,8 +696,32 @@ describe("CREDENTIAL_KEY", () => {
     "monkey",
     "author",
     "session_id",
+    "next_cursor",
+    "next_page_token",
+    "pageToken",
   ])("%s is not a credential", (key) => {
     expect(CREDENTIAL_KEY.test(key)).toBe(false);
+  });
+});
+
+describe("paging cursors", () => {
+  const page = {
+    data: [{ id: "cmh3xk2a90001qz8l5d2e7f4g" }],
+    next_cursor: "cmh3xk2a90001qz8l5d2e7f4g",
+    next_page_token: "c2tpcC0xMDA",
+    access_token: "review-dummy-secret",
+  };
+
+  it("keeps a page's cursor readable so the caller can fetch the next page", () => {
+    expect(redactValue(page)).toEqual({ ...page, access_token: "[REDACTED]" });
+    const stored = applyCapturePolicy(
+      { toolName: "list_datasets", args: {}, result: page, keepOutput: true },
+      { spentBytes: 0 },
+    ).result;
+    const text = typeof stored === "string" ? stored : JSON.stringify(stored);
+    expect(text).toContain('"next_cursor":"cmh3xk2a90001qz8l5d2e7f4g"');
+    expect(text).toContain('"next_page_token":"c2tpcC0xMDA"');
+    expect(text).not.toContain("review-dummy-secret");
   });
 });
 
