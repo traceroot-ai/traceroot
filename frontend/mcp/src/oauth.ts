@@ -13,23 +13,63 @@ import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 export interface OAuthConfig {
   /** This endpoint's public URL, as an assistant addresses it (the token audience). */
   resourceUrl: string;
-  /** Issuer URL of the authorization server the user signs in with. */
-  authorizationServer: string;
+  /** Where the web app, the authorization server, answers from this server. */
+  webUrl: string;
 }
 
 /** Both values set means OAuth is on; either missing leaves the server key-only. */
 export function parseOAuthConfig(env: {
   MCP_RESOURCE_URL?: string;
-  MCP_OAUTH_ISSUER?: string;
+  TRACEROOT_UI_URL?: string;
 }): OAuthConfig | undefined {
   const resourceUrl = (env.MCP_RESOURCE_URL ?? "").trim();
-  const authorizationServer = (env.MCP_OAUTH_ISSUER ?? "").trim();
-  if (!resourceUrl || !authorizationServer) return undefined;
+  const webUrl = (env.TRACEROOT_UI_URL ?? "").trim();
+  if (!resourceUrl || !webUrl) return undefined;
   // Fail at startup on a malformed value rather than serving broken metadata.
   const problem = resourceUrlProblem(resourceUrl);
   if (problem) throw new Error(`MCP_RESOURCE_URL ${JSON.stringify(resourceUrl)} ${problem}`);
-  new URL(authorizationServer);
-  return { resourceUrl, authorizationServer };
+  new URL(webUrl);
+  return { resourceUrl, webUrl };
+}
+
+/** Where web serves RFC 8414 metadata for its issuer, `<web>/api/auth`. */
+const AUTHORIZATION_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server/api/auth";
+
+/**
+ * The authorization server's issuer, read from web's own metadata so it is
+ * never configured twice. Read on first use and kept; while web does not
+ * answer, each call asks again and resolves undefined.
+ */
+export function issuerLookup(
+  webUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): () => Promise<string | undefined> {
+  let pending: Promise<string | undefined> | undefined;
+  return () => {
+    pending ??= fetchIssuer(webUrl, fetchImpl).then((issuer) => {
+      if (issuer === undefined) pending = undefined;
+      return issuer;
+    });
+    return pending;
+  };
+}
+
+async function fetchIssuer(webUrl: string, fetchImpl: typeof fetch): Promise<string | undefined> {
+  const url = new URL(AUTHORIZATION_SERVER_METADATA_PATH, webUrl).toString();
+  let failure: string;
+  try {
+    const response = await fetchImpl(url, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const metadata = (await response.json().catch(() => null)) as { issuer?: unknown } | null;
+    if (response.ok && typeof metadata?.issuer === "string") return metadata.issuer;
+    failure = `HTTP ${response.status} without an issuer`;
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  console.error(`OAuth issuer lookup at ${url} failed (${failure}); sign-in is unavailable`);
+  return undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -73,10 +113,10 @@ export function resourceMetadataUrl(config: OAuthConfig): string {
   return new URL(resourceMetadataPath(config), config.resourceUrl).toString();
 }
 
-export function protectedResourceMetadata(config: OAuthConfig) {
+export function protectedResourceMetadata(config: OAuthConfig, issuer: string) {
   return {
     resource: config.resourceUrl,
-    authorization_servers: [config.authorizationServer],
+    authorization_servers: [issuer],
     scopes_supported: MCP_OAUTH_SCOPES,
     bearer_methods_supported: ["header"],
     resource_name: "TraceRoot MCP",
