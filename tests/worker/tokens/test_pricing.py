@@ -209,6 +209,10 @@ GLM_MODEL_CASES = [
     ("glm-5-3-flashx", "glm-5.3-flashx"),
     ("zai/glm-5.3-flashx", "glm-5.3-flashx"),
     ("z-ai/glm-5.3-flashx", "glm-5.3-flashx"),
+    ("glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("glm-5-3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("zai/glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("z-ai/glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
     ("glm-5.2", "glm-5.2"),
     ("glm-5-2", "glm-5.2"),
     ("zai/glm-5.2", "glm-5.2"),
@@ -243,6 +247,7 @@ GLM_NON_MATCHES = [
     ("glm-5", "glm-5-3"),
     ("glm-5.3-flash", "glm-5.3-flashx"),
     ("glm-5.3-flashx", "glm-5.3-flashx-legal"),
+    ("glm-5.3-flashx-legal", "glm-5.3-flashx"),
 ]
 
 XAI_MODEL_CASES = [
@@ -1039,6 +1044,18 @@ class TestGlm53FlashxPublishedPrices:
 
     def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "glm-5.3-flashx")
+        assert entry["prices"]["input"] == pytest.approx(3.7e-07)  # $0.37 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+
+
+class TestGlm53FlashxLegalPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.3-flashx-legal")
         assert entry["prices"]["input"] == pytest.approx(3.7e-07)  # $0.37 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens

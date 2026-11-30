@@ -1433,6 +1433,18 @@
     }
   },
   {
+    "id": "tr-glm-5-3-flashx-legal",
+    "modelName": "glm-5.3-flashx-legal",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx-legal$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-5-2",
     "modelName": "glm-5.2",
     "matchPattern": "(?i)^(zai\\/)?glm-5[.-]2(-[\\d-]+)?$",
