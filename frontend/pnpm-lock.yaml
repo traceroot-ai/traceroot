@@ -163,6 +163,9 @@ importers:
         specifier: ^4.13.16
         version: 4.13.18
     devDependencies:
+      '@cfworker/json-schema':
+        specifier: ^4.1.6
+        version: 4.1.6
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
