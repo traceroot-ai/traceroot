@@ -1,10 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
-import { CredentialCheck } from "./credential-check.js";
+import { CredentialCheck, INVALID_DETAIL } from "./credential-check.js";
 import {
   challenge,
-  isExpiredJwt,
   protectedResourceMetadata,
   resourceMetadataPath,
   type OAuthConfig,
@@ -82,16 +82,28 @@ export function createApp(config: AppConfig): Hono {
     fetchImpl: config.fetchImpl,
     ttlMs: config.credentialTtlMs,
   });
+  // Whether the backend answered one of this request's tool calls 401.
+  const toolCallRefused = new AsyncLocalStorage<{ refused: boolean }>();
+  const backendFetch = config.fetchImpl ?? fetch;
+  const serverConfig: ServerConfig = {
+    ...config,
+    fetchImpl: async (input, init) => {
+      const response = await backendFetch(input, init);
+      if (response.status === 401) {
+        const seen = toolCallRefused.getStore();
+        if (seen) seen.refused = true;
+      }
+      return response;
+    },
+  };
   const mcp = createMcpHonoApp({ host: "0.0.0.0", allowedHosts: config.allowedHosts });
   const handler = createMcpHandler((ctx) => {
-    const authorization = ctx.requestInfo?.headers.get("authorization") ?? "";
-    const bearer = bearerOf(authorization);
-    return createServer(authorization, config, {
-      // A credential revoked since its check: the request that saw it is
-      // answered with 401 (below), and so is every request after it.
-      onUnauthorized: bearer ? () => credentials.markInvalid(bearer) : undefined,
-      userAgent: ctx.requestInfo?.headers.get("user-agent") ?? undefined,
-    });
+    const headers = ctx.requestInfo?.headers;
+    return createServer(
+      headers?.get("authorization") ?? "",
+      serverConfig,
+      headers?.get("user-agent") ?? undefined,
+    );
   });
   mcp.all("/mcp", (c) => handler.fetch(c.req.raw));
 
@@ -122,45 +134,46 @@ export function createApp(config: AppConfig): Hono {
     );
   }
 
+  /**
+   * The one 401: a missing credential gets the challenge that points at sign-in,
+   * a refused one `invalid_token`, which makes a client refresh or sign in again.
+   */
+  const unauthorized = (refusal?: string) =>
+    Response.json(
+      { error: refusal ?? "Missing bearer credential" },
+      {
+        status: 401,
+        headers: {
+          "WWW-Authenticate": challenge(
+            oauth,
+            refusal ? { code: "invalid_token", description: refusal } : undefined,
+          ),
+        },
+      },
+    );
+
   app.all("/mcp", async (c) => {
     const bearer = bearerOf(c.req.header("authorization") ?? "");
-    if (!bearer) {
-      return c.json({ error: "Missing bearer credential" }, 401, {
-        "WWW-Authenticate": challenge(oauth),
-      });
-    }
-    // An expired OAuth token gets the 401 that tells a client to refresh it.
-    if (oauth && isExpiredJwt(bearer)) {
-      return c.json({ error: "The access token expired" }, 401, {
-        "WWW-Authenticate": challenge(oauth, {
-          code: "invalid_token",
-          description: "The access token expired",
-        }),
-      });
-    }
-    // A credential the backend refuses gets the 401 that sends a client back to
-    // refresh or sign in. When the backend gives no answer (an outage), the
-    // request goes on: the backend still checks every tool call, and an outage is
-    // not a reason to make the user sign in again.
-    const refuse = (detail: string) =>
-      c.json({ error: detail }, 401, {
-        "WWW-Authenticate": challenge(oauth, { code: "invalid_token", description: detail }),
-      });
+    if (!bearer) return unauthorized();
+    // When the backend gives no answer (an outage) the request goes on: the
+    // backend still checks every tool call, and an outage is not a reason to
+    // make the user sign in again.
     const verdict = await credentials.check(bearer);
-    if (verdict.status === "invalid") return refuse(verdict.detail);
+    if (verdict.status === "invalid") return unauthorized(verdict.detail);
 
-    const response = await mcp.fetch(c.req.raw);
-    if (c.req.method !== "POST" || response.status !== 200) return response;
-    // A verdict is cached for a while, so a credential revoked since its check
-    // passes it, and the backend refuses the tool call instead. The SDK reports
-    // that as a tool error in a 200, which a client does not read as "sign in
-    // again". So the body is read to its end (a stateless POST's event stream
-    // closes after its one result) and, if a tool call found the credential
-    // refused, this request is answered with the 401 instead.
-    const body = await response.arrayBuffer();
-    const refused = credentials.invalidVerdict(bearer);
-    if (refused) return refuse(refused.detail);
-    return new Response(body, response);
+    const seen = { refused: false };
+    return toolCallRefused.run(seen, async () => {
+      const response = await mcp.fetch(c.req.raw);
+      if (c.req.method !== "POST" || response.status !== 200) return response;
+      // A cached verdict can be stale: a credential revoked since its check
+      // passes it, and the backend refuses the tool call instead. The SDK
+      // reports that as a tool error in a 200, which a client does not read as
+      // "sign in again", so the body is read to its end (a stateless POST's
+      // stream closes after its one result) and a refusal becomes the 401.
+      const body = await response.arrayBuffer();
+      if (seen.refused) return unauthorized(INVALID_DETAIL);
+      return new Response(body, response);
+    });
   });
   return app;
 }

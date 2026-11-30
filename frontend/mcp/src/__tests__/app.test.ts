@@ -347,8 +347,17 @@ describe("MCP app", () => {
     expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
     expect(await refused.text()).not.toContain("traces");
 
-    // So is every request after it, within the cache window.
+    // So is every request after it: the probe's cached "accepted" still stands,
+    // and each request's own tool call is refused.
     expect((await callListTraces(app, "tr-revoked-later")).status).toBe(401);
+  });
+
+  it("keeps a tool call's 401 to its own request", async () => {
+    const { app, state } = revocable();
+    state.revoked = true;
+    expect((await callListTraces(app, "tr-flaky")).status).toBe(401);
+    state.revoked = false;
+    expect((await callListTraces(app, "tr-flaky")).status).toBe(200);
   });
 
   it("passes a tool result through unchanged while the key is accepted", async () => {

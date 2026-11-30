@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, parseVerificationTokens } from "../app.js";
 import {
   challenge,
-  isExpiredJwt,
   parseOAuthConfig,
   protectedResourceMetadata,
   resourceMetadataPath,
@@ -90,23 +89,6 @@ describe("challenge", () => {
   });
 });
 
-describe("isExpiredJwt", () => {
-  const now = 1_700_000_000_000;
-
-  it("is true only for a JWT whose exp has passed", () => {
-    expect(isExpiredJwt(jwt({ exp: now / 1000 - 1 }), now)).toBe(true);
-    expect(isExpiredJwt(jwt({ exp: now / 1000 + 60 }), now)).toBe(false);
-  });
-
-  it("leaves everything else to the backend", () => {
-    expect(isExpiredJwt("tr-abc", now)).toBe(false);
-    expect(isExpiredJwt("a.b", now)).toBe(false);
-    expect(isExpiredJwt("a.!!!.c", now)).toBe(false);
-    expect(isExpiredJwt(jwt({}), now)).toBe(false);
-    expect(isExpiredJwt(jwt({ exp: "soon" }), now)).toBe(false);
-  });
-});
-
 describe("the endpoint", () => {
   let backendStatus = 200;
   const fetchImpl = vi.fn(async () => {
@@ -164,17 +146,6 @@ describe("the endpoint", () => {
     const response = await post(make());
     expect(response.status).toBe(401);
     expect(response.headers.get("www-authenticate")).toBe("Bearer");
-  });
-
-  it("answers an expired OAuth token with invalid_token so the client refreshes", async () => {
-    const response = await post(make(OAUTH), `Bearer ${jwt({ exp: 1 })}`);
-    expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toContain('error="invalid_token"');
-  });
-
-  it("does not look at expiry when OAuth is off", async () => {
-    const response = await post(make(), `Bearer ${jwt({ exp: 1 })}`);
-    expect(response.status).not.toBe(401);
   });
 
   it("lets an unexpired token and an API key through to the backend", async () => {

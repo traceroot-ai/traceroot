@@ -130,12 +130,11 @@ chosen at consent, and that the connection has not been revoked. API keys keep
 working.
 
 Before a request reaches the SDK, the server asks rest about its bearer
-(`GET /api/v1/public/sql/schema`, which takes every credential without a project)
-and answers a refused one with `401` and `WWW-Authenticate: Bearer
-error="invalid_token"`, which is what makes a client refresh or sign in again.
-The verdict is cached for 30 seconds by a hash of the credential, so a revoked
-connection is refused within that window; a tool call that rest answers 401 also
-marks the credential refused at once. A credential rest accepts but refuses for
+(`GET /api/v1/public/whoami/check`, which runs the tools' own auth) and answers a
+refused one with `401` and `WWW-Authenticate: Bearer error="invalid_token"`,
+which is what makes a client refresh or sign in again. The verdict is cached for
+30 seconds by a hash of the credential; within that window a request whose tool
+call rest answers 401 is itself answered with that `401`. A credential rest accepts but refuses for
 another reason (403, no access to the project) is let through, so the tool
 results say why. If rest does not answer, the request is let through too: rest
 still checks every tool call.
