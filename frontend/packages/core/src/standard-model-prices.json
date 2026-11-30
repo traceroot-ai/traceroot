@@ -1541,6 +1541,18 @@
     }
   },
   {
+    "id": "tr-glm-4-6v",
+    "modelName": "glm-4.6v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.6v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000003,
+      "output": 0.0000009,
+      "cacheRead": 0.00000005,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5",
     "modelName": "glm-4.5",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5(-[\\d-]+)?$",
