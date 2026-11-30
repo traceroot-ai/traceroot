@@ -30,6 +30,7 @@ Key sqlglot empirical findings (confirmed before writing tests)
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -585,6 +586,17 @@ def _view_calls(rendered: str, view: str) -> list[str]:
     return calls
 
 
+def _view_calls_by_alias(rendered: str, view: str) -> dict[str, str]:
+    """Map each alias to its ``view(...)`` call, so a test can tell the two sides apart."""
+    by_alias = {}
+    for call in _view_calls(rendered, view):
+        after = rendered[rendered.index(call) + len(call) :]
+        match = re.match(r"\s+AS\s+(\w+)", after)
+        assert match, f"{view} call has no alias in {rendered}"
+        by_alias[match.group(1)] = call
+    return by_alias
+
+
 # A view argument has to be a constant, so none of these can become a bound:
 # a column belongs to a row, and a subquery would be spliced into the call
 # un-rewritten. They used to leave that side open and run anyway, which is the
@@ -951,10 +963,12 @@ class TestTimeRange:
         # child's window, so every parent that started before it silently
         # vanished from the join instead of being returned.
         rendered, _ = scope_and_render(sql, PID)
-        calls = _view_calls(rendered, "spans_public_v1")
-        assert len(calls) == 2
-        assert sorted("'2026-09-01'" in call for call in calls) == [False, True]
-        assert sum("'1900-01-01 00:00:00.000'" in call for call in calls) == 1
+        by_alias = _view_calls_by_alias(rendered, "spans_public_v1")
+        assert set(by_alias) == {"spans", "p"}
+        assert "'2026-09-01'" in by_alias["spans"]
+        assert "'1900-01-01 00:00:00.000'" not in by_alias["spans"]
+        assert "'2026-09-01'" not in by_alias["p"]
+        assert "'1900-01-01 00:00:00.000'" in by_alias["p"]
 
     def test_a_derived_table_that_takes_the_bare_name_keeps_it(self) -> None:
         # Here ``spans`` names the derived table, so the predicate belongs to it
