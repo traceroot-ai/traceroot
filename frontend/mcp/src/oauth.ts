@@ -8,14 +8,7 @@
  * verifies it (see credential-check.ts for how its verdict becomes a 401).
  */
 
-/** The scope this server needs: read access to one project's data. */
-export const MCP_READ_SCOPE = "mcp:read";
-/**
- * Lets a client keep the connection with a refresh token instead of sending the
- * user back through sign-in. Grants no access of its own. Listed so the scopes
- * advertised here are the ones the authorization server advertises.
- */
-export const REFRESH_SCOPE = "offline_access";
+import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 
 export interface OAuthConfig {
   /** This endpoint's public URL, as an assistant addresses it (the token audience). */
@@ -84,7 +77,7 @@ export function protectedResourceMetadata(config: OAuthConfig) {
   return {
     resource: config.resourceUrl,
     authorization_servers: [config.authorizationServer],
-    scopes_supported: [MCP_READ_SCOPE, REFRESH_SCOPE],
+    scopes_supported: MCP_OAUTH_SCOPES,
     bearer_methods_supported: ["header"],
     resource_name: "TraceRoot MCP",
   };
@@ -108,7 +101,7 @@ export function challenge(
     params.push(`resource_metadata="${resourceMetadataUrl(config)}"`);
     // offline_access too: a client that asks for exactly these scopes still gets
     // a refresh token, so it can keep the connection past the first hour.
-    if (!error) params.push(`scope="${MCP_READ_SCOPE} ${REFRESH_SCOPE}"`);
+    if (!error) params.push(`scope="${MCP_OAUTH_SCOPES.join(" ")}"`);
   }
   return params.length > 0 ? `Bearer ${params.join(", ")}` : "Bearer";
 }
