@@ -12,7 +12,7 @@
  * self-reported name and version, timing, outcome and sizes are all it has.
  */
 import { randomBytes } from "node:crypto";
-import type { McpErrorKind } from "@traceroot-ai/tools";
+import type { McpErrorKind } from "./tool.js";
 
 /** One finished tool call. */
 export interface ToolCallRecord {

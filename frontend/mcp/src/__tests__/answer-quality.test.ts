@@ -65,7 +65,7 @@ describe("argument errors", () => {
     const result = await client.callTool({ name: "list_traces", arguments: { limit: "abc" } });
     expect(result.isError).toBe(true);
     const text = textOf(result);
-    expect(text).toMatch(/^Invalid arguments for list_traces:/);
+    expect(text).toContain("Invalid arguments for tool list_traces: 1 problem:\n");
     expect(text).toContain('- limit: expected integer, got string "abc"');
     expect(text).toContain("list_traces takes one flat JSON object: {");
     expect(text).toContain('"limit": integer');
