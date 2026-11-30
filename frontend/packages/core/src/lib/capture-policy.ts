@@ -99,9 +99,10 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
 // above — no bare `key` — because a false positive here silently blanks an
 // entire args field (e.g. a tool's ordinary `sort_key` or `session_id`
 // argument), not just a substring of logged text. Token counts never match:
-// they end in `tokens` or `count`.
+// they end in `tokens` or `count`, and neither do paging tokens (`next_page_token`,
+// `pageToken`), which a caller must read back to fetch the next page.
 export const CREDENTIAL_KEY =
-  /(?:password|passwd|passphrase|pwd|secret|token|(?:api|private|access|secret|signing|encryption)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
+  /(?:password|passwd|passphrase|pwd|secret|(?<!page[_.-]?)token|(?:api|private|access|secret|signing|encryption)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
 
 /** Counts the values a redaction pass replaced. */
 export interface RedactionTally {
