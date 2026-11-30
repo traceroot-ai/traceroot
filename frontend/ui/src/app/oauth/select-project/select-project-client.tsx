@@ -7,6 +7,7 @@ import { hasMinRole, Role } from "@traceroot/core";
 import { authClient } from "@/lib/auth-client";
 import { createProject } from "@/lib/api/projects";
 import { setProjectSelection } from "@/lib/api/oauth";
+import { AuthError } from "@/components/auth/auth-layout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -189,11 +190,7 @@ export function SelectProjectClient({ client = null }: { client?: OAuthClientDis
             </div>
           )}
 
-          {error && (
-            <div className="border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
-              {error}
-            </div>
-          )}
+          <AuthError message={error} />
 
           {total > 0 && (
             <Button
