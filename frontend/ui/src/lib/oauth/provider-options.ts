@@ -1,14 +1,7 @@
 import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
+import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
-
-// What an assistant is granted when a user connects it: read access to the
-// traces, sessions, findings and other data of ONE project, nothing more.
-export const MCP_READ_SCOPE = "mcp:read";
-// Lets the assistant keep the connection without asking the user to sign in
-// again. It grants no data access of its own.
-const REFRESH_SCOPE = "offline_access";
-const SCOPES = [MCP_READ_SCOPE, REFRESH_SCOPE];
 
 type AuthSession = { id: string; impersonatedBy?: string | null };
 
@@ -28,16 +21,16 @@ export function mcpOAuthProviderOptions(resource: string) {
   return {
     loginPage: OAUTH_CONTINUE_PAGE,
     consentPage: OAUTH_CONSENT_PAGE,
-    scopes: SCOPES,
-    resources: [{ identifier: resource, name: "TraceRoot MCP", allowedScopes: SCOPES }],
+    scopes: MCP_OAUTH_SCOPES,
+    resources: [{ identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_OAUTH_SCOPES }],
     // Assistants cannot be pre-registered one by one: each registers itself the
     // first time a user adds the server. Registered clients are public (PKCE, no
     // secret) and can only ask for the scopes and resource above. Registration is
     // rate limited in auth.ts.
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
-    clientRegistrationDefaultScopes: SCOPES,
-    clientRegistrationAllowedScopes: SCOPES,
+    clientRegistrationDefaultScopes: MCP_OAUTH_SCOPES,
+    clientRegistrationAllowedScopes: MCP_OAUTH_SCOPES,
     clientRegistrationDefaultResources: [resource],
     // Command-line and desktop assistants register a loopback (http://localhost,
     // http://127.0.0.1, http://[::1]) or custom-scheme callback and often leave
