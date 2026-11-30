@@ -160,16 +160,16 @@ For custom or unsupported providers, report token usage manually:
 
 ## How usage counts combine
 
-In Python, `update_current_span(usage=...)` stores your usage separately from the counts an instrumentation library writes, so traceroot reads token counts from a span in this order:
+In Python, `update_current_span(usage=...)` is stored apart from the counts an instrumentation library writes. traceroot reads a span's token counts in this order:
 
-- If the span carries input or output token counts from an instrumentation library, such as OpenInference `llm.token_count.*` or OpenTelemetry GenAI `gen_ai.usage.*` attributes, those counts are used for the whole span. The usage you report is ignored, including its cache counts.
+- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for the whole span and the usage you report is ignored, cache counts included.
 - Otherwise, the usage you report is used, as long as it includes input or output tokens. Usage with only cache or reasoning counts is ignored.
 
 Report all of a span's counts through one channel, either your instrumentation library or `update_current_span`, never split between the two.
 
 In TypeScript, `updateCurrentSpan` writes the counts you report as the same OpenInference `llm.token_count.*` attributes, so they are read like any other instrumentation counts and these two rules do not apply.
 
-Token counting also needs a model name on the span. Usage on a span without one is not counted. A span emitted with plain OpenTelemetry can carry it in `llm.model_name` or `gen_ai.request.model`.
+Usage is only counted on a span that has a model name. Plain OpenTelemetry spans can carry it in `llm.model_name` or `gen_ai.request.model`.
 
 ### Spans from plain OpenTelemetry
 
