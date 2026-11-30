@@ -197,7 +197,56 @@ async function connect(
     client_id: clientId,
     ...extra.token,
   });
-  return { clientId, exchanged };
+  return { clientId, exchanged, cookie };
+}
+
+/** Connects `clientId` again for the same user and returns the new access token. */
+async function reconnect(clientId: string, cookie: string) {
+  const { verifier, challenge } = pkce();
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: REDIRECT_URI,
+    scope: SCOPE,
+    state: "s2",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  });
+  const first = await call(`/oauth2/authorize?${params}`, { cookie });
+  const picker = new URL(first.headers.get("location") ?? "", baseURL);
+  readMock.mockResolvedValue("p1");
+  const continued = await call("/oauth2/continue", {
+    cookie,
+    body: { postLogin: true, oauth_query: picker.search.slice(1) },
+  });
+  let next = new URL(((await continued.json()) as { url: string }).url, baseURL);
+  // With a live consent for this project the provider skips the consent screen.
+  if (next.pathname === "/oauth/consent") {
+    const consented = await call("/oauth2/consent", {
+      cookie,
+      body: { accept: true, oauth_query: next.search.slice(1) },
+    });
+    next = new URL(((await consented.json()) as { url: string }).url);
+  }
+  const code = next.searchParams.get("code") as string;
+  expect(code).toBeTruthy();
+  const exchanged = await token({
+    grant_type: "authorization_code",
+    code,
+    code_verifier: verifier,
+    redirect_uri: REDIRECT_URI,
+    client_id: clientId,
+  });
+  expect(exchanged.status).toBe(200);
+  return (exchanged.body as TokenResponse).access_token;
+}
+
+/** The grant check's rule: a consent created by the second after the token's `iat`. */
+function consentAccepts(accessToken: string, clientId: string): boolean {
+  const iat = decodeJwt(accessToken).iat as number;
+  return tables.oauthConsent.some(
+    (row) => row.clientId === clientId && (row.createdAt as Date).getTime() <= (iat + 1) * 1000,
+  );
 }
 
 beforeEach(() => {
@@ -381,5 +430,29 @@ describe("a rotated refresh token", () => {
       client_id: clientId,
     });
     expect(successor.status).toBe(400);
+  });
+});
+
+describe("the consent an access token is checked against", () => {
+  it("survives connecting the same assistant again, so tokens issued before stay valid", async () => {
+    const { clientId, exchanged, cookie } = await connect();
+    const first = (exchanged.body as TokenResponse).access_token;
+    vi.advanceTimersByTime(60_000);
+    await reconnect(clientId, cookie);
+    // Connecting again reuses the row (skipping the consent screen, or updating
+    // the row if it is shown) and keeps its createdAt.
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toHaveLength(1);
+    expect(consentAccepts(first, clientId)).toBe(true);
+  });
+
+  it("is younger than a token issued before a revocation, so that token stays dead", async () => {
+    const { clientId, exchanged, cookie } = await connect();
+    const before = (exchanged.body as TokenResponse).access_token;
+    // Disconnect (or a stale refresh token's reuse) deletes the consent.
+    tables.oauthConsent.splice(0, tables.oauthConsent.length);
+    vi.advanceTimersByTime(5_000);
+    const after = await reconnect(clientId, cookie);
+    expect(consentAccepts(before, clientId)).toBe(false);
+    expect(consentAccepts(after, clientId)).toBe(true);
   });
 });

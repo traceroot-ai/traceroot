@@ -21,6 +21,7 @@ type Row = Awaited<ReturnType<RefreshReuseStore["lookup"]>>;
 const rotated = (rotatedSecondsAgo: number, replayUntil: Date | null): Row => ({
   clientId: "client-1",
   userId: "user-1",
+  expiresAt: new Date("2100-01-01T00:00:00Z"),
   revoked: ago(rotatedSecondsAgo),
   rotatedAt: ago(rotatedSecondsAgo),
   rotationReplayExpiresAt: replayUntil,
@@ -65,6 +66,7 @@ describe("refresh token reuse", () => {
     const store = storeWith({
       clientId: "client-1",
       userId: "user-1",
+      expiresAt: new Date("2100-01-01T00:00:00Z"),
       revoked: ago(120),
       rotatedAt: null,
       rotationReplayExpiresAt: null,
@@ -77,10 +79,25 @@ describe("refresh token reuse", () => {
     expect(store.revokeConnection).toHaveBeenCalledExactlyOnceWith("user-1", "client-1");
   });
 
+  it("leaves the connection for another client's token or an expired one, as the provider does", async () => {
+    const stolen = storeWith(rotated(4000, ago(400)));
+    await checkRefreshTokenReuse("t", stolen, NOW, "client-2");
+    expect(stolen.revokeConnection).not.toHaveBeenCalled();
+
+    const expired = storeWith({ ...rotated(4000, ago(400))!, expiresAt: ago(1) });
+    await checkRefreshTokenReuse("t", expired, NOW, "client-1");
+    expect(expired.revokeConnection).not.toHaveBeenCalled();
+
+    const same = storeWith(rotated(4000, ago(400)));
+    await checkRefreshTokenReuse("t", same, NOW, "client-1");
+    expect(same.revokeConnection).toHaveBeenCalledOnce();
+  });
+
   it("does nothing for a live token or an unknown one", async () => {
     const live = storeWith({
       clientId: "c",
       userId: "u",
+      expiresAt: new Date("2100-01-01T00:00:00Z"),
       revoked: null,
       rotatedAt: null,
       rotationReplayExpiresAt: null,
