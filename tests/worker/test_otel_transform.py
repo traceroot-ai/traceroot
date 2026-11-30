@@ -2223,7 +2223,7 @@ class TestManualUsageAttribute:
         assert "image_tokens" in warning
 
     @staticmethod
-    def _transform_with_instrumentor_counts(usage, caplog):
+    def _transform_with_instrumentor_counts(usage, caplog, *extra_span_attrs):
         import logging
         from unittest.mock import patch
 
@@ -2233,6 +2233,7 @@ class TestManualUsageAttribute:
                     usage,
                     make_attr("llm.token_count.prompt", 1000),
                     make_attr("llm.token_count.completion", 50),
+                    *extra_span_attrs,
                 )
             ],
             scope_name="traceroot",
@@ -2261,13 +2262,37 @@ class TestManualUsageAttribute:
         assert "take precedence" in manual[0]
         assert span["usage_details"]["cache_read_tokens"] == 0
 
+    @staticmethod
+    def _manual_usage_warnings(caplog):
+        import logging
+
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "anual usage" in r.getMessage()
+        ]
+
     def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
-        """The TypeScript SDK writes a camelCase blob on every LLM span and also
-        stamps OpenInference counts; that must not warn on every span."""
+        """The TypeScript SDK writes a camelCase blob on spans that report usage,
+        next to the OpenInference counts it also stamps; that must not warn on
+        every such span, neither with the precedence warning nor with the
+        unrecognized-fields one."""
         _, manual = self._transform_with_instrumentor_counts(
             {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog
         )
         assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
+
+    def test_aggregate_wrapper_with_instrumentor_counts_logs_nothing(self, caplog):
+        """A wrapper restating its children's usage is never priced from its own
+        blob, so a cache count in it is not a dropped field worth reporting."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("gen_ai.operation.name", "invoke_agent"),
+        )
+        assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
 
     def test_totals_only_blob_with_instrumentor_counts_logs_nothing(self, caplog):
         _, manual = self._transform_with_instrumentor_counts(
