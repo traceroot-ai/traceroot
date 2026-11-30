@@ -3,10 +3,10 @@ import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
 import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
+import { CONTINUE_PATH as OAUTH_CONTINUE_PAGE } from "@/lib/oauth/client-display";
 
 export const OAUTH_SELECT_PROJECT_PAGE = "/oauth/select-project";
 export const OAUTH_CONSENT_PAGE = "/oauth/consent";
-export const OAUTH_CONTINUE_PAGE = "/oauth/continue";
 
 // Options for better-auth's oauthProvider, for the MCP server at `resource`.
 //
