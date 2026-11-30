@@ -8,7 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Logo } from "@/components/Logo";
 
-type Selection = { projectName: string; workspaceName: string | null };
+type Selection = { projectId: string; projectName: string; workspaceName: string | null };
+
+async function currentProjectId(): Promise<string | null> {
+  const response = await fetch("/api/oauth/select-project");
+  const body = (await response.json()) as { selection?: Selection | null };
+  return body.selection?.projectId ?? null;
+}
 
 // Where the user is sent after approving, shown so they can see it is the assistant
 // they started from. Any application can register itself under any name, so the
@@ -52,6 +58,14 @@ export function ConsentClient() {
     setPending(true);
     setError(null);
     try {
+      // Allow grants the project chosen in this browser session now, which another
+      // tab may have changed since this page loaded. Stop rather than grant a
+      // project this page did not show.
+      if (accept && (await currentProjectId()) !== selection?.projectId) {
+        setError("The project was changed in another tab. Reload this page to see it.");
+        setPending(false);
+        return;
+      }
       const { data, error: consentError } = await authClient.oauth2.consent({ accept });
       if (consentError || !data?.url) throw new Error("consent failed");
       window.location.href = data.url;
