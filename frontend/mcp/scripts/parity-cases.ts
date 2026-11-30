@@ -43,42 +43,31 @@ export interface ParityCase {
   cli?: (s: Seeds) => string[];
   http?: (s: Seeds) => HttpBaseline;
   /** Names of NORMALISE entries applied to the baseline (CLI or HTTP) side. */
-  normaliseCli?: (keyof typeof NORMALISE)[];
+  normaliseBaseline?: (keyof typeof NORMALISE)[];
   /** Names of NORMALISE entries applied to both sides. */
   normaliseBoth?: (keyof typeof NORMALISE)[];
 }
 
 /**
- * The fixed allow-list. Each entry removes keys the two sides legitimately
- * disagree on, with the reason; there is no other tolerance.
+ * The fixed allow-list: the paths each entry removes, where the two sides
+ * legitimately disagree; there is no other tolerance. `data[].input` removes
+ * `input` from each row of `data`.
  */
 export const NORMALISE = {
-  // The CLI's list output adds the page size it printed and the window it described.
-  "cli-list-envelope": {
-    reason: "traceroot adds count and range to list --json",
-    drop: ["count", "range"],
-  },
-  "cli-count": { reason: "traceroot adds count to alerts list --json", drop: ["count"] },
+  // The CLI's list output adds the page size it printed and the window it
+  // described (alerts list adds only the count).
+  "cli-list-envelope": ["count", "range"],
   // `traces get` also looks the trace's finding up, best effort, and adds it.
-  "cli-finding": { reason: "traces get --json adds the trace's finding", drop: ["finding"] },
-  // MCP withholds these by default (the content-withholding decision); fields=full returns them.
-  "mcp-withheld": {
-    reason: "get_trace withholds trace-level content unless fields asks for it",
-    drop: ["input", "output", "metadata"],
-  },
-  "elapsed-ms": { reason: "a query reports how long it took", drop: ["elapsed_ms"] },
+  "cli-finding": ["finding"],
+  // MCP withholds trace-level content by default (the content-withholding
+  // decision); fields=full returns it.
+  "mcp-withheld": ["input", "output", "metadata"],
+  // A query reports how long it took.
+  "elapsed-ms": ["elapsed_ms"],
   // MCP lists traces as summaries; get_trace returns one trace's content.
-  "mcp-compact-list": {
-    reason: "list_traces leaves each row's input, output and metadata out",
-    drop: [],
-    dropFromRows: ["input", "output", "metadata_map"],
-  },
+  "mcp-compact-list": ["data[].input", "data[].output", "data[].metadata_map"],
   // Likewise for the traces of one session.
-  "mcp-compact-session": {
-    reason: "get_session leaves each trace's input, output and metadata out",
-    drop: [],
-    dropFromTraces: ["input", "output", "metadata"],
-  },
+  "mcp-compact-session": ["traces[].input", "traces[].output", "traces[].metadata"],
 } as const;
 
 const window = (s: Seeds) => ({ start_time: s.start, end_time: s.end });
@@ -90,21 +79,21 @@ export const CASES: ParityCase[] = [
     tool: "list_traces",
     args: () => ({ limit: 5 }),
     cli: () => ["traces", "list", "--limit", "5"],
-    normaliseCli: ["cli-list-envelope", "mcp-compact-list"],
+    normaliseBaseline: ["cli-list-envelope", "mcp-compact-list"],
   },
   {
     label: "get_trace",
     tool: "get_trace",
     args: (s) => (s.traceId ? { trace_id: s.traceId } : null),
     cli: (s) => ["traces", "get", s.traceId!],
-    normaliseCli: ["cli-finding", "mcp-withheld"],
+    normaliseBaseline: ["cli-finding", "mcp-withheld"],
   },
   {
     label: "get_trace (fields=full)",
     tool: "get_trace",
     args: (s) => (s.traceId ? { trace_id: s.traceId, fields: "full" } : null),
     cli: (s) => ["traces", "get", s.traceId!, "--fields", "full"],
-    normaliseCli: ["cli-finding"],
+    normaliseBaseline: ["cli-finding"],
   },
   {
     label: "list_sessions",
@@ -117,14 +106,14 @@ export const CASES: ParityCase[] = [
     tool: "get_session",
     args: (s) => (s.sessionId ? { session_id: s.sessionId } : null),
     http: (s) => ({ method: "GET", path: `/sessions/${s.sessionId}` }),
-    normaliseCli: ["mcp-compact-session"],
+    normaliseBaseline: ["mcp-compact-session"],
   },
   {
     label: "list_findings",
     tool: "list_findings",
     args: () => ({ limit: 5 }),
     cli: () => ["findings", "list", "--limit", "5"],
-    normaliseCli: ["cli-list-envelope"],
+    normaliseBaseline: ["cli-list-envelope"],
   },
   {
     label: "get_finding",
@@ -143,7 +132,7 @@ export const CASES: ParityCase[] = [
     tool: "list_detectors",
     args: () => ({ limit: 5 }),
     cli: () => ["detectors", "list", "--limit", "5"],
-    normaliseCli: ["cli-list-envelope"],
+    normaliseBaseline: ["cli-list-envelope"],
   },
   {
     label: "get_detector",
@@ -156,7 +145,7 @@ export const CASES: ParityCase[] = [
     tool: "list_alerts",
     args: () => ({ limit: 5 }),
     cli: () => ["alerts", "list", "--limit", "5"],
-    normaliseCli: ["cli-count"],
+    normaliseBaseline: ["cli-list-envelope"],
   },
   {
     label: "get_alert",

@@ -107,7 +107,7 @@ describe("parity cases", () => {
         expect(request.path).toMatch(/^\/[^\s]*$/);
         expect(request.path).not.toContain("undefined");
       }
-      for (const name of [...(c.normaliseCli ?? []), ...(c.normaliseBoth ?? [])]) {
+      for (const name of [...(c.normaliseBaseline ?? []), ...(c.normaliseBoth ?? [])]) {
         expect(NORMALISE).toHaveProperty(name);
       }
     },
