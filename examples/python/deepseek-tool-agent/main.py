@@ -320,11 +320,11 @@ class ReActAgent:
                         for tc in msg.tool_calls
                     ],
                 }
-        # Pass reasoning tokens back when present: DeepSeek requires
-        # reasoning_content in the history of tool-calling turns.
-        if getattr(msg, "reasoning_content", None):
-            assistant_msg["reasoning_content"] = msg.reasoning_content
-        self.messages.append(assistant_msg)
+            # Pass reasoning tokens back when present: DeepSeek requires
+            # reasoning_content in the history of tool-calling turns.
+            if getattr(msg, "reasoning_content", None):
+                assistant_msg["reasoning_content"] = msg.reasoning_content
+            self.messages.append(assistant_msg)
 
             for tc in msg.tool_calls:
                 args = json.loads(tc.function.arguments)
