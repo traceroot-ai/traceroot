@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiClient } from "../client.js";
-import { DEFAULT_MAX_RESULT_CHARS, narrowingHint, toMcpTool } from "../mcp.js";
-import type { RegistryEntry } from "../types.js";
+import { ApiClient, type RegistryEntry } from "@traceroot-ai/tools";
+import { REDACTED } from "../redaction.js";
+import { DEFAULT_MAX_RESULT_CHARS, narrowingHint, toMcpTool } from "../tool.js";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(
@@ -37,98 +37,80 @@ const requestedUrl = (fetchImpl: ReturnType<typeof fakeFetch>) =>
   new URL((fetchImpl.mock.calls[0] as unknown as [string])[0]);
 
 describe("toMcpTool", () => {
+  const ok = { client: clientWith(fakeFetch(200, {})) };
+
   it("drops hidden params from the schema and the required list", () => {
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fakeFetch(200, {})),
-      hiddenParams: ["project_id"],
-    });
+    const tool = toMcpTool(listTraces, { hiddenParams: ["project_id"] });
     expect(Object.keys(tool.inputSchema.properties)).toEqual(["limit"]);
     expect(tool.inputSchema.required).toEqual([]);
   });
 
   it("strips oversized numeric bounds from the schema", () => {
-    const tool = toMcpTool(listTraces, { client: clientWith(fakeFetch(200, {})) });
+    const tool = toMcpTool(listTraces);
     expect(tool.inputSchema.properties.limit).not.toHaveProperty("maximum");
   });
 
   it("hides the entry's agentHiddenParams too", () => {
-    const tool = toMcpTool(
-      { ...listTraces, agentHiddenParams: ["limit"] },
-      { client: clientWith(fakeFetch(200, {})) },
-    );
+    const tool = toMcpTool({ ...listTraces, agentHiddenParams: ["limit"] });
     expect(Object.keys(tool.inputSchema.properties)).toEqual(["project_id"]);
   });
 
-  it("refuses a hidden param the caller sends anyway, without calling the API", async () => {
-    const fetchImpl = fakeFetch(200, { ok: true });
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fetchImpl),
-      hiddenParams: ["project_id"],
-    });
-    const result = await tool.execute({ project_id: "other", limit: 3 });
-    expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain('argument "project_id" is not accepted here');
-    expect(result.report.errorKind).toBe("invalid_arguments");
-    expect(fetchImpl).not.toHaveBeenCalled();
+  it("refuses a hidden param the caller sends anyway", () => {
+    const tool = toMcpTool(listTraces, { hiddenParams: ["project_id"] });
+    const checked = tool.checkArguments({ project_id: "other", limit: 3 });
+    expect(checked.ok).toBe(false);
+    expect(!checked.ok && checked.message).toContain('argument "project_id" is not accepted here');
   });
 
-  it("teaches on bad arguments as an isError result, naming the path and the shape", async () => {
+  it("teaches on bad arguments, naming the path and the shape", () => {
+    const tool = toMcpTool(listTraces, { hiddenParams: ["project_id"] });
+    const checked = tool.checkArguments({ limit: "abc", limitt: 1 });
+    if (checked.ok) throw new Error("expected a refusal");
+    expect(checked.message).toContain('- limit: expected integer, got string "abc"');
+    expect(checked.message).toContain('- unknown argument "limitt" (did you mean "limit"?)');
+    expect(checked.message).toContain('list_traces takes one flat JSON object: {"limit": integer}');
+  });
+
+  it("unwraps arguments sent inside an arguments object", () => {
+    const tool = toMcpTool(listTraces, { hiddenParams: ["project_id"] });
+    expect(tool.checkArguments({ arguments: { limit: 4 } })).toEqual({
+      ok: true,
+      args: { limit: 4 },
+      unwrappedFrom: "arguments",
+    });
+  });
+
+  it("never sends a hidden param, not even one the registry gives a default", async () => {
     const fetchImpl = fakeFetch(200, {});
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fetchImpl),
-      hiddenParams: ["project_id"],
-    });
-    const result = await tool.execute({ limit: "abc", limitt: 1 });
-    expect(result.isError).toBe(true);
-    const text = result.content[0]!.text;
-    expect(text).toContain("Invalid arguments for list_traces:");
-    expect(text).toContain('- limit: expected integer, got string "abc"');
-    expect(text).toContain('- unknown argument "limitt" (did you mean "limit"?)');
-    expect(text).toContain('list_traces takes one flat JSON object: {"limit": integer}');
-    expect(fetchImpl).not.toHaveBeenCalled();
+    const entry: RegistryEntry = {
+      ...listTraces,
+      inputSchema: {
+        ...listTraces.inputSchema,
+        properties: {
+          ...listTraces.inputSchema.properties,
+          project_id: { type: "string", default: "other" },
+        },
+      },
+    };
+    const tool = toMcpTool(entry, { hiddenParams: ["project_id"] });
+    await tool.execute({ project_id: "sneaky" }, { client: clientWith(fetchImpl) });
+    expect(requestedUrl(fetchImpl).searchParams.has("project_id")).toBe(false);
   });
 
-  it("unwraps arguments sent inside an arguments object and calls the API", async () => {
-    const fetchImpl = fakeFetch(200, { ok: true });
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fetchImpl),
-      hiddenParams: ["project_id"],
-    });
-    const result = await tool.execute({ arguments: { limit: 4 } });
-    expect(result.isError).toBeUndefined();
-    expect(result.report.unwrappedFrom).toBe("arguments");
-    expect(requestedUrl(fetchImpl).searchParams.get("limit")).toBe("4");
-  });
-
-  it("drops a hidden param a default supplies", async () => {
+  it("sends a param's schema default when the caller leaves it out", async () => {
     const fetchImpl = fakeFetch(200, {});
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fetchImpl),
-      hiddenParams: ["project_id"],
-      defaults: () => ({ project_id: "other", limit: 10 }),
-    });
-    await tool.execute({});
-    const url = requestedUrl(fetchImpl);
-    expect(url.searchParams.has("project_id")).toBe(false);
-    expect(url.searchParams.get("limit")).toBe("10");
-  });
-
-  it("applies defaults but lets the caller's value win", async () => {
-    const fetchImpl = fakeFetch(200, {});
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fetchImpl),
-      defaults: () => ({ limit: 10 }),
-    });
-    await tool.execute({ project_id: "p", limit: 5 });
+    const tool = toMcpTool(listTraces, { paramOverrides: { limit: { default: 10 } } });
+    expect(tool.inputSchema.properties.limit).toMatchObject({ default: 10 });
+    await tool.execute({ project_id: "p", limit: 5 }, { client: clientWith(fetchImpl) });
     expect(requestedUrl(fetchImpl).searchParams.get("limit")).toBe("5");
-    await tool.execute({ project_id: "p" });
+    await tool.execute({ project_id: "p" }, { client: clientWith(fetchImpl) });
     expect(
       new URL((fetchImpl.mock.calls[1] as unknown as [string])[0]).searchParams.get("limit"),
     ).toBe("10");
   });
 
   it("derives the entry's annotations and titles the tool from them", () => {
-    const tool = toMcpTool(listTraces, { client: clientWith(fakeFetch(200, {})) });
+    const tool = toMcpTool(listTraces);
     expect(tool.annotations).toEqual({
       title: "List traces",
       readOnlyHint: true,
@@ -138,69 +120,81 @@ describe("toMcpTool", () => {
     expect(tool.title).toBe("List traces");
   });
 
+  it("builds its description from the entry's", () => {
+    expect(toMcpTool(listTraces).description).toBe("List traces.");
+    expect(toMcpTool(listTraces, { describe: (d) => `${d} More.` }).description).toBe(
+      "List traces. More.",
+    );
+  });
+
   it("renders a result as JSON text, after transformResult", async () => {
     const tool = toMcpTool(listTraces, {
-      client: clientWith(fakeFetch(200, { a: 1, secret: 2 })),
       transformResult: (result) => ({ ...(result as object), secret: undefined }),
     });
-    const result = await tool.execute({ project_id: "p" });
+    const result = await tool.execute(
+      { project_id: "p" },
+      { client: clientWith(fakeFetch(200, { a: 1, secret: 2 })) },
+    );
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text)).toEqual({ a: 1 });
   });
 
   it("renders an undefined result as JSON null text", async () => {
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fakeFetch(200, {})),
-      transformResult: () => undefined,
-    });
-    const result = await tool.execute({ project_id: "p" });
+    const tool = toMcpTool(listTraces, { transformResult: () => undefined });
+    const result = await tool.execute({ project_id: "p" }, ok);
     expect(result.isError).toBeUndefined();
     expect(result.content[0]!.text).toBe("null");
   });
 
-  it("returns an API failure as an isError result carrying the detail", async () => {
+  it("redacts credentials after transformResult and counts them in the report", async () => {
     const tool = toMcpTool(listTraces, {
-      client: clientWith(fakeFetch(401, { detail: "bad key" })),
+      transformResult: (result) => ({ ...(result as object), password: "hunter2" }),
     });
-    const result = await tool.execute({ project_id: "p" });
+    const result = await tool.execute(
+      { project_id: "p" },
+      { client: clientWith(fakeFetch(200, { a: 1, api_key: "k-1" })) },
+    );
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      a: 1,
+      api_key: REDACTED,
+      password: REDACTED,
+    });
+    expect(result.report).toMatchObject({ isError: false, truncated: false, redactions: 2 });
+  });
+
+  it("returns an API failure as an isError result carrying the detail", async () => {
+    const tool = toMcpTool(listTraces);
+    const result = await tool.execute(
+      { project_id: "p" },
+      { client: clientWith(fakeFetch(401, { detail: "bad key" })) },
+    );
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain("API error 401");
     expect(result.content[0]!.text).toContain("bad key");
-    expect(result.report).toMatchObject({ errorKind: "api_error", httpStatus: 401 });
+    expect(result.report).toMatchObject({ isError: true, errorKind: "api_error", httpStatus: 401 });
     expect(result.structuredContent).toBeUndefined();
   });
 
   it("classifies a network failure and a timeout", async () => {
-    const down = new ApiClient({
-      baseUrl: "https://api.test",
-      headers: {},
-      fetchImpl: (async () => {
-        throw new TypeError("fetch failed");
-      }) as unknown as typeof fetch,
-    });
-    const network = await toMcpTool(listTraces, { client: down }).execute({ project_id: "p" });
+    const failing = (error: Error) =>
+      new ApiClient({
+        baseUrl: "https://api.test",
+        headers: {},
+        fetchImpl: (async () => {
+          throw error;
+        }) as unknown as typeof fetch,
+      });
+    const tool = toMcpTool(listTraces);
+    const network = await tool.execute(
+      { project_id: "p" },
+      { client: failing(new TypeError("fetch failed")) },
+    );
     expect(network.report.errorKind).toBe("network");
-    const slow = new ApiClient({
-      baseUrl: "https://api.test",
-      headers: {},
-      fetchImpl: (async () => {
-        throw new DOMException("timed out", "TimeoutError");
-      }) as unknown as typeof fetch,
-    });
-    const timeout = await toMcpTool(listTraces, { client: slow }).execute({ project_id: "p" });
+    const timeout = await tool.execute(
+      { project_id: "p" },
+      { client: failing(new DOMException("timed out", "TimeoutError")) },
+    );
     expect(timeout.report.errorKind).toBe("timeout");
-  });
-
-  it("passes transformResult a notes object whose redaction count reaches the report", async () => {
-    const tool = toMcpTool(listTraces, {
-      client: clientWith(fakeFetch(200, { a: 1 })),
-      transformResult: (result, _args, notes) => {
-        notes.redactions += 2;
-        return result;
-      },
-    });
-    const result = await tool.execute({ project_id: "p" });
-    expect(result.report).toEqual({ resultChars: 7, truncated: false, redactions: 2 });
   });
 
   describe("paramDescriptions", () => {
@@ -215,11 +209,10 @@ describe("toMcpTool", () => {
         },
       },
     };
-    const options = { client: clientWith(fakeFetch(200, {})), hiddenParams: ["project_id"] };
 
     it("describes a param the registry leaves bare", () => {
       const tool = toMcpTool(entry, {
-        ...options,
+        hiddenParams: ["project_id"],
         paramDescriptions: { trace_id: "Id of the trace, from list_traces." },
       });
       expect(tool.inputSchema.properties.trace_id).toEqual({
@@ -229,43 +222,40 @@ describe("toMcpTool", () => {
     });
 
     it("never replaces a description the registry already has", () => {
-      const tool = toMcpTool(entry, { ...options, paramDescriptions: { limit: "something else" } });
+      const tool = toMcpTool(entry, { paramDescriptions: { limit: "something else" } });
       expect(tool.inputSchema.properties.limit).toMatchObject({ description: "Items per page" });
     });
   });
 
   describe("the result text", () => {
+    const run = (body: unknown, maxResultChars?: number) =>
+      toMcpTool(listTraces, { hiddenParams: ["project_id"] }).execute(
+        {},
+        { client: clientWith(fakeFetch(200, body)), maxResultChars },
+      );
+
     it("is compact JSON", async () => {
-      const tool = toMcpTool(listTraces, {
-        client: clientWith(fakeFetch(200, { data: [{ a: 1 }] })),
-      });
-      const { content } = await tool.execute({ project_id: "p" });
+      const { content } = await run({ data: [{ a: 1 }] });
       expect(content[0]?.text).toBe('{"data":[{"a":1}]}');
     });
 
     it("comes with the same object as structuredContent", async () => {
-      const tool = toMcpTool(listTraces, {
-        client: clientWith(fakeFetch(200, { data: [{ a: 1 }] })),
-      });
-      const { content, structuredContent } = await tool.execute({ project_id: "p" });
+      const { content, structuredContent } = await run({ data: [{ a: 1 }] });
       expect(structuredContent).toEqual(JSON.parse(content[0]!.text));
     });
 
     it("has no structuredContent when the result is not an object", async () => {
-      const tool = toMcpTool(listTraces, { client: clientWith(fakeFetch(200, [1, 2])) });
-      const result = await tool.execute({ project_id: "p" });
+      const result = await run([1, 2]);
       expect(result.content[0]!.text).toBe("[1,2]");
       expect(result.structuredContent).toBeUndefined();
     });
 
     it("is shrunk to the limit as valid JSON, saying what went and how to ask for less", async () => {
       const rows = Array.from({ length: 40 }, (_, i) => ({ id: i, text: "x".repeat(100) }));
-      const tool = toMcpTool(listTraces, {
-        client: clientWith(fakeFetch(200, { data: rows, next_cursor: "c2" })),
-        hiddenParams: ["project_id"],
-        maxResultChars: 1_500,
-      });
-      const { content, isError, structuredContent, report } = await tool.execute({});
+      const { content, isError, structuredContent, report } = await run(
+        { data: rows, next_cursor: "c2" },
+        1_500,
+      );
       const text = content[0]?.text ?? "";
       expect(isError).toBeUndefined();
       expect(text.length).toBeLessThanOrEqual(1_500);
@@ -281,8 +271,7 @@ describe("toMcpTool", () => {
     });
 
     it("is left alone under the limit", async () => {
-      const tool = toMcpTool(listTraces, { client: clientWith(fakeFetch(200, { a: "short" })) });
-      const { content, report } = await tool.execute({ project_id: "p" });
+      const { content, report } = await run({ a: "short" });
       expect(content[0]!.text).toBe('{"a":"short"}');
       expect(report.truncated).toBe(false);
       expect(DEFAULT_MAX_RESULT_CHARS).toBeGreaterThan(10_000);

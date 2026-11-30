@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { InputSchema } from "../types.js";
-import { checkArguments, describeShape } from "../validate.js";
+import type { InputSchema } from "@traceroot-ai/tools";
+import { argumentChecker, describeShape } from "../validate.js";
+
+const checkArguments = (
+  toolName: string,
+  schema: InputSchema,
+  raw: unknown,
+  options: { hidden?: ReadonlySet<string> } = {},
+) => argumentChecker(toolName, schema, options.hidden ?? new Set())(raw);
 
 const schema: InputSchema = {
   type: "object",
@@ -47,7 +54,7 @@ const fail = (raw: unknown, hidden?: string[]) => {
   return result.message;
 };
 
-describe("checkArguments", () => {
+describe("argumentChecker", () => {
   it("accepts valid arguments as they are", () => {
     const args = {
       trace_id: "t1",
@@ -65,7 +72,7 @@ describe("checkArguments", () => {
 
   it("names the tool, the bad path, the expected type and the value sent", () => {
     const message = fail({ trace_id: "t1", limit: "abc" });
-    expect(message).toContain("Invalid arguments for get_trace:");
+    expect(message).toMatch(/^1 problem:\n/);
     expect(message).toContain('- limit: expected integer, got string "abc"');
   });
 

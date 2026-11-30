@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { compactSession, traceReadDefaults, withholdTraceContent } from "../trace-content.js";
+import { dropFields, withholdTraceContent } from "../trace-content.js";
 
 const trace = { trace_id: "t1", input: "in", output: "out", metadata: { k: 1 }, spans: [] };
 
 describe("withholdTraceContent", () => {
-  it("defaults a trace read to the skeleton projection", () => {
-    expect(traceReadDefaults()).toEqual({ fields: "skeleton" });
+  it("drops trace-level content when no fields are named (the API's skeleton default)", () => {
+    expect(withholdTraceContent(trace, {})).toEqual({ trace_id: "t1", spans: [] });
   });
 
   it("drops trace-level content under the skeleton projection", () => {
@@ -49,7 +49,9 @@ describe("withholdTraceContent", () => {
   });
 });
 
-describe("compactSession", () => {
+describe("dropFields", () => {
+  const compactSession = dropFields("traces", ["input", "output", "metadata"]);
+
   it("drops each trace's content and keeps its summary and the session's", () => {
     const session = {
       session_id: "s1",
