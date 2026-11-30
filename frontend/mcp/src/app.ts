@@ -21,21 +21,6 @@ export interface AppConfig extends ServerConfig {
   credentialTtlMs?: number;
 }
 
-/**
- * The listen port named by a service URL. `URL.port` is empty both when the
- * URL names no port and when it names the scheme's default (`:80`, `:443`),
- * so read an explicit port from the authority; with none, fall back to 8200.
- */
-export function parseListenPort(serviceUrl: string): number {
-  const parsed = new URL(serviceUrl);
-  if (parsed.port !== "") {
-    return Number(parsed.port);
-  }
-  const authority = serviceUrl.split("//", 2)[1]?.split(/[/?#]/, 1)[0] ?? "";
-  const explicit = /:(\d+)$/.exec(authority.slice(authority.lastIndexOf("@") + 1));
-  return explicit ? Number(explicit[1]) : 8200;
-}
-
 /** Bearer token of an `Authorization` header, if it carries one. */
 function bearerOf(authorization: string): string | undefined {
   return /^Bearer (\S+)/i.exec(authorization)?.[1];

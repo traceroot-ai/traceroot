@@ -1,12 +1,12 @@
 import { serve } from "@hono/node-server";
-import { createApp, parseListenPort } from "./app.js";
+import { createApp } from "./app.js";
 import { directoryVerification, parseCommaList } from "./directory-verification.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
 import { flushTelemetry, initTelemetry } from "./telemetry.js";
 
 const MCP_SERVICE_URL = process.env.MCP_SERVICE_URL || "http://localhost:8200";
-const PORT = parseListenPort(MCP_SERVICE_URL);
+const PORT = parseInt(new URL(MCP_SERVICE_URL).port || "8200", 10);
 
 const oauth = parseOAuthConfig(process.env);
 
