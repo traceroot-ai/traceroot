@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { getProjectSelection, type ProjectSelection } from "@/lib/api/oauth";
 import { AccountLine } from "@/components/account-line";
+import { AuthError } from "@/components/auth/auth-layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Logo } from "@/components/Logo";
@@ -184,11 +185,7 @@ export function ConsentClient({
                     in your account settings.
                   </p>
 
-                  {error && (
-                    <div className="border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
-                      {error}
-                    </div>
-                  )}
+                  <AuthError message={error} />
 
                   <div className="flex gap-2">
                     <Button
@@ -216,11 +213,7 @@ export function ConsentClient({
                 </>
               )}
 
-              {error && !selection && (
-                <div className="border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
-                  {error}
-                </div>
-              )}
+              {!selection && <AuthError message={error} />}
             </>
           )}
         </CardContent>
