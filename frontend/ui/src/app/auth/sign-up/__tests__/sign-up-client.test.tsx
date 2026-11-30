@@ -28,7 +28,7 @@ vi.mock("@/env", () => ({ env: {} }));
 
 // The page reads the assistant being connected from the database.
 vi.mock("@/lib/oauth/load-client-display", () => ({
-  loadOAuthClientDisplay: (...args: unknown[]) => mocks.loadClient(...args),
+  loadConnectionForCallback: (...args: unknown[]) => mocks.loadClient(...args),
 }));
 
 import { env } from "@/env";
@@ -315,7 +315,7 @@ describe("SignUpPage", () => {
     mocks.signUpEmail.mockResolvedValue({ error: null });
 
     await renderPage();
-    expect(mocks.loadClient).toHaveBeenCalledWith("https://claude.ai/doc");
+    expect(mocks.loadClient).toHaveBeenCalledWith({ callbackUrl: callback });
     expect(
       screen.getByRole("heading", { name: "Create an account to connect Claude" }),
     ).toBeTruthy();
