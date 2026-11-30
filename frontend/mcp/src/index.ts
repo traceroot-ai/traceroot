@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
-import { createApp, parseAllowedHosts, parseVerificationTokens, parseListenPort } from "./app.js";
+import { createApp, parseListenPort } from "./app.js";
+import { directoryVerification, parseCommaList } from "./directory-verification.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
 import { flushTelemetry, initTelemetry } from "./telemetry.js";
@@ -16,13 +17,12 @@ const { recorder, exportOrigin } = initTelemetry();
 const app = createApp({
   backendUrl: process.env.BACKEND_INTERNAL_URL || "http://localhost:8000",
   timeoutMs: 60_000,
-  allowedHosts: parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS),
+  allowedHosts: parseCommaList(process.env.MCP_ALLOWED_HOSTS),
   oauth,
   maxResultChars: parseMaxResultChars(process.env.MCP_MAX_RESULT_CHARS),
-  openaiAppsChallenge: process.env.MCP_OPENAI_APPS_CHALLENGE?.trim() || undefined,
-  googleConnectedAppsTokens: parseVerificationTokens(process.env.MCP_GOOGLE_CONNECTED_APPS_TOKENS),
   recorder,
 });
+app.route("/", directoryVerification(process.env));
 
 serve({ fetch: app.fetch, port: PORT });
 console.log(
