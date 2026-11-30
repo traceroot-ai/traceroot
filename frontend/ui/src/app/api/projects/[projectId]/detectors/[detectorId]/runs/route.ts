@@ -1,7 +1,7 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, PlanType } from "@traceroot/core";
-import { USER_DETECTOR_WHERE } from "@traceroot/core/loops/pure";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { signalsForRuns } from "@traceroot/core/signals";
 import { requireAuth, requireProjectAccess, errorResponse } from "@/lib/auth-helpers";
 import { clampStartAfter } from "@/lib/server/retention";

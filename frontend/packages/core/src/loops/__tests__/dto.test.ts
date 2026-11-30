@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Loop, LoopRun } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { isExpired, loopToDto, runToDto } from "../queries.ts";
-import { deletedLoopDetectorName, loopDetectorName, reservedDetectorProblem } from "../keys.ts";
 
 const at = new Date("2026-11-11T10:00:00Z");
 
@@ -109,19 +108,5 @@ describe("a memory note's expiry", () => {
     expect(isExpired({ expiresAt: null }, at)).toBe(false);
     expect(isExpired({ expiresAt: new Date(at.getTime() + 1) }, at)).toBe(false);
     expect(isExpired({ expiresAt: at }, at)).toBe(true);
-  });
-});
-
-describe("the names a Loop's detector reserves", () => {
-  it("names the detector after the Loop, and a deleted Loop's after the detector", () => {
-    expect(loopDetectorName("Daily review")).toBe("loop:Daily review");
-    expect(deletedLoopDetectorName("d1")).toBe("loop:deleted:d1");
-  });
-
-  it("refuses the Loop template and the loop: prefix for a user detector", () => {
-    expect(reservedDetectorProblem({ template: "loop" })).toContain('template "loop"');
-    expect(reservedDetectorProblem({ name: "loop:mine" })).toContain('"loop:"');
-    expect(reservedDetectorProblem({ template: "tool_error", name: "mine" })).toBeNull();
-    expect(reservedDetectorProblem({})).toBeNull();
   });
 });

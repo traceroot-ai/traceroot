@@ -15,7 +15,6 @@ import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
-  LOOP_NAME_TAKEN_BY_DETECTOR,
   getLoopTemplate,
   templateLoopInput,
   type CreateLoopInput,
@@ -132,10 +131,8 @@ export function LoopForm({
 
   const scheduleError = scheduleProblem(schedule);
   const needsInstructions = instructions.trim().length === 0;
-  // A 409 is also the loop limit; only the name collisions belong under the field.
-  const isDuplicateName =
-    error instanceof ApiError &&
-    (error.message === LOOP_NAME_TAKEN || error.message === LOOP_NAME_TAKEN_BY_DETECTOR);
+  // A 409 is also the loop limit; only the name collision belongs under the field.
+  const isDuplicateName = error instanceof ApiError && error.message === LOOP_NAME_TAKEN;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

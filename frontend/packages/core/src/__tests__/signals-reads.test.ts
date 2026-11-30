@@ -223,9 +223,9 @@ describe("a Loop's signals", () => {
   /** A user detector, the Loop's hidden one and a deleted Loop's, as findMany narrows them. */
   function listDb() {
     const detectors = [
-      { id: "d", name: "Failure", template: "failure", loop: null },
-      { id: "d-loop", name: "loop:Checkout watch", template: "loop", loop: LOOP },
-      { id: "d-orphan", name: "loop:deleted:d-orphan", template: "loop", loop: null },
+      { id: "d", name: "Failure", owner: "user", loop: null },
+      { id: "d-loop", name: "loop:d-loop", owner: "loop", loop: LOOP },
+      { id: "d-orphan", name: "loop:d-orphan", owner: "loop", loop: null },
     ];
     return {
       signal: {
@@ -261,8 +261,8 @@ describe("a Loop's signals", () => {
     const db = listDb();
     const { signals } = await listSignals(db as never, base);
     expect(signals.map((s) => [s.detectorName, s.source])).toEqual([
-      ["Failure", { kind: "detector", id: "d", name: "Failure" }],
-      [null, { kind: "loop", id: "loop-1", name: "Checkout watch", detectorId: "d-loop" }],
+      ["Failure", { kind: "detector" }],
+      [null, { kind: "loop", loopId: "loop-1", loopName: "Checkout watch" }],
     ]);
     expect(db.detector.findMany).toHaveBeenCalledTimes(1);
     expect(db.loop.findMany).not.toHaveBeenCalled();
@@ -277,11 +277,11 @@ describe("a Loop's signals", () => {
     ] as never);
     const { signals } = await listSignals(db as never, base);
     expect(signals.map((s) => [s.id, s.detectorName, s.source.kind])).toEqual([
-      ["s3", null, "deletedLoop"],
+      ["s3", null, "deleted_loop"],
       ["s4", null, "detector"],
       ["s5", null, "loop"],
     ]);
-    expect(signals[1].source).toEqual({ kind: "detector", id: "d-gone", name: null });
+    expect(signals[1].source).toEqual({ kind: "detector" });
   });
 
   it("does not narrow without a filter", async () => {
@@ -320,16 +320,14 @@ describe("a Loop's signals", () => {
     const db = {
       ...stubDb(),
       detector: {
-        findMany: vi.fn(async () => [
-          { id: "d", name: "loop:Checkout watch", template: "loop", loop: LOOP },
-        ]),
+        findMany: vi.fn(async () => [{ id: "d", name: "loop:d", owner: "loop", loop: LOOP }]),
       },
     };
     const result = await getSignal(db as never, { projectId: "p", signalId: "a", tz: "UTC" });
     expect(result).toMatchObject({
       signal: {
         detectorName: null,
-        source: { kind: "loop", id: "loop-1", name: "Checkout watch", detectorId: "d" },
+        source: { kind: "loop", loopId: "loop-1", loopName: "Checkout watch" },
       },
     });
   });

@@ -362,7 +362,7 @@ describe("reads", () => {
     };
     core.getSignal.mockResolvedValueOnce({
       merged: false,
-      signal: { id: "s1", detectorId: "d1", source: { kind: "detector", id: "d1", name: "D" } },
+      signal: { id: "s1", detectorId: "d1", source: { kind: "detector" } },
       window,
       hitSeries: [
         { bucket: "2026-09-29T08:00", hits: 2 },
@@ -425,7 +425,7 @@ describe("reads", () => {
     // same way for the SAME ambiguous hour.
     core.getSignal.mockResolvedValueOnce({
       merged: false,
-      signal: { id: "s1", detectorId: "d1", source: { kind: "detector", id: "d1", name: "D" } },
+      signal: { id: "s1", detectorId: "d1", source: { kind: "detector" } },
       window: {
         from: new Date("2026-11-01T05:00:00.000Z"),
         to: new Date("2026-11-01T07:00:00.000Z"),
@@ -466,7 +466,7 @@ describe("reads", () => {
       signal: {
         id: "s1",
         detectorId: "d-loop",
-        source: { kind: "loop", id: "l1", name: "Checkout watch", detectorId: "d-loop" },
+        source: { kind: "loop", loopId: "l1", loopName: "Checkout watch" },
       },
       window: { from: new Date(0), to: new Date(86_400_000 * 7), granularity: "day" },
       hitSeries: [{ bucket: "2026-09-30", hits: 3 }],
@@ -484,7 +484,7 @@ describe("reads", () => {
       signal: {
         id: "s1",
         detectorId: "d-gone",
-        source: { kind: "deletedLoop", detectorId: "d-gone" },
+        source: { kind: "deleted_loop" },
       },
       window: { from: new Date(0), to: new Date(86_400_000 * 7), granularity: "day" },
       hitSeries: [{ bucket: "2026-09-30", hits: 2 }],
@@ -500,7 +500,7 @@ describe("reads", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     core.getSignal.mockResolvedValueOnce({
       merged: false,
-      signal: { id: "s1", detectorId: "d1", source: { kind: "detector", id: "d1", name: "D" } },
+      signal: { id: "s1", detectorId: "d1", source: { kind: "detector" } },
       window: { from: new Date(0), to: new Date(86_400_000 * 7), granularity: "day" },
       hitSeries: [{ bucket: "2026-09-30", hits: 3 }],
     });

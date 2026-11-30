@@ -42,7 +42,7 @@ SIGNAL_UPSTREAM = {
     "id": "sig-1",
     "detectorId": "det-1",
     "detectorName": "Tool failures",
-    "source": {"kind": "detector", "id": "det-1", "name": "Tool failures"},
+    "source": {"kind": "detector"},
     "title": "Invokes a tool with an invalid date input",
     "status": "open",
     "hitCount": 4,
@@ -56,7 +56,7 @@ SIGNAL_PUBLIC = {
     "signal_id": "sig-1",
     "detector_id": "det-1",
     "detector_name": "Tool failures",
-    "source": {"kind": "detector", "id": "det-1", "name": "Tool failures"},
+    "source": {"kind": "detector"},
     "title": "Invokes a tool with an invalid date input",
     "status": "open",
     "hit_count": 4,
@@ -260,12 +260,7 @@ LOOP_UPSTREAM = {
     **SIGNAL_UPSTREAM,
     "detectorId": "loop-det-1",
     "detectorName": None,
-    "source": {
-        "kind": "loop",
-        "id": "loop-1",
-        "name": "Nightly triage",
-        "detectorId": "loop-det-1",
-    },
+    "source": {"kind": "loop", "loopId": "loop-1", "loopName": "Nightly triage"},
 }
 
 
@@ -276,7 +271,7 @@ def test_list_signals_names_the_loop_that_raised_a_signal():
         **LOOP_UPSTREAM,
         "id": "sig-2",
         "detectorId": "loop-det-2",
-        "source": {"kind": "deletedLoop", "detectorId": "loop-det-2"},
+        "source": {"kind": "deleted_loop"},
     }
     respx.post(READ_URL).mock(
         return_value=Response(
@@ -294,13 +289,9 @@ def test_list_signals_names_the_loop_that_raised_a_signal():
     loop, gone = resp.json()["data"]
     assert loop["detector_id"] == "loop-det-1"
     assert loop["detector_name"] is None
-    assert loop["source"] == {
-        "kind": "loop",
-        "id": "loop-1",
-        "name": "Nightly triage",
-        "detector_id": "loop-det-1",
-    }
-    assert gone["source"] == {"kind": "deletedLoop", "detector_id": "loop-det-2"}
+    assert loop["source"] == {"kind": "loop", "loop_id": "loop-1", "loop_name": "Nightly triage"}
+    assert gone["detector_id"] == "loop-det-2"
+    assert gone["source"] == {"kind": "deleted_loop"}
 
 
 @respx.mock
@@ -310,9 +301,8 @@ def test_get_signal_names_the_loop_that_raised_it():
     assert resp.status_code == 200
     assert resp.json()["source"] == {
         "kind": "loop",
-        "id": "loop-1",
-        "name": "Nightly triage",
-        "detector_id": "loop-det-1",
+        "loop_id": "loop-1",
+        "loop_name": "Nightly triage",
     }
 
 
@@ -324,7 +314,7 @@ def test_get_signal_reads_a_service_without_a_source_as_its_detectors():
     resp, _ = _get_signal(upstream)
 
     assert resp.status_code == 200
-    assert resp.json()["source"] == {"kind": "detector", "id": "det-1", "name": "Tool failures"}
+    assert resp.json()["source"] == {"kind": "detector"}
 
 
 @respx.mock
@@ -332,10 +322,10 @@ def test_get_signal_fails_closed_on_a_malformed_source():
     for source in [
         "loop-1",
         {},
-        {"kind": "agent", "detectorId": "det-1"},
-        {"kind": "loop", "id": "loop-1", "detectorId": "loop-det-1"},
-        {"kind": "loop", "id": "loop-1", "name": None, "detectorId": "loop-det-1"},
-        {"kind": "detector", "name": "Tool failures"},
+        {"kind": "agent"},
+        {"kind": "deletedLoop"},
+        {"kind": "loop", "loopId": "loop-1"},
+        {"kind": "loop", "loopId": "loop-1", "loopName": None},
     ]:
         resp, _ = _get_signal({**DETAIL_UPSTREAM, "source": source})
         assert resp.status_code == 503, source

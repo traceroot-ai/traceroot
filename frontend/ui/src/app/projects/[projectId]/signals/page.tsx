@@ -338,7 +338,11 @@ export default function SignalsPage() {
                         )}
                       </td>
                       <td className={cn(TD, "text-foreground")}>
-                        <SignalSourceCell projectId={projectId} source={signal.source} />
+                        <SignalSourceCell
+                          projectId={projectId}
+                          source={signal.source}
+                          detectorName={signal.detectorName}
+                        />
                       </td>
                       <td className={cn(TD, "text-right tabular-nums text-muted-foreground")}>
                         <Link
