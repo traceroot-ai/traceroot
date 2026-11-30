@@ -8,11 +8,13 @@ export const CONTINUE_PATH = "/oauth/continue";
 
 export interface OAuthClientDisplay {
   name: string;
-  // The host that vouches for the client, or null when nothing does. A client
-  // that identifies itself by a metadata document has its client_id at that
+  // The host that published the client, or null when none did. A client that
+  // identifies itself by a metadata document has its client_id at that
   // document's HTTPS URL, so the name and redirect URIs it shows were published
-  // by whoever controls that host. A dynamically registered client sent its
-  // name in an unauthenticated request, so nothing vouches for it.
+  // by whoever controls that host, which can be anyone with a public HTTPS
+  // site. Only a host on KNOWN_ASSISTANT_HOSTS is trusted without a warning. A
+  // dynamically registered client sent its name in an unauthenticated request,
+  // so no host published it.
   verifiedHost: string | null;
   // A self-registered client whose every redirect URI is a loopback address
   // (http://localhost, 127.0.0.1 or [::1], RFC 8252 §7.3): the authorization
@@ -20,6 +22,20 @@ export interface OAuthClientDisplay {
   // Still unverified, so it changes how the screens word the warning, not
   // what the client may do.
   localOnly?: boolean;
+}
+
+// Hosts of the assistants whose metadata documents the connect screens trust
+// without a warning. Any other host can publish a document naming itself
+// anything, so the screens name the host and warn.
+export const KNOWN_ASSISTANT_HOSTS = new Set([
+  "claude.ai",
+  "chatgpt.com",
+  "cursor.com",
+  "antigravity.google",
+]);
+
+export function isKnownAssistant(client: OAuthClientDisplay | null): boolean {
+  return Boolean(client?.verifiedHost && KNOWN_ASSISTANT_HOSTS.has(client.verifiedHost));
 }
 
 // better-auth's cimd plugin marks the rows it creates with this discovery id.
