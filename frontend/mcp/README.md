@@ -37,17 +37,16 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   pnpm exec vite-node scripts/smoke.ts get_trace '{"trace_id":"…"}'
 ```
 
-| Variable                           | Default                 | Meaning                                                                                                                                     |
-| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_SERVICE_URL`                  | `http://localhost:8200` | Its port is the listen port                                                                                                                 |
-| `BACKEND_INTERNAL_URL`             | `http://localhost:8000` | The public API (`rest`)                                                                                                                     |
-| `MCP_ALLOWED_HOSTS`                | unset (any)             | Comma-separated hostnames the endpoint answers to                                                                                           |
-| `MCP_MAX_RESULT_CHARS`             | `80000`                 | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
-| `MCP_OPENAI_APPS_CHALLENGE`        | unset (404)             | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
-| `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)             | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
-| `MCP_TELEMETRY_OTLP_ENDPOINT`      | unset (off)             | OTLP/HTTP traces URL; set, each tool call is exported as a span (see below)                                                                 |
-| `MCP_TELEMETRY_OTLP_HEADERS`       | unset                   | Export headers, `name=value` pairs separated by commas, values URL-encoded                                                                  |
-| `MCP_TELEMETRY_SERVICE_NAME`       | `traceroot-mcp`         | `service.name` of the exported spans                                                                                                        |
+| Variable                           | Default                    | Meaning                                                                                                                                     |
+| ---------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_SERVICE_URL`                  | `http://localhost:8200`    | Its port is the listen port                                                                                                                 |
+| `BACKEND_INTERNAL_URL`             | `http://localhost:8000`    | The public API (`rest`)                                                                                                                     |
+| `MCP_ALLOWED_HOSTS`                | unset (any)                | Comma-separated hostnames the endpoint answers to                                                                                           |
+| `MCP_MAX_RESULT_CHARS`             | `80000`                    | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
+| `MCP_OPENAI_APPS_CHALLENGE`        | unset (404)                | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
+| `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
+| `TRACEROOT_API_KEY`                | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
+| `TRACEROOT_HOST_URL`               | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
 
 ## What a tool call returns
 
@@ -67,25 +66,23 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   `secret`, `token`, `cookie`, …; token counts such as `prompt_tokens` are kept),
   secret URL query parameters and passwords, and values that are credentials on
   their own (`Bearer …`, `sk-…`, private keys). The object that lost a value
-  lists the keys in `_redactedKeys`. The rule is documented in `src/redaction.ts`.
+  lists the keys in `_redactedKeys`. The rule is the shared capture policy,
+  `frontend/packages/core/src/lib/capture-policy.ts`.
 
 ## Telemetry
 
 Every tool call logs one JSON line to stdout:
 `{"event":"mcp_tool_call","tool":"get_trace","duration_ms":84,"is_error":false}`.
-With `MCP_TELEMETRY_OTLP_ENDPOINT` set, each call is also exported, batched, as a
-server span (`tools/call <tool>`) over OTLP/HTTP protobuf, with the tool name,
-the client's name and version (from its handshake, or the User-Agent), duration,
-outcome and error kind, backend status, result size, truncation, redaction
-count, and whether the arguments were unwrapped. Argument values and result
-content are never recorded. To send the spans to a TraceRoot project:
+With `TRACEROOT_API_KEY` set, the TraceRoot SDK also exports each call, batched,
+as a server span (`tools/call <tool>`) to the project that owns the key, with
+the tool name, the client's name and version (from its handshake, or the
+User-Agent), duration, outcome and error kind, backend status, result size,
+truncation, redaction count, and whether the arguments were unwrapped. Argument
+values and result content are never recorded. In `docker-compose.prod.yml` the
+key and host are set as `MCP_TELEMETRY_API_KEY` and `MCP_TELEMETRY_HOST_URL`
+(default `http://rest:8000`, the deployment's own API).
 
-```sh
-MCP_TELEMETRY_OTLP_ENDPOINT=https://<api origin>/api/v1/public/traces
-MCP_TELEMETRY_OTLP_HEADERS="Authorization=Bearer%20tr-…"   # that project's API key
-```
-
-A failed export is logged with its status and dropped; it never affects a call.
+A failed export is logged and dropped; it never affects a call.
 
 ## Parity check
 
