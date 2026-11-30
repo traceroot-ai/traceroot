@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,51 +12,16 @@ import {
 } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/ui/loading-state";
 import { MCP_DOCS_URL } from "@/features/oauth-connect";
+import type { OAuthConnection } from "@/lib/api/oauth";
 import { formatRelativeTime } from "@/lib/utils";
-
-interface Connection {
-  id: string;
-  clientName: string;
-  // The host that vouches for the assistant; null when it registered itself.
-  verifiedHost?: string | null;
-  projectId: string | null;
-  projectName: string | null;
-  createdAt: string;
-}
-
-const QUERY_KEY = ["account-settings", "oauth-connections"] as const;
-
-async function listConnections(): Promise<Connection[]> {
-  const response = await fetch("/api/oauth/connections");
-  if (!response.ok) throw new Error("Could not load connections");
-  return (await response.json()).connections;
-}
-
-async function disconnect(id: string): Promise<void> {
-  const response = await fetch(`/api/oauth/connections/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
-  if (!response.ok) throw new Error("Could not disconnect. Try again.");
-}
+import { useConnectedAssistants } from "./hooks";
 
 // The assistants (Claude, ChatGPT and others) this user has connected to a
 // project with a sign-in. Disconnecting removes the grant and its tokens; the
 // assistant loses access on its next call, so it asks first.
 export function ConnectedAssistants() {
-  const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState<Connection | null>(null);
-  const query = useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: listConnections,
-    // Rows name the user's projects; drop them as soon as the page unmounts.
-    gcTime: 0,
-  });
-  const remove = useMutation({
-    mutationFn: disconnect,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-    onSettled: () => setConfirming(null),
-  });
-  const connections = query.data ?? [];
+  const [confirming, setConfirming] = useState<OAuthConnection | null>(null);
+  const { connections, isLoading, isError, disconnect: remove } = useConnectedAssistants();
 
   return (
     <div className="space-y-6">
@@ -72,16 +36,16 @@ export function ConnectedAssistants() {
 
       {remove.error && (
         <p role="alert" className="text-[13px] text-destructive">
-          {remove.error.message}
+          Could not disconnect. Try again.
         </p>
       )}
 
       <div className="overflow-x-auto border">
-        {query.isLoading ? (
+        {isLoading ? (
           <div className="px-3 py-4">
             <LoadingState label="Loading connections..." />
           </div>
-        ) : query.isError ? (
+        ) : isError ? (
           <div className="px-3 py-3 text-[13px] text-muted-foreground">
             Couldn&apos;t load your connections. Try refreshing the page.
           </div>
@@ -178,7 +142,9 @@ export function ConnectedAssistants() {
             </Button>
             <Button
               variant="destructive"
-              onClick={() => confirming && remove.mutate(confirming.id)}
+              onClick={() =>
+                confirming && remove.mutate(confirming.id, { onSettled: () => setConfirming(null) })
+              }
               disabled={remove.isPending}
             >
               {remove.isPending ? "Disconnecting..." : "Disconnect"}
