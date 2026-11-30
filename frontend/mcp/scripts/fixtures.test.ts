@@ -5,9 +5,10 @@
  *
  * The frontend has no JSON Schema validator as a direct dependency, so this is
  * a small one covering the keywords public.json uses for response shapes:
- * $ref, anyOf, type, const, enum, required, properties, additionalProperties
- * and items. A key a schema does not declare is an error, since the API's
- * response models drop undeclared keys.
+ * $ref, anyOf, type, const, enum, required, properties, additionalProperties,
+ * items, and the bounds minLength/maxLength, minimum/maximum and
+ * minItems/maxItems. A key a schema does not declare is an error, since the
+ * API's response models drop undeclared keys. `format` is not checked.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -23,6 +24,12 @@ type Schema = {
   properties?: Record<string, Schema>;
   additionalProperties?: boolean | Schema;
   items?: Schema;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
 };
 
 const spec = JSON.parse(
@@ -74,6 +81,24 @@ export function validate(value: unknown, schema: Schema, path = "$"): string[] {
     return [`${path}: ${JSON.stringify(value)} is not one of ${JSON.stringify(schema.enum)}`];
   }
   const errors: string[] = [];
+  if (typeof value === "string") {
+    if (schema.minLength !== undefined && value.length < schema.minLength)
+      errors.push(`${path}: shorter than ${schema.minLength} characters`);
+    if (schema.maxLength !== undefined && value.length > schema.maxLength)
+      errors.push(`${path}: longer than ${schema.maxLength} characters`);
+  }
+  if (typeof value === "number") {
+    if (schema.minimum !== undefined && value < schema.minimum)
+      errors.push(`${path}: ${value} is below ${schema.minimum}`);
+    if (schema.maximum !== undefined && value > schema.maximum)
+      errors.push(`${path}: ${value} is above ${schema.maximum}`);
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems)
+      errors.push(`${path}: fewer than ${schema.minItems} items`);
+    if (schema.maxItems !== undefined && value.length > schema.maxItems)
+      errors.push(`${path}: more than ${schema.maxItems} items`);
+  }
   if (Array.isArray(value) && schema.items) {
     value.forEach((item, i) => errors.push(...validate(item, schema.items!, `${path}[${i}]`)));
   }
@@ -134,6 +159,25 @@ describe("validate", () => {
     expect(validate({ status: "ok" }, schema)).toEqual([
       '$.status: "ok" is not one of ["ACTIVE","PAUSED"]',
     ]);
+  });
+});
+
+describe("validate bounds", () => {
+  it.each([
+    ["a short string", "", { type: "string", minLength: 1 }, "$: shorter than 1 characters"],
+    ["a long string", "abc", { type: "string", maxLength: 2 }, "$: longer than 2 characters"],
+    ["a small number", 0, { type: "integer", minimum: 1 }, "$: 0 is below 1"],
+    ["a large number", 1.5, { type: "number", maximum: 1 }, "$: 1.5 is above 1"],
+    ["a short array", [], { type: "array", minItems: 1 }, "$: fewer than 1 items"],
+    ["a long array", [1, 2], { type: "array", maxItems: 1 }, "$: more than 1 items"],
+  ] as const)("reports %s", (_name, value, schema, error) => {
+    expect(validate(value, schema as Schema)).toEqual([error]);
+  });
+
+  it("accepts values on the bounds", () => {
+    expect(validate("ab", { type: "string", minLength: 2, maxLength: 2 })).toEqual([]);
+    expect(validate(1, { type: "integer", minimum: 1, maximum: 1 })).toEqual([]);
+    expect(validate([1], { type: "array", minItems: 1, maxItems: 1 })).toEqual([]);
   });
 });
 
