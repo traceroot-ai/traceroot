@@ -216,11 +216,11 @@ async def refuse_oauth_token(token: str, detail: str, jwks: JwksCache) -> NoRetu
     """Refuse an OAuth token on a route that takes another credential.
 
     API-key-only and account routes (the dataset proxy, the detector and
-    dashboard writes, workspace discovery) never accept an OAuth token, but the
-    token is a real credential: once it passes the same checks as on a read
-    route, the answer is 403, so an assistant does not take it for an expired
-    sign-in and ask the user to connect again. A token that fails those checks
-    keeps its 401.
+    dashboard writes, workspace discovery) never accept an OAuth token. A token
+    that verifies offline gets 403, so an assistant does not take it for an
+    expired sign-in and ask the user to connect again; one that does not keeps
+    its 401. The live grant is not consulted: the answer is a refusal either
+    way, and the credential check on the read surface reports a revoked grant.
 
     Args:
         token (str): The raw OAuth bearer token. Never logged.
@@ -228,8 +228,8 @@ async def refuse_oauth_token(token: str, detail: str, jwks: JwksCache) -> NoRetu
         jwks (JwksCache): The cache holding the web app's public signing keys.
 
     Raises:
-        HTTPException: 403 for a valid OAuth token; the 401 or 503 that
-            :func:`authenticate_oauth_token` raises for an invalid one.
+        HTTPException: 403 for a token that verifies; the 401 or 503 that
+            :func:`verify_oauth_access_token` raises for one that does not.
     """
-    await authenticate_oauth_token(token, None, jwks)
+    await verify_oauth_access_token(token, jwks)
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
