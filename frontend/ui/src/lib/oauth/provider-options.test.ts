@@ -36,7 +36,7 @@ describe("mcpOAuthProviderOptions", () => {
     expect(options.clientRegistrationDefaultApplicationType).toBe("infer");
   });
 
-  it("rotates refresh tokens, replaying a lost response for two minutes", () => {
+  it("rotates refresh tokens, replaying a lost response for an hour", () => {
     // Seconds. Registration, authorization and refresh run end to end in
     // provider-flow.integration.test.ts.
     expect(options.refreshTokenReuseInterval).toBe(3600);
