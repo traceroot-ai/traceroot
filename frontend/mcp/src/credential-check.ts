@@ -84,7 +84,14 @@ export class CredentialCheck {
     return verdict;
   }
 
-  /** Record that the backend refused `bearer` on a tool call, so the next request gets the 401. */
+  /** The cached "invalid" verdict on `bearer`, if any; never probes. */
+  invalidVerdict(bearer: string): { status: "invalid"; detail: string } | undefined {
+    const cached = this.cache.get(hashCredential(bearer));
+    if (!cached || cached.expiresAt <= this.now()) return undefined;
+    return cached.verdict.status === "invalid" ? cached.verdict : undefined;
+  }
+
+  /** Record that the backend refused `bearer` on a tool call, so it is answered with 401. */
   markInvalid(bearer: string, detail: string = INVALID_DETAIL): void {
     this.remember(hashCredential(bearer), { status: "invalid", detail });
   }
