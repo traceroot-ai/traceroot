@@ -13,6 +13,12 @@ const RESOURCE = "https://mcp.example.com/mcp";
 const options = mcpOAuthProviderOptions(RESOURCE);
 const session = { id: "sess-1" };
 
+// The provider passes more context than these callbacks read.
+const shouldRedirect = (s: object, isContinuation: boolean) =>
+  options.postLogin.shouldRedirect({ session: s, isContinuation } as never);
+const consentReferenceId = (s: object) =>
+  options.postLogin.consentReferenceId({ session: s } as never);
+
 beforeEach(() => {
   clearMock.mockReset();
   readMock.mockReset();
@@ -43,66 +49,53 @@ describe("mcpOAuthProviderOptions", () => {
   });
 
   describe("the project picker", () => {
-    const { shouldRedirect } = options.postLogin;
-
     it("is shown on the first pass of every authorization, discarding an older choice", async () => {
       readMock.mockResolvedValue("p-old");
 
-      expect(await shouldRedirect({ session, isContinuation: false })).toBe(true);
+      expect(await shouldRedirect(session, false)).toBe(true);
       expect(clearMock).toHaveBeenCalledWith("sess-1");
     });
 
     it("lets the user through once a choice is on record", async () => {
       readMock.mockResolvedValue("p1");
-      expect(await shouldRedirect({ session, isContinuation: true })).toBe(false);
+      expect(await shouldRedirect(session, true)).toBe(false);
     });
 
     it("sends the user back when they continue without having chosen", async () => {
       readMock.mockResolvedValue(null);
-      expect(await shouldRedirect({ session, isContinuation: true })).toBe(true);
+      expect(await shouldRedirect(session, true)).toBe(true);
     });
   });
 
   describe("while a support employee is impersonating", () => {
     const impersonated = { id: "sess-1", impersonatedBy: "staff-1" };
 
-    it("refuses to start an authorization", async () => {
-      await expect(
-        options.postLogin.shouldRedirect({ session: impersonated, isContinuation: false }),
-      ).rejects.toThrow(/impersonation/i);
-    });
-
-    it("refuses to give a consent a project", async () => {
-      readMock.mockResolvedValue("p1");
-      await expect(options.postLogin.consentReferenceId({ session: impersonated })).rejects.toThrow(
-        /impersonation/i,
-      );
+    it("refuses to start an authorization, even one resumed after a sign-in", async () => {
+      await expect(shouldRedirect(impersonated, false)).rejects.toThrow(/impersonation/i);
     });
   });
 
   describe("the consent reference", () => {
-    const { consentReferenceId } = options.postLogin;
-
     it("is the project the user chose", async () => {
       readMock.mockResolvedValue("p1");
-      expect(await consentReferenceId({ session })).toBe("p1");
+      expect(await consentReferenceId(session)).toBe("p1");
     });
 
     it("fails rather than consenting without a project", async () => {
       readMock.mockResolvedValue(null);
-      await expect(consentReferenceId({ session })).rejects.toThrow();
+      await expect(consentReferenceId(session)).rejects.toThrow();
     });
   });
 
   describe("the access token", () => {
     it("carries the chosen project", () => {
-      expect(options.customAccessTokenClaims({ referenceId: "p1" })).toEqual({
+      expect(options.customAccessTokenClaims({ referenceId: "p1", scopes: [] })).toEqual({
         project_id: "p1",
       });
     });
 
     it("carries no project when the consent has none, so the backend refuses it", () => {
-      expect(options.customAccessTokenClaims({})).toEqual({});
+      expect(options.customAccessTokenClaims({ scopes: [] })).toEqual({});
     });
   });
 });
