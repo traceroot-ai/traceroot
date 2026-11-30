@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/ui/loading-state";
+import { Table, TBody, Td, Th, THead, TR, TRHead } from "@/components/ui/table";
 import { MCP_DOCS_URL } from "@/features/oauth-connect";
 import type { OAuthConnection } from "@/lib/api/oauth";
 import { formatRelativeTime } from "@/lib/utils";
@@ -63,38 +64,34 @@ export function ConnectedAssistants() {
             in Claude, ChatGPT, Cursor or another assistant to let it read a project.
           </div>
         ) : (
-          <table className="data-table w-full">
-            <thead>
-              <tr className="border-b text-left">
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Assistant
-                </th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Project</th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Published by
-                </th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Connected
-                </th>
-                <th className="w-28 px-3 py-2 text-[12px] font-medium text-muted-foreground" />
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <THead>
+              <TRHead>
+                <Th>Assistant</Th>
+                <Th>Project</Th>
+                <Th>Published by</Th>
+                <Th>Connected</Th>
+                <Th className="w-28">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </TRHead>
+            </THead>
+            <TBody>
               {connections.map((connection) => (
-                <tr key={connection.id} className="border-b last:border-b-0 hover:bg-muted">
-                  <td className="px-3 py-2">{connection.clientName}</td>
-                  <td className="px-3 py-2">
+                <TR key={connection.id} className="last:border-b-0 hover:bg-muted">
+                  <Td>{connection.clientName}</Td>
+                  <Td>
                     {connection.projectName ?? (
                       <span className="text-muted-foreground">Deleted project</span>
                     )}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
+                  </Td>
+                  <Td className="text-muted-foreground">
                     {connection.verifiedHost ?? "Self-registered"}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
+                  </Td>
+                  <Td className="text-muted-foreground">
                     {formatRelativeTime(connection.createdAt)}
-                  </td>
-                  <td className="px-3 py-2 text-right">
+                  </Td>
+                  <Td className="text-right">
                     <Button
                       variant="outline"
                       size="sm"
@@ -106,11 +103,11 @@ export function ConnectedAssistants() {
                     >
                       Disconnect
                     </Button>
-                  </td>
-                </tr>
+                  </Td>
+                </TR>
               ))}
-            </tbody>
-          </table>
+            </TBody>
+          </Table>
         )}
       </div>
 
