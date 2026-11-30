@@ -159,6 +159,9 @@ importers:
       '@traceroot-ai/tools':
         specifier: workspace:*
         version: link:../packages/tools
+      '@traceroot/core':
+        specifier: workspace:*
+        version: link:../packages/core
       hono:
         specifier: ^4.13.16
         version: 4.13.18

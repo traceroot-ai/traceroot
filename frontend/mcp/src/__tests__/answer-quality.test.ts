@@ -161,7 +161,7 @@ describe("credential redaction", () => {
       arguments: { trace_id: "t1", fields: "full" },
     });
     const parsed = JSON.parse(textOf(result));
-    expect(parsed.input).toBe(`call with ${REDACTED}`);
+    expect(parsed.input).toBe(`call with sk-${REDACTED}`);
     expect(parsed._redactedKeys).toEqual(["input"]);
     expect(parsed.metadata).toEqual({ env: "prod", api_key: REDACTED, _redactedKeys: ["api_key"] });
     expect(parsed.spans[0].metadata).toEqual({
