@@ -1,7 +1,8 @@
 # docker/Dockerfile.mcp
-# Trimmed from Dockerfile.agent: the MCP server needs only the tools package
-# and core's dependency-free capture policy and OAuth scope names (run from
-# source; Node strips their types), no Prisma, no database, no docker CLI.
+# Trimmed from Dockerfile.agent: the MCP server needs only the tools package,
+# core's dependency-free capture policy and OAuth scope names, the GitHub App
+# auth and Slack's mrkdwn escape (run from source; Node strips their types), no
+# Prisma, no database, no docker CLI.
 FROM node:24-alpine AS base
 RUN corepack enable && corepack prepare pnpm@10 --activate
 
@@ -12,6 +13,8 @@ COPY frontend/.npmrc ./.npmrc
 COPY frontend/mcp/package.json ./mcp/package.json
 COPY frontend/packages/tools/package.json ./packages/tools/package.json
 COPY frontend/packages/core/package.json ./packages/core/package.json
+COPY frontend/packages/github/package.json ./packages/github/package.json
+COPY frontend/packages/slack/package.json ./packages/slack/package.json
 
 # Everything the build needs (dev dependencies included).
 FROM manifests AS deps
@@ -19,10 +22,12 @@ RUN pnpm install --frozen-lockfile --filter @traceroot/mcp...
 
 # What the running server needs and nothing else: no test runner, no CLI used
 # for parity checks, no compiler. Only the server's own dependencies: the
-# workspace packages it uses at runtime (tools' dist, core's two source files)
-# import nothing, and core's own dependencies (Prisma, providers) are not wanted.
+# workspace packages it uses at runtime (tools' dist, core's two source files,
+# slack's block-kit) import nothing, except github's auth, which needs its own
+# jsonwebtoken; core's and slack's own dependencies (Prisma, providers, the
+# Slack SDK) are not wanted.
 FROM manifests AS prod-deps
-RUN pnpm install --frozen-lockfile --prod --filter @traceroot/mcp
+RUN pnpm install --frozen-lockfile --prod --filter @traceroot/mcp --filter @traceroot/github
 
 FROM base AS builder
 WORKDIR /app
@@ -30,12 +35,17 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/mcp/node_modules ./mcp/node_modules
 COPY --from=deps /app/packages/tools/node_modules ./packages/tools/node_modules
+COPY --from=deps /app/packages/github/node_modules ./packages/github/node_modules
 
 COPY frontend/mcp ./mcp
 COPY frontend/packages/tools ./packages/tools
 COPY frontend/packages/core/package.json ./packages/core/package.json
 COPY frontend/packages/core/src/lib/capture-policy.ts ./packages/core/src/lib/capture-policy.ts
 COPY frontend/packages/core/src/lib/oauth-scopes.ts ./packages/core/src/lib/oauth-scopes.ts
+COPY frontend/packages/github/package.json ./packages/github/package.json
+COPY frontend/packages/github/src/auth.ts frontend/packages/github/src/jwt.ts ./packages/github/src/
+COPY frontend/packages/slack/package.json ./packages/slack/package.json
+COPY frontend/packages/slack/src/block-kit.ts ./packages/slack/src/block-kit.ts
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 
 # The server resolves @traceroot-ai/tools through its compiled dist, so build
@@ -60,6 +70,11 @@ COPY --from=builder /app/packages/tools/package.json ./packages/tools/package.js
 COPY --from=builder /app/packages/core/package.json ./packages/core/package.json
 COPY --from=builder /app/packages/core/src/lib/capture-policy.ts ./packages/core/src/lib/capture-policy.ts
 COPY --from=builder /app/packages/core/src/lib/oauth-scopes.ts ./packages/core/src/lib/oauth-scopes.ts
+COPY --from=prod-deps /app/packages/github/node_modules ./packages/github/node_modules
+COPY --from=builder /app/packages/github/package.json ./packages/github/package.json
+COPY --from=builder /app/packages/github/src ./packages/github/src
+COPY --from=builder /app/packages/slack/package.json ./packages/slack/package.json
+COPY --from=builder /app/packages/slack/src/block-kit.ts ./packages/slack/src/block-kit.ts
 COPY --from=builder /app/mcp/dist ./mcp/dist
 COPY --from=builder /app/mcp/package.json ./mcp/package.json
 

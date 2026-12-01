@@ -115,7 +115,7 @@ export class CredentialCheck {
 }
 
 /** The cache key: a credential is never held or logged in the clear. */
-function hashCredential(bearer: string): string {
+export function hashCredential(bearer: string): string {
   return createHash("sha256").update(bearer).digest("hex");
 }
 
