@@ -7,7 +7,7 @@ vi.mock("@/lib/oauth/project-selection", () => ({
   readProjectSelection: (...args: unknown[]) => readMock(...args),
 }));
 
-import { MCP_READ_SCOPE, mcpOAuthProviderOptions } from "./provider-options";
+import { mcpOAuthProviderOptions } from "./provider-options";
 
 const RESOURCE = "https://mcp.example.com/mcp";
 const options = mcpOAuthProviderOptions(RESOURCE);
@@ -20,7 +20,7 @@ beforeEach(() => {
 
 describe("mcpOAuthProviderOptions", () => {
   it("grants read access to the MCP server and nothing wider", () => {
-    expect(options.scopes).toEqual([MCP_READ_SCOPE, "offline_access"]);
+    expect(options.scopes).toEqual(["mcp:read", "offline_access"]);
     expect(options.resources.map((r) => r.identifier)).toEqual([RESOURCE]);
     expect(options.clientRegistrationDefaultResources).toEqual([RESOURCE]);
     // A registering client cannot ask for more than the server grants.
