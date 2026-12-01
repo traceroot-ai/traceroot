@@ -43,10 +43,10 @@ The agent creates the sandbox the first time a session needs it.
 | Setting | Value |
 |---------|-------|
 | Base image | `ubuntu:24.04` |
-| Tools installed | Git, jq, curl and CA certificates |
+| Tools installed | Git, jq, curl and CA certificates, on a best-effort basis: a failed install is not reported |
 | Workspace | `/workspace`, with `repos`, `traces` and `notes` folders |
 | Region | Daytona's `us` target |
-| Idle stop | After 15 minutes without activity |
+| Idle stop | After 15 minutes with no call from the agent, even if a process is still running in the sandbox |
 | Lifetime | Ephemeral, so Daytona deletes the sandbox once it stops |
 
 Repository credentials reach `git` through environment variables and never appear in a command line. The agent deletes the sandbox when the session's sandbox is torn down or the agent shuts down.

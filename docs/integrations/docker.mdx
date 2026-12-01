@@ -53,7 +53,7 @@ The agent creates the container the first time a session needs its sandbox.
 | Setting | Value |
 |---------|-------|
 | Base image | `ubuntu:24.04` |
-| Tools installed | Git, jq and curl |
+| Tools installed | Git, jq and curl, on a best-effort basis: a failed install is not reported |
 | Workspace | `/workspace`, with `traces` and `notes` folders |
 | Network | Docker's default network, so the agent can clone your repository |
 | Labels | `traceroot.sandbox`, `traceroot.session` and `traceroot.owner` |
