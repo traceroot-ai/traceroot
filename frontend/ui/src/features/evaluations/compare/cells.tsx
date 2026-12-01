@@ -116,8 +116,6 @@ export function CellStateLabel({ state }: { state: Exclude<CellState, { kind: "v
 /** One value per run, stacked and colour-keyed (in baseline-first display order). */
 export function RunStack({
   values,
-  align = "left",
-  tooltipped = false,
 }: {
   values: {
     runId: string;
@@ -125,18 +123,11 @@ export function RunStack({
     label: string;
     node: React.ReactNode;
   }[];
-  align?: "left" | "right";
-  /** The values carry their own tooltip, so the native title would stack a second one. */
-  tooltipped?: boolean;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-0.5", align === "right" && "items-end")}>
+    <div className="flex min-w-0 flex-col gap-0.5">
       {values.map((v) => (
-        <span
-          key={v.runId}
-          title={tooltipped ? undefined : v.label}
-          className="flex max-w-full items-center gap-1.5"
-        >
+        <span key={v.runId} className="flex max-w-full items-center gap-1.5">
           <Dot color={v.dot} />
           <span className="min-w-0 truncate">
             <RunLabel label={v.label} />
