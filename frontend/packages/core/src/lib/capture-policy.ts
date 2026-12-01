@@ -58,6 +58,15 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
   [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, (_m, prefix) => `${prefix}${REDACTED}`],
+  // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
+  // is an ordinary word.
+  [
+    /(authorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    (_m, prefix) => `${prefix}${REDACTED}`,
+  ],
+  // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
+  [/\btr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, () => `tr-${REDACTED}`],
+  [/\bAIza[0-9A-Za-z_-]{35}/g, () => REDACTED],
   // A JWT outside a bearer header.
   [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, () => REDACTED],
   [
@@ -70,11 +79,12 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     (match, prefix, word, value) =>
       isRedacted(value) ? match : `${prefix ?? ""}${word}=${REDACTED}`,
   ],
-  // Colon form: JSON `"password":"…"`, YAML `api_key: …`, a header `x-api-key: …`.
+  // Colon form: JSON `"password":"…"`, a Python dict `'password': '…'`, YAML
+  // `api_key: …`, a header `x-api-key: …`.
   // Results are JSON-stringified before redaction, so this is the shape most
   // allowlisted output (span attributes) arrives in.
   [
-    new RegExp(`\\b${SECRET_NAME}("?)(\\s*:\\s*)(${SECRET_VALUE})`, "gi"),
+    new RegExp(`\\b${SECRET_NAME}(["']?)(\\s*:\\s*)(${SECRET_VALUE})`, "gi"),
     (match, prefix, word, quote, sep, value) =>
       isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
   ],

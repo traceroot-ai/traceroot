@@ -1,7 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp } from "../app.js";
+import { MAX_REQUEST_BYTES, createApp } from "../app.js";
 import { PROBE_PATH } from "../credential-check.js";
 import { EXPOSED_TOOLS } from "../exposure.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
@@ -549,5 +549,24 @@ describe("tool result size", () => {
     for (const raw of ["0", "-5", "1.5", "lots"]) {
       expect(() => parseMaxResultChars(raw)).toThrow(/MCP_MAX_RESULT_CHARS/);
     }
+  });
+});
+
+describe("request size", () => {
+  it("refuses a body over the limit with 413 before reading it", async () => {
+    const { app, fetchImpl } = appWith(() => ({ status: 200, body: {} }));
+    const response = await app.fetch(
+      request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer tr-test-key",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ padding: "x".repeat(MAX_REQUEST_BYTES) }),
+      }),
+    );
+    expect(response.status).toBe(413);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
