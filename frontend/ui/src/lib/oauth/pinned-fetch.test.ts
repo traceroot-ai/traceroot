@@ -1,7 +1,14 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { METADATA_MAX_HEADER_BYTES, pinnedMetadataFetch } from "./pinned-fetch";
+import {
+  COPIED_FROM_CIMD_VERSION,
+  METADATA_MAX_HEADER_BYTES,
+  pinnedMetadataFetch,
+} from "./pinned-fetch";
 
 type Options = Record<string, any>;
 
@@ -75,5 +82,15 @@ describe("the metadata document transport", () => {
       pinnedMetadataFetch({ lookup: lookup as never, request })("https://rebind.example/doc"),
     ).rejects.toThrow("public-routable");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the copy of the plugin's transport", () => {
+  it("is of the installed @better-auth/cimd, so an upgrade has to re-sync it", () => {
+    // The package exports no package.json; it sits two levels above dist/index.mjs.
+    const entry = createRequire(import.meta.url).resolve("@better-auth/cimd");
+    const manifest = JSON.parse(readFileSync(join(entry, "../../package.json"), "utf8"));
+    expect(manifest.name).toBe("@better-auth/cimd");
+    expect(manifest.version).toBe(COPIED_FROM_CIMD_VERSION);
   });
 });

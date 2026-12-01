@@ -8,8 +8,8 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { getRequestSession } from "@/lib/request-session";
-import { prisma } from "@traceroot/core";
-import { readProjectSelection, saveProjectSelection } from "@/lib/oauth/project-selection";
+import { saveProjectSelection } from "@/lib/oauth/project-selection";
+import { loadProjectSelection } from "@/lib/oauth/load-project-selection";
 import { isDemoWorkspace } from "@/lib/demo-workspace";
 
 const bodySchema = z.object({ projectId: z.string().min(1) });
@@ -53,22 +53,7 @@ async function handleGET() {
   const session = await getRequestSession();
   if (!session?.session?.id) return errorResponse("Unauthorized", 401);
 
-  const projectId = await readProjectSelection(session.session.id);
-  if (!projectId) return NextResponse.json({ selection: null });
-
-  const access = await requireProjectAccess(authResult.user.id, projectId);
-  if (access.error) return NextResponse.json({ selection: null });
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: access.project.workspaceId },
-    select: { name: true },
-  });
-  return NextResponse.json({
-    selection: {
-      projectId: access.project.id,
-      projectName: access.project.name,
-      workspaceName: workspace?.name ?? null,
-    },
-  });
+  return NextResponse.json({ selection: await loadProjectSelection(session) });
 }
 
 export const POST = withImpersonationPolicy(handlePOST);

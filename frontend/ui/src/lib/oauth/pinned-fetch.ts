@@ -24,6 +24,9 @@ function toHeaders(raw: NodeJS.Dict<string | string[]>): Headers {
   return headers;
 }
 
+/** The @better-auth/cimd release pinnedMetadataFetch was copied from. */
+export const COPIED_FROM_CIMD_VERSION = "1.7.15";
+
 type Deps = { lookup: typeof dnsLookup; request: typeof httpsRequest };
 
 /**
@@ -34,11 +37,12 @@ type Deps = { lookup: typeof dnsLookup; request: typeof httpsRequest };
  * and redirects are returned, never followed. The plugin applies the timeout
  * (through the signal) and the body cap.
  *
- * Copied from fetchClientMetadataResource in @better-auth/cimd 1.7.15
- * (dist/node.mjs); the only behavior change is maxHeaderSize. The plugin has
- * no option for it, and the Node --max-http-header-size flag would raise the
- * limit on every request web receives. Upgrading @better-auth/cimd means
- * re-syncing this copy with that file.
+ * Copied from fetchClientMetadataResource in @better-auth/cimd
+ * COPIED_FROM_CIMD_VERSION (dist/node.mjs); the only behavior change is
+ * maxHeaderSize. The plugin has no option for it, and the Node
+ * --max-http-header-size flag would raise the limit on every request web
+ * receives. A test fails when another version is installed: re-sync this copy
+ * with that file, then bump the constant.
  */
 export function pinnedMetadataFetch(deps: Deps = { lookup: dnsLookup, request: httpsRequest }) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

@@ -4,3 +4,4 @@
  */
 export { useActiveSessions } from "./useActiveSessions";
 export type { SessionRow } from "./useActiveSessions";
+export { useConnectedAssistants } from "./useConnectedAssistants";

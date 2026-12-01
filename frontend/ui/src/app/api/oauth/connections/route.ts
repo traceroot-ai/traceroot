@@ -33,22 +33,21 @@ async function handleGET() {
   const names = new Map(projects.map((p) => [p.id, p.name]));
 
   return NextResponse.json({
-    connections: consents.map((c) => ({
-      id: c.id,
-      ...clientFields(c.client),
-      projectId: c.referenceId,
-      projectName: c.referenceId ? (names.get(c.referenceId) ?? null) : null,
-      scopes: c.scopes,
-      createdAt: c.createdAt,
-    })),
+    connections: consents.map((c) => {
+      // The name to show and the host that vouches for it (null for a client
+      // that registered itself), as the consent screen showed them.
+      const { name, verifiedHost } = describeOAuthClient(c.client);
+      return {
+        id: c.id,
+        clientName: name,
+        verifiedHost,
+        projectId: c.referenceId,
+        projectName: c.referenceId ? (names.get(c.referenceId) ?? null) : null,
+        scopes: c.scopes,
+        createdAt: c.createdAt,
+      };
+    }),
   });
-}
-
-// The name to show and the host that vouches for it (null for a client that
-// registered itself), as the consent screen showed them.
-function clientFields(client: Parameters<typeof describeOAuthClient>[0]) {
-  const { name, verifiedHost } = describeOAuthClient(client);
-  return { clientName: name, verifiedHost };
 }
 
 export const dynamic = "force-dynamic";

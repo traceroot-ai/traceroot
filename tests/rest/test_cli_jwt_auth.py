@@ -263,7 +263,7 @@ class TestJwtRejections:
         # isinstance check is the only thing standing between a list kid and the
         # JWKS lookup. Deleting the guard must fail this test.
         monkeypatch.setattr(
-            deps.jwt, "get_unverified_header", lambda _token: {"alg": "EdDSA", "kid": ["kid-1"]}
+            jwt, "get_unverified_header", lambda _token: {"alg": "EdDSA", "kid": ["kid-1"]}
         )
         token = _mint(signer.priv)
         with pytest.raises(HTTPException) as exc:

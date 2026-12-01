@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   refresh: vi.fn(),
   signInSocial: vi.fn(),
-  loadClient: vi.fn(),
+  findClient: vi.fn(),
 }));
 
 let searchParams = new URLSearchParams();
@@ -29,13 +29,22 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/env", () => ({ env: {} }));
 
-vi.mock("@/lib/oauth/load-client-display", () => ({
-  loadOAuthClientDisplay: (...args: unknown[]) => mocks.loadClient(...args),
+// The real loader runs; only the client row it reads is stubbed.
+vi.mock("@traceroot/core", () => ({
+  prisma: { oauthClient: { findUnique: (...args: unknown[]) => mocks.findClient(...args) } },
 }));
 
 import { env } from "@/env";
 import SignInPage from "../sign-in/page";
 import SignUpPage from "../sign-up/page";
+
+const CLAUDE_ROW = {
+  clientId: "https://claude.ai/doc",
+  name: "Claude",
+  clientDiscoveryId: "cimd",
+  redirectUris: [],
+  disabled: false,
+};
 
 const CALLBACK =
   "/oauth/continue?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Fdoc&sig=abc";
@@ -55,7 +64,7 @@ beforeEach(() => {
   e.AUTH_GOOGLE_CLIENT_SECRET = "google-secret";
   e.AUTH_AGENTID_CLIENT_ID = "agentid-id";
   e.AUTH_AGENTID_CLIENT_SECRET = "agentid-secret";
-  mocks.loadClient.mockResolvedValue({ name: "Claude", verifiedHost: "claude.ai" });
+  mocks.findClient.mockResolvedValue(CLAUDE_ROW);
   mocks.signInSocial.mockReturnValue(new Promise(() => {}));
 });
 
@@ -85,13 +94,20 @@ describe.each(PAGES)("$name page while connecting an assistant", (c) => {
   it("names the assistant read from the callback's client_id", async () => {
     await renderPage(c.page, { callbackUrl: CALLBACK });
 
-    expect(mocks.loadClient).toHaveBeenCalledWith("https://claude.ai/doc");
+    expect(mocks.findClient).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { clientId: "https://claude.ai/doc" } }),
+    );
     expect(screen.getByRole("heading", { name: c.heading })).toBeTruthy();
     expect(screen.getByText("claude.ai").parentElement?.textContent).toBe("Published by claude.ai");
   });
 
   it("warns when the assistant registered itself", async () => {
-    mocks.loadClient.mockResolvedValue({ name: "Acme Helper", verifiedHost: null });
+    mocks.findClient.mockResolvedValue({
+      ...CLAUDE_ROW,
+      name: "Acme Helper",
+      clientDiscoveryId: null,
+      redirectUris: ["https://acme.example/callback"],
+    });
     await renderPage(c.page, { callbackUrl: CALLBACK });
 
     expect(screen.getByRole("alert").textContent).toContain("Unverified application");
@@ -108,11 +124,9 @@ describe.each(PAGES)("$name page while connecting an assistant", (c) => {
   });
 
   it("keeps the plain page when the callback is not an authorization", async () => {
-    // The real loader answers null for a null client id without touching the database.
-    mocks.loadClient.mockResolvedValue(null);
     await renderPage(c.page, { callbackUrl: "/projects/p1/traces" });
 
-    expect(mocks.loadClient).toHaveBeenCalledWith(null);
+    expect(mocks.findClient).not.toHaveBeenCalled();
     expect(screen.queryByText(/to connect/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
