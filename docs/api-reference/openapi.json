@@ -20,6 +20,30 @@
         "title": "AlertCapacity",
         "type": "object"
       },
+      "AlertChannels": {
+        "additionalProperties": false,
+        "description": "The notification destinations for a single alert rule.",
+        "properties": {
+          "email": {
+            "description": "One recipient address, or null to turn email off",
+            "title": "Email",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slack": {
+            "title": "Slack",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slack",
+          "email"
+        ],
+        "title": "AlertChannels",
+        "type": "object"
+      },
       "AlertDetail": {
         "description": "One alert with its full rule: the summary plus filters and gap handling.",
         "properties": {
@@ -38,6 +62,10 @@
               }
             ],
             "title": "Alerted At"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Rule destinations. The email address is null for project API keys and demo viewers."
           },
           "create_time": {
             "format": "date-time",
@@ -214,6 +242,7 @@
           "create_time",
           "update_time",
           "creator",
+          "channels",
           "filters",
           "renotify",
           "no_data_mode"
@@ -727,6 +756,11 @@
             ],
             "title": "Aggregation",
             "type": "string"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Delivery channels; omitted on create uses Slack only",
+            "title": "Channels"
           },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
@@ -6090,6 +6124,11 @@
             "title": "Aggregation",
             "type": "string"
           },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Replace the alert's delivery channels",
+            "title": "Channels"
+          },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
             "items": {
@@ -8402,7 +8441,7 @@
           }
         },
         "x-tool": {
-          "description": "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field (everything but name) resets the alert's evaluation state and clears any open page \u2014 the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
+          "description": "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode, channels. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field resets the alert's evaluation state and clears any open page \u2014 the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
           "enabled": true,
           "name": "update_alert",
           "policy": {

@@ -49,6 +49,10 @@
     "./email": {
       "types": "./src/lib/email/index.ts",
       "default": "./src/lib/email/index.ts"
+    },
+    "./smtp": {
+      "types": "./src/lib/email/smtp.ts",
+      "default": "./src/lib/email/smtp.ts"
     }
   },
   "scripts": {
@@ -64,10 +68,12 @@
   "dependencies": {
     "@earendil-works/pi-ai": "0.80.3",
     "@prisma/client": "^5.22.0",
+    "nodemailer": "^10.1.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/node": "^22.19.9",
+    "@types/nodemailer": "^6.4.14",
     "@vitest/coverage-v8": "^4.1.12",
     "prisma": "^5.22.0",
     "stripe": "^14.0.0",

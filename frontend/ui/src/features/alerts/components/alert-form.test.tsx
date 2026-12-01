@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cloneElement, isValidElement, type ReactNode } from "react";
+import { firstAlertChannelsKey } from "../hooks/use-alert-channel-options";
 import type { AlertCapacity } from "../capacity";
 
 // Radix Select opens on pointerdown and relies on pointer-capture APIs jsdom
@@ -36,9 +37,9 @@ vi.mock("recharts", async (importOriginal) => {
 });
 
 const mocks = vi.hoisted(() => ({
+  readOnly: false,
   push: vi.fn(),
   useProject: vi.fn(),
-  useSlackStatus: vi.fn(),
   useWidgetPreview: vi.fn(),
   useWidgetSchema: vi.fn(),
   useWidgetFieldValues: vi.fn(),
@@ -47,10 +48,28 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
-vi.mock("@/features/projects/hooks", () => ({ useProject: mocks.useProject }));
-vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
-  useSlackStatus: mocks.useSlackStatus,
+vi.mock("../hooks/use-alert-channel-options", async (original) => ({
+  ...(await original<typeof import("../hooks/use-alert-channel-options")>()),
+  useAlertChannelOptions: () => ({
+    data: mocks.readOnly
+      ? { readOnly: true }
+      : {
+          userId: "u1",
+          workspaceId: "w1",
+          defaultEmail: "creator@example.com",
+          emailAvailable: true,
+          slack: {
+            available: true,
+            entitled: true,
+            connected: true,
+            teamName: "Demo",
+            channelName: "on-call",
+            canManage: true,
+          },
+        },
+  }),
 }));
+vi.mock("@/features/projects/hooks", () => ({ useProject: mocks.useProject }));
 vi.mock("@/features/dashboards/hooks/use-widget-data", () => ({
   useWidgetPreview: mocks.useWidgetPreview,
   useWidgetSchema: mocks.useWidgetSchema,
@@ -87,6 +106,7 @@ const NUMBER_AGGS = ["sum", "avg", "max", "min", "p50", "p75", "p90", "p95", "p9
 const DEFAULT_BUCKET_SECONDS = 600;
 
 const DEFAULT_POSTED_RULE = {
+  channels: { slack: false, email: "creator@example.com" },
   name: "p95 latency",
   view: "SPANS",
   measure: "count",
@@ -117,6 +137,7 @@ const SAVED_DRAFT: AlertDraft = {
 describe("AlertForm", () => {
   afterEach(() => {
     cleanup();
+    mocks.readOnly = false;
     vi.clearAllMocks();
     vi.unstubAllGlobals();
   });
@@ -128,6 +149,7 @@ describe("AlertForm", () => {
     props: {
       alertId?: string;
       initialDraft?: AlertDraft;
+      initialChannels?: { slack: boolean; email: string | null };
       hasOpenPage?: boolean;
       schemaPending?: boolean;
       schemaError?: boolean;
@@ -138,7 +160,6 @@ describe("AlertForm", () => {
     queryClient = newQueryClient(),
   ) => {
     mocks.useProject.mockReturnValue({ data: { workspace_id: "ws-1" } });
-    mocks.useSlackStatus.mockReturnValue({ data: { connected: false } });
     mocks.useWidgetPreview.mockReturnValue({ isPending: true, error: null, data: undefined });
     mocks.useWidgetSchema.mockReturnValue(
       props.schemaPending
@@ -184,6 +205,75 @@ describe("AlertForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enter value" }));
     fireEvent.click(await screen.findByRole("option", { name: new RegExp(value) }));
   }
+
+  it("shows saved conditions and preview to a viewer without editing or Slack setup controls", () => {
+    mocks.readOnly = true;
+    const { container } = renderForm({ alertId: "saved", initialDraft: SAVED_DRAFT });
+    expect(screen.getByDisplayValue("250").closest("fieldset")?.disabled).toBe(true);
+    expect(screen.getByText("Delivery settings are private.")).toBeTruthy();
+    expect(mocks.useWidgetPreview).toHaveBeenCalled();
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect slack/i })).toBeNull();
+    cleanup();
+    renderForm();
+    expect(screen.getByText("You need write access to create an alert.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create alert" })).toBeNull();
+  });
+
+  it("uses the onboarding selection for the first rule only", () => {
+    stubCreateSuccess();
+    const client = newQueryClient();
+    client.setQueryData(firstAlertChannelsKey("proj-1", "u1"), {
+      slack: true,
+      email: "first@example.com",
+    });
+    const first = renderForm({}, client);
+    expect((screen.getByLabelText("Recipient email") as HTMLInputElement).value).toBe(
+      "first@example.com",
+    );
+    expect((screen.getByLabelText("Slack") as HTMLInputElement).checked).toBe(true);
+    first.unmount();
+    renderForm({}, client);
+    expect((screen.getByLabelText("Recipient email") as HTMLInputElement).value).toBe(
+      "creator@example.com",
+    );
+    expect((screen.getByLabelText("Slack") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("sends only the selected channels, and rejects an empty selection or invalid address", async () => {
+    const fetchMock = stubCreateSuccess();
+    renderForm({});
+    fillRequiredFields();
+    const email = screen.getByRole("checkbox", { name: "Email" });
+    const slack = screen.getByRole("checkbox", { name: "Slack" });
+    const address = screen.getByLabelText("Recipient email");
+    fireEvent.change(address, { target: { value: "bad-address" } });
+    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(email);
+    expect(saveButton().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(slack);
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(postedRule(fetchMock).channels).toEqual({ slack: true, email: null }),
+    );
+  });
+
+  it("loads the saved address for edits and submits both destinations", async () => {
+    const fetchMock = stubFetch({ alert: { id: "alert-9" } });
+    renderForm({
+      alertId: "alert-9",
+      initialDraft: SAVED_DRAFT,
+      initialChannels: { slack: false, email: "oncall@example.com" },
+    });
+    expect((screen.getByLabelText("Recipient email") as HTMLInputElement).value).toBe(
+      "oncall@example.com",
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Slack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+    await waitFor(() =>
+      expect(postedRule(fetchMock).channels).toEqual({ slack: true, email: "oncall@example.com" }),
+    );
+  });
 
   function openSelect(label: string) {
     fireEvent.pointerDown(screen.getByLabelText(label), { button: 0, pointerType: "mouse" });
@@ -450,7 +540,7 @@ describe("AlertForm", () => {
     });
 
     it("warns, without blocking the save, when the rule has an alert open", () => {
-      const hint = /Saving a change to its conditions will close it and post an \[OK\]\s+to Slack/;
+      const hint = /Saving a change to its conditions will send a closure notification/;
 
       renderForm({ alertId: "alert-9", initialDraft: SAVED_DRAFT, hasOpenPage: true });
       expect(screen.getByText(hint)).toBeTruthy();

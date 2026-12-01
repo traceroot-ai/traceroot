@@ -17,6 +17,9 @@ const DELIVERY_CODES = [
   "no-bot-token",
   "bot-token-undecryptable",
   "retries-exhausted",
+  "destinations-changed",
+  "smtp-not-configured",
+  "permanent-email-error",
   "permanent-slack-error",
   "no-entitlement:slack",
 ];
@@ -147,6 +150,16 @@ describe("resolveAlertDisplayState", () => {
     expect(detailFor("COMPENSATED")).toContain("rolled back, so the next breach raises it again");
     expect(detailFor("FAILED")).toContain("could not be rolled back");
   });
+
+  it.each([
+    ["partial-email-failed", "Delivered to Slack. Email delivery failed."],
+    ["partial-slack-failed", "Delivered by email. Slack delivery failed."],
+  ])(
+    "identifies the destination that received a partially delivered notification",
+    (lastNotifyError, detail) => {
+      expect(stateOf({ lastNotifyStatus: "DELIVERED", lastNotifyError }).detail).toBe(detail);
+    },
+  );
 
   it("says nothing about delivery when the last page landed", () => {
     expect(stateOf({ lastNotifyStatus: "DELIVERED" })).toEqual({

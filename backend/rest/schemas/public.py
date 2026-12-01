@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator, model_validator
 
 from rest.schemas.common import PaginationMeta
 from rest.schemas.dashboards import QueryWindow
@@ -618,9 +618,22 @@ class AlertRenotify(BaseModel):
         return self
 
 
+class AlertChannels(BaseModel):
+    """The notification destinations for a single alert rule."""
+
+    model_config = ConfigDict(extra="forbid")
+    slack: bool
+    email: Annotated[str | None, WithJsonSchema({"type": ["string", "null"]})] = Field(
+        description="One recipient address, or null to turn email off"
+    )
+
+
 class AlertDetail(AlertSummary):
     """One alert with its full rule: the summary plus filters and gap handling."""
 
+    channels: AlertChannels = Field(
+        description="Rule destinations. The email address is null for project API keys and demo viewers."
+    )
     filters: list[AlertFilterItem]
     renotify: AlertRenotify
     no_data_mode: str

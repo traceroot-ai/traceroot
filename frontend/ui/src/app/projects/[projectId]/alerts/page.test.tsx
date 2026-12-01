@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   useAlertList: vi.fn(),
   capacity: undefined as AlertCapacity | undefined,
+  role: "MEMBER",
   keyword: "",
   deleteMutate: vi.fn(),
   statusMutate: vi.fn(),
@@ -85,6 +86,9 @@ vi.mock("@/features/alerts/hooks/use-alerts", () => ({
   useSetAlertStatus: () => mocks.useSetAlertStatus(),
 }));
 
+vi.mock("@/features/workspaces/hooks", () => ({
+  useWorkspace: () => ({ data: { role: mocks.role } }),
+}));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 // The page resolves the workspace per row badge. Unresolved here: reason shows, link does not.
 vi.mock("@/features/projects/hooks", () => ({ useProject: () => ({ data: undefined }) }));
@@ -153,6 +157,7 @@ afterEach(() => {
   mocks.push.mockClear();
   mocks.deleteMutate.mockClear();
   mocks.statusMutate.mockClear();
+  mocks.role = "MEMBER";
   mocks.keyword = "";
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
@@ -179,6 +184,16 @@ describe("AlertsPage", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByPlaceholderText("Search...")).toBeNull();
     expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+  });
+
+  it("lets viewers open the rule without offering writes", () => {
+    mocks.role = "VIEWER";
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" }).getAttribute("href")).toBe(
+      "/projects/proj-1/alerts/alert-1",
+    );
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
   });
 
   it("shows the table and the list chrome once the project has an alert", () => {
