@@ -12,19 +12,21 @@
 -- may be 0. A missing price is never stored as a free call.
 --
 -- `scorer_metrics_derived_at` is these columns' own backfill marker, kept apart from
--- `metrics_derived_at`. A worker without the scorer split still writes the task's metrics
--- and stamps the other two markers; it never touches this column, so any row it handles
--- (and every row that predates the migration) reads NULL here and the backfill derives it
--- again, whichever order the services deploy in. No data is rewritten.
+-- `metrics_derived_at`. A worker with the scorer split stamps all three markers with one
+-- value. A worker without it still writes the task's metrics and stamps the other two
+-- markers with its own time; it never touches this column. A row it handles (and every
+-- row that predates the migration) reads NULL here, or, when it rewrote the row after a
+-- worker with the split, holds a time that differs from the other markers. Either way the
+-- backfill derives the row again, whichever order the services deploy in. No data is
+-- rewritten.
 --
--- The backfill selects on this marker in place of `metrics_derived_at`, so the partial
--- index behind that selection, `ix_eval_result_metrics_backfill`, is dropped. The
--- `metrics_derived_at` column stays: every worker still stamps it.
+-- The backfill's partial index on these markers is built concurrently by the next
+-- migration, 20261127020000_eval_result_scorer_backfill_index.
+-- `ix_eval_result_metrics_backfill` stays, because the backfill of a worker without the
+-- scorer split selects on it.
 --
 -- Additive and nullable with no DEFAULT, so this deploys ahead of the worker that fills
--- it. It rolls back by dropping the new columns and index; going back to a worker without
--- the scorer split also means recreating `ix_eval_result_metrics_backfill`, which that
--- worker's backfill selects on. Idempotent: every statement is IF EXISTS or IF NOT
+-- it. It rolls back by dropping the new columns. Idempotent: every statement is IF NOT
 -- EXISTS, so re-running it is a no-op.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -35,13 +37,5 @@ ALTER TABLE "evaluation_results" ADD COLUMN IF NOT EXISTS "scorer_cost" DOUBLE P
 ALTER TABLE "evaluation_results" ADD COLUMN IF NOT EXISTS "scorer_llm_calls" INTEGER;
 ALTER TABLE "evaluation_results" ADD COLUMN IF NOT EXISTS "scorer_priced_llm_calls" INTEGER;
 ALTER TABLE "evaluation_results" ADD COLUMN IF NOT EXISTS "scorer_metrics_derived_at" TIMESTAMP(6) NULL;
-
-DROP INDEX IF EXISTS "ix_eval_result_metrics_backfill";
-
--- Partial index (raw SQL — not expressible in the Prisma schema). The backfill selects
--- `scorer_metrics_derived_at IS NULL AND trace_id IS NOT NULL` newest first; rows leave the
--- index as they are stamped, so it empties once the historical results are derived.
-CREATE INDEX IF NOT EXISTS "ix_eval_result_scorer_metrics_backfill" ON "evaluation_results" ("create_time")
-    WHERE "scorer_metrics_derived_at" IS NULL AND "trace_id" IS NOT NULL;
 
 COMMIT;
