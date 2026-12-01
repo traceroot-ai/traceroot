@@ -31,7 +31,8 @@ export interface SenderOptions {
   timeoutMs?: number;
 }
 
-const TLS_CODES = /^(ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_|HOSTNAME_MISMATCH|ERR_SSL)/;
+const TLS_CODES =
+  /^(ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_|HOSTNAME_MISMATCH|ERR_SSL)/;
 
 function classify(error: unknown): WebhookFailureReason {
   const code = String((error as { code?: unknown })?.code ?? "");
@@ -68,9 +69,20 @@ export function createSignalWebhookSender(options: SenderOptions = {}) {
     const host = target.hostname.replace(/^\[|\]$/g, "");
 
     const isLiteral = /^[0-9.]+$/.test(host) || host.includes(":");
+    // One deadline covers name resolution and the request, so a resolver that
+    // never answers cannot hold the digest.
+    let resolveTimer: NodeJS.Timeout | undefined;
     const resolved = isLiteral
       ? ({ ok: true, addresses: [{ address: host, family: host.includes(":") ? 6 : 4 }] } as const)
-      : await resolvePublicAddresses(host, resolve, blocked);
+      : await Promise.race([
+          resolvePublicAddresses(host, resolve, blocked),
+          new Promise<{ ok: false; reason: "timeout" }>((resolveTimeout) => {
+            resolveTimer = setTimeout(
+              () => resolveTimeout({ ok: false, reason: "timeout" }),
+              timeoutMs,
+            );
+          }),
+        ]).finally(() => clearTimeout(resolveTimer));
     if (!resolved.ok) return done({ ok: false, reason: resolved.reason });
     const addresses = resolved.addresses;
 
@@ -122,12 +134,13 @@ export function createSignalWebhookSender(options: SenderOptions = {}) {
           } else finish({ ok: false, status, reason: "http-error" });
         },
       );
-      const timer = setTimeout(() => finish({ ok: false, reason: "timeout" }), timeoutMs);
+      const remaining = Math.max(1, timeoutMs - (Date.now() - started));
+      const timer = setTimeout(() => finish({ ok: false, reason: "timeout" }), remaining);
       req.on("error", (e) => finish({ ok: false, reason: classify(e) }));
       req.end(body);
     });
   };
 }
 
-/** The sender every caller uses: full address policy, 5 second limit. */
+/** The sender every caller uses: full address policy, 5 seconds for resolution and request together. */
 export const sendSignalWebhook = createSignalWebhookSender();

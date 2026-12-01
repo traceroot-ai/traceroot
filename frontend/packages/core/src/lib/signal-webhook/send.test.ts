@@ -105,6 +105,15 @@ describe("signed delivery over real TLS", () => {
     expect(r.durationMs).toBeLessThan(1500);
   });
 
+  it("counts name resolution against the same time limit", async () => {
+    const r = await sender({
+      resolve: () => new Promise(() => undefined), // a resolver that never answers
+      timeoutMs: 200,
+    })({ url: url(), secret: SECRET, body: "{}" });
+    expect(r).toMatchObject({ ok: false, reason: "timeout" });
+    expect(r.durationMs).toBeLessThan(1500);
+  });
+
   it("reports an unreachable host", async () => {
     const r = await sender()({ url: "https://hooks.test:1/in", secret: SECRET, body: "{}" });
     expect(r).toMatchObject({ ok: false, reason: "connect-failed" });
