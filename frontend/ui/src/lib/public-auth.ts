@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { isBillingEnabled, prisma } from "@traceroot/core";
+import { prisma } from "@traceroot/core";
 import { hashApiKey } from "@/lib/api-keys";
 import { verifyInternalSecret } from "@/lib/internal-secret";
+import { isCloud } from "@/lib/server/cloud";
 
 /**
  * Bearer-API-key authentication for the public API surface.
@@ -9,7 +10,7 @@ import { verifyInternalSecret } from "@/lib/internal-secret";
  * On cloud this surface is internal to the metered Python gateway. The gateway
  * authenticates itself and forwards the caller's Bearer token, so the key is
  * still re-validated by the one place that owns the key store. Self-hosted
- * deployments, which have no plan-based limits, may also call it directly.
+ * deployments may also call it directly.
  *
  * This deliberately mirrors `internal/validate-api-key` (same lookup, same
  * rejection reasons, same `lastUseTime` bookkeeping). It is a separate function
@@ -120,7 +121,7 @@ export async function resolveApiKeyProject(
     return { ok: false, reason: "missing_token" };
   }
 
-  if (isBillingEnabled() && !verifyInternalSecret(request)) {
+  if (isCloud() && !verifyInternalSecret(request)) {
     return { ok: false, reason: "gateway_required" };
   }
 

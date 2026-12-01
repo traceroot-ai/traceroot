@@ -14,14 +14,18 @@
  * reporting routes' responses.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "@/env";
 import { hashApiKey } from "@/lib/api-keys";
 
 const prismaMock = vi.hoisted(() => ({
   accessKey: { findUnique: vi.fn(), update: vi.fn() },
 }));
 
-const billingMock = vi.hoisted(() => vi.fn(() => true));
-vi.mock("@traceroot/core", () => ({ prisma: prismaMock, isBillingEnabled: billingMock }));
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
+  prisma: prismaMock,
+}));
+vi.mock("@/env", () => ({ env: { TRACEROOT_CLOUD_ENV: "production" } }));
 
 import { requireApiKeyProject, resolveApiKeyProject, parseScope } from "@/lib/public-auth";
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
@@ -53,7 +57,7 @@ function req(authorization?: string, internalSecret: string | null = INTERNAL_SE
 
 beforeEach(() => {
   vi.stubEnv("INTERNAL_API_SECRET", INTERNAL_SECRET);
-  billingMock.mockReturnValue(true);
+  env.TRACEROOT_CLOUD_ENV = "production";
   prismaMock.accessKey.findUnique.mockReset();
   prismaMock.accessKey.update.mockReset();
   prismaMock.accessKey.findUnique.mockResolvedValue(keyRow());
@@ -64,8 +68,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("resolveApiKeyProject", () => {
   it.each([null, "guessed-secret"])(
-    "refuses cloud bypass with internal secret %s",
+    "requires the gateway on Cloud with billing off and internal secret %s",
     async (secret) => {
+      vi.stubEnv("ENABLE_BILLING", "false");
       expect(await resolveApiKeyProject(req(`Bearer ${KEY}`, secret))).toEqual({
         ok: false,
         reason: "gateway_required",
@@ -75,8 +80,9 @@ describe("resolveApiKeyProject", () => {
     },
   );
 
-  it("preserves direct API access on self-host", async () => {
-    billingMock.mockReturnValue(false);
+  it("preserves direct API access on self-host with billing on", async () => {
+    env.TRACEROOT_CLOUD_ENV = undefined;
+    vi.stubEnv("ENABLE_BILLING", "true");
     expect((await resolveApiKeyProject(req(`Bearer ${KEY}`, null))).ok).toBe(true);
   });
 

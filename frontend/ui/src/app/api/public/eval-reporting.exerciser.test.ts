@@ -20,6 +20,7 @@ vi.mock("next/server", () => ({
   NextRequest: class {},
 }));
 
+vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
   const { fakePrisma } = await import("@/lib/eval/__tests__/fake-prisma");

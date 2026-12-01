@@ -15,8 +15,8 @@ const findFirstMock = vi.fn();
 const findManyMock = vi.fn();
 const createMock = vi.fn();
 const updateMock = vi.fn();
+vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@traceroot/core", () => ({
-  isBillingEnabled: () => true,
   prisma: {
     accessKey: {
       findUnique: (...a: unknown[]) => findUniqueMock(...a),
