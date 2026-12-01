@@ -310,9 +310,9 @@ describe("the submit_feedback tool", () => {
   it("reads the caller from the credential check and counts a known user by id", async () => {
     const backend = vi.fn(async () =>
       Response.json({
-        kind: "api_key",
+        kind: "oauth",
         project_id: "proj-1",
-        identity: { user_id: null, name: null, email: null, api_key_name: "ci key" },
+        identity: { user_id: "user-9", name: "Ada", email: "ada@example.com", api_key_name: null },
       }),
     );
     const client = new ApiClient({
@@ -330,14 +330,14 @@ describe("the submit_feedback tool", () => {
     );
     expect(submit.mock.calls[0][1]).toEqual({
       identity: {
-        kind: "api_key",
+        kind: "oauth",
         project_id: "proj-1",
-        user_id: null,
-        name: null,
-        email: null,
-        api_key_name: "ci key",
+        user_id: "user-9",
+        name: "Ada",
+        email: "ada@example.com",
+        api_key_name: null,
       },
-      capKey: "credential:abc",
+      capKey: "user:user-9",
       client: { name: "cursor" },
     });
     expect(result.isError).toBeUndefined();
@@ -360,6 +360,8 @@ describe("the submit_feedback tool", () => {
     expect(result.structuredContent).toMatchObject({ received: true });
     expect(submit.mock.calls[0][1].identity).toEqual(identityOf(undefined));
     expect(submit.mock.calls[0][1].identity.email).toBeNull();
+    // No user to count by, so the credential counts alone.
+    expect(submit.mock.calls[0][1].capKey).toBe("credential:abc");
   });
 });
 
