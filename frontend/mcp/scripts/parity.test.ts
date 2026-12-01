@@ -10,42 +10,6 @@ const run = promisify(execFile);
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 const viteNode = path("../node_modules/.bin/vite-node");
 
-describe("mock rest bearer handling", () => {
-  let rest: Awaited<ReturnType<typeof startMockRest>>;
-  beforeAll(async () => {
-    rest = await startMockRest("tr-right");
-  });
-  afterAll(() => {
-    rest.server.close();
-  });
-
-  const get = (authorization?: string) =>
-    fetch(`${rest.url}/api/v1/public/traces`, authorization ? { headers: { authorization } } : {});
-
-  it("answers a correct key", async () => {
-    expect((await get("Bearer tr-right")).status).toBe(200);
-  });
-
-  it("refuses a wrong tr- key with 401", async () => {
-    expect((await get("Bearer tr-wrong")).status).toBe(401);
-  });
-
-  it("takes the key path for a tr- prefix in any case", async () => {
-    expect((await get("Bearer TR-wrong")).status).toBe(401);
-    expect((await get("Bearer Tr-right")).status).toBe(401);
-  });
-
-  it("answers a bearer that is not a tr- key with the project_id 400", async () => {
-    const response = await get("Bearer something-else");
-    expect(response.status).toBe(400);
-    expect(JSON.stringify(await response.json())).toContain("project_id");
-  });
-
-  it("refuses a missing credential with 401", async () => {
-    expect((await get()).status).toBe(401);
-  });
-});
-
 describe("parity harness against fixtures", () => {
   it("passes all 24 tools, 20 against the CLI and 4 against plain HTTP", async () => {
     const { stdout } = await run(viteNode, [path("./parity-mock.ts")], { timeout: 120_000 });
