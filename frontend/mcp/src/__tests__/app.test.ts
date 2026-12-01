@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,10 +58,10 @@ afterEach(async () => {
 async function connect(
   app: ReturnType<typeof createApp>,
   key = "tr-test-key",
-  options: { modern?: boolean; wire?: string[] } = {},
+  options: { modern?: boolean; wire?: string[]; scheme?: string } = {},
 ) {
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } },
+    requestInit: { headers: { Authorization: `${options.scheme ?? "Bearer"} ${key}` } },
     fetch: async (url, init) => {
       const response = await app.fetch(request(url, init));
       if (options.wire) {
@@ -162,6 +163,22 @@ describe("MCP app", () => {
     expect(posted).toContain("Ada (a@x.io)");
     // A 2026-07-28 client names itself on every request.
     expect(posted).toContain("· project p1 · test-client 0.0.0");
+  });
+
+  it("counts feedback issues by the bearer token, whatever the scheme's case", async () => {
+    const feedback = new FeedbackDesk({});
+    const submit = vi.spyOn(feedback, "submit");
+    const { app } = appWith(() => ({ status: 200, body: { kind: "api_key", project_id: "p1" } }), {
+      feedback,
+    });
+    const args = { summary: "x", feedback_type: "mcp", sentiment: "neutral" };
+    for (const scheme of ["Bearer", "bearer"]) {
+      const client = await connect(app, "tr-same-key", { scheme });
+      await client.callTool({ name: "submit_feedback", arguments: args });
+    }
+    const [first, second] = submit.mock.calls.map(([, sender]) => sender.capKey);
+    expect(first).toBe(`credential:${createHash("sha256").update("tr-same-key").digest("hex")}`);
+    expect(second).toBe(first);
   });
 
   it("calls get_trace end to end with the caller's key and withholds content", async () => {

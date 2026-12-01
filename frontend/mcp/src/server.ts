@@ -1,6 +1,6 @@
 import { McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
 import { ApiClient } from "@traceroot-ai/tools";
-import { hashCredential } from "./credential-check.js";
+import { bearerOf, hashCredential } from "./credential-check.js";
 import { SURFACE_HIDDEN_PARAMS, exposedEntries, type ExposedTool } from "./exposure.js";
 import { FeedbackDesk, feedbackTool } from "./feedback.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
@@ -161,7 +161,8 @@ export function createServer(
   // Arguments the validator read from inside a wrapper object, for telemetry.
   const unwrapped = new WeakSet<object>();
   const feedback = feedbackTool(config.feedback ?? NO_FEEDBACK_DESTINATIONS, () => ({
-    credentialHash: hashCredential(authorization),
+    // The token, not the header: "Bearer x" and "bearer x" are one credential.
+    credentialHash: hashCredential(bearerOf(authorization) ?? authorization),
     // A stateless request often has no handshake: then the User-Agent names the client.
     client: server.server.getClientVersion() ?? { name: userAgent?.slice(0, 200) },
   }));
