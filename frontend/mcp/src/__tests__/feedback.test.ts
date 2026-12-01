@@ -71,7 +71,7 @@ const tokenRoute: Route = () => ({
 const noOpenIssues: Route = () => ({ status: 200, body: { items: [] } });
 const created: Route = () => ({
   status: 201,
-  body: { html_url: "https://github.com/traceroot-ai/traceroot/issues/900" },
+  body: { number: 900, html_url: "https://github.com/traceroot-ai/traceroot/issues/900" },
 });
 
 function githubRoutes(overrides: Record<string, Route> = {}): Record<string, Route> {
@@ -245,6 +245,25 @@ describe("submit_feedback delivery", () => {
     const search = calls.find((call) => call.key === "GET /search/issues")!;
     expect(search.url.searchParams.get("q")).toContain(`label:"${FEEDBACK_LABEL}"`);
     expect(search.url.searchParams.get("q")).toContain("is:open");
+  });
+
+  it("files one issue for concurrent feedback with the same title, and comments the rest", async () => {
+    const { calls } = fakeFetch(
+      githubRoutes({
+        "POST /repos/traceroot-ai/traceroot/issues/900/comments": () => ({ status: 201 }),
+      }),
+    );
+    const desk = new FeedbackDesk({ github: GITHUB });
+    const receipts = await Promise.all(
+      ["user:a", "user:b"].map((capKey) =>
+        desk.submit({ ...FEEDBACK, file_github_issue: true }, { ...SENDER, capKey }),
+      ),
+    );
+    const url = "https://github.com/traceroot-ai/traceroot/issues/900";
+    expect(receipts.map((receipt) => receipt.github_issue_url)).toEqual([url, url]);
+    const keys = calls.map((call) => call.key);
+    expect(keys.filter((key) => key === CREATE_ISSUE)).toHaveLength(1);
+    expect(keys).toContain("POST /repos/traceroot-ai/traceroot/issues/900/comments");
   });
 
   it("caps issues per identity and per day, and starts again the next UTC day", async () => {
