@@ -272,6 +272,12 @@
                 ]
               },
               {
+                "group": "Sign-in",
+                "pages": [
+                  "integrations/agentid"
+                ]
+              },
+              {
                 "group": "Internal Model Providers",
                 "pages": [
                   "integrations/internal-models"
@@ -540,6 +546,12 @@
                   "zh/integrations/predictleads",
                   "zh/integrations/tavily",
                   "zh/integrations/tinyfish"
+                ]
+              },
+              {
+                "group": "登录",
+                "pages": [
+                  "zh/integrations/agentid"
                 ]
               },
               {

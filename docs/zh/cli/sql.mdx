@@ -92,7 +92,7 @@ curl --request POST "$TRACEROOT_HOST_URL/api/v1/public/sql" \
 
 [session token 或 CLI 访问令牌](/zh/api-reference/authentication#会话令牌和-cli-访问令牌)也可以用，需要带上 `project_id` 查询参数。
 
-成功的响应包含列名和类型、顺序与之一致的行数据、返回的行数、截断状态、耗时，以及 ClickHouse 提供的读取统计信息：
+成功的响应包含列名和类型、顺序与之一致的行数据、返回的行数、截断状态和耗时：
 
 ```json
 {
@@ -103,12 +103,11 @@ curl --request POST "$TRACEROOT_HOST_URL/api/v1/public/sql" \
   "rows": [["gpt-5", "0.013500000"]],
   "row_count": 1,
   "truncated": false,
-  "elapsed_ms": 12,
-  "statistics": {"rows_read": 842, "bytes_read": 91736}
+  "elapsed_ms": 12
 }
 ```
 
-`statistics` 是尽力提供的，可能为空。匹配的行数多于网关返回的行数时，`truncated` 为 `true`。请求里的 `max_rows` 可以调低服务端的上限，但不能调高。
+匹配的行数多于网关返回的行数时，`truncated` 为 `true`。请求里的 `max_rows` 可以调低服务端的上限，但不能调高。
 
 用 `GET /api/v1/public/sql/schema` 可以获取校验器和查询重写器使用的同一份 schema：
 
