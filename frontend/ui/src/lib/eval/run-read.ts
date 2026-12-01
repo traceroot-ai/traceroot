@@ -286,9 +286,11 @@ export async function readRunSummary(input: {
       _count: { _all: true },
     }),
     // Pending: linked to a trace the worker has not derived the scorer split for yet. This
-    // is the worker's own backfill selection (`scorer_metrics_derived_at IS NULL AND
-    // trace_id IS NOT NULL` in backend/worker/ingest_tasks.py), which has no time window,
-    // so neither does this.
+    // is the part of the worker's own backfill selection where `scorer_metrics_derived_at
+    // IS NULL` (backend/worker/ingest_tasks.py), which has no time window, so neither does
+    // this. The backfill also derives again a result that a worker without the split
+    // rewrote after it was derived; that result reads as processed, with the older
+    // worker's totals, until the backfill reaches it.
     prisma.evaluationResult.count({
       where: {
         ...where,
