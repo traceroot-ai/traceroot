@@ -212,7 +212,9 @@ export function ValueDiff({
     [before.text, after.text].some((t) => t !== null && t.length > previewChars);
   const note = diff?.truncated
     ? `These ${pluralName(valueName)} are too long to compare line by line.`
-    : cut &&
+    : // The values differ, but not in the parts shown.
+      cut &&
+        diff?.lines.some((line) => line.type !== "context") &&
         before.text !== null &&
         after.text !== null &&
         before.text.slice(0, previewChars) === after.text.slice(0, previewChars)
