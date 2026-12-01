@@ -413,6 +413,23 @@ export async function updateDetector(input: {
       });
       if (changed.length === 0) return { result: { ok: true, data: existing, changed } };
 
+      // A changed model choice gets the create's check, on the stored row with
+      // the change applied: the patch may carry only one of the three fields.
+      // An edit that leaves the choice alone is not checked, so a detector
+      // whose provider was disabled since can still be renamed or paused.
+      const choice = { ...existing, ...data };
+      const choiceChanged =
+        data.detectionSource !== undefined ||
+        data.detectionModel !== undefined ||
+        data.detectionProvider !== undefined;
+      if (choiceChanged && (choice.detectionModel || choice.detectionSource === "byok")) {
+        const problem = detectorModelProblem(
+          choice,
+          await listWorkspaceModels(access.workspaceId, { db: tx }),
+        );
+        if (problem !== null) return { result: { ok: false, status: 400, error: problem } };
+      }
+
       const { triggerConditions: conditions, ...columns } = data;
       const detector = await tx.detector.update({
         where: { id: existing.id },
