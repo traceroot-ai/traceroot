@@ -60,7 +60,10 @@ beforeEach(() => {
     workspaceId: "w1",
     workspace: { billingPlan: "pro" },
   });
-  memberFindUniqueMock.mockResolvedValue({ role: "MEMBER" });
+  memberFindUniqueMock.mockResolvedValue({
+    role: "MEMBER",
+    user: { name: "Ada", email: "ada@example.com" },
+  });
 });
 
 describe("POST /api/internal/oauth-grant-access", () => {
@@ -86,7 +89,7 @@ describe("POST /api/internal/oauth-grant-access", () => {
     expect(consentFindFirstMock).not.toHaveBeenCalled();
   });
 
-  it("resolves role, workspace and plan for a live grant", async () => {
+  it("resolves the user, role, workspace and plan for a live grant", async () => {
     const res = await POST(makeRequest(BODY));
 
     expect(res.status).toBe(200);
@@ -94,6 +97,8 @@ describe("POST /api/internal/oauth-grant-access", () => {
       valid: true,
       hasAccess: true,
       userId: "u1",
+      userName: "Ada",
+      userEmail: "ada@example.com",
       role: "MEMBER",
       workspaceId: "w1",
       billingPlan: "pro",

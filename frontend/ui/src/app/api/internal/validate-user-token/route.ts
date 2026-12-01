@@ -79,6 +79,8 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     valid: true,
     userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
     role: membership.role,
     workspaceId: project.workspaceId,
     billingPlan: project.workspace?.billingPlan || PlanType.FREE,
