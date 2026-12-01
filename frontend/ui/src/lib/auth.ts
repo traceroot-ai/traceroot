@@ -1,9 +1,5 @@
 import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
-import {
-  revokeSessionsOnPasswordChange,
-  reportPasswordChangeSessions,
-} from "@/lib/auth-password-change";
 import { after } from "next/server";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { admin, deviceAuthorization, genericOAuth, jwt } from "better-auth/plugins";
@@ -73,10 +69,12 @@ export const auth = betterAuth({
   // never proved the mailbox; see lib/auth-recovery.ts. Read-only.
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
-      if (ctx.path === "/change-password") return revokeSessionsOnPasswordChange(ctx);
+      if (ctx.path === "/change-password") {
+        // Revocation is server policy, even when the caller explicitly opts out.
+        return { context: { body: { ...ctx.body, revokeOtherSessions: true } } };
+      }
       await refuseResetWithUnprovenIdentities(ctx);
     }),
-    after: reportPasswordChangeSessions,
   },
 
   databaseHooks: {

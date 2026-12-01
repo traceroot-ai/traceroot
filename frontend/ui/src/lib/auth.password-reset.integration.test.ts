@@ -30,23 +30,9 @@ vi.mock("better-auth", async (importOriginal) => {
   };
 });
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: () => ({}) }));
-const countFailure = vi.hoisted(() => ({ enabled: false }));
 vi.mock("@traceroot/core", () => ({
   prisma: {
     session: {
-      count: async ({
-        where,
-      }: {
-        where: { userId: string; id: { not: string }; expiresAt: { gt: Date } };
-      }) => {
-        if (countFailure.enabled) throw new Error("count unavailable");
-        return database.session.filter(
-          (row) =>
-            row.userId === where.userId &&
-            row.id !== where.id.not &&
-            (row.expiresAt as Date) > where.expiresAt.gt,
-        ).length;
-      },
       findUnique: async ({ where }: { where: { token: string } }) => {
         const session = database.session.find((row) => row.token === where.token);
         return session
@@ -133,7 +119,6 @@ it("hides the reset form for an expired token", async () => {
 });
 
 beforeEach(async () => {
-  countFailure.enabled = false;
   for (const rows of Object.values(database)) rows.length = 0;
   afterResponse.length = 0;
   sendPasswordResetEmail.mockClear();
@@ -371,12 +356,13 @@ describe("password changes revoke sessions through the app's auth options", () =
       );
       expect(response.status).toBe(200);
       const result = await response.json();
-      // Sign-up also created one session before the A and B logins.
-      expect(result.otherSessionsBeforeChange).toBe(2);
-      expect(result.token).toEqual(expect.any(String));
+      expect((await mintCliToken(tokenB)).status).toBe(401);
       expect(await readSession(cookieA)).toBeNull();
       expect(await readSession(cookieB)).toBeNull();
-      expect((await mintCliToken(tokenB)).status).toBe(401);
+      expect(result).toEqual({
+        token: expect.any(String),
+        user: expect.objectContaining({ email: "ada@example.co" }),
+      });
       expect((await readSession(sessionCookie(response))).user.email).toBe("ada@example.co");
       expect(sessionsOf("other-user")).toEqual(otherSessions);
       expect((await signIn("ada@example.co", "test-password-123")).status).toBe(401);
@@ -384,7 +370,7 @@ describe("password changes revoke sessions through the app's auth options", () =
     },
   );
 
-  it("counts all active sessions, excluding current and expired records", async () => {
+  it("revokes every old session even beyond the session list page size", async () => {
     const login = await signIn("ada@example.co", "test-password-123");
     const user = database.user.find((row) => row.email === "ada@example.co")!;
     for (let i = 0; i < 105; i++)
@@ -410,7 +396,6 @@ describe("password changes revoke sessions through the app's auth options", () =
       sessionCookie(login),
     );
     expect(response.status).toBe(200);
-    expect((await response.json()).otherSessionsBeforeChange).toBe(106);
     expect(sessionsOf(user.id as string)).toHaveLength(1);
   });
 
@@ -423,25 +408,6 @@ describe("password changes revoke sessions through the app's auth options", () =
     const sessions = structuredClone(sessionsOf(user.id as string));
     const accounts = accountsOf(user.id as string);
     expect((await post("/change-password", body, sessionCookie(login))).status).toBe(400);
-    expect(accountsOf(user.id as string)).toEqual(accounts);
-    expect(sessionsOf(user.id as string)).toEqual(sessions);
-  });
-
-  it("fails before any write when the snapshot cannot be read", async () => {
-    const login = await signIn("ada@example.co", "test-password-123");
-    const user = database.user.find((row) => row.email === "ada@example.co")!;
-    const accounts = accountsOf(user.id as string);
-    const sessions = structuredClone(sessionsOf(user.id as string));
-    countFailure.enabled = true;
-    expect(
-      (
-        await post(
-          "/change-password",
-          { currentPassword: "test-password-123", newPassword: "changed-password-456" },
-          sessionCookie(login),
-        )
-      ).status,
-    ).toBe(500);
     expect(accountsOf(user.id as string)).toEqual(accounts);
     expect(sessionsOf(user.id as string)).toEqual(sessions);
   });
