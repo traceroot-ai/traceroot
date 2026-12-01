@@ -3,9 +3,11 @@
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
 caller's credential to the public API, which validates it. It stores nothing and
-holds no TraceRoot secret: it never reads `INTERNAL_API_SECRET`. One tool of its
-own, `submit_feedback`, sends an assistant's feedback to the TraceRoot team (see
-[Feedback](#feedback)).
+never reads `INTERNAL_API_SECRET`, so it cannot call the web app's internal
+routes. The only credentials it holds are optional ones set below: a project
+API key for its own telemetry, and a Slack webhook and GitHub App private key
+for its one tool of its own, `submit_feedback`, which sends an assistant's
+feedback to the TraceRoot team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                           |
 | ------------------------- | ---------------------------------------------------------------------------------------------- |
