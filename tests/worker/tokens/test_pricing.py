@@ -309,15 +309,14 @@ class TestGemini4CarbonPublishedPrices:
     """Assert the provider-published rates directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    The rates double on 2026-12-01 ($4 input, $20 output, $0.2 cache read); the
-    table has no effective dates, so update the row then.
+    Standard tier: $4 input, $20 output, $0.2 cache read per 1M tokens.
     """
 
     def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-4-carbon")
-        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
-        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(4e-06)  # $4 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(2e-05)  # $20 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.2 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMINI_4_CARBON_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
