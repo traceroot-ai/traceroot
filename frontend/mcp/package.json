@@ -25,6 +25,7 @@
     "hono": "^4.12.25"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "^4.1.6",
     "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^4.1.12",
