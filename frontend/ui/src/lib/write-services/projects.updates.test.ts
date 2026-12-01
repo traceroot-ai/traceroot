@@ -360,6 +360,18 @@ describe("updateProject", () => {
     expect(root.auditLog.create).not.toHaveBeenCalled();
   });
 
+  it("renaming to a name held only by a soft-deleted project is not a collision", async () => {
+    mockAccess();
+    // The live-name index is partial (deleteTime IS NULL), so Postgres never
+    // raises P2002 for a name used only by a soft-deleted project, and the
+    // write scope is live rows. The rename succeeds.
+    const r = await runUpdate({ name: "PreviouslyTaken" });
+    expect(r.ok).toBe(true);
+    expect(tx.project.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ name: "PreviouslyTaken" }) }),
+    );
+  });
+
   it("writes only a live row, so a project soft-deleted after the read is a 404, and propagates other failures", async () => {
     mockAccess();
     tx.project.update.mockRejectedValueOnce(prismaError("P2025"));
