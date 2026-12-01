@@ -38,6 +38,17 @@ export async function fetchNextApi<T>(endpoint: string, options: RequestInit = {
   return response.json();
 }
 
+/** Settles with `work`, or rejects with the signal's reason as soon as it aborts. */
+function rejectOnAbort<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 export type TraceApiUser = { id: string; email?: string | null };
 
 /**
@@ -61,7 +72,8 @@ export async function fetchTraceApi<T>(
     // cause a TypeError in the browser's fetch API.
   } else {
     // Fallback: fetch session imperatively (for non-hook callers)
-    const { data: session } = await authClient.getSession();
+    // A caller's signal bounds the lookup too, so a hung session read cannot outlive it.
+    const { data: session } = await rejectOnAbort(authClient.getSession(), options.signal);
     if (session?.user) {
       headers["x-user-id"] = session.user.id;
       if (session.user.email) headers["x-user-email"] = session.user.email;

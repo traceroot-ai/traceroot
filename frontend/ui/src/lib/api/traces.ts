@@ -81,9 +81,10 @@ export function isCustomerTraffic(source?: TraceSource): source is "user" | unde
 }
 
 /**
- * Upper bound on one trace-detail request. A healthy read answers in seconds (the
- * backend caps its interactive reads at 10s), so a request still open past this is
- * hung, and failing it lets the viewer offer a retry instead of loading forever.
+ * Upper bound on one trace-detail call, session lookup included. A healthy read
+ * answers in seconds. The backend does not cap this endpoint's query, so a read
+ * slower than this is also failed here: the viewer then offers a retry instead of
+ * loading forever.
  */
 export const TRACE_FETCH_TIMEOUT_MS = 20_000;
 

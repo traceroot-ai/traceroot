@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { getSession: vi.fn() } }));
 
+import { authClient } from "@/lib/auth-client";
 import { ApiError } from "./errors";
 import { getTrace, TRACE_FETCH_TIMEOUT_MS } from "./traces";
 
@@ -33,5 +34,20 @@ describe("getTrace timeout", () => {
     expect((err as DOMException).name).toBe("TimeoutError");
     // No HTTP status: the viewer reads it as a failed load, not a missing trace.
     expect(err).not.toBeInstanceOf(ApiError);
+  });
+
+  it("fails a call whose session lookup never answers", async () => {
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    vi.mocked(authClient.getSession).mockReturnValue(new Promise(() => {}) as never);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    // No user: the session is read first, and that read never settles.
+    const pending = getTrace("p-1", "t-1", "").catch((e: unknown) => e);
+    deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    const err = await pending;
+    expect((err as DOMException).name).toBe("TimeoutError");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
