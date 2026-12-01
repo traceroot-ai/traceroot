@@ -350,6 +350,10 @@ describe("updateProject", () => {
     // rename: the fields of a schema-level unique, say, or an index elsewhere.
     for (const target of [
       ["workspaceId", "name"],
+      ["name"],
+      ["workspace_id"],
+      ["workspace_id", "name", "x"],
+      ["project_id"],
       "uq_project_workspace_live_name",
       "uq_project_workspace_hostname",
       undefined,
