@@ -109,3 +109,28 @@ describe("ValueDiff with a pair too large to align", () => {
     ).toBeTruthy();
   });
 });
+
+describe("ValueDiff cut to its first characters", () => {
+  const long = "x".repeat(30);
+  const renderCut = (before: string, after: string) =>
+    render(
+      <ValueDiff
+        before={side("Baseline", "#1", before)}
+        after={side("Candidate", "#2", after)}
+        previewChars={20}
+      />,
+    );
+
+  it("says the values differ past the cut when the shown parts match", () => {
+    renderCut(long, `${long}y`);
+    expect(
+      screen.getByText("The first 20 characters match; the values differ after that."),
+    ).toBeTruthy();
+  });
+
+  it("doesn't say two equal values differ", () => {
+    renderCut(long, long);
+    expect(screen.queryByText(/the values differ after that/)).toBeNull();
+    expect(linesOf("context")).toEqual(["x".repeat(20)]);
+  });
+});

@@ -14,12 +14,20 @@ import {
 } from "@/lib/eval/comparison";
 import type { ResultRow, ScoreRow } from "../types";
 
+// Every scorer's cell, count and filter on a result reads its rows; results are immutable
+// query data, so index them once per result.
+const scoreRows = new WeakMap<ResultRow, ReadonlyMap<string, ScoreRow>>();
 /** Each scorer's score row on a result, the one the comparison engine reads (the highest
  *  scorer version), by scorer name. Every value, column and count on the page picks its
  *  row here, so a value never sits beside a change the engine took from another row. */
 export function scoreRowsOf(result: ResultRow): ReadonlyMap<string, ScoreRow> {
-  // The engine picks among the rows it is given and hands them back as they are.
-  return latestScoreByName(result.scores) as Map<string, ScoreRow>;
+  let rows = scoreRows.get(result);
+  if (rows === undefined) {
+    // The engine picks among the rows it is given and hands them back as they are.
+    rows = latestScoreByName(result.scores) as Map<string, ScoreRow>;
+    scoreRows.set(result, rows);
+  }
+  return rows;
 }
 
 export type CellState =
