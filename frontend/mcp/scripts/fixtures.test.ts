@@ -12,7 +12,8 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ROUTES } from "./mock-rest.js";
+import { exposedEntries } from "../src/exposure.js";
+import { FIXTURES } from "./mock-rest.js";
 
 type Schema = {
   $ref?: string;
@@ -119,23 +120,6 @@ export function validate(value: unknown, schema: Schema, path = "$"): string[] {
   return errors;
 }
 
-/** The 200 schema of the public.json operation a mock route stands in for. */
-function responseSchema(method: string, route: string): Schema {
-  const want = route.split("/");
-  const entry = Object.entries(spec.paths).find(([path, ops]) => {
-    const got = path.split("/");
-    return (
-      ops[method.toLowerCase()] !== undefined &&
-      got.length === want.length &&
-      got.every((part, i) => (want[i]!.startsWith(":") ? /^\{.+\}$/.test(part) : part === want[i]))
-    );
-  });
-  if (entry === undefined) throw new Error(`${method} ${route} is not in public.json`);
-  const ok = entry[1][method.toLowerCase()]!.responses["200"];
-  if (ok === undefined) throw new Error(`${method} ${route} has no 200 response in public.json`);
-  return ok.content["application/json"].schema;
-}
-
 describe("validate", () => {
   const schema: Schema = {
     type: "object",
@@ -182,12 +166,10 @@ describe("validate bounds", () => {
 });
 
 describe("fixtures match the public API contract", () => {
-  it.each(ROUTES.map(([method, route, answer]) => [`${method} ${route}`, method, route, answer]))(
-    "%s",
-    (_name, method, route, answer) => {
-      const schema = responseSchema(method as string, route as string);
-      const body = (answer as (body: unknown) => unknown)(undefined);
-      expect(validate(body, schema)).toEqual([]);
-    },
-  );
+  it.each(exposedEntries().map((entry) => [entry.name, entry] as const))("%s", (name, entry) => {
+    const ok = spec.paths[entry.path]?.[entry.method]?.responses["200"];
+    expect(ok, `${entry.method} ${entry.path} has no 200 in public.json`).toBeDefined();
+    const body = FIXTURES[name as keyof typeof FIXTURES]();
+    expect(validate(body, ok!.content["application/json"].schema)).toEqual([]);
+  });
 });
