@@ -189,3 +189,32 @@ describe("inherited property names", () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe("many bad list items", () => {
+  it("explains the first places and counts the rest, in linear time", () => {
+    const filters = Array.from({ length: 2_000 }, () => ({}));
+    const started = performance.now();
+    const result = checkArguments("get_trace", schema, { trace_id: "t1", filters });
+    const elapsed = performance.now() - started;
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("filters[0]");
+    expect(result.message).toContain("filters[19]");
+    expect(result.message).not.toContain("filters[20]");
+    expect(result.message).toContain("and problems in 1980 more place(s), not listed");
+    expect(elapsed).toBeLessThan(2_000);
+  });
+});
+
+describe("a very long unknown argument name", () => {
+  it("is refused quickly, without a suggestion", () => {
+    const name = "x".repeat(200_000);
+    const started = performance.now();
+    const result = checkArguments("get_trace", schema, { trace_id: "t1", [name]: 1 });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).not.toContain("did you mean");
+  });
+});

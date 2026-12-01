@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { CredentialCheck, INVALID_DETAIL } from "./credential-check.js";
 import {
   challenge,
@@ -11,6 +12,9 @@ import {
   type OAuthConfig,
 } from "./oauth.js";
 import { createServer, type ServerConfig } from "./server.js";
+
+/** Largest request body `/mcp` accepts. */
+export const MAX_REQUEST_BYTES = 1024 * 1024;
 
 export interface AppConfig extends ServerConfig {
   /** Hostnames the endpoint answers to (DNS-rebinding protection); unset allows any. */
@@ -103,6 +107,16 @@ export function createApp(config: AppConfig): Hono {
       },
     );
 
+  // A tool call's arguments are a few kilobytes; nothing a client sends needs
+  // more than this. Checked before the body is read, so an oversized request
+  // costs no memory.
+  app.use(
+    "/mcp",
+    bodyLimit({
+      maxSize: MAX_REQUEST_BYTES,
+      onError: (c) => c.json({ error: "Request body too large" }, 413),
+    }),
+  );
   app.all("/mcp", async (c) => {
     const bearer = bearerOf(c.req.header("authorization") ?? "");
     if (!bearer) return unauthorized();
