@@ -84,7 +84,6 @@ export const CaseGroup = React.memo(function CaseGroup({
   // Input or Expected when the runs differ on it: each run's own, marked with its run.
   const split = (get: (r: ResultRow) => string | null) => (
     <RunStack
-      tooltipped
       values={ordered.flatMap((b) => {
         const r = row.byRun.get(b.run.id);
         if (!r) return [];
