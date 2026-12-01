@@ -65,11 +65,25 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
     )
 
 
+class CredentialIdentity(BaseModel):
+    """Who holds an accepted credential, as far as the backend knows; unknowns are null.
+
+    A person (``user``/``oauth``) is named by ``user_id``/``name``/``email``; an
+    API key, which records no creator, only by ``api_key_name``.
+    """
+
+    user_id: str | None
+    name: str | None
+    email: str | None
+    api_key_name: str | None
+
+
 class CredentialCheckResponse(BaseModel):
-    """An accepted credential's class and the project it resolved to."""
+    """An accepted credential's class, the project it resolved to and its holder."""
 
     kind: Literal["api_key", "user", "oauth"]
     project_id: str
+    identity: CredentialIdentity
 
 
 # Not in the public spec: a contract with the MCP server, not a tool.
@@ -93,6 +107,15 @@ async def check_credential(
         auth (DualStampedAuth): The resolved credential.
 
     Returns:
-        CredentialCheckResponse: The credential's class and project.
+        CredentialCheckResponse: The credential's class, project and holder.
     """
-    return CredentialCheckResponse(kind=auth.kind, project_id=auth.project_id)
+    return CredentialCheckResponse(
+        kind=auth.kind,
+        project_id=auth.project_id,
+        identity=CredentialIdentity(
+            user_id=auth.user_id,
+            name=auth.user_name,
+            email=auth.user_email,
+            api_key_name=auth.key_name,
+        ),
+    )
