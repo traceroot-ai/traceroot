@@ -37,7 +37,12 @@ export async function downloadOneTrace(
   userId: string,
   executor: Executor,
   signal?: AbortSignal,
-): Promise<{ dir: string; spanCount: number; traceName: string }> {
+): Promise<{
+  dir: string;
+  spanCount: number;
+  traceName: string;
+  gitContext?: { git_repo: string; git_ref: string | null };
+}> {
   // Request the full projection so spans carry per-span input/output/metadata.
   // The dashboard read defaults to a lightweight skeleton (#1040); the agent
   // needs full fidelity for root-cause analysis.
@@ -102,7 +107,9 @@ export async function downloadOneTrace(
   const spanLines = spans.map((s: any) => JSON.stringify(s));
   await executor.writeFile(`${traceDir}/spans.jsonl`, spanLines.join("\n") + "\n");
 
-  return { dir: traceDir, spanCount: spans.length, traceName };
+  const { git_repo, git_ref = null } = trace;
+  const gitContext = git_repo ? { git_repo, git_ref } : undefined;
+  return { dir: traceDir, spanCount: spans.length, traceName, gitContext };
 }
 
 export function createDownloadTracesTool(
@@ -137,8 +144,15 @@ export function createDownloadTracesTool(
         const r = results[i];
         const traceId = params.traceIds[i];
         if (r.status === "fulfilled") {
-          const { dir, spanCount } = r.value;
+          const { dir, spanCount, gitContext } = r.value;
           lines.push(`✓ ${traceId} → ${dir}/ (${spanCount} spans)`);
+          if (gitContext) {
+            const citation = gitContext.git_ref?.trim()
+              ? "<file>:<verified line> at <checked-out commit> (ref recorded by this trace)"
+              : "<file> (<function>) on <branch>@<commit> (deployed version unknown, verify against the deployment)";
+            lines.push(`    Git context from trace.jsonl: ${JSON.stringify(gitContext)}`);
+            lines.push(`    Source citation: ${citation}`);
+          }
           lines.push(`    cat ${dir}/tree.json | jq .`);
           lines.push(`    grep '"span_kind":"LLM"' ${dir}/spans.jsonl`);
         } else {

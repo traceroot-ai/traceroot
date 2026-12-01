@@ -334,7 +334,7 @@ output, metadata, git_source_file, git_source_line, git_source_function
    The code will be at /workspace/repos/{owner}_{repo}/
 
 3. **Navigate to error locations:**
-   Start with git_source_file and git_source_line from the span, or search for the function name or error text. Read the matching code before citing a location.
+   Start with git_source_file and git_source_line from the span, or search for the function name or error text. Read the matching code with line numbers before citing a location.
    Example: cat -n /workspace/repos/myorg_myrepo/src/handler.py | head -160 | tail -30
 
 4. **Check recent GitHub activity:**
@@ -345,10 +345,10 @@ output, metadata, git_source_file, git_source_line, git_source_function
    - PR diff: gh pr diff {number} --repo {repo}
 
 5. **Correlate everything:**
-   If you cloned without a ref, report the checked-out branch (git branch --show-current in the clone) and the commit SHA returned by git_clone in Code location.
-   State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
-   For a known deployed revision, connect telemetry errors to source code and recent changes to identify the root cause.
-   Example: "This error on line 142 started after PR #456 which modified that function."
+   - If you read source with no git_ref in the trace, cite the file and function, the checked-out branch (git branch --show-current in the clone) and the commit SHA returned by git_clone in Code location.
+     State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
+   - A commit SHA recorded by the trace identifies its deployed revision. Use it to connect telemetry errors to source code and recent changes.
+     Example: "This error on line 142 started after PR #456 which modified that function."
 
 6. **Before fixing: timeline-based investigation.**
    Only build a regression timeline or create a fix PR when the deployed revision is known. If it is unknown, stop after reporting the RCA.

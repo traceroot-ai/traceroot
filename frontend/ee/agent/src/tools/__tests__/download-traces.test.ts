@@ -84,6 +84,28 @@ describe("createDownloadTracesTool", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [null, true],
+    [undefined, true],
+    [" ", true],
+    ["abc1234", false],
+  ] as const)(
+    "includes the trace repository and recorded ref (%s) in the download result",
+    async (gitRef, versionUnknown) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(Response.json({ git_repo: "acme/payments", git_ref: gitRef })),
+      );
+      const tool = createDownloadTracesTool("proj-1", "user-1", executor);
+      const result = await tool.execute("call-1", { traceIds: ["tid-1"] });
+      const text = (result.content[0] as { text: string }).text;
+      expect(text.includes("deployed version unknown")).toBe(versionUnknown);
+      expect(text).toContain(
+        JSON.stringify({ git_repo: "acme/payments", git_ref: gitRef ?? null }),
+      );
+    },
+  );
+
   it("suggests a grep for LLM spans that matches the spans.jsonl it wrote", async () => {
     vi.stubGlobal(
       "fetch",
@@ -100,6 +122,7 @@ describe("createDownloadTracesTool", () => {
     const result = await tool.execute("call-1", { traceIds: ["tid-1"] });
     const text = (result.content[0] as { text: string }).text;
 
+    expect(text).not.toContain("Git context");
     const pattern = text.match(/grep '([^']+)' \S+\/spans\.jsonl/)?.[1];
     expect(pattern).toBe('"span_kind":"LLM"');
     const spansWrite = vi

@@ -1015,14 +1015,14 @@ describe("signal RCAs", () => {
     coveredDetectors: { "s1:0": "d1", "s2:1": "d2" },
   };
 
-  async function stubRun() {
+  async function stubRun(githubInstallations = 0) {
     const { prisma: p } = await import("@traceroot/core");
     vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
       billingPlan: "pro",
       rcaBlocked: false,
     } as any);
     vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
-    vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(0);
+    vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(githubInstallations);
     vi.spyOn(p.project, "findUnique").mockResolvedValue({
       rcaModel: null,
       rcaProvider: null,
@@ -1080,7 +1080,7 @@ describe("signal RCAs", () => {
 
   it("analyses the hits whose signals the trace opened, one section per hit", async () => {
     loadSignalRcaContextMock.mockResolvedValue(context);
-    await stubRun();
+    await stubRun(1);
     const { processRcaJob } = await import("../detector-rca-processor.js");
     await processRcaJob(signalJob(), "tok");
 
@@ -1099,6 +1099,8 @@ describe("signal RCAs", () => {
       'Detector "Logic" fired (recurring problem: "Wrong destination")',
     );
     expect(body.message).toContain("Output one section per hit");
+    expect(body.message).toContain("omit ref to inspect the default branch");
+    expect(body.message).toContain("Source citation from this trace");
     expect(body.message).toContain('"Insufficient evidence"');
     expect(body.message).not.toContain("shared across these findings");
     expect(finishFindingIfLatestMock).toHaveBeenCalledWith(
