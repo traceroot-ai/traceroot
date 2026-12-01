@@ -2,7 +2,7 @@
  * Email service for sending workspace invitations
  */
 import nodemailer from "nodemailer";
-import { EMAIL_COLORS as C, escapeHtml, renderEmailCard } from "@traceroot/core";
+import { EMAIL_COLORS as C, emailHeaderLines, escapeHtml, renderEmailCard } from "@traceroot/core";
 import { env } from "@/env";
 
 interface SendInviteEmailParams {
@@ -79,6 +79,8 @@ function buildHtmlEmail(params: EmailContentParams): string {
   const safeRoleName = escapeHtml(roleName);
 
   return renderEmailCard({
+    // The header escapes its own lines, after fitting them.
+    header: emailHeaderLines.invite(workspaceName, roleName),
     title: `Join ${safeWorkspaceName} on TraceRoot`,
     bodyHtml: `
       <!-- Body -->
