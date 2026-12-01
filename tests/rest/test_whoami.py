@@ -19,6 +19,16 @@ from rest.schemas.public import WhoamiResponse
 
 BASE_URL = "http://localhost:3000"
 
+# A user credential's project-access answer from the control plane.
+USER_ACCESS = {
+    "valid": True,
+    "userId": "user-1",
+    "role": "MEMBER",
+    "workspaceId": "ws-456",
+    "billingPlan": "pro",
+    "projectId": "proj-123",
+}
+
 
 def make_identity_auth(scope=None) -> AuthResult:
     """An AuthResult carrying the resolved identity fields whoami surfaces."""
@@ -298,7 +308,7 @@ class TestCredentialCheck:
     PATH = "/api/v1/public/whoami/check"
 
     @respx.mock
-    def test_an_api_key_is_accepted_with_its_project(self):
+    def test_an_api_key_is_accepted_with_its_project_and_name(self):
         respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
             return_value=Response(
                 200,
@@ -308,14 +318,61 @@ class TestCredentialCheck:
                     "workspaceId": "ws-456",
                     "billingPlan": "pro",
                     "ingestionBlocked": False,
+                    "keyName": "CI key",
                 },
             )
         )
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
         assert resp.status_code == 200
-        assert resp.json() == {"kind": "api_key", "project_id": "proj-123"}
+        assert resp.json() == {
+            "kind": "api_key",
+            "project_id": "proj-123",
+            "identity": {"user_id": None, "name": None, "email": None, "api_key_name": "CI key"},
+        }
 
-    def test_an_oauth_token_reports_its_kind(self):
+    @respx.mock
+    def test_a_user_session_reports_the_person(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+            return_value=Response(
+                200, json={**USER_ACCESS, "userName": "Ada", "userEmail": "ada@example.com"}
+            )
+        )
+        resp = TestClient(app).get(
+            self.PATH,
+            params={"project_id": "proj-123"},
+            headers={"Authorization": "Bearer session-token"},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "kind": "user",
+            "project_id": "proj-123",
+            "identity": {
+                "user_id": "user-1",
+                "name": "Ada",
+                "email": "ada@example.com",
+                "api_key_name": None,
+            },
+        }
+
+    @respx.mock
+    def test_a_control_plane_without_names_still_accepts_the_credential(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+            return_value=Response(200, json=USER_ACCESS)
+        )
+        resp = TestClient(app).get(
+            self.PATH,
+            params={"project_id": "proj-123"},
+            headers={"Authorization": "Bearer session-token"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["identity"] == {
+            "user_id": "user-1",
+            "name": None,
+            "email": None,
+            "api_key_name": None,
+        }
+
+    def test_an_oauth_token_reports_its_kind_and_person(self):
         app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
             kind="oauth",
             project_id="proj-123",
@@ -323,10 +380,21 @@ class TestCredentialCheck:
             billing_plan="pro",
             ingestion_blocked=True,
             user_id="user-1",
+            user_name=None,
+            user_email="ada@example.com",
         )
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer x"})
         assert resp.status_code == 200
-        assert resp.json() == {"kind": "oauth", "project_id": "proj-123"}
+        assert resp.json() == {
+            "kind": "oauth",
+            "project_id": "proj-123",
+            "identity": {
+                "user_id": "user-1",
+                "name": None,
+                "email": "ada@example.com",
+                "api_key_name": None,
+            },
+        }
 
     @respx.mock
     def test_a_refused_credential_is_401(self):
