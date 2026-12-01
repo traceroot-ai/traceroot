@@ -4,7 +4,7 @@ const { tx, root, send, resolvePublic } = vi.hoisted(() => ({
   tx: {
     workspaceMember: { findUnique: vi.fn() },
     project: { findUnique: vi.fn() },
-    detectorAlertConfig: { upsert: vi.fn(), updateMany: vi.fn() },
+    detectorAlertConfig: { upsert: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
   },
   root: { auditLog: { create: vi.fn() } },
   send: vi.fn(),
@@ -48,7 +48,18 @@ beforeEach(() => {
     ok: true,
     addresses: [{ address: "93.184.216.34", family: 4 }],
   });
-  tx.detectorAlertConfig.upsert.mockImplementation(async ({ create }) => create);
+  // The database row, as the writes leave it.
+  let row: Record<string, unknown> = {};
+  tx.detectorAlertConfig.upsert.mockImplementation(async ({ create, update }) => {
+    row = { ...row, ...(Object.keys(row).length ? update : create) };
+    return row;
+  });
+  tx.detectorAlertConfig.updateMany.mockImplementation(async ({ where, data }) => {
+    if (where.webhookSecretEncrypted === null && row.webhookSecretEncrypted) return { count: 0 };
+    row = { ...row, ...data };
+    return { count: 1 };
+  });
+  tx.detectorAlertConfig.findUniqueOrThrow.mockImplementation(async () => row);
   project(null);
 });
 
@@ -107,7 +118,7 @@ describe("saveSignalWebhook", () => {
       url: URL_OK,
       secret_last4: r.data.secret!.slice(-4),
     });
-    const stored = tx.detectorAlertConfig.upsert.mock.calls[0][0].create;
+    const stored = tx.detectorAlertConfig.updateMany.mock.calls[0][0].data;
     expect(stored.webhookSecretEncrypted).not.toContain(r.data.secret);
     expect(decryptKey(stored.webhookSecretEncrypted)).toBe(r.data.secret);
     expect(stored.webhookSecretLast4).toBe(r.data.secret!.slice(-4));
@@ -133,6 +144,36 @@ describe("saveSignalWebhook", () => {
       webhookUrl: "https://other.example.com/in",
     });
     expect(update).not.toHaveProperty("webhookSecretEncrypted");
+  });
+
+  it("when two admins save at once, only the one whose write wins returns a secret", async () => {
+    // The other admin's secret landed between our read and our write.
+    tx.detectorAlertConfig.updateMany.mockResolvedValueOnce({ count: 0 });
+    tx.detectorAlertConfig.findUniqueOrThrow.mockResolvedValueOnce({
+      webhookEnabled: true,
+      webhookUrl: URL_OK,
+      webhookSecretEncrypted: "theirs",
+      webhookSecretLast4: "9999",
+    });
+    const r = await saveSignalWebhook({ ...base, enabled: true, url: URL_OK });
+    expect(r).toEqual({
+      ok: true,
+      data: { config: { enabled: true, url: URL_OK, secret_last4: "9999" } },
+    });
+    expect(tx.detectorAlertConfig.updateMany.mock.calls[0][0].where).toEqual({
+      projectId: "p1",
+      webhookSecretEncrypted: null,
+    });
+  });
+
+  it("answers a race on the first insert with a retryable 409", async () => {
+    tx.detectorAlertConfig.upsert.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { code: "P2002" }),
+    );
+    expect(await saveSignalWebhook({ ...base, enabled: true, url: URL_OK })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
   });
 
   it("can switch off without sending a url", async () => {

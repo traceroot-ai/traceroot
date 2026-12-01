@@ -15,6 +15,7 @@ import {
   sendSignalWebhook,
   type WebhookFailureReason,
 } from "@traceroot/core/signal-webhook";
+import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { writeAudit } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { Provenance } from "./types";
@@ -32,7 +33,7 @@ export interface SignalWebhookTestResult {
   duration_ms: number;
 }
 
-type Failure = { ok: false; status: 400 | 403 | 404 | 503; error: string };
+type Failure = { ok: false; status: 400 | 403 | 404 | 409 | 503; error: string };
 type Result<T> = { ok: true; data: T } | Failure;
 
 const REASON_MESSAGE: Record<string, string> = {
@@ -97,6 +98,11 @@ export async function getSignalWebhook(input: Target): Promise<Result<SignalWebh
   return r.ok ? { ok: true, data: r.value } : r;
 }
 
+type SaveStep =
+  | { kind: "refused"; message: string }
+  | { kind: "unavailable" }
+  | { kind: "saved"; row: StoredWebhook; changed: string[] };
+
 export async function saveSignalWebhook(
   input: Target & { enabled?: boolean; url?: string; provenance: Provenance },
 ): Promise<Result<{ config: SignalWebhookConfig; secret?: string }>> {
@@ -112,44 +118,71 @@ export async function saveSignalWebhook(
   }
 
   let newSecret: string | undefined;
-  const outcome = await withAdmin(input, async (tx, existing) => {
-    const enabled = input.enabled ?? existing?.webhookEnabled ?? false;
-    const url = input.url ?? existing?.webhookUrl ?? null;
-    if (input.enabled === undefined && input.url === undefined) {
-      return { kind: "refused", message: "Nothing to update." } as const;
-    }
-    if (enabled && !url)
-      return { kind: "refused", message: "Enter a URL before turning the webhook on." } as const;
-
-    const data: {
-      webhookEnabled: boolean;
-      webhookUrl: string | null;
-      webhookSecretEncrypted?: string;
-      webhookSecretLast4?: string;
-    } = { webhookEnabled: enabled, webhookUrl: url };
-    const changed: string[] = [];
-    if (enabled !== (existing?.webhookEnabled ?? false)) changed.push("webhook_enabled");
-    if (url !== (existing?.webhookUrl ?? null)) changed.push("webhook_url");
-
-    if (url && !existing?.webhookSecretEncrypted) {
-      const secret = generateWebhookSecret();
-      try {
-        data.webhookSecretEncrypted = encryptKey(secret);
-      } catch {
-        return { kind: "unavailable" } as const;
+  let outcome: Awaited<ReturnType<typeof withAdmin<SaveStep>>>;
+  try {
+    outcome = await withAdmin(input, async (tx, existing): Promise<SaveStep> => {
+      const enabled = input.enabled ?? existing?.webhookEnabled ?? false;
+      const url = input.url ?? existing?.webhookUrl ?? null;
+      if (input.enabled === undefined && input.url === undefined) {
+        return { kind: "refused", message: "Nothing to update." } as const;
       }
-      data.webhookSecretLast4 = secretLast4(secret);
-      newSecret = secret;
-      changed.push("webhook_secret");
-    }
+      if (enabled && !url)
+        return { kind: "refused", message: "Enter a URL before turning the webhook on." } as const;
 
-    const row = await tx.detectorAlertConfig.upsert({
-      where: { projectId: input.projectId },
-      create: { projectId: input.projectId, ...data },
-      update: data,
+      const data = { webhookEnabled: enabled, webhookUrl: url };
+      const changed: string[] = [];
+      if (enabled !== (existing?.webhookEnabled ?? false)) changed.push("webhook_enabled");
+      if (url !== (existing?.webhookUrl ?? null)) changed.push("webhook_url");
+
+      // Seal the new secret before anything is written, so a server without an
+      // encryption key refuses instead of saving a half-set-up webhook.
+      let fresh: { secret: string; sealed: string } | null = null;
+      if (url && !existing?.webhookSecretEncrypted) {
+        const secret = generateWebhookSecret();
+        try {
+          fresh = { secret, sealed: encryptKey(secret) };
+        } catch {
+          return { kind: "unavailable" } as const;
+        }
+      }
+
+      await tx.detectorAlertConfig.upsert({
+        where: { projectId: input.projectId },
+        create: { projectId: input.projectId, ...data },
+        update: data,
+      });
+      if (fresh) {
+        // Compare-and-set: of two admins saving at once, only the one whose write
+        // finds no secret keeps its secret, so the secret that is shown is the one
+        // that is stored.
+        const won = await tx.detectorAlertConfig.updateMany({
+          where: { projectId: input.projectId, webhookSecretEncrypted: null },
+          data: {
+            webhookSecretEncrypted: fresh.sealed,
+            webhookSecretLast4: secretLast4(fresh.secret),
+          },
+        });
+        if (won.count === 1) {
+          newSecret = fresh.secret;
+          changed.push("webhook_secret");
+        }
+      }
+      const row = await tx.detectorAlertConfig.findUniqueOrThrow({
+        where: { projectId: input.projectId },
+      });
+      return { kind: "saved", row, changed } as const;
     });
-    return { kind: "saved", row, changed } as const;
-  });
+  } catch (e) {
+    // Two first saves racing on the project's single config row.
+    if (isPrismaKnownError(e, "P2002")) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Another change was saved at the same time. Try again.",
+      };
+    }
+    throw e;
+  }
 
   if (!outcome.ok) return outcome;
   const v = outcome.value;
