@@ -275,6 +275,12 @@
             ]
           },
           {
+            "group": "Sandboxes",
+            "pages": [
+              "integrations/smol-machines"
+            ]
+          },
+          {
             "group": "Internal Model Providers",
             "pages": [
               "integrations/internal-models"
