@@ -290,6 +290,22 @@ describe("claimDueAlerts — taking ownership", () => {
 });
 
 describe("completeAlertEvaluation", () => {
+  it("drops recipients from a prior incident when a new breach opens", async () => {
+    await completeAlertEvaluation({
+      alertId: "a",
+      claimStamp: NOW,
+      previousAlertedAt: null,
+      startsPage: true,
+      state: { severity: "ALERT", severityChangedAt: NOW, alertedAt: NOW },
+      evaluatedAt: NOW,
+    });
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({
+      pageDeliveredAt: null,
+      pageSlackChannelId: null,
+      pageEmailRecipient: null,
+    });
+  });
+
   it("writes both clocks under a CAS on the claim stamp, ACTIVE, and the state it decided from", async () => {
     const written = await completeAlertEvaluation({
       alertId: "alert-1",

@@ -789,6 +789,11 @@ export function formatAlertDetail(data: unknown): string {
     `State: ${a.status ?? "unknown"} | severity: ${a.severity ?? "unknown"} (since ${a.severity_changed_at ?? "unknown"}) | alerted ${a.alerted_at ?? "never"} | last evaluated ${a.last_evaluated_at ?? "never"}`,
     `Created by ${a.creator ?? "unknown"} | created ${a.create_time ?? "unknown"} | updated ${a.update_time ?? "unknown"}`,
   ];
+  if (a.channels) {
+    lines.push(
+      `Notification channels: Slack ${a.channels.slack ? "on" : "off"} | Email ${a.channels.email ?? "off"}`,
+    );
+  }
   if (a.last_error) {
     lines.push(
       `Last error: ${truncate(String(a.last_error), 500)} (${a.last_error_at ?? "unknown"})`,

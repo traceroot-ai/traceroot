@@ -1360,6 +1360,8 @@ model Alert {
   thresholdOperator  String    @map("threshold_operator") @db.VarChar
   threshold          Decimal   @db.Decimal(65, 30)
   renotify           Json      @db.JsonB
+  slackEnabled       Boolean   @default(true) @map("slack_enabled")
+  emailRecipient     String?   @map("email_recipient") @db.VarChar
   // What a window with nothing in it means for this rule (ALERT_NO_DATA_MODES).
   // Defaulted in the database, so a rule written before the column existed keeps
   // reading a gap the way it always did.
@@ -1392,14 +1394,12 @@ model Alert {
   // about yet (`AlertPendingClose`). The write that voids the state sets it; the
   // next tick posts the close and clears it. Null for every other rule.
   pendingClose       Json?     @map("pending_close") @db.JsonB
-  // When Slack accepted a page from the breach the rule is in now. Set by the
-  // delivery worker for an ALERT or a paged NO_DATA, and cleared when the recovery
-  // is delivered or the state is reset. Only a delivered page gets a close: an
-  // [OK] for an [ALERT] the channel never saw reads as noise. Null for a rule
-  // whose current breach, if any, has not reached Slack. Not backfilled: a breach
-  // already open when the column shipped reads null until its next delivered page
-  // (a renotify or the next breach), so an edit or resume before then closes nothing.
+  // A delivered opening can be closed on edit, resume or delete. An older
+  // Slack delivery has only this timestamp; new deliveries also record targets.
   pageDeliveredAt    DateTime? @map("page_delivered_at") @db.Timestamp(6)
+  // The destinations that actually received the outstanding notification.
+  pageEmailRecipient String?   @map("page_email_recipient") @db.VarChar
+  pageSlackChannelId String?   @map("page_slack_channel_id") @db.VarChar
   // Null `nextRunAt` means due immediately; `lastClaimedAt` is the CAS token a
   // completing tick writes back against.
   nextRunAt          DateTime? @map("next_run_at") @db.Timestamp(6)

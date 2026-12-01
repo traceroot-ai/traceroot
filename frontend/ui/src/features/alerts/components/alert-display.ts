@@ -48,7 +48,10 @@ const DELIVERY_REASONS: Record<string, string> = {
   "bot-token-undecryptable":
     "This workspace's Slack connection is incomplete. Reconnect Slack in workspace settings.",
   "retries-exhausted":
-    "Slack did not accept the message after several attempts. It will be sent again the next time this rule changes.",
+    "Delivery failed after several attempts. Check the configured notification channels.",
+  "destinations-changed": "The notification channels changed before delivery.",
+  "smtp-not-configured": "Email delivery requires SMTP. Ask an administrator to configure it.",
+  "permanent-email-error": "The mail server rejected the alert email. Check the recipient address.",
   "permanent-slack-error":
     "Slack rejected the message. Check the channel still exists and the app is still in it.",
 };
@@ -84,7 +87,14 @@ export function resolveAlertDeliveryFix(alert: AlertDisplayInput): AlertDelivery
  */
 function describeUndelivered(alert: AlertDisplayInput): string | undefined {
   const status = alert.lastNotifyStatus;
-  if (!status || status === DELIVERED) return undefined;
+  if (!status) return undefined;
+  if (status === DELIVERED) {
+    if (alert.lastNotifyError === "partial-email-failed")
+      return "Delivered to Slack. Email delivery failed.";
+    if (alert.lastNotifyError === "partial-slack-failed")
+      return "Delivered by email. Slack delivery failed.";
+    return undefined;
+  }
 
   const reason = describeDeliveryReason(alert.lastNotifyError);
   return status === COMPENSATED

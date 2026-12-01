@@ -138,6 +138,8 @@ function claimStatement(tick: AlertTick): Prisma.Sql {
       id,
       project_id AS "projectId",
       name,
+      email_recipient AS "emailRecipient",
+      slack_enabled AS "slackEnabled",
       "view",
       measure,
       aggregation,
@@ -238,6 +240,7 @@ export async function claimDueAlerts(tick: AlertTick): Promise<ClaimedAlert[]> {
 }
 
 export interface AlertCompletion {
+  readonly startsPage?: boolean;
   readonly alertId: string;
   readonly claimStamp: Date;
   /**
@@ -267,6 +270,8 @@ export const ALERT_NOTIFY_STATUSES = ["DELIVERED", "COMPENSATED", "FAILED", "SUP
 export type AlertNotifyStatus = (typeof ALERT_NOTIFY_STATUSES)[number];
 
 export interface AlertNotifyOutcome {
+  /** Restrict a late partial-delivery report to its original emission. */
+  readonly emittedAt?: Date;
   readonly alertId: string;
   readonly status: AlertNotifyStatus;
   /** What the attempt announced, which the rule's own severity may since have left. */
@@ -311,6 +316,9 @@ export async function completeAlertEvaluation(completion: AlertCompletion): Prom
       alertedAt: completion.previousAlertedAt,
     },
     data: {
+      ...(completion.startsPage
+        ? { pageDeliveredAt: null, pageEmailRecipient: null, pageSlackChannelId: null }
+        : {}),
       severity: completion.state.severity,
       severityChangedAt: completion.state.severityChangedAt,
       alertedAt: completion.state.alertedAt,
@@ -396,6 +404,7 @@ export async function recordAlertNotifyOutcome(outcome: AlertNotifyOutcome): Pro
     const { count } = await prisma.alert.updateMany({
       where: {
         id: outcome.alertId,
+        ...(outcome.emittedAt ? { alertedAt: outcome.emittedAt } : {}),
         ...(outcome.notAfter === undefined
           ? {}
           : { OR: [{ lastNotifyAt: null }, { lastNotifyAt: { lt: outcome.notAfter } }] }),
@@ -422,6 +431,8 @@ export async function recordAlertNotifyOutcome(outcome: AlertNotifyOutcome): Pro
 
 /** A delivered emission, placed against the row by the `alertedAt` it stamped. */
 export interface AlertPageDelivery {
+  readonly pageEmailRecipient?: string;
+  readonly pageSlackChannelId?: string;
   readonly alertId: string;
   /** The emission's `evaluatedAt`, which is also the `alertedAt` it wrote. */
   readonly emittedAt: Date;
@@ -444,7 +455,11 @@ export async function recordAlertPageDelivered(delivery: AlertPageDelivery): Pro
   try {
     const { count } = await prisma.alert.updateMany({
       where: { id: delivery.alertId, alertedAt: delivery.emittedAt },
-      data: { pageDeliveredAt: delivery.at },
+      data: {
+        pageDeliveredAt: delivery.at,
+        pageEmailRecipient: delivery.pageEmailRecipient,
+        pageSlackChannelId: delivery.pageSlackChannelId,
+      },
     });
     if (count === 0) logInfo(`page delivery not recorded alert=${delivery.alertId}, row moved on`);
   } catch (error) {
@@ -463,7 +478,11 @@ export async function clearAlertPageDelivered(delivery: AlertPageDelivery): Prom
   try {
     const { count } = await prisma.alert.updateMany({
       where: { id: delivery.alertId, severity: "OK", alertedAt: delivery.emittedAt },
-      data: { pageDeliveredAt: null },
+      data: {
+        pageDeliveredAt: null,
+        pageEmailRecipient: delivery.pageEmailRecipient ? null : undefined,
+        pageSlackChannelId: delivery.pageSlackChannelId ? null : undefined,
+      },
     });
     if (count === 0) logInfo(`page delivery not cleared alert=${delivery.alertId}, row moved on`);
   } catch (error) {

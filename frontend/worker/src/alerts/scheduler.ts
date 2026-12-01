@@ -1,4 +1,4 @@
-import type { AlertPendingClose, AlertWindow } from "@traceroot/core";
+import { hasOutstandingAlertPage, type AlertPendingClose, type AlertWindow } from "@traceroot/core";
 import { enqueueAlertClose, enqueueAlertNotification } from "../notifications/alert-slack.js";
 import {
   claimDueAlerts,
@@ -260,6 +260,7 @@ async function settleClaim(
       // before the emission, and that rollback outranks this result.
       previousAlertedAt: rule.state.alertedAt,
       state: transition.nextState,
+      startsPage: transition.emit && severity !== "OK" && !hasOutstandingAlertPage(rule.state),
       evaluatedAt: tick.boundary,
     });
   } catch (error) {
@@ -312,6 +313,7 @@ async function settleClaim(
         priorSeverityChangedAt: rule.state.severityChangedAt?.getTime() ?? null,
         priorAlertedAt: rule.state.alertedAt?.getTime() ?? null,
       },
+      targets: rule.targets,
       closeFirst: carried ?? undefined,
     });
   } catch (error) {
