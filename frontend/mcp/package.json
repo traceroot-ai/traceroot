@@ -25,6 +25,8 @@
     "@traceroot-ai/tools": "workspace:*",
     "@traceroot-ai/traceroot": "^0.4.0",
     "@traceroot/core": "workspace:*",
+    "@traceroot/github": "workspace:*",
+    "@traceroot/slack": "workspace:*",
     "hono": "^4.12.25"
   },
   "devDependencies": {
