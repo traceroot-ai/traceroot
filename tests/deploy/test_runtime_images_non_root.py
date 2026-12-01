@@ -27,8 +27,6 @@ _SERVICE_DOCKERFILES = [
     "Dockerfile.detector",
 ]
 
-_ROOT_USERS = {"root", "0"}
-
 
 def _final_stage_user(path: str) -> str | None:
     """The user the final stage runs as, or None when it never sets one (root)."""
@@ -50,7 +48,9 @@ def _root_user_problem(user: str | None) -> str | None:
         return "final stage has no USER, so it runs as root"
     if "$" in user:
         return f"USER {user} is expanded at build time and could resolve to root; use a literal"
-    if user.split(":")[0] in _ROOT_USERS:
+    name = user.split(":")[0]
+    # Compare UIDs numerically: Docker reads "000" or "00" as uid 0.
+    if name == "root" or (name.isdigit() and int(name) == 0):
         return f"runs as {user}"
     return None
 
@@ -77,6 +77,9 @@ def test_python_service_user_is_numeric(dockerfile):
         ("", True),
         ("USER root", True),
         ("USER 0:0", True),
+        ("USER 000", True),
+        ("USER 00:1001", True),
+        ("USER 1000", False),
         ("USER 1001\nUSER root", True),
         ("ARG RUNTIME_UID=0\nUSER $RUNTIME_UID", True),
         ("ARG RUNTIME_UID=1001\nUSER ${RUNTIME_UID}", True),
