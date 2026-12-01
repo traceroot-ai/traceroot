@@ -16,11 +16,11 @@
 -- between versions and would change the winner, which is why the row filters stay
 -- outside the dedup.
 --
--- The evaluation sub-selects take the same list, so a single-trace query does not
--- read the project's evaluation flags for every other trace. That is exact too: every
--- row the view returns already carries a listed trace_id, and whether one trace is an
--- evaluation trace does not depend on the others. They stay unbounded in time (see
--- 012).
+-- The evaluation sub-selects take the same list. On spans it skips every other
+-- trace's evaluation flags. On traces it prunes little, because that table sorts by
+-- start date before trace_id and the sub-selects stay unbounded in time (see 012).
+-- It is exact on both: every row the view returns already carries a listed trace_id,
+-- and whether one trace is an evaluation trace does not depend on the others.
 --
 -- `trace_id IN {trace_ids}` rather than has(): has() does not use the primary key,
 -- so it reads the same granules as no filter at all.
