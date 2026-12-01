@@ -4,6 +4,10 @@ Each image's final build stage must switch to an unprivileged user before its
 CMD, so a compromised process in the container does not hold root. The user is
 given numerically for the Python services: Kubernetes can only enforce
 ``runAsNonRoot`` against a numeric image user.
+
+The USER value must be a literal. ``USER $UID`` is expanded from ARG/ENV at
+build time, and a ``--build-arg`` can set it to 0, so this static check could
+not tell whether the image runs as root.
 """
 
 import os
@@ -26,9 +30,9 @@ _SERVICE_DOCKERFILES = [
 _ROOT_USERS = {"root", "0"}
 
 
-def _final_stage_user(dockerfile: str) -> str | None:
+def _final_stage_user(path: str) -> str | None:
     """The user the final stage runs as, or None when it never sets one (root)."""
-    with open(os.path.join(_DOCKER_DIR, dockerfile)) as f:
+    with open(path) as f:
         lines = [line.strip() for line in f]
 
     last_from = max(i for i, line in enumerate(lines) if re.match(r"(?i)^FROM\s", line))
@@ -40,16 +44,49 @@ def _final_stage_user(dockerfile: str) -> str | None:
     return users[-1] if users else None
 
 
+def _root_user_problem(user: str | None) -> str | None:
+    """Why ``user`` does not prove a non-root image, or None when it does."""
+    if user is None:
+        return "final stage has no USER, so it runs as root"
+    if "$" in user:
+        return f"USER {user} is expanded at build time and could resolve to root; use a literal"
+    if user.split(":")[0] in _ROOT_USERS:
+        return f"runs as {user}"
+    return None
+
+
 @pytest.mark.parametrize("dockerfile", _SERVICE_DOCKERFILES)
 def test_service_image_runs_as_non_root_user(dockerfile):
-    user = _final_stage_user(dockerfile)
-    assert user is not None, f"{dockerfile}: final stage has no USER, so it runs as root"
-    assert user.split(":")[0] not in _ROOT_USERS, f"{dockerfile}: runs as {user}"
+    problem = _root_user_problem(_final_stage_user(os.path.join(_DOCKER_DIR, dockerfile)))
+    assert problem is None, f"{dockerfile}: {problem}"
 
 
 @pytest.mark.parametrize("dockerfile", ["Dockerfile.rest", "Dockerfile.worker"])
 def test_python_service_user_is_numeric(dockerfile):
-    user = _final_stage_user(dockerfile)
+    user = _final_stage_user(os.path.join(_DOCKER_DIR, dockerfile))
     assert user is not None and re.fullmatch(r"\d+(:\d+)?", user), (
         f"{dockerfile}: USER {user!r} must be numeric for Kubernetes runAsNonRoot"
     )
+
+
+@pytest.mark.parametrize(
+    "final_stage, rejected",
+    [
+        ("USER 1001:1001", False),
+        ("USER nextjs", False),
+        ("", True),
+        ("USER root", True),
+        ("USER 0:0", True),
+        ("USER 1001\nUSER root", True),
+        ("ARG RUNTIME_UID=0\nUSER $RUNTIME_UID", True),
+        ("ARG RUNTIME_UID=1001\nUSER ${RUNTIME_UID}", True),
+    ],
+)
+def test_guard_rejects_root_and_unresolvable_users(tmp_path, final_stage, rejected):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        f"FROM python:3.12-slim AS builder\nUSER 1001\n"
+        f'FROM python:3.12-slim AS runner\n{final_stage}\nCMD ["true"]\n'
+    )
+    problem = _root_user_problem(_final_stage_user(str(dockerfile)))
+    assert (problem is not None) is rejected, problem
