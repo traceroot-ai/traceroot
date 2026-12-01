@@ -134,6 +134,29 @@ describe("submit_feedback delivery", () => {
     expect(bodyOf(slack!).text).toContain("*GitHub issue not filed:* github_error");
   });
 
+  it("gives up on a GitHub token request that hangs, and still posts to Slack", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { calls } = fakeFetch({ [`POST ${SLACK_URL}`]: () => ({ status: 200 }) });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    // The token request never answers; only its abort signal ends it.
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!String(input).endsWith("/access_tokens")) return answer(input, init);
+      const signal = init?.signal;
+      return new Promise<Response>((_, reject) => {
+        if (signal?.aborted) reject(signal.reason);
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      });
+    });
+    // The first timeout taken is the token request's: let it expire at once.
+    vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() =>
+      AbortSignal.abort(new DOMException("timed out", "TimeoutError")),
+    );
+    const desk = new FeedbackDesk({ slackWebhookUrl: SLACK_URL, github: GITHUB });
+    const receipt = await desk.submit({ ...FEEDBACK, file_github_issue: true }, SENDER);
+    expect(receipt.github_issue_skipped_reason).toBe("github_error");
+    expect(calls.map((call) => call.key)).toEqual([`POST ${SLACK_URL}`]);
+  });
+
   it("files nothing on GitHub unless asked", async () => {
     const { calls } = fakeFetch(githubRoutes());
     const desk = new FeedbackDesk({ slackWebhookUrl: SLACK_URL, github: GITHUB });

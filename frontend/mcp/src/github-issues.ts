@@ -110,7 +110,12 @@ export class GitHubIssues {
       return this.cached.token;
     }
     const { installationId, appId, privateKey } = this.config;
-    const minted = await getInstallationToken(installationId, appId, privateKey);
+    const minted = await getInstallationToken(
+      installationId,
+      appId,
+      privateKey,
+      AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    );
     this.cached = { token: minted.token, expiresAt: Date.parse(minted.expires_at) };
     return minted.token;
   }
