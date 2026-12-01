@@ -29,6 +29,7 @@ vi.mock("@traceroot/core", () => ({
   },
   prisma: { detectorAlertConfig: { findUnique: mockAlertConfig } },
   escapeHtml: (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+  emailHeaderLines: { signals: () => ({ line1: "", line2: "" }) },
   renderEmailCard: (p: { title: string; bodyHtml: string }) =>
     `<card>${p.title}${p.bodyHtml}</card>`,
 }));
