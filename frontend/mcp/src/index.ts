@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { directoryVerification, parseCommaList } from "./directory-verification.js";
+import { FeedbackDesk, parseFeedbackConfig } from "./feedback.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
 import { flushTelemetry, initTelemetry } from "./telemetry.js";
@@ -21,6 +22,7 @@ const app = createApp({
   oauth,
   maxResultChars: parseMaxResultChars(process.env.MCP_MAX_RESULT_CHARS),
   recorder,
+  feedback: new FeedbackDesk(parseFeedbackConfig(process.env)),
 });
 app.route("/", directoryVerification(process.env));
 

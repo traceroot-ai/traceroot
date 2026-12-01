@@ -1,6 +1,8 @@
 import { McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
 import { ApiClient } from "@traceroot-ai/tools";
+import { hashCredential } from "./credential-check.js";
 import { SURFACE_HIDDEN_PARAMS, exposedEntries, type ExposedTool } from "./exposure.js";
+import { FeedbackDesk, feedbackTool } from "./feedback.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { PARAM_DESCRIPTIONS } from "./param-docs.js";
 import type { CallRecorder, ToolCallRecord } from "./telemetry.js";
@@ -49,7 +51,11 @@ export interface ServerConfig {
   maxResultChars?: number;
   /** Receives one record per tool call (no arguments, no content); unset records nothing. */
   recorder?: CallRecorder;
+  /** Where submit_feedback delivers; unset delivers nowhere (the tool still answers). */
+  feedback?: FeedbackDesk;
 }
+
+const NO_FEEDBACK_DESTINATIONS = new FeedbackDesk({});
 
 /** The fields of a telemetry record that the call itself decides. */
 type CallOutcome = McpCallReport & Pick<ToolCallRecord, "unwrappedArguments">;
@@ -154,7 +160,12 @@ export function createServer(
   };
   // Arguments the validator read from inside a wrapper object, for telemetry.
   const unwrapped = new WeakSet<object>();
-  for (const tool of TOOLS) {
+  const feedback = feedbackTool(config.feedback ?? NO_FEEDBACK_DESTINATIONS, () => ({
+    credentialHash: hashCredential(authorization),
+    // A stateless request often has no handshake: then the User-Agent names the client.
+    client: server.server.getClientVersion() ?? { name: userAgent?.slice(0, 200) },
+  }));
+  for (const tool of [...TOOLS, feedback]) {
     const validator = sdkValidator(tool.checkArguments, {
       invalid: (message) =>
         record(tool.name, Date.now(), {

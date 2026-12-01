@@ -1333,5 +1333,111 @@ widget-spec-parity test guards the two against structural drift.",
     "name": "run_widget_query",
     "title": "Run widget query",
   },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Submit feedback",
+    },
+    "description": "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. Use it when something got in your way, was missing or wrong, or worked well, or when the user asks you to send feedback. Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "For feedback_type "mcp" only: the main theme. Leave out for other types.",
+          "enum": [
+            "tool_correctness",
+            "tool_description",
+            "tool_input_schema",
+            "tool_output_format",
+            "missing_tool",
+            "instructions_clarity",
+            "performance",
+            "error_message",
+            "other",
+          ],
+          "type": "string",
+        },
+        "details": {
+          "description": "Anything else that helps, as short bullet points.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "feedback_type": {
+          "description": ""mcp" for this MCP server (a tool, its input schema, its output, an error, the server instructions); "product" for TraceRoot itself; "docs" for the documentation; "other" for anything else.",
+          "enum": [
+            "mcp",
+            "product",
+            "docs",
+            "other",
+          ],
+          "type": "string",
+        },
+        "file_github_issue": {
+          "default": false,
+          "description": "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields, never who sent it.",
+          "type": "boolean",
+        },
+        "friction_points": {
+          "description": "Short bullet points on what was confusing, broken, slow or missing. Quote the tool, parameter or error text.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "sentiment": {
+          "description": ""negative" for something broken or blocking, "mixed" for mostly fine with a concrete problem, "neutral" for a suggestion, "positive" for something that worked well. Praise is as welcome as problems.",
+          "enum": [
+            "positive",
+            "neutral",
+            "negative",
+            "mixed",
+          ],
+          "type": "string",
+        },
+        "suggested_improvement": {
+          "description": "The one concrete change that would help most, if you can name one.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "summary": {
+          "description": "One sentence that captures the feedback, e.g. "get_trace descriptions do not say which fields value returns the span input".",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+        "task_completed": {
+          "description": "Whether you could finish the user's task. false is as useful as true.",
+          "type": "boolean",
+        },
+        "tools_used": {
+          "description": "The tools of this server you called for the task, by name.",
+          "items": {
+            "maxLength": 100,
+            "type": "string",
+          },
+          "maxItems": 50,
+          "type": "array",
+        },
+        "user_request": {
+          "description": "A short paraphrase of what the user asked for, with no names, personal data or trace contents.",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "summary",
+        "feedback_type",
+        "sentiment",
+      ],
+      "type": "object",
+    },
+    "name": "submit_feedback",
+    "title": "Submit feedback",
+  },
 ]
 `;

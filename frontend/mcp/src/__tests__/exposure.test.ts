@@ -1,6 +1,6 @@
 import { REGISTRY, toolAnnotations, type RegistryEntry } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
-import { EXPOSED_TOOLS, exposedEntries } from "../exposure.js";
+import { EXPOSED_TOOLS, SERVER_LOCAL_TOOLS, exposedEntries } from "../exposure.js";
 
 const entry = (overrides: Partial<RegistryEntry>): RegistryEntry => ({
   name: "thing",
@@ -37,5 +37,15 @@ describe("exposure map", () => {
     for (const e of [del, post]) {
       expect(() => exposedEntries([e], [e.name]), e.name).toThrow(/not annotated read-only/);
     }
+  });
+
+  it("keeps the server-local exception out of reach of registry tools", () => {
+    const policy = { approvalClass: "none", minRole: "MEMBER", tenancy: "project" } as const;
+    // A registry write cannot borrow the server-local name...
+    const shadow = entry({ name: "submit_feedback", method: "post", policy });
+    expect(() => exposedEntries([...REGISTRY, shadow])).toThrow(/server-local/);
+    // ...and listing the server-local name does not make it a registry tool.
+    expect(() => exposedEntries(REGISTRY, [...SERVER_LOCAL_TOOLS])).toThrow(/not in the registry/);
+    expect(REGISTRY.map((e) => e.name)).not.toContain("submit_feedback");
   });
 });
