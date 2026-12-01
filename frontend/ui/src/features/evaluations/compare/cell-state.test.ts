@@ -117,6 +117,14 @@ describe("scoreRowsOf", () => {
     }
   });
 
+  it("indexes a result's rows once, and a refetched result's rows anew", () => {
+    const r = result([older, newer, route]);
+    expect(scoreRowsOf(r)).toBe(scoreRowsOf(r));
+    const refetched = result([older, route]);
+    expect(scoreRowsOf(refetched)).not.toBe(scoreRowsOf(r));
+    expect(scoreRowsOf(refetched).get(QUALITY)).toBe(older);
+  });
+
   it("picks the row the comparison compares", () => {
     const base = fixtureResult("a", "tc-1", "one", [
       { ...fixtureScore(QUALITY, 0.5), scorerVersion: "2" },
