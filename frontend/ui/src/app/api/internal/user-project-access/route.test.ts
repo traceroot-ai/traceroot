@@ -62,7 +62,10 @@ describe("POST /api/internal/user-project-access", () => {
       workspaceId: "ws-456",
       workspace: { billingPlan: "pro" },
     });
-    memberFindUniqueMock.mockResolvedValue({ role: "admin" });
+    memberFindUniqueMock.mockResolvedValue({
+      role: "admin",
+      user: { name: null, email: "user@example.com" },
+    });
 
     const res = await POST(makeRequest({ userId: "user-1", projectId: "proj-123" }));
     const body = await res.json();
@@ -72,6 +75,8 @@ describe("POST /api/internal/user-project-access", () => {
       valid: true,
       hasAccess: true,
       userId: "user-1",
+      userName: null,
+      userEmail: "user@example.com",
       role: "admin",
       workspaceId: "ws-456",
       billingPlan: "pro",
@@ -91,7 +96,10 @@ describe("POST /api/internal/user-project-access", () => {
       workspaceId: "ws-456",
       workspace: { billingPlan: null },
     });
-    memberFindUniqueMock.mockResolvedValue({ role: "viewer" });
+    memberFindUniqueMock.mockResolvedValue({
+      role: "viewer",
+      user: { name: "Ada", email: "ada@example.com" },
+    });
 
     const res = await POST(makeRequest({ userId: "user-1", projectId: "proj-123" }));
     const body = await res.json();
