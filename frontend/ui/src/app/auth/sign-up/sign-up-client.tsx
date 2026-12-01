@@ -24,7 +24,7 @@ import {
 import { signupEmailError } from "@/lib/signup/email-policy";
 import type { SocialProvider } from "@/lib/social-providers";
 import { useSocialSignIn } from "../use-social-sign-in";
-import { ClientVerifiedBy, UnverifiedClientNotice } from "@/features/oauth-connect";
+import { ConnectingAssistant } from "@/features/oauth-connect";
 import { CONTINUE_PATH, type OAuthClientDisplay } from "@/lib/oauth/client-display";
 
 // The password is asked for once; the show/hide toggle is how to check it.
@@ -47,6 +47,11 @@ type SignUpClientProps = {
   connection?: OAuthClientDisplay | null;
 };
 
+// Flows waiting on a new account's first project: a CLI device login and an
+// assistant's authorization. Matched by exact path, not prefix, so an unrelated
+// route like /device-settings is never funnelled into them.
+const RESUMES_AFTER_ONBOARDING = new Set(["/device", CONTINUE_PATH]);
+
 // A workspace invitation returns to the recipient-checked accept route. A CLI
 // signup first needs a workspace and project before its waiting terminal resumes.
 function postSignUpDestination(callbackUrl: string): string {
@@ -56,13 +61,8 @@ function postSignUpDestination(callbackUrl: string): string {
   ) {
     return callbackUrl;
   }
-  // Match the /device path exactly, not by prefix: a startsWith check would also
-  // catch an unrelated future route like /device-settings and wrongly funnel a
-  // new account into the device-authorization flow.
-  // An assistant's authorization (CONTINUE_PATH) waits the same way: a new
-  // account sets up its first project, then picks it for the assistant.
   const [path, query = ""] = callbackUrl.split("?");
-  if (path === "/device" || path === CONTINUE_PATH) {
+  if (RESUMES_AFTER_ONBOARDING.has(path)) {
     return `/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`;
   }
   // Back from "Not you? Sign out" on a sign-up step: /onboarding already carries
@@ -71,7 +71,7 @@ function postSignUpDestination(callbackUrl: string): string {
   if (path === "/onboarding") {
     const handBack = new URLSearchParams(query).get("callbackUrl");
     const [handBackPath] = (handBack ?? "").split("?");
-    if (handBack && (handBackPath === "/device" || handBackPath === CONTINUE_PATH)) {
+    if (handBack && RESUMES_AFTER_ONBOARDING.has(handBackPath)) {
       return `/onboarding?callbackUrl=${encodeURIComponent(handBack)}`;
     }
   }
@@ -158,12 +158,7 @@ function SignUpContent({
             : "Start tracing and improving your AI agents."
         }
       />
-      {connection && (
-        <div className="mb-5 space-y-2">
-          <ClientVerifiedBy client={connection} />
-          <UnverifiedClientNotice client={connection} />
-        </div>
-      )}
+      <ConnectingAssistant client={connection} />
       <AuthProviderOptions social={social} />
       <div className="space-y-5">
         <AuthError message={error} />

@@ -169,7 +169,7 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+        connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
       />,
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Claude" })).toBeTruthy();
@@ -188,7 +188,7 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Acme Helper", verifiedHost: null }}
+        connection={{ name: "Acme Helper", verifiedHost: null, localOnly: false }}
       />,
     );
     expect(screen.getByRole("heading", { name: "Sign in to connect Acme Helper" })).toBeTruthy();
@@ -219,7 +219,7 @@ describe("SignInClient", () => {
     render(
       <SignInClient
         socialProviders={[]}
-        connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+        connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
       />,
     );
     fillAndSubmit();
@@ -314,7 +314,7 @@ describe("SignInClient social buttons while connecting an assistant", () => {
       render(
         <SignInClient
           socialProviders={["google", "agentid"]}
-          connection={{ name: "Claude", verifiedHost: "claude.ai" }}
+          connection={{ name: "Claude", verifiedHost: "claude.ai", localOnly: false }}
         />,
       );
       fireEvent.click(

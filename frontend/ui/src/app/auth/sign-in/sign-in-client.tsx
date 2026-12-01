@@ -23,7 +23,7 @@ import {
 } from "@/components/auth/auth-layout";
 import type { SocialProvider } from "@/lib/social-providers";
 import { useSocialSignIn } from "../use-social-sign-in";
-import { ClientVerifiedBy, UnverifiedClientNotice } from "@/features/oauth-connect";
+import { ConnectingAssistant } from "@/features/oauth-connect";
 import type { OAuthClientDisplay } from "@/lib/oauth/client-display";
 
 const signInSchema = z.object({
@@ -105,12 +105,7 @@ function SignInContent({
             : "Sign in to traceroot to see your traces and agents."
         }
       />
-      {connection && (
-        <div className="mb-5 space-y-2">
-          <ClientVerifiedBy client={connection} />
-          <UnverifiedClientNotice client={connection} />
-        </div>
-      )}
+      <ConnectingAssistant client={connection} />
       <AuthProviderOptions social={social} />
       <div className="space-y-5">
         <AuthError message={error} />

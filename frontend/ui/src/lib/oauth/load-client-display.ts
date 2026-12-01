@@ -1,5 +1,9 @@
 import { prisma } from "@traceroot/core";
-import { describeOAuthClient, type OAuthClientDisplay } from "@/lib/oauth/client-display";
+import {
+  clientIdFromCallbackUrl,
+  describeOAuthClient,
+  type OAuthClientDisplay,
+} from "@/lib/oauth/client-display";
 
 // The name and trust of a registered client, for the connect screens. Reads the
 // database only: it never fetches a metadata document, so a link to the sign-in
@@ -22,4 +26,15 @@ export async function loadOAuthClientDisplay(
   });
   if (!row || row.disabled) return null;
   return describeOAuthClient(row);
+}
+
+// The assistant a sign-in or sign-up page is connecting, read from its
+// ?callbackUrl, or null for an ordinary sign-in.
+export function loadConnectionForCallback(searchParams: {
+  callbackUrl?: string | string[];
+}): Promise<OAuthClientDisplay | null> {
+  const { callbackUrl } = searchParams;
+  return loadOAuthClientDisplay(
+    clientIdFromCallbackUrl(typeof callbackUrl === "string" ? callbackUrl : null),
+  );
 }

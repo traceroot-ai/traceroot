@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { getProjectSelection, type ProjectSelection } from "@/lib/api/oauth";
 import { AccountLine } from "@/components/account-line";
+import { AuthError } from "@/components/auth/auth-layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Logo } from "@/components/Logo";
@@ -17,14 +18,6 @@ import {
   type OAuthClientDisplay,
 } from "@/lib/oauth/client-display";
 
-type Selection = { projectId: string; projectName: string; workspaceName: string | null };
-
-async function currentProjectId(): Promise<string | null> {
-  const response = await fetch("/api/oauth/select-project");
-  const body = (await response.json()) as { selection?: Selection | null };
-  return body.selection?.projectId ?? null;
-}
-
 // What the mcp:read scope lets an assistant read in the chosen project.
 const READABLE =
   "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
@@ -35,28 +28,21 @@ const READABLE =
 // and sends the user back to the assistant; Cancel tells the assistant it was
 // refused.
 export function ConsentClient({
-  client = null,
-  accountEmail = null,
+  client,
+  accountEmail,
+  selection,
 }: {
-  client?: OAuthClientDisplay | null;
-  accountEmail?: string | null;
+  client: OAuthClientDisplay | null;
+  accountEmail: string | null;
+  // The project chosen on the previous step, loaded with the page; null when none is.
+  selection: ProjectSelection | null;
 }) {
   const searchParams = useSearchParams();
-  const clientId = searchParams.get("client_id");
   const returnTo = describeRedirectTarget(searchParams.get("redirect_uri"));
 
-  const [selection, setSelection] = useState<Selection | null | undefined>(undefined);
   const [pending, setPending] = useState<"allow" | "cancel" | "switch" | null>(null);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!clientId) return;
-    fetch("/api/oauth/select-project")
-      .then((r) => r.json())
-      .then((body) => setSelection(body.selection ?? null))
-      .catch(() => setSelection(null));
-  }, [clientId]);
 
   // Back through the authorization: it asks for the project again, and for the
   // account too when the user has signed out first.
@@ -71,7 +57,7 @@ export function ConsentClient({
       // Allow grants the project chosen in this browser session now, which another
       // tab may have changed since this page loaded. Stop rather than grant a
       // project this page did not show.
-      if (accept && (await currentProjectId()) !== selection?.projectId) {
+      if (accept && (await getProjectSelection())?.projectId !== selection?.projectId) {
         setError("The project was changed in another tab. Reload this page to see it.");
         setPending(null);
         return;
@@ -145,13 +131,6 @@ export function ConsentClient({
 
               <UnverifiedClientNotice client={client} />
 
-              {selection === undefined && (
-                <div className="flex flex-col items-center gap-2 py-6 text-[13px] text-muted-foreground">
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  <p>Loading...</p>
-                </div>
-              )}
-
               {selection === null && (
                 <p className="py-2 text-center text-[13px] text-muted-foreground">
                   No project is chosen for this connection. Go back to the assistant and connect
@@ -206,11 +185,7 @@ export function ConsentClient({
                     in your account settings.
                   </p>
 
-                  {error && (
-                    <div className="border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
-                      {error}
-                    </div>
-                  )}
+                  <AuthError message={error} />
 
                   <div className="flex gap-2">
                     <Button
@@ -238,11 +213,7 @@ export function ConsentClient({
                 </>
               )}
 
-              {error && !selection && (
-                <div className="border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
-                  {error}
-                </div>
-              )}
+              {!selection && <AuthError message={error} />}
             </>
           )}
         </CardContent>

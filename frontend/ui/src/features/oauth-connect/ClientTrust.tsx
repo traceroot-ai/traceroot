@@ -57,3 +57,15 @@ export function UnverifiedClientNotice({ client }: { client: OAuthClientDisplay 
     </p>
   );
 }
+
+// Both trust lines under a sign-in or sign-up header, when the page is
+// connecting an assistant.
+export function ConnectingAssistant({ client }: { client: OAuthClientDisplay | null }) {
+  if (!client) return null;
+  return (
+    <div className="mb-5 space-y-2">
+      <ClientVerifiedBy client={client} />
+      <UnverifiedClientNotice client={client} />
+    </div>
+  );
+}

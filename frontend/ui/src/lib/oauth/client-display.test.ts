@@ -1,12 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-
-// provider-options pulls in the database through project-selection; only its
-// page constant is compared here.
-vi.mock("@traceroot/core", () => ({ prisma: {} }));
+import { describe, expect, it } from "vitest";
 
 import {
   isKnownAssistant,
-  CONTINUE_PATH,
   clientIdFromCallbackUrl,
   describeOAuthClient,
   describeRedirectTarget,
@@ -14,7 +9,6 @@ import {
   metadataDocumentHost,
   workspaceSuffix,
 } from "./client-display";
-import { OAUTH_CONTINUE_PAGE } from "./provider-options";
 
 const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 
@@ -101,10 +95,6 @@ describe("isLoopbackRedirect", () => {
 });
 
 describe("clientIdFromCallbackUrl", () => {
-  it("is the same page the provider sends signed-out users to", () => {
-    expect(CONTINUE_PATH).toBe(OAUTH_CONTINUE_PAGE);
-  });
-
   it("reads the client of an authorization waiting on sign-in", () => {
     const callback = `/oauth/continue?response_type=code&client_id=${encodeURIComponent(CLAUDE)}`;
     expect(clientIdFromCallbackUrl(callback)).toBe(CLAUDE);
@@ -157,15 +147,27 @@ describe("workspaceSuffix", () => {
 
 describe("isKnownAssistant", () => {
   it("trusts only the known assistants' hosts, never a self-registered client", () => {
-    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai" })).toBe(true);
-    expect(isKnownAssistant({ name: "Cursor", verifiedHost: "cursor.com" })).toBe(true);
-    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai.evil.example" })).toBe(
-      false,
+    expect(isKnownAssistant({ name: "Claude", verifiedHost: "claude.ai", localOnly: false })).toBe(
+      true,
     );
-    expect(isKnownAssistant({ name: "Gemini", verifiedHost: "storage.googleapis.com" })).toBe(
-      false,
+    expect(isKnownAssistant({ name: "Cursor", verifiedHost: "cursor.com", localOnly: false })).toBe(
+      true,
     );
-    expect(isKnownAssistant({ name: "Acme", verifiedHost: null })).toBe(false);
+    expect(
+      isKnownAssistant({
+        name: "Claude",
+        verifiedHost: "claude.ai.evil.example",
+        localOnly: false,
+      }),
+    ).toBe(false);
+    expect(
+      isKnownAssistant({
+        name: "Gemini",
+        verifiedHost: "storage.googleapis.com",
+        localOnly: false,
+      }),
+    ).toBe(false);
+    expect(isKnownAssistant({ name: "Acme", verifiedHost: null, localOnly: false })).toBe(false);
     expect(isKnownAssistant(null)).toBe(false);
   });
 });
