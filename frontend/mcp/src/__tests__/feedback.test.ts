@@ -213,6 +213,10 @@ describe("submit_feedback delivery", () => {
     expect(calls.map((call) => call.key)).not.toContain(
       "POST /repos/traceroot-ai/traceroot/issues",
     );
+    const comment = calls.find(
+      (call) => call.key === "POST /repos/traceroot-ai/traceroot/issues/6/comments",
+    );
+    expect(bodyOf(comment!).body).toContain("### Summary\n\nget_trace hides the span input");
     const search = calls.find((call) => call.key === "GET /search/issues")!;
     expect(search.url.searchParams.get("q")).toContain(`label:"${FEEDBACK_LABEL}"`);
     expect(search.url.searchParams.get("q")).toContain("is:open");
