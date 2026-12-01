@@ -82,11 +82,14 @@ describe("POST /api/internal/user-project-access", () => {
       billingPlan: "pro",
       projectId: "proj-123",
     });
+    expect(projectFindUniqueMock).toHaveBeenCalledWith({
+      where: { id: "proj-123", deleteTime: null },
+      select: { id: true, workspaceId: true, workspace: { select: { billingPlan: true } } },
+    });
     // keyed on the passed userId, not a session
-    const memberArgs = memberFindUniqueMock.mock.calls[0][0];
-    expect(memberArgs.where.workspaceId_userId).toEqual({
-      workspaceId: "ws-456",
-      userId: "user-1",
+    expect(memberFindUniqueMock).toHaveBeenCalledWith({
+      where: { workspaceId_userId: { workspaceId: "ws-456", userId: "user-1" } },
+      select: { role: true, user: { select: { name: true, email: true } } },
     });
   });
 
