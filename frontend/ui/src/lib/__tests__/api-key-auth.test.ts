@@ -21,10 +21,7 @@ const prismaMock = vi.hoisted(() => ({
   accessKey: { findUnique: vi.fn(), update: vi.fn() },
 }));
 
-vi.mock("@traceroot/core", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@traceroot/core")>()),
-  prisma: prismaMock,
-}));
+vi.mock("@traceroot/core", () => ({ prisma: prismaMock }));
 vi.mock("@/env", () => ({ env: { TRACEROOT_CLOUD_ENV: "production" } }));
 
 import { requireApiKeyProject, resolveApiKeyProject, parseScope } from "@/lib/public-auth";
