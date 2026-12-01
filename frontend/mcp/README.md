@@ -3,20 +3,24 @@
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
 caller's credential to the public API, which validates it. It stores nothing and
-holds no secret: it never reads `INTERNAL_API_SECRET`.
+holds no TraceRoot secret: it never reads `INTERNAL_API_SECRET`. One tool of its
+own, `submit_feedback`, sends an assistant's feedback to the TraceRoot team (see
+[Feedback](#feedback)).
 
-| File                      | Role                                                                                         |
-| ------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry       |
-| `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer             |
-| `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
-| `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
-| `src/fit.ts`              | Shrinks an oversized result structurally so it stays valid JSON                              |
-| `src/trace-content.ts`    | A trace read withholds trace-level content; list rows drop theirs                            |
-| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)         |
-| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                         |
-| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer |
-| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401    |
+| File                      | Role                                                                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry         |
+| `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer               |
+| `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget      |
+| `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model           |
+| `src/fit.ts`              | Shrinks an oversized result structurally so it stays valid JSON                                |
+| `src/trace-content.ts`    | A trace read withholds trace-level content; list rows drop theirs                              |
+| `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)           |
+| `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                           |
+| `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer   |
+| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401      |
+| `src/feedback.ts`         | `submit_feedback`: redacts the feedback, posts it to Slack, files a GitHub issue on request    |
+| `src/github-issues.ts`    | Files or comments on an issue through `@traceroot/github` auth, caching the installation token |
 
 The endpoint serves both the 2026-07-28 protocol and the earlier one.
 
@@ -40,16 +44,20 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   pnpm exec vite-node scripts/smoke.ts get_trace '{"trace_id":"…"}'
 ```
 
-| Variable                           | Default                    | Meaning                                                                                                                                     |
-| ---------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_SERVICE_URL`                  | `http://localhost:8200`    | Its port is the listen port                                                                                                                 |
-| `BACKEND_INTERNAL_URL`             | `http://localhost:8000`    | The public API (`rest`)                                                                                                                     |
-| `MCP_ALLOWED_HOSTS`                | unset (any)                | Comma-separated hostnames the endpoint answers to                                                                                           |
-| `MCP_MAX_RESULT_CHARS`             | `80000`                    | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
-| `MCP_OPENAI_APPS_CHALLENGE`        | unset (404)                | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
-| `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
-| `TRACEROOT_API_KEY`                | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
-| `TRACEROOT_HOST_URL`               | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
+| Variable                              | Default                    | Meaning                                                                                                                                     |
+| ------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_SERVICE_URL`                     | `http://localhost:8200`    | Its port is the listen port                                                                                                                 |
+| `BACKEND_INTERNAL_URL`                | `http://localhost:8000`    | The public API (`rest`)                                                                                                                     |
+| `MCP_ALLOWED_HOSTS`                   | unset (any)                | Comma-separated hostnames the endpoint answers to                                                                                           |
+| `MCP_MAX_RESULT_CHARS`                | `80000`                    | Longest tool result; a longer one is shrunk to fit as valid JSON (see below)                                                                |
+| `MCP_OPENAI_APPS_CHALLENGE`           | unset (404)                | Token served as plain text at `/.well-known/openai-apps-challenge`, for OpenAI's domain verification                                        |
+| `MCP_GOOGLE_CONNECTED_APPS_TOKENS`    | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
+| `TRACEROOT_API_KEY`                   | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
+| `TRACEROOT_HOST_URL`                  | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
+| `MCP_FEEDBACK_SLACK_WEBHOOK_URL`      | unset (off)                | Slack incoming webhook that receives every `submit_feedback` call, with who sent it                                                         |
+| `MCP_FEEDBACK_GITHUB_APP_ID`          | unset (off)                | GitHub App that files feedback issues; set with the two below, or none of them                                                              |
+| `MCP_FEEDBACK_GITHUB_APP_PRIVATE_KEY` | unset (off)                | That App's private key (PEM; literal `\n` accepted)                                                                                         |
+| `MCP_FEEDBACK_GITHUB_INSTALLATION_ID` | unset (off)                | Its installation on `traceroot-ai/traceroot` (Issues: read and write)                                                                       |
 
 ## What a tool call returns
 
@@ -86,6 +94,29 @@ key and host are set as `MCP_TELEMETRY_API_KEY` and `MCP_TELEMETRY_HOST_URL`
 (default `http://rest:8000`, the deployment's own API).
 
 A failed export is logged and dropped; it never affects a call.
+
+## Feedback
+
+`submit_feedback` is not a registry tool, and it is the one tool here that is
+not read-only: it changes nothing in TraceRoot, but it posts outside it, so its
+annotations say `readOnlyHint: false, openWorldHint: true`. Any authenticated caller may use it.
+Every free-text field goes through the credential redaction above first. Then:
+
+- **Slack**, when `MCP_FEEDBACK_SLACK_WEBHOOK_URL` is set: every submission, with
+  the sender's name, email, user id or API key name and project (from
+  `GET /api/v1/public/whoami/check`), and the client's name and version.
+- **GitHub**, when the GitHub App is configured and the call sets
+  `file_github_issue`: a public issue in `traceroot-ai/traceroot` titled
+  `[MCP feedback] <summary>` and labelled `needs approval`, with the feedback
+  fields and the client name but never the sender or the project. An open
+  issue with that label and the same title gets a comment instead. At most 3 issues or comments
+  a day (UTC) per user (per key when there is no user) and 30 a day in all. The
+  counts are kept in memory, so each server process has its own and a restart
+  resets them.
+
+A destination that is off or fails is skipped and logged
+(`mcp_feedback_delivery_failed`); the call always answers `received: true`, with
+`github_issue_url` or `github_issue_skipped_reason` when an issue was asked for.
 
 ## Parity check
 

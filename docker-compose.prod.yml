@@ -635,8 +635,9 @@ services:
         condition: service_completed_successfully
 
   # MCP server: serves the read-only tool set to MCP clients. It forwards the
-  # caller's API key to rest, which validates it, so it holds no secret and
-  # needs no database: deliberately no INTERNAL_API_SECRET and no DATABASE_URL.
+  # caller's API key to rest, which validates it, so it holds no TraceRoot secret
+  # and needs no database: deliberately no INTERNAL_API_SECRET and no DATABASE_URL.
+  # Its only secrets are the optional feedback destinations below.
   mcp:
     build:
       context: .
@@ -667,6 +668,11 @@ services:
       # TraceRoot SDK to the project that owns this API key. Blank key: stdout only.
       TRACEROOT_API_KEY: ${MCP_TELEMETRY_API_KEY:-}
       TRACEROOT_HOST_URL: ${MCP_TELEMETRY_HOST_URL:-http://rest:8000}
+      # Where submit_feedback delivers (see .env.example); blank turns that destination off.
+      MCP_FEEDBACK_SLACK_WEBHOOK_URL: ${MCP_FEEDBACK_SLACK_WEBHOOK_URL:-}
+      MCP_FEEDBACK_GITHUB_APP_ID: ${MCP_FEEDBACK_GITHUB_APP_ID:-}
+      MCP_FEEDBACK_GITHUB_APP_PRIVATE_KEY: ${MCP_FEEDBACK_GITHUB_APP_PRIVATE_KEY:-}
+      MCP_FEEDBACK_GITHUB_INSTALLATION_ID: ${MCP_FEEDBACK_GITHUB_INSTALLATION_ID:-}
       # Where the web app answers inside this network. With OAuth on, the server
       # advertises the issuer the web app's metadata names.
       TRACEROOT_UI_URL: http://web:3000
