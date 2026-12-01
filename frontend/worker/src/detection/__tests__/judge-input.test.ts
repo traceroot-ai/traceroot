@@ -420,6 +420,46 @@ describe("buildJudgeInput", () => {
     });
   });
 
+  it.each([
+    [
+      "a business object with a role key",
+      {
+        output: JSON.stringify({
+          role: "",
+          topic: "梁栋",
+          location: "",
+          purpose: "",
+          must_have: ["梁栋"],
+          search_terms: ["梁栋"],
+          clarification: "",
+        }),
+      },
+      ['"topic":"梁栋"', '"must_have":["梁栋"]'],
+    ],
+    [
+      "an array of business objects with role keys",
+      { output: JSON.stringify([{ role: "engineer", name: "A" }]) },
+      ['[{"role":"engineer","name":"A"}]'],
+    ],
+    [
+      "an output copy in metadata",
+      { metadata: JSON.stringify({ "ai.response.object": { role: "", topic: "x" } }) },
+      ['{"role":"","topic":"x"}'],
+    ],
+    [
+      "a message with only a refusal",
+      { output: JSON.stringify({ role: "assistant", content: null, refusal: "I can't help" }) },
+      ["I can't help"],
+    ],
+  ])("renders %s as its JSON, never a blank output", (_, fields, expected) => {
+    const { text } = buildJudgeInput(
+      "t1",
+      row({ span_id: "l1", name: "chat", span_kind: "LLM", input: '"hi"', ...fields }),
+    );
+    for (const part of expected) expect(text).toContain(part);
+    expect(text).not.toMatch(/output[^:\n]*:\s*$/m);
+  });
+
   it("skips lines that are not JSON objects", () => {
     const { stats } = buildJudgeInput(
       "t1",

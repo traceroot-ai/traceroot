@@ -117,7 +117,11 @@ function isObject(value: unknown): value is Record<string, JsonValue> {
 }
 
 function isMessage(value: unknown): value is Record<string, JsonValue> {
-  return isObject(value) && typeof value.role === "string";
+  return (
+    isObject(value) &&
+    typeof value.role === "string" &&
+    ("content" in value || "tool_calls" in value)
+  );
 }
 
 function compact(value: JsonValue): string {
@@ -157,7 +161,8 @@ function messageText(message: Record<string, JsonValue>): string {
       );
     }
   }
-  return pieces.join("\n");
+  // A message with no text (e.g. only a refusal) shows its JSON rather than a blank line.
+  return pieces.join("\n") || compact(message);
 }
 
 /** Messages become one field each, so a pass shortens each message on its own. */
