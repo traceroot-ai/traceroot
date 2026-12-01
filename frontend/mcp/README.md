@@ -108,7 +108,8 @@ Every free-text field goes through the credential redaction above first. Then:
 - **GitHub**, when the GitHub App is configured and the call sets
   `file_github_issue`: a public issue in `traceroot-ai/traceroot` titled
   `[MCP feedback] <summary>` and labelled `needs approval`, with the feedback
-  fields and the client name but never the sender or the project. An open
+  fields and the client name but never the sender, the project or
+  `user_request`. An open
   issue with that label and the same title gets a comment instead. At most 3 issues or comments
   a day (UTC) per user (per key when there is no user) and 30 a day in all. The
   counts are kept in memory, so each server process has its own and a restart
