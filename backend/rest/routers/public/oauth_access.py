@@ -12,21 +12,34 @@ and held to stricter rules than a CLI token:
 - it must carry the ``mcp:read`` scope; nothing here grants a write.
 
 Fail-closed: with no issuer or audience configured, no token is accepted.
+
+Only ``DualStampedAuth`` accepts one (:func:`authenticate_oauth_token`), and only
+for reads (:func:`require_oauth_read_only`); every other entry point refuses it
+(:func:`refuse_oauth_token`).
 """
 
 import logging
 from dataclasses import dataclass
+from typing import NoReturn
 
 import jwt
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 
-from rest.routers.public.jwks_cache import JwksCache, JwksUnavailableError
+from rest.openapi_public import _TOOL_CURATION
+from rest.routers.public.auth_core import (
+    AuthResult,
+    auth_service_error,
+    decode_jwks_jwt,
+    invalid_token,
+    post_internal_auth,
+    project_auth_result,
+)
+from rest.routers.public.jwks_cache import JwksCache
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
 OAUTH_READ_SCOPE = "mcp:read"
-_CLOCK_SKEW_LEEWAY_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -87,53 +100,28 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
         HTTPException: 401 for any verification failure; 503 (fail closed) if the
             signing keys cannot be fetched.
     """
-    invalid = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     audiences = configured_audiences()
     if not settings.traceroot_oauth_issuer or not audiences:
-        raise invalid
+        raise invalid_token()
 
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError:
-        raise invalid from None
-    kid = header.get("kid")
-    if not kid or not isinstance(kid, str):
-        raise invalid
-
-    try:
-        signing_key = await jwks.get_signing_key(kid)
-    except JwksUnavailableError as e:
-        logger.error(f"JWKS unavailable while verifying OAuth token: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service error",
-        ) from e
-    if signing_key is None:
-        raise invalid
-
-    try:
-        claims = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["EdDSA"],
-            audience=audiences,
-            issuer=settings.traceroot_oauth_issuer,
-            leeway=_CLOCK_SKEW_LEEWAY_SECONDS,
-            options={"require": ["exp", "iat", "sub", "iss", "aud", "jti"]},
-        )
-    except jwt.InvalidTokenError:
-        raise invalid from None
+    claims = await decode_jwks_jwt(
+        token,
+        jwks,
+        issuer=settings.traceroot_oauth_issuer,
+        audience=audiences,
+        require=["exp", "iat", "sub", "iss", "aud", "jti"],
+    )
 
     scope = claims.get("scope")
     if not isinstance(scope, str) or OAUTH_READ_SCOPE not in scope.split():
-        raise invalid
+        raise invalid_token()
 
     values = {k: claims.get(k) for k in ("sub", "project_id", "client_id", "jti")}
     if not all(isinstance(v, str) and v for v in values.values()):
-        raise invalid
+        raise invalid_token()
     issued_at = claims.get("iat")
     if not isinstance(issued_at, int) or isinstance(issued_at, bool):
-        raise invalid
+        raise invalid_token()
     return OAuthClaims(
         user_id=values["sub"],
         project_id=values["project_id"],
@@ -141,3 +129,107 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
         token_id=values["jti"],
         issued_at=issued_at,
     )
+
+
+async def authenticate_oauth_token(
+    token: str, project_id: str | None, jwks: JwksCache
+) -> AuthResult:
+    """Authenticate an OAuth access token for the project it was granted on.
+
+    The token names one project (chosen at consent). A caller-supplied
+    ``project_id`` may only repeat it. Membership and the live consent are
+    re-checked per request through the internal ``oauth-grant-access`` route, so
+    removing the user from the project or revoking the connection takes effect
+    at once rather than when the token expires.
+
+    Args:
+        token (str): The raw OAuth access JWT. Never logged.
+        project_id (str | None): The caller's ``project_id`` query parameter, if any.
+        jwks (JwksCache): The cache holding the web app's public signing keys.
+
+    Returns:
+        AuthResult: A ``kind="oauth"`` result for the token's project.
+
+    Raises:
+        HTTPException: 401 for an invalid token or revoked grant, 403 when the
+            requested project is not the granted one or the user lost access, and
+            503 (fail closed) for any JWKS or introspection ambiguity.
+    """
+    claims = await verify_oauth_access_token(token, jwks)
+    # The live grant first, so a revoked token gets 401 whatever project it names.
+    data = await post_internal_auth(
+        "/api/internal/oauth-grant-access",
+        {
+            "userId": claims.user_id,
+            "projectId": claims.project_id,
+            "clientId": claims.client_id,
+            "issuedAt": claims.issued_at,
+        },
+        log_label="oauth access token",
+        invalid_detail="Invalid token",
+        forbidden_detail=f"No access to project '{claims.project_id}'",
+    )
+    if project_id and project_id != claims.project_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"No access to project '{project_id}'",
+        )
+
+    result = project_auth_result(data, claims.project_id, kind="oauth", user_id=claims.user_id)
+    if result.project_id != claims.project_id:
+        logger.error("Auth service response names another project")
+        raise auth_service_error()
+    return result
+
+
+# Operations an OAuth token may call besides GET: the reads whose input travels
+# in a POST body, as the tool curation marks them. Anything else that is not a
+# GET is refused, so a token a user granted for reading can never write,
+# whatever route accepts it.
+_READ_ONLY_OPERATIONS = frozenset(
+    op_id for op_id, entry in _TOOL_CURATION.items() if entry.get("readOnly") is True
+)
+
+
+def require_oauth_read_only(request: Request) -> None:
+    """Refuse an OAuth token on anything that is not a read.
+
+    Args:
+        request (Request): The incoming request, routed by the time dependencies run.
+
+    Raises:
+        HTTPException: 403 unless the request is a GET/HEAD or an operation
+            the tool curation marks ``readOnly``.
+    """
+    if request.method in ("GET", "HEAD"):
+        return
+    route = request.scope.get("route")
+    if getattr(route, "operation_id", None) in _READ_ONLY_OPERATIONS:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="OAuth tokens are read-only",
+    )
+
+
+async def refuse_oauth_token(token: str, detail: str, jwks: JwksCache) -> NoReturn:
+    """Refuse an OAuth token on a route that takes another credential.
+
+    API-key-only and account routes (the dataset proxy, the detector and
+    dashboard writes, workspace discovery) never accept an OAuth token. A token
+    that verifies offline gets 403, so an assistant does not take it for an
+    expired sign-in and ask the user to connect again; one that does not keeps
+    its 401. The live grant is not consulted: the answer is a refusal either
+    way, and the credential check on the read surface reports a revoked grant.
+
+    Args:
+        token (str): The raw OAuth bearer token. Never logged.
+        detail (str): The 403 message, naming the credential the route takes.
+        jwks (JwksCache): The cache holding the web app's public signing keys.
+
+    Raises:
+        HTTPException: 403 for a token that verifies; the 401 or 503 that
+            :func:`verify_oauth_access_token` raises for one that does not.
+    """
+    await verify_oauth_access_token(token, jwks)
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
