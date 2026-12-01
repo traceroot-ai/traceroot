@@ -160,9 +160,16 @@ export class DockerExecutor implements Executor {
 
   async writeFile(path: string, content: string): Promise<void> {
     if (!this.containerId) throw new Error("Container not initialized");
-    const dir = path.includes("/") ? path.substring(0, path.lastIndexOf("/")) : ".";
-    await this.exec(`mkdir -p ${shellEscape(dir)}`);
-    await this.exec(`printf '%s' ${shellEscape(content)} > ${shellEscape(path)}`);
+    // A file directly under the root has "/" as its directory, not "".
+    const dir = path.includes("/") ? path.substring(0, path.lastIndexOf("/")) || "/" : ".";
+    const mkdir = await this.exec(`mkdir -p ${shellEscape(dir)}`);
+    if (mkdir.code !== 0) {
+      throw new Error(`Failed to write ${path}: ${(mkdir.stderr || mkdir.stdout).trim()}`);
+    }
+    const write = await this.exec(`printf '%s' ${shellEscape(content)} > ${shellEscape(path)}`);
+    if (write.code !== 0) {
+      throw new Error(`Failed to write ${path}: ${(write.stderr || write.stdout).trim()}`);
+    }
   }
 
   async readFile(path: string): Promise<string> {
