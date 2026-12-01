@@ -248,8 +248,9 @@ function toProjectRecord(row: ProjectRow): ProjectRecord {
 const PROJECT_NOT_FOUND = { ok: false, status: 404, error: "Project not found" } as const;
 // The partial unique index over (workspaceId, name) where deleteTime is null.
 // Raw SQL in the migration rather than a schema-level unique, so Prisma
-// reports a collision on it by this name rather than by field list.
-const LIVE_NAME_INDEX = "uq_project_workspace_live_name";
+// reports a collision on the index's columns (workspace_id, name) rather
+// than on its name.
+const LIVE_NAME_INDEX = "workspace_id,name";
 
 const PROJECT_NAME_TAKEN = {
   ok: false,
