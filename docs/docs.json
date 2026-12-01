@@ -150,7 +150,8 @@
           {
             "group": "Signals",
             "pages": [
-              "signals/introduction"
+              "signals/introduction",
+              "signals/webhook"
             ]
           },
           {

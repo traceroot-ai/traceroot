@@ -1,0 +1,238 @@
+/**
+ * The project's signal webhook: one signed endpoint that receives the signal
+ * digest, next to email and Slack. ADMIN only, because the URL and the secret
+ * are administrative settings. The secret is created on the first save, shown
+ * once, and kept encrypted; later reads carry only its last four characters.
+ */
+import type { Prisma } from "@prisma/client";
+import { decryptKey, encryptKey, prisma, Role } from "@traceroot/core";
+import {
+  buildTestWebhookBody,
+  checkWebhookUrl,
+  generateWebhookSecret,
+  resolvePublicAddresses,
+  secretLast4,
+  sendSignalWebhook,
+  type WebhookFailureReason,
+} from "@traceroot/core/signal-webhook";
+import { writeAudit } from "./audit";
+import { requireProjectMember } from "./project-access";
+import type { Provenance } from "./types";
+
+export interface SignalWebhookConfig {
+  enabled: boolean;
+  url: string | null;
+  secret_last4: string | null;
+}
+
+export interface SignalWebhookTestResult {
+  ok: boolean;
+  status?: number;
+  reason?: WebhookFailureReason;
+  duration_ms: number;
+}
+
+type Failure = { ok: false; status: 400 | 403 | 404 | 503; error: string };
+type Result<T> = { ok: true; data: T } | Failure;
+
+const REASON_MESSAGE: Record<string, string> = {
+  "invalid-url": "The URL must be a public https address without a username or password.",
+  "blocked-address":
+    "The URL points to a private, loopback or reserved address, which is not allowed.",
+  "dns-failure": "The URL's host name could not be resolved.",
+};
+const NOT_CONFIGURED = "Set up the webhook before testing it.";
+const NO_ENCRYPTION =
+  "Webhook secrets cannot be stored because encryption is not configured on this server.";
+
+const adminAccess = (workspaceId: string) => ({
+  minRole: Role.ADMIN,
+  workspaceId,
+  include: { alertConfig: true } as const,
+});
+
+const toConfig = (
+  row: {
+    webhookEnabled: boolean;
+    webhookUrl: string | null;
+    webhookSecretLast4: string | null;
+  } | null,
+): SignalWebhookConfig => ({
+  enabled: row?.webhookEnabled ?? false,
+  url: row?.webhookUrl ?? null,
+  secret_last4: row?.webhookSecretLast4 ?? null,
+});
+
+interface StoredWebhook {
+  webhookEnabled: boolean;
+  webhookUrl: string | null;
+  webhookSecretEncrypted: string | null;
+  webhookSecretLast4: string | null;
+}
+
+interface Target {
+  actorUserId: string;
+  projectId: string;
+  workspaceId: string;
+}
+
+async function withAdmin<T>(
+  input: Target,
+  run: (tx: Prisma.TransactionClient, existing: StoredWebhook | null) => Promise<T>,
+): Promise<Failure | { ok: true; value: T }> {
+  return prisma.$transaction(async (tx) => {
+    const access = await requireProjectMember(
+      tx,
+      input.projectId,
+      input.actorUserId,
+      adminAccess(input.workspaceId),
+    );
+    if (!access.ok) return access;
+    return { ok: true as const, value: await run(tx, access.project.alertConfig) };
+  });
+}
+
+export async function getSignalWebhook(input: Target): Promise<Result<SignalWebhookConfig>> {
+  const r = await withAdmin(input, async (_tx, existing) => toConfig(existing));
+  return r.ok ? { ok: true, data: r.value } : r;
+}
+
+export async function saveSignalWebhook(
+  input: Target & { enabled?: boolean; url?: string; provenance: Provenance },
+): Promise<Result<{ config: SignalWebhookConfig; secret?: string }>> {
+  // Checked before touching the database; the same checks run again on every send.
+  if (input.url !== undefined) {
+    const checked = checkWebhookUrl(input.url);
+    if (!checked.ok) return { ok: false, status: 400, error: REASON_MESSAGE[checked.reason] };
+    const host = checked.url.hostname.replace(/^\[|\]$/g, "");
+    if (!/^[0-9.]+$/.test(host) && !host.includes(":")) {
+      const resolved = await resolvePublicAddresses(host);
+      if (!resolved.ok) return { ok: false, status: 400, error: REASON_MESSAGE[resolved.reason] };
+    }
+  }
+
+  let newSecret: string | undefined;
+  const outcome = await withAdmin(input, async (tx, existing) => {
+    const enabled = input.enabled ?? existing?.webhookEnabled ?? false;
+    const url = input.url ?? existing?.webhookUrl ?? null;
+    if (input.enabled === undefined && input.url === undefined) {
+      return { kind: "refused", message: "Nothing to update." } as const;
+    }
+    if (enabled && !url)
+      return { kind: "refused", message: "Enter a URL before turning the webhook on." } as const;
+
+    const data: {
+      webhookEnabled: boolean;
+      webhookUrl: string | null;
+      webhookSecretEncrypted?: string;
+      webhookSecretLast4?: string;
+    } = { webhookEnabled: enabled, webhookUrl: url };
+    const changed: string[] = [];
+    if (enabled !== (existing?.webhookEnabled ?? false)) changed.push("webhook_enabled");
+    if (url !== (existing?.webhookUrl ?? null)) changed.push("webhook_url");
+
+    if (url && !existing?.webhookSecretEncrypted) {
+      const secret = generateWebhookSecret();
+      try {
+        data.webhookSecretEncrypted = encryptKey(secret);
+      } catch {
+        return { kind: "unavailable" } as const;
+      }
+      data.webhookSecretLast4 = secretLast4(secret);
+      newSecret = secret;
+      changed.push("webhook_secret");
+    }
+
+    const row = await tx.detectorAlertConfig.upsert({
+      where: { projectId: input.projectId },
+      create: { projectId: input.projectId, ...data },
+      update: data,
+    });
+    return { kind: "saved", row, changed } as const;
+  });
+
+  if (!outcome.ok) return outcome;
+  const v = outcome.value;
+  if (v.kind === "refused") return { ok: false, status: 400, error: v.message };
+  if (v.kind === "unavailable") return { ok: false, status: 503, error: NO_ENCRYPTION };
+  if (v.changed.length > 0) {
+    await writeAudit(prisma, {
+      actorUserId: input.actorUserId,
+      operation: "update_signal_webhook",
+      resourceType: "project",
+      resourceId: input.projectId,
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      // Field names only: never the URL or the secret.
+      summary: { changed: v.changed },
+      transport: input.provenance.transport,
+      agentSessionId: input.provenance.agentSessionId ?? null,
+    });
+  }
+  return { ok: true, data: { config: toConfig(v.row), ...(newSecret && { secret: newSecret }) } };
+}
+
+export async function clearSignalWebhook(
+  input: Target & { provenance: Provenance },
+): Promise<Result<SignalWebhookConfig>> {
+  const outcome = await withAdmin(input, async (tx) => {
+    await tx.detectorAlertConfig.updateMany({
+      where: { projectId: input.projectId },
+      data: {
+        webhookEnabled: false,
+        webhookUrl: null,
+        webhookSecretEncrypted: null,
+        webhookSecretLast4: null,
+      },
+    });
+  });
+  if (!outcome.ok) return outcome;
+  await writeAudit(prisma, {
+    actorUserId: input.actorUserId,
+    operation: "clear_signal_webhook",
+    resourceType: "project",
+    resourceId: input.projectId,
+    workspaceId: input.workspaceId,
+    projectId: input.projectId,
+    summary: {},
+    transport: input.provenance.transport,
+    agentSessionId: input.provenance.agentSessionId ?? null,
+  });
+  return { ok: true, data: toConfig(null) };
+}
+
+/**
+ * Send one test event to the saved URL. The request body names no URL, so this
+ * cannot be aimed at an arbitrary host. The answer is the HTTP status or a
+ * classified reason, never the receiver's response body or raw error text.
+ */
+export async function testSignalWebhook(input: Target): Promise<Result<SignalWebhookTestResult>> {
+  const outcome = await withAdmin(input, async (_tx, existing) => existing);
+  if (!outcome.ok) return outcome;
+  const cfg = outcome.value;
+  if (!cfg?.webhookUrl || !cfg.webhookSecretEncrypted) {
+    return { ok: false, status: 400, error: NOT_CONFIGURED };
+  }
+  let secret: string;
+  try {
+    secret = decryptKey(cfg.webhookSecretEncrypted);
+  } catch {
+    return { ok: false, status: 503, error: NO_ENCRYPTION };
+  }
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const body = buildTestWebhookBody({
+    projectId: input.projectId,
+    now: new Date(),
+    projectSignalsUrl: `${appUrl}/projects/${encodeURIComponent(input.projectId)}/signals`,
+  });
+  const r = await sendSignalWebhook({ url: cfg.webhookUrl, secret, body: JSON.stringify(body) });
+  return {
+    ok: true,
+    data: {
+      ok: r.ok,
+      ...(r.status !== undefined && { status: r.status }),
+      ...(r.reason && { reason: r.reason }),
+      duration_ms: r.durationMs,
+    },
+  };
+}
