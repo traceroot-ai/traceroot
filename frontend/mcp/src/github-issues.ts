@@ -62,8 +62,20 @@ export function parseGitHubAppConfig(
   return { appId, privateKey: pem, installationId };
 }
 
+interface Issue {
+  number: number;
+  html_url: string;
+}
+
 export class GitHubIssues {
   private cached?: { token: string; expiresAt: number };
+  /**
+   * The call in progress for each title. A second call with that title waits
+   * for it and comments on its issue, so concurrent calls in this process do
+   * not both search, miss, and file. Another server process can still file a
+   * duplicate; that is tolerated, since the label means a person triages it.
+   */
+  private readonly inFlight = new Map<string, Promise<Issue>>();
 
   constructor(private readonly config: GitHubAppConfig) {}
 
@@ -72,27 +84,33 @@ export class GitHubIssues {
    * already has that exact title. Returns the issue's URL.
    */
   async fileOrComment(title: string, body: string): Promise<string> {
-    const existing = await this.findOpen(title);
-    if (existing) {
-      await this.call(
-        "POST",
-        `/repos/${FEEDBACK_REPO}/issues/${existing.number}/comments`,
-        "comment",
-        {
-          body,
-        },
-      );
-      return existing.html_url;
+    const ahead = this.inFlight.get(title);
+    const mine = (async () => {
+      const existing = (await ahead?.catch(() => undefined)) ?? (await this.findOpen(title));
+      if (existing) {
+        await this.call(
+          "POST",
+          `/repos/${FEEDBACK_REPO}/issues/${existing.number}/comments`,
+          "comment",
+          { body },
+        );
+        return existing;
+      }
+      return (await this.call("POST", `/repos/${FEEDBACK_REPO}/issues`, "issue creation", {
+        title,
+        body,
+        labels: [FEEDBACK_LABEL],
+      })) as Issue;
+    })();
+    this.inFlight.set(title, mine);
+    try {
+      return (await mine).html_url;
+    } finally {
+      if (this.inFlight.get(title) === mine) this.inFlight.delete(title);
     }
-    const created = (await this.call("POST", `/repos/${FEEDBACK_REPO}/issues`, "issue creation", {
-      title,
-      body,
-      labels: [FEEDBACK_LABEL],
-    })) as { html_url: string };
-    return created.html_url;
   }
 
-  private async findOpen(title: string): Promise<{ number: number; html_url: string } | undefined> {
+  private async findOpen(title: string): Promise<Issue | undefined> {
     // Search matches words, so the exact title is compared afterwards; quotes
     // would end the phrase early.
     const phrase = title.replace(/"/g, " ");
@@ -101,7 +119,7 @@ export class GitHubIssues {
       "GET",
       `/search/issues?q=${encodeURIComponent(q)}&per_page=20`,
       "issue search",
-    )) as { items?: { number: number; title: string; html_url: string }[] };
+    )) as { items?: (Issue & { title: string })[] };
     return found.items?.find((item) => item.title === title);
   }
 
