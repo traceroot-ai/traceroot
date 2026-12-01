@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma, PlanType } from "@traceroot/core";
+import { prisma } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { resolveUserProjectAccess } from "@/lib/user-project-access";
 
 const grantAccessSchema = z.object({
   userId: z.string().min(1, "userId is required"),
@@ -55,28 +56,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ valid: false }, { status: 401 });
   }
 
-  const project = await prisma.project.findUnique({
-    where: { id: projectId, deleteTime: null },
-    select: { id: true, workspaceId: true, workspace: { select: { billingPlan: true } } },
-  });
-  if (!project) {
+  const access = await resolveUserProjectAccess(userId, projectId);
+  if (!access) {
     return NextResponse.json({ hasAccess: false }, { status: 403 });
   }
-  const membership = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId: project.workspaceId, userId } },
-    select: { role: true },
-  });
-  if (!membership) {
-    return NextResponse.json({ hasAccess: false }, { status: 403 });
-  }
-
-  return NextResponse.json({
-    valid: true,
-    hasAccess: true,
-    userId,
-    role: membership.role,
-    workspaceId: project.workspaceId,
-    billingPlan: project.workspace?.billingPlan || PlanType.FREE,
-    projectId: project.id,
-  });
+  return NextResponse.json(access);
 }
