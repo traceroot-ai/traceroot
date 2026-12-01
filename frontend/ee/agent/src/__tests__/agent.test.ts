@@ -6,6 +6,8 @@ import { pendingDecisions } from "../pending-decisions.js";
 
 // Keep the module graph off Prisma and the DB: the agent cache logic under
 // test only needs a context-loading stub and a resolvable model.
+const dnsLookup = vi.hoisted(() => vi.fn());
+vi.mock("node:dns", () => ({ lookup: dnsLookup }));
 vi.mock("@traceroot/core", () => ({
   ADAPTER_TO_PI_AI: {},
   BEDROCK_USE_DEFAULT_CREDENTIALS: "__bedrock_default__",
@@ -50,6 +52,35 @@ function config(
 }
 
 describe("getOrCreateAgent", () => {
+  it("guards the existing agent SDK stream transport before private DNS can connect", async () => {
+    dnsLookup.mockImplementation((_host, _options, callback) =>
+      callback(null, [{ address: "127.0.0.1", family: 4 }]),
+    );
+    const { agent } = await getOrCreateAgent(config("provider-network-session", []));
+    const stream = await agent.streamFn(
+      {
+        id: "custom-model",
+        name: "custom-model",
+        provider: "openai",
+        api: "openai-completions",
+        baseUrl: "https://agent-provider.example/v1",
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 8192,
+        maxTokens: 1024,
+      },
+      { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+      { apiKey: "test-key", maxRetries: 0 },
+    );
+    expect((await stream.result()).stopReason).toBe("error");
+    expect(dnsLookup).toHaveBeenCalledWith(
+      "agent-provider.example",
+      { all: true },
+      expect.any(Function),
+    );
+  });
+
   it("registers a session-bound write policy hook on the agent", async () => {
     const { agent } = await getOrCreateAgent(config("hook-session", [fakeTool("a")]));
 

@@ -1,3 +1,4 @@
+import { providerFetch } from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for TypeSafe's System One (`POST {baseUrl}/systemone`).
  *
@@ -93,7 +94,7 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
       let response: Response;
       let text: string;
       try {
-        response = await fetch(url, {
+        response = await providerFetch(url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,

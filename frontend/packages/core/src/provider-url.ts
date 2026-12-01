@@ -1,63 +1,13 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lookup } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { Agent, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from "undici";
-import { ADAPTER_DEFAULT_BASE_URL } from "./llm-providers.ts";
 
 export class InvalidProviderUrlError extends Error {
   constructor() {
-    super("Provider URL must use the adapter's trusted HTTPS endpoint");
+    super("Provider URL must not target local or private addresses");
     this.name = "InvalidProviderUrlError";
   }
-}
-
-const defaultEndpoints = new Map(
-  Object.entries(ADAPTER_DEFAULT_BASE_URL).map(([adapter, value]) => [adapter, new URL(value)]),
-);
-const azureHostname =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:openai\.azure\.com|services\.ai\.azure\.com)$/;
-
-function parseProviderUrl(value: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new InvalidProviderUrlError();
-  }
-  if (
-    !/^[\u0021-\u007e]+$/.test(value) ||
-    url.protocol !== "https:" ||
-    url.port ||
-    url.username ||
-    url.password ||
-    value.includes("@") ||
-    value.includes("#") ||
-    isIP(url.hostname)
-  ) {
-    throw new InvalidProviderUrlError();
-  }
-  return url;
-}
-
-/** Resolve a BYOK base URL against the adapter's trusted vendor endpoint. */
-export function resolveProviderBaseUrl(
-  adapter: string,
-  baseUrl?: string | null,
-): string | undefined {
-  // Bedrock uses the AWS SDK endpoint, not this field (including stale UI values).
-  if (adapter === "amazon-bedrock") return undefined;
-  const defaultUrl = defaultEndpoints.get(adapter);
-  const value = baseUrl || defaultUrl?.href;
-  if (!value) throw new InvalidProviderUrlError();
-  const url = parseProviderUrl(value);
-  const path = url.pathname.replace(/\/+$/, "");
-  const trusted =
-    adapter === "azure"
-      ? azureHostname.test(url.hostname) && (path === "" || path === "/openai/v1")
-      : defaultUrl &&
-        url.hostname === defaultUrl.hostname &&
-        path === defaultUrl.pathname.replace(/\/+$/, "");
-  if (!trusted || value.includes("?")) throw new InvalidProviderUrlError();
-  return url.origin + path;
 }
 
 // Block special-use IPv4 ranges; accept IPv6 only within global unicast and
@@ -91,19 +41,42 @@ for (const [network, prefix] of [
 const globalUnicast = new BlockList();
 globalUnicast.addSubnet("2000::", 3, "ipv6");
 
+const mappedIpv4 = new BlockList();
+mappedIpv4.addSubnet("::ffff:0:0", 96, "ipv6");
+
+function isPublicAddress(address: string): boolean {
+  const family = isIP(address);
+  if (!family) return false;
+  const type = family === 4 ? "ipv4" : "ipv6";
+  return (
+    !blockedAddresses.check(address, type) &&
+    (family === 4 || globalUnicast.check(address, "ipv6") || mappedIpv4.check(address, "ipv6"))
+  );
+}
+
+/** Check literals synchronously; hostnames are checked again at the actual socket lookup. */
+export function assertPublicProviderUrl(value: string): void {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new InvalidProviderUrlError();
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    (isIP(hostname) && !isPublicAddress(hostname))
+  ) {
+    throw new InvalidProviderUrlError();
+  }
+}
+
 const publicLookup: LookupFunction = (hostname, options, callback) => {
   lookup(hostname, { all: true }, (error, addresses) => {
     if (error) return callback(error, "");
-    if (
-      !addresses.length ||
-      addresses.some(({ address, family }) => {
-        const type = family === 4 ? "ipv4" : "ipv6";
-        return (
-          blockedAddresses.check(address, type) ||
-          (family !== 4 && !globalUnicast.check(address, "ipv6"))
-        );
-      })
-    ) {
+    if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
       return callback(new InvalidProviderUrlError(), "");
     }
     if (options.all) return callback(null, addresses);
@@ -113,52 +86,34 @@ const publicLookup: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-const providerDispatcher = new Agent({ connect: { lookup: publicLookup } });
-
-function isProviderHost(hostname: string): boolean {
-  return (
-    azureHostname.test(hostname) ||
-    [...defaultEndpoints.values()].some((value) => value.hostname === hostname)
-  );
-}
-
+// Guard every dispatch, including redirects and IP literals that skip DNS lookup.
+const providerDispatcher = new Agent({ connect: { lookup: publicLookup } }).compose(
+  (dispatch) => (options, handler) => {
+    assertPublicProviderUrl(String(options.origin));
+    return dispatch(options, handler);
+  },
+);
+const providerScope = new AsyncLocalStorage<boolean>();
 let installedDispatcher: Dispatcher | undefined;
 
-/** Apply the same connection policy to SDKs that use Node's global fetch. */
-export function installProviderNetworkPolicy(): void {
+/** Scope native SDK fetches without changing internal service or agent-tool requests. */
+export function withProviderNetworkPolicy<T>(operation: () => T): T {
   const current = getGlobalDispatcher();
-  if (current === installedDispatcher) return;
-  installedDispatcher = current.compose((dispatch) => (options, handler) => {
-    if (!options.origin || !isProviderHost(new URL(options.origin).hostname)) {
-      return dispatch(options, handler);
-    }
-    parseProviderUrl(String(options.origin));
-    return providerDispatcher.dispatch(options, {
-      onRequestStart: (controller, context) => handler.onRequestStart?.(controller, context),
-      onRequestUpgrade: (controller, status, headers, socket) =>
-        handler.onRequestUpgrade?.(controller, status, headers, socket),
-      onResponseStart: (controller, status, headers, statusMessage) => {
-        // Stop before fetch sees Location and starts another request outside this host policy.
-        if (status >= 300 && status < 400) {
-          controller.abort(new InvalidProviderUrlError());
-          return;
-        }
-        handler.onResponseStart?.(controller, status, headers, statusMessage);
-      },
-      onResponseData: (controller, chunk) => handler.onResponseData?.(controller, chunk),
-      onResponseEnd: (controller, trailers) => handler.onResponseEnd?.(controller, trailers),
-      onResponseError: (controller, error) => handler.onResponseError?.(controller, error),
-    });
-  });
-  setGlobalDispatcher(installedDispatcher);
+  if (current !== installedDispatcher) {
+    installedDispatcher = current.compose(
+      (dispatch) => (options, handler) =>
+        providerScope.getStore()
+          ? providerDispatcher.dispatch(options, handler)
+          : dispatch(options, handler),
+    );
+    setGlobalDispatcher(installedDispatcher);
+  }
+  return providerScope.run(true, operation);
 }
 
-/** Fetch a vendor endpoint with address checks at socket lookup, without redirects. */
+/** Use the guarded transport without changing the caller's redirect or response behavior. */
 export async function providerFetch(url: string, init: RequestInit): Promise<Response> {
-  const parsed = parseProviderUrl(url);
-  if (!isProviderHost(parsed.hostname)) {
-    throw new InvalidProviderUrlError();
-  }
-  const options = { ...init, redirect: "error" as const, dispatcher: providerDispatcher };
+  assertPublicProviderUrl(url);
+  const options = { ...init, dispatcher: providerDispatcher };
   return fetch(url, options);
 }

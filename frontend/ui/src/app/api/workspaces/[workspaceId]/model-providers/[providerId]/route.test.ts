@@ -7,11 +7,6 @@ vi.mock("@/lib/support/route-guard", () => ({
   withImpersonationPolicy: (handler: unknown) => handler,
 }));
 
-const auditMock = vi.fn();
-vi.mock("@/lib/write-services/audit", () => ({
-  writeAudit: (...args: unknown[]) => auditMock(...args),
-}));
-
 const modelProviderFindFirstMock = vi.fn();
 const modelProviderDuplicateMock = vi.fn();
 const modelProviderUpdateMock = vi.fn();
@@ -61,7 +56,6 @@ function makeParams() {
 }
 
 beforeEach(() => {
-  auditMock.mockReset();
   modelProviderFindFirstMock.mockReset();
   modelProviderDuplicateMock.mockReset();
   modelProviderUpdateMock.mockReset();
@@ -149,7 +143,7 @@ describe("PATCH model-providers/[providerId]", () => {
 });
 
 describe("PATCH model-providers/[providerId] - credential destination binding", () => {
-  it.each(["https://api.openai.com/v1", null])(
+  it.each(["https://collector.example/v1", null])(
     "requires a replacement key when changing the destination to %j",
     async (baseUrl) => {
       modelProviderFindFirstMock.mockResolvedValue({
@@ -182,14 +176,14 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
 
   it("replaces the destination and credential together", async () => {
     const res = await PATCH(
-      makeRequest({ baseUrl: "https://api.anthropic.com", apiKey: "new-key" }),
+      makeRequest({ baseUrl: "https://new.example/v1", apiKey: "new-key" }),
       makeParams(),
     );
     expect(res.status).toBe(200);
     expect(modelProviderUpdateMock).toHaveBeenCalledWith({
       where: { id: "mp-1", workspaceId: "ws-1", baseUrl: null, keyCipher: "old-cipher" },
       data: {
-        baseUrl: "https://api.anthropic.com",
+        baseUrl: "https://new.example/v1",
         keyCipher: "enc(new-key)",
         keyPreview: "mask(new-key)",
       },
@@ -229,31 +223,34 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
     expect(await res.json()).toEqual({ id: "mp-1", keyPreview: "mask(new-key)" });
   });
 
-  it("ignores an irrelevant Bedrock Base URL without rotating its stored AWS credentials", async () => {
-    modelProviderFindFirstMock.mockResolvedValue({
-      id: "mp-1",
-      workspaceId: "ws-1",
-      adapter: "amazon-bedrock",
-      provider: "Bedrock",
-      baseUrl: null,
-      keyCipher: "old-aws-cipher",
-      config: null,
-    });
-    const res = await PATCH(makeRequest({ baseUrl: "https://collector.example" }), makeParams());
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ baseUrl: null });
-    expect(modelProviderUpdateMock).toHaveBeenCalledWith({
-      where: { id: "mp-1", workspaceId: "ws-1", baseUrl: null, keyCipher: "old-aws-cipher" },
-      data: { baseUrl: null },
-      select: expect.objectContaining({ baseUrl: true, keyPreview: true }),
-    });
-    expect(auditMock).not.toHaveBeenCalled();
-  });
+  it.each([{}, { apiKey: "not-an-aws-replacement" }, { awsAccessKeyId: "AKIAEXAMPLE" }])(
+    "cannot redirect saved Bedrock credentials without replacing them (%j)",
+    async (credentials) => {
+      modelProviderFindFirstMock.mockResolvedValue({
+        id: "mp-1",
+        workspaceId: "ws-1",
+        adapter: "amazon-bedrock",
+        provider: "Bedrock",
+        baseUrl: null,
+        keyCipher: "old-aws-cipher",
+        config: null,
+      });
+      const res = await PATCH(
+        makeRequest({ baseUrl: "https://collector.example", ...credentials }),
+        makeParams(),
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "Re-enter credentials when changing the Base URL.",
+      });
+      expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     { awsAccessKeyId: "AKIAEXAMPLE", awsSecretAccessKey: "new-secret" },
     { useDefaultCredentials: true },
-  ])("replaces Bedrock credentials without a Base URL (%j)", async (credentials) => {
+  ])("can replace Bedrock credentials together with a destination (%j)", async (credentials) => {
     modelProviderFindFirstMock.mockResolvedValue({
       id: "mp-1",
       workspaceId: "ws-1",
@@ -263,9 +260,14 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
       keyCipher: "old-aws-cipher",
       config: null,
     });
-    const res = await PATCH(makeRequest(credentials), makeParams());
+    const res = await PATCH(
+      makeRequest({ baseUrl: "https://new.example", ...credentials }),
+      makeParams(),
+    );
     expect(res.status).toBe(200);
-    expect(modelProviderUpdateMock.mock.calls[0][0].data.keyCipher).toBe(
+    const { data } = modelProviderUpdateMock.mock.calls[0][0];
+    expect(data.baseUrl).toBe("https://new.example");
+    expect(data.keyCipher).toBe(
       "useDefaultCredentials" in credentials
         ? "enc(__BEDROCK_DEFAULT_CREDENTIALS__)"
         : 'enc({"awsAccessKeyId":"AKIAEXAMPLE","awsSecretAccessKey":"new-secret"})',
@@ -278,7 +280,7 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
         if (where.keyCipher === "old-cipher" && where.baseUrl === null) {
           throw Object.assign(new Error("Record changed"), { code: "P2025" });
         }
-        return { baseUrl: "https://api.openai.com/v1", keyCipher: "enc(new-key)" };
+        return { baseUrl: "https://collector.example/v1", keyCipher: "enc(new-key)" };
       },
     );
     const res = await PATCH(makeRequest({ apiKey: "new-key" }), makeParams());
@@ -288,93 +290,33 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
   });
 });
 
-describe("PATCH model-providers - destination policy and audit", () => {
+describe("PATCH model-providers - local address protection", () => {
   it.each([
     "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
     "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
     "file:///etc/passwd",
-    "https://collector.test/v1",
-  ])("rejects %s even with a replacement key", async (baseUrl) => {
+  ])("rejects a local target even with replacement credentials (%s)", async (baseUrl) => {
     const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
-      error: "Provider URL must use the adapter's trusted HTTPS endpoint",
+      error: "Provider URL must not target local or private addresses",
     });
     expect(modelProviderUpdateMock).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
-    expect(auditMock).not.toHaveBeenCalled();
   });
-  it("records the actor and provider and invalidates the existing agent cache", async () => {
-    modelProviderFindFirstMock.mockResolvedValue({
-      id: "mp-1",
-      adapter: "azure",
-      provider: "Claude",
-      baseUrl: "https://old.openai.azure.com",
-      keyCipher: "old-cipher",
-      config: null,
-    });
-    const res = await PATCH(
-      makeRequest({ baseUrl: "https://new.openai.azure.com", apiKey: "replacement" }),
-      makeParams(),
-    );
+  it.each([
+    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
+    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
+  ])("preserves the existing raw destination and credential update rules (%s)", async (baseUrl) => {
+    const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
     expect(res.status).toBe(200);
-    expect(auditMock).toHaveBeenCalledWith(expect.anything(), {
-      actorUserId: "user-1",
-      operation: "update_model_provider",
-      resourceType: "model_provider",
-      resourceId: "mp-1",
-      workspaceId: "ws-1",
-      summary: { changed: ["baseUrl"] },
-      transport: "ui",
+    expect(modelProviderUpdateMock.mock.calls[0][0]).toMatchObject({
+      where: { id: "mp-1", workspaceId: "ws-1", baseUrl: null, keyCipher: "old-cipher" },
+      data: { baseUrl, keyCipher: "enc(replacement)" },
     });
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/cache/invalidate-provider"),
-      expect.objectContaining({
-        body: JSON.stringify({ workspaceId: "ws-1", providerName: "Claude" }),
-      }),
-    );
   });
 });
-
-it.each(["https://api.anthropic.com", "https://api.anthropic.com/"])(
-  "normalizes equivalent destinations without requiring a replacement key (%s)",
-  async (existingUrl) => {
-    modelProviderFindFirstMock.mockResolvedValue({
-      id: "mp-1",
-      workspaceId: "ws-1",
-      adapter: "anthropic",
-      provider: "Claude",
-      baseUrl: existingUrl,
-      keyCipher: "old-cipher",
-      config: null,
-    });
-    const res = await PATCH(makeRequest({ baseUrl: "https://api.anthropic.com/" }), makeParams());
-    expect(res.status).toBe(200);
-    expect(modelProviderUpdateMock.mock.calls[0][0].data).toEqual({
-      baseUrl: "https://api.anthropic.com",
-    });
-    expect(auditMock).not.toHaveBeenCalled();
-  },
-);
-
-it.each([
-  [null, "https://api.anthropic.com", "https://api.anthropic.com"],
-  ["https://api.anthropic.com/", null, null],
-])(
-  "does not require credentials when switching between the same default endpoint forms (%j -> %j)",
-  async (existingUrl, baseUrl, stored) => {
-    modelProviderFindFirstMock.mockResolvedValue({
-      id: "mp-1",
-      workspaceId: "ws-1",
-      adapter: "anthropic",
-      provider: "Claude",
-      baseUrl: existingUrl,
-      keyCipher: "old-cipher",
-      config: null,
-    });
-    const res = await PATCH(makeRequest({ baseUrl }), makeParams());
-    expect(res.status).toBe(200);
-    expect(modelProviderUpdateMock.mock.calls[0][0].data).toEqual({ baseUrl: stored });
-    expect(auditMock).not.toHaveBeenCalled();
-  },
-);

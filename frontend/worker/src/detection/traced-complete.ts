@@ -16,6 +16,7 @@
  */
 
 import { complete } from "@earendil-works/pi-ai/compat";
+import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import { SpanStatusCode, context as otelContext, trace, type Span } from "@opentelemetry/api";
 import { CREDENTIAL_KEY, REDACTED, redactSecrets } from "@traceroot/core/capture-policy";
 import { currentSelfTraceScope } from "./self-trace-emitter.js";
@@ -76,7 +77,7 @@ export async function tracedComplete(
   ...args: Parameters<typeof complete>
 ): Promise<Awaited<ReturnType<typeof complete>>> {
   const scope = currentSelfTraceScope();
-  if (!scope) return complete(...args);
+  if (!scope) return withProviderNetworkPolicy(() => complete(...args));
 
   // Span setup is best-effort: a serialization failure here degrades to an
   // untraced call rather than failing the eval.
@@ -109,8 +110,10 @@ export async function tracedComplete(
 
   try {
     const response = span
-      ? await otelContext.with(trace.setSpan(otelContext.active(), span), () => complete(...args))
-      : await complete(...args);
+      ? await otelContext.with(trace.setSpan(otelContext.active(), span), () =>
+          withProviderNetworkPolicy(() => complete(...args)),
+        )
+      : await withProviderNetworkPolicy(() => complete(...args));
 
     try {
       if (span) {

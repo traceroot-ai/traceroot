@@ -1,4 +1,4 @@
-import { resolveProviderBaseUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -143,13 +143,13 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
-  let normalizedBaseUrl: string | null;
-  try {
-    const resolved = resolveProviderBaseUrl(adapter, baseUrl);
-    normalizedBaseUrl = baseUrl ? (resolved ?? null) : null;
-  } catch (error) {
-    if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
-    throw error;
+  if (baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
   }
 
   // Determine the credential to encrypt
@@ -200,7 +200,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
         provider,
         keyCipher,
         keyPreview: credentialPreview,
-        baseUrl: normalizedBaseUrl,
+        baseUrl: baseUrl || null,
         customModels,
         withDefaultModels,
         config: Object.keys(providerConfig).length > 0 ? (providerConfig as object) : undefined,

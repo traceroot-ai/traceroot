@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
+import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import type { Message } from "@earendil-works/pi-ai";
 import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
@@ -202,6 +203,10 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
       return fetchProviderKey(config.workspaceId, provider);
     },
   });
+
+  // Wrap the agent SDK's own stream function, preserving its pinned pi-ai version.
+  const streamFn = agent.streamFn;
+  agent.streamFn = (...args) => withProviderNetworkPolicy(() => streamFn(...args));
 
   const sessionManager = new SessionManager(config.sessionId);
 

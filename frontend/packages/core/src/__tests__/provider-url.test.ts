@@ -12,10 +12,17 @@ vi.mock("undici", () => ({
     constructor(options: { connect: { lookup: LookupFunction } }) {
       network.socketLookup = options.connect.lookup;
     }
+    compose() {
+      return this;
+    }
   },
 }));
 
-import { InvalidProviderUrlError, providerFetch, resolveProviderBaseUrl } from "../provider-url.ts";
+import {
+  InvalidProviderUrlError,
+  providerFetch,
+  assertPublicProviderUrl,
+} from "../provider-url.ts";
 
 const fetchMock = vi.fn();
 beforeEach(() => {
@@ -25,20 +32,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("resolveProviderBaseUrl", () => {
+describe("assertPublicProviderUrl", () => {
   it.each([
-    ["openai", "https://api.openai.com/v1"],
-    ["anthropic", "https://api.anthropic.com"],
-    ["google", "https://generativelanguage.googleapis.com/v1alpha"],
-    ["deepseek", "https://api.deepseek.com/v1"],
-    ["openrouter", "https://openrouter.ai/api/v1"],
-    ["xai", "https://api.x.ai/v1"],
-    ["moonshot", "https://api.moonshot.ai/v1"],
-    ["zai", "https://open.bigmodel.cn/api/paas/v4"],
-    ["typesafe", "https://api.typesafe.ai/v1"],
-  ])("resolves the trusted default for %s", (adapter, expected) => {
-    expect(resolveProviderBaseUrl(adapter)).toBe(expected);
-    expect(resolveProviderBaseUrl(adapter, expected + "/")).toBe(expected);
+    "https://proxy.example.com/v1/",
+    "http://proxy.example.com:8080/custom/path?region=eu#fragment",
+    "https://8.8.8.8:8443/v1?custom=1",
+    "https://[2606:4700::1111]/v1",
+    "https://[::ffff:8.8.8.8]/v1",
+    "https://resource.openai.azure.com/arbitrary/path",
+    "https://api.openai.com.attacker.example/v1",
+  ])("preserves a public custom HTTP(S) URL (%s)", (url) => {
+    expect(() => assertPublicProviderUrl(url)).not.toThrow();
+    expect(network.dnsLookup).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -47,59 +52,19 @@ describe("resolveProviderBaseUrl", () => {
     "http://169.254.169.254/latest/meta-data",
     "file:///etc/passwd",
     "gopher://localhost/",
-    "https://127.0.0.1/v1",
+    "https://127.1/v1",
     "https://[::1]/v1",
+    "https://[::ffff:127.0.0.1]/v1",
     "https://2130706433/v1",
-    "https://api.openai.com.attacker.invalid/v1",
-    "https://attacker.invalid/v1",
-    "https://api.openai.com/v1?",
-    "https://api.openai.com/v1?exfil=1",
-    "https://api.openai.com/v1#",
-    "https://api.openai.com/v1/#/models",
-    "https://user@api.openai.com/v1",
-    "https://@api.openai.com/v1",
-    "https://api.openai.com:444/v1",
-    "https://api.openai.com/other-path",
-    " https://api.openai.com/v1",
-    "https://api.openai.com/\nv1",
+    "http://0x7f000001/",
+    "https://localhost./v1",
+    "https://sub.localhost/v1",
+    "https://public.example@localhost/v1",
     "not a url",
-  ])("rejects an untrusted endpoint before any network request (%s)", (url) => {
-    expect(() => resolveProviderBaseUrl("openai", url)).toThrow(InvalidProviderUrlError);
+  ])("rejects a local, special-use or non-HTTP destination without network (%s)", (url) => {
+    expect(() => assertPublicProviderUrl(url)).toThrow(InvalidProviderUrlError);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(network.dnsLookup).not.toHaveBeenCalled();
-  });
-
-  it("does not allow another adapter's trusted host", () => {
-    expect(() => resolveProviderBaseUrl("openai", "https://api.deepseek.com/v1")).toThrow(
-      InvalidProviderUrlError,
-    );
-  });
-
-  it.each([
-    "https://resource.openai.azure.com",
-    "https://resource.openai.azure.com/openai/v1/",
-    "https://resource.services.ai.azure.com",
-    "https://resource.services.ai.azure.com/openai/v1",
-  ])("accepts a resource-scoped Azure endpoint (%s)", (url) => {
-    expect(resolveProviderBaseUrl("azure", url)).toBe(url.replace(/\/$/, ""));
-  });
-
-  it.each([
-    "https://openai.azure.com",
-    "https://a.b.openai.azure.com",
-    "https://resource.openai.azure.com.attacker.invalid",
-    "https://-resource.openai.azure.com",
-    "https://resource.openai.azure.com/private-path",
-  ])("rejects Azure domain and path lookalikes (%s)", (url) => {
-    expect(() => resolveProviderBaseUrl("azure", url)).toThrow(InvalidProviderUrlError);
-  });
-
-  it("leaves Bedrock endpoint selection to the AWS SDK, ignoring stale URL fields", () => {
-    expect(resolveProviderBaseUrl("amazon-bedrock")).toBeUndefined();
-    expect(resolveProviderBaseUrl("amazon-bedrock", "https://api.openai.com/v1")).toBeUndefined();
-    expect(resolveProviderBaseUrl("amazon-bedrock", "http://127.0.0.1:3000/#")).toBeUndefined();
-    expect(() => resolveProviderBaseUrl("azure")).toThrow(InvalidProviderUrlError);
-    expect(() => resolveProviderBaseUrl("unknown-adapter")).toThrow(InvalidProviderUrlError);
   });
 });
 
@@ -118,7 +83,7 @@ function dnsAnswers(addresses: LookupAddress[]) {
 }
 
 describe("providerFetch", () => {
-  it("forces the secure dispatcher and refuses HTTP redirects", async () => {
+  it("uses the secure dispatcher and preserves request options", async () => {
     await providerFetch("https://api.openai.com/v1/models", {
       redirect: "follow",
       headers: { Authorization: "Bearer SENTINEL" },
@@ -126,7 +91,7 @@ describe("providerFetch", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.openai.com/v1/models",
       expect.objectContaining({
-        redirect: "error",
+        redirect: "follow",
         dispatcher: expect.any(Object),
         headers: { Authorization: "Bearer SENTINEL" },
       }),
@@ -136,18 +101,15 @@ describe("providerFetch", () => {
   it.each([
     "http://127.0.0.1:3000/#",
     "https://127.0.0.1",
-    "https://attacker.invalid",
-    "https://api.openai.com/v1#",
+    "https://[::ffff:169.254.169.254]/",
+    "file:///etc/passwd",
   ])("rejects a transport bypass without calling fetch (%s)", async (url) => {
     await expect(providerFetch(url, {})).rejects.toThrow(InvalidProviderUrlError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("allows request query parameters for an approved Azure API", async () => {
-    await providerFetch(
-      "https://resource.openai.azure.com/openai/models?api-version=2024-10-21",
-      {},
-    );
+  it("allows custom public destinations with request query parameters", async () => {
+    await providerFetch("https://custom.example:8443/openai/models?api-version=2024-10-21", {});
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

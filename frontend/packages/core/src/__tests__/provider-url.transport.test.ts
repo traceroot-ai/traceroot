@@ -1,16 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  Agent,
-  MockAgent,
-  getGlobalDispatcher,
-  setGlobalDispatcher,
-  type Dispatcher,
-} from "undici";
+import type { Dispatcher } from "undici";
 
-const dns = vi.hoisted(() => ({ lookup: vi.fn() }));
-vi.mock("node:dns", () => ({ lookup: dns.lookup }));
+const network = vi.hoisted(() => ({
+  lookup: vi.fn(),
+  dispatch: undefined as
+    | ((options: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) => boolean)
+    | undefined,
+}));
+vi.mock("node:dns", () => ({ lookup: network.lookup }));
+vi.mock("undici", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("undici")>();
+  return {
+    ...actual,
+    Agent: class extends actual.Agent {
+      override dispatch(
+        options: Dispatcher.DispatchOptions,
+        handler: Dispatcher.DispatchHandler,
+      ): boolean {
+        return network.dispatch
+          ? network.dispatch(options, handler)
+          : super.dispatch(options, handler);
+      }
+    },
+  };
+});
 
-import { InvalidProviderUrlError, installProviderNetworkPolicy } from "../provider-url.ts";
+import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { InvalidProviderUrlError, withProviderNetworkPolicy } from "../provider-url.ts";
 
 let original: Dispatcher;
 let fallback: MockAgent;
@@ -19,109 +35,179 @@ beforeEach(() => {
   fallback = new MockAgent();
   fallback.disableNetConnect();
   setGlobalDispatcher(fallback);
-  dns.lookup.mockReset();
+  network.lookup.mockReset();
+  network.dispatch = undefined;
 });
 afterEach(async () => {
-  vi.restoreAllMocks();
   setGlobalDispatcher(original);
   await fallback.close();
 });
 
+function reply(
+  handler: Dispatcher.DispatchHandler,
+  status: number,
+  headers: Record<string, string>,
+  body = "",
+) {
+  const controller: Dispatcher.DispatchController = {
+    aborted: false,
+    paused: false,
+    reason: null,
+    abort: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  };
+  handler.onRequestStart?.(controller, {});
+  handler.onResponseStart?.(controller, status, headers, "OK");
+  if (body) handler.onResponseData?.(controller, Buffer.from(body));
+  handler.onResponseEnd?.(controller, {});
+  return true;
+}
+
 describe("Node SDK provider transport", () => {
-  it("blocks a private Azure DNS answer in native global fetch before TCP", async () => {
-    dns.lookup.mockImplementation((_host, _options, callback) =>
+  it("blocks private DNS from a custom SDK endpoint before TCP", async () => {
+    network.lookup.mockImplementation((_host, _options, callback) =>
       callback(null, [{ address: "127.0.0.1", family: 4 }]),
     );
-    installProviderNetworkPolicy();
-    await expect(fetch("https://resource.openai.azure.com/openai/v1/models")).rejects.toMatchObject(
-      { cause: expect.any(InvalidProviderUrlError) },
-    );
-    expect(dns.lookup).toHaveBeenCalledWith(
-      "resource.openai.azure.com",
+    await expect(
+      withProviderNetworkPolicy(() => fetch("https://custom-provider.example/v1/models")),
+    ).rejects.toMatchObject({ cause: expect.any(InvalidProviderUrlError) });
+    expect(network.lookup).toHaveBeenCalledWith(
+      "custom-provider.example",
       { all: true },
       expect.any(Function),
     );
   });
 
-  it("preserves the existing dispatcher for non-provider internal requests", async () => {
-    fallback.get("https://agent.internal").intercept({ path: "/health" }).reply(200, "healthy");
-    installProviderNetworkPolicy();
-    expect(await (await fetch("https://agent.internal/health")).text()).toBe("healthy");
-    expect(dns.lookup).not.toHaveBeenCalled();
+  it("guards actual pi-ai OpenAI SDK lazy setup and fetch", async () => {
+    network.lookup.mockImplementation((_host, _options, callback) =>
+      callback(null, [{ address: "10.0.0.1", family: 4 }]),
+    );
+    const { streamSimple } = await import("@earendil-works/pi-ai/compat");
+    const stream = withProviderNetworkPolicy(() =>
+      streamSimple(
+        {
+          id: "custom-model",
+          name: "custom-model",
+          provider: "openai",
+          api: "openai-completions",
+          baseUrl: "https://actual-sdk.example/v1",
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 8192,
+          maxTokens: 1024,
+        },
+        { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+        { apiKey: "test-key", maxRetries: 0 },
+      ),
+    );
+    expect((await stream.result()).stopReason).toBe("error");
+    expect(network.lookup).toHaveBeenCalledWith(
+      "actual-sdk.example",
+      { all: true },
+      expect.any(Function),
+    );
   });
 
-  it("is idempotent and installs on a replacement global dispatcher", async () => {
-    installProviderNetworkPolicy();
+  it("keeps concurrent internal requests on the existing dispatcher outside the model scope", async () => {
+    fallback.get("https://agent.internal").intercept({ path: "/health" }).reply(200, "healthy");
+    network.lookup.mockImplementation((_host, _options, callback) =>
+      callback(null, [{ address: "10.0.0.1", family: 4 }]),
+    );
+    const modelRequest = withProviderNetworkPolicy(async () => {
+      await Promise.resolve();
+      return fetch("https://private-provider.example/v1/models");
+    });
+    const [model, internal] = await Promise.allSettled([
+      modelRequest,
+      fetch("https://agent.internal/health").then((response) => response.text()),
+    ]);
+    expect(model).toMatchObject({
+      status: "rejected",
+      reason: { cause: expect.any(InvalidProviderUrlError) },
+    });
+    expect(internal).toEqual({ status: "fulfilled", value: "healthy" });
+    expect(network.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("initializes idempotently and handles a replacement dispatcher", async () => {
+    withProviderNetworkPolicy(() => undefined);
     const installed = getGlobalDispatcher();
-    installProviderNetworkPolicy();
+    withProviderNetworkPolicy(() => undefined);
     expect(getGlobalDispatcher()).toBe(installed);
     setGlobalDispatcher(fallback);
-    installProviderNetworkPolicy();
+    withProviderNetworkPolicy(() => undefined);
     expect(getGlobalDispatcher()).not.toBe(fallback);
     fallback.get("https://agent.internal").intercept({ path: "/health" }).reply(200, "healthy");
     expect(await (await fetch("https://agent.internal/health")).text()).toBe("healthy");
   });
 
-  it("preserves a successful vendor response and streaming body", async () => {
-    vi.spyOn(Agent.prototype, "dispatch").mockImplementation((_options, handler) => {
-      const controller: Dispatcher.DispatchController = {
-        aborted: false,
-        paused: false,
-        reason: null,
-        abort: vi.fn(),
-        pause: vi.fn(),
-        resume: vi.fn(),
-      };
-      handler.onRequestStart?.(controller, {});
-      handler.onResponseStart?.(controller, 200, { "content-type": "application/json" }, "OK");
-      handler.onResponseData?.(controller, Buffer.from('{"data":[]}'));
-      handler.onResponseEnd?.(controller, {});
-      return true;
+  it("keeps lazy SDK setup in scope after the stream factory returns", async () => {
+    network.lookup.mockImplementation((_host, _options, callback) =>
+      callback(null, [{ address: "10.0.0.1", family: 4 }]),
+    );
+    // pi-ai's lazy stream starts async setup immediately and returns an event stream synchronously.
+    const stream = withProviderNetworkPolicy(() => ({
+      result: Promise.resolve().then(() => fetch("https://lazy-provider.example/models")),
+    }));
+    await expect(stream.result).rejects.toMatchObject({
+      cause: expect.any(InvalidProviderUrlError),
     });
-    installProviderNetworkPolicy();
-    const response = await fetch("https://api.openai.com/v1/models");
+  });
+
+  it("preserves a successful custom public response and streaming body", async () => {
+    network.dispatch = (_options, handler) =>
+      reply(handler, 200, { "content-type": "application/json" }, '{"data":[]}');
+    const response = await withProviderNetworkPolicy(() =>
+      fetch("https://custom.example:8443/v1/models?region=eu"),
+    );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ data: [] });
   });
 
-  it("aborts a vendor redirect before native fetch can follow it to an internal service", async () => {
-    fallback
-      .get("http://127.0.0.1:3000")
-      .intercept({ path: "/secret" })
-      .reply(200, "internal-data");
-    const abort = vi.fn();
-    vi.spyOn(Agent.prototype, "dispatch").mockImplementation((_options, handler) => {
-      let reason: Error | null = null;
-      const controller: Dispatcher.DispatchController = {
-        get aborted() {
-          return reason !== null;
-        },
-        paused: false,
-        get reason() {
-          return reason;
-        },
-        pause() {},
-        resume() {},
-        abort(error) {
-          reason = error;
-          abort(error);
-          handler.onResponseError?.(controller, error);
-        },
-      };
-      handler.onRequestStart?.(controller, {});
-      handler.onResponseStart?.(
-        controller,
-        307,
-        { location: "http://127.0.0.1:3000/secret" },
-        "Temporary Redirect",
-      );
-      return true;
-    });
-    installProviderNetworkPolicy();
-    await expect(fetch("https://api.openai.com/v1/models")).rejects.toMatchObject({
-      cause: expect.any(InvalidProviderUrlError),
-    });
-    expect(abort).toHaveBeenCalledWith(expect.any(InvalidProviderUrlError));
-    expect(fallback.pendingInterceptors()).toHaveLength(1);
+  it.each(["http://127.0.0.1:3000/secret", "https://[::ffff:169.254.169.254]/secret"])(
+    "rejects a native public redirect to a private IP before dispatch (%s)",
+    async (location) => {
+      const dispatch = vi.fn((_options, handler) => reply(handler, 307, { location }));
+      network.dispatch = dispatch;
+      await expect(
+        withProviderNetworkPolicy(() => fetch("https://redirect.example/models")),
+      ).rejects.toMatchObject({ cause: expect.any(InvalidProviderUrlError) });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("checks DNS again when a public redirect targets a private hostname", async () => {
+    network.dispatch = (_options, handler) => {
+      network.dispatch = undefined;
+      return reply(handler, 307, { location: "https://private-redirect.example/secret" });
+    };
+    network.lookup.mockImplementation((_host, _options, callback) =>
+      callback(null, [{ address: "10.0.0.1", family: 4 }]),
+    );
+    await expect(
+      withProviderNetworkPolicy(() => fetch("https://public-redirect.example/models")),
+    ).rejects.toMatchObject({ cause: expect.any(InvalidProviderUrlError) });
+    expect(network.lookup).toHaveBeenCalledWith(
+      "private-redirect.example",
+      { all: true },
+      expect.any(Function),
+    );
+  });
+
+  it("preserves native public-to-public redirect behavior", async () => {
+    const origins: string[] = [];
+    network.dispatch = (options, handler) => {
+      origins.push(String(options.origin));
+      return origins.length === 1
+        ? reply(handler, 307, { location: "https://second-public.example/result?region=eu" })
+        : reply(handler, 200, {}, "model-result");
+    };
+    const response = await withProviderNetworkPolicy(() =>
+      fetch("https://first-public.example/models"),
+    );
+    expect(await response.text()).toBe("model-result");
+    expect(origins).toEqual(["https://first-public.example", "https://second-public.example"]);
   });
 });

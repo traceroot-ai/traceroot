@@ -171,48 +171,35 @@ describe("POST model-providers", () => {
   });
 });
 
-describe("POST model-providers - destination policy", () => {
+describe("POST model-providers - local address protection", () => {
   it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
     "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
     "file:///etc/passwd",
-    "https://collector.test/v1",
-    "https://api.openai.com/v1#",
-  ])("rejects %s without persisting it", async (baseUrl) => {
+  ])("rejects a local target before storing it (%s)", async (baseUrl) => {
     const res = await POST(
       makeRequest({ adapter: "openai", provider: "Probe", apiKey: "test-key", baseUrl }),
       makeParams(),
     );
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
-      error: "Provider URL must use the adapter's trusted HTTPS endpoint",
+      error: "Provider URL must not target local or private addresses",
     });
     expect(modelProviderCreateMock).not.toHaveBeenCalled();
   });
-  it("stores an explicitly configured vendor endpoint", async () => {
+  it.each([
+    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
+    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
+  ])("preserves a custom public URL without rewriting it (%s)", async (baseUrl) => {
     const res = await POST(
-      makeRequest({
-        adapter: "openai",
-        provider: "Vendor",
-        apiKey: "test-key",
-        baseUrl: "https://api.openai.com/v1/",
-      }),
+      makeRequest({ adapter: "openai", provider: "Custom", apiKey: "test-key", baseUrl }),
       makeParams(),
     );
     expect(res.status).toBe(201);
-    expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe("https://api.openai.com/v1");
+    expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe(baseUrl);
   });
-});
-
-it("ignores a previous adapter's hidden Base URL when creating Bedrock", async () => {
-  const res = await POST(
-    makeRequest({
-      adapter: "amazon-bedrock",
-      provider: "Bedrock",
-      useDefaultCredentials: true,
-      baseUrl: "https://api.openai.com/v1",
-    }),
-    makeParams(),
-  );
-  expect(res.status).toBe(201);
-  expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBeNull();
 });
