@@ -101,6 +101,8 @@ def test_integrations_overview_parity() -> None:
     # Tools, coding agents, sign-in and sandbox providers documented in overview.mdx:
     tools_and_agents_docs = {
         "agentid",
+        "docker",
+        "daytona",
         "smol-machines",
         "claude-code",
         "codex",

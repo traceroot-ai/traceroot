@@ -277,6 +277,8 @@
           {
             "group": "Sandboxes",
             "pages": [
+              "integrations/docker",
+              "integrations/daytona",
               "integrations/smol-machines"
             ]
           },
