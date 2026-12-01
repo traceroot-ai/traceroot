@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
-import { CredentialCheck, INVALID_DETAIL } from "./credential-check.js";
+import { CredentialCheck, INVALID_DETAIL, bearerOf } from "./credential-check.js";
 import {
   challenge,
   issuerLookup,
@@ -19,11 +19,6 @@ export interface AppConfig extends ServerConfig {
   oauth?: OAuthConfig;
   /** How long the backend's verdict on a credential is reused. */
   credentialTtlMs?: number;
-}
-
-/** Bearer token of an `Authorization` header, if it carries one. */
-function bearerOf(authorization: string): string | undefined {
-  return /^Bearer (\S+)/i.exec(authorization)?.[1];
 }
 
 /**
