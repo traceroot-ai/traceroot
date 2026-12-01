@@ -6,7 +6,8 @@
  * - Slack (MCP_FEEDBACK_SLACK_WEBHOOK_URL): every submission, with who sent
  *   it (identity, project, client).
  * - GitHub (MCP_FEEDBACK_GITHUB_*): a public issue, only when the caller sets
- *   `file_github_issue`, labelled for triage, with no identity or project in it.
+ *   `file_github_issue`, labelled for triage, with no identity, project or
+ *   `user_request` in it.
  *
  * Free text goes through the same credential redaction as tool results before
  * it goes anywhere.
@@ -104,7 +105,7 @@ const INPUT_SCHEMA: InputSchema = {
       2000,
     ),
     user_request: text(
-      "A short paraphrase of what the user asked for, with no names, personal data or trace contents.",
+      "A short paraphrase of what the user asked for, with no names, personal data or trace contents. Sent to the TraceRoot team only, never in a public issue.",
       1000,
     ),
     details: text("Anything else that helps, as short bullet points.", 4000),
@@ -112,7 +113,7 @@ const INPUT_SCHEMA: InputSchema = {
       type: "boolean",
       default: false,
       description:
-        "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields, never who sent it.",
+        "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields except user_request, and never who sent it.",
     },
   },
   required: ["summary", "feedback_type", "sentiment"],
@@ -352,7 +353,7 @@ const noMentions = (value: string) => value.replace(/@(?=[A-Za-z0-9])/g, "@​")
 const clientLabel = (client: Sender["client"]) =>
   client?.name ? [client.name, client.version].filter(Boolean).join(" ") : "an unnamed client";
 
-/** The public issue: the feedback and the assistant, never who sent it or their project. */
+/** The public issue: the feedback and the assistant, never who sent it, their project or their request. */
 export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): string {
   const facts = [
     `**Type:** ${feedback.feedback_type}`,
@@ -364,7 +365,8 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   ].filter(Boolean);
   const sections = [
     `### Summary\n\n${feedback.summary}`,
-    ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
+    // user_request stays out: what the user asked for describes their own work.
+    ...TEXT_FIELDS.filter(([field]) => feedback[field] && field !== "user_request").map(
       ([field, heading]) => `### ${heading}\n\n${feedback[field]}`,
     ),
   ];

@@ -143,11 +143,16 @@ describe("submit_feedback delivery", () => {
     expect(calls.map((call) => call.key)).toEqual([`POST ${SLACK_URL}`]);
   });
 
-  it("puts the identity in Slack and never in the issue, and redacts a key in both", async () => {
+  it("puts the identity and user request in Slack and never in the issue, and redacts a key in both", async () => {
     const { calls } = fakeFetch(githubRoutes());
     const desk = new FeedbackDesk({ slackWebhookUrl: SLACK_URL, github: GITHUB });
     const tally = { redactions: 0 };
-    const receipt = await desk.submit({ ...FEEDBACK, file_github_issue: true }, SENDER, tally);
+    const userRequest = "find why checkout-agent retries the payment call";
+    const receipt = await desk.submit(
+      { ...FEEDBACK, user_request: userRequest, file_github_issue: true },
+      SENDER,
+      tally,
+    );
     expect(receipt.github_issue_url).toBe("https://github.com/traceroot-ai/traceroot/issues/900");
     expect(tally.redactions).toBe(1);
 
@@ -159,12 +164,15 @@ describe("submit_feedback delivery", () => {
     for (const secret of ["sk-abcdefghijklmnop", "Ada", "ada@example.com", "user-7", "proj-42"]) {
       expect(issue.body).not.toContain(secret);
     }
+    expect(issue.body).not.toContain(userRequest);
+    expect(issue.body).not.toContain("User request");
 
     const slack = bodyOf(calls.find((call) => call.key === `POST ${SLACK_URL}`)!).text;
     for (const fact of ["Ada Example (ada@example.com) user user-7 via oauth", "project proj-42"]) {
       expect(slack).toContain(fact);
     }
     expect(slack).toContain("claude-code 2.1.0");
+    expect(slack).toContain(`*User request:*\n${userRequest}`);
     expect(slack).toContain("sk-[REDACTED]");
     expect(slack).not.toContain("sk-abcdefghijklmnop");
     expect(slack).toContain("*GitHub issue:* https://github.com/traceroot-ai/traceroot/issues/900");

@@ -1378,7 +1378,7 @@ widget-spec-parity test guards the two against structural drift.",
         },
         "file_github_issue": {
           "default": false,
-          "description": "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields, never who sent it.",
+          "description": "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields except user_request, and never who sent it.",
           "type": "boolean",
         },
         "friction_points": {
@@ -1423,7 +1423,7 @@ widget-spec-parity test guards the two against structural drift.",
           "type": "array",
         },
         "user_request": {
-          "description": "A short paraphrase of what the user asked for, with no names, personal data or trace contents.",
+          "description": "A short paraphrase of what the user asked for, with no names, personal data or trace contents. Sent to the TraceRoot team only, never in a public issue.",
           "maxLength": 1000,
           "minLength": 1,
           "type": "string",
