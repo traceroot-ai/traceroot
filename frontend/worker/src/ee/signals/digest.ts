@@ -10,6 +10,7 @@ import {
   digestHeadline,
 } from "./digest-render.js";
 import { signalsAvailable } from "./config.js";
+import { deliverSignalWebhook } from "./webhook.js";
 
 /** The project's notification window in ms (its alert window setting). */
 async function projectWindowMs(
@@ -237,7 +238,7 @@ export async function sweepSignalDigests(
 
 /**
  * Build and send the project's signal digest, then record what it reported.
- * A project with no alert channels still records its changes as reported, so
+ * A project with no alert channels (no Slack, email or enabled webhook) still records its changes as reported, so
  * configuring a channel later does not flood it with old announcements. When
  * every send fails, nothing is recorded and the sweeper sends the digest again.
  */
@@ -290,6 +291,23 @@ export async function flushSignalDigest(
       if (!delivered && results.some((r) => r.status === "rejected")) {
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
+      }
+      // The webhook goes last, and only once this digest is going to be
+      // recorded: a retry of a failed Slack or email send would otherwise
+      // deliver the same signals to the webhook twice. Its outcome never
+      // changes what is recorded; a failure is only logged (no retry).
+      if (recipients.webhook) {
+        try {
+          await deliverSignalWebhook({
+            projectId,
+            webhook: recipients.webhook,
+            items: plan.items,
+          });
+        } catch {
+          console.error(
+            `[Digest] signals webhook failed project=${projectId} reason=unexpected-error`,
+          );
+        }
       }
       console.log(
         `[Digest] sent signals project=${projectId} ` +

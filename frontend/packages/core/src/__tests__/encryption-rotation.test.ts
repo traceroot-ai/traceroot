@@ -28,16 +28,19 @@ const openUnder = (hex: string, cipher: string) => withKey(hex, () => decryptKey
 function fakeDb(
   providers: { id: string; keyCipher: string }[],
   slack: { id: string; botToken: string }[],
+  webhooks: { id: string; webhookSecretEncrypted: string }[] = [],
 ) {
   const state = {
     providers: providers.map((r) => ({ ...r })),
     slack: slack.map((r) => ({ ...r })),
+    webhooks: webhooks.map((r) => ({ ...r })),
   };
   const db: RotationDb = {
     async $transaction(fn) {
       const snapshot = {
         providers: state.providers.map((r) => ({ ...r })),
         slack: state.slack.map((r) => ({ ...r })),
+        webhooks: state.webhooks.map((r) => ({ ...r })),
       };
       try {
         return await fn({
@@ -55,10 +58,18 @@ function fakeDb(
               row.botToken = data.botToken;
             },
           },
+          detectorAlertConfig: {
+            findMany: async () => state.webhooks.map((r) => ({ ...r })),
+            update: async ({ where, data }) => {
+              const row = state.webhooks.find((r) => r.id === where.id)!;
+              row.webhookSecretEncrypted = data.webhookSecretEncrypted;
+            },
+          },
         });
       } catch (error) {
         state.providers = snapshot.providers;
         state.slack = snapshot.slack;
+        state.webhooks = snapshot.webhooks;
         throw error;
       }
     },
@@ -106,10 +117,37 @@ describe("rotateEncryptionKey", () => {
     expect(summary).toEqual({
       modelProviders: { rotated: 2, alreadyRotated: 0 },
       slackIntegrations: { rotated: 1, alreadyRotated: 0 },
+      webhookSecrets: { rotated: 0, alreadyRotated: 0 },
     });
     expect(openUnder(NEW_KEY, state.providers[0].keyCipher)).toBe("provider-1");
     expect(openUnder(NEW_KEY, state.providers[1].keyCipher)).toBe("provider-2");
     expect(openUnder(NEW_KEY, state.slack[0].botToken)).toBe("xoxb-1");
+  });
+
+  it("also rotates the signal webhook secrets", async () => {
+    const { db, state } = fakeDb(
+      [],
+      [],
+      [{ id: "c1", webhookSecretEncrypted: sealUnder(OLD_KEY, "trwhsec_abc") }],
+    );
+    const summary = await rotateEncryptionKey(db, OLD_KEY, NEW_KEY);
+    expect(summary.webhookSecrets).toEqual({ rotated: 1, alreadyRotated: 0 });
+    expect(openUnder(NEW_KEY, state.webhooks[0].webhookSecretEncrypted)).toBe("trwhsec_abc");
+    const again = await rotateEncryptionKey(db, OLD_KEY, NEW_KEY);
+    expect(again.webhookSecrets).toEqual({ rotated: 0, alreadyRotated: 1 });
+  });
+
+  it("changes nothing when a webhook secret cannot be opened", async () => {
+    const good = sealUnder(OLD_KEY, "provider-1");
+    const { db, state } = fakeDb(
+      [{ id: "p1", keyCipher: good }],
+      [],
+      [{ id: "c1", webhookSecretEncrypted: "not-a-cipher" }],
+    );
+    await expect(rotateEncryptionKey(db, OLD_KEY, NEW_KEY)).rejects.toThrow(
+      /detector_alert_configs.*c1/,
+    );
+    expect(state.providers[0].keyCipher).toBe(good);
   });
 
   it("is a no-op on empty tables", async () => {

@@ -1,0 +1,63 @@
+import { decryptKey } from "@traceroot/core";
+import { buildSignalWebhookBodies, sendSignalWebhook } from "@traceroot/core/signal-webhook";
+import type { DigestItem } from "./digest.js";
+import { signalUrl } from "./digest-render.js";
+
+/**
+ * Send the digest's new and reopened signals to the project's webhook: one
+ * signed request for the window (more only past 50 signals). Never throws and
+ * never retries: a failure is logged by class and the caller carries on. Logs
+ * carry the project id and a reason, never the URL, the body or the secret.
+ */
+export async function deliverSignalWebhook(params: {
+  projectId: string;
+  webhook: { url: string; encryptedSecret: string };
+  items: readonly DigestItem[];
+}): Promise<boolean> {
+  const { projectId, webhook, items } = params;
+  try {
+    let secret: string;
+    try {
+      secret = decryptKey(webhook.encryptedSecret);
+    } catch {
+      console.error(
+        `[Digest] signals webhook failed project=${projectId} reason=secret-unreadable`,
+      );
+      return false;
+    }
+    const bodies = buildSignalWebhookBodies({
+      projectId,
+      signals: items.map((i) => ({
+        signalId: i.signalId,
+        title: i.title,
+        summary: i.summary,
+        hitCount: i.hitCount,
+        detectorName: i.detectorName,
+        kind: i.kind,
+      })),
+      now: new Date(),
+      signalUrl: (signalId) => signalUrl(projectId, { signalId }),
+    });
+    for (const body of bodies) {
+      const result = await sendSignalWebhook({
+        url: webhook.url,
+        secret,
+        body: JSON.stringify(body),
+      });
+      if (!result.ok) {
+        console.error(
+          `[Digest] signals webhook failed project=${projectId} reason=${result.reason ?? "unknown"}` +
+            `${result.status ? ` status=${result.status}` : ""} part=${body.part}/${body.parts}`,
+        );
+        return false; // the remaining parts are skipped; nothing is retried
+      }
+    }
+    console.log(
+      `[Digest] sent signals webhook project=${projectId} signals=${items.length} requests=${bodies.length}`,
+    );
+    return true;
+  } catch {
+    console.error(`[Digest] signals webhook failed project=${projectId} reason=unexpected-error`);
+    return false;
+  }
+}
