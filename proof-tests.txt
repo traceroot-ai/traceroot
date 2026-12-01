@@ -1,0 +1,17 @@
+
+> traceroot-ui@0.1.0 test C:\Users\LENOVO\traceroot\frontend\ui
+> vitest run "projects.updates.test" "--no-color"
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored. The following esbuild options were set: `{ jsx: 'automatic' }`
+
+ RUN  v4.1.12 C:/Users/LENOVO/traceroot/frontend/ui
+
+
+ Test Files  1 passed (1)
+      Tests  31 passed (31)
+   Start at  02:02:13
+   Duration  3.05s (transform 769ms, setup 0ms, import 2.19s, tests 80ms, environment 0ms)
+
