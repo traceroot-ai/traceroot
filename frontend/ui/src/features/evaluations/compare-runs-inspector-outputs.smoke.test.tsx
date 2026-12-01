@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The case at the root of the trace panel, in diff mode: the case's input and
- * expected output once (or per run when they differ), both runs' full outputs side by side
- * or as one inline diff (or the candidate against the expected output), each copyable, and
- * a scores table with each side's value, explanation and error and the change between them.
+ * The case at the root of the trace panel, in diff mode: the case's input and expected
+ * output once (or per run when they differ), the candidate's full output as one inline diff
+ * against the baseline's or the expected output, each side copyable, and a scores table
+ * with each side's value, explanation and error and the change between them.
  */
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
