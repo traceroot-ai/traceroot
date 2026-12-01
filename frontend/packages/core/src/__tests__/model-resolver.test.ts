@@ -288,20 +288,37 @@ describe("fetchProviderConfig", () => {
 });
 
 describe("findByokKeyForPiProvider", () => {
-  it("does not convert an unsafe saved endpoint into platform-key fallback", async () => {
+  it("skips an unsafe saved endpoint and uses the next valid matching row without network", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(decryptKey).mockClear();
     vi.mocked(prisma.modelProvider.findMany).mockResolvedValueOnce([
       { provider: "unsafe-provider", adapter: "openai" },
+      { provider: "safe-provider", adapter: "openai" },
     ] as never);
-    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
-      adapter: "openai",
-      keyCipher: "cipher",
-      enabled: true,
-      baseUrl: "http://127.0.0.1/",
-      config: null,
-    } as never);
-    await expect(findByokKeyForPiProvider("ws-unsafe-key", "openai")).rejects.toThrow(
-      /local or private/,
-    );
+    vi.mocked(prisma.modelProvider.findUnique)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "unsafe-cipher",
+        enabled: true,
+        baseUrl: "http://127.0.0.1/",
+        config: null,
+      } as never)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "safe-cipher",
+        enabled: true,
+        baseUrl: "https://public-provider.example/v1",
+        config: null,
+      } as never);
+    try {
+      expect(await findByokKeyForPiProvider("ws-unsafe-key", "openai")).toBe("decrypted-key");
+      expect(decryptKey).toHaveBeenCalledTimes(1);
+      expect(decryptKey).toHaveBeenCalledWith("safe-cipher");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("skips a row whose stored key is blank and uses the next matching row", async () => {

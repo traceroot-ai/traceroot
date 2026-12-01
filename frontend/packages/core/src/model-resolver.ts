@@ -325,12 +325,15 @@ export async function findByokKeyForPiProvider(
         ? row.adapter === piProvider
         : ADAPTER_TO_PI_AI[row.adapter] === piProvider;
       if (matches) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) return cfg.key;
+        try {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) return cfg.key;
+        } catch (err) {
+          if (!(err instanceof InvalidProviderUrlError)) throw err;
+        }
       }
     }
   } catch (err) {
-    if (err instanceof InvalidProviderUrlError) throw err;
     console.warn(`[model-resolver] BYOK key scan failed for piProvider="${piProvider}":`, err);
   }
   return null;

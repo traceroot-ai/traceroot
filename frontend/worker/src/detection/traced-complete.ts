@@ -3,9 +3,8 @@
  * scope it records the call as a real LLM span — actual (redacted,
  * truncated) transcript in, actual (redacted, truncated) response content
  * out, true model/token usage — parented to whatever span is active (the
- * detector-run root). Outside a
- * scope it is a pure passthrough, so unit tests and any non-traced caller
- * see pi-ai behavior byte-identical.
+ * detector-run root). Calls always use the provider network policy;
+ * outside a self-trace scope they do not create tracing spans.
  *
  * The LLM span is captured at the client boundary, so every attempt
  * (including the retry-on-plain-text loop) gets its own span, and any future

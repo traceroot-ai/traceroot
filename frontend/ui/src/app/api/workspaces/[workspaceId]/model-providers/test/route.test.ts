@@ -712,20 +712,23 @@ describe("POST model-providers/test - local address protection", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it.each([
-    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
-    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
-  ])("still checks the caller's custom public URL (%s)", async (baseUrl) => {
-    fetchMock.mockResolvedValue(okResponse());
-    const res = await POST(
-      makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
-      makeParams(),
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true });
-    expect(fetchMock).toHaveBeenCalledWith(
-      `${baseUrl.replace(/\/$/, "")}/models`,
-      expect.objectContaining({ headers: { Authorization: "Bearer test-key" }, redirect: "error" }),
-    );
-  });
+  it.each(["https://llm.customer.test/custom/v2/", "http://8.8.8.8:8080/custom/v1"])(
+    "still checks the caller's custom public URL (%s)",
+    async (baseUrl) => {
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+        makeParams(),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${baseUrl.replace(/\/$/, "")}/models`,
+        expect.objectContaining({
+          headers: { Authorization: "Bearer test-key" },
+          redirect: "error",
+        }),
+      );
+    },
+  );
 });

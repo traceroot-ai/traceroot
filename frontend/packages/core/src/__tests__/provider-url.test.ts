@@ -5,12 +5,14 @@ import type { LookupFunction } from "node:net";
 const network = vi.hoisted(() => ({
   dnsLookup: vi.fn(),
   socketLookup: undefined as LookupFunction | undefined,
+  dispatcher: undefined as object | undefined,
 }));
 vi.mock("node:dns", () => ({ lookup: network.dnsLookup }));
 vi.mock("undici", () => ({
   Agent: class {
     constructor(options: { connect: { lookup: LookupFunction } }) {
       network.socketLookup = options.connect.lookup;
+      network.dispatcher = this;
     }
     compose() {
       return this;
@@ -178,7 +180,8 @@ describe("providerFetch", () => {
     expect(await lookupAddress()).toEqual([{ address: "8.8.8.8", family: 4 }]);
     dnsAnswers([{ address: "127.0.0.1", family: 4 }]);
     const sendRequest = vi.fn();
-    fetchMock.mockImplementation(async () => {
+    fetchMock.mockImplementation(async (_url, init) => {
+      expect(init.dispatcher).toBe(network.dispatcher);
       await lookupAddress();
       sendRequest();
       return new Response("{}");

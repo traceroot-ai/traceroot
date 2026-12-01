@@ -320,3 +320,23 @@ describe("PATCH model-providers - local address protection", () => {
     });
   });
 });
+
+it("allows disabling a historical private provider without changing its destination", async () => {
+  const baseUrl = "http://10.0.0.1/v1";
+  modelProviderFindFirstMock.mockResolvedValue({
+    id: "mp-1",
+    workspaceId: "ws-1",
+    adapter: "openai",
+    provider: "Legacy",
+    baseUrl,
+    keyCipher: "old-cipher",
+    config: null,
+  });
+  const res = await PATCH(makeRequest({ baseUrl, enabled: false }), makeParams());
+  expect(res.status).toBe(200);
+  expect(modelProviderUpdateMock.mock.calls[0][0]).toMatchObject({
+    where: { id: "mp-1", workspaceId: "ws-1", baseUrl, keyCipher: "old-cipher" },
+    data: { baseUrl, enabled: false },
+  });
+  expect(modelProviderUpdateMock.mock.calls[0][0].data).not.toHaveProperty("keyCipher");
+});

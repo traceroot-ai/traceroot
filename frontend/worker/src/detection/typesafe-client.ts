@@ -1,4 +1,4 @@
-import { providerFetch } from "@traceroot/core/provider-url";
+import { InvalidProviderUrlError, providerFetch } from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for TypeSafe's System One (`POST {baseUrl}/systemone`).
  *
@@ -107,9 +107,13 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
         text = await response.text();
       } catch (err) {
         if (controller.signal.aborted) throw new Error(timeoutMessage);
-        throw new Error(
-          `TypeSafe request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const reason =
+          err instanceof Error && err.cause instanceof InvalidProviderUrlError
+            ? err.cause.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        throw new Error(`TypeSafe request failed: ${reason}`);
       }
 
       if (response.ok) return parseResult(text, questions);

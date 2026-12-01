@@ -80,34 +80,53 @@ describe("Node SDK provider transport", () => {
   });
 
   it("guards actual pi-ai OpenAI SDK lazy setup and fetch", async () => {
-    network.lookup.mockImplementation((_host, _options, callback) =>
-      callback(null, [{ address: "10.0.0.1", family: 4 }]),
-    );
-    const { streamSimple } = await import("@earendil-works/pi-ai/compat");
-    const stream = withProviderNetworkPolicy(() =>
-      streamSimple(
-        {
-          id: "custom-model",
-          name: "custom-model",
-          provider: "openai",
-          api: "openai-completions",
-          baseUrl: "https://actual-sdk.example/v1",
-          reasoning: false,
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 8192,
-          maxTokens: 1024,
-        },
-        { messages: [{ role: "user", content: "test", timestamp: 1 }] },
-        { apiKey: "test-key", maxRetries: 0 },
-      ),
-    );
-    expect((await stream.result()).stopReason).toBe("error");
-    expect(network.lookup).toHaveBeenCalledWith(
-      "actual-sdk.example",
-      { all: true },
-      expect.any(Function),
-    );
+    const nativeFetch = globalThis.fetch;
+    const transportErrors: unknown[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
+      try {
+        return await nativeFetch(...args);
+      } catch (error) {
+        transportErrors.push(error);
+        throw error;
+      }
+    });
+    try {
+      network.lookup.mockImplementation((_host, _options, callback) =>
+        callback(null, [{ address: "10.0.0.1", family: 4 }]),
+      );
+      const { streamSimple } = await import("@earendil-works/pi-ai/compat");
+      const stream = withProviderNetworkPolicy(() =>
+        streamSimple(
+          {
+            id: "custom-model",
+            name: "custom-model",
+            provider: "openai",
+            api: "openai-completions",
+            baseUrl: "https://actual-sdk.example/v1",
+            reasoning: false,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 8192,
+            maxTokens: 1024,
+          },
+          { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+          { apiKey: "test-key", maxRetries: 0 },
+        ),
+      );
+      expect((await stream.result()).stopReason).toBe("error");
+      // pi-ai reduces SDK failures to an error message, so inspect the unchanged
+      // native fetch rejection to prove this was the policy, not another SDK error.
+      expect(transportErrors).toEqual([
+        expect.objectContaining({ cause: expect.any(InvalidProviderUrlError) }),
+      ]);
+      expect(network.lookup).toHaveBeenCalledWith(
+        "actual-sdk.example",
+        { all: true },
+        expect.any(Function),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("keeps concurrent internal requests on the existing dispatcher outside the model scope", async () => {

@@ -3,6 +3,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { getOrCreateAgent, type AgentRunnerConfig } from "../agent.js";
 import { pendingDecisions } from "../pending-decisions.js";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 
 // Keep the module graph off Prisma and the DB: the agent cache logic under
 // test only needs a context-loading stub and a resolvable model.
@@ -53,32 +54,51 @@ function config(
 
 describe("getOrCreateAgent", () => {
   it("guards the existing agent SDK stream transport before private DNS can connect", async () => {
-    dnsLookup.mockImplementation((_host, _options, callback) =>
-      callback(null, [{ address: "127.0.0.1", family: 4 }]),
-    );
-    const { agent } = await getOrCreateAgent(config("provider-network-session", []));
-    const stream = await agent.streamFn(
-      {
-        id: "custom-model",
-        name: "custom-model",
-        provider: "openai",
-        api: "openai-completions",
-        baseUrl: "https://agent-provider.example/v1",
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 8192,
-        maxTokens: 1024,
-      },
-      { messages: [{ role: "user", content: "test", timestamp: 1 }] },
-      { apiKey: "test-key", maxRetries: 0 },
-    );
-    expect((await stream.result()).stopReason).toBe("error");
-    expect(dnsLookup).toHaveBeenCalledWith(
-      "agent-provider.example",
-      { all: true },
-      expect.any(Function),
-    );
+    const nativeFetch = globalThis.fetch;
+    const transportErrors: unknown[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
+      try {
+        return await nativeFetch(...args);
+      } catch (error) {
+        transportErrors.push(error);
+        throw error;
+      }
+    });
+    try {
+      dnsLookup.mockImplementation((_host, _options, callback) =>
+        callback(null, [{ address: "127.0.0.1", family: 4 }]),
+      );
+      const { agent } = await getOrCreateAgent(config("provider-network-session", []));
+      const stream = await agent.streamFn(
+        {
+          id: "custom-model",
+          name: "custom-model",
+          provider: "openai",
+          api: "openai-completions",
+          baseUrl: "https://agent-provider.example/v1",
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 8192,
+          maxTokens: 1024,
+        },
+        { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+        { apiKey: "test-key", maxRetries: 0 },
+      );
+      expect((await stream.result()).stopReason).toBe("error");
+      // pi-ai reduces SDK failures to an error message, so inspect the unchanged
+      // native fetch rejection to prove this was the policy, not another SDK error.
+      expect(transportErrors).toEqual([
+        expect.objectContaining({ cause: expect.any(InvalidProviderUrlError) }),
+      ]);
+      expect(dnsLookup).toHaveBeenCalledWith(
+        "agent-provider.example",
+        { all: true },
+        expect.any(Function),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("registers a session-bound write policy hook on the agent", async () => {

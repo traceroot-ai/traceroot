@@ -98,7 +98,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
-  if (baseUrl) {
+  if (baseUrl && baseUrl !== existing.baseUrl) {
     try {
       assertPublicProviderUrl(baseUrl);
     } catch (error) {
