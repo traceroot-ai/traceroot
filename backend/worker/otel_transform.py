@@ -479,10 +479,11 @@ def _warn_if_manual_usage_dropped(
     """Warn when instrumentor token counts displaced recognized manual usage fields.
 
     Instrumentor counts win for the whole span, so a recognized manual field
-    they lack or report as 0 is dropped; this reports which. An instrumentor
-    that always writes its cache counts reports 0 on an uncached call. The
-    unrecognized-fields warning stays off because the TypeScript SDK writes a
-    camelCase blob on spans that report usage, next to instrumentor counts.
+    whose value they lack, or report differently, is dropped; this reports
+    which. A 0 counts as a different value: an instrumentor that always writes
+    its cache counts reports 0 on an uncached call. The unrecognized-fields
+    warning stays off because the TypeScript SDK writes a camelCase blob on
+    spans that report usage, next to instrumentor counts.
 
     Args:
         raw (Any): The raw ``traceroot.llm.usage`` attribute value.
@@ -492,7 +493,7 @@ def _warn_if_manual_usage_dropped(
         span_id (str | None): The span, named in the warning.
     """
     manual_usage = parse_manual_usage(raw, warn_unrecognized=False)
-    dropped = sorted(k for k, v in manual_usage.items() if v > 0 and not instrumentor_counts[k])
+    dropped = sorted(k for k, v in manual_usage.items() if v > 0 and instrumentor_counts[k] != v)
     if dropped:
         logger.warning(
             "Manual usage fields %s on span %s in trace %s were ignored because "

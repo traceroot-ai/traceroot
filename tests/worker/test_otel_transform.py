@@ -2284,9 +2284,21 @@ class TestManualUsageAttribute:
         assert "cache_read_tokens" in manual[0]
         assert span["usage_details"]["cache_read_tokens"] == 0
 
+    def test_a_manual_count_the_instrumentor_contradicts_is_reported(self, caplog):
+        """The instrumentor's count is the one priced, so a manual count that differs
+        from it is dropped as surely as one the instrumentor left out."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 500),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 500
+
     def test_a_manual_count_the_instrumentor_also_reports_logs_nothing(self, caplog):
-        """When the instrumentor reports a count of its own, the manual one is not
-        what made the span read 0, so there is nothing to explain."""
+        """A manual count equal to the instrumentor's loses nothing, so there is
+        nothing to report."""
         span, manual = self._transform_with_instrumentor_counts(
             {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
             caplog,
