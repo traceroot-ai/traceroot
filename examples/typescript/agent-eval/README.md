@@ -51,3 +51,23 @@ With `JUDGE_PROVIDER=jev`, one Jev scorer replaces `answerIsGrounded`:
 The tool and number checks stay in code whichever judge runs.
 
 The tools (`getStockPrice`, `calculate`) return fixed data, so every case has an exact answer. `TraceRoot.initialize()` traces the agent's model and tool calls, and `evaluate()` runs each case as its own trace and reports the run.
+
+## Debug one wrong tool call
+
+After `pnpm install`, run a two-case inventory demo without API keys or model calls:
+
+```bash
+pnpm debug:trace
+```
+
+Both cases ask for the notebook count. `correct-sku` looks up `NOTEBOOK` and reports `7`. `wrong-sku` sends `PENCIL` to the same tool, which returns `70`, and the agent reports that number as the notebook count. The scorer passes one of two cases even though both tool calls return successfully.
+
+To inspect these synthetic traces in a TraceRoot project, set `TRACEROOT_API_KEY` and run:
+
+```bash
+pnpm debug:trace --upload
+```
+
+1. Open the printed run URL and select the row where `matches_expected_answer` failed (`wrong-sku` in the terminal).
+2. Compare the output to the expected answer, then open the case trace and select `lookup_inventory`.
+3. Read the tool input and output. The tool receives `PENCIL` and returns `70`, so the behavior to fix is the SKU passed by the agent. Compare the same span in `correct-sku` to confirm the tool returns `7` when it receives `NOTEBOOK`.
