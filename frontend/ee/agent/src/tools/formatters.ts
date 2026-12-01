@@ -791,7 +791,7 @@ export function formatAlertDetail(data: unknown): string {
   ];
   if (a.channels) {
     lines.push(
-      `Notification channels: Slack ${a.channels.slack ? "on" : "off"} | Email ${a.channels.email ?? "off"}`,
+      `Notification channels: Slack ${a.channels.slack ? "on" : "off"} | Email ${a.channels.email ?? "(no address shown)"}`,
     );
   }
   if (a.last_error) {
