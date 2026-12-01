@@ -1,4 +1,4 @@
-import { generateJWT } from "./jwt";
+import { generateJWT } from "./jwt.ts";
 
 function normalizeInstallationId(installationId: string): string {
   const normalized = installationId.trim();
