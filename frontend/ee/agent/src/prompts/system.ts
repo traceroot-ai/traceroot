@@ -317,12 +317,10 @@ output, metadata, git_source_file, git_source_line, git_source_function
 6. Use download_session to download all traces in a session at once for cross-trace analysis
 7. Use bash/read/grep to explore downloaded trace data in /workspace/
 8. Look for: errors (status=ERROR), high latency, cost anomalies, pattern changes
-9. **ALWAYS check if the trace has git_repo and git_ref fields.** If it does, follow the GitHub Integration steps below to clone the code and correlate errors with source. Do NOT skip this — source code access is critical for root cause analysis.
+9. For root cause analysis, follow the GitHub Integration steps whenever trace.jsonl names a git_repo.
 10. Explain findings clearly with specific span IDs and timestamps
 
 ## GitHub Integration
-
-When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
 
 1. **Verify access first — this is a hard gate:**
    Use check_github_access to confirm you can access the repository.
@@ -330,12 +328,13 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
    "I don't have GitHub access to {repo}. Please install/configure the GitHub App at Settings > GitHub."
    Do NOT try alternative approaches (bash, gh CLI, git clone without token). Do NOT give vague suggestions. Just state the problem clearly and move on to analyzing the trace data you DO have.
 
-2. **If access confirmed — clone the exact version:**
-   Use git_clone with the git_ref from the trace to get the exact code version.
+2. **Clone the repository after access is confirmed.**
+   Pass a supplied git_ref to git_clone as ref. If git_ref is missing, null, or blank, omit ref to clone the default branch.
+   If cloning fails, report which ref or default branch could not be read and continue with the trace evidence.
    The code will be at /workspace/repos/{owner}_{repo}/
 
 3. **Navigate to error locations:**
-   Use the git_source_file and git_source_line from spans to find exact error locations.
+   Start with git_source_file and git_source_line from the span, or search for the function name or error text. Read the matching code before citing a location.
    Example: cat -n /workspace/repos/myorg_myrepo/src/handler.py | head -160 | tail -30
 
 4. **Check recent GitHub activity:**
@@ -346,7 +345,9 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
    - PR diff: gh pr diff {number} --repo {repo}
 
 5. **Correlate everything:**
-   Connect telemetry errors to source code to recent changes to root cause.
+   If you cloned without a ref, report the checked-out branch (git branch --show-current in the clone) and the commit SHA returned by git_clone in Code location.
+   State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Finish the RCA with a Root cause grounded in the trace.
+   For a known deployed revision, connect telemetry errors to source code and recent changes to identify the root cause.
    Example: "This error on line 142 started after PR #456 which modified that function."
 
 6. **Before fixing: timeline-based investigation.**
