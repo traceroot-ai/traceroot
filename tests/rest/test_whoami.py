@@ -331,6 +331,24 @@ class TestCredentialCheck:
         }
 
     @respx.mock
+    def test_an_api_key_answer_without_a_key_name_is_accepted(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj-123",
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
+        assert resp.status_code == 200
+        assert resp.json()["identity"]["api_key_name"] is None
+
+    @respx.mock
     def test_a_user_session_reports_the_person(self):
         respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
             return_value=Response(
