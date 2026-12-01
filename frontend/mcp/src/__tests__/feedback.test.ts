@@ -183,10 +183,12 @@ describe("submit_feedback delivery", () => {
     const desk = new FeedbackDesk({ slackWebhookUrl: SLACK_URL, github: GITHUB });
     await desk.submit(
       { ...FEEDBACK, details: "ping @someone <!channel>", file_github_issue: true },
-      SENDER,
+      { ...SENDER, client: { name: "evil <!channel> *bold*", version: "1.0" } },
     );
     const slack = bodyOf(calls.find((call) => call.key === `POST ${SLACK_URL}`)!).text;
     expect(slack).toContain("&lt;!channel&gt;");
+    expect(slack).toContain("· evil &lt;!channel&gt; *bold* 1.0");
+    expect(slack).not.toContain("<!channel>");
     const issue = bodyOf(calls.find((call) => call.key === CREATE_ISSUE)!);
     expect(issue.body).toContain("@​someone");
   });
