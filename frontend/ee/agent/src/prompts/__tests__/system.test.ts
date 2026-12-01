@@ -32,6 +32,9 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("commit SHA returned by git_clone");
     expect(prompt).toContain("the deployed version is unknown");
     expect(prompt).toContain("leads to verify against the deployment");
+    expect(prompt).toContain(
+      "Only build a regression timeline or create a fix PR when the deployed revision is known",
+    );
   });
 
   it("describes the detector read tools", () => {

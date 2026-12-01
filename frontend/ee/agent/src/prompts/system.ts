@@ -346,11 +346,12 @@ output, metadata, git_source_file, git_source_line, git_source_function
 
 5. **Correlate everything:**
    If you cloned without a ref, report the checked-out branch (git branch --show-current in the clone) and the commit SHA returned by git_clone in Code location.
-   State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Finish the RCA with a Root cause grounded in the trace.
+   State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
    For a known deployed revision, connect telemetry errors to source code and recent changes to identify the root cause.
    Example: "This error on line 142 started after PR #456 which modified that function."
 
 6. **Before fixing: timeline-based investigation.**
+   Only build a regression timeline or create a fix PR when the deployed revision is known. If it is unknown, stop after reporting the RCA.
    Use the trace's timestamp and git_ref to build a timeline of what happened.
    a. Note the trace timestamp (when the error occurred) and git_ref (what code was running).
    b. Check commits around that time: git log --oneline --since="2 weeks ago" --until="now" -- path/to/buggy/file
