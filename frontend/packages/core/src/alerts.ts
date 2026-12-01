@@ -50,12 +50,30 @@ export function isAlertCloseReason(value: string): value is AlertCloseReason {
   return (ALERT_CLOSE_REASONS as readonly string[]).includes(value);
 }
 
+/** Destinations that received a page. An empty Slack ID denotes a legacy workspace route. */
+export type AlertDeliveryTargets = { email?: string; slack?: string };
+
+export function deliveredAlertTargets(row: {
+  pageEmailRecipient: string | null;
+  pageSlackChannelId: string | null;
+  pageDeliveredAt: Date | null;
+}): AlertDeliveryTargets {
+  if (!row.pageEmailRecipient && !row.pageSlackChannelId) {
+    return row.pageDeliveredAt ? { slack: "" } : {};
+  }
+  return {
+    ...(row.pageEmailRecipient ? { email: row.pageEmailRecipient } : {}),
+    ...(row.pageSlackChannelId ? { slack: row.pageSlackChannelId } : {}),
+  };
+}
+
 /**
  * The marker a state reset leaves when it discards an open page. The write
  * services cannot notify, so this carries the close to the worker, which posts
  * it on the next tick. `at` is an ISO string: the marker is stored as JSON.
  */
 export interface AlertPendingClose {
+  targets?: AlertDeliveryTargets;
   reason: AlertCloseReason;
   actorUserId: string;
   at: string;
@@ -82,10 +100,18 @@ export function parseAlertPendingClose(value: unknown): AlertPendingClose | null
   if (typeof actorUserId !== "string" || actorUserId === "") return null;
   if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return null;
   // A count this build cannot read is no count: the close is still owed.
-  const { resends } = value as Record<string, unknown>;
+  const { resends, targets } = value as Record<string, unknown>;
+  const marker: AlertPendingClose = { reason, actorUserId, at };
+  if (targets !== undefined) {
+    if (typeof targets !== "object" || targets === null || Array.isArray(targets)) return null;
+    const { email, slack } = targets as Record<string, unknown>;
+    if (email !== undefined && typeof email !== "string") return null;
+    if (slack !== undefined && typeof slack !== "string") return null;
+    marker.targets = { ...(email ? { email } : {}), ...(slack !== undefined ? { slack } : {}) };
+  }
   return typeof resends === "number" && Number.isInteger(resends) && resends > 0
-    ? { reason, actorUserId, at, resends }
-    : { reason, actorUserId, at };
+    ? { ...marker, resends }
+    : marker;
 }
 
 /**

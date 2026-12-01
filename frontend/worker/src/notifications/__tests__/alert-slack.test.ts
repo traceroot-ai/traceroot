@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const sendEmail = vi.fn();
+vi.mock("../email.js", () => ({ sendEmail: (mail: unknown) => sendEmail(mail) }));
+
 const postMessage = vi.fn();
 const createSlackClient = vi.fn((_token: string) => ({ chat: { postMessage } }));
 const buildAlertBlocks = vi.fn((_params: unknown) => ({
@@ -14,6 +17,7 @@ const buildAlertClosedBlocks = vi.fn((_params: unknown) => ({
 }));
 const userFindUnique = vi.fn<(args: unknown) => Promise<Record<string, unknown> | null>>();
 const findUnique = vi.fn();
+const findDeleteAudit = vi.fn();
 const hasEntitlement = vi.fn();
 const decryptKey = vi.fn((s: string) => `decrypted(${s})`);
 const logInfo = vi.fn();
@@ -41,6 +45,7 @@ vi.hoisted(() => {
 // The channel lookup stays real: it reads the project through the Prisma mock
 // below, so the rows each test sets are the ones it resolves from.
 vi.mock("@traceroot/slack", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/slack")>()),
   resolveAlertChannel: (await importOriginal<typeof import("@traceroot/slack")>())
     .resolveAlertChannel,
   createSlackClient: (token: string) => createSlackClient(token),
@@ -60,6 +65,7 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
       findUnique: (args: unknown) => alertFindUnique(args),
     },
     user: { findUnique: (args: unknown) => userFindUnique(args) },
+    auditLog: { findFirst: (args: unknown) => findDeleteAudit(args) },
   },
 }));
 vi.mock("../../alerts/log.js", () => ({
@@ -187,6 +193,7 @@ const failDecryption = () =>
 const importModule = async () => await import("../alert-slack.js");
 
 beforeEach(() => {
+  sendEmail.mockReset().mockResolvedValue(true);
   postMessage.mockReset().mockResolvedValue({ ok: true, ts: "1.2" });
   createSlackClient.mockClear();
   buildAlertBlocks.mockClear();
@@ -194,6 +201,7 @@ beforeEach(() => {
   userFindUnique.mockReset().mockResolvedValue({ name: "Ada", email: "ada@example.com" });
   findUnique.mockReset().mockResolvedValue(projectRow());
   hasEntitlement.mockReset().mockReturnValue(true);
+  findDeleteAudit.mockReset().mockResolvedValue(null);
   decryptKey.mockClear();
   logInfo.mockReset();
   logError.mockReset();
@@ -339,13 +347,13 @@ describe("sendAlertNotification", () => {
     expect(postMessage.mock.calls[1][0].channel).toBe("C_WORKSPACE");
   });
 
-  it("records a sent page as DELIVERED, against the rule and nothing else", async () => {
+  it("records a sent page as DELIVERED only against the emission that sent it", async () => {
     const { sendAlertNotification } = await importModule();
     await sendAlertNotification(compensableJob);
 
     expect(notifyWrites()).toHaveLength(1);
     const [write] = notifyWrites();
-    expect(write.where).toEqual({ id: "al_1" });
+    expect(write.where).toEqual({ id: "al_1", alertedAt: new Date(emission.evaluatedAt) });
     expect(write.data.lastNotifyStatus).toBe("DELIVERED");
     expect(write.data.lastNotifyError).toBeNull();
     expect(write.data.lastNotifySeverity).toBe("ALERT");
@@ -380,7 +388,10 @@ describe("sendAlertNotification", () => {
       await sendAlertNotification({ ...compensableJob, severity: "OK", previousSeverity: "ALERT" });
 
       expect(deliveryWrites()).toEqual([
-        { where: { ...emitted, severity: "OK" }, data: { pageDeliveredAt: null } },
+        {
+          where: { ...emitted, severity: "OK" },
+          data: { pageDeliveredAt: null, pageSlackChannelId: null },
+        },
       ]);
     });
 
@@ -469,9 +480,10 @@ describe("sendAlertNotification", () => {
     expect(notifyWrites()).toHaveLength(1);
     expect(notifyWrites()[0].data.lastNotifyStatus).toBe("FAILED");
     expect(notifyWrites()[0].data.lastNotifyError).toContain(reason);
-    // A permanent failure reports on the current emission, so it lands unconditionally:
-    // an older emission's slow delivery may have stamped a later lastNotifyAt.
-    expect(notifyWrites()[0].where).toEqual({ id: "al_1" });
+    expect(notifyWrites()[0].where).toEqual({
+      id: "al_1",
+      alertedAt: new Date(emission.evaluatedAt),
+    });
   });
 
   it("stops the every-minute emit-and-take-back loop for a rule with no Slack channel", async () => {
@@ -954,6 +966,7 @@ describe("sendAlertClose", () => {
     // The take cleared the marker, so the delete found no close of its own to send:
     // this job is the only close the page gets.
     alertFindUnique.mockResolvedValue(null);
+    findDeleteAudit.mockResolvedValue({ actorUserId: "user_2", summary: {} });
     const { sendAlertClose } = await importModule();
     await sendAlertClose(closeJob);
 
@@ -1089,5 +1102,242 @@ describe("processAlertJob", () => {
 
     expect(posted()).toEqual(["[ALERT] rule", "[OK] rule"]);
     expect(updateData).not.toHaveBeenCalled();
+  });
+});
+
+describe("per-rule destinations", () => {
+  const email = "oncall@example.com";
+  const rule = {
+    emailRecipient: email,
+    slackEnabled: true,
+    project: { name: "checkout", workspace: { name: "Acme" } },
+  };
+
+  it.each(["email", "slack"] as const)(
+    "retries only %s after the sibling delivered",
+    async (failed) => {
+      alertFindUnique.mockResolvedValue(alertRow(rule));
+      const { processAlertJob } = await importModule();
+      const route = failed === "email" ? sendEmail : postMessage;
+      const sibling = failed === "email" ? postMessage : sendEmail;
+      route.mockRejectedValueOnce(new Error("temporary outage"));
+      const first = { ...compensableJob, targets: { email, slack: "" } };
+      const save = vi.fn().mockResolvedValue(undefined);
+      await expect(processAlertJob({ data: first, updateData: save })).rejects.toThrow(
+        failed === "email" ? "SMTP alert delivery failed" : "temporary outage",
+      );
+      const retry = save.mock.lastCall?.[0];
+      expect(retry.delivered).toBe(true);
+      expect(Object.keys(retry.targets)).toEqual([failed]);
+      if (failed === "slack") expect(retry.targets.slack).toBe("C_WORKSPACE");
+      await processAlertJob({ data: retry, updateData: save });
+      expect(sibling).toHaveBeenCalledTimes(1);
+      expect(route).toHaveBeenCalledTimes(2);
+      expect(stateWrites()).toHaveLength(0);
+      expect(notifyWrites().at(-1)?.data.lastNotifyStatus).toBe("DELIVERED");
+    },
+  );
+
+  it("checkpoints the Slack acceptance before entering SMTP", async () => {
+    alertFindUnique.mockResolvedValue(alertRow(rule));
+    const save = vi.fn().mockResolvedValue(undefined);
+    sendEmail.mockImplementationOnce(async () => {
+      expect(save.mock.lastCall?.[0]).toMatchObject({ targets: { email }, delivered: true });
+      return true;
+    });
+    const { processAlertJob } = await importModule();
+    await processAlertJob({
+      data: { ...compensableJob, targets: { slack: "", email } },
+      updateData: save,
+    });
+    expect(save.mock.lastCall?.[0].targets).toEqual({});
+  });
+
+  it("re-evaluates an undelivered breach if every queued destination was replaced", async () => {
+    alertFindUnique.mockResolvedValue(alertRow({ ...rule, emailRecipient: "new@example.com" }));
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification({ ...compensableJob, targets: { email } });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(stateWrites()).toHaveLength(1);
+    expect(notifyWrites()[0].data.lastNotifyStatus).toBe("COMPENSATED");
+  });
+
+  it("keeps the accepted route when a rule pauses during the other route's backoff", async () => {
+    alertFindUnique.mockResolvedValue(alertRow({ ...rule, status: "PAUSED" }));
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification({ ...compensableJob, targets: { email }, delivered: true });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(notifyWrites()).toHaveLength(0);
+    expect(stateWrites()).toHaveLength(0);
+  });
+
+  it("guards partial and final success against an edit or newer emission between routes", async () => {
+    alertFindUnique.mockResolvedValue(alertRow(rule));
+    const { processAlertJob } = await importModule();
+    await processAlertJob({
+      data: { ...compensableJob, targets: { slack: "", email } },
+      updateData: vi.fn(),
+    });
+    expect(notifyWrites()).toHaveLength(2);
+    for (const write of notifyWrites()) {
+      expect(write.where).toEqual({
+        id: compensableJob.alertId,
+        alertedAt: new Date(emission.evaluatedAt),
+      });
+    }
+  });
+
+  it("mails a threshold using the shared branded card, without requiring Slack", async () => {
+    alertFindUnique.mockResolvedValue(alertRow({ ...rule, slackEnabled: false }));
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification({ ...compensableJob, targets: { email }, name: "Slow <span>" });
+    expect(postMessage).not.toHaveBeenCalled();
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.to).toEqual([email]);
+    expect(mail.subject).toBe("[ALERT] Slow <span>");
+    expect(mail.text).toContain("1834 ms");
+    expect(mail.html).toContain("Slow &lt;span&gt;");
+    expect(mail.html).toContain("Acme / checkout");
+    expect(mail.html).toContain("P95 LATENCY");
+    expect(deliveryWrites()[0].data.pageEmailRecipient).toBe(email);
+  });
+
+  it("reports partial delivery without rolling back the successful Slack page", async () => {
+    alertFindUnique.mockResolvedValue(alertRow(rule));
+    sendEmail.mockResolvedValue(false);
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification({ ...compensableJob, targets: { email, slack: "" } });
+    expect(notifyWrites()[0].data).toMatchObject({
+      lastNotifyStatus: "DELIVERED",
+      lastNotifyError: "partial-email-failed",
+    });
+    expect(stateWrites()).toHaveLength(0);
+  });
+
+  it("honors disabled destinations and sends recovery to the original recipient alone", async () => {
+    alertFindUnique.mockResolvedValue(
+      alertRow({ ...rule, severity: "OK", pageEmailRecipient: email, pageDeliveredAt: new Date() }),
+    );
+    const { sendAlertNotification } = await importModule();
+    const recovery = { ...compensableJob, severity: "OK" as const, targets: { email, slack: "" } };
+    await sendAlertNotification(recovery);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    alertFindUnique.mockResolvedValue(
+      alertRow({
+        ...rule,
+        severity: "OK",
+        emailRecipient: "other@example.com",
+        pageEmailRecipient: email,
+      }),
+    );
+    await sendAlertNotification(recovery);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("authenticates a taken close against the delete audit after the rule is gone", async () => {
+    alertFindUnique.mockResolvedValue(null);
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    const { sendAlertClose } = await importModule();
+    const close = { ...closeJob, targets: { email } };
+    await expect(sendAlertClose(close)).rejects.toThrow("Alert deletion not confirmed");
+    expect(sendEmail).not.toHaveBeenCalled();
+    findDeleteAudit.mockResolvedValue({
+      actorUserId: "user_2",
+      summary: {
+        emailRoute: deletedAlertEmailFingerprint(close.alertId, email),
+      },
+    });
+    await sendAlertClose(close);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail.mock.calls[0][0].text).toContain("View alerts:");
+    expect(userFindUnique).toHaveBeenCalledWith({
+      where: { id: "user_2" },
+      select: { name: true },
+    });
+    // Opting out or editing the address before deletion cancels that old target.
+    findDeleteAudit.mockResolvedValue({ actorUserId: "user_2", summary: {} });
+    await sendAlertClose(close);
+    findDeleteAudit.mockResolvedValue({
+      actorUserId: "user_2",
+      summary: {
+        emailRoute: deletedAlertEmailFingerprint(close.alertId, "other@example.com"),
+      },
+    });
+    await sendAlertClose(close);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("honors the last Slack selection when a taken close outlives its rule", async () => {
+    alertFindUnique.mockResolvedValue(null);
+    const { sendAlertClose } = await importModule();
+    const routed = { ...closeJob, targets: { slack: "C_WORKSPACE" } };
+    await expect(sendAlertClose(routed)).rejects.toThrow("Alert deletion not confirmed");
+    findDeleteAudit.mockResolvedValue({ actorUserId: "user_2", summary: { slackEnabled: false } });
+    await sendAlertClose(routed);
+    await sendAlertClose(closeJob);
+    expect(postMessage).not.toHaveBeenCalled();
+    findDeleteAudit.mockResolvedValue({ actorUserId: "user_2", summary: { slackEnabled: true } });
+    await sendAlertClose(routed);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(buildAlertClosedBlocks).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "deleted" }),
+    );
+  });
+
+  it.each(["email", "slack"] as const)(
+    "delivers the healthy route’s new page during a %s close outage",
+    async (failed) => {
+      alertFindUnique.mockResolvedValue(alertRow(rule));
+      const route = failed === "email" ? sendEmail : postMessage;
+      const sibling = failed === "email" ? postMessage : sendEmail;
+      route.mockRejectedValueOnce(new Error("outage"));
+      const { processAlertJob } = await importModule();
+      const save = vi.fn().mockResolvedValue(undefined);
+      await expect(
+        processAlertJob({
+          data: {
+            ...compensableJob,
+            targets: { email, slack: "" },
+            closeFirst: { ...closeMarker, targets: { email, slack: "C_WORKSPACE" } },
+          },
+          updateData: save,
+        }),
+      ).rejects.toThrow();
+      expect(sibling).toHaveBeenCalledTimes(2); // Healthy close, then healthy breach.
+      expect(route).toHaveBeenCalledTimes(1);
+      const retry = save.mock.lastCall?.[0];
+      expect(Object.keys(retry.targets)).toEqual([failed]);
+      expect(Object.keys(retry.closeFirst.targets)).toEqual([failed]);
+      await processAlertJob({ data: retry, updateData: save });
+      expect(sibling).toHaveBeenCalledTimes(2);
+      expect(route).toHaveBeenCalledTimes(3); // Retry close, then corresponding breach.
+    },
+  );
+
+  it("a carried close retries email independently before sending the new page", async () => {
+    alertFindUnique.mockResolvedValue(alertRow(rule));
+    sendEmail.mockRejectedValueOnce(new Error("temporary outage"));
+    const { processAlertJob } = await importModule();
+    const save = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      processAlertJob({
+        data: {
+          ...compensableJob,
+          targets: { email },
+          closeFirst: { ...closeMarker, targets: { email, slack: "C_WORKSPACE" } },
+        },
+        updateData: save,
+      }),
+    ).rejects.toThrow("SMTP alert delivery failed");
+    const retry = save.mock.lastCall?.[0];
+    expect(retry.closeFirst.targets).toEqual({ email });
+    await processAlertJob({ data: retry, updateData: save });
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(sendEmail.mock.calls.map((args) => args[0].subject)).toEqual([
+      "[OK] Checkout p95 latency",
+      "[OK] Checkout p95 latency",
+      "[ALERT] Checkout p95 latency",
+    ]);
   });
 });

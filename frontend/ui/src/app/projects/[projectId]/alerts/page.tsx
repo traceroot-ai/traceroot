@@ -3,13 +3,15 @@
 import { PageHeader } from "@/components/layout/page-header";
 import { useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { hasOutstandingAlertPage } from "@traceroot/core";
+import { hasMinRole, hasOutstandingAlertPage, Role } from "@traceroot/core";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ListPagination } from "@/components/list-pagination";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
+import { useWorkspace } from "@/features/workspaces/hooks";
+import { isDemoWorkspaceViewer } from "@/features/workspaces/utils";
 import { AlertsOnboarding } from "@/features/alerts/components/alerts-onboarding";
 import { AlertsCapacityNotice } from "@/features/alerts/components/alerts-capacity-notice";
 import { AlertsTable } from "@/features/alerts/components/alerts-table";
@@ -58,6 +60,9 @@ export default function AlertsPage() {
 
   const { data: capacity } = useAlertCapacity(projectId);
   const { data: project } = useProject(projectId);
+  const { data: workspace } = useWorkspace(project?.workspace_id ?? "");
+  const canEdit =
+    !!workspace && hasMinRole(workspace.role, Role.MEMBER) && !isDemoWorkspaceViewer(workspace);
 
   const deleteMutation = useDeleteAlert(projectId);
   const statusMutation = useSetAlertStatus(projectId);
@@ -93,7 +98,7 @@ export default function AlertsPage() {
         <PageHeader
           title="Alerts"
           actions={
-            showListChrome ? (
+            showListChrome && canEdit ? (
               <>
                 {capacity && isAlertCapacityLow(capacity) && (
                   <span className="text-[12px] text-muted-foreground">
@@ -118,7 +123,7 @@ export default function AlertsPage() {
           <SearchFilterBar searchValue={state.keyword} onSearchChange={updateKeyword} />
         )}
 
-        {showListChrome && (
+        {showListChrome && canEdit && (
           <AlertsCapacityNotice
             capacity={capacity}
             className="border-b border-border px-4 py-2 text-muted-foreground"
@@ -163,7 +168,8 @@ export default function AlertsPage() {
               <AlertsTable
                 alerts={alerts}
                 projectId={projectId}
-                workspaceId={project?.workspace_id}
+                readOnly={!canEdit}
+                workspaceId={canEdit ? project?.workspace_id : undefined}
                 onToggleStatus={handleToggleStatus}
                 onDelete={(alert) =>
                   setDeleteTarget({

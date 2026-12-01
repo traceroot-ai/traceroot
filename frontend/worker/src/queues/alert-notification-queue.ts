@@ -2,6 +2,7 @@ import { Queue, type JobsOptions } from "bullmq";
 import { Redis } from "ioredis";
 import type {
   AlertCloseReason,
+  AlertDeliveryTargets,
   AlertFilter,
   AlertPendingClose,
   AlertSeverity,
@@ -23,6 +24,7 @@ export interface AlertEmissionClaim {
 }
 
 export interface AlertNotification {
+  targets?: AlertDeliveryTargets;
   alertId: string;
   projectId: string;
   name: string;
@@ -52,6 +54,9 @@ export interface AlertNotification {
 
 /** The same notification as it survives Redis: JSON carries no Date. */
 export interface AlertNotificationJob extends Omit<AlertNotification, "windowStart" | "windowEnd"> {
+  /** A sibling channel has already accepted this event on a previous attempt. */
+  delivered?: boolean;
+  failedChannel?: keyof AlertDeliveryTargets;
   windowStart: number;
   windowEnd: number;
 }
@@ -63,6 +68,7 @@ export interface AlertNotificationJob extends Omit<AlertNotification, "windowSta
  */
 export interface AlertCloseJob {
   kind: "close";
+  targets?: AlertDeliveryTargets;
   alertId: string;
   projectId: string;
   name: string;
