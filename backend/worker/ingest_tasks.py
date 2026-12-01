@@ -436,9 +436,11 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
     ``scorer_cost`` is NULL when no scorer call was priced, else the real sum (0 allowed).
 
     These columns have their own marker, ``scorer_metrics_derived_at``, stamped with the
-    other two. A worker without the scorer split stamps only ``cost_derived_at`` and
-    ``metrics_derived_at``, so the backfill derives any row it handled again, whichever
-    order the services deploy in.
+    other two in one statement, so all three hold the same time. A worker without the
+    scorer split stamps only ``cost_derived_at`` and ``metrics_derived_at``, with its own
+    transaction's time. Any row it handled therefore has no scorer marker, or one that
+    differs from those two, and the backfill derives it again, before or after this
+    derivation ran.
 
     Idempotent + self-healing: recomputed on every batch, so late-arriving spans
     correct the total in BOTH directions. That two-way property is the point — under
@@ -553,9 +555,15 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 # One marker per set of derived columns, because older workers write a
                 # subset during a deploy. A worker from before the LLM metrics stamps
                 # `cost_derived_at` only, and one from before the scorer split stamps
-                # `metrics_derived_at` too but never `scorer_metrics_derived_at`. A row
-                # either handled still reads `scorer_metrics_derived_at IS NULL`, so the
-                # backfill derives it again here, whichever worker got to it first.
+                # `metrics_derived_at` too but never `scorer_metrics_derived_at`.
+                #
+                # `now()` is the transaction's start time, so this statement gives the
+                # three markers one value, and they are equal when this derivation wrote
+                # the row last. A row an older worker handled before it reads
+                # `scorer_metrics_derived_at IS NULL`. A row it rewrote after it carries
+                # that worker's own time in the markers it stamps, so they differ from
+                # `scorer_metrics_derived_at`. The backfill selects both kinds and derives
+                # them again here.
                 cur.execute(
                     "UPDATE evaluation_results SET cost_derived_at = now(),"
                     " metrics_derived_at = now(), scorer_metrics_derived_at = now()"
@@ -592,13 +600,14 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     ``batch_size`` newest-first rows within a recent window (backed by the partial index
     ``ix_eval_result_cost_backfill``), the next run picks up any remainder.
 
-    The same sweep derives every result that predates the scorer split or was handled by
-    a worker without it (``scorer_metrics_derived_at IS NULL``). Every derivation stamps
-    that marker with ``metrics_derived_at``, so this also covers every result whose LLM
-    metrics were never derived. The selection has no time window: the marker is stamped
-    whatever the outcome, including for a trace whose spans are gone, so each pass shrinks
-    the set by up to ``batch_size`` rows until it is empty, backed by
-    ``ix_eval_result_scorer_metrics_backfill``.
+    The same sweep derives every result that predates the scorer split or was last written
+    by a worker without it: ``scorer_metrics_derived_at`` is NULL, or another marker
+    differs from it. Every derivation stamps all three markers with one value, so this
+    also covers every result whose LLM metrics were never derived. The selection has no
+    time window: the markers are stamped whatever the outcome, including for a trace whose
+    spans are gone, so once no older worker runs, each pass shrinks the set by up to
+    ``batch_size`` rows until it is empty. Its WHERE is the predicate of
+    ``ix_eval_result_scorer_metrics_backfill``, so the planner can use that index.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
@@ -632,12 +641,20 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
                 (batch_size,),
             )
             rows = list(cur.fetchall())
-            # Results the scorer split was never derived for, of any age. A separate query
-            # so each selection stays on its own partial index and a backlog of one cannot
-            # take the other's batch.
+            # Results of any age that the scorer split was never derived for, or that an
+            # older worker rewrote after it was. A separate query so each selection stays
+            # on its own partial index and a backlog of one cannot take the other's batch.
+            # The markers are compared with <>, not >: an older worker stamps its own
+            # transaction's start time, which can be earlier than the time a derivation
+            # here stamped even when the older worker wrote last. The WHERE is the
+            # predicate of `ix_eval_result_scorer_metrics_backfill` term for term, so the
+            # planner can prove the index covers it.
             cur.execute(
                 "SELECT project_id, trace_id FROM evaluation_results "
-                "WHERE scorer_metrics_derived_at IS NULL AND trace_id IS NOT NULL "
+                "WHERE (scorer_metrics_derived_at IS NULL"
+                " OR cost_derived_at <> scorer_metrics_derived_at"
+                " OR metrics_derived_at <> scorer_metrics_derived_at)"
+                " AND trace_id IS NOT NULL "
                 "ORDER BY create_time DESC "
                 "LIMIT %s",
                 (batch_size,),
