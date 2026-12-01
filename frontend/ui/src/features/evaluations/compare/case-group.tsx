@@ -31,8 +31,7 @@ import { clickOpensRow } from "./row-activation";
  * opens it with Enter or Space; it stays a table row (no button role, which would flatten
  * its cells into one label for a screen reader), and `describedBy` tells how to open it.
  *
- * `display` is the viewer's layout: comfortable lines get more room, wrapped text shows in
- * full, and a hidden column has no cell.
+ * A column hidden by `display` has no cell.
  *
  * Memoized: a comparison can hold thousands of cases, and a keystroke in the search or a
  * case opening should re-render only the groups it changes, so every prop is stable.
@@ -87,12 +86,10 @@ export const CaseGroup = React.memo(function CaseGroup({
   const collapsedInput = collapsed((r) => r.input, inputKeyOf);
   const collapsedExpected = collapsed((r) => r.expectedOutput, expectedKeyOf);
 
-  const wrap = display.text === "wrap";
   // Input or Expected when the runs differ on it: each run's own, marked with its run.
   const split = (get: (r: ResultRow) => string | null) => (
     <RunStack
       tooltipped
-      wrap={wrap}
       values={ordered.flatMap((b) => {
         const r = row.byRun.get(b.run.id);
         if (!r) return [];
@@ -100,7 +97,7 @@ export const CaseGroup = React.memo(function CaseGroup({
           runId: b.run.id,
           dot: dotFor(b.run.id),
           label: labelOf(b.run.id),
-          node: <TextValue text={get(r)} wrap={wrap} />,
+          node: <TextValue text={get(r)} />,
         };
       })}
     />
@@ -111,7 +108,7 @@ export const CaseGroup = React.memo(function CaseGroup({
     get: (r: ResultRow) => string | null,
   ) => (
     <Td rowSpan={ordered.length} className={cn("align-top", className, GROUP_EDGE)}>
-      {shared !== undefined ? <TextValue text={shared} wrap={wrap} /> : split(get)}
+      {shared !== undefined ? <TextValue text={shared} /> : split(get)}
     </Td>
   );
   // Input names the case, so it stays in view while the table scrolls sideways.

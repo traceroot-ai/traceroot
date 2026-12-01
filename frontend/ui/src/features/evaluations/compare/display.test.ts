@@ -12,23 +12,21 @@ import {
 } from "./display";
 
 describe("displayStorageKey", () => {
-  it("keeps one layout per project", () => {
+  it("keeps display choices per project", () => {
     expect(displayStorageKey("p1")).toBe("traceroot:compare-display:p1");
     expect(displayStorageKey("p2")).not.toBe(displayStorageKey("p1"));
   });
 });
 
 describe("normalizeDisplay", () => {
-  it("starts from today's layout: compact rows, long text clipped, every column shown, outputs diffed against the baseline", () => {
+  it("starts with every column shown and outputs diffed against the baseline", () => {
     expect(DEFAULT_DISPLAY).toEqual({
-      density: "compact",
-      text: "clip",
       hidden: [],
       diff: "baseline",
     });
   });
 
-  it("reads back a stored layout", () => {
+  it("reads stored comparison choices and ignores retired density and text preferences", () => {
     expect(
       normalizeDisplay({
         density: "comfortable",
@@ -37,8 +35,6 @@ describe("normalizeDisplay", () => {
         diff: "expected",
       }),
     ).toEqual({
-      density: "comfortable",
-      text: "wrap",
       hidden: ["output", "metric:q"],
       diff: "expected",
     });
@@ -53,14 +49,10 @@ describe("normalizeDisplay", () => {
 
   it("keeps each setting it recognises and defaults the rest", () => {
     expect(normalizeDisplay({ density: "comfortable", text: "huge", diff: "nonsense" })).toEqual({
-      density: "comfortable",
-      text: "clip",
       hidden: [],
       diff: "baseline",
     });
     expect(normalizeDisplay({ density: 1, text: "wrap", hidden: "output", extra: true })).toEqual({
-      density: "compact",
-      text: "wrap",
       hidden: [],
       diff: "baseline",
     });

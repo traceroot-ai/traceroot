@@ -86,10 +86,7 @@ export function SummaryGroup({
           <tr
             key={run.id}
             data-run-id={run.id}
-            className={cn(
-              lineClass(display.density, first, last),
-              isBaseline && "text-muted-foreground",
-            )}
+            className={cn(lineClass(first, last), isBaseline && "text-muted-foreground")}
           >
             {first && (
               <Td
