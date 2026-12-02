@@ -1,4 +1,10 @@
-import { createApp, listen, parseAllowedHosts, parseVerificationTokens, parseListenPort } from "./app.js";
+import {
+  createApp,
+  listen,
+  parseAllowedHosts,
+  parseVerificationTokens,
+  parseListenPort,
+} from "./app.js";
 import { shouldServeAfterIssuerCheck } from "./issuer-check.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
