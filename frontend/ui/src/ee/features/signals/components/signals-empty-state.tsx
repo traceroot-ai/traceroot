@@ -56,7 +56,7 @@ export function SignalsEmptyState({ projectId, setup }: { projectId: string; set
           href={`/projects/${projectId}/loops`}
           className="text-[12px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
-          Or start a loop
+          Or create a loop
         </Link>
       )}
     </div>

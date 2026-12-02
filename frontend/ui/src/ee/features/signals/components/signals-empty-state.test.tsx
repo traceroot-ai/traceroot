@@ -72,7 +72,7 @@ describe("SignalsEmptyState", () => {
   it("offers a Loop as the other way to get signals", () => {
     for (const s of [setup({ detectorCount: 0, signalDetectorCount: 0 }), setup()]) {
       const { unmount } = render(<SignalsEmptyState projectId="p1" setup={s} />);
-      const link = screen.getByRole("link", { name: "Or start a loop" });
+      const link = screen.getByRole("link", { name: "Or create a loop" });
       expect(link.getAttribute("href")).toBe("/projects/p1/loops");
       unmount();
     }
@@ -81,7 +81,7 @@ describe("SignalsEmptyState", () => {
   it("offers no loop where loops are switched off", () => {
     layout.loopsEnabled = false;
     render(<SignalsEmptyState projectId="p1" setup={setup()} />);
-    expect(screen.queryByRole("link", { name: "Or start a loop" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Or create a loop" })).toBeNull();
     expect(screen.getByRole("link", { name: /detector/ })).toBeTruthy();
   });
 });

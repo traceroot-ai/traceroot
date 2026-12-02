@@ -73,7 +73,7 @@ describe("FoundInRuns", () => {
   it("names the one run that found it, linking to its transcript", () => {
     seen([12]);
     const { container } = renderRuns();
-    expect(container.textContent).toBe("Seen in run #12");
+    expect(container.textContent).toBe("· seen in run #12");
     expect(runLinks()).toEqual([["#12", "/projects/p1/loops/loop-1?run=run-12"]]);
     expect(screen.getByRole("link", { name: "Open run #12 of Coding agents" })).toBeTruthy();
   });
@@ -81,7 +81,7 @@ describe("FoundInRuns", () => {
   it("counts every run from the total and names the latest three, newest first", () => {
     seen([12, 9, 7], 57);
     const { container } = renderRuns();
-    expect(container.textContent).toBe("Seen in 57 runs · latest #12, #9, #7");
+    expect(container.textContent).toBe("· seen in 57 runs, latest #12, #9, #7");
     expect(runLinks()).toEqual([
       ["#12", "/projects/p1/loops/loop-1?run=run-12"],
       ["#9", "/projects/p1/loops/loop-1?run=run-9"],
@@ -89,8 +89,8 @@ describe("FoundInRuns", () => {
     ]);
   });
 
-  it("names both runs when it was seen twice", () => {
+  it("names both runs when it was seen twice, with no count when every run is named", () => {
     seen([12, 9]);
-    expect(renderRuns().container.textContent).toBe("Seen in 2 runs · latest #12, #9");
+    expect(renderRuns().container.textContent).toBe("· seen in runs #12, #9");
   });
 });
