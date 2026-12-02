@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, within } from "@testing-library/react";
 import type { Loop } from "@/features/loops/hooks/use-loops";
-import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { LOOP_RUN_PLAN_BLOCKED, type LoopRunDto } from "@traceroot/core/loops/pure";
 
 const mocks = vi.hoisted(() => ({
   loop: { data: undefined as unknown, isLoading: false, error: null as Error | null },
@@ -214,10 +214,8 @@ describe("Loop detail", () => {
       data: { loopBlocked: true, billingPlan: "free", currentUsage: { loop: { runsUsed: 30 } } },
     };
     render(<LoopDetailPage />);
-    const notice = screen.getByText(/30 loop runs are used up/);
-    expect(notice.textContent).toBe(
-      "Your Free plan's 30 loop runs are used up. Runs are skipped until you upgrade.",
-    );
+    const notice = screen.getByText(/loop runs are used up/);
+    expect(notice.textContent).toBe(`${LOOP_RUN_PLAN_BLOCKED} Runs are skipped until you upgrade.`);
     expect(notice.parentElement!.className).toContain("bg-warning-soft");
     // The link opens the plans on the billing page.
     expect(screen.getByRole("link", { name: "upgrade" }).getAttribute("href")).toBe(
@@ -358,7 +356,7 @@ describe("Loop detail", () => {
     render(<LoopDetailPage />);
     const button = screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(button.parentElement?.title).toBe("This workspace's Free plan loop runs are used up.");
+    expect(button.parentElement?.title).toBe(LOOP_RUN_PLAN_BLOCKED);
     fireEvent.click(button);
     expect(mocks.runNow).not.toHaveBeenCalled();
   });
