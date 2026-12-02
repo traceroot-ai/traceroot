@@ -385,20 +385,18 @@ describe("createLoopTools", () => {
 describe("loop_record_finding", () => {
   const READ = Array.from({ length: 25 }, (_, i) => `t${i + 1}`);
 
-  /** A run that has read session s1's traces t1..t25 with get_session. */
+  /** A run that has opened traces t1..t25 with get_trace. */
   async function readRun(overrides: Partial<LoopToolsParams> = {}) {
-    const fetchImpl = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            session_id: "s1",
-            traces: READ.map((trace_id) => ({ trace_id, name: "agent", status: "ok" })),
-          }),
-        ),
-    );
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
+      const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
+      return new Response(JSON.stringify({ trace_id, name: "agent", spans: [] }));
+    });
     vi.stubGlobal("fetch", fetchImpl);
     const built = build(overrides);
-    await built.tool("get_session").execute("tc", { label: "x", session_id: "s1" });
+    for (const trace_id of READ) {
+      await built.tool("get_trace").execute("tc", { label: "x", trace_id });
+    }
     const record = (args: Record<string, unknown>) =>
       built.tool("loop_record_finding").execute("tc", {
         key: "checkout-timeouts",
@@ -411,16 +409,64 @@ describe("loop_record_finding", () => {
     return { ...built, record };
   }
 
-  it("notes the traces get_session and get_trace returned", async () => {
+  it("notes the traces get_trace returned", async () => {
     const { state } = await readRun();
     expect([...state.readTraceIds].sort()).toEqual([...READ].sort());
-    const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ trace_id: "t99", name: "agent", spans: [] })),
+  });
+
+  // A session read shows each trace as one line, not its spans: it finds candidates,
+  // but a finding cites only traces the run opened, so a healthy neighbour of a
+  // failing trace in the same session is not cited by accident.
+  it("does not make a session's traces citable until each is opened with get_trace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              session_id: "s1",
+              traces: [
+                { trace_id: "failing-1", name: "agent", status: "error" },
+                { trace_id: "healthy-1", name: "agent", status: "ok" },
+              ],
+            }),
+          ),
+      ),
     );
-    vi.stubGlobal("fetch", fetchImpl);
-    const { tool, state: other } = build();
-    await tool("get_trace").execute("tc", { label: "x", trace_id: "t99" });
-    expect([...other.readTraceIds]).toEqual(["t99"]);
+    const { tool, state } = build();
+    const session = textOf(
+      await tool("get_session").execute("tc", { label: "x", session_id: "s1" }),
+    );
+    expect(session).toContain("healthy-1");
+    expect(state.readTraceIds.size).toBe(0);
+    const finding = {
+      key: "date-format-failures",
+      title: "Order lookup rejects the date",
+      covers: "Lookups that fail on a malformed date.",
+      summary: "1 of 2 traces.",
+    };
+    const refused = await tool("loop_record_finding").execute("tc", {
+      ...finding,
+      traceIds: ["failing-1", "healthy-1"],
+    });
+    expect(textOf(refused)).toContain("were not read this run: failing-1, healthy-1");
+    expect(textOf(refused)).toContain("Cite only traces you opened with get_trace.");
+    expect(state.findings.size).toBe(0);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ trace_id: "failing-1", name: "agent", spans: [] })),
+      ),
+    );
+    await tool("get_trace").execute("tc", { label: "x", trace_id: "failing-1" });
+    const recorded = await tool("loop_record_finding").execute("tc", {
+      ...finding,
+      traceIds: ["failing-1"],
+    });
+    expect(textOf(recorded)).toContain("recorded (new key) with 1 traces");
+    expect(state.findings.get("date-format-failures")?.traceIds).toEqual(["failing-1"]);
   });
 
   it("rejects a trace that was listed but not read", async () => {

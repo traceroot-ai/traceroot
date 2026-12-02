@@ -185,9 +185,10 @@ export default function LoopDetailPage() {
                 {note}
               </p>
             ))}
-            {errors.map((message) => (
+            {errors.map((message, i) => (
               <p
-                key={message}
+                // Run now and a pause can fail with the same text; the list's order is fixed.
+                key={i}
                 role="alert"
                 className="border-b border-border px-4 py-2 text-[12px] text-destructive"
               >
