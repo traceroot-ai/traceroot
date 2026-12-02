@@ -1,5 +1,4 @@
-import { serve } from "@hono/node-server";
-import { createApp } from "./app.js";
+import { createApp, listen } from "./app.js";
 import { directoryVerification, parseCommaList } from "./directory-verification.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
@@ -24,7 +23,7 @@ const app = createApp({
 });
 app.route("/", directoryVerification(process.env));
 
-serve({ fetch: app.fetch, port: PORT });
+listen(app, PORT);
 console.log(
   `TraceRoot MCP server listening on :${PORT}` +
     (exportOrigin ? `; exporting tool-call spans to ${exportOrigin}` : ""),
