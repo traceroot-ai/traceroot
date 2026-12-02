@@ -1,20 +1,7 @@
 /** Presentation for the Loop agent's reads that the chat agent does not offer. */
-import { formatSessionDetail, formatTraceList } from "../formatters.js";
+import { formatSessionDetail, formatTraceList, utcInstant } from "../formatters.js";
 import type { LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
-
-/**
- * A backend time as an ISO 8601 UTC instant ("2026-11-30T23:10:00.000Z").
- * The backend stores and returns UTC without a zone ("2026-11-30T23:10:00.123000"),
- * so a time without one is read as UTC. Anything unreadable is shown as sent.
- */
-export function utcInstant(value: unknown): string {
-  if (typeof value !== "string" || value.trim() === "") return "?";
-  const text = value.trim().replace(" ", "T");
-  const zoned = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`;
-  const ms = Date.parse(zoned);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : value;
-}
 
 /** The run's window as the prompt, the kickoff and the tools name it: [start, end) in UTC. */
 export function describeLoopWindow(window: LookbackWindow): string {

@@ -22,8 +22,8 @@ import {
   formatLoopSessionList,
   formatLoopTraceList,
   formatTraceDetail,
-  utcInstant,
 } from "./format.js";
+import { utcInstant } from "../formatters.js";
 import { createSignalReadTools } from "./signals.js";
 
 /**

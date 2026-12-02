@@ -6,6 +6,19 @@
 
 import { truncateHead } from "./truncate.js";
 
+/**
+ * A backend time as an ISO 8601 UTC instant ("2026-11-30T23:10:00.000Z").
+ * The backend stores and returns UTC without a zone ("2026-11-30T23:10:00.123000"),
+ * so a time without one is read as UTC. Anything unreadable is shown as sent.
+ */
+export function utcInstant(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") return "?";
+  const text = value.trim().replace(" ", "T");
+  const zoned = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`;
+  const ms = Date.parse(zoned);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : value;
+}
+
 /** Render a trace list response as the summary table text. */
 export function formatTraceList(data: unknown): string {
   const body = (data ?? {}) as { data?: unknown; meta?: unknown };
@@ -370,7 +383,7 @@ function lastBucketOpen(
   // builds, so its absence means this is not a series the engine bucketed.
   if (last === undefined || end === undefined || granularity === undefined) return false;
   const granule = /hour|^\d+h$/i.test(String(granularity)) ? 3_600_000 : 86_400_000;
-  const bucketStart = Date.parse(/[zZ]|[+-]\d{2}:\d{2}$/.test(last) ? last : `${last}Z`);
+  const bucketStart = Date.parse(utcInstant(last));
   const windowEnd = Date.parse(end);
   if (!Number.isFinite(bucketStart) || !Number.isFinite(windowEnd)) return false;
   return bucketStart + granule > windowEnd;

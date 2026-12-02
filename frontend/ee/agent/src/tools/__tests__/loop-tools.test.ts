@@ -4,7 +4,8 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { UNTRUSTED_TAG } from "../../untrusted.js";
 import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
-import { TRACE_SPAN_CAP, clip, formatTraceDetail, utcInstant } from "../loop/format.js";
+import { utcInstant } from "../formatters.js";
+import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
 
 const NOW = new Date("2026-11-18T12:00:00.000Z");
