@@ -362,22 +362,27 @@ describe("POST loop-runs/:runId — the turn", () => {
 
   it("answers with the run's findings, and offers the loop's existing keys", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, loop: { ...RUN.loop, dryRun: false } });
-    // get_session reads both of the session's traces.
+    // get_trace opens each cited trace: a finding cites only traces the run opened.
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ traces: [{ trace_id: "t1" }, { trace_id: "t2" }] })),
-      ),
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
+        const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
+        return new Response(JSON.stringify({ trace_id, spans: [] }));
+      }),
     );
     runs(async () => {
-      await call("get_session", { session_id: "s1" });
+      await call("get_trace", { trace_id: "t1" });
+      await call("get_trace", { trace_id: "t2" });
+      await call("get_trace", { trace_id: "healthy-1" });
       await call("loop_record_finding", {
         key: "known-timeouts",
         title: "Timeouts",
         covers: "Calls that time out.",
         summary: "2 of 10 traces.",
         traceIds: ["t1", "t2"],
+        // A comparison stays in the agent: the worker turns only traceIds into hits.
+        comparisonTraceIds: ["healthy-1"],
       });
       await call("loop_submit_summary", { summary: "One known problem." });
     });

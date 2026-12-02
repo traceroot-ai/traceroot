@@ -174,7 +174,8 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
     `${describeLoopWindow(window)}: every trace it returns started inside it. Times are UTC.`;
   const bind = createRegistryBinder(params.projectId, params.userId);
 
-  // A finding may cite only the traces this run read: those get_trace and get_session returned.
+  // A finding may cite only the traces this run opened with get_trace. A session read shows
+  // each trace as one line, not its spans, so it finds candidates but does not make them citable.
   const noteRead = (data: unknown) => noteReadTraces(params.state, data);
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
@@ -190,7 +191,6 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
     bind("get_session", (data) => formatSessionDetail(data, time), {
       defaults,
       describe: describeWindow,
-      details: noteRead,
     }),
     bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {
       defaults: traceFields,
