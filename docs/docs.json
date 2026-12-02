@@ -269,6 +269,20 @@
             ]
           },
           {
+            "group": "Sign-in",
+            "pages": [
+              "integrations/agentid"
+            ]
+          },
+          {
+            "group": "Sandboxes",
+            "pages": [
+              "integrations/docker",
+              "integrations/daytona",
+              "integrations/smol-machines"
+            ]
+          },
+          {
             "group": "Internal Model Providers",
             "pages": [
               "integrations/internal-models"

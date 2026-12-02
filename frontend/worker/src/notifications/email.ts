@@ -6,7 +6,13 @@ import {
   traceUrl,
   type DigestEntry,
 } from "@traceroot/slack";
-import { EMAIL_COLORS as C, escapeHtml, renderEmailCard, type UsageMeter } from "@traceroot/core";
+import {
+  EMAIL_COLORS as C,
+  emailHeaderLines,
+  escapeHtml,
+  renderEmailCard,
+  type UsageMeter,
+} from "@traceroot/core";
 
 const SMTP_URL = process.env.TRACEROOT_SMTP_URL;
 const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
@@ -141,6 +147,11 @@ export async function sendDigestAlertEmail(params: {
 
   const safeProjectName = escapeHtml(projectName);
   const html = renderEmailCard({
+    header: emailHeaderLines.detector(
+      total,
+      entries.length,
+      windowEnd.getTime() - windowStart.getTime(),
+    ),
     title: "New detector findings",
     bodyHtml: `
       <!-- Body -->
@@ -278,6 +289,7 @@ export async function sendUsageQuotaEmail(params: {
 
   const html = buildUsageQuotaHtml({
     kind,
+    meter,
     workspaceName,
     meterLabel: copy.label,
     consequence,
@@ -317,6 +329,7 @@ export async function sendUsageQuotaEmail(params: {
 
 function buildUsageQuotaHtml(params: {
   kind: "warning" | "blocked";
+  meter: UsageMeter;
   workspaceName: string;
   meterLabel: string;
   consequence: string;
@@ -329,6 +342,7 @@ function buildUsageQuotaHtml(params: {
 }): string {
   const {
     kind,
+    meter,
     workspaceName,
     meterLabel,
     consequence,
@@ -343,6 +357,7 @@ function buildUsageQuotaHtml(params: {
 
   const title = kind === "warning" ? "Approaching your free plan limit" : "Free plan limit reached";
   return renderEmailCard({
+    header: emailHeaderLines.usage(kind, meter, pctStr),
     title,
     bodyHtml: `
       <!-- Body -->
