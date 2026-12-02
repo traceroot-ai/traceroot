@@ -19,8 +19,14 @@ export function utcInstant(value: unknown): string {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : value;
 }
 
+/**
+ * Renders a backend time for the model. The chat agent passes none and shows
+ * times as sent; the Loop agent shows them in UTC, placed against its window.
+ */
+export type TimeText = (value: unknown) => string;
+
 /** Render a trace list response as the summary table text. */
-export function formatTraceList(data: unknown): string {
+export function formatTraceList(data: unknown, time?: TimeText): string {
   const body = (data ?? {}) as { data?: unknown; meta?: unknown };
   // FastAPI returns { data: TraceListItem[], meta: { page, limit, total } }
   const traces = (body.data || []) as any[];
@@ -33,7 +39,8 @@ export function formatTraceList(data: unknown): string {
   // Format as summary table for the agent
   const lines = traces.map((t: any) => {
     const duration = t.duration_ms != null ? `${Math.round(t.duration_ms)}ms` : "?";
-    return `- ${t.trace_id} | ${t.name || "(unnamed)"} | ${t.trace_start_time} | ${t.error_count ?? 0} errors | ${t.span_count} spans | ${duration}`;
+    const start = time ? time(t.trace_start_time) : t.trace_start_time;
+    return `- ${t.trace_id} | ${t.name || "(unnamed)"} | ${start} | ${t.error_count ?? 0} errors | ${t.span_count} spans | ${duration}`;
   });
 
   const totalInfo = meta.total ? ` (${meta.total} total, showing ${traces.length})` : "";
@@ -53,8 +60,11 @@ function truncate(value: string, max: number): string {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
-/** Render a session detail response as the overview plus per-trace I/O text. */
-export function formatSessionDetail(data: unknown): string {
+/**
+ * Render a session detail response as the overview plus per-trace I/O text.
+ * Given `time`, each trace also says when it started.
+ */
+export function formatSessionDetail(data: unknown, time?: TimeText): string {
   const body = (data ?? {}) as any;
   const traces: any[] = body.traces || [];
 
@@ -69,8 +79,9 @@ export function formatSessionDetail(data: unknown): string {
     const dur = t.duration_ms != null ? `${Math.round(t.duration_ms)}ms` : "?";
     const inp = t.input ? truncate(t.input, 200) : "(none)";
     const out = t.output ? truncate(t.output, 200) : "(none)";
+    const started = time ? ` | started ${time(t.trace_start_time)}` : "";
     return [
-      `#${i + 1} ${t.trace_id} — ${t.name || "(unnamed)"} | ${t.status} | ${dur}`,
+      `#${i + 1} ${t.trace_id} — ${t.name || "(unnamed)"}${started} | ${t.status} | ${dur}`,
       `   Input:  ${inp}`,
       `   Output: ${out}`,
     ].join("\n");
@@ -84,8 +95,11 @@ export function formatSessionDetail(data: unknown): string {
   ].join("\n");
 }
 
-/** Render a session list response as the per-session summary lines. */
-export function formatSessionList(data: unknown): string {
+/**
+ * Render a session list response as the per-session summary lines.
+ * Given `time`, each session also shows its first and last trace start.
+ */
+export function formatSessionList(data: unknown, time?: TimeText): string {
   const body = (data ?? {}) as { data?: unknown };
   const sessions: any[] = (body.data || []) as any[];
 
@@ -95,7 +109,8 @@ export function formatSessionList(data: unknown): string {
 
   const lines = sessions.map((s: any) => {
     const dur = s.duration_ms != null ? `${Math.round(s.duration_ms)}ms` : "?";
-    return `- ${s.session_id} | ${s.trace_count} traces | ${dur} | users: ${(s.user_ids || []).join(", ") || "none"}`;
+    const span = time ? `${time(s.first_trace_time)} to ${time(s.last_trace_time)} | ` : "";
+    return `- ${s.session_id} | ${s.trace_count} traces | ${span}${dur} | users: ${(s.user_ids || []).join(", ") || "none"}`;
   });
 
   return `Found ${sessions.length} sessions:\n${lines.join("\n")}`;

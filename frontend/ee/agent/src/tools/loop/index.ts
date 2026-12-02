@@ -5,6 +5,13 @@ import { prisma, type Prisma } from "@traceroot/core";
 import { untrusted } from "../../untrusted.js";
 import { LOOP_LIMITS, LOOP_MEMORY, listMemory, upsertMemory } from "@traceroot/core/loops";
 import {
+  formatSessionDetail,
+  formatSessionList,
+  formatTraceList,
+  utcInstant,
+  type TimeText,
+} from "../formatters.js";
+import {
   describeLoopWindow,
   lookbackDefaults,
   lookbackWindow,
@@ -20,14 +27,7 @@ import {
   type LoopRunState,
 } from "./budget.js";
 import { createRecordFindingTool, noteReadTraces } from "./findings.js";
-import {
-  clip,
-  formatLoopSessionDetail,
-  formatLoopSessionList,
-  formatLoopTraceList,
-  formatTraceDetail,
-} from "./format.js";
-import { utcInstant } from "../formatters.js";
+import { clip, formatTraceDetail, startTime } from "./format.js";
 import { createSignalReadTools } from "./signals.js";
 
 /**
@@ -186,10 +186,18 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
 
   // A finding may cite only the traces this run read: those get_trace and get_session returned.
   const noteRead = (data: unknown) => noteReadTraces(params.state, data);
+  // Every start time in UTC; one outside the run's window says so.
+  const time: TimeText = (v) => startTime(v, window);
   const reads = [
-    bind("list_traces", formatLoopTraceList(window), { defaults, describe: describeWindow }),
-    bind("list_sessions", formatLoopSessionList(window), { defaults, describe: describeWindow }),
-    bind("get_session", formatLoopSessionDetail(window), {
+    bind("list_traces", (data) => formatTraceList(data, time), {
+      defaults,
+      describe: describeWindow,
+    }),
+    bind("list_sessions", (data) => formatSessionList(data, time), {
+      defaults,
+      describe: describeWindow,
+    }),
+    bind("get_session", (data) => formatSessionDetail(data, time), {
       defaults,
       describe: describeWindow,
       details: noteRead,

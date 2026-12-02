@@ -1,56 +1,14 @@
 /** Presentation for the Loop agent's reads that the chat agent does not offer. */
-import { formatSessionDetail, formatTraceList, utcInstant } from "../formatters.js";
+import { utcInstant } from "../formatters.js";
 import { inWindow, type LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
 
 const OUTSIDE_WINDOW = "(outside this run's window)";
 
 /** A start time in UTC, marked when it lies outside the run's window. */
-function startTime(value: unknown, window?: LookbackWindow): string {
+export function startTime(value: unknown, window: LookbackWindow): string {
   const instant = utcInstant(value);
-  return window && inWindow(instant, window) === false ? `${instant} ${OUTSIDE_WINDOW}` : instant;
-}
-
-/** The trace list with every start time in UTC; a trace outside the run's window says so. */
-export function formatLoopTraceList(window?: LookbackWindow) {
-  return (data: unknown): string => {
-    const body = (data ?? {}) as { data?: unknown };
-    if (!Array.isArray(body.data)) return formatTraceList(data);
-    const rows = body.data.map((t: Record<string, unknown>) => ({
-      ...t,
-      trace_start_time: startTime(t?.trace_start_time, window),
-    }));
-    return formatTraceList({ ...body, data: rows });
-  };
-}
-
-/** The session list with each session's first and last trace start in UTC. */
-export function formatLoopSessionList(window?: LookbackWindow) {
-  return (data: unknown): string => {
-    const body = (data ?? {}) as { data?: unknown };
-    const sessions = Array.isArray(body.data) ? (body.data as any[]) : [];
-    if (sessions.length === 0) return "No sessions found.";
-    const lines = sessions.map((s) => {
-      const dur = s.duration_ms != null ? `${Math.round(s.duration_ms)}ms` : "?";
-      const users = (s.user_ids || []).join(", ") || "none";
-      const span = `${startTime(s.first_trace_time, window)} to ${startTime(s.last_trace_time, window)}`;
-      return `- ${s.session_id} | ${s.trace_count} traces | ${span} | ${dur} | users: ${users}`;
-    });
-    return `Found ${sessions.length} sessions:\n${lines.join("\n")}`;
-  };
-}
-
-/** The session detail with each trace's start in UTC, after the trace's name. */
-export function formatLoopSessionDetail(window?: LookbackWindow) {
-  return (data: unknown): string => {
-    const body = (data ?? {}) as { traces?: unknown };
-    if (!Array.isArray(body.traces)) return formatSessionDetail(data);
-    const traces = body.traces.map((t: Record<string, unknown>) => ({
-      ...t,
-      name: `${t?.name || "(unnamed)"} | started ${startTime(t?.trace_start_time, window)}`,
-    }));
-    return formatSessionDetail({ ...body, traces });
-  };
+  return inWindow(instant, window) === false ? `${instant} ${OUTSIDE_WINDOW}` : instant;
 }
 
 /** Spans shown per trace; a longer trace says how many were left out. */
