@@ -292,8 +292,12 @@ export async function createDetector(input: {
       where: { projectId: input.projectId, name: input.name, ...USER_DETECTOR_WHERE },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
-    if (!raced) throw e;
-    return { ok: true, created: false, data: raced };
+    if (raced) return { ok: true, created: false, data: raced };
+    // No user detector holds the name, yet the name index refused it: a
+    // Loop's hidden detector holds it. That detector is never handed back as
+    // the caller's, so the name is simply taken.
+    if (isNameCollision(e)) return DETECTOR_NAME_TAKEN;
+    throw e;
   }
 
   const { result, audit, created } = outcome;
