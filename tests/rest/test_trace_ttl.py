@@ -4,11 +4,13 @@ The live ClickHouse behaviour (rows actually gone, other projects untouched, the
 projection still serving reads) is in tests/integration/test_trace_ttl_clickhouse.py.
 """
 
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from clickhouse_connect.driver.binding import format_bind_value
 from fastapi.testclient import TestClient
 
 from rest.main import app
@@ -24,7 +26,6 @@ from rest.services.trace_ttl import (
 from shared.config import settings
 
 NOW = datetime(2026, 12, 1, 3, 0, 0, tzinfo=UTC)
-NAIVE_NOW = NOW.replace(tzinfo=None)
 
 
 def _rows(rows):
@@ -35,7 +36,8 @@ class FakeClickHouse:
     """Records commands; answers the busy-table read and dry-run counts from fixtures."""
 
     def __init__(self, busy=(), counts=None):
-        self.busy = list(busy)
+        # Each busy table, with its mutation's latest failure reason ("" while running).
+        self.busy = busy if isinstance(busy, dict) else dict.fromkeys(busy, "")
         self.counts = counts or {}
         self.commands: list[tuple[str, dict]] = []
         self.queries: list[tuple[str, dict]] = []
@@ -43,7 +45,7 @@ class FakeClickHouse:
     def query(self, sql, parameters=None, settings=None):
         self.queries.append((sql, parameters or {}))
         if "system.mutations" in sql:
-            return _rows([(t,) for t in self.busy if t in parameters["tables"]])
+            return _rows([(t, r) for t, r in self.busy.items() if t in parameters["tables"]])
         table = sql.split(" FROM ")[1].split()[0]
         return _rows(list(self.counts.get(table, {}).items()))
 
@@ -56,8 +58,8 @@ class TestExpiryGroups:
         groups = expiry_groups([("p1", 45), ("p2", 90), ("p3", 45)], NOW)
 
         assert groups == [
-            ExpiryGroup(days=45, cutoff=NAIVE_NOW - timedelta(days=45), project_ids=("p1", "p3")),
-            ExpiryGroup(days=90, cutoff=NAIVE_NOW - timedelta(days=90), project_ids=("p2",)),
+            ExpiryGroup(days=45, cutoff=NOW - timedelta(days=45), project_ids=("p1", "p3")),
+            ExpiryGroup(days=90, cutoff=NOW - timedelta(days=90), project_ids=("p2",)),
         ]
 
     def test_a_ttl_below_the_floor_deletes_at_the_floor(self):
@@ -66,18 +68,37 @@ class TestExpiryGroups:
         assert groups == [
             ExpiryGroup(
                 days=MIN_TTL_DAYS,
-                cutoff=NAIVE_NOW - timedelta(days=MIN_TTL_DAYS),
+                cutoff=NOW - timedelta(days=MIN_TTL_DAYS),
                 project_ids=("short", "week", "floor"),
             )
         ]
 
-    def test_cutoffs_are_naive_utc_whatever_the_input_offset(self):
+    def test_cutoffs_are_utc_aware_whatever_the_input_offset(self):
         offset_now = NOW.astimezone(timezone(timedelta(hours=-5)))
 
         [group] = expiry_groups([("p1", 30)], offset_now)
 
-        assert group.cutoff == NAIVE_NOW - timedelta(days=30)
-        assert group.cutoff.tzinfo is None
+        assert group.cutoff == NOW - timedelta(days=30)
+        assert group.cutoff.tzinfo is UTC
+
+    def test_a_naive_now_is_taken_as_utc(self):
+        [group] = expiry_groups([("p1", 30)], NOW.replace(tzinfo=None))
+
+        assert group.cutoff == NOW - timedelta(days=30)
+        assert group.cutoff.tzinfo is UTC
+
+    def test_a_cutoff_binds_as_utc_on_a_host_that_is_not_on_utc(self, monkeypatch):
+        """clickhouse-connect binds a naive datetime as local time; an aware one doesn't move."""
+        monkeypatch.setenv("TZ", "America/Toronto")
+        time.tzset()
+        try:
+            [group] = expiry_groups([("p1", 30)], NOW)
+            _, parameters = expired_rows_filter("span_start_time", [group])
+
+            assert format_bind_value(parameters["cutoff_0"]) == "2026-11-01 03:00:00"
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
     def test_no_projects_means_no_groups(self):
         assert expiry_groups([], NOW) == []
@@ -97,9 +118,9 @@ class TestExpiredRowsFilter:
         )
         assert parameters == {
             "projects_0": ["p1"],
-            "cutoff_0": NAIVE_NOW - timedelta(days=30),
+            "cutoff_0": NOW - timedelta(days=30),
             "projects_1": ["p2"],
-            "cutoff_1": NAIVE_NOW - timedelta(days=60),
+            "cutoff_1": NOW - timedelta(days=60),
         }
 
 
@@ -129,6 +150,16 @@ class TestSweep:
         assert "ALTER TABLE spans DELETE" not in " ".join(sql for sql, _ in ch.commands)
         assert len(ch.commands) == len(TTL_TABLES) - 1
         assert {t.table: t.status for t in report.tables}["spans"] == "busy"
+
+    def test_reports_a_table_whose_mutation_keeps_failing_and_logs_why(self, caplog):
+        ch = FakeClickHouse(busy={"spans": "Code: 241. Memory limit exceeded"})
+
+        with caplog.at_level("ERROR", logger="rest.services.trace_ttl"):
+            report = sweep(ch, [("p1", 30)], NOW)
+
+        assert "ALTER TABLE spans DELETE" not in " ".join(sql for sql, _ in ch.commands)
+        assert {t.table: t.status for t in report.tables}["spans"] == "failing"
+        assert "Memory limit exceeded" in caplog.text
 
     def test_does_nothing_when_no_project_has_a_ttl(self):
         ch = FakeClickHouse()

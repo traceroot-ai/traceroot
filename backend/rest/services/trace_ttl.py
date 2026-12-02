@@ -11,7 +11,9 @@ the setting. A mutation rewrites the parts that hold matching rows, so the data 
 physically gone once it finishes, rather than hidden until a later merge. The sweep
 does not wait for that: ClickHouse runs the mutation in the background, and a table
 whose earlier mutation is still running is skipped until the next sweep, so
-mutations never queue up behind one another.
+mutations never queue up behind one another. A table whose mutation keeps failing is
+reported as ``failing``, with ClickHouse's reason in the log, rather than waited on in
+silence.
 
 Billing counts usage from these rows, so while billing is on, projects in Free-plan
 workspaces are not swept: Free usage is counted over every row ever stored, and
@@ -30,14 +32,13 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import psycopg2
 
 from db.clickhouse.client import ClickHouseClient
 from ee.license import is_billing_enabled
-from rest.sql_utils import to_utc_naive
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ UNSWEPT_TABLES: dict[str, str] = {
     "spans_old": "the copy of spans that 005 set aside before rebuilding it; nothing reads or writes it",
 }
 
-TableStatus = Literal["deleting", "busy", "counted"]
+TableStatus = Literal["deleting", "busy", "failing", "counted"]
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,8 @@ class ExpiryGroup:
     """Projects that share a TTL, and the time before which their rows are deleted."""
 
     days: int
+    # Timezone-aware UTC on purpose: clickhouse-connect binds a naive datetime as the
+    # host's local time, which would move the cutoff by the host's UTC offset.
     cutoff: datetime
     project_ids: tuple[str, ...]
 
@@ -97,13 +100,14 @@ def expiry_groups(project_ttls: Iterable[tuple[str, int]], now: datetime) -> lis
         now: The time the cutoffs are measured from.
 
     Returns:
-        list[ExpiryGroup]: One group per distinct effective TTL, shortest first. A TTL
-        below ``MIN_TTL_DAYS`` counts as ``MIN_TTL_DAYS``.
+        list[ExpiryGroup]: One group per distinct effective TTL, shortest first, with
+        UTC-aware cutoffs; a naive ``now`` is taken to be UTC. A TTL below
+        ``MIN_TTL_DAYS`` counts as ``MIN_TTL_DAYS``.
     """
     by_days: dict[int, list[str]] = defaultdict(list)
     for project_id, ttl_days in project_ttls:
         by_days[max(ttl_days, MIN_TTL_DAYS)].append(project_id)
-    now = to_utc_naive(now)
+    now = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     return [
         ExpiryGroup(days=days, cutoff=now - timedelta(days=days), project_ids=tuple(ids))
         for days, ids in sorted(by_days.items())
@@ -162,15 +166,20 @@ def load_project_ttls() -> list[tuple[str, int]]:
     return project_ttls
 
 
-def _busy_tables(ch: ClickHouseClient, tables: list[str]) -> set[str]:
-    """Tables that still have a mutation running, from this sweep or anything else."""
+def _busy_tables(ch: ClickHouseClient, tables: list[str]) -> dict[str, str]:
+    """Tables that still have a mutation running, from this sweep or anything else.
+
+    Returns:
+        dict[str, str]: Each such table, with the reason its last attempt failed, or an
+        empty string while it is only still running.
+    """
     result = ch.query(
-        "SELECT DISTINCT table FROM system.mutations "
+        "SELECT table, max(latest_fail_reason) FROM system.mutations "
         "WHERE database = currentDatabase() AND NOT is_done "
-        "AND table IN {tables:Array(String)}",
+        "AND table IN {tables:Array(String)} GROUP BY table",
         parameters={"tables": tables},
     )
-    return {row[0] for row in result.result_rows}
+    return {row[0]: row[1] for row in result.result_rows}
 
 
 def sweep(
@@ -196,7 +205,7 @@ def sweep(
     if not groups:
         return report
 
-    busy = set() if dry_run else _busy_tables(ch, list(TTL_TABLES))
+    busy = {} if dry_run else _busy_tables(ch, list(TTL_TABLES))
     for table, column in TTL_TABLES.items():
         condition, parameters = expired_rows_filter(column, groups)
         if dry_run:
@@ -208,10 +217,19 @@ def sweep(
             report.tables.append(TableSweep(table=table, status="counted", rows=rows))
             continue
         if table in busy:
-            logger.warning(
-                "trace TTL: %s still has a mutation running; it is swept next time", table
-            )
-            report.tables.append(TableSweep(table=table, status="busy"))
+            if fail_reason := busy[table]:
+                logger.error(
+                    "trace TTL: %s has a mutation that keeps failing, so it is not swept "
+                    "until that clears: %s",
+                    table,
+                    fail_reason,
+                )
+                report.tables.append(TableSweep(table=table, status="failing"))
+            else:
+                logger.warning(
+                    "trace TTL: %s still has a mutation running; it is swept next time", table
+                )
+                report.tables.append(TableSweep(table=table, status="busy"))
             continue
         ch.command(f"ALTER TABLE {table} DELETE WHERE {condition}", parameters=parameters)
         report.tables.append(TableSweep(table=table, status="deleting"))

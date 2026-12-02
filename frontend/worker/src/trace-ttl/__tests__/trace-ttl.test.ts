@@ -65,8 +65,14 @@ describe("isTraceTtlSchedulerEnabled", () => {
     expect(isTraceTtlSchedulerEnabled(value)).toBe(true);
   });
 
-  it.each([undefined, "", "false", "0", "off", "maybe"])("is off for %j", (value) => {
+  it.each(["", "false", "0", "off", "maybe"])("is off for %j", (value) => {
     expect(isTraceTtlSchedulerEnabled(value)).toBe(false);
+  });
+
+  it("is off when unset", () => {
+    vi.stubEnv("TRACE_TTL_SCHEDULER_ENABLED", "");
+
+    expect(isTraceTtlSchedulerEnabled()).toBe(false);
   });
 
   it("reads TRACE_TTL_SCHEDULER_ENABLED by default", () => {

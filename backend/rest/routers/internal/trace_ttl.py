@@ -25,7 +25,9 @@ class TraceTtlSweepRequest(BaseModel):
 class TraceTtlTable(BaseModel):
     table: str
     # "deleting": a mutation was submitted. "busy": an earlier mutation is still
-    # running, so the table waits for the next sweep. "counted": a dry run.
+    # running, so the table waits for the next sweep. "failing": that mutation keeps
+    # failing (the reason is logged), so the table waits until it clears. "counted":
+    # a dry run.
     status: TableStatus
     rows: dict[str, int] = {}
 

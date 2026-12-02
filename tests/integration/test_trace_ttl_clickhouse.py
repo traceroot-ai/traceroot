@@ -24,6 +24,7 @@ pytestmark = pytest.mark.integration
 PROJECT_30 = "proj_ttl_30"
 PROJECT_90 = "proj_ttl_90"
 PROJECT_NONE = "proj_ttl_none"
+PROJECT_EDGE = "proj_ttl_edge"
 AGES = (10, 45, 120)
 PROJECTION = "spans_no_io_by_start_time"
 
@@ -75,7 +76,7 @@ def _ages_left(admin, table: str, column: str, project: str, now: datetime) -> l
     result = admin.query(
         f"SELECT dateDiff('day', {column}, {{now:DateTime64(3)}}) AS age FROM {table} "
         "WHERE project_id = {project:String} GROUP BY age ORDER BY age",
-        parameters={"project": project, "now": now.replace(tzinfo=None)},
+        parameters={"project": project, "now": now},
     )
     return [int(row[0]) for row in result.result_rows]
 
@@ -155,7 +156,7 @@ def test_the_spans_projection_answers_with_the_rows_that_are_left(gateway, swept
         "GROUP BY project_id ORDER BY project_id",
         parameters={
             "projects": [PROJECT_30, PROJECT_90, PROJECT_NONE],
-            "start": (swept.now - timedelta(days=365)).replace(tzinfo=None),
+            "start": swept.now - timedelta(days=365),
         },
         settings={
             "preferred_optimize_projection_name": PROJECTION,
@@ -164,6 +165,35 @@ def test_the_spans_projection_answers_with_the_rows_that_are_left(gateway, swept
     )
 
     assert dict(result.result_rows) == {PROJECT_30: 2, PROJECT_90: 4, PROJECT_NONE: 6}
+
+
+def test_the_cutoff_holds_to_the_hour_on_a_host_that_is_not_on_utc(gateway, monkeypatch):
+    """A cutoff bound as local time would, west of UTC, delete rows hours early."""
+    admin = gateway.admin
+    now = datetime.now(UTC).replace(microsecond=0)
+    cutoff = now - timedelta(days=30)
+    for label, at in (
+        ("older", cutoff - timedelta(hours=1)),
+        ("newer", cutoff + timedelta(hours=1)),
+    ):
+        _insert(admin, "traces", [_trace(PROJECT_EDGE, f"{PROJECT_EDGE}-{label}", at)])
+    _wait_for_mutations(admin)
+
+    monkeypatch.setenv("TZ", "America/Toronto")
+    time.tzset()
+    try:
+        report = sweep(ClickHouseClient(admin), [(PROJECT_EDGE, 30)], now)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    _wait_for_mutations(admin)
+
+    assert {t.table: t.status for t in report.tables}["traces"] == "deleting"
+    left = admin.query(
+        "SELECT trace_id FROM traces WHERE project_id = {project:String}",
+        parameters={"project": PROJECT_EDGE},
+    ).result_rows
+    assert [row[0] for row in left] == [f"{PROJECT_EDGE}-newer"]
 
 
 def test_every_project_keyed_table_is_swept_or_listed_as_unswept(gateway):
