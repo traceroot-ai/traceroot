@@ -13,11 +13,25 @@ export { resolveWorkspaceApiKey } from "./lib/workspace-api-key.ts";
 export {
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
-  EMAIL_LOGO_URL,
+  EMAIL_STOCK_LOGOS,
+  emailLogo,
+  emailLogoImg,
   EMAIL_PIXEL_WORDMARK_URL,
   escapeHtml,
   renderEmailCard,
 } from "./lib/email-card.ts";
+export type { EmailLogo } from "./lib/email-card.ts";
+export {
+  EMAIL_BUTTON,
+  EMAIL_HEADER_HEAD,
+  EMAIL_HEADER_IMAGES,
+  emailHeaderLines,
+  emailHeaderWidth,
+  fitEmailHeaderLine,
+  renderEmailHeaderRow,
+  renderEmailHeaderTable,
+} from "./lib/email-header.ts";
+export type { EmailHeader, EmailHeaderTone } from "./lib/email-header.ts";
 
 // Re-export Prisma types
 export type {
