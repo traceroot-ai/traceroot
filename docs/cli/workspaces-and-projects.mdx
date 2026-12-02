@@ -19,19 +19,37 @@ traceroot projects list --workspace-id <workspace-id>
 
 ```bash
 traceroot workspaces create --name "Research"
-traceroot projects create --workspace-id <workspace-id> --name "Support agent" --trace-ttl-days 30
+traceroot projects create --workspace-id <workspace-id> --name "Support agent"
 ```
 
-You administer a workspace you create. Creating a project takes MEMBER or higher. Either command returns the existing one if the name is already yours: a workspace you administer, or a project in that workspace. `--trace-ttl-days` is optional, from 1 to 365.
+You administer a workspace you create. Creating a project takes MEMBER or higher. Either command returns the existing one if the name is already yours: a workspace you administer, or a project in that workspace. `projects create` also takes `--trace-ttl-days`, which [deletes old traces](#delete-old-traces-automatically).
 
 ## Change a workspace or project
 
 ```bash
 traceroot workspaces update <workspace-id> --name "Research team"
-traceroot projects update <project-id> --name "Support bot" --trace-ttl-days 90
+traceroot projects update <project-id> --name "Support bot"
 ```
 
-Both take ADMIN. To return a project's retention to the plan default, send `{ "trace_ttl_days": null }` with `--from-file`. A name already in use exits 1.
+Both take ADMIN. A name already in use exits 1.
+
+## Delete old traces automatically
+
+```bash
+traceroot projects update <project-id> --trace-ttl-days 30
+```
+
+With `--trace-ttl-days` set, a project deletes its traces once they are older than that many days. The value is from 1 to 365. `projects create` accepts it too, and changing it on an existing project takes ADMIN.
+
+- Once a day, the project's traces, spans, detector runs and findings, signal hits, RCAs, and labels older than the setting are deleted. Each goes by its own time (a trace or span by when it started, the rest by when they were made), so a label added to an old trace stays until it is that old too. Deleted data can't be recovered.
+- Deletion starts at 30 days: a smaller value is accepted and deletes at 30.
+- On traceroot Cloud, a project in a Free workspace keeps its traces whatever the setting, because Free usage counts every trace the workspace has stored. Deletion starts once the workspace is on a paid plan.
+- A signal stays, with its title, criteria and the text of its first hit. Its hit count and first and last seen times still include the deleted hits, until the signal is merged or one of its hits is moved, which recounts them from the hits that are left.
+- Kept: datasets and evaluation results made from a trace, AI assistant conversations (including one an RCA opened), and images attached to spans, which are stored once per project and shared between traces.
+- The requests your SDK sends are stored only for processing and expire on their own after 7 days, or 30 if processing failed. Requests stored by releases before v1.3.7 are kept under `events/otel/` and don't expire, and this setting doesn't delete them.
+- To stop deleting, send `{ "trace_ttl_days": null }` with `--from-file`.
+
+Without the setting, no trace is deleted: your plan only limits how far back you can read. On a self-hosted deployment, deletion runs only when the detector service has `TRACE_TTL_SCHEDULER_ENABLED=true`. It applies on every plan only with `ENABLE_BILLING=false`, as `.env.example` sets it. If `ENABLE_BILLING` is unset, billing counts as on, and projects in Free workspaces, where every new workspace starts, keep their traces.
 
 ## Delete a workspace or project
 
@@ -42,6 +60,6 @@ traceroot workspaces delete <workspace-id> --name "Research team" --reason "Team
 
 Both take ADMIN and a [`--reason`](/cli/scripting#shared-flags).
 
-Deleting a project removes it from every list and read, and its API keys stop working. Its data stays for the retention window.
+Deleting a project removes it from every list and read, and its API keys stop working. Its data stays, and if the project has `--trace-ttl-days` set, its old traces are still deleted on schedule.
 
 `workspaces delete` also needs `--name`, set to the workspace's current name as confirmation. It permanently deletes the workspace with its projects, their API keys, its memberships, and its invites. Your only workspace can't be deleted. A wrong name or your only workspace exits 1.
