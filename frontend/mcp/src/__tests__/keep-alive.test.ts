@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,7 +37,10 @@ function exchange(socket: Socket): Promise<string> {
 }
 
 describe("idle connections", () => {
-  it("stay open longer than the load balancer keeps them", () => {
+  it("stay open longer than the load balancer keeps them, on the server listen starts", () => {
+    const server = listen({ fetch: () => new Response("ok") }, 0);
+    servers.push(server);
+    expect((server as Server).keepAliveTimeout).toBe(KEEP_ALIVE_TIMEOUT_MS);
     expect(KEEP_ALIVE_TIMEOUT_MS).toBeGreaterThan(LOAD_BALANCER_IDLE_TIMEOUT_MS);
   });
 
