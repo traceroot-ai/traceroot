@@ -580,6 +580,12 @@ services:
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}
+      # --- Trace TTL config ---
+      # Once a day, deletes the trace data of every project that sets
+      # trace_ttl_days once it is older than that many days (30 at least),
+      # except in Free workspaces while ENABLE_BILLING is on (its default here).
+      # Off unless "true"; deleted data cannot be recovered.
+      TRACE_TTL_SCHEDULER_ENABLED: ${TRACE_TTL_SCHEDULER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
