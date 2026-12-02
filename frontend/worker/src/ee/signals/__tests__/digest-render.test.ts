@@ -10,8 +10,19 @@ vi.mock("@traceroot/core", () => ({
     accent: "#14B8B0",
   },
   escapeHtml: (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
-  renderEmailCard: (p: { title: string; bodyHtml: string; buttonUrl: string }) =>
-    `<card title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}</card>`,
+  emailHeaderLines: {
+    signals: (newCount: number, reopened: number) => ({
+      line1: `${newCount + reopened} OPEN`,
+      line2: `${newCount} NEW ${reopened} REOPENED`,
+    }),
+  },
+  renderEmailCard: (p: {
+    header: { line1: string; line2: string };
+    title: string;
+    bodyHtml: string;
+    buttonUrl: string;
+  }) =>
+    `<card header="${p.header.line1} / ${p.header.line2}" title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}</card>`,
 }));
 
 import {
@@ -92,6 +103,8 @@ describe("signal digest rendering", () => {
     expect(email.text).toContain("+15 more signals");
     expect(email.html).toContain("+15 more signals");
     expect(email.html).not.toContain("signalId=o15");
+    // The header counts every signal in the digest, not only the rows listed.
+    expect(email.html).toContain('header="60 OPEN / 30 NEW 30 REOPENED"');
   });
 
   it("bounds a long summary in Slack and email", () => {
