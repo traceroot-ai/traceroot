@@ -121,12 +121,18 @@ class CreateWorkspaceResponse(WorkspaceRow):
     created: bool
 
 
+_TTL_DESCRIPTION = (
+    "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a "
+    "smaller value deletes at 30). Not applied on traceroot Cloud's Free plan"
+)
+
+
 class CreateProjectRequest(BaseModel):
     """Body for creating a project inside a workspace."""
 
     workspace_id: str
     name: str
-    trace_ttl_days: int | None = None
+    trace_ttl_days: int | None = Field(None, description=_TTL_DESCRIPTION)
 
 
 class ProjectRow(BaseModel):
@@ -489,7 +495,7 @@ class UpdateProjectRequest(_UpdateRequest):
 
     name: str | MISSING = MISSING
     trace_ttl_days: int | None | MISSING = Field(
-        MISSING, description="Trace retention in days (1-365); null returns to the plan default"
+        MISSING, description=_TTL_DESCRIPTION + "; null stops deleting"
     )
 
 
@@ -676,7 +682,7 @@ class DeleteWorkspaceResponse(_DeleteResponse):
 
 
 class DeleteProjectResponse(_DeleteResponse):
-    """A soft-deleted project (its data stays for the retention window)."""
+    """A soft-deleted project (its data stays, apart from what trace_ttl_days deletes)."""
 
     project: DeletedResource
 
