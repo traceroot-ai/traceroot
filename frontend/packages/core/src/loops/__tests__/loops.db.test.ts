@@ -102,12 +102,12 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     };
     expect(await sourceOfFound()).toEqual({
       detectorName: null,
-      source: { kind: "loop", id: loop.id, name: "epsilon", detectorId: loop.detectorId },
+      source: { kind: "loop", loopId: loop.id, loopName: "epsilon" },
     });
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
     expect(await sourceOfFound()).toEqual({
       detectorName: null,
-      source: { kind: "deletedLoop", detectorId: loop.detectorId },
+      source: { kind: "deleted_loop" },
     });
   });
 
