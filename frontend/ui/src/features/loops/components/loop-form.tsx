@@ -194,8 +194,8 @@ export function LoopForm({
             defaultModelId={defaultModelId}
             field
           />
-          {/* A loop with a model of its own (an edit) needs no hint: the picker shows it. */}
-          {(followsProject || !editing) && (
+          {/* A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */}
+          {!modelChanged && (followsProject || !editing) && (
             <p className="mt-1 text-[12px] text-muted-foreground">
               {followsProject
                 ? "Follows the project's Agent model. Pick another to give this loop its own."

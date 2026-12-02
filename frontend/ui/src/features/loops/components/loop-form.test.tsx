@@ -159,6 +159,14 @@ describe("create", () => {
     );
   });
 
+  it("drops the default-model hint once another model is picked", () => {
+    setup();
+    expect(screen.getByText(/Starts on the latest default model/)).toBeTruthy();
+    fireEvent.click(screen.getByText("pick byok"));
+    expect(screen.queryByText(/Starts on the latest default model/)).toBeNull();
+    expect(screen.queryByText(/Pick another/)).toBeNull();
+  });
+
   it("follows the project's Agent model when the workspace does not offer the default", () => {
     mocks.defaults = { loopDefault: null, agentDefault: GPT55, isPending: false };
     const onSubmit = setup();
