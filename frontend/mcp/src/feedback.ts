@@ -33,6 +33,12 @@ const MAX_ISSUE_LINK_BODY_CHARS = 4_000;
 
 const SLACK_TIMEOUT_MS = 5_000;
 
+/**
+ * Most feedback one sender (a user, or a project's API key) delivers an hour.
+ * Held in memory, so each server process counts its own.
+ */
+export const FEEDBACK_PER_SENDER_PER_HOUR = 20;
+
 const FEEDBACK_TYPES = ["mcp", "product", "docs", "other"];
 const SENTIMENTS = ["positive", "neutral", "negative", "mixed"];
 const CATEGORIES = [
@@ -191,15 +197,43 @@ const MESSAGES = {
   sent: "Sent to the TraceRoot team.",
   off: "This TraceRoot server has no feedback channel set up, so nothing was sent to the team.",
   failed: "The feedback could not be delivered just now, so the team did not receive it.",
+  limited: `This sender has reached the limit of ${FEEDBACK_PER_SENDER_PER_HOUR} feedback messages an hour, so this one was not sent. Try again later.`,
 } as const;
 
 const LINK_NOTE =
   "Give the user github_issue_link: it opens a prefilled public issue they can read, edit and submit themselves.";
 
+const LINK_CUT_NOTE =
+  "The feedback was too long for the link, so the issue text is cut: tell the user to add the rest before submitting.";
+
+/** Counts each sender's deliveries per clock hour. */
+class HourlySenderCaps {
+  private hour = -1;
+  private readonly counts = new Map<string, number>();
+
+  take(key: string): boolean {
+    const hour = Math.floor(Date.now() / 3_600_000);
+    if (hour !== this.hour) {
+      this.hour = hour;
+      this.counts.clear();
+    }
+    const used = this.counts.get(key) ?? 0;
+    if (used >= FEEDBACK_PER_SENDER_PER_HOUR) return false;
+    this.counts.set(key, used + 1);
+    return true;
+  }
+}
+
+/** Who a delivery counts against: the user, else the project's key. */
+const senderKey = ({ identity }: Sender) =>
+  identity.user_id ? `user:${identity.user_id}` : `project:${identity.project_id}`;
+
 /**
  * Delivers feedback. One per process, shared by the per-request servers.
  */
 export class FeedbackDesk {
+  private readonly caps = new HourlySenderCaps();
+
   constructor(private readonly config: FeedbackConfig) {}
 
   /** Never throws: a delivery that fails is logged and reported in the receipt. */
@@ -209,18 +243,23 @@ export class FeedbackDesk {
     tally?: RedactionTally,
   ): Promise<FeedbackReceipt> {
     const clean = redactFeedback(feedback, tally);
-    const outcome = await this.postSlack(clean, sender);
+    const outcome = !this.config.slackWebhookUrl
+      ? "off"
+      : this.caps.take(senderKey(sender))
+        ? await this.postSlack(clean, sender)
+        : "limited";
     const link = clean.github_issue_link ? issueLink(clean, sender) : undefined;
     return {
       delivered: outcome === "sent",
-      ...(link ? { github_issue_link: link } : {}),
-      message: [MESSAGES[outcome], link && LINK_NOTE, CARRY_ON].filter(Boolean).join(" "),
+      ...(link ? { github_issue_link: link.url } : {}),
+      message: [MESSAGES[outcome], link && LINK_NOTE, link?.cut && LINK_CUT_NOTE, CARRY_ON]
+        .filter(Boolean)
+        .join(" "),
     };
   }
 
-  private async postSlack(feedback: Feedback, sender: Sender): Promise<"sent" | "off" | "failed"> {
-    const url = this.config.slackWebhookUrl;
-    if (!url) return "off";
+  private async postSlack(feedback: Feedback, sender: Sender): Promise<"sent" | "failed"> {
+    const url = this.config.slackWebhookUrl!;
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -232,20 +271,19 @@ export class FeedbackDesk {
       if (!response.ok) throw new Error(`status ${response.status}`);
       return "sent";
     } catch (error) {
-      logFailure("slack", error, feedback);
+      logFailure("slack", error);
       return "failed";
     }
   }
 }
 
-/** Enough to tell which feedback was lost, without who sent it. */
-function logFailure(destination: string, error: unknown, feedback: Feedback) {
+/** That a delivery failed and why; never the feedback text or who sent it. */
+function logFailure(destination: string, error: unknown) {
   console.warn(
     JSON.stringify({
       event: "mcp_feedback_delivery_failed",
       destination,
       error: error instanceof Error ? error.message : String(error),
-      summary: feedback.summary,
     }),
   );
 }
@@ -296,12 +334,12 @@ async function confirmedIdentity(
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
-export function issueTitle(feedback: Feedback): string {
-  return `[MCP feedback] ${oneLine(feedback.summary)}`;
-}
-
 // A public issue must not notify anyone a caller names: "@x" gets a zero-width space.
-const noMentions = (value: string) => value.replace(/@(?=[A-Za-z0-9])/g, "@​");
+const noMentions = (value: string) => value.replace(/@(?=[A-Za-z0-9])/g, "@\u200b");
+
+export function issueTitle(feedback: Feedback): string {
+  return noMentions(`[MCP feedback] ${oneLine(feedback.summary)}`);
+}
 
 const clientLabel = (client: Sender["client"]) =>
   client?.name ? [client.name, client.version].filter(Boolean).join(" ") : "an unnamed client";
@@ -326,14 +364,21 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   return noMentions([facts.join(" · "), ...sections, footer].join("\n\n"));
 }
 
-/** A link that opens the issue prefilled, for the user to read and submit themselves. */
-export function issueLink(feedback: Feedback, sender: Pick<Sender, "client">): string {
+/**
+ * A link that opens the issue prefilled, for the user to read and submit
+ * themselves. A body too long for the link is cut, and says so where it stops.
+ */
+export function issueLink(
+  feedback: Feedback,
+  sender: Pick<Sender, "client">,
+): { url: string; cut: boolean } {
   let body = issueBody(feedback, sender);
-  if (body.length > MAX_ISSUE_LINK_BODY_CHARS) {
-    body = `${body.slice(0, MAX_ISSUE_LINK_BODY_CHARS)}…`;
+  const cut = body.length > MAX_ISSUE_LINK_BODY_CHARS;
+  if (cut) {
+    body = `${body.slice(0, MAX_ISSUE_LINK_BODY_CHARS)}…\n\n_The feedback was cut here to fit the link; add the rest before submitting._`;
   }
   const query = new URLSearchParams({ title: issueTitle(feedback), body });
-  return `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`;
+  return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
 }
 
 /** The Slack post: everything, including who sent it. */

@@ -115,7 +115,10 @@ credential redaction above first. Then:
 
 The answer says what happened: `delivered: true` only when Slack accepted the
 post; with no webhook set, or when the post fails (logged as
-`mcp_feedback_delivery_failed`), it says the team did not receive it.
+`mcp_feedback_delivery_failed`, without the feedback text), it says the team
+did not receive it. Each sender (a user, or a project's API key) delivers at
+most 20 a clock hour, counted per server process; past that the answer says
+the limit was reached.
 
 ## Parity check
 
