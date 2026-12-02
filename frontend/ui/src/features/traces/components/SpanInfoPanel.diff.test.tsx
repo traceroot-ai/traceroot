@@ -477,8 +477,6 @@ describe("SpanInfoPanel in diff mode, a failed span's error box", () => {
           baseline: base,
           node: n,
           measured: true,
-          layout: "columns",
-          onLayoutChange: vi.fn(),
         }}
       />,
     );
