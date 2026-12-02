@@ -58,6 +58,7 @@ vi.mock("../hooks", () => ({
         id: "sig-1",
         detectorId: "det-1",
         detectorName: "Failure detector",
+        source: { kind: "detector" },
         title: "Missing conversion rate",
         status: "open",
         criteriaCovers: "A missing rate crashes currency conversion.",
