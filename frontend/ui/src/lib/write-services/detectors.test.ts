@@ -399,7 +399,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(tx.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(tx.detector.create).not.toHaveBeenCalled();
@@ -414,7 +414,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(root.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(root.auditLog.create).not.toHaveBeenCalled();
