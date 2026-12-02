@@ -1,5 +1,10 @@
-import { serve } from "@hono/node-server";
-import { createApp, parseAllowedHosts, parseVerificationTokens, parseListenPort } from "./app.js";
+import {
+  createApp,
+  listen,
+  parseAllowedHosts,
+  parseVerificationTokens,
+  parseListenPort,
+} from "./app.js";
 import { shouldServeAfterIssuerCheck } from "./issuer-check.js";
 import { parseOAuthConfig } from "./oauth.js";
 import { parseMaxResultChars } from "./server.js";
@@ -30,5 +35,5 @@ const app = createApp({
   googleConnectedAppsTokens: parseVerificationTokens(process.env.MCP_GOOGLE_CONNECTED_APPS_TOKENS),
 });
 
-serve({ fetch: app.fetch, port: PORT });
+listen(app, PORT);
 console.log(`TraceRoot MCP server listening on :${PORT}`);
