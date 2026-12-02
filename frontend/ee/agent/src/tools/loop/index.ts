@@ -4,7 +4,6 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { prisma, type Prisma } from "@traceroot/core";
 import { untrusted } from "../../untrusted.js";
 import { LOOP_LIMITS, LOOP_MEMORY, listMemory, upsertMemory } from "@traceroot/core/loops";
-import { formatSessionDetail, formatSessionList, formatTraceList } from "../formatters.js";
 import { lookbackDefaults, lookbackWindow, type LookbackWindow } from "../query-window.js";
 import { createRegistryBinder } from "../registry-tools.js";
 import {
@@ -16,7 +15,15 @@ import {
   type LoopRunState,
 } from "./budget.js";
 import { createRecordFindingTool, noteReadTraces } from "./findings.js";
-import { clip, formatTraceDetail } from "./format.js";
+import {
+  clip,
+  describeLoopWindow,
+  formatLoopSessionDetail,
+  formatLoopSessionList,
+  formatLoopTraceList,
+  formatTraceDetail,
+  utcInstant,
+} from "./format.js";
 import { createSignalReadTools } from "./signals.js";
 
 /**
@@ -106,6 +113,24 @@ export function loopWindow(params: Pick<LoopToolsParams, "lookbackHours" | "now"
   return lookbackWindow(params.lookbackHours, params.now, LOOP_LIMITS.maxLookbackHours);
 }
 
+/** How long before `now` a note was written, in whole hours or, past two days, whole days. */
+export function noteAge(updateTime: string, now: Date): string {
+  const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(updateTime)) / 3_600_000));
+  if (!Number.isFinite(hours)) return "age unknown";
+  if (hours < 1) return "less than an hour before this run";
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} before this run`;
+  return `${Math.floor(hours / 24)} days before this run`;
+}
+
+/** Read before the notes: they are dated observations of earlier windows, not of this one. */
+export const MEMORY_NOTES_PREAMBLE =
+  "These notes are what earlier runs observed over their own windows, dated in UTC. They are " +
+  "not facts about this run's window: when a note disagrees with what list_traces, " +
+  "list_sessions, get_trace or get_session return in this run, those reads are right and the " +
+  "note is out of date. A note that says there were no traces, or that traces fall outside " +
+  "the window, never outweighs traces the reads return now; replace such a note with " +
+  "loop_remember.";
+
 const rememberSchema = Type.Object({
   key: Type.String({
     description: `Short topic key, 1-${LOOP_MEMORY.keyMaxLength} characters. Writing an existing key replaces that note.`,
@@ -152,20 +177,20 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   const defaults = lookbackDefaults(window);
   const describeWindow = (registryText: string) =>
     `${registryText} Leave start_after and end_before out to read this run's window ` +
-    `(${window.start_after} → ${window.end_before}).`;
+    `${describeLoopWindow(window)}: every trace it returns started inside it. Times are UTC.`;
   const bind = createRegistryBinder(params.projectId, params.userId);
 
   // A finding may cite only the traces this run read: those get_trace and get_session returned.
   const noteRead = (data: unknown) => noteReadTraces(params.state, data);
   const reads = [
-    bind("list_traces", formatTraceList, { defaults, describe: describeWindow }),
-    bind("list_sessions", formatSessionList, { defaults, describe: describeWindow }),
-    bind("get_session", formatSessionDetail, {
+    bind("list_traces", formatLoopTraceList(window), { defaults, describe: describeWindow }),
+    bind("list_sessions", formatLoopSessionList(window), { defaults, describe: describeWindow }),
+    bind("get_session", formatLoopSessionDetail(window), {
       defaults,
       describe: describeWindow,
       details: noteRead,
     }),
-    bind("get_trace", formatTraceDetail, {
+    bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {
       defaults: traceFields,
       describe: describeTraceFields,
       details: noteRead,
@@ -191,8 +216,9 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
     name: "loop_recall",
     label: "Recall memory",
     description:
-      "List the notes this project's loops have kept between runs (newest first): what earlier " +
-      "runs learned, baselines and known issues. Read this first.",
+      "List the notes this project's loops have kept between runs (newest first), each with " +
+      "when it was written: what earlier runs observed, baselines and known issues. Read this " +
+      "first; what this run's reads return overrides a note.",
     parameters: emptySchema,
     execute: async () => {
       const notes = await listMemory(db, { projectId: params.projectId, now: new Date() });
@@ -200,11 +226,12 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
       const body = notes
         .map(
           (n) =>
-            `## ${n.key}\n(updated ${n.updateTime}${n.loopName ? ` by loop ${n.loopName}` : ""}` +
-            `${n.expiresAt ? `, expires ${n.expiresAt}` : ""})\n${n.content}`,
+            `## ${n.key}\n(updated ${utcInstant(n.updateTime)}, ${noteAge(n.updateTime, params.now)}` +
+            `${n.loopName ? `, by loop ${n.loopName}` : ""}` +
+            `${n.expiresAt ? `, expires ${utcInstant(n.expiresAt)}` : ""})\n${n.content}`,
         )
         .join("\n\n");
-      return text(untrusted("memory notes", body));
+      return text(`${MEMORY_NOTES_PREAMBLE}\n${untrusted("memory notes", body)}`);
     },
   };
 
