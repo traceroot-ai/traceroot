@@ -13,14 +13,25 @@ import type { InputSchema, ParamSchema } from "@traceroot-ai/tools";
 type AjvError = NonNullable<ReturnType<InstanceType<typeof Ajv>["compile"]>["errors"]>[number];
 
 // `format` is left to the API, which validates again; verbose errors carry the
-// value and the schema each one is about.
-const ajv = new Ajv({
+// value and the schema each one is about. Every call is checked first by a
+// validator that stops at the first error, which costs little whatever the
+// size of the arguments; only arguments small enough to explain in full are
+// then checked again for every error.
+const ajvOptions = {
   strict: false,
-  allErrors: true,
   verbose: true,
   validateFormats: false,
   validateSchema: false,
-});
+} as const;
+const firstErrorAjv = new Ajv({ ...ajvOptions, allErrors: false });
+const allErrorsAjv = new Ajv({ ...ajvOptions, allErrors: true });
+
+/**
+ * Largest arguments (JSON characters) checked for every error. Reporting every
+ * error keeps each one with its value and schema, so its cost grows with the
+ * input; past this, only the first error is reported.
+ */
+const MAX_FULLY_EXPLAINED_CHARS = 16 * 1024;
 
 /** Keys a client sometimes wraps the real arguments in. */
 const WRAPPER_KEYS = ["arguments", "params", "input", "args"];
@@ -53,9 +64,19 @@ export function argumentChecker(
   schema: InputSchema,
   hidden: ReadonlySet<string>,
 ): (raw: unknown) => ArgumentCheck {
-  const validate = ajv.compile(schema);
-  const issuesOf = (args: unknown): Issue[] =>
-    validate(args) ? [] : explain(validate.errors ?? [], hidden);
+  const firstError = firstErrorAjv.compile(schema);
+  const allErrors = allErrorsAjv.compile(schema);
+  const issuesOf = (args: unknown): Issue[] => {
+    if (firstError(args)) return [];
+    if ((JSON.stringify(args) ?? "").length > MAX_FULLY_EXPLAINED_CHARS) {
+      return [
+        ...explain(firstError.errors ?? [], hidden),
+        { path: "", message: "the arguments are too large to list every problem; fix this one" },
+      ];
+    }
+    allErrors(args);
+    return explain(allErrors.errors ?? [], hidden);
+  };
   return (raw) => {
     const args = raw ?? {};
     const issues = issuesOf(args);
@@ -121,28 +142,37 @@ function wrappedArguments(
  */
 const MAX_EXPLAINED_PLACES = 20;
 
+/** Most problems listed in one refusal. */
+const MAX_LISTED_ISSUES = 20;
+
 function explain(errors: readonly AjvError[], hidden: ReadonlySet<string>): Issue[] {
   const { kept, more } = firstPlaces(errors);
   const issues = pickUnionBranches(dropTypeFollowUps(kept)).map((error) =>
     "keyword" in error ? issueOf(error, hidden) : error,
   );
+  const listed = issues.slice(0, MAX_LISTED_ISSUES);
+  const unlisted = issues.length - listed.length;
+  if (unlisted > 0) listed.push({ path: "", message: `and ${plural(unlisted, "more problem")}` });
   if (more > 0) {
-    issues.push({ path: "", message: `and problems in ${more} more place(s), not listed` });
+    listed.push({ path: "", message: `and problems in ${plural(more, "more place")}, not listed` });
   }
-  return issues;
+  return listed;
 }
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /**
  * The errors in the first MAX_EXPLAINED_PLACES places, in ajv's order, and how
- * many places were left out. A place is the first two path segments
- * (`/filters/5`), so a union and all its branches' errors stay together.
+ * many places were left out. A place is the path up to the first list index,
+ * wherever it is (`/filters/5`, `/spec/filters/5`), so each list item is one
+ * place and a union and all its branches' errors stay together.
  */
 function firstPlaces(errors: readonly AjvError[]): { kept: AjvError[]; more: number } {
   const places = new Set<string>();
   const skipped = new Set<string>();
   const kept: AjvError[] = [];
   for (const error of errors) {
-    const place = error.instancePath.split("/").slice(0, 3).join("/");
+    const place = placeOf(error.instancePath);
     if (!places.has(place)) {
       if (places.size >= MAX_EXPLAINED_PLACES) {
         skipped.add(place);
@@ -153,6 +183,13 @@ function firstPlaces(errors: readonly AjvError[]): { kept: AjvError[]; more: num
     kept.push(error);
   }
   return { kept, more: skipped.size };
+}
+
+/** `/spec/filters/5/value` -> `/spec/filters/5`; a path with no list index is its own place. */
+function placeOf(instancePath: string): string {
+  const segments = instancePath.split("/");
+  const index = segments.findIndex((segment, i) => i > 0 && /^\d+$/.test(segment));
+  return index === -1 ? instancePath : segments.slice(0, index + 1).join("/");
 }
 
 /** A value of the wrong type also fails its enum and the like; the type error says it all. */

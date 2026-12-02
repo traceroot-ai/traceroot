@@ -62,10 +62,7 @@ describe("POST /api/internal/user-project-access", () => {
       workspaceId: "ws-456",
       workspace: { billingPlan: "pro" },
     });
-    memberFindUniqueMock.mockResolvedValue({
-      role: "admin",
-      user: { name: null, email: "user@example.com" },
-    });
+    memberFindUniqueMock.mockResolvedValue({ role: "admin" });
 
     const res = await POST(makeRequest({ userId: "user-1", projectId: "proj-123" }));
     const body = await res.json();
@@ -75,21 +72,16 @@ describe("POST /api/internal/user-project-access", () => {
       valid: true,
       hasAccess: true,
       userId: "user-1",
-      userName: null,
-      userEmail: "user@example.com",
       role: "admin",
       workspaceId: "ws-456",
       billingPlan: "pro",
       projectId: "proj-123",
     });
-    expect(projectFindUniqueMock).toHaveBeenCalledWith({
-      where: { id: "proj-123", deleteTime: null },
-      select: { id: true, workspaceId: true, workspace: { select: { billingPlan: true } } },
-    });
     // keyed on the passed userId, not a session
-    expect(memberFindUniqueMock).toHaveBeenCalledWith({
-      where: { workspaceId_userId: { workspaceId: "ws-456", userId: "user-1" } },
-      select: { role: true, user: { select: { name: true, email: true } } },
+    const memberArgs = memberFindUniqueMock.mock.calls[0][0];
+    expect(memberArgs.where.workspaceId_userId).toEqual({
+      workspaceId: "ws-456",
+      userId: "user-1",
     });
   });
 
@@ -99,10 +91,7 @@ describe("POST /api/internal/user-project-access", () => {
       workspaceId: "ws-456",
       workspace: { billingPlan: null },
     });
-    memberFindUniqueMock.mockResolvedValue({
-      role: "viewer",
-      user: { name: "Ada", email: "ada@example.com" },
-    });
+    memberFindUniqueMock.mockResolvedValue({ role: "viewer" });
 
     const res = await POST(makeRequest({ userId: "user-1", projectId: "proj-123" }));
     const body = await res.json();

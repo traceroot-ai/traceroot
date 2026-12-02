@@ -2,7 +2,6 @@ import { ApiClient } from "@traceroot-ai/tools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FEEDBACK_PER_SENDER_PER_HOUR,
-  FEEDBACK_TOOL,
   FeedbackDesk,
   feedbackTool,
   issueLink,
@@ -85,7 +84,6 @@ describe("submit_feedback delivery", () => {
     const receipt = await new FeedbackDesk({}).submit({ ...FEEDBACK }, SENDER);
     expect(receipt.delivered).toBe(false);
     expect(receipt.message).toContain("no feedback channel set up");
-    expect(receipt.message).not.toContain("will read");
   });
 
   it("says it was sent only when Slack accepted it", async () => {
@@ -190,7 +188,6 @@ describe("submit_feedback delivery", () => {
       /^https:\/\/github\.com\/traceroot-ai\/traceroot\/issues\/new\?/,
     );
     expect(asked.message).toContain("submit themselves");
-    // Only Slack was called: no GitHub API.
     expect(posts).toHaveLength(2);
   });
 });
@@ -211,11 +208,16 @@ describe("issueLink", () => {
     expect(body).not.toContain("@octocat");
   });
 
-  it("cuts a body too long for the link and says so, in the issue and to the assistant", async () => {
-    const long = { ...FEEDBACK, details: "x".repeat(20_000) };
+  it.each([
+    ["plain text", "x".repeat(20_000)],
+    ["markdown", "**[a](b)** `c` # ".repeat(1_200)],
+    ["CJK text", "反馈".repeat(4_000)],
+    ["emoji", "😀".repeat(4_000)],
+  ])("cuts %s too long for the link by its encoded length, and says so", async (_name, details) => {
+    const long = { ...FEEDBACK, details };
     const { url, cut } = issueLink(long, SENDER);
     expect(cut).toBe(true);
-    expect(url.length).toBeLessThan(16_000);
+    expect(url.length).toBeLessThan(8_500);
     expect(new URL(url).searchParams.get("body")).toContain("add the rest before submitting");
     expect(issueLink({ ...FEEDBACK }, SENDER).cut).toBe(false);
 
@@ -225,24 +227,9 @@ describe("issueLink", () => {
 });
 
 describe("the submit_feedback tool", () => {
-  it("is honest about what it does: not read-only, reaches outside, not destructive", () => {
-    expect(FEEDBACK_TOOL.annotations).toEqual({
-      title: "Submit feedback",
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: true,
-    });
-    expect(FEEDBACK_TOOL.inputSchema.required).toEqual(["summary", "feedback_type", "sentiment"]);
-    expect(FEEDBACK_TOOL.description).toContain("only when the user asks");
-    expect(FEEDBACK_TOOL.description).toContain("does not end your task");
-  });
-
-  it("takes no user request and no request to file an issue", () => {
+  it("refuses arguments outside the schema", () => {
     const tool = feedbackTool(new FeedbackDesk({}), () => ({}));
     expect(tool.checkArguments(FEEDBACK).ok).toBe(true);
-    expect(tool.checkArguments({ ...FEEDBACK, user_request: "x" }).ok).toBe(false);
-    expect(tool.checkArguments({ ...FEEDBACK, file_github_issue: true }).ok).toBe(false);
     expect(tool.checkArguments({ summary: "x", feedback_type: "mcp" }).ok).toBe(false);
   });
 

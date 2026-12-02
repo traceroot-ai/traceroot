@@ -85,10 +85,6 @@ class AuthResult:
     scope: ApiKeyScope | None = None
     kind: Literal["api_key", "user", "oauth"] = "api_key"
     user_id: str | None = None
-    # The person behind ``user_id``, as the access route reported them. Optional:
-    # only attribution reads them, so an older control plane leaves them None.
-    user_name: str | None = None
-    user_email: str | None = None
     # Reserved for the Epic B guardrails layer (role-based authorization); no
     # consumer reads it yet, so a new reader need not hunt for one.
     role: str | None = None
@@ -214,8 +210,8 @@ def project_auth_result(
     """Turn a project-access answer into the project-scoped result for a person.
 
     The one reading of the control plane's ``{hasAccess, projectId, workspaceId,
-    billingPlan, role, userId?, userName?, userEmail?}`` body, shared by the
-    session-token, CLI-token and OAuth flows.
+    billingPlan, role, userId?}`` body, shared by the session-token, CLI-token
+    and OAuth flows.
 
     Args:
         data (dict): The ``valid: true`` body from :func:`post_internal_auth`.
@@ -269,8 +265,6 @@ def project_auth_result(
         ingestion_blocked=True,
         role=role,
         user_id=user_id,
-        user_name=data.get("userName"),
-        user_email=data.get("userEmail"),
         session_id=session_id,
     )
 
