@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SignalSource } from "@traceroot/core/signals";
 
 const layoutMocks = vi.hoisted(() => ({
@@ -11,7 +11,7 @@ const layoutMocks = vi.hoisted(() => ({
   loopsEnabled: true,
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: false,
     setAiPanelOpen: layoutMocks.setAiPanelOpen,
@@ -311,8 +311,10 @@ describe("SignalDetailPanel provenance", () => {
       loopName: "Coding agents",
     };
     renderPanel();
-    const link = screen.getByRole("link", { name: /Found by loop Coding agents/ });
+    const link = screen.getByRole("link", { name: "Found by loop Coding agents" });
     expect(link.getAttribute("href")).toBe("/projects/proj-1/loops/loop-1");
+    // Styled as the run links beside it.
+    expect(link.className).toContain("text-foreground");
     // The runs that found it are read for that Loop.
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
@@ -336,7 +338,7 @@ describe("SignalDetailPanel provenance", () => {
     renderPanel();
     expect(screen.getByText("Found by loop Coding agents")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Found by loop/ })).toBeNull();
-    expect(screen.queryByText(/Seen in/)).toBeNull();
+    expect(screen.queryByText(/seen in/)).toBeNull();
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
       "loop-1",
@@ -443,7 +445,11 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     const summary = screen.getByText(
       (_, el) => el?.tagName === "P" && /^3 example traces/.test(el.textContent ?? ""),
     );
-    expect(summary.textContent).toContain("A loop cites up to 20 example traces per finding.");
+    // The cap is the count's title, not a line of its own.
+    expect(summary.textContent).not.toContain("A loop cites");
+    expect(within(summary).getByText("3").getAttribute("title")).toBe(
+      "A loop cites up to 20 example traces per finding.",
+    );
     expect(screen.queryByText(/affected/)).toBeNull();
     expect(screen.queryByText(/%/)).toBeNull();
     expect(chart.rows).toEqual([
