@@ -1341,7 +1341,7 @@ widget-spec-parity test guards the two against structural drift.",
       "readOnlyHint": false,
       "title": "Submit feedback",
     },
-    "description": "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. Use it when something got in your way, was missing or wrong, or worked well, or when the user asks you to send feedback. Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
+    "description": "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. Use it only when the user asks you to send feedback; you may suggest it when something got in your way, but send nothing without their go-ahead. Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1376,16 +1376,16 @@ widget-spec-parity test guards the two against structural drift.",
           ],
           "type": "string",
         },
-        "file_github_issue": {
-          "default": false,
-          "description": "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields except user_request, and never who sent it.",
-          "type": "boolean",
-        },
         "friction_points": {
           "description": "Short bullet points on what was confusing, broken, slow or missing. Quote the tool, parameter or error text.",
           "maxLength": 2000,
           "minLength": 1,
           "type": "string",
+        },
+        "github_issue_link": {
+          "default": false,
+          "description": "Set true only when the user wants a public GitHub issue: the answer then carries a link that opens a prefilled issue in traceroot-ai/traceroot for the user to read and submit themselves. The issue carries the feedback fields, never who sent it.",
+          "type": "boolean",
         },
         "sentiment": {
           "description": ""negative" for something broken or blocking, "mixed" for mostly fine with a concrete problem, "neutral" for a suggestion, "positive" for something that worked well. Praise is as welcome as problems.",
@@ -1421,12 +1421,6 @@ widget-spec-parity test guards the two against structural drift.",
           },
           "maxItems": 50,
           "type": "array",
-        },
-        "user_request": {
-          "description": "A short paraphrase of what the user asked for, with no names, personal data or trace contents. Sent to the TraceRoot team only, never in a public issue.",
-          "maxLength": 1000,
-          "minLength": 1,
-          "type": "string",
         },
       },
       "required": [

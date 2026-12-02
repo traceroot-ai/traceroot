@@ -1,13 +1,16 @@
 /**
  * `submit_feedback`: a tool this server implements itself (not a registry
- * tool) that sends an assistant's feedback to the TraceRoot team. Every
- * destination is best effort, so the call always answers `received: true`:
+ * tool) that sends feedback the user asked to send to the TraceRoot team.
  *
- * - Slack (MCP_FEEDBACK_SLACK_WEBHOOK_URL): every submission, with who sent
- *   it (identity, project, client).
- * - GitHub (MCP_FEEDBACK_GITHUB_*): a public issue, only when the caller sets
- *   `file_github_issue`, labelled for triage, with no identity, project or
- *   `user_request` in it.
+ * - It is delivered only for a confirmed caller: the backend's credential
+ *   check must name who is sending it, or nothing is sent.
+ * - Slack (MCP_FEEDBACK_SLACK_WEBHOOK_URL) is the one destination, with who
+ *   sent it (identity, project, client). Unset, nothing is sent, and the
+ *   answer says so.
+ * - A public GitHub issue is never filed by the server. When the user wants
+ *   one, the answer carries a link that opens a prefilled issue in
+ *   traceroot-ai/traceroot for them to read and submit themselves, with no
+ *   identity or project in it.
  *
  * Free text goes through the same credential redaction as tool results before
  * it goes anywhere.
@@ -15,7 +18,6 @@
 import type { ApiClient, InputSchema, ToolAnnotations } from "@traceroot-ai/tools";
 import { escapeMrkdwn } from "@traceroot/slack/block-kit";
 import { PROBE_PATH } from "./credential-check.js";
-import { GitHubIssues, parseGitHubAppConfig, type GitHubAppConfig } from "./github-issues.js";
 import type { RedactionTally } from "@traceroot/core/capture-policy";
 import { REDACTED_KEYS_FIELD, redactCredentials } from "./redaction.js";
 import type { McpTool, McpToolResult } from "./tool.js";
@@ -23,13 +25,11 @@ import { argumentChecker } from "./validate.js";
 
 export const FEEDBACK_TOOL_NAME = "submit_feedback";
 
-/**
- * GitHub issues a day (UTC), per identity and in total. Held in memory, so
- * each server process counts its own and a restart starts again from zero.
- * Slack is not capped.
- */
-export const ISSUES_PER_IDENTITY_PER_DAY = 3;
-export const ISSUES_PER_DAY = 30;
+/** Where a prefilled issue is opened. */
+export const FEEDBACK_REPO = "traceroot-ai/traceroot";
+
+/** Longest prefilled issue body; GitHub refuses very long `issues/new` URLs. */
+const MAX_ISSUE_LINK_BODY_CHARS = 4_000;
 
 const SLACK_TIMEOUT_MS = 5_000;
 
@@ -51,7 +51,6 @@ const CATEGORIES = [
 const TEXT_FIELDS = [
   ["friction_points", "Friction points"],
   ["suggested_improvement", "Suggested improvement"],
-  ["user_request", "User request"],
   ["details", "Details"],
 ] as const;
 
@@ -104,16 +103,12 @@ const INPUT_SCHEMA: InputSchema = {
       "The one concrete change that would help most, if you can name one.",
       2000,
     ),
-    user_request: text(
-      "A short paraphrase of what the user asked for, with no names, personal data or trace contents. Sent to the TraceRoot team only, never in a public issue.",
-      1000,
-    ),
     details: text("Anything else that helps, as short bullet points.", 4000),
-    file_github_issue: {
+    github_issue_link: {
       type: "boolean",
       default: false,
       description:
-        "Also file the feedback as a PUBLIC GitHub issue in traceroot-ai/traceroot. Set true only when the user asked for an issue, or after you showed the user the exact issue text and they agreed. The issue carries the feedback fields except user_request, and never who sent it.",
+        "Set true only when the user wants a public GitHub issue: the answer then carries a link that opens a prefilled issue in traceroot-ai/traceroot for the user to read and submit themselves. The issue carries the feedback fields, never who sent it.",
     },
   },
   required: ["summary", "feedback_type", "sentiment"],
@@ -126,11 +121,11 @@ export const FEEDBACK_TOOL = {
   title: "Submit feedback",
   description:
     "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. " +
-    "Use it when something got in your way, was missing or wrong, or worked well, or when the user asks you to send feedback. " +
+    "Use it only when the user asks you to send feedback; you may suggest it when something got in your way, but send nothing without their go-ahead. " +
     "Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. " +
     "It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
   inputSchema: INPUT_SCHEMA,
-  // Not read-only: it posts outside TraceRoot (Slack, and a GitHub issue on request).
+  // Not read-only: it posts outside TraceRoot (to the team's Slack).
   annotations: {
     title: "Submit feedback",
     readOnlyHint: false,
@@ -149,9 +144,8 @@ export interface Feedback {
   tools_used?: string[];
   friction_points?: string;
   suggested_improvement?: string;
-  user_request?: string;
   details?: string;
-  file_github_issue?: boolean;
+  github_issue_link?: boolean;
 }
 
 /** Who sent feedback, per the backend's credential check. Unknown fields are null. */
@@ -166,23 +160,19 @@ export interface Identity {
 
 export interface Sender {
   identity: Identity;
-  /** Counts this sender's issues: the user when known, else the credential's hash. */
-  capKey: string;
   client?: { name?: string; version?: string };
 }
 
-export type IssueSkippedReason = "github_not_configured" | "daily_limit_reached" | "github_error";
-
 export interface FeedbackReceipt {
-  received: true;
-  github_issue_url?: string;
-  github_issue_skipped_reason?: IssueSkippedReason;
+  /** Whether the TraceRoot team received it. */
+  delivered: boolean;
+  /** A prefilled public issue for the user to submit, when they asked for one. */
+  github_issue_link?: string;
   message: string;
 }
 
 export interface FeedbackConfig {
   slackWebhookUrl?: string;
-  github?: GitHubAppConfig;
 }
 
 /** The feedback destinations from the environment; unset ones are off. */
@@ -191,102 +181,59 @@ export function parseFeedbackConfig(
 ): FeedbackConfig {
   return {
     slackWebhookUrl: env.MCP_FEEDBACK_SLACK_WEBHOOK_URL?.trim() || undefined,
-    github: parseGitHubAppConfig(env),
   };
 }
 
-const RECEIVED =
-  "Thanks, the TraceRoot team will read this feedback. Submitting feedback does not end your task: keep going and finish the user's request with the other tools.";
+const CARRY_ON =
+  "Submitting feedback does not end your task: keep going and finish the user's request with the other tools.";
 
-/** The per-day GitHub issue counts. Counting is synchronous, so two calls cannot both take the last slot. */
-class DailyIssueCaps {
-  private day = "";
-  private total = 0;
-  private readonly perSender = new Map<string, number>();
+const MESSAGES = {
+  sent: "Sent to the TraceRoot team.",
+  off: "This TraceRoot server has no feedback channel set up, so nothing was sent to the team.",
+  failed: "The feedback could not be delivered just now, so the team did not receive it.",
+} as const;
 
-  take(key: string): boolean {
-    const today = new Date().toISOString().slice(0, 10);
-    if (today !== this.day) {
-      this.day = today;
-      this.total = 0;
-      this.perSender.clear();
-    }
-    const mine = this.perSender.get(key) ?? 0;
-    if (this.total >= ISSUES_PER_DAY || mine >= ISSUES_PER_IDENTITY_PER_DAY) return false;
-    this.total += 1;
-    this.perSender.set(key, mine + 1);
-    return true;
-  }
-
-  /** Give back a slot whose issue was not filed. */
-  release(key: string): void {
-    this.total = Math.max(0, this.total - 1);
-    this.perSender.set(key, Math.max(0, (this.perSender.get(key) ?? 1) - 1));
-  }
-}
+const LINK_NOTE =
+  "Give the user github_issue_link: it opens a prefilled public issue they can read, edit and submit themselves.";
 
 /**
- * Delivers feedback. One per process: it holds the issue caps and the cached
- * GitHub token, so it outlives the per-request servers.
+ * Delivers feedback. One per process, shared by the per-request servers.
  */
 export class FeedbackDesk {
-  private readonly github?: GitHubIssues;
-  private readonly caps = new DailyIssueCaps();
+  constructor(private readonly config: FeedbackConfig) {}
 
-  constructor(private readonly config: FeedbackConfig) {
-    if (config.github) this.github = new GitHubIssues(config.github);
-  }
-
-  /** Never throws: a destination that fails is logged and skipped. */
+  /** Never throws: a delivery that fails is logged and reported in the receipt. */
   async submit(
     feedback: Feedback,
     sender: Sender,
     tally?: RedactionTally,
   ): Promise<FeedbackReceipt> {
     const clean = redactFeedback(feedback, tally);
-    const receipt: FeedbackReceipt = { received: true, message: RECEIVED };
-    if (clean.file_github_issue) {
-      const filed = await this.fileIssue(clean, sender);
-      if (filed.url) receipt.github_issue_url = filed.url;
-      else receipt.github_issue_skipped_reason = filed.skipped;
-    }
-    await this.postSlack(clean, sender, receipt);
-    return receipt;
+    const outcome = await this.postSlack(clean, sender);
+    const link = clean.github_issue_link ? issueLink(clean, sender) : undefined;
+    return {
+      delivered: outcome === "sent",
+      ...(link ? { github_issue_link: link } : {}),
+      message: [MESSAGES[outcome], link && LINK_NOTE, CARRY_ON].filter(Boolean).join(" "),
+    };
   }
 
-  private async fileIssue(
-    feedback: Feedback,
-    sender: Sender,
-  ): Promise<
-    { url: string; skipped?: undefined } | { url?: undefined; skipped: IssueSkippedReason }
-  > {
-    if (!this.github) return { skipped: "github_not_configured" };
-    if (!this.caps.take(sender.capKey)) return { skipped: "daily_limit_reached" };
-    try {
-      return {
-        url: await this.github.fileOrComment(issueTitle(feedback), issueBody(feedback, sender)),
-      };
-    } catch (error) {
-      this.caps.release(sender.capKey);
-      logFailure("github", error, feedback);
-      return { skipped: "github_error" };
-    }
-  }
-
-  private async postSlack(feedback: Feedback, sender: Sender, receipt: FeedbackReceipt) {
+  private async postSlack(feedback: Feedback, sender: Sender): Promise<"sent" | "off" | "failed"> {
     const url = this.config.slackWebhookUrl;
-    if (!url) return;
+    if (!url) return "off";
     try {
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: slackText(feedback, sender, receipt) }),
+        body: JSON.stringify({ text: slackText(feedback, sender) }),
         signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
       });
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new Error(`status ${response.status}`);
+      return "sent";
     } catch (error) {
       logFailure("slack", error, feedback);
+      return "failed";
     }
   }
 }
@@ -330,15 +277,21 @@ export function identityOf(body: unknown): Identity {
   };
 }
 
-export const UNKNOWN_IDENTITY: Identity = identityOf(undefined);
-
-/** The caller's identity from the credential check; all null when it cannot be read. */
-async function lookUpIdentity(client: ApiClient, signal?: AbortSignal): Promise<Identity> {
+/**
+ * The caller's identity from the credential check, or undefined when the check
+ * did not answer or named no caller: then nothing is sent.
+ */
+async function confirmedIdentity(
+  client: ApiClient,
+  signal?: AbortSignal,
+): Promise<Identity | undefined> {
+  let identity: Identity;
   try {
-    return identityOf(await client.request("get", PROBE_PATH, { signal }));
+    identity = identityOf(await client.request("get", PROBE_PATH, { signal }));
   } catch {
-    return UNKNOWN_IDENTITY;
+    return undefined;
   }
+  return identity.kind && identity.project_id ? identity : undefined;
 }
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -353,7 +306,7 @@ const noMentions = (value: string) => value.replace(/@(?=[A-Za-z0-9])/g, "@​")
 const clientLabel = (client: Sender["client"]) =>
   client?.name ? [client.name, client.version].filter(Boolean).join(" ") : "an unnamed client";
 
-/** The public issue: the feedback and the assistant, never who sent it, their project or their request. */
+/** The public issue text: the feedback and the assistant, never who sent it or their project. */
 export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): string {
   const facts = [
     `**Type:** ${feedback.feedback_type}`,
@@ -365,8 +318,7 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   ].filter(Boolean);
   const sections = [
     `### Summary\n\n${feedback.summary}`,
-    // user_request stays out: what the user asked for describes their own work.
-    ...TEXT_FIELDS.filter(([field]) => feedback[field] && field !== "user_request").map(
+    ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
       ([field, heading]) => `### ${heading}\n\n${feedback[field]}`,
     ),
   ];
@@ -374,8 +326,18 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   return noMentions([facts.join(" · "), ...sections, footer].join("\n\n"));
 }
 
+/** A link that opens the issue prefilled, for the user to read and submit themselves. */
+export function issueLink(feedback: Feedback, sender: Pick<Sender, "client">): string {
+  let body = issueBody(feedback, sender);
+  if (body.length > MAX_ISSUE_LINK_BODY_CHARS) {
+    body = `${body.slice(0, MAX_ISSUE_LINK_BODY_CHARS)}…`;
+  }
+  const query = new URLSearchParams({ title: issueTitle(feedback), body });
+  return `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`;
+}
+
 /** The Slack post: everything, including who sent it. */
-export function slackText(feedback: Feedback, sender: Sender, receipt: FeedbackReceipt): string {
+export function slackText(feedback: Feedback, sender: Sender): string {
   const e = escapeMrkdwn;
   const { identity } = sender;
   const who =
@@ -399,9 +361,7 @@ export function slackText(feedback: Feedback, sender: Sender, receipt: FeedbackR
     ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
       ([field, heading]) => `*${heading}:*\n${e(feedback[field] ?? "")}`,
     ),
-    receipt.github_issue_url && `*GitHub issue:* ${receipt.github_issue_url}`,
-    receipt.github_issue_skipped_reason &&
-      `*GitHub issue not filed:* ${receipt.github_issue_skipped_reason}`,
+    feedback.github_issue_link && "*The user asked for a public GitHub issue link.*",
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -412,20 +372,26 @@ export function slackText(feedback: Feedback, sender: Sender, receipt: FeedbackR
  */
 export function feedbackTool(
   desk: FeedbackDesk,
-  caller: () => { credentialHash: string; client?: Sender["client"] },
+  caller: () => { client?: Sender["client"] },
 ): McpTool {
   return {
     ...FEEDBACK_TOOL,
     checkArguments: argumentChecker(FEEDBACK_TOOL_NAME, INPUT_SCHEMA, new Set()),
     execute: async (args, { client, signal }): Promise<McpToolResult> => {
-      const { credentialHash, client: peer } = caller();
-      const identity = await lookUpIdentity(client, signal);
-      // A user's OAuth grants share one count; a key, or an unknown caller, counts alone.
-      const capKey = identity.user_id ? `user:${identity.user_id}` : `credential:${credentialHash}`;
+      const identity = await confirmedIdentity(client, signal);
+      if (!identity) {
+        const text =
+          "The feedback was not sent: TraceRoot could not confirm who is sending it just now. Try again in a moment.";
+        return {
+          content: [{ type: "text", text }],
+          isError: true,
+          report: { isError: true, resultChars: text.length, truncated: false, redactions: 0 },
+        };
+      }
       const tally = { redactions: 0 };
       const receipt = await desk.submit(
         args as unknown as Feedback,
-        { identity, capKey, client: peer },
+        { identity, client: caller().client },
         tally,
       );
       const resultText = JSON.stringify(receipt);

@@ -22,9 +22,9 @@ import {
 const READABLE =
   "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
 
-// The one thing an assistant can send out, through the MCP server's submit_feedback tool.
-const FEEDBACK =
-  "Send feedback to the traceroot team and, when you ask, file a public GitHub issue";
+// The one thing an assistant can send out, through the MCP server's submit_feedback
+// tool, and what goes with it.
+const FEEDBACK = "Send feedback you ask it to send to the traceroot team, with your name and email";
 
 // Step two: confirm. The page says who is asking (and who vouches for it), who
 // is granting (the signed-in account), exactly what is granted (one project,
