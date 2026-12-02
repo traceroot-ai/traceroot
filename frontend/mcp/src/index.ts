@@ -1,5 +1,4 @@
-import { serve } from "@hono/node-server";
-import { createApp, parseAllowedHosts, parseListenPort } from "./app.js";
+import { createApp, listen, parseAllowedHosts, parseListenPort } from "./app.js";
 
 const MCP_SERVICE_URL = process.env.MCP_SERVICE_URL || "http://localhost:8200";
 const PORT = parseListenPort(MCP_SERVICE_URL);
@@ -10,5 +9,5 @@ const app = createApp({
   allowedHosts: parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS),
 });
 
-serve({ fetch: app.fetch, port: PORT });
+listen(app, PORT);
 console.log(`TraceRoot MCP server listening on :${PORT}`);
