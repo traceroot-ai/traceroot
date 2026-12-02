@@ -84,7 +84,6 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-6", "gpt-5.6-sol"),
     ("openai/gpt-5.6-sol", "gpt-5.6-sol"),
     ("azure/gpt-5.6-sol", "gpt-5.6-sol"),
-    ("global.openai.gpt-5.6-sol", "gpt-5.6-sol"),
     ("gpt-5.6-sol-2026-07-09", "gpt-5.6-sol"),
     # gpt-5.6 is the provider-documented alias for gpt-5.6-sol.
     ("gpt-5.6", "gpt-5.6-sol"),
@@ -570,17 +569,32 @@ class TestGpt61TerraModelIds:
         )
 
 
+# Hosts that still bill the previous rate, so the row must not price their IDs.
+GPT_5_6_SOL_NON_MATCHES = [
+    ("gpt-5.6-sol", "global.openai.gpt-5.6-sol"),
+]
+
+
 class TestGpt56SolPublishedPrices:
     """Ratio checks alone let a wrong base price stay internally consistent and
-    pass — gpt-5.6-sol was billed at $5/$30 per 1M tokens against a
-    published $4/$20 for months with TestGpt56CachePricing green throughout.
-    Assert the absolute, provider-published rate directly.
+    pass. Assert the absolute, provider-published rate directly
+    (OpenAI's standard tier: $5 input, $30 output, $0.50 cache read, $6.25
+    cache write per 1M tokens).
     """
 
-    def test_input_and_output_match_published_rate(self, real_cache):
+    def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gpt-5.6-sol")
-        assert entry["prices"]["input"] == pytest.approx(4e-6)  # $4 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(2e-5)  # $20 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(5e-6)  # $5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(3e-5)  # $30 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-7)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(6.25e-6)  # $6.25 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_5_6_SOL_NON_MATCHES)
+    def test_pattern_does_not_absorb_ids_billed_at_another_rate(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 # (pattern owner, id it must not absorb): sibling ids the pattern must leave unmatched.
