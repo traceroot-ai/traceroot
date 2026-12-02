@@ -310,8 +310,6 @@ describe("SpanInfoPanel in diff mode, at the trace root", () => {
           baseline: BASELINE,
           node: null,
           measured: true,
-          layout: "columns",
-          onLayoutChange: vi.fn(),
         }}
       />,
     );
