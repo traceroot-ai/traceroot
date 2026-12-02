@@ -23,7 +23,7 @@ import {
 import { ROOT_SPAN_NAME, turnTraceId, type AgentTraceMeta } from "./self-trace.js";
 import { getSession, type SessionManager } from "./session.js";
 import { newLoopRunState, type LoopRunState } from "./tools/loop/budget.js";
-import { describeLoopWindow } from "./tools/loop/format.js";
+import { describeLoopWindow } from "./tools/query-window.js";
 import { createLoopTools, loopWindow } from "./tools/loop/index.js";
 
 /**
