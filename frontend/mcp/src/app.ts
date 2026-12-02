@@ -14,7 +14,7 @@ import {
 import { createServer, type ServerConfig } from "./server.js";
 
 /** Largest request body `/mcp` accepts. */
-export const MAX_REQUEST_BYTES = 1024 * 1024;
+export const MAX_REQUEST_BYTES = 64 * 1024;
 
 export interface AppConfig extends ServerConfig {
   /** Hostnames the endpoint answers to (DNS-rebinding protection); unset allows any. */

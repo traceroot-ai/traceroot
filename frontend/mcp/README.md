@@ -70,7 +70,10 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   secret URL query parameters and passwords, and values that are credentials on
   their own (`Bearer …`, `sk-…`, private keys). The object that lost a value
   lists the keys in `_redactedKeys`. The rule is the shared capture policy,
-  `frontend/packages/core/src/lib/capture-policy.ts`.
+  `frontend/packages/core/src/lib/capture-policy.ts`. A `run_sql` column is
+  judged by its name, so a credential selected under a neutral alias
+  (`SELECT metadata['api_key'] AS k`) is returned unless its value is a
+  credential on its own.
 
 ## Telemetry
 
