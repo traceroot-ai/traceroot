@@ -113,10 +113,46 @@ function wrappedArguments(
   return isPlainObject(inner) ? { key: key!, inner } : undefined;
 }
 
+/**
+ * The most places (a top-level argument, or one item of an argument's list)
+ * whose errors are explained. Explaining is not linear in the number of errors
+ * (each union looks through the rest), so a few kilobytes of bad list items
+ * would otherwise take seconds; a model fixes the first few and calls again.
+ */
+const MAX_EXPLAINED_PLACES = 20;
+
 function explain(errors: readonly AjvError[], hidden: ReadonlySet<string>): Issue[] {
-  return pickUnionBranches(dropTypeFollowUps(errors)).map((error) =>
+  const { kept, more } = firstPlaces(errors);
+  const issues = pickUnionBranches(dropTypeFollowUps(kept)).map((error) =>
     "keyword" in error ? issueOf(error, hidden) : error,
   );
+  if (more > 0) {
+    issues.push({ path: "", message: `and problems in ${more} more place(s), not listed` });
+  }
+  return issues;
+}
+
+/**
+ * The errors in the first MAX_EXPLAINED_PLACES places, in ajv's order, and how
+ * many places were left out. A place is the first two path segments
+ * (`/filters/5`), so a union and all its branches' errors stay together.
+ */
+function firstPlaces(errors: readonly AjvError[]): { kept: AjvError[]; more: number } {
+  const places = new Set<string>();
+  const skipped = new Set<string>();
+  const kept: AjvError[] = [];
+  for (const error of errors) {
+    const place = error.instancePath.split("/").slice(0, 3).join("/");
+    if (!places.has(place)) {
+      if (places.size >= MAX_EXPLAINED_PLACES) {
+        skipped.add(place);
+        continue;
+      }
+      places.add(place);
+    }
+    kept.push(error);
+  }
+  return { kept, more: skipped.size };
 }
 
 /** A value of the wrong type also fails its enum and the like; the type error says it all. */
@@ -321,8 +357,13 @@ function closest(name: string, known: readonly string[]): string | undefined {
   if (exact) return exact;
   let best: string | undefined;
   let bestDistance = 3;
+  const squashed = squash(name);
   for (const candidate of known) {
-    const distance = editDistance(squash(name), squash(candidate));
+    const other = squash(candidate);
+    // Lengths this far apart are at least this many edits apart; skipping them
+    // keeps a long name from costing its length times every candidate's.
+    if (Math.abs(squashed.length - other.length) >= bestDistance) continue;
+    const distance = editDistance(squashed, other);
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;

@@ -22,6 +22,10 @@ import {
 const READABLE =
   "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
 
+// The one thing an assistant can send out, through the MCP server's submit_feedback
+// tool, and what goes with it.
+const FEEDBACK = "Send feedback you ask it to send to the traceroot team, with your name and email";
+
 // Step two: confirm. The page says who is asking (and who vouches for it), who
 // is granting (the signed-in account), exactly what is granted (one project,
 // read-only) and where the user is sent next. Allow completes the authorization
@@ -164,6 +168,7 @@ export function ConsentClient({
                       change anything or see other projects.
                     </Row>
                     <Row label="Can read">{READABLE}</Row>
+                    <Row label="Can also">{FEEDBACK}</Row>
                     {returnTo && (
                       <Row label="Returns to">
                         <span className="break-all font-medium text-foreground">

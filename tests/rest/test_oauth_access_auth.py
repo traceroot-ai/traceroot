@@ -91,7 +91,7 @@ def _request(method="GET", operation_id="list_traces"):
 
 class TestAcceptPath:
     async def test_resolves_the_granted_project_without_a_project_id_param(self, signer):
-        route = _grant(signer.respx)
+        route = _grant(signer.respx, userName="Ada", userEmail="ada@example.com")
 
         result = await authenticate_public_caller(
             authorization=f"Bearer {_mint(signer.priv)}", project_id=None
@@ -109,6 +109,7 @@ class TestAcceptPath:
         assert result.kind == "oauth"
         assert result.project_id == "proj-123"
         assert result.user_id == "user-1"
+        assert (result.user_name, result.user_email) == ("Ada", "ada@example.com")
         assert result.workspace_id == "ws-456"
         assert result.ingestion_blocked is True
 

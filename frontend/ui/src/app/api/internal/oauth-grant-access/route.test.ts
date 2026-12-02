@@ -13,6 +13,7 @@ vi.mock("next/server", () => ({
 const consentFindFirstMock = vi.fn();
 const clientFindUniqueMock = vi.fn();
 const refreshFindFirstMock = vi.fn();
+const userFindUniqueMock = vi.fn();
 const projectFindUniqueMock = vi.fn();
 const memberFindUniqueMock = vi.fn();
 vi.mock("@traceroot/core", () => ({
@@ -20,6 +21,7 @@ vi.mock("@traceroot/core", () => ({
     oauthConsent: { findFirst: (...args: unknown[]) => consentFindFirstMock(...args) },
     oauthClient: { findUnique: (...args: unknown[]) => clientFindUniqueMock(...args) },
     oauthRefreshToken: { findFirst: (...args: unknown[]) => refreshFindFirstMock(...args) },
+    user: { findUnique: (...args: unknown[]) => userFindUniqueMock(...args) },
     project: { findUnique: (...args: unknown[]) => projectFindUniqueMock(...args) },
     workspaceMember: { findUnique: (...args: unknown[]) => memberFindUniqueMock(...args) },
   },
@@ -45,6 +47,7 @@ beforeEach(() => {
     consentFindFirstMock,
     clientFindUniqueMock,
     refreshFindFirstMock,
+    userFindUniqueMock,
     projectFindUniqueMock,
     memberFindUniqueMock,
     verifyInternalSecretMock,
@@ -55,12 +58,16 @@ beforeEach(() => {
   consentFindFirstMock.mockResolvedValue({ scopes: ["mcp:read", "offline_access"] });
   clientFindUniqueMock.mockResolvedValue({ disabled: false });
   refreshFindFirstMock.mockResolvedValue({ id: "refresh-1" });
+  userFindUniqueMock.mockResolvedValue({ banned: null, banExpires: null });
   projectFindUniqueMock.mockResolvedValue({
     id: "p1",
     workspaceId: "w1",
     workspace: { billingPlan: "pro" },
   });
-  memberFindUniqueMock.mockResolvedValue({ role: "MEMBER" });
+  memberFindUniqueMock.mockResolvedValue({
+    role: "MEMBER",
+    user: { name: "Ada", email: "ada@example.com" },
+  });
 });
 
 describe("POST /api/internal/oauth-grant-access", () => {
@@ -86,7 +93,7 @@ describe("POST /api/internal/oauth-grant-access", () => {
     expect(consentFindFirstMock).not.toHaveBeenCalled();
   });
 
-  it("resolves role, workspace and plan for a live grant", async () => {
+  it("resolves the user, role, workspace and plan for a live grant", async () => {
     const res = await POST(makeRequest(BODY));
 
     expect(res.status).toBe(200);
@@ -94,6 +101,8 @@ describe("POST /api/internal/oauth-grant-access", () => {
       valid: true,
       hasAccess: true,
       userId: "u1",
+      userName: "Ada",
+      userEmail: "ada@example.com",
       role: "MEMBER",
       workspaceId: "w1",
       billingPlan: "pro",
@@ -187,5 +196,25 @@ describe("POST /api/internal/oauth-grant-access", () => {
   it("is a 403 when the user no longer belongs to the project's workspace", async () => {
     memberFindUniqueMock.mockResolvedValue(null);
     expect((await POST(makeRequest(BODY))).status).toBe(403);
+  });
+
+  it.each([
+    ["banned", { banned: true, banExpires: null }],
+    ["banned until later", { banned: true, banExpires: new Date(Date.now() + 60_000) }],
+    ["gone", null],
+  ])("is a 401 when the user is %s", async (_name, user) => {
+    userFindUniqueMock.mockResolvedValue(user);
+
+    const res = await POST(makeRequest(BODY));
+
+    expect(res.status).toBe(401);
+  });
+
+  it("serves a user whose ban has expired", async () => {
+    userFindUniqueMock.mockResolvedValue({ banned: true, banExpires: new Date(Date.now() - 1) });
+
+    const res = await POST(makeRequest(BODY));
+
+    expect(res.status).toBe(200);
   });
 });

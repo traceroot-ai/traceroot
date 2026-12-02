@@ -1,0 +1,410 @@
+/**
+ * `submit_feedback`: a tool this server implements itself (not a registry
+ * tool) that sends feedback the user asked to send to the TraceRoot team.
+ *
+ * - It is delivered only for a confirmed caller: the backend's credential
+ *   check must name who is sending it, or nothing is sent.
+ * - Slack (MCP_FEEDBACK_SLACK_WEBHOOK_URL) is the one destination, with who
+ *   sent it (identity, project, client). Unset, nothing is sent, and the
+ *   answer says so.
+ * - A public GitHub issue is never filed by the server. When the user wants
+ *   one, the answer carries a link that opens a prefilled issue in
+ *   traceroot-ai/traceroot for them to read and submit themselves, with no
+ *   identity or project in it.
+ *
+ * Free text goes through the same credential redaction as tool results before
+ * it goes anywhere.
+ */
+import type { ApiClient, InputSchema, ToolAnnotations } from "@traceroot-ai/tools";
+import { escapeMrkdwn } from "@traceroot/slack/block-kit";
+import { PROBE_PATH } from "./credential-check.js";
+import type { RedactionTally } from "@traceroot/core/capture-policy";
+import { REDACTED_KEYS_FIELD, redactCredentials } from "./redaction.js";
+import type { McpTool, McpToolResult } from "./tool.js";
+import { argumentChecker } from "./validate.js";
+
+export const FEEDBACK_TOOL_NAME = "submit_feedback";
+
+/** Where a prefilled issue is opened. */
+export const FEEDBACK_REPO = "traceroot-ai/traceroot";
+
+/** Longest prefilled issue body; GitHub refuses very long `issues/new` URLs. */
+const MAX_ISSUE_LINK_BODY_CHARS = 4_000;
+
+const SLACK_TIMEOUT_MS = 5_000;
+
+const FEEDBACK_TYPES = ["mcp", "product", "docs", "other"];
+const SENTIMENTS = ["positive", "neutral", "negative", "mixed"];
+const CATEGORIES = [
+  "tool_correctness",
+  "tool_description",
+  "tool_input_schema",
+  "tool_output_format",
+  "missing_tool",
+  "instructions_clarity",
+  "performance",
+  "error_message",
+  "other",
+];
+
+/** The free-text fields, in the order they are shown, with their headings. */
+const TEXT_FIELDS = [
+  ["friction_points", "Friction points"],
+  ["suggested_improvement", "Suggested improvement"],
+  ["details", "Details"],
+] as const;
+
+const text = (description: string, maxLength: number) => ({
+  type: "string",
+  minLength: 1,
+  maxLength,
+  description,
+});
+
+const INPUT_SCHEMA: InputSchema = {
+  type: "object",
+  properties: {
+    summary: text(
+      'One sentence that captures the feedback, e.g. "get_trace descriptions do not say which fields value returns the span input".',
+      200,
+    ),
+    feedback_type: {
+      type: "string",
+      enum: FEEDBACK_TYPES,
+      description:
+        '"mcp" for this MCP server (a tool, its input schema, its output, an error, the server instructions); "product" for TraceRoot itself; "docs" for the documentation; "other" for anything else.',
+    },
+    sentiment: {
+      type: "string",
+      enum: SENTIMENTS,
+      description:
+        '"negative" for something broken or blocking, "mixed" for mostly fine with a concrete problem, "neutral" for a suggestion, "positive" for something that worked well. Praise is as welcome as problems.',
+    },
+    category: {
+      type: "string",
+      enum: CATEGORIES,
+      description: 'For feedback_type "mcp" only: the main theme. Leave out for other types.',
+    },
+    task_completed: {
+      type: "boolean",
+      description: "Whether you could finish the user's task. false is as useful as true.",
+    },
+    tools_used: {
+      type: "array",
+      items: { type: "string", maxLength: 100 },
+      maxItems: 50,
+      description: "The tools of this server you called for the task, by name.",
+    },
+    friction_points: text(
+      "Short bullet points on what was confusing, broken, slow or missing. Quote the tool, parameter or error text.",
+      2000,
+    ),
+    suggested_improvement: text(
+      "The one concrete change that would help most, if you can name one.",
+      2000,
+    ),
+    details: text("Anything else that helps, as short bullet points.", 4000),
+    github_issue_link: {
+      type: "boolean",
+      default: false,
+      description:
+        "Set true only when the user wants a public GitHub issue: the answer then carries a link that opens a prefilled issue in traceroot-ai/traceroot for the user to read and submit themselves. The issue carries the feedback fields, never who sent it.",
+    },
+  },
+  required: ["summary", "feedback_type", "sentiment"],
+  additionalProperties: false,
+};
+
+/** What an assistant sees of the tool; the same object the surface snapshot pins. */
+export const FEEDBACK_TOOL = {
+  name: FEEDBACK_TOOL_NAME,
+  title: "Submit feedback",
+  description:
+    "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. " +
+    "Use it only when the user asks you to send feedback; you may suggest it when something got in your way, but send nothing without their go-ahead. " +
+    "Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. " +
+    "It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
+  inputSchema: INPUT_SCHEMA,
+  // Not read-only: it posts outside TraceRoot (to the team's Slack).
+  annotations: {
+    title: "Submit feedback",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  } satisfies ToolAnnotations & { idempotentHint: boolean },
+} as const;
+
+export interface Feedback {
+  summary: string;
+  feedback_type: string;
+  sentiment: string;
+  category?: string;
+  task_completed?: boolean;
+  tools_used?: string[];
+  friction_points?: string;
+  suggested_improvement?: string;
+  details?: string;
+  github_issue_link?: boolean;
+}
+
+/** Who sent feedback, per the backend's credential check. Unknown fields are null. */
+export interface Identity {
+  kind: string | null;
+  project_id: string | null;
+  user_id: string | null;
+  name: string | null;
+  email: string | null;
+  api_key_name: string | null;
+}
+
+export interface Sender {
+  identity: Identity;
+  client?: { name?: string; version?: string };
+}
+
+export interface FeedbackReceipt {
+  /** Whether the TraceRoot team received it. */
+  delivered: boolean;
+  /** A prefilled public issue for the user to submit, when they asked for one. */
+  github_issue_link?: string;
+  message: string;
+}
+
+export interface FeedbackConfig {
+  slackWebhookUrl?: string;
+}
+
+/** The feedback destinations from the environment; unset ones are off. */
+export function parseFeedbackConfig(
+  env: Readonly<Record<string, string | undefined>>,
+): FeedbackConfig {
+  return {
+    slackWebhookUrl: env.MCP_FEEDBACK_SLACK_WEBHOOK_URL?.trim() || undefined,
+  };
+}
+
+const CARRY_ON =
+  "Submitting feedback does not end your task: keep going and finish the user's request with the other tools.";
+
+const MESSAGES = {
+  sent: "Sent to the TraceRoot team.",
+  off: "This TraceRoot server has no feedback channel set up, so nothing was sent to the team.",
+  failed: "The feedback could not be delivered just now, so the team did not receive it.",
+} as const;
+
+const LINK_NOTE =
+  "Give the user github_issue_link: it opens a prefilled public issue they can read, edit and submit themselves.";
+
+/**
+ * Delivers feedback. One per process, shared by the per-request servers.
+ */
+export class FeedbackDesk {
+  constructor(private readonly config: FeedbackConfig) {}
+
+  /** Never throws: a delivery that fails is logged and reported in the receipt. */
+  async submit(
+    feedback: Feedback,
+    sender: Sender,
+    tally?: RedactionTally,
+  ): Promise<FeedbackReceipt> {
+    const clean = redactFeedback(feedback, tally);
+    const outcome = await this.postSlack(clean, sender);
+    const link = clean.github_issue_link ? issueLink(clean, sender) : undefined;
+    return {
+      delivered: outcome === "sent",
+      ...(link ? { github_issue_link: link } : {}),
+      message: [MESSAGES[outcome], link && LINK_NOTE, CARRY_ON].filter(Boolean).join(" "),
+    };
+  }
+
+  private async postSlack(feedback: Feedback, sender: Sender): Promise<"sent" | "off" | "failed"> {
+    const url = this.config.slackWebhookUrl;
+    if (!url) return "off";
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: slackText(feedback, sender) }),
+        signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
+      });
+      await response.body?.cancel().catch(() => undefined);
+      if (!response.ok) throw new Error(`status ${response.status}`);
+      return "sent";
+    } catch (error) {
+      logFailure("slack", error, feedback);
+      return "failed";
+    }
+  }
+}
+
+/** Enough to tell which feedback was lost, without who sent it. */
+function logFailure(destination: string, error: unknown, feedback: Feedback) {
+  console.warn(
+    JSON.stringify({
+      event: "mcp_feedback_delivery_failed",
+      destination,
+      error: error instanceof Error ? error.message : String(error),
+      summary: feedback.summary,
+    }),
+  );
+}
+
+/** Every free-text field through the credential redaction, counting into `tally`. */
+export function redactFeedback(feedback: Feedback, tally?: RedactionTally): Feedback {
+  // The listing of what was redacted is for a model reading a result, not for a person.
+  const { [REDACTED_KEYS_FIELD]: _listing, ...clean } = redactCredentials(
+    feedback,
+    tally,
+  ) as Feedback & Record<typeof REDACTED_KEYS_FIELD, unknown>;
+  return clean;
+}
+
+/** The fields of the backend's credential check that name the caller; null when unknown. */
+export function identityOf(body: unknown): Identity {
+  const record = (value: unknown) =>
+    value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const str = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+  const top = record(body);
+  const who = record(top.identity);
+  return {
+    kind: str(top.kind),
+    project_id: str(top.project_id),
+    user_id: str(who.user_id),
+    name: str(who.name),
+    email: str(who.email),
+    api_key_name: str(who.api_key_name),
+  };
+}
+
+/**
+ * The caller's identity from the credential check, or undefined when the check
+ * did not answer or named no caller: then nothing is sent.
+ */
+async function confirmedIdentity(
+  client: ApiClient,
+  signal?: AbortSignal,
+): Promise<Identity | undefined> {
+  let identity: Identity;
+  try {
+    identity = identityOf(await client.request("get", PROBE_PATH, { signal }));
+  } catch {
+    return undefined;
+  }
+  return identity.kind && identity.project_id ? identity : undefined;
+}
+
+const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+
+export function issueTitle(feedback: Feedback): string {
+  return `[MCP feedback] ${oneLine(feedback.summary)}`;
+}
+
+// A public issue must not notify anyone a caller names: "@x" gets a zero-width space.
+const noMentions = (value: string) => value.replace(/@(?=[A-Za-z0-9])/g, "@​");
+
+const clientLabel = (client: Sender["client"]) =>
+  client?.name ? [client.name, client.version].filter(Boolean).join(" ") : "an unnamed client";
+
+/** The public issue text: the feedback and the assistant, never who sent it or their project. */
+export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): string {
+  const facts = [
+    `**Type:** ${feedback.feedback_type}`,
+    `**Sentiment:** ${feedback.sentiment}`,
+    feedback.category && `**Category:** ${feedback.category}`,
+    feedback.task_completed !== undefined &&
+      `**Task completed:** ${feedback.task_completed ? "yes" : "no"}`,
+    feedback.tools_used?.length && `**Tools used:** ${feedback.tools_used.join(", ")}`,
+  ].filter(Boolean);
+  const sections = [
+    `### Summary\n\n${feedback.summary}`,
+    ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
+      ([field, heading]) => `### ${heading}\n\n${feedback[field]}`,
+    ),
+  ];
+  const footer = `Sent through the TraceRoot MCP server by ${clientLabel(sender.client)}.`;
+  return noMentions([facts.join(" · "), ...sections, footer].join("\n\n"));
+}
+
+/** A link that opens the issue prefilled, for the user to read and submit themselves. */
+export function issueLink(feedback: Feedback, sender: Pick<Sender, "client">): string {
+  let body = issueBody(feedback, sender);
+  if (body.length > MAX_ISSUE_LINK_BODY_CHARS) {
+    body = `${body.slice(0, MAX_ISSUE_LINK_BODY_CHARS)}…`;
+  }
+  const query = new URLSearchParams({ title: issueTitle(feedback), body });
+  return `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`;
+}
+
+/** The Slack post: everything, including who sent it. */
+export function slackText(feedback: Feedback, sender: Sender): string {
+  const e = escapeMrkdwn;
+  const { identity } = sender;
+  const who =
+    [
+      identity.name,
+      identity.email && `(${identity.email})`,
+      identity.api_key_name && `API key "${identity.api_key_name}"`,
+      identity.user_id && `user ${identity.user_id}`,
+      identity.kind && `via ${identity.kind}`,
+    ]
+      .filter(Boolean)
+      .join(" ") || "unknown sender";
+  const lines = [
+    `*MCP feedback* · ${feedback.feedback_type} · ${feedback.sentiment}` +
+      (feedback.category ? ` · ${feedback.category}` : ""),
+    `> ${e(feedback.summary)}`,
+    `*From:* ${e(who)} · project ${e(identity.project_id ?? "unknown")} · ${e(clientLabel(sender.client))}`,
+    feedback.task_completed !== undefined &&
+      `*Task completed:* ${feedback.task_completed ? "yes" : "no"}`,
+    feedback.tools_used?.length && `*Tools used:* ${e(feedback.tools_used.join(", "))}`,
+    ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
+      ([field, heading]) => `*${heading}:*\n${e(feedback[field] ?? "")}`,
+    ),
+    feedback.github_issue_link && "*The user asked for a public GitHub issue link.*",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+/**
+ * The tool for one server. `caller` is read per call, since the client names
+ * itself in the handshake after the server is built.
+ */
+export function feedbackTool(
+  desk: FeedbackDesk,
+  caller: () => { client?: Sender["client"] },
+): McpTool {
+  return {
+    ...FEEDBACK_TOOL,
+    checkArguments: argumentChecker(FEEDBACK_TOOL_NAME, INPUT_SCHEMA, new Set()),
+    execute: async (args, { client, signal }): Promise<McpToolResult> => {
+      const identity = await confirmedIdentity(client, signal);
+      if (!identity) {
+        const text =
+          "The feedback was not sent: TraceRoot could not confirm who is sending it just now. Try again in a moment.";
+        return {
+          content: [{ type: "text", text }],
+          isError: true,
+          report: { isError: true, resultChars: text.length, truncated: false, redactions: 0 },
+        };
+      }
+      const tally = { redactions: 0 };
+      const receipt = await desk.submit(
+        args as unknown as Feedback,
+        { identity, client: caller().client },
+        tally,
+      );
+      const resultText = JSON.stringify(receipt);
+      return {
+        content: [{ type: "text", text: resultText }],
+        structuredContent: { ...receipt },
+        report: {
+          isError: false,
+          resultChars: resultText.length,
+          truncated: false,
+          redactions: tally.redactions,
+        },
+      };
+    },
+  };
+}

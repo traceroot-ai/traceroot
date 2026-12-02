@@ -114,8 +114,13 @@ export class CredentialCheck {
   }
 }
 
+/** Bearer token of an `Authorization` header, if it carries one; the scheme is case-insensitive. */
+export function bearerOf(authorization: string): string | undefined {
+  return /^Bearer (\S+)/i.exec(authorization)?.[1];
+}
+
 /** The cache key: a credential is never held or logged in the clear. */
-function hashCredential(bearer: string): string {
+export function hashCredential(bearer: string): string {
   return createHash("sha256").update(bearer).digest("hex");
 }
 

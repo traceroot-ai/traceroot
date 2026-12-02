@@ -114,8 +114,10 @@ describe("POST /api/internal/validate-user-token", () => {
     expect(projectFindUniqueMock).not.toHaveBeenCalled();
   });
 
-  it("project-scope: member returns valid + role/workspaceId/billingPlan/projectId", async () => {
-    resolveTokenMock.mockResolvedValue({ user: { id: "user-1", email: "user@example.com" } });
+  it("project-scope: member returns valid + user/role/workspaceId/billingPlan/projectId", async () => {
+    resolveTokenMock.mockResolvedValue({
+      user: { id: "user-1", email: "user@example.com", name: "Ada" },
+    });
     projectFindUniqueMock.mockResolvedValue({
       id: "proj-123",
       workspaceId: "ws-456",
@@ -130,6 +132,8 @@ describe("POST /api/internal/validate-user-token", () => {
     expect(body).toEqual({
       valid: true,
       userId: "user-1",
+      userName: "Ada",
+      userEmail: "user@example.com",
       role: "admin",
       workspaceId: "ws-456",
       billingPlan: "pro",

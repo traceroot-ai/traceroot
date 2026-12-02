@@ -1,17 +1,23 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp } from "../app.js";
+import { MAX_REQUEST_BYTES, createApp } from "../app.js";
 import { PROBE_PATH } from "../credential-check.js";
-import { EXPOSED_TOOLS } from "../exposure.js";
+import { EXPOSED_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
+import { FeedbackDesk } from "../feedback.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
 import { SQL_DEFAULT_ROWS, SQL_MAX_ROWS, parseMaxResultChars } from "../server.js";
 import { LIST_TRACES_DEFAULT_LIMIT } from "../trace-content.js";
 
+const LISTED = [...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS];
+
 type Backend = (url: URL, init: RequestInit) => { status: number; body: unknown };
 
 /** The app wired to a fake backend; returns the app and the backend's call log. */
-function appWith(backend: Backend, options: { maxResultChars?: number } = {}) {
+function appWith(
+  backend: Backend,
+  options: { maxResultChars?: number; feedback?: FeedbackDesk } = {},
+) {
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const { status, body } = backend(new URL(String(input)), init ?? {});
     return new Response(JSON.stringify(body), {
@@ -45,15 +51,16 @@ function request(url: string | URL, init: RequestInit = {}): Request {
 const clients: Client[] = [];
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
+  vi.unstubAllGlobals();
 });
 
 async function connect(
   app: ReturnType<typeof createApp>,
   key = "tr-test-key",
-  options: { modern?: boolean; wire?: string[] } = {},
+  options: { modern?: boolean; wire?: string[]; scheme?: string } = {},
 ) {
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
-    requestInit: { headers: { Authorization: `Bearer ${key}` } },
+    requestInit: { headers: { Authorization: `${options.scheme ?? "Bearer"} ${key}` } },
     fetch: async (url, init) => {
       const response = await app.fetch(request(url, init));
       if (options.wire) {
@@ -115,8 +122,9 @@ describe("MCP app", () => {
     const { app } = appWith(() => ({ status: 200, body: {} }));
     const client = await connect(app);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual([...EXPOSED_TOOLS].sort());
-    for (const tool of tools) {
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...LISTED].sort());
+    const local = new Set<string>(SERVER_LOCAL_TOOLS);
+    for (const tool of tools.filter((tool) => !local.has(tool.name))) {
       expect(tool.annotations).toMatchObject({
         readOnlyHint: true,
         destructiveHint: false,
@@ -127,6 +135,33 @@ describe("MCP app", () => {
     for (const tool of tools) {
       expect(Object.keys(tool.inputSchema.properties ?? {})).not.toContain("project_id");
     }
+  });
+
+  it("answers submit_feedback with the caller read from the credential check", async () => {
+    const slack = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) => new Response("ok"),
+    );
+    vi.stubGlobal("fetch", slack);
+    const feedback = new FeedbackDesk({ slackWebhookUrl: "https://hooks.slack.test/x" });
+    const { app, fetchImpl } = appWith(
+      () => ({
+        status: 200,
+        body: { kind: "user", project_id: "p1", identity: { name: "Ada", email: "a@x.io" } },
+      }),
+      { feedback },
+    );
+    const client = await connect(app, "tr-test-key", { modern: true });
+    const result = await client.callTool({
+      name: "submit_feedback",
+      arguments: { summary: "list_traces is great", feedback_type: "mcp", sentiment: "positive" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ delivered: true });
+    expect(toolCalls(fetchImpl)).toHaveLength(0);
+    const posted = JSON.parse(String(slack.mock.calls[0][1]?.body)).text;
+    expect(posted).toContain("Ada (a@x.io)");
+    // A 2026-07-28 client names itself on every request.
+    expect(posted).toContain("· project p1 · test-client 0.0.0");
   });
 
   it("calls get_trace end to end with the caller's key and withholds content", async () => {
@@ -394,7 +429,7 @@ describe("MCP app", () => {
     const wire: string[] = [];
     const client = await connect(app, "tr-modern", { modern: true, wire });
     const listed = await client.listTools();
-    expect(listed.tools).toHaveLength(EXPOSED_TOOLS.length);
+    expect(listed.tools).toHaveLength(LISTED.length);
     expect(listed).toMatchObject({ ttlMs: 0, cacheScope: "private" });
     await client.callTool({ name: "list_traces", arguments: {} });
 
@@ -425,7 +460,7 @@ describe("MCP app", () => {
       body: { detail: "project_id query parameter is required" },
     }));
     const client = await connect(app, "not-a-traceroot-key");
-    expect((await client.listTools()).tools).toHaveLength(EXPOSED_TOOLS.length);
+    expect((await client.listTools()).tools).toHaveLength(LISTED.length);
     const result = await client.callTool({ name: "list_traces", arguments: {} });
     expect(result.isError).toBe(true);
     const content = result.content as { text: string }[];
@@ -549,5 +584,24 @@ describe("tool result size", () => {
     for (const raw of ["0", "-5", "1.5", "lots"]) {
       expect(() => parseMaxResultChars(raw)).toThrow(/MCP_MAX_RESULT_CHARS/);
     }
+  });
+});
+
+describe("request size", () => {
+  it("refuses a body over the limit with 413 before reading it", async () => {
+    const { app, fetchImpl } = appWith(() => ({ status: 200, body: {} }));
+    const response = await app.fetch(
+      request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer tr-test-key",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ padding: "x".repeat(MAX_REQUEST_BYTES) }),
+      }),
+    );
+    expect(response.status).toBe(413);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

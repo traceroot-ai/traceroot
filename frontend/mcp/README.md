@@ -3,7 +3,11 @@
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
 caller's credential to the public API, which validates it. It stores nothing and
-holds no secret: it never reads `INTERNAL_API_SECRET`.
+never reads `INTERNAL_API_SECRET`, so it cannot call the web app's internal
+routes. The only credentials it holds are optional ones set below: a project
+API key for its own telemetry, and a Slack webhook and GitHub App private key
+for its one tool of its own, `submit_feedback`, which sends an assistant's
+feedback to the TraceRoot team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
@@ -17,6 +21,7 @@ holds no secret: it never reads `INTERNAL_API_SECRET`.
 | `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                         |
 | `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer |
 | `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401    |
+| `src/feedback.ts`         | `submit_feedback`: confirms the caller, redacts the feedback, posts it to Slack              |
 
 The endpoint serves both the 2026-07-28 protocol and the earlier one.
 
@@ -50,6 +55,7 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
 | `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
 | `TRACEROOT_API_KEY`                | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
 | `TRACEROOT_HOST_URL`               | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
+| `MCP_FEEDBACK_SLACK_WEBHOOK_URL`   | unset (off)                | Slack incoming webhook that receives every `submit_feedback` call, with who sent it                                                         |
 
 ## What a tool call returns
 
@@ -86,6 +92,30 @@ key and host are set as `MCP_TELEMETRY_API_KEY` and `MCP_TELEMETRY_HOST_URL`
 (default `http://rest:8000`, the deployment's own API).
 
 A failed export is logged and dropped; it never affects a call.
+
+## Feedback
+
+`submit_feedback` is not a registry tool, and it is the one tool here that is
+not read-only: it changes nothing in TraceRoot, but it posts outside it, so its
+annotations say `readOnlyHint: false, openWorldHint: true`. Its description and
+the server instructions say to call it only when the user asks to send feedback.
+
+It sends nothing unless `GET /api/v1/public/whoami/check` names the caller (a
+kind and a project): when that check fails or names no one, the call is an
+error and nothing leaves the server. Every free-text field goes through the
+credential redaction above first. Then:
+
+- **Slack**, when `MCP_FEEDBACK_SLACK_WEBHOOK_URL` is set: the submission, with
+  the sender's name, email, user id or API key name and project, and the
+  client's name and version.
+- **GitHub**, never directly. When the call sets `github_issue_link`, the answer
+  carries a link to `traceroot-ai/traceroot/issues/new` prefilled with the
+  feedback and the client name (never the sender or the project), which the
+  user reads, edits and submits themselves.
+
+The answer says what happened: `delivered: true` only when Slack accepted the
+post; with no webhook set, or when the post fails (logged as
+`mcp_feedback_delivery_failed`), it says the team did not receive it.
 
 ## Parity check
 
