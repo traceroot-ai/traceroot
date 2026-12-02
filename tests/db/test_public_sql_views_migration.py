@@ -7,7 +7,7 @@ projection, the parameterized + DEFINER + dedup shape, and that no forbidden
 column is projected.
 
 Migration 012 created both views, and a later migration may replace one of them
-(015 replaces the spans view to add ``error_type``, and 017 to take ``trace_ids``).
+(015 replaces the spans view to add ``error_type``, and 018 to take ``trace_ids``).
 What is deployed is the last ``CREATE VIEW`` for each view, so that is what is read
 here: a check pinned to 012 would keep passing on a definition no server runs any more.
 
@@ -43,9 +43,9 @@ MIGRATION = MIGRATIONS_DIR / "012_create_public_sql_views.sql"
 ERROR_TYPE_MIGRATION = MIGRATIONS_DIR / "015_add_error_type_to_public_spans_view.sql"
 
 # The migration that replaced the spans view to take the trace IDs a query filters on.
-TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "017_add_trace_ids_to_public_spans_view.sql"
+TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "018_add_trace_ids_to_public_spans_view.sql"
 
-# The predicate 017 adds to the spans view: inside the dedup subquery and in both
+# The predicate 018 adds to the spans view: inside the dedup subquery and in both
 # evaluation sub-selects.
 TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
 
@@ -172,7 +172,7 @@ def _predicate(text: str) -> exp.Expression:
 
 
 def _narrow_to_trace_ids(select: exp.Select) -> None:
-    """AND 017's trace_ids predicate onto *select*'s WHERE, in place."""
+    """AND 018's trace_ids predicate onto *select*'s WHERE, in place."""
     select.set(
         "where",
         exp.Where(
@@ -393,7 +393,7 @@ def test_every_direct_view_caller_passes_the_bounds(sql):
 
     Adding these placeholders breaks every existing direct call with
     `Code: 456 ... Substitution 'start_time' is not set`, so the checked-in probes have
-    to pass explicit open bounds. The spans view also declares `trace_ids` (017), so a
+    to pass explicit open bounds. The spans view also declares `trace_ids` (018), so a
     direct spans call has to pass that too, an empty list for every trace.
     """
     root = MIGRATION.parents[4]
@@ -514,7 +514,7 @@ def test_error_type_migration_replaces_the_spans_view_and_down_restores_it():
 
 
 def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it():
-    """017 adds one predicate to the spans view, in three places, and nothing else.
+    """018 adds one predicate to the spans view, in three places, and nothing else.
 
     Inside the dedup subquery it sits beside the project and time bounds, so the sort
     key can prune on it. That is exact only because the dedup key contains `trace_id`:
@@ -533,15 +533,15 @@ def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it()
 
     replaced = _create_statement(up, view)
     restored = _create_statement(down, view)
-    assert replaced, "017 Up must replace the spans view"
-    assert restored, "017 Down must restore the spans view, not drop it"
+    assert replaced, "018 Up must replace the spans view"
+    assert restored, "018 Down must restore the spans view, not drop it"
     for statement in (replaced, restored):
         assert re.search(r"DEFINER\s*=\s*sql_gateway_writer\s+SQL SECURITY DEFINER", statement), (
-            "017 must keep sql_gateway_writer as the spans view definer, in Up and in Down"
+            "018 must keep sql_gateway_writer as the spans view definer, in Up and in Down"
         )
 
     original = _view_select(_create_statement(previous, view), view)
-    assert _view_select(restored, view) == original, "017 Down is not the 015 spans view"
+    assert _view_select(restored, view) == original, "018 Down is not the 015 spans view"
 
     expected = original.copy()
     _narrow_to_trace_ids(expected.args["from"].this.this)
@@ -550,7 +550,7 @@ def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it()
     for exclusion in exclusions:
         _narrow_to_trace_ids(exclusion)
     assert _view_select(replaced, view) == expected, (
-        "017 Up must be 015's spans view plus the trace_ids predicate inside the dedup and"
+        "018 Up must be 015's spans view plus the trace_ids predicate inside the dedup and"
         " in both evaluation sub-selects"
     )
     assert f"\n      AND {TRACE_IDS_PREDICATE}\n    ORDER BY ch_update_time DESC\n" in replaced
@@ -649,7 +649,7 @@ def test_view_applies_the_contract_row_filters_to_the_deduped_row(text, table, v
 def test_view_applies_the_contract_evaluation_exclusion(text, table, view):
     """The exclusion is compared as a whole expression, so both halves of the union, the
     project scope inside each, and the membership shape all have to match the contract.
-    The spans view also narrows both halves to the trace IDs a query names (017)."""
+    The spans view also narrows both halves to the trace IDs a query names (018)."""
     exclusion = _predicate(VIEW_EVALUATION_EXCLUSION)
     if view == TABLE_VIEW_MAP["spans"]:
         for half in exclusion.find_all(exp.Select):
