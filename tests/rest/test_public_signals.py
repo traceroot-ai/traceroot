@@ -42,6 +42,7 @@ SIGNAL_UPSTREAM = {
     "id": "sig-1",
     "detectorId": "det-1",
     "detectorName": "Tool failures",
+    "source": {"kind": "detector"},
     "title": "Invokes a tool with an invalid date input",
     "status": "open",
     "hitCount": 4,
@@ -55,6 +56,7 @@ SIGNAL_PUBLIC = {
     "signal_id": "sig-1",
     "detector_id": "det-1",
     "detector_name": "Tool failures",
+    "source": {"kind": "detector"},
     "title": "Invokes a tool with an invalid date input",
     "status": "open",
     "hit_count": 4,
@@ -252,6 +254,160 @@ def test_get_signal_fails_closed_on_malformed_recent_hits():
         resp, _ = _get_signal({**DETAIL_UPSTREAM, "recentHits": recent_hits})
         assert resp.status_code == 503, recent_hits
         assert resp.json() == {"detail": "Signal service error"}
+
+
+LOOP_UPSTREAM = {
+    **SIGNAL_UPSTREAM,
+    "detectorId": "loop-det-1",
+    "detectorName": None,
+    "source": {"kind": "loop", "loopId": "loop-1", "loopName": "Nightly triage"},
+}
+
+
+@respx.mock
+def test_list_signals_names_the_loop_that_raised_a_signal():
+    _mock_key_auth()
+    deleted = {
+        **LOOP_UPSTREAM,
+        "id": "sig-2",
+        "detectorId": "loop-det-2",
+        "source": {"kind": "deleted_loop"},
+    }
+    respx.post(READ_URL).mock(
+        return_value=Response(
+            200,
+            json={
+                "signals": [LOOP_UPSTREAM, deleted],
+                "meta": {"page": 0, "limit": 50, "total": 2},
+            },
+        )
+    )
+
+    resp = _client().get("/api/v1/public/signals", headers=KEY_HEADER)
+
+    assert resp.status_code == 200
+    loop, gone = resp.json()["data"]
+    assert loop["detector_id"] == "loop-det-1"
+    assert loop["detector_name"] is None
+    assert loop["source"] == {"kind": "loop", "loop_id": "loop-1", "loop_name": "Nightly triage"}
+    assert gone["detector_id"] == "loop-det-2"
+    assert gone["source"] == {"kind": "deleted_loop"}
+
+
+@respx.mock
+def test_get_signal_names_the_loop_that_raised_it():
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM})
+
+    assert resp.status_code == 200
+    assert resp.json()["source"] == {
+        "kind": "loop",
+        "loop_id": "loop-1",
+        "loop_name": "Nightly triage",
+    }
+
+
+@respx.mock
+def test_get_signal_reads_a_service_without_a_source_as_its_detectors():
+    """A web app deployed before Loops leaves the source out; every signal there is a detector's."""
+    upstream = {k: v for k, v in DETAIL_UPSTREAM.items() if k != "source"}
+
+    resp, _ = _get_signal(upstream)
+
+    assert resp.status_code == 200
+    assert resp.json()["source"] == {"kind": "detector"}
+
+
+@respx.mock
+def test_get_signal_fails_closed_on_a_malformed_source():
+    for source in [
+        "loop-1",
+        {},
+        {"kind": "agent"},
+        {"kind": "deletedLoop"},
+        {"kind": "loop", "loopId": "loop-1"},
+        {"kind": "loop", "loopId": "loop-1", "loopName": None},
+    ]:
+        resp, _ = _get_signal({**DETAIL_UPSTREAM, "source": source})
+        assert resp.status_code == 503, source
+        assert resp.json() == {"detail": "Signal service error"}
+
+
+LOOP_HIT = {
+    "traceId": "trace-loop",
+    "findingId": "4f1c0b4e-loop-finding",
+    "traceStartTime": "2026-10-14T07:59:00.000Z",
+}
+
+
+@respx.mock
+def test_get_signal_keeps_a_detector_hits_finding_id():
+    """A detector's hit names the finding GET /detectors/findings/{finding_id} reads."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, "recentHits": [{**LOOP_HIT, "findingId": "f-det"}]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {
+            "trace_id": "trace-loop",
+            "finding_id": "f-det",
+            "trace_start_time": "2026-10-14T07:59:00Z",
+        }
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_loop_hits_finding_id_null():
+    """A Loop's finding belongs to its hidden detector, which the detector reads never
+    return, so its id is not handed out: the hit opens with its trace."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [LOOP_HIT]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_deleted_loop_hits_finding_id_null():
+    upstream = {
+        **DETAIL_UPSTREAM,
+        **LOOP_UPSTREAM,
+        "source": {"kind": "deleted_loop"},
+        "recentHits": [LOOP_HIT],
+    }
+
+    resp, _ = _get_signal(upstream)
+
+    assert resp.status_code == 200
+    assert resp.json()["source"] == {"kind": "deleted_loop"}
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_still_fails_closed_on_a_loop_hit_without_its_trace():
+    for hit in [
+        {"findingId": "f", "traceStartTime": "2026-10-14T07:59:00.000Z"},
+        {"traceId": "t", "findingId": "f"},
+        "trace-loop",
+    ]:
+        resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [hit]})
+        assert resp.status_code == 503, hit
+        assert resp.json() == {"detail": "Signal service error"}
+
+
+@respx.mock
+def test_get_signal_reads_another_projects_signal_as_not_found():
+    """The read is keyed by the key's own project; a signal of another project, Loop
+    or detector, is answered 404 by the service and no hit is returned."""
+    _mock_key_auth()
+    read = respx.post(READ_URL).mock(return_value=Response(404, json={"error": "Signal not found"}))
+
+    resp = _client().get("/api/v1/public/signals/sig-of-proj-B", headers=KEY_HEADER)
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Signal not found"}
+    assert _sent(read) == {"projectId": "proj-A", "signalId": "sig-of-proj-B"}
 
 
 @respx.mock

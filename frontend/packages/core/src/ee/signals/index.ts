@@ -13,6 +13,8 @@ export {
   listSignals,
   getSignal,
   recentSignalHits,
+  readSignalSource,
+  type SignalSource,
   signalsForTrace,
   signalIdsForTraces,
   signalsForRuns,
