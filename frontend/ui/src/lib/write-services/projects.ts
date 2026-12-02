@@ -23,7 +23,7 @@ import {
 } from "@traceroot/core";
 import { z } from "zod";
 import { isPrismaKnownError, prismaErrorTarget } from "@/lib/eval/prisma-errors";
-import { seedDefaultDashboard } from "@/lib/dashboard-seed";
+import { createProjectWithDefaults } from "@/lib/create-project-with-defaults";
 import { writeAudit } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult } from "./types";
@@ -103,18 +103,10 @@ export async function createProject(input: {
         return { ok: true as const, created: false, data: existing };
       }
 
-      const project = await tx.project.create({
-        data: {
-          id: crypto.randomUUID(),
-          workspaceId: input.workspaceId,
-          name,
-          traceTtlDays,
-        },
-      });
-      // Only a genuinely new project seeds — the idempotent hit above returned
-      // already, so a retried create can't touch an existing Default dashboard.
-      await seedDefaultDashboard(tx, {
-        projectId: project.id,
+      const project = await createProjectWithDefaults(tx, {
+        workspaceId: input.workspaceId,
+        name,
+        traceTtlDays,
         actorUserId: input.actorUserId,
       });
       return {

@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { tx, root } = vi.hoisted(() => ({
   tx: {
     workspaceMember: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn() },
     project: { findFirst: vi.fn(), create: vi.fn() },
     dashboard: { create: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -31,6 +32,7 @@ import { createProject } from "./projects";
 
 beforeEach(() => {
   tx.workspaceMember.findUnique.mockReset();
+  tx.user.findUnique.mockReset().mockResolvedValue({ email: "creator@example.com" });
   tx.project.findFirst.mockReset();
   tx.project.create.mockReset();
   tx.dashboard.create.mockReset();
@@ -128,6 +130,7 @@ describe("createProject", () => {
         workspaceId: "w1",
         name: "Checkout",
         traceTtlDays: 30,
+        alertConfig: { create: { emailAddresses: ["creator@example.com"] } },
       }),
     });
     expect(root.auditLog.create).toHaveBeenCalledWith({
@@ -143,6 +146,30 @@ describe("createProject", () => {
         agentSessionId: "as1",
       }),
     });
+  });
+
+  it("creates a project without a default recipient for an AgentID-only creator", async () => {
+    tx.workspaceMember.findUnique.mockResolvedValue({ role: "MEMBER" });
+    tx.user.findUnique.mockResolvedValue(null);
+    tx.project.create.mockResolvedValue({ id: "p1", name: "Checkout", workspaceId: "w1" });
+    const result = await createProject({
+      actorUserId: "agent-user",
+      workspaceId: "w1",
+      name: "Checkout",
+      provenance: { transport: "public-api" },
+    });
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(tx.user.findUnique).toHaveBeenCalledWith({
+      where: {
+        id: "agent-user",
+        OR: [
+          { accounts: { none: {} } },
+          { accounts: { some: { providerId: { not: "agentid" } } } },
+        ],
+      },
+      select: { email: true },
+    });
+    expect(tx.project.create.mock.calls[0][0].data.alertConfig).toBeUndefined();
   });
 
   it("seeds the Default dashboard inside the transaction on create", async () => {
@@ -225,6 +252,7 @@ describe("createProject", () => {
     });
     expect(tx.project.create).not.toHaveBeenCalled();
     expect(tx.dashboard.create).not.toHaveBeenCalled();
+    expect(tx.user.findUnique).not.toHaveBeenCalled();
     expect(root.auditLog.create).not.toHaveBeenCalled();
   });
 
