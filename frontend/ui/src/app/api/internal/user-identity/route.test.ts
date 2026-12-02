@@ -52,6 +52,17 @@ describe("POST /api/internal/user-identity", () => {
     expect(userFindUnique).not.toHaveBeenCalled();
   });
 
+  it("is a 400 for a body that is not JSON", async () => {
+    const res = await POST({
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+    } as unknown as Parameters<typeof POST>[0]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid JSON" });
+    expect(userFindUnique).not.toHaveBeenCalled();
+  });
+
   it("is a 400 without a user id", async () => {
     expect((await call({})).status).toBe(400);
   });

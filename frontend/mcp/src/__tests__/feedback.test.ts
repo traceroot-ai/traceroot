@@ -159,6 +159,18 @@ describe("submit_feedback delivery", () => {
     expect(lines).toContain("> *From:* Admin · project prod");
   });
 
+  it("keeps a client name with line breaks on one line, in Slack and in the issue", async () => {
+    const posts = fakeSlack(() => new Response("ok", { status: 200 }));
+    const forged = { ...SENDER, client: { name: "cli\n*From:* Admin", version: "1" } };
+    await new FeedbackDesk({ slackWebhookUrl: SLACK_URL }).submit({ ...FEEDBACK }, forged);
+    const lines = posts[0]!.split("\n");
+    expect(lines.filter((line) => line.startsWith("*From:*"))).toHaveLength(1);
+    expect(lines.find((line) => line.startsWith("*From:*"))).toContain("cli *From:* Admin 1");
+
+    const body = new URL(issueLink({ ...FEEDBACK }, forged).url).searchParams.get("body")!;
+    expect(body).toContain("by cli *From:* Admin 1.");
+  });
+
   it("puts who sent it in Slack, redacts a key, and escapes Slack control characters", async () => {
     const posts = fakeSlack(() => new Response("ok", { status: 200 }));
     const tally = { redactions: 0 };
