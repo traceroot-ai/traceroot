@@ -169,7 +169,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(within(groupOf("Ticket 3")).getAllByText("run-2 output")[0]);
     expect(onInspect).toHaveBeenLastCalledWith({ caseToken: "id:case-3", pair: [BASE, CAND] });
-    expect(screen.getByRole("dialog", { name: "Case 3 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-3" })).toBeTruthy();
     // The case at the root of the panel, diffed against the baseline: both runs' outputs,
     // baseline first.
     expect(
@@ -178,6 +178,15 @@ describe("CompareRunsView — a case in the trace panel", () => {
     const outputLines = [...inspector().querySelectorAll("[data-line-text]")];
     expect(outputLines.map((el) => el.textContent)).toEqual(["run-1 output", "run-2 output"]);
     expect(rowOf("Ticket 3").getAttribute("aria-current")).toBe("true");
+  });
+
+  it("names the case by its id, with a button to copy it", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    mount();
+    fireEvent.click(rowOf("Ticket 3"));
+    fireEvent.click(within(inspector()).getByTitle("Copy case id"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("case-3"));
   });
 
   it("opens the focused row with Enter, and the row says how", () => {
@@ -189,7 +198,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
     );
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
-    expect(screen.getByRole("dialog", { name: "Case 4 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-4" })).toBeTruthy();
   });
 
   it("opens the focused row with Space too, on the default pair", () => {
@@ -198,7 +207,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
     row.focus();
     fireEvent.keyDown(row, { key: " " });
     expect(onInspect).toHaveBeenLastCalledWith({ caseToken: "id:case-5", pair: [BASE, CAND] });
-    expect(screen.getByRole("dialog", { name: "Case 5 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-5" })).toBeTruthy();
   });
 
   it("opens from a label that only shows a tooltip, on that label's run", () => {
@@ -206,7 +215,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
     // "Task error" is focusable only to show the error message on hover or focus.
     fireEvent.click(within(groupOf("Ticket 6")).getAllByText("Task error")[0]);
     expect(onInspect).toHaveBeenLastCalledWith({ caseToken: "id:case-6", pair: [BASE, CAND] });
-    expect(screen.getByRole("dialog", { name: "Case 6 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-6" })).toBeTruthy();
   });
 
   it("leaves the case closed when a click ends a text selection", () => {
@@ -231,7 +240,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
     fireEvent.click(rowOf("Ticket 3"));
     fireEvent.click(within(inspector()).getByRole("button", { name: "Next case" }));
     const live = within(inspector()).getByRole("status");
-    expect(live.textContent).toBe("Case 4 of 12");
+    expect(live.textContent).toBe("Case case-4");
     expect(live.getAttribute("aria-live")).toBe("polite");
   });
 
@@ -239,11 +248,11 @@ describe("CompareRunsView — a case in the trace panel", () => {
     mount();
     fireEvent.click(rowOf("Ticket 3"));
     const live = within(inspector()).getByRole("status");
-    expect(live.textContent).toBe("Case 3 of 12");
+    expect(live.textContent).toBe("Case case-3");
     fireEvent.change(screen.getByPlaceholderText("Search..."), { target: { value: "ticket 3" } });
-    expect(screen.getByRole("dialog", { name: "Case 1 of 1" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-3" })).toBeTruthy();
     expect(within(inspector()).getByRole("status")).toBe(live);
-    expect(live.textContent).toBe("Case 3 of 12");
+    expect(live.textContent).toBe("Case case-3");
   });
 
   it("takes the assistant's slot while open, so the page's assistant rail stays clear of it", () => {
@@ -292,9 +301,9 @@ describe("CompareRunsView — a case in the trace panel", () => {
     expect((previous as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(inspector()).getByRole("button", { name: "Next case" }));
     expect(onInspect).toHaveBeenLastCalledWith({ caseToken: "id:case-2", pair: [BASE, CAND] });
-    expect(screen.getByRole("dialog", { name: "Case 2 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-2" })).toBeTruthy();
     fireEvent.click(within(inspector()).getByRole("button", { name: "Previous case" }));
-    expect(screen.getByRole("dialog", { name: "Case 1 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-1" })).toBeTruthy();
   });
 
   it("follows the rows the search leaves, in their order", () => {
@@ -302,10 +311,10 @@ describe("CompareRunsView — a case in the trace panel", () => {
     fireEvent.change(screen.getByPlaceholderText("Search..."), { target: { value: "ticket 1" } });
     // Ticket 10 comes last: only the candidate and the third run have it.
     fireEvent.click(rowOf("Ticket 12"));
-    expect(screen.getByRole("dialog", { name: "Case 3 of 4" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-12" })).toBeTruthy();
     fireEvent.click(within(inspector()).getByRole("button", { name: "Next case" }));
     expect(
-      screen.getByRole("dialog", { name: "Case 4 of 4", description: "Ticket 10" }),
+      screen.getByRole("dialog", { name: "Case case-10", description: "Ticket 10" }),
     ).toBeTruthy();
     const next = within(inspector()).getByRole("button", { name: "Next case" });
     expect((next as HTMLButtonElement).disabled).toBe(true);
@@ -313,7 +322,7 @@ describe("CompareRunsView — a case in the trace panel", () => {
 
   it("reopens the case the URL names, and stays closed for one no case has", () => {
     mount({ caseToken: "id:case-5", pair: null });
-    expect(screen.getByRole("dialog", { name: "Case 5 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-5" })).toBeTruthy();
     cleanup();
     mount({ caseToken: "id:no-such-case", pair: null });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -384,8 +393,9 @@ describe("CompareRunsView — a case in the trace panel", () => {
 const sidePicker = (side: "Baseline" | "Candidate") =>
   within(inspector()).getByRole("combobox", { name: `${side} run` });
 /** The output block for one side, e.g. "Baseline · #2". */
-const outputHeading = (side: "Baseline" | "Candidate") =>
-  within(inspector()).getByRole("heading", { name: new RegExp(`^${side} · `) }).textContent;
+/** Whether the case's outputs have a side headed so, as read out (its −/+ sign is hidden). */
+const hasOutputHeading = (name: string) =>
+  within(inspector()).queryByRole("heading", { name }) !== null;
 
 describe("CompareRunsView — the trace panel's two runs", () => {
   it("opens with the run whose value was clicked as the candidate", () => {
@@ -422,8 +432,8 @@ describe("CompareRunsView — the trace panel's two runs", () => {
     expect(sidePicker("Baseline").textContent).toBe("#2 candidate-v2");
     expect(sidePicker("Candidate").textContent).toBe("#1 baseline-v1");
     // The case's outputs follow the swap, each under its run.
-    expect(outputHeading("Baseline")).toBe("Baseline · #2");
-    expect(outputHeading("Candidate")).toBe("Candidate · #1");
+    expect(hasOutputHeading("Baseline · #2")).toBe(true);
+    expect(hasOutputHeading("Candidate · #1")).toBe(true);
     // The table still compares against #1.
     const legend = runsLegendNow();
     expect(within(legend).getByRole("button", { name: /#1 baseline-v1/ }).textContent).toContain(

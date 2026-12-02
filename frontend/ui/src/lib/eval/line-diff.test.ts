@@ -1,11 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  diffLinesDetailed,
-  lcsAlign,
-  markChangedWords,
-  normalizeForDiff,
-  sideBySide,
-} from "./line-diff";
+import { diffLinesDetailed, lcsAlign, markChangedWords, normalizeForDiff } from "./line-diff";
 
 const diff = (before: string, after: string) => diffLinesDetailed(before, after).lines;
 /** Two stored values as the comparison view diffs them: each normalized once, then diffed. */
@@ -137,25 +131,6 @@ describe("normalizeForDiff", () => {
     const depth = 100_000;
     const stored = '{"a":'.repeat(depth) + "1" + "}".repeat(depth);
     expect(normalizeForDiff(stored)).toBe(stored);
-  });
-});
-
-describe("sideBySide", () => {
-  it("pairs each changed run's removed and added lines row by row", () => {
-    expect(sideBySide(diff("a\nb\nc\nd", "a\nB\nc\nD\nE"))).toEqual([
-      { left: { type: "context", text: "a" }, right: { type: "context", text: "a" } },
-      { left: { type: "remove", text: "b" }, right: { type: "add", text: "B" } },
-      { left: { type: "context", text: "c" }, right: { type: "context", text: "c" } },
-      { left: { type: "remove", text: "d" }, right: { type: "add", text: "D" } },
-      { left: null, right: { type: "add", text: "E" } },
-    ]);
-  });
-
-  it("leaves the other side empty for a pure removal", () => {
-    expect(sideBySide(diff("a\nb", "a"))).toEqual([
-      { left: { type: "context", text: "a" }, right: { type: "context", text: "a" } },
-      { left: { type: "remove", text: "b" }, right: null },
-    ]);
   });
 });
 
