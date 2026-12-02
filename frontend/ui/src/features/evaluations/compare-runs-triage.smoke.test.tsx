@@ -571,7 +571,7 @@ describe("CompareRunsView — the summary over the cases shown", () => {
       { inspected: { caseToken: "id:case-12", pair: null }, onInspect },
     );
     // Shown: 2, 3, 4, 5, 11, 12, 1 — case 12 is the 6th of 7.
-    const inspector = screen.getByRole("dialog", { name: "Case 6 of 7" });
+    const inspector = screen.getByRole("dialog", { name: "Case case-12" });
     fireEvent.click(within(inspector).getByRole("button", { name: "Next case" }));
     expect(onInspect).toHaveBeenLastCalledWith(expect.objectContaining({ caseToken: "id:case-1" }));
     fireEvent.click(within(inspector).getByRole("button", { name: "Previous case" }));

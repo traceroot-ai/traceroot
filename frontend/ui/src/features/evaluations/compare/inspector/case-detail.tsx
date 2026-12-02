@@ -161,7 +161,7 @@ export function CaseDetail({
   pair: readonly [string, string];
   tagOf: (runId: string) => string;
   dotFor: (runId: string) => string;
-  /** How the outputs are compared; the trace panel keeps it across cases. */
+  /** What the candidate's output is compared with; the trace panel keeps it across cases. */
   mode: OutputMode;
   onModeChange: (mode: OutputMode) => void;
   usage: [UsageSide, UsageSide];
@@ -214,22 +214,17 @@ export function CaseDetail({
         title="Output"
         actions={
           <DiffChoice
-            label="Output view"
+            label="Compare with"
             options={OUTPUT_MODES}
             value={mode}
             onChange={onModeChange}
           />
         }
       >
-        {mode === "vs_expected" ? (
-          <ValueDiff before={expectedSide} after={outputSide(candidate)} layout="columns" />
-        ) : (
-          <ValueDiff
-            before={outputSide(baseline)}
-            after={outputSide(candidate)}
-            layout={mode === "inline" ? "inline" : "columns"}
-          />
-        )}
+        <ValueDiff
+          before={mode === "vs_expected" ? expectedSide : outputSide(baseline)}
+          after={outputSide(candidate)}
+        />
       </DiffBox>
       <SharedValue
         title="Expected"

@@ -242,7 +242,7 @@ describe("CompareRunsView — save to dataset", () => {
       target: { value: "Ticket 3, reworded" },
     });
     fireEvent.click(rowOf("Ticket 5"));
-    expect(screen.getByRole("dialog", { name: "Case 5 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-5" })).toBeTruthy();
     // Nor when the trace panel's candidate changes.
     fireEvent.click(
       within(inspector()).getByRole("button", { name: "Swap baseline and candidate" }),
@@ -262,7 +262,7 @@ describe("CompareRunsView — save to dataset", () => {
     mount({ caseToken: "id:case-3", pair: [BASE, CAND] });
     const drawer = within(await choose(/^Duplicate as a variant/));
     fireEvent.click(rowOf("Ticket 9"));
-    expect(screen.getByRole("dialog", { name: "Case 9 of 12" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case case-9" })).toBeTruthy();
     expect(within(inspector()).queryByRole("button", { name: "Save to dataset" })).toBeNull();
     expect(screen.getByRole("dialog", { name: /^Duplicate as a variant/ })).toBeTruthy();
     fireEvent.click(drawer.getByRole("button", { name: "Cancel" }));

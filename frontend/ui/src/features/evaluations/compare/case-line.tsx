@@ -90,7 +90,7 @@ function MeasureValue({
 
 /** Why the line has nothing to show, said once: "No result in this run", or "Task error ·"
  *  and the task's own message (in full on hover when it is clipped). */
-function LineMessage({ failure, wrap }: { failure: LineFailure; wrap: boolean }) {
+function LineMessage({ failure }: { failure: LineFailure }) {
   if (failure.kind === "no_result") {
     return <span className="text-muted-foreground">No result in this run</span>;
   }
@@ -103,7 +103,7 @@ function LineMessage({ failure, wrap }: { failure: LineFailure; wrap: boolean })
             ·
           </span>
           <span className="min-w-0 flex-1">
-            <TextValue text={failure.message} wrap={wrap} />
+            <TextValue text={failure.message} />
           </span>
         </>
       )}
@@ -142,7 +142,6 @@ export function CaseLine({
   input,
   expected,
   tabStop,
-  outputActions,
 }: {
   runId: string;
   /** The run's result for the case; absent when it has none. */
@@ -167,18 +166,15 @@ export function CaseLine({
   /** On the first line: the group's tab stop, whether its case is open, and the text
    *  telling how to open it. */
   tabStop?: { order: number; open: boolean; describedBy?: string };
-  /** The output's own controls, while the group is in use. */
-  outputActions?: React.ReactNode;
 }) {
   const shows = (id: ColumnId) => isShown(display, id);
-  const wrap = display.text === "wrap";
   const edge = lineEdge(last);
   const metrics = scorers.filter((s) => shows(metricColumn(s.name)));
   const failure = lineFailure(
     result,
     scorers.map((s) => s.name),
   );
-  const message = failure && <LineMessage failure={failure} wrap={wrap} />;
+  const message = failure && <LineMessage failure={failure} />;
   // A candidate's output marks the words that changed against the baseline's output or the
   // expected one, as the viewer chose; the baseline's own line is never marked.
   const recorded = result?.candidateOutput;
@@ -200,14 +196,7 @@ export function CaseLine({
     if (taskError !== null && !failure) {
       return <CellStateLabel state={{ kind: "task_error", message: taskError }} />;
     }
-    return (
-      <TextValue
-        text={result.candidateOutput}
-        wrap={wrap}
-        actions={outputActions}
-        changes={changes}
-      />
-    );
+    return <TextValue text={result.candidateOutput} changes={changes} />;
   };
   // With no result, everything after Output is one empty cell (holding the message only
   // when Output is hidden). `max-w-0` keeps a long message from widening the columns.
@@ -229,7 +218,7 @@ export function CaseLine({
       aria-current={tabStop?.open || undefined}
       aria-describedby={tabStop?.describedBy}
       className={cn(
-        lineClass(display.density, first, last),
+        lineClass(first, last),
         isBaseline && "text-muted-foreground",
         tabStop &&
           "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",

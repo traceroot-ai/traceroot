@@ -10,20 +10,10 @@ import {
   columnChoices,
   isShown,
   toggleColumn,
-  type Density,
   type DiffReference,
   type DisplayPrefs,
-  type TextMode,
 } from "./display";
 
-const DENSITIES: readonly [Density, string][] = [
-  ["compact", "Compact"],
-  ["comfortable", "Comfortable"],
-];
-const TEXT_MODES: readonly [TextMode, string][] = [
-  ["clip", "Clip"],
-  ["wrap", "Wrap"],
-];
 const DIFF_REFERENCES: readonly [DiffReference, string][] = [
   ["baseline", "Baseline"],
   ["expected", "Expected"],
@@ -121,11 +111,9 @@ function ColumnList({
 }
 
 /**
- * The toolbar's Display menu: how the table is laid out for this viewer. Density spaces
- * the lines out; Text wraps long inputs and outputs in full instead of clipping them to one
- * line; Diff against marks the words of each candidate's output that differ from the
- * baseline's output or the expected one, or marks none; Columns hides the ones the viewer
- * doesn't need. A hidden metric's filters and sort still apply.
+ * The toolbar's Display menu. Diff against marks the words of each candidate's output that
+ * differ from the baseline's output or the expected one, or marks none; Columns hides the
+ * ones the viewer doesn't need. A hidden metric's filters and sort still apply.
  */
 export function DisplayMenu({
   scorers,
@@ -147,18 +135,6 @@ export function DisplayMenu({
       </PopoverTrigger>
       <PopoverContent align="start" aria-label="Display" className="w-[280px] p-0 text-[12px]">
         <div className="grid grid-cols-[5rem_1fr] items-center gap-2 p-2">
-          <Choice
-            label="Density"
-            options={DENSITIES}
-            value={display.density}
-            onChange={(density) => onChange({ ...display, density })}
-          />
-          <Choice
-            label="Text"
-            options={TEXT_MODES}
-            value={display.text}
-            onChange={(text) => onChange({ ...display, text })}
-          />
           <Choice
             label="Diff against"
             options={DIFF_REFERENCES}
