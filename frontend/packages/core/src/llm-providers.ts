@@ -133,7 +133,7 @@ export const SYSTEM_MODELS: {
     // zero-data-retention configurations). They are available exclusively via BYOK
     // (ADAPTER_MODELS.anthropic).
     models: [
-      { id: "claude-opus-5-5", label: "claude-opus-5-5" },
+      { id: "claude-opus-5-5", label: "claude-opus-5-5", requiresExplicitSource: true },
       { id: "claude-opus-4-8", label: "claude-opus-4-8" },
       { id: "claude-opus-4-7", label: "claude-opus-4-7" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
