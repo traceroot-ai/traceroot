@@ -426,15 +426,15 @@ describe("buildJudgeInput", () => {
       {
         output: JSON.stringify({
           role: "",
-          topic: "梁栋",
+          topic: "示例主题",
           location: "",
           purpose: "",
-          must_have: ["梁栋"],
-          search_terms: ["梁栋"],
+          must_have: ["示例主题"],
+          search_terms: ["示例主题"],
           clarification: "",
         }),
       },
-      ['"topic":"梁栋"', '"must_have":["梁栋"]'],
+      ['"topic":"示例主题"', '"must_have":["示例主题"]'],
     ],
     [
       "an array of business objects with role keys",
