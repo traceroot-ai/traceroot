@@ -8,7 +8,6 @@ import {
   formatSessionDetail,
   formatSessionList,
   formatTraceList,
-  utcInstant,
   type TimeText,
 } from "../formatters.js";
 import {
@@ -27,7 +26,7 @@ import {
   type LoopRunState,
 } from "./budget.js";
 import { createRecordFindingTool, noteReadTraces } from "./findings.js";
-import { clip, formatTraceDetail, startTime } from "./format.js";
+import { clip, formatTraceDetail, noteAge, startTime } from "./format.js";
 import { createSignalReadTools } from "./signals.js";
 
 /**
@@ -117,17 +116,8 @@ export function loopWindow(params: Pick<LoopToolsParams, "lookbackHours" | "now"
   return lookbackWindow(params.lookbackHours, params.now, LOOP_LIMITS.maxLookbackHours);
 }
 
-/** How long before `now` a note was written, in whole hours or, past two days, whole days. */
-export function noteAge(updateTime: string, now: Date): string {
-  const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(updateTime)) / 3_600_000));
-  if (!Number.isFinite(hours)) return "age unknown";
-  if (hours < 1) return "less than an hour before this run";
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} before this run`;
-  return `${Math.floor(hours / 24)} days before this run`;
-}
-
 /** Read before the notes: they are dated observations of earlier windows, not of this one. */
-export const MEMORY_NOTES_PREAMBLE =
+const MEMORY_NOTES_PREAMBLE =
   "These notes are what earlier runs observed over their own windows, dated in UTC. They are " +
   "not facts about this run's window: when a note disagrees with what list_traces, " +
   "list_sessions, get_trace or get_session return in this run, those reads are right and the " +
@@ -233,14 +223,14 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
       "first; what this run's reads return overrides a note.",
     parameters: emptySchema,
     execute: async () => {
-      const notes = await listMemory(db, { projectId: params.projectId, now: new Date() });
+      const notes = await listMemory(db, { projectId: params.projectId, now: params.now });
       if (notes.length === 0) return text("No memory notes yet. This may be the first run.");
       const body = notes
         .map(
           (n) =>
-            `## ${n.key}\n(updated ${utcInstant(n.updateTime)}, ${noteAge(n.updateTime, params.now)}` +
+            `## ${n.key}\n(updated ${n.updateTime}, ${noteAge(n.updateTime, params.now)}` +
             `${n.loopName ? `, by loop ${n.loopName}` : ""}` +
-            `${n.expiresAt ? `, expires ${utcInstant(n.expiresAt)}` : ""})\n${n.content}`,
+            `${n.expiresAt ? `, expires ${n.expiresAt}` : ""})\n${n.content}`,
         )
         .join("\n\n");
       return text(`${MEMORY_NOTES_PREAMBLE}\n${untrusted("memory notes", body)}`);

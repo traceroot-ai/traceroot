@@ -11,6 +11,15 @@ export function startTime(value: unknown, window: LookbackWindow): string {
   return inWindow(instant, window) === false ? `${instant} ${OUTSIDE_WINDOW}` : instant;
 }
 
+/** How long before `now` a note was written, in whole hours or, past two days, whole days. */
+export function noteAge(updateTime: string, now: Date): string {
+  const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(updateTime)) / 3_600_000));
+  if (!Number.isFinite(hours)) return "age unknown";
+  if (hours < 1) return "less than an hour before this run";
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} before this run`;
+  return `${Math.floor(hours / 24)} days before this run`;
+}
+
 /** Spans shown per trace; a longer trace says how many were left out. */
 export const TRACE_SPAN_CAP = 200;
 /** Characters kept of each span's input, output and status message. */

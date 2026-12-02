@@ -681,9 +681,6 @@ describe("get_signal", () => {
 
 describe("loop memory notes", () => {
   it("loop_recall shows a note's expiry and leaves out a missing loop", async () => {
-    // Recall hides expired notes by the real clock: pin it to NOW so the note stays live.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(NOW);
     const { tool, db } = build();
     db.loopMemory.findMany.mockResolvedValueOnce([
       {
@@ -705,8 +702,6 @@ describe("loop memory notes", () => {
   });
 
   it("loop_recall dates each note and puts this run's reads above it", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(NOW);
     const { tool, db } = build();
     const note = (key: string, updateTime: string) => ({
       id: key,
