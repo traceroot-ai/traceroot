@@ -17,19 +17,15 @@ export const DRY_RUN_FINDING_REPLY =
   "Dry run: this finding is not recorded. Mention it in your summary.";
 
 /**
- * The trace ids a get_trace or get_session answer returned: the traces this run
- * read. A finding cites only these, never an id it only saw in a list.
+ * The trace a get_trace answer returned: a trace this run read. A finding cites
+ * only these, never an id it only saw in a list or a session.
  */
 export function readTraceIds(data: unknown): string[] {
-  const body = (data ?? {}) as { trace_id?: unknown; traces?: unknown };
-  const ids = [body.trace_id];
-  if (Array.isArray(body.traces)) {
-    for (const trace of body.traces) ids.push((trace as { trace_id?: unknown } | null)?.trace_id);
-  }
-  return ids.filter((id): id is string => typeof id === "string" && id !== "");
+  const id = ((data ?? {}) as { trace_id?: unknown }).trace_id;
+  return typeof id === "string" && id !== "" ? [id] : [];
 }
 
-/** Note the traces a successful get_trace / get_session call returned, as that call's details. */
+/** Note the trace a successful get_trace call returned, as that call's details. */
 export function noteReadTraces(state: LoopRunState, data: unknown): { readTraceIds: string[] } {
   const ids = readTraceIds(data);
   for (const id of ids) state.readTraceIds.add(id);
@@ -66,7 +62,7 @@ const recordFindingSchema = Type.Object({
   traceIds: Type.Array(Type.String(), {
     minItems: 1,
     maxItems: LOOP_LIMITS.tracesPerFinding,
-    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem, each one you read this run with get_trace or get_session.`,
+    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem, each one you opened this run with get_trace.`,
   }),
 });
 
@@ -148,7 +144,7 @@ export function createRecordFindingTool(
       if (unread.length > 0) {
         return notRecorded(
           `these traces were not read this run: ${unread.join(", ")}. ` +
-            "Cite only traces you opened with get_trace or get_session.",
+            "Cite only traces you opened with get_trace.",
         );
       }
 

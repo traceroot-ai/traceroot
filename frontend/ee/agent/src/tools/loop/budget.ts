@@ -46,7 +46,7 @@ export interface LoopRunState {
   summary: string | null;
   /** Findings by key, in the order first recorded. */
   findings: Map<string, LoopFinding>;
-  /** Trace ids get_trace and get_session returned this run: a finding may cite only these. */
+  /** Trace ids get_trace returned this run: a finding may cite only these. */
   readTraceIds: Set<string>;
   /** Tool calls that ran (refused calls are not counted). */
   toolCalls: number;
