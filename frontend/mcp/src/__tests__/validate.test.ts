@@ -191,7 +191,7 @@ describe("inherited property names", () => {
 });
 
 describe("many bad list items", () => {
-  it("explains the first places and counts the rest, in linear time", () => {
+  it("lists at most 20 problems and counts the rest", () => {
     const filters = Array.from({ length: 2_000 }, () => ({}));
     const started = performance.now();
     const result = checkArguments("get_trace", schema, { trace_id: "t1", filters });
@@ -200,10 +200,40 @@ describe("many bad list items", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toContain("filters[0]");
-    expect(result.message).toContain("filters[19]");
-    expect(result.message).not.toContain("filters[20]");
-    expect(result.message).toContain("and problems in 1980 more place(s), not listed");
+    expect(result.message).not.toContain("filters[19]");
+    expect(result.message).toContain("and 20 more problems");
+    expect(result.message).toContain("and problems in 1980 more places, not listed");
     expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it("refuses arguments too large to explain by their first problem, quickly", () => {
+    const filters = Array.from({ length: 300_000 }, () => ({}));
+    const started = performance.now();
+    const result = checkArguments("get_trace", schema, { trace_id: "t1", filters });
+    const elapsed = performance.now() - started;
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("filters[0]");
+    expect(result.message).toContain("too large to list every problem");
+    expect(result.message.length).toBeLessThan(5_000);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it("counts each item of a nested list as its own place", () => {
+    const nested: InputSchema = {
+      type: "object",
+      properties: { spec: { type: "object", properties: { filters: schema.properties.filters } } },
+      required: [],
+    };
+    const filters = Array.from({ length: 1_000 }, () => ({}));
+    const result = checkArguments("run_widget_query", nested, { spec: { filters } });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("spec.filters[0]");
+    expect(result.message).toContain("more places, not listed");
+    expect(result.message.length).toBeLessThan(5_000);
   });
 });
 
