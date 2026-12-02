@@ -51,6 +51,12 @@ export interface LoopRunState {
   findings: Map<string, LoopFinding>;
   /** Trace ids this run opened with get_trace: a finding may cite only these. */
   openedTraceIds: Set<string>;
+  /**
+   * Per finding key, the traces the run compared against (healthy or baseline). Kept
+   * across calls, so a later call cannot cite one of them as an example; they never
+   * reach the worker.
+   */
+  comparisonTraceIds: Map<string, string[]>;
   /** Tool calls that ran (refused calls are not counted). */
   toolCalls: number;
   /** get_trace / get_session calls that ran. */
@@ -68,6 +74,7 @@ export function newLoopRunState(): LoopRunState {
     summary: null,
     findings: new Map(),
     openedTraceIds: new Set(),
+    comparisonTraceIds: new Map(),
     toolCalls: 0,
     tracesRead: 0,
     findingRecords: 0,
