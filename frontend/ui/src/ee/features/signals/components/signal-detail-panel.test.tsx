@@ -166,6 +166,26 @@ afterEach(() => {
   layoutMocks.release.mockReset();
 });
 
+describe("SignalDetailPanel header", () => {
+  // Layout itself is checked in the browser; this pins the structure that keeps
+  // a narrow panel's header from overlapping: the header sizes to the panel,
+  // the id shortens in place, and its copy button stays beside it.
+  it("shortens the id within the header instead of letting it run under the actions", () => {
+    renderPanel();
+    const copy = screen.getByTitle("Copy signal ID");
+    const id = screen.getByTitle("sig-1");
+    expect(id.textContent).toBe("sig-1");
+    expect(id.className).toContain("truncate");
+    expect(id.className).toContain("min-w-0");
+    expect(id.className).not.toContain("shrink-0");
+    const ids = id.parentElement!;
+    expect(ids.contains(copy)).toBe(true);
+    expect(ids.className).toContain("overflow-hidden");
+    expect(ids.className).toContain("flex-1");
+    expect(ids.parentElement!.className).toContain("@container");
+  });
+});
+
 describe("SignalDetailPanel analysis of an earlier opening", () => {
   const analysed = (reopenSeq: number) => {
     // A deployment that can run analyses, so the panel can offer one.
