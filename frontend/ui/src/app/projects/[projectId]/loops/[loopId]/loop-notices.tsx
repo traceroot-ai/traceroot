@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { Loop } from "@/features/loops/hooks/use-loops";
 import type { LoopNotice } from "@/features/loops/components/loop-notice-list";
 import { pauseDetail } from "@/features/loops/loop-display";
-import { LOOP_RUN_PLAN_BLOCKED, type LoopRunDto } from "@traceroot/core/loops/pure";
+import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { LOOP_RUN_QUOTAS, PlanType } from "@traceroot/core";
 
 /**
  * What the loop page says above its runs: a warning for what stops its runs,
@@ -35,7 +36,8 @@ export function loopNotices({
       tone: "warning",
       content: (
         <>
-          {LOOP_RUN_PLAN_BLOCKED} Runs are skipped until you{" "}
+          Your Free plan&apos;s {LOOP_RUN_QUOTAS[PlanType.FREE].included} loop runs are used up.
+          Runs are skipped until you{" "}
           <Link
             href={`/workspaces/${workspaceId}/settings/billing?upgrade=loop-runs`}
             className="font-medium underline"
