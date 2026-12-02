@@ -1,3 +1,4 @@
+import { serve } from "@hono/node-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
@@ -15,6 +16,27 @@ export interface AppConfig extends ServerConfig {
   allowedHosts?: string[];
   /** When set, the endpoint advertises OAuth so assistants can sign in instead of using a key. */
   oauth?: OAuthConfig;
+}
+
+/**
+ * How long an idle connection stays open. Longer than the load balancer in
+ * front keeps its idle connections (an AWS ALB keeps them 60 s by default):
+ * Node otherwise closes them after about 6 s, and a request the load balancer
+ * sends on a connection the server has just closed comes back as a 502 from the
+ * load balancer. Raise it with the load balancer's idle timeout.
+ */
+export const KEEP_ALIVE_TIMEOUT_MS = 65_000;
+
+/** Serve `app` on `port`, keeping idle connections open past the load balancer's timeout. */
+export function listen(
+  app: { fetch: (request: Request) => Response | Promise<Response> },
+  port: number,
+) {
+  return serve({
+    fetch: app.fetch,
+    port,
+    serverOptions: { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS },
+  });
 }
 
 /**
