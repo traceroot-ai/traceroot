@@ -708,7 +708,13 @@ class SignalSummary(BaseModel):
 
 
 class SignalHit(BaseModel):
-    """One trace a signal hit, with the finding its detector produced on it.
+    """One trace a signal hit.
+
+    On a detector's signal, ``finding_id`` is the finding the detector produced
+    on the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.
+    On a Loop's or a deleted Loop's signal it is null: a Loop's findings are not
+    detector findings, so the hit opens with its trace,
+    ``GET /api/v1/public/traces/{trace_id}``.
 
     ``trace_start_time`` is when the trace started: the time the hits are sorted
     and bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks
@@ -716,7 +722,7 @@ class SignalHit(BaseModel):
     """
 
     trace_id: str
-    finding_id: str
+    finding_id: str | None
     trace_start_time: datetime
 
 
