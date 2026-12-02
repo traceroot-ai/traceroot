@@ -28,8 +28,11 @@ export const FEEDBACK_TOOL_NAME = "submit_feedback";
 /** Where a prefilled issue is opened. */
 export const FEEDBACK_REPO = "traceroot-ai/traceroot";
 
-/** Longest prefilled issue body; GitHub refuses very long `issues/new` URLs. */
-const MAX_ISSUE_LINK_BODY_CHARS = 4_000;
+/**
+ * Longest prefilled issue body once URL-encoded; GitHub refuses very long
+ * `issues/new` URLs, and encoding can multiply a character's length by nine.
+ */
+const MAX_ISSUE_LINK_BODY_ENCODED = 6_000;
 
 const SLACK_TIMEOUT_MS = 5_000;
 
@@ -154,10 +157,10 @@ export interface Feedback {
   github_issue_link?: boolean;
 }
 
-/** Who sent feedback, per the backend's credential check. Unknown fields are null. */
+/** Who sent feedback, per the backend's credential check; a field it does not know is null. */
 export interface Identity {
-  kind: string | null;
-  project_id: string | null;
+  kind: string;
+  project_id: string;
   user_id: string | null;
   name: string | null;
   email: string | null;
@@ -181,7 +184,7 @@ export interface FeedbackConfig {
   slackWebhookUrl?: string;
 }
 
-/** The feedback destinations from the environment; unset ones are off. */
+/** The feedback webhook from the environment; unset turns feedback off. */
 export function parseFeedbackConfig(
   env: Readonly<Record<string, string | undefined>>,
 ): FeedbackConfig {
@@ -243,11 +246,11 @@ export class FeedbackDesk {
     tally?: RedactionTally,
   ): Promise<FeedbackReceipt> {
     const clean = redactFeedback(feedback, tally);
-    const outcome = !this.config.slackWebhookUrl
-      ? "off"
-      : this.caps.take(senderKey(sender))
-        ? await this.postSlack(clean, sender)
-        : "limited";
+    const url = this.config.slackWebhookUrl;
+    let outcome: keyof typeof MESSAGES;
+    if (!url) outcome = "off";
+    else if (!this.caps.take(senderKey(sender))) outcome = "limited";
+    else outcome = await postSlack(url, clean, sender);
     const link = clean.github_issue_link ? issueLink(clean, sender) : undefined;
     return {
       delivered: outcome === "sent",
@@ -257,35 +260,33 @@ export class FeedbackDesk {
         .join(" "),
     };
   }
-
-  private async postSlack(feedback: Feedback, sender: Sender): Promise<"sent" | "failed"> {
-    const url = this.config.slackWebhookUrl!;
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: slackText(feedback, sender) }),
-        signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
-      });
-      await response.body?.cancel().catch(() => undefined);
-      if (!response.ok) throw new Error(`status ${response.status}`);
-      return "sent";
-    } catch (error) {
-      logFailure("slack", error);
-      return "failed";
-    }
-  }
 }
 
-/** That a delivery failed and why; never the feedback text or who sent it. */
-function logFailure(destination: string, error: unknown) {
-  console.warn(
-    JSON.stringify({
-      event: "mcp_feedback_delivery_failed",
-      destination,
-      error: error instanceof Error ? error.message : String(error),
-    }),
-  );
+/** Posts to the webhook; a failure is logged (never the feedback text or who sent it). */
+async function postSlack(
+  url: string,
+  feedback: Feedback,
+  sender: Sender,
+): Promise<"sent" | "failed"> {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: slackText(feedback, sender) }),
+      signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return "sent";
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "mcp_feedback_delivery_failed",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return "failed";
+  }
 }
 
 /** Every free-text field through the credential redaction, counting into `tally`. */
@@ -298,38 +299,32 @@ export function redactFeedback(feedback: Feedback, tally?: RedactionTally): Feed
   return clean;
 }
 
-/** The fields of the backend's credential check that name the caller; null when unknown. */
-export function identityOf(body: unknown): Identity {
-  const record = (value: unknown) =>
-    value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const str = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
-  const top = record(body);
-  const who = record(top.identity);
-  return {
-    kind: str(top.kind),
-    project_id: str(top.project_id),
-    user_id: str(who.user_id),
-    name: str(who.name),
-    email: str(who.email),
-    api_key_name: str(who.api_key_name),
-  };
-}
-
 /**
- * The caller's identity from the credential check, or undefined when the check
- * did not answer or named no caller: then nothing is sent.
+ * The caller as the backend's credential check names them, or undefined when
+ * the check did not answer or named no caller (a kind and a project): then
+ * nothing is sent.
  */
 async function confirmedIdentity(
   client: ApiClient,
   signal?: AbortSignal,
 ): Promise<Identity | undefined> {
-  let identity: Identity;
-  try {
-    identity = identityOf(await client.request("get", PROBE_PATH, { signal }));
-  } catch {
-    return undefined;
-  }
-  return identity.kind && identity.project_id ? identity : undefined;
+  const body = await client.request("get", PROBE_PATH, { signal }).catch(() => undefined);
+  const record = (value: unknown) =>
+    value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const str = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+  const top = record(body);
+  const who = record(top.identity);
+  const kind = str(top.kind);
+  const project_id = str(top.project_id);
+  if (!kind || !project_id) return undefined;
+  return {
+    kind,
+    project_id,
+    user_id: str(who.user_id),
+    name: str(who.name),
+    email: str(who.email),
+    api_key_name: str(who.api_key_name),
+  };
 }
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -373,9 +368,24 @@ export function issueLink(
   sender: Pick<Sender, "client">,
 ): { url: string; cut: boolean } {
   let body = issueBody(feedback, sender);
-  const cut = body.length > MAX_ISSUE_LINK_BODY_CHARS;
+  const cut = encodeURIComponent(body).length > MAX_ISSUE_LINK_BODY_ENCODED;
   if (cut) {
-    body = `${body.slice(0, MAX_ISSUE_LINK_BODY_CHARS)}…\n\n_The feedback was cut here to fit the link; add the rest before submitting._`;
+    const note =
+      "…\n\n_The feedback was cut here to fit the link; add the rest before submitting._";
+    const budget = MAX_ISSUE_LINK_BODY_ENCODED - encodeURIComponent(note).length;
+    // The longest start of the body whose encoding fits, never ending on half
+    // of a surrogate pair (which cannot be encoded).
+    const whole = (n: number) => (/[\uD800-\uDBFF]/.test(body[n - 1] ?? "") ? n - 1 : n);
+    const fits = (n: number) => encodeURIComponent(body.slice(0, whole(n))).length <= budget;
+    let lo = 0;
+    let hi = Math.min(body.length, budget);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(mid)) lo = mid;
+      else hi = mid - 1;
+    }
+    const end = whole(lo);
+    body = `${body.slice(0, end)}${note}`;
   }
   const query = new URLSearchParams({ title: issueTitle(feedback), body });
   return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
@@ -394,21 +404,20 @@ export function slackText(feedback: Feedback, sender: Sender): string {
       .map((line) => `> ${e(line)}`)
       .join("\n");
   const { identity } = sender;
-  const who =
-    [
-      identity.name,
-      identity.email && `(${identity.email})`,
-      identity.api_key_name && `API key "${identity.api_key_name}"`,
-      identity.user_id && `user ${identity.user_id}`,
-      identity.kind && `via ${identity.kind}`,
-    ]
-      .filter(Boolean)
-      .join(" ") || "unknown sender";
+  const who = [
+    identity.name,
+    identity.email && `(${identity.email})`,
+    identity.api_key_name && `API key "${identity.api_key_name}"`,
+    identity.user_id && `user ${identity.user_id}`,
+    identity.kind && `via ${identity.kind}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const lines = [
     `*MCP feedback* · ${feedback.feedback_type} · ${feedback.sentiment}` +
       (feedback.category ? ` · ${feedback.category}` : ""),
     quoted(feedback.summary),
-    `*From:* ${e(who)} · project ${e(identity.project_id ?? "unknown")} · ${e(clientLabel(sender.client))}`,
+    `*From:* ${e(who)} · project ${e(identity.project_id)} · ${e(clientLabel(sender.client))}`,
     feedback.task_completed !== undefined &&
       `*Task completed:* ${feedback.task_completed ? "yes" : "no"}`,
     feedback.tools_used?.length && `*Tools used:* ${e(oneLine(feedback.tools_used.join(", ")))}`,

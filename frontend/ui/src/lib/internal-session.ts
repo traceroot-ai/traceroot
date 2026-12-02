@@ -5,7 +5,7 @@ export type ResolvedSession = {
   // a future write-path revocation check can verify this specific session is
   // still live (revoking it in Active Sessions deletes the row).
   sessionId: string;
-  user: { id: string; email: string; name: string | null };
+  user: { id: string; email: string };
 } | null;
 
 /**
@@ -33,7 +33,7 @@ export async function resolveSessionFromToken(token: string): Promise<ResolvedSe
       id: true,
       expiresAt: true,
       impersonatedBy: true,
-      user: { select: { id: true, email: true, name: true } },
+      user: { select: { id: true, email: true } },
     },
   });
 

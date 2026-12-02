@@ -1,5 +1,6 @@
 """Unit tests for the public whoami endpoint (GET /api/v1/public/whoami)."""
 
+import json
 from typing import get_args, get_type_hints
 
 import httpx
@@ -351,8 +352,11 @@ class TestCredentialCheck:
     @respx.mock
     def test_a_user_session_reports_the_person(self):
         respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+            return_value=Response(200, json=USER_ACCESS)
+        )
+        identity = respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
             return_value=Response(
-                200, json={**USER_ACCESS, "userName": "Ada", "userEmail": "ada@example.com"}
+                200, json={"valid": True, "name": "Ada", "email": "ada@example.com"}
             )
         )
         resp = TestClient(app).get(
@@ -371,25 +375,44 @@ class TestCredentialCheck:
                 "api_key_name": None,
             },
         }
+        assert json.loads(identity.calls.last.request.content) == {"userId": "user-1"}
 
     @respx.mock
-    def test_a_control_plane_without_names_still_accepts_the_credential(self):
+    def test_an_api_key_needs_no_person_lookup(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj-123",
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        identity = respx.post(f"{BASE_URL}/api/internal/user-identity")
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
+        assert resp.status_code == 200
+        assert not identity.called
+
+    @respx.mock
+    @pytest.mark.parametrize("status,expected", [(401, 401), (500, 503)])
+    def test_a_person_lookup_that_fails_refuses_the_check(self, status, expected):
         respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
             return_value=Response(200, json=USER_ACCESS)
+        )
+        respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+            return_value=Response(status, json={"valid": False})
         )
         resp = TestClient(app).get(
             self.PATH,
             params={"project_id": "proj-123"},
             headers={"Authorization": "Bearer session-token"},
         )
-        assert resp.status_code == 200
-        assert resp.json()["identity"] == {
-            "user_id": "user-1",
-            "name": None,
-            "email": None,
-            "api_key_name": None,
-        }
+        assert resp.status_code == expected
 
+    @respx.mock
     def test_an_oauth_token_reports_its_kind_and_person(self):
         app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
             kind="oauth",
@@ -398,8 +421,11 @@ class TestCredentialCheck:
             billing_plan="pro",
             ingestion_blocked=True,
             user_id="user-1",
-            user_name=None,
-            user_email="ada@example.com",
+        )
+        respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+            return_value=Response(
+                200, json={"valid": True, "name": None, "email": "ada@example.com"}
+            )
         )
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer x"})
         assert resp.status_code == 200
