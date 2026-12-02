@@ -102,7 +102,8 @@ class DetectorReaderService:
             by ``create_time`` DESC, plus the total number of catalog rows matching
             the filters (for pagination).
         """
-        conditions = ["project_id = %s"]
+        # A Loop's hidden detector (owner 'loop') is never listed or read as a detector.
+        conditions = ["project_id = %s", "owner = 'user'"]
         params: list[Any] = [project_id]
         if start_after is not None:
             conditions.append("create_time >= %s")
@@ -153,7 +154,7 @@ class DetectorReaderService:
             "d.detection_provider, d.detection_source, d.update_time, t.conditions "
             "FROM detectors d "
             "LEFT JOIN detector_triggers t ON t.detector_id = d.id "
-            "WHERE d.project_id = %s AND d.id = %s",
+            "WHERE d.project_id = %s AND d.id = %s AND d.owner = 'user'",
             (project_id, detector_id),
         )
         if not rows:
