@@ -336,8 +336,12 @@ export function issueTitle(feedback: Feedback): string {
   return noMentions(`[MCP feedback] ${oneLine(feedback.summary)}`);
 }
 
+// The client names itself, so its name is kept to one line: a line break in it
+// could otherwise start a line that passes for one of the post's own fields.
 const clientLabel = (client: Sender["client"]) =>
-  client?.name ? [client.name, client.version].filter(Boolean).join(" ") : "an unnamed client";
+  client?.name
+    ? oneLine([client.name, client.version].filter(Boolean).join(" "))
+    : "an unnamed client";
 
 /** The public issue text: the feedback and the assistant, never who sent it or their project. */
 export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): string {
