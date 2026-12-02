@@ -646,7 +646,7 @@ services:
   # MCP server: serves the read-only tool set to MCP clients. It forwards the
   # caller's API key to rest, which validates it, so it holds no TraceRoot secret
   # and needs no database: deliberately no INTERNAL_API_SECRET and no DATABASE_URL.
-  # Its only secret is the optional feedback webhook below.
+  # Its optional credentials are the telemetry API key and the feedback webhook below.
   mcp:
     build:
       context: .
