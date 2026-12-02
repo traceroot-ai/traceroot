@@ -10,9 +10,15 @@ taken before any route is called — a client deciding whether to write a key in
 a file that outlives the run should not have to exercise a privileged endpoint to
 find out whether it is privileged. Reporting it to the key's own holder discloses
 nothing they could not already establish that way.
+
+``/check`` is the MCP server's credential probe: it takes every credential the
+tools take and answers only whether the backend accepts it.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -21,7 +27,7 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.public.deps import KeyStampedAuth, parse_scope
+from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
 from rest.schemas.public import WhoamiResponse
 from shared.config import settings
 
@@ -57,3 +63,36 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
         host=str(request.base_url).rstrip("/"),
         ui_base_url=settings.traceroot_public_ui_url.rstrip("/"),
     )
+
+
+class CredentialCheckResponse(BaseModel):
+    """An accepted credential's class and the project it resolved to."""
+
+    kind: Literal["api_key", "user", "oauth"]
+    project_id: str
+
+
+# Not in the public spec: a contract with the MCP server, not a tool.
+@router.get("/check", response_model=CredentialCheckResponse, include_in_schema=False)
+@limiter.shared_limit(
+    resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
+)
+async def check_credential(
+    request: Request, response: Response, auth: DualStampedAuth
+) -> CredentialCheckResponse:
+    """Report whether the backend accepts a credential, through the tools' own auth.
+
+    The answer is the read routes' answer, so it is about the credential alone:
+    401 when it is invalid, expired or revoked (an OAuth grant is checked live),
+    403 when it is genuine but has no access, 400 when a user credential names
+    no ``project_id``.
+
+    Args:
+        request (Request): The incoming request (rate-limit bookkeeping).
+        response (Response): The outgoing response (rate-limit headers).
+        auth (DualStampedAuth): The resolved credential.
+
+    Returns:
+        CredentialCheckResponse: The credential's class and project.
+    """
+    return CredentialCheckResponse(kind=auth.kind, project_id=auth.project_id)

@@ -1,10 +1,11 @@
 "use client";
 
-// The settings frame for a workspace or a project page: breadcrumb, tab menu,
-// and the demo-viewer access for the tab (see demo-access.tsx). A page only
-// names its id and tab.
-import { type ReactNode } from "react";
+// The settings frame for an account, workspace or project page: header or
+// breadcrumb, tab menu, and the demo-viewer access for the tab (see
+// demo-access.tsx). A page only names its id and tab.
+import { type ReactNode, useEffect } from "react";
 import Link from "next/link";
+import { useLayout } from "@/components/layout/app-layout";
 import { ApiError } from "@/lib/api/errors";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
@@ -12,12 +13,39 @@ import { WorkspaceBreadcrumb } from "@/features/workspaces/components";
 import { useWorkspace } from "@/features/workspaces/hooks";
 import { SettingsAccessGate, projectSettingsAccess, workspaceSettingsAccess } from "./demo-access";
 import {
+  ACCOUNT_SETTINGS_TABS,
+  type AccountSettingsTab,
   PROJECT_SETTINGS_TABS,
   type ProjectSettingsTab,
   SettingsLayout,
   WORKSPACE_SETTINGS_TABS,
   type WorkspaceSettingsTab,
 } from "./settings-layout";
+
+// Account settings are per user, not workspace or project scoped, so the header
+// is a plain label rather than a breadcrumb.
+export function AccountSettingsLayout({
+  tab,
+  children,
+}: {
+  tab: AccountSettingsTab;
+  children: ReactNode;
+}) {
+  const { setHeaderContent } = useLayout();
+
+  useEffect(() => {
+    setHeaderContent(<span className="text-[13px] font-medium">Account Settings</span>);
+    return () => setHeaderContent(null);
+  }, [setHeaderContent]);
+
+  return (
+    <div className="flex h-full">
+      <SettingsLayout tabs={ACCOUNT_SETTINGS_TABS} activeTab={tab} basePath="/account/settings">
+        {children}
+      </SettingsLayout>
+    </div>
+  );
+}
 
 export function WorkspaceSettingsLayout({
   workspaceId,
