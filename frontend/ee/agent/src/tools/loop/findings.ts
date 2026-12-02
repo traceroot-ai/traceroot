@@ -17,19 +17,20 @@ export const DRY_RUN_FINDING_REPLY =
   "Dry run: this finding is not recorded. Mention it in your summary.";
 
 /**
- * The trace a get_trace answer returned: a trace this run read. A finding cites
+ * The trace a get_trace answer returned: a trace this run opened. A finding cites
  * only these, never an id it only saw in a list or a session.
  */
-export function readTraceIds(data: unknown): string[] {
+export function openedTraceId(data: unknown): string | undefined {
   const id = ((data ?? {}) as { trace_id?: unknown }).trace_id;
-  return typeof id === "string" && id !== "" ? [id] : [];
+  return typeof id === "string" && id !== "" ? id : undefined;
 }
 
 /** Note the trace a successful get_trace call returned, as that call's details. */
-export function noteReadTraces(state: LoopRunState, data: unknown): { readTraceIds: string[] } {
-  const ids = readTraceIds(data);
-  for (const id of ids) state.readTraceIds.add(id);
-  return { readTraceIds: ids };
+export function noteReadTraces(state: LoopRunState, data: unknown): { openedTraceIds: string[] } {
+  const id = openedTraceId(data);
+  if (id === undefined) return { openedTraceIds: [] };
+  state.openedTraceIds.add(id);
+  return { openedTraceIds: [id] };
 }
 
 /** Plain text: no HTML tags, no links (a markdown link keeps its label), trimmed. */
@@ -150,7 +151,7 @@ export function createRecordFindingTool(
           `traceIds lists ${traceIds.length} traces; at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
         );
       }
-      const unread = traceIds.filter((id) => !state.readTraceIds.has(id));
+      const unread = traceIds.filter((id) => !state.openedTraceIds.has(id));
       if (unread.length > 0) {
         return notRecorded(
           `these traces were not read this run: ${unread.join(", ")}. ` +

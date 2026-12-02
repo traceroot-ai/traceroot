@@ -411,7 +411,7 @@ describe("loop_record_finding", () => {
 
   it("notes the traces get_trace returned", async () => {
     const { state } = await readRun();
-    expect([...state.readTraceIds].sort()).toEqual([...READ].sort());
+    expect([...state.openedTraceIds].sort()).toEqual([...READ].sort());
   });
 
   // A session read shows each trace as one line, not its spans: it finds candidates,
@@ -438,7 +438,7 @@ describe("loop_record_finding", () => {
       await tool("get_session").execute("tc", { label: "x", session_id: "s1" }),
     );
     expect(session).toContain("healthy-1");
-    expect(state.readTraceIds.size).toBe(0);
+    expect(state.openedTraceIds.size).toBe(0);
     const finding = {
       key: "date-format-failures",
       title: "Order lookup rejects the date",
@@ -488,7 +488,7 @@ describe("loop_record_finding", () => {
       traceIds: ["listed-1"],
     });
     expect(textOf(result)).toContain("were not read this run: listed-1");
-    expect(state.readTraceIds.size).toBe(0);
+    expect(state.openedTraceIds.size).toBe(0);
     expect(state.findings.size).toBe(0);
   });
 
@@ -500,7 +500,7 @@ describe("loop_record_finding", () => {
     const { tool, state } = build();
     const result = textOf(await tool("get_trace").execute("tc", { label: "x", trace_id: "t1" }));
     expect(result).toContain("Error calling get_trace");
-    expect(state.readTraceIds.size).toBe(0);
+    expect(state.openedTraceIds.size).toBe(0);
   });
 
   // A healthy trace a run compared against has its own place, so it never becomes one of the
