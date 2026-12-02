@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -13,6 +12,7 @@ import { DeleteLoopDialog } from "@/features/loops/components/delete-loop-dialog
 import { LoopActionsMenu } from "@/features/loops/components/loop-actions-menu";
 import { LoopRunsTable } from "@/features/loops/components/loop-runs-table";
 import { RunLoop } from "@/features/loops/components/run-loop";
+import { LoopNoticeList } from "@/features/loops/components/loop-notice-list";
 import {
   isActiveRun,
   useDeleteLoop,
@@ -22,12 +22,13 @@ import {
   useRunLoop,
   useSetLoopStatus,
 } from "@/features/loops/hooks/use-loops";
-import { formatInZone, pauseDetail } from "@/features/loops/loop-display";
+import { formatInZone } from "@/features/loops/loop-display";
 import { useWorkspace } from "@/features/workspaces/hooks";
 import { useListPageState } from "@/lib/hooks/use-list-page-state";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import type { LoopRunDto } from "@traceroot/core/loops/pure";
-import { LOOP_RUN_QUOTAS, PlanType } from "@traceroot/core";
+import { PlanType } from "@traceroot/core";
+import { loopNotices } from "./loop-notices";
 
 export default function LoopDetailPage() {
   const params = useParams();
@@ -87,41 +88,14 @@ export default function LoopDetailPage() {
 
   const stopped = loop ? loop.status !== "active" : false;
 
-  // What the page has to say about the loop, above the runs: a warning for what stops
-  // its runs, a muted line for the rest, and a failed request in red.
-  const warnings: React.ReactNode[] = [];
-  const notes: string[] = [];
-  const errors: string[] = [];
-  if (loop?.status === "paused_by_system") {
-    warnings.push(pauseDetail(loop.status, loop.failureStreak));
-  } else if (loop?.status === "paused") {
-    notes.push("Paused. Resume it to run on schedule again.");
-  }
-  if (planBlocked) {
-    warnings.push(
-      <>
-        Your Free plan&apos;s {LOOP_RUN_QUOTAS[PlanType.FREE].included} loop runs are used up. Runs
-        are skipped until you{" "}
-        <Link
-          href={`/workspaces/${project?.workspace_id}/settings/billing?upgrade=loop-runs`}
-          className="font-medium underline"
-        >
-          upgrade
-        </Link>
-        .
-      </>,
-    );
-  }
-  if (loop?.dryRun) {
-    notes.push("Dry run: this loop records a summary for each run and writes no findings.");
-  }
-  if (linkedRun && !linkedRun.sessionId) {
-    notes.push(`Run #${linkedRun.seq} has no transcript yet.`);
-  } else if (linkedRunId && linkedById.error) {
-    notes.push("The linked run was not found.");
-  }
-  if (runMutation.error) errors.push(runMutation.error.message);
-  if (statusMutation.error) errors.push(statusMutation.error.message);
+  const notices = loopNotices({
+    loop,
+    planBlocked,
+    workspaceId: project?.workspace_id,
+    linkedRun,
+    linkedRunNotFound: !!linkedRunId && !!linkedById.error,
+    errors: [runMutation.error, statusMutation.error],
+  });
 
   const actions = loop ? (
     <>
@@ -170,31 +144,7 @@ export default function LoopDetailPage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            {warnings.length > 0 && (
-              <div className="border-b border-warning-border bg-warning-soft px-3 py-2 text-[12px] text-warning">
-                {warnings.map((warning, i) => (
-                  <p key={i}>{warning}</p>
-                ))}
-              </div>
-            )}
-            {notes.map((note) => (
-              <p
-                key={note}
-                className="border-b border-border px-4 py-2 text-[12px] text-muted-foreground"
-              >
-                {note}
-              </p>
-            ))}
-            {errors.map((message, i) => (
-              <p
-                // Run now and a pause can fail with the same text; the list's order is fixed.
-                key={i}
-                role="alert"
-                className="border-b border-border px-4 py-2 text-[12px] text-destructive"
-              >
-                {message}
-              </p>
-            ))}
+            <LoopNoticeList notices={notices} />
 
             <div className="flex-1 overflow-auto bg-background">
               {runs.isLoading ? (
