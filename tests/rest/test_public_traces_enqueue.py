@@ -35,7 +35,7 @@ class TestEnqueueFailure:
         client, _, task = ingest
         task.delay.side_effect = Exception("Redis down")
 
-        response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
+        response = client.post(INGEST_URL, content=b"\x0a\x00", headers=PROTOBUF)
 
         assert response.status_code == 503
         assert response.headers["Retry-After"] == "5"
@@ -48,7 +48,7 @@ class TestEnqueueFailure:
         task.delay.side_effect = Exception("Redis down")
 
         with caplog.at_level(logging.ERROR, logger="rest.routers.public.traces"):
-            client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
+            client.post(INGEST_URL, content=b"\x0a\x00", headers=PROTOBUF)
 
         staged_key = s3.upload_bytes.call_args[0][0]
         errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
@@ -59,7 +59,7 @@ class TestEnqueueFailure:
         client, s3, task = ingest
         task.delay.side_effect = Exception("Redis down")
 
-        client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
+        client.post(INGEST_URL, content=b"\x0a\x00", headers=PROTOBUF)
 
         s3.upload_bytes.assert_called_once()
         assert not [c for c in s3.method_calls if "delete" in c[0]]
@@ -67,16 +67,16 @@ class TestEnqueueFailure:
     def test_success_is_unchanged(self, ingest):
         client, s3, task = ingest
 
-        response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
+        response = client.post(INGEST_URL, content=b"\x0a\x00", headers=PROTOBUF)
 
         assert response.status_code == 200
         assert "Retry-After" not in response.headers
         body = response.json()
         assert body["status"] == "ok"
-        assert body["file_key"] == s3.upload_bytes.call_args[0][0]
+        assert set(body) == {"status", "receipt_id"}
         task.delay.assert_called_once()
         kwargs = task.delay.call_args.kwargs
-        assert kwargs["s3_key"] == body["file_key"]
+        assert kwargs["s3_key"] == s3.upload_bytes.call_args[0][0]
         assert kwargs["project_id"] == "test-project"
 
 

@@ -125,7 +125,7 @@ class TestStagesTheOriginalBody:
         assert key.endswith(".pb.gz")
         assert staged == body
         assert s3.upload_bytes.call_args.kwargs == {"content_type": "application/x-protobuf"}
-        assert response.json() == {"status": "ok", "file_key": key}
+        assert set(response.json()) == {"status", "receipt_id"}
         task.delay.assert_called_once()
         assert task.delay.call_args.kwargs["s3_key"] == key
         assert task.delay.call_args.kwargs["project_id"] == "test-project"
@@ -142,18 +142,19 @@ class TestStagesTheOriginalBody:
         assert key.endswith(".pb")
         assert not key.endswith(".pb.gz")
         assert staged == body
-        assert response.json() == {"status": "ok", "file_key": key}
+        assert set(response.json()) == {"status", "receipt_id"}
 
-    def test_valid_gzip_with_invalid_protobuf_is_accepted(self, ingest):
-        """Without a decode in the API, a bad protobuf is only found by the worker."""
+    def test_valid_gzip_with_invalid_protobuf_is_rejected(self, ingest):
+        """Invalid telemetry must not be stored, even in a valid gzip envelope."""
         client, s3, task = ingest
         body = gzip.compress(b"this is not a protobuf at all")
 
         response = client.post(INGEST_URL, content=body, headers=GZIP_PROTOBUF)
 
-        assert response.status_code == 200
-        assert s3.upload_bytes.call_args.args[1] == body
-        task.delay.assert_called_once()
+        assert response.status_code == 400
+        assert response.json() == {"detail": "Invalid OTLP protobuf payload"}
+        s3.upload_bytes.assert_not_called()
+        task.delay.assert_not_called()
 
 
 class TestContentEncoding:
@@ -203,7 +204,7 @@ class TestContentEncoding:
         )
 
         assert response.status_code == 200
-        key = response.json()["file_key"]
+        key = s3.upload_bytes.call_args.args[0]
         assert key.endswith(suffix)
         assert suffix == ".pb.gz" or not key.endswith(".pb.gz")
         assert load_staged_batch(_StagedObjects(s3.upload_bytes), key) == _old_json_path(req)
@@ -245,7 +246,7 @@ class TestContentEncoding:
         )
 
         assert response.status_code == 200
-        key = response.json()["file_key"]
+        key = s3.upload_bytes.call_args.args[0]
         assert key.endswith(".pb.gz")
         assert load_staged_batch(_StagedObjects(s3.upload_bytes), key) == _old_json_path(req)
 
@@ -263,7 +264,7 @@ class TestApiToWorkerRoundTrip:
         response = client.post(INGEST_URL, content=encode(req.SerializeToString()), headers=headers)
         assert response.status_code == 200
 
-        key = response.json()["file_key"]
+        key = s3.upload_bytes.call_args.args[0]
         loaded = load_staged_batch(_StagedObjects(s3.upload_bytes), key)
         expected = transform_otel_to_clickhouse(_old_json_path(req), "test-project")
         assert transform_otel_to_clickhouse(loaded, "test-project") == expected
@@ -280,5 +281,5 @@ class TestApiToWorkerRoundTrip:
         response = client.post(INGEST_URL, content=body, headers=GZIP_PROTOBUF)
         assert response.status_code == 200
 
-        key = response.json()["file_key"]
+        key = s3.upload_bytes.call_args.args[0]
         assert load_staged_batch(_StagedObjects(s3.upload_bytes), key) == _old_json_path(req)

@@ -40,7 +40,7 @@ class TestFreePlanBlocker:
         test_client = TestClient(app)
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
 
@@ -63,7 +63,7 @@ class TestFreePlanBlocker:
         test_client = TestClient(app)
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
 
@@ -85,7 +85,7 @@ class TestFreePlanBlocker:
         test_client = TestClient(app)
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
 
@@ -109,7 +109,7 @@ class TestFreePlanBlocker:
         test_client = TestClient(app)
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
 
@@ -130,7 +130,7 @@ class TestFreePlanBlocker:
         test_client = TestClient(app)
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
 

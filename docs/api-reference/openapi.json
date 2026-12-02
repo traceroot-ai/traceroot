@@ -3028,8 +3028,8 @@
       "IngestResponse": {
         "description": "Response for trace ingestion.",
         "properties": {
-          "file_key": {
-            "title": "File Key",
+          "receipt_id": {
+            "title": "Receipt Id",
             "type": "string"
           },
           "status": {
@@ -3039,7 +3039,7 @@
         },
         "required": [
           "status",
-          "file_key"
+          "receipt_id"
         ],
         "title": "IngestResponse",
         "type": "object"
@@ -14221,7 +14221,7 @@
         }
       },
       "post": {
-        "description": "Ingest OTLP trace data.\n\nAccepts OTLP protobuf format only (optionally gzip compressed).\nThe body is stored in S3 exactly as received and decoded asynchronously,\nso a 200 means the batch was stored and queued, not that it decoded.\n\nS3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz\n(``.pb`` when the body is not gzip-compressed)\n\nSize limits: by default the body may be at most 16 MiB as sent and 32 MiB\nonce unzipped. A larger request gets 413.\n\nHeaders:\n    Authorization: Bearer <api_key>\n    Content-Encoding: gzip (optional; any other coding gets 400)\n    Content-Type: application/x-protobuf\n\nBody:\n    OTLP trace data in protobuf format",
+        "description": "Ingest OTLP trace data.\n\nAccepts OTLP protobuf format only (optionally gzip compressed).\nThe batch is validated before storage, then stored as received and queued\nfor asynchronous processing. A 200 acknowledges storage and queueing, not\ncompletion. The receipt identifies the batch without exposing its storage key.\n\nSize limits: by default the body may be at most 16 MiB as sent and 32 MiB\nonce unzipped. A larger request gets 413.\n\nHeaders:\n    Authorization: Bearer <api_key>\n    Content-Encoding: gzip (optional; any other coding gets 400)\n    Content-Type: application/x-protobuf\n\nBody:\n    OTLP trace data in protobuf format",
         "operationId": "ingest_traces",
         "requestBody": {
           "content": {

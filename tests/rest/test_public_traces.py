@@ -42,13 +42,13 @@ class TestIngestTraces:
         test_client, mock_s3, mock_task = client
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf-bytes",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
-        assert "file_key" in data
+        assert set(data) == {"status", "receipt_id"}
         mock_s3.ensure_bucket_exists.assert_called_once()
         mock_s3.upload_bytes.assert_called_once()
         mock_task.delay.assert_called_once()
@@ -56,7 +56,7 @@ class TestIngestTraces:
     def test_gzip_compressed(self, client):
         test_client, mock_s3, _mock_task = client
 
-        compressed = gzip.compress(b"fake-protobuf-bytes")
+        compressed = gzip.compress(b"\x0a\x00")
         response = test_client.post(
             "/api/v1/public/traces",
             content=compressed,
@@ -77,17 +77,18 @@ class TestIngestTraces:
         )
         assert response.status_code == 400
 
-    def test_invalid_protobuf_is_staged_for_the_worker(self, client):
-        """The route no longer parses protobuf; the worker rejects a bad batch."""
+    def test_invalid_protobuf_is_rejected_before_storage(self, client):
+        """Malformed batches must not consume staging or queue resources."""
         test_client, mock_s3, mock_task = client
         response = test_client.post(
             "/api/v1/public/traces",
             content=b"garbage-data",
             headers={"Content-Type": "application/x-protobuf"},
         )
-        assert response.status_code == 200
-        assert mock_s3.upload_bytes.call_args[0][1] == b"garbage-data"
-        mock_task.delay.assert_called_once()
+        assert response.status_code == 400
+        assert response.json() == {"detail": "Invalid OTLP protobuf payload"}
+        mock_s3.upload_bytes.assert_not_called()
+        mock_task.delay.assert_not_called()
 
     def test_invalid_gzip_returns_400(self):
         app.dependency_overrides[authenticate_api_key] = lambda: make_auth_result()
@@ -105,7 +106,7 @@ class TestIngestTraces:
         mock_s3.upload_bytes.side_effect = Exception("S3 connection refused")
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         assert response.status_code == 500
@@ -114,7 +115,7 @@ class TestIngestTraces:
         test_client, mock_s3, _ = client
         test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         s3_key = mock_s3.upload_bytes.call_args[0][0]
@@ -137,20 +138,20 @@ class TestIngestTraces:
         app.dependency_overrides[authenticate_api_key] = lambda: make_auth_result("proj-42")
         response = test_client.post(
             "/api/v1/public/traces",
-            content=encode(b"fake-protobuf"),
+            content=encode(b"\x0a\x00"),
             headers=headers,
         )
         assert response.status_code == 200
         s3_key = mock_s3.upload_bytes.call_args[0][0]
         assert s3_key.startswith("events/ingest/proj-42/")
-        assert response.json()["file_key"] == s3_key
+        assert s3_key not in response.text
         assert mock_task.delay.call_args.kwargs["s3_key"] == s3_key
 
     def test_celery_task_receives_correct_args(self, client):
         test_client, _mock_s3, mock_task = client
         test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         kw = mock_task.delay.call_args.kwargs
@@ -161,17 +162,17 @@ class TestIngestTraces:
         test_client, mock_s3, _ = client
         test_client.post(
             "/api/v1/public/traces",
-            content=b"protobuf-bytes",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf"},
         )
         uploaded_data = mock_s3.upload_bytes.call_args[0][1]
-        assert uploaded_data == b"protobuf-bytes"
+        assert uploaded_data == b"\x0a\x00"
 
 
 class TestContentTypeValidation:
     def test_missing_content_type_returns_415(self, client):
         test_client, _mock_s3, _ = client
-        response = test_client.post("/api/v1/public/traces", content=b"fake-protobuf")
+        response = test_client.post("/api/v1/public/traces", content=b"\x0a\x00")
         assert response.status_code == 415
         assert response.json().get("detail") == "Content-Type must be application/x-protobuf"
 
@@ -179,7 +180,7 @@ class TestContentTypeValidation:
         test_client, _mock_s3, _ = client
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/json"},
         )
         assert response.status_code == 415
@@ -189,7 +190,7 @@ class TestContentTypeValidation:
         test_client, _mock_s3, _ = client
         response = test_client.post(
             "/api/v1/public/traces",
-            content=b"fake-protobuf",
+            content=b"\x0a\x00",
             headers={"Content-Type": "application/x-protobuf; charset=utf-8"},
         )
         assert response.status_code == 200
