@@ -284,10 +284,12 @@ export async function createDetector(input: {
     });
   } catch (e) {
     if (!isPrismaKnownError(e, "P2002")) throw e;
-    // A concurrent identical create won the race on the unique index.
-    // Postgres aborts the losing transaction, so re-read after rollback and
-    // answer idempotently, exactly as the fast path would have. The create
-    // only ran after validation, so the parsed name is the raw input name.
+    // The unique name index refused the create: either a concurrent
+    // identical create won the race, or a Loop's hidden detector holds the
+    // name. Postgres aborts the losing transaction, so re-read after
+    // rollback; a user detector found here is the race, answered
+    // idempotently as the fast path would have. The create only ran after
+    // validation, so the parsed name is the raw input name.
     const raced = await prisma.detector.findFirst({
       where: { projectId: input.projectId, name: input.name, ...USER_DETECTOR_WHERE },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
