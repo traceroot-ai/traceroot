@@ -16,8 +16,9 @@ reported as ``failing``, with ClickHouse's reason in the log, rather than waited
 silence.
 
 Postgres rows derived from one trace (its RCA, its signal hits, its labels) are
-deleted with the same cutoffs, in bounded batches; what a sweep leaves, the next
-one takes.
+deleted against the same cutoffs, in bounded batches; what a sweep leaves, the next
+one takes. Each row goes by its own time (when the RCA or label was made, when the
+hit was seen), so a label added to an old trace stays until it is that old too.
 
 Billing counts usage from these rows, so while billing is on, projects in Free-plan
 workspaces are not swept: Free usage is counted over every row ever stored, and
@@ -44,6 +45,7 @@ from psycopg2 import sql
 
 from db.clickhouse.client import ClickHouseClient
 from ee.license import is_billing_enabled
+from rest.sql_utils import to_utc_naive
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -267,7 +269,8 @@ def _pg_table_sweep(cur, table: str, column: str, groups: list[ExpiryGroup], dry
     rows: dict[str, int] = defaultdict(int)
     for group in groups:
         where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
-        params = (list(group.project_ids), group.cutoff)
+        # These columns are timestamps without a time zone, holding UTC.
+        params = (list(group.project_ids), to_utc_naive(group.cutoff))
         if dry_run:
             cur.execute(
                 sql.SQL("SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id").format(

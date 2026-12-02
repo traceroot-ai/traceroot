@@ -26,6 +26,8 @@ from rest.services.trace_ttl import (
 from shared.config import settings
 
 NOW = datetime(2026, 12, 1, 3, 0, 0, tzinfo=UTC)
+# What Postgres compares against: its time columns hold UTC without a time zone.
+NAIVE_NOW = NOW.replace(tzinfo=None)
 
 
 def _rows(rows):
