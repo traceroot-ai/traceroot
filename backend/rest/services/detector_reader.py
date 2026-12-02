@@ -36,6 +36,25 @@ from shared.config import settings
 logger = logging.getLogger(__name__)
 
 
+def detector_rows(alias: str = "") -> str:
+    """WHERE condition keeping detectors' own rows of ``detector_runs`` / ``detector_findings``.
+
+    A Loop writes its findings into the same tables with ``source = 'loop'``.
+    A read already scoped to a user detector's id, or to finding ids, needs no filter.
+
+    Args:
+        alias (str): Table alias qualifying the column (e.g. ``"r"``), or ``""`` for none.
+
+    Returns:
+        str: The SQL condition.
+    """
+    column = f"{alias}.source" if alias else "source"
+    return f"{column} = 'detector'"
+
+
+DETECTOR_ROWS = detector_rows()
+
+
 class DetectorReaderService:
     """Read detector findings (ClickHouse) plus RCA/templates (Postgres)."""
 
@@ -200,6 +219,8 @@ class DetectorReaderService:
           there because a finding's latest version carries the max timestamp, so it
           survives ``timestamp >= start`` iff its latest version does — this scopes
           the expensive dedup + count to the window instead of all history.
+          Only detectors' rows (``source = 'detector'``) are kept there too: a
+          finding id is a Loop's or a detector's in every version.
         * ``end_before`` and the payload-based ``detector`` predicate are
           version-sensitive and applied AFTER the dedup; on raw pre-merge rows an
           older version ``< end_before`` (or an outdated payload) could otherwise
@@ -223,7 +244,7 @@ class DetectorReaderService:
         params: dict[str, Any] = {"project_id": project_id, "limit": limit}
 
         # Pre-dedup filters (see the docstring: safe here + they prune the scan).
-        base_conditions = ["project_id = {project_id:String}"]
+        base_conditions = ["project_id = {project_id:String}", DETECTOR_ROWS]
         if trace_id is not None:
             base_conditions.append("trace_id = {trace_id:String}")
             params["trace_id"] = trace_id
@@ -390,10 +411,12 @@ class DetectorReaderService:
         return self._build_detail(project_id, row, billing_plan) if row else None
 
     def _fetch_finding(self, predicate: str, params: dict) -> tuple | None:
+        """The newest detector finding row matching ``predicate``, never a Loop's."""
         query = f"""
             SELECT finding_id, project_id, trace_id, summary, payload, timestamp
             FROM detector_findings
             WHERE project_id = {{project_id:String}} AND {predicate}
+              AND {DETECTOR_ROWS}
             ORDER BY timestamp DESC
             LIMIT 1
         """
