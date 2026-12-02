@@ -90,7 +90,7 @@ vi.mock("@/lib/auth-client", () => ({
 // back the context's inert defaults — so a `setHeaderContent` call here writes
 // a title into a header that is never rendered, and reads as working in a test
 // while showing nothing in a browser.
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => {
     mocks.layoutAccess();
     return { setHeaderContent: vi.fn() };
