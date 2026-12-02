@@ -5260,6 +5260,28 @@
             "title": "Signal Id",
             "type": "string"
           },
+          "source": {
+            "discriminator": {
+              "mapping": {
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
+                "detector": "#/components/schemas/SignalSourceDetector",
+                "loop": "#/components/schemas/SignalSourceLoop"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignalSourceDetector"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceLoop"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceDeletedLoop"
+              }
+            ],
+            "title": "Source"
+          },
           "status": {
             "enum": [
               "open",
@@ -5278,6 +5300,7 @@
           "signal_id",
           "detector_id",
           "detector_name",
+          "source",
           "title",
           "status",
           "hit_count",
@@ -5293,11 +5316,18 @@
         "type": "object"
       },
       "SignalHit": {
-        "description": "One trace a signal hit, with the finding its detector produced on it.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
+        "description": "One trace a signal hit.\n\nOn a detector's signal, ``finding_id`` is the finding the detector produced\non the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.\nOn a Loop's or a deleted Loop's signal it is null: a Loop's findings are not\ndetector findings, so the hit opens with its trace,\n``GET /api/v1/public/traces/{trace_id}``.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
         "properties": {
           "finding_id": {
-            "title": "Finding Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
           },
           "trace_id": {
             "title": "Trace Id",
@@ -5315,6 +5345,61 @@
           "trace_start_time"
         ],
         "title": "SignalHit",
+        "type": "object"
+      },
+      "SignalSourceDeletedLoop": {
+        "description": "A signal raised by a Loop that has since been deleted.",
+        "properties": {
+          "kind": {
+            "const": "deleted_loop",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SignalSourceDeletedLoop",
+        "type": "object"
+      },
+      "SignalSourceDetector": {
+        "description": "A signal raised by a detector, the one ``detector_id`` names.",
+        "properties": {
+          "kind": {
+            "const": "detector",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SignalSourceDetector",
+        "type": "object"
+      },
+      "SignalSourceLoop": {
+        "description": "A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,\nnot one the detector reads return; the Loop's findings open with their trace.",
+        "properties": {
+          "kind": {
+            "const": "loop",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop_id": {
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "loop_name": {
+            "title": "Loop Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "loop_id",
+          "loop_name"
+        ],
+        "title": "SignalSourceLoop",
         "type": "object"
       },
       "SignalStatusRequest": {
@@ -5452,7 +5537,7 @@
         "type": "object"
       },
       "SignalSummary": {
-        "description": "A signal: a recurring problem that one detector's findings are grouped into.\n\n``reopen_count`` counts the automatic reopens (a new finding after the\nsignal was resolved). ``rca_state`` is the state of the root cause analysis\nof the current opening, null when none ran for it.",
+        "description": "A signal: a recurring problem that one detector's or Loop's findings are grouped into.\n\n``source`` names what raised the signal: a detector, a Loop, or a deleted\nLoop. ``detector_name`` names detectors only and is null for a Loop's\nsignal. ``reopen_count`` counts the automatic reopens (a new finding after\nthe signal was resolved). ``rca_state`` is the state of the root cause\nanalysis of the current opening, null when none ran for it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -5507,6 +5592,28 @@
             "title": "Signal Id",
             "type": "string"
           },
+          "source": {
+            "discriminator": {
+              "mapping": {
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
+                "detector": "#/components/schemas/SignalSourceDetector",
+                "loop": "#/components/schemas/SignalSourceLoop"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignalSourceDetector"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceLoop"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceDeletedLoop"
+              }
+            ],
+            "title": "Source"
+          },
           "status": {
             "enum": [
               "open",
@@ -5525,6 +5632,7 @@
           "signal_id",
           "detector_id",
           "detector_name",
+          "source",
           "title",
           "status",
           "hit_count",
@@ -5850,11 +5958,6 @@
             },
             "title": "Rows",
             "type": "array"
-          },
-          "statistics": {
-            "additionalProperties": true,
-            "title": "Statistics",
-            "type": "object"
           },
           "truncated": {
             "description": "True when more rows matched than were returned",
@@ -7715,6 +7818,73 @@
           "role"
         ],
         "title": "WorkspaceRow",
+        "type": "object"
+      },
+      "WriteLabelRequest": {
+        "additionalProperties": false,
+        "description": "Apply an existing project label to a user trace or span.",
+        "properties": {
+          "author_id": {
+            "description": "Project-scoped ID of the end user who applied the label.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Author Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "author_id",
+          "value",
+          "idempotency_key"
+        ],
+        "title": "WriteLabelRequest",
+        "type": "object"
+      },
+      "WriteLabelResponse": {
+        "description": "The saved assignment ID, also returned on retries.",
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "WriteLabelResponse",
         "type": "object"
       }
     },
@@ -11659,6 +11829,144 @@
         }
       }
     },
+    "/api/v1/public/labels": {
+      "post": {
+        "description": "Apply a project label to a production trace or one of its spans.\n\nUse a project API key and the same idempotency key on retry. Retrying the\nsame trace, span, author and value returns the original assignment ID.",
+        "operationId": "write_label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteLabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteLabelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid label request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Label target outside retention"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project label or eligible target not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Idempotency key used for a different assignment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to verify label target"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Apply a production label",
+        "tags": [
+          "Labels"
+        ],
+        "x-tool": {
+          "enabled": false
+        }
+      }
+    },
     "/api/v1/public/projects": {
       "get": {
         "description": "List the projects the authenticated user can access, across workspaces.\n\nA user-credential-only discovery op (no ``project_id``). Projects are\nflattened across the user's workspaces and tagged with their owning\nworkspace; the answer is what you pass as ``project_id`` to a project-scoped\nrequest.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or CLI\n        access JWT); carries the resolved ``user_id`` and stamps the per-user\n        rate-limit identity.\n    workspace_id (str | None): Optional filter; when given, only projects in\n        that workspace are returned.\n\nReturns:\n    PublicProjectListResponse: The accessible projects (id, name,\n        workspace_id, workspace_name, workspace_is_demo).",
@@ -12555,7 +12863,7 @@
           "Signals"
         ],
         "x-tool": {
-          "description": "List the project's signals, newest first: the recurring problems that detector findings are grouped into, with status (open, resolved, dismissed), detector, hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
+          "description": "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
           "enabled": true,
           "name": "list_signals"
         }
@@ -12563,7 +12871,7 @@
     },
     "/api/v1/public/signals/{signal_id}": {
       "get": {
-        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A merged signal names the signal it moved to.",
+        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A hit of a detector's signal names its\nfinding; a Loop's findings are not detector findings, so their hits carry a\nnull ``finding_id`` and open with their trace. A merged signal names the\nsignal it moved to.",
         "operationId": "get_signal",
         "parameters": [
           {
@@ -12656,7 +12964,7 @@
           "Signals"
         ],
         "x-tool": {
-          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. Resolve the signal id by listing signals \u2014 never guess an id.",
+          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals \u2014 never guess an id.",
           "enabled": true,
           "name": "get_signal"
         }
