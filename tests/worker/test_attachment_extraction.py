@@ -1462,7 +1462,7 @@ class TestSpanSizeLimit:
         config = AttachmentSettings(max_span_bytes=256)
         for sizes_of_row in itertools.product(sizes, repeat=3):
             row = span(
-                **{name: "x" * n for name, n in zip(("input", "output", "metadata"), sizes_of_row)}
+                **{name: "x" * n for name, n in zip(("input", "output", "metadata"), sizes_of_row, strict=False)}
             )
 
             extract_attachments(FakeS3(), PROJECT, [], [row], config=config)

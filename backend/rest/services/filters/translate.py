@@ -245,18 +245,27 @@ def _validate_numeric(x: object, pred: Predicate, col: FilterColumn) -> None:
     """
     if not _is_number(x):
         raise ValueError(f"{pred.op!r} filter on {pred.field!r} requires a number (got {x!r})")
-    if isinstance(x, float) and not math.isfinite(x):
-        raise ValueError(f"{pred.op!r} filter on {pred.field!r} value must be finite")
-    if x < 0:
+    narrowed: float | int
+    if isinstance(x, bool):
+        raise ValueError(f"{pred.op!r} filter on {pred.field!r} requires a number (got {x!r})")
+    elif isinstance(x, int):
+        narrowed = x
+    elif isinstance(x, float):
+        narrowed = x
+        if not math.isfinite(x):
+            raise ValueError(f"{pred.op!r} filter on {pred.field!r} value must be finite")
+    else:
+        raise ValueError(f"{pred.op!r} filter on {pred.field!r} requires a number (got {x!r})")
+    if narrowed < 0:
         raise ValueError(
-            f"{pred.op!r} filter on {pred.field!r} takes non-negative numbers (got {x!r})"
+            f"{pred.op!r} filter on {pred.field!r} takes non-negative numbers (got {narrowed!r})"
         )
-    if col.is_integer and isinstance(x, float) and not x.is_integer():
+    if col.is_integer and isinstance(narrowed, float) and not narrowed.is_integer():
         raise ValueError(
-            f"{pred.op!r} filter on {pred.field!r} takes whole numbers only (got {x!r})"
+            f"{pred.op!r} filter on {pred.field!r} takes whole numbers only (got {narrowed!r})"
         )
     max_val = NUMERIC_TYPE_MAX.get(col.ch_type)
-    if max_val is not None and x > max_val:
+    if max_val is not None and narrowed > max_val:
         raise ValueError(f"{pred.op!r} filter on {pred.field!r} exceeds its maximum value")
 
 
@@ -482,7 +491,7 @@ def _having_clause(idx: int, col: FilterColumn, pred: Predicate, params: dict) -
         val = int(val)
     pname = f"f_{col.name}_{idx}"
     params[pname] = val
-    return f"{col.aggregate_expr} {_COMPARISON_SQL[pred.op]} {{{pname}:{col.ch_type}}}"
+    return f"{col.aggregate_expr} {_COMPARISON_SQL[FilterOperator(pred.op)]} {{{pname}:{col.ch_type}}}"
 
 
 def _aggregate_semijoin(frags: list[tuple[int, FilterColumn, Predicate]], params: dict) -> str:
@@ -550,7 +559,7 @@ def build_conditions(filters: list[Predicate], params: dict) -> list[str]:
         if col.level == FilterLevel.SPAN_AGGREGATE:
             aggregate.append((i, col, pred))
             continue
-        lower = _LEVEL_LOWERING.get(col.level)
+        lower = _LEVEL_LOWERING.get(FilterLevel(col.level))
         if lower is None:
             raise NotImplementedError(f"level {col.level} not yet lowered: {col.name}")
         conditions.append(lower(i, col, pred, params))

@@ -37,7 +37,7 @@ class RecordingClickHouse:
         self.client = ClickHouseClient(driver)
 
     def _insert(self, table, rows, column_names):
-        self.rows[table].extend(dict(zip(column_names, row)) for row in rows)
+        self.rows[table].extend(dict(zip(column_names, row, strict=False)) for row in rows)
 
     def final(self, table: str, *key: str) -> dict[tuple, dict]:
         kept: dict[tuple, dict] = {}

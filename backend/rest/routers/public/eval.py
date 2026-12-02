@@ -174,7 +174,7 @@ def _upstream_path(method: str, *parts: str) -> str:
     for shape, methods in _UPSTREAM_ROUTES:
         if len(shape) != len(segments) or method.upper() not in methods:
             continue
-        if all(e == "*" or e == a for e, a in zip(shape, segments)):
+        if all(e == "*" or e == a for e, a in zip(shape, segments, strict=False)):
             return "/".join(segments)
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 

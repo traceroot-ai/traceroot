@@ -644,7 +644,7 @@ class TestGpt6PublishedPrices:
     @pytest.mark.parametrize("model_name,rates", GPT6_PUBLISHED_RATES.items())
     def test_published_rates(self, real_cache, model_name, rates):
         entry = next(e for e in real_cache if e["model_name"] == model_name)
-        expected = dict(zip(("input", "cacheRead", "cacheWrite", "output"), rates))
+        expected = dict(zip(("input", "cacheRead", "cacheWrite", "output"), rates, strict=False))
         for usage, per_million in expected.items():
             assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
 
@@ -680,7 +680,7 @@ class TestGrok4xPublishedPrices:
     @pytest.mark.parametrize("model_name,rates", GROK_4X_PUBLISHED_RATES.items())
     def test_published_rates(self, real_cache, model_name, rates):
         entry = next(e for e in real_cache if e["model_name"] == model_name)
-        expected = dict(zip(("input", "cacheRead", "output"), rates))
+        expected = dict(zip(("input", "cacheRead", "output"), rates, strict=False))
         for usage, per_million in expected.items():
             assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
 
@@ -835,7 +835,7 @@ class TestDeepSeekPublishedPrices:
     @pytest.mark.parametrize("model_name,rates", DEEPSEEK_PUBLISHED_RATES.items())
     def test_published_rates(self, real_cache, model_name, rates):
         entry = next(e for e in real_cache if e["model_name"] == model_name)
-        expected = dict(zip(("input", "cacheRead", "output"), rates))
+        expected = dict(zip(("input", "cacheRead", "output"), rates, strict=False))
         for usage, per_million in expected.items():
             assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
         assert entry["prices"]["cacheWrite"] is None
@@ -917,7 +917,7 @@ class TestKimiK31ProModelIds:
         """Provider-published rates (https://platform.kimi.ai/docs/pricing/chat)."""
         entry = next(e for e in real_cache if e["model_name"] == "kimi-k3.1-pro")
         expected = dict(
-            zip(("input", "cacheRead", "cacheWrite", "cacheWrite1h", "output"), KIMI_K3_1_PRO_RATES)
+            zip(("input", "cacheRead", "cacheWrite", "cacheWrite1h", "output"), KIMI_K3_1_PRO_RATES, strict=False)
         )
         for usage, per_million in expected.items():
             assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
@@ -991,7 +991,7 @@ class TestKimiK31ProHighspeedModelIds:
         expected = dict(
             zip(
                 ("input", "cacheRead", "cacheWrite", "cacheWrite1h", "output"),
-                KIMI_K3_1_PRO_HIGHSPEED_RATES,
+                KIMI_K3_1_PRO_HIGHSPEED_RATES, strict=False,
             )
         )
         for usage, per_million in expected.items():
@@ -1309,7 +1309,7 @@ class TestClaudeBedrockAndVertexIds:
     def test_published_rates(self, model_name, rates):
         entry = next(e for e in _standard_price_entries() if e["modelName"] == model_name)
         keys = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
-        assert entry["prices"] == pytest.approx(dict(zip(keys, rates)))
+        assert entry["prices"] == pytest.approx(dict(zip(keys, rates, strict=False)))
 
     def test_unrelated_model_still_none(self, real_cache):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):

@@ -115,7 +115,7 @@ def list_waiting_hits(
         """,
         parameters=params,
     )
-    rows = [dict(zip(runs.column_names, r)) for r in runs.result_rows]
+    rows = [dict(zip(runs.column_names, r, strict=False)) for r in runs.result_rows]
     if not rows:
         return {"data": []}
 

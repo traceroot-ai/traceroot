@@ -442,7 +442,7 @@ class DetectorReaderService:
                 data=item.get("data"),
                 **signals.get(detector_id, {}),
             )
-            for item, detector_id in zip(items, detector_ids)
+            for item, detector_id in zip(items, detector_ids, strict=False)
         ]
         rca = self._read_rca(project_id, finding_id)
         if rca is None and signals:

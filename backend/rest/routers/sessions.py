@@ -42,7 +42,7 @@ async def list_sessions(
         "Excluded by default, matching the Traces list.",
     ),
 ):
-    """List unique sessions for a project with trace counts and token totals."""
+    """Search traces for a project."""
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     try:
         service = get_trace_reader_service()
@@ -74,8 +74,14 @@ async def get_session(
     project_id: str,
     session_id: str,
     _access: RateLimitedProjectAccess,
-    start_after: datetime | None = Query(None, description="Filter traces after this time"),
-    end_before: datetime | None = Query(None, description="Filter traces before this time"),
+    start_after: datetime | None = Query(
+        None,
+        description="Filter traces after this time",
+    ),
+    end_before: datetime | None = Query(
+        None,
+        description="Filter traces before this time",
+    ),
     include_evaluations: bool = Query(
         False,
         description="Include offline-evaluation traces in this session's traces and "

@@ -575,48 +575,9 @@ def make_driver(autoreload=False):
     return schema.Driver(
         name="traceroot",
         on_start=run_setup,
-        services=[
-            schema.Service(
-                title="Frontend",
-                command="cd frontend/ui && pnpm dev",
-                web_urls=[
-                    ("traceroot UI", f"http://localhost:{FRONTEND_PORT}"),
-                ],
-            ),
-            schema.Service(
-                title="Rest API",
-                command=rest_command,
-                web_urls=[
-                    ("REST API docs", f"http://localhost:{REST_PORT}/docs"),
-                ],
-            ),
-            schema.Service(
-                title="Celery Worker",
-                command=celery_command,
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Billing Worker",
-                command="cd frontend/worker && pnpm dev:billing",
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Detector Worker",
-                command="cd frontend/worker && pnpm dev:detectors",
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Agent",
-                command="cd frontend/ee/agent && pnpm dev",
-                web_urls=[
-                    ("Agent API", f"http://localhost:{AGENT_PORT}"),
-                ],
-            ),
-        ]
-        + infra_services(),
+        services=[schema.Service(title="Frontend", command="cd frontend/ui && pnpm dev", web_urls=[("traceroot UI", f"http://localhost:{FRONTEND_PORT}")]), schema.Service(title="Rest API", command=rest_command, web_urls=[("REST API docs", f"http://localhost:{REST_PORT}/docs")]), schema.Service(title="Celery Worker", command=celery_command, web_urls=[]), schema.Service(title="Billing Worker", command="cd frontend/worker && pnpm dev:billing", web_urls=[]), schema.Service(title="Detector Worker", command="cd frontend/worker && pnpm dev:detectors", web_urls=[]), schema.Service(title="Agent", command="cd frontend/ee/agent && pnpm dev", web_urls=[("Agent API", f"http://localhost:{AGENT_PORT}")]), *infra_services()],
         prerequisites=(
-            tool_prerequisites()
-            + [port_available(REST_PORT), port_available(FRONTEND_PORT), port_available(AGENT_PORT)]
+            [*tool_prerequisites(), port_available(REST_PORT), port_available(FRONTEND_PORT), port_available(AGENT_PORT)]
         ),
     )
 
@@ -655,45 +616,7 @@ def make_prod_driver():
         name="traceroot-prod",
         welcome_title="production environment (local Docker)",
         on_start=run_prod_setup,
-        services=[
-            schema.Service(
-                title="Web",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 web",
-                web_urls=[
-                    ("traceroot UI", f"http://localhost:{FRONTEND_PORT}"),
-                ],
-            ),
-            schema.Service(
-                title="REST API",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 rest",
-                web_urls=[
-                    ("REST API docs", f"http://localhost:{REST_PORT}/docs"),
-                ],
-            ),
-            schema.Service(
-                title="Celery Worker",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 worker",
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Billing Worker",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 billing",
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Detector Worker",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 detector",
-                web_urls=[],
-            ),
-            schema.Service(
-                title="Agent",
-                command=f"{PROD_COMPOSE} logs -f --tail=50 agent",
-                web_urls=[
-                    ("Agent API", f"http://localhost:{AGENT_PORT}"),
-                ],
-            ),
-        ]
-        + prod_infra_services(),
+        services=[schema.Service(title="Web", command=f"{PROD_COMPOSE} logs -f --tail=50 web", web_urls=[("traceroot UI", f"http://localhost:{FRONTEND_PORT}")]), schema.Service(title="REST API", command=f"{PROD_COMPOSE} logs -f --tail=50 rest", web_urls=[("REST API docs", f"http://localhost:{REST_PORT}/docs")]), schema.Service(title="Celery Worker", command=f"{PROD_COMPOSE} logs -f --tail=50 worker", web_urls=[]), schema.Service(title="Billing Worker", command=f"{PROD_COMPOSE} logs -f --tail=50 billing", web_urls=[]), schema.Service(title="Detector Worker", command=f"{PROD_COMPOSE} logs -f --tail=50 detector", web_urls=[]), schema.Service(title="Agent", command=f"{PROD_COMPOSE} logs -f --tail=50 agent", web_urls=[("Agent API", f"http://localhost:{AGENT_PORT}")]), *prod_infra_services()],
         prerequisites=[
             schema.Prerequisite(
                 name="docker is installed and running",
@@ -749,10 +672,7 @@ def main() -> None:
     if args.prod_reset:
         reset_prod_environment()
         return
-    if args.prod:
-        driver = make_prod_driver()
-    else:
-        driver = make_driver(autoreload=args.autoreload)
+    driver = make_prod_driver() if args.prod else make_driver(autoreload=args.autoreload)
     driver.run()
 
 

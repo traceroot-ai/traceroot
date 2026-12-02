@@ -726,7 +726,7 @@ class TestGetDistinctMetadataKeys:
             "LIMIT 1 BY project_id, trace_id",  # so is a trace
         }
         assert len(fanouts) == len(dedups) == 2
-        assert all(fanout < dedup for fanout, dedup in zip(fanouts, dedups))
+        assert all(fanout < dedup for fanout, dedup in zip(fanouts, dedups, strict=False))
 
     def test_window_bounds_both_halves_at_both_ends(self, monkeypatch):
         """A discovery scan stands alone — no trace-level semi-join above it re-filters

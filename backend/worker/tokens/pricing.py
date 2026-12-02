@@ -53,7 +53,7 @@ def _load_cache() -> list[dict]:
         # DB unavailable — return empty list but do NOT cache,
         # so the next call will retry the connection.
         logger.warning(
-            "Failed to load model prices from DB — costs will be None until DB is available. Error: %s",
+            "Failed to load model prices from DB; costs will be None until DB is available",
             exc,
         )
         return []

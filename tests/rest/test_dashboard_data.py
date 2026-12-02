@@ -282,7 +282,7 @@ def test_a_feed_after_the_cap_is_still_skipped_not_failed():
     _mock_key_auth()
     queries = [_widget(i) for i in range(1, DASHBOARD_DATA_QUERY_WIDGET_CAP + 2)]
     feed = _widget(99, type_="trace_feed", spec={"filters": []})
-    _mock_detail(_detail(queries + [feed]))
+    _mock_detail(_detail([*queries, feed]))
     with patch(RUN, return_value=_rows(1)) as run:
         resp = TestClient(app).get(PATH, headers=KEY_HEADER, params={"range": "1d"})
     assert resp.status_code == 200, resp.text

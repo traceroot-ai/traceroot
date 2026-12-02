@@ -894,7 +894,7 @@ class TestListTracesRows:
         ]
         results = iter(
             [
-                _rows([base + [{"tenant_id": "acme-corp"}], base + [None]]),
+                _rows([[*base, {"tenant_id": "acme-corp"}], [*base, None]]),
                 _rows([[2]]),
             ]
         )

@@ -166,7 +166,11 @@ class QueryWindow(BaseModel):
 
 
 class WidgetQueryResponse(BaseModel):
-    """Query result returned to the frontend; meta carries display hints (e.g. granularity for time-series displays)."""
+    """Query result returned to the frontend.
+
+    ``meta`` carries display hints for time-series visualisations (e.g. granularity).
+    ``window`` defines the time range and clamping state for the query.
+    """
 
     columns: list[str]
     rows: list[list[Any]]
