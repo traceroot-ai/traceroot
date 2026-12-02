@@ -1,5 +1,6 @@
 "use client";
 
+import { TR } from "@/components/ui/table";
 import { cn, formatCost, formatDate, formatDuration } from "@/lib/utils";
 import {
   DETECTOR_TD,
@@ -57,12 +58,11 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
           const outcome = runOutcomeLabel(run.status, run.findingKeys.length);
           const linked = run.id === highlightRunId;
           return (
-            <tr
+            <TR
               key={run.id}
-              className={cn(
-                "border-b border-border transition-colors",
-                linked ? "bg-accent" : "hover:bg-muted",
-              )}
+              selected={linked}
+              // TR hovers only interactive rows; keep the hover on these.
+              className={cn(!linked && "hover:bg-muted")}
               aria-current={linked ? "true" : undefined}
             >
               <td className={cn(DETECTOR_TD, "whitespace-nowrap text-muted-foreground")}>
@@ -100,7 +100,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               >
                 {runStatusShort(run.status)}
               </td>
-            </tr>
+            </TR>
           );
         })}
       </tbody>
