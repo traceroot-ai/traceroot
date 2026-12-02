@@ -45,7 +45,7 @@ const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === 
 // Query parameters that carry a credential in a URL (`?api_key=…`, a signed
 // URL's `&X-Amz-Signature=…`, an OAuth callback's `?code=…`).
 const SECRET_QUERY_PARAM =
-  "api[_-]?key|key|token|access_token|refresh_token|id_token|auth|auth_token|password|secret|client_secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
+  "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
 
 type Replacer = (match: string, ...groups: string[]) => string;
 

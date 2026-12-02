@@ -808,3 +808,23 @@ describe("keys that need no name next to them", () => {
     },
   );
 });
+
+describe("secret query parameters", () => {
+  it.each([
+    "access-token",
+    "refresh-token",
+    "id-token",
+    "auth-token",
+    "client-secret",
+    "access_token",
+  ])("redacts %s in a URL", (name) => {
+    const out = redactSecrets(`see https://api.example.test/cb?${name}=s3cr3tvalue1&page=2`);
+    expect(out).not.toContain("s3cr3tvalue1");
+    expect(out).toContain("page=2");
+  });
+
+  it("keeps a public client_id", () => {
+    const url = "https://auth.example.test/authorize?client_id=public-app&page=2";
+    expect(redactSecrets(url)).toBe(url);
+  });
+});

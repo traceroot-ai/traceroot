@@ -381,9 +381,18 @@ export function issueLink(
   return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
 }
 
-/** The Slack post: everything, including who sent it. */
+/**
+ * The Slack post: everything, including who sent it. What the sender wrote is
+ * quoted line by line, so no line of it can pass for one of the post's own
+ * fields (a "*From:*" line, say).
+ */
 export function slackText(feedback: Feedback, sender: Sender): string {
   const e = escapeMrkdwn;
+  const quoted = (text: string) =>
+    text
+      .split(/\r?\n/)
+      .map((line) => `> ${e(line)}`)
+      .join("\n");
   const { identity } = sender;
   const who =
     [
@@ -398,13 +407,13 @@ export function slackText(feedback: Feedback, sender: Sender): string {
   const lines = [
     `*MCP feedback* · ${feedback.feedback_type} · ${feedback.sentiment}` +
       (feedback.category ? ` · ${feedback.category}` : ""),
-    `> ${e(feedback.summary)}`,
+    quoted(feedback.summary),
     `*From:* ${e(who)} · project ${e(identity.project_id ?? "unknown")} · ${e(clientLabel(sender.client))}`,
     feedback.task_completed !== undefined &&
       `*Task completed:* ${feedback.task_completed ? "yes" : "no"}`,
-    feedback.tools_used?.length && `*Tools used:* ${e(feedback.tools_used.join(", "))}`,
+    feedback.tools_used?.length && `*Tools used:* ${e(oneLine(feedback.tools_used.join(", ")))}`,
     ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
-      ([field, heading]) => `*${heading}:*\n${e(feedback[field] ?? "")}`,
+      ([field, heading]) => `*${heading}:*\n${quoted(feedback[field] ?? "")}`,
     ),
     feedback.github_issue_link && "*The user asked for a public GitHub issue link.*",
   ];

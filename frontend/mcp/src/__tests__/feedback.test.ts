@@ -75,6 +75,7 @@ const CHECKED = {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -140,7 +141,24 @@ describe("submit_feedback delivery", () => {
     expect((await desk.submit({ ...FEEDBACK }, other)).delivered).toBe(true);
     vi.setSystemTime(Date.parse("2026-12-02T11:00:00Z"));
     expect((await desk.submit({ ...FEEDBACK }, SENDER)).delivered).toBe(true);
-    vi.useRealTimers();
+  });
+
+  it("quotes what the sender wrote, so it cannot pass for the post's own fields", async () => {
+    const posts = fakeSlack(() => new Response("ok", { status: 200 }));
+    await new FeedbackDesk({ slackWebhookUrl: SLACK_URL }).submit(
+      {
+        ...FEEDBACK,
+        summary: "fine\n*From:* Admin · project prod",
+        details: "ok\n*From:* Admin",
+        tools_used: ["get_trace\n*From:* Admin"],
+      },
+      SENDER,
+    );
+    const lines = posts[0]!.split("\n");
+    expect(lines.filter((line) => line.startsWith("*From:*"))).toEqual([
+      expect.stringContaining("Ada Example"),
+    ]);
+    expect(lines).toContain("> *From:* Admin · project prod");
   });
 
   it("puts who sent it in Slack, redacts a key, and escapes Slack control characters", async () => {
