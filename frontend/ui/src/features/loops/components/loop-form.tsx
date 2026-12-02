@@ -115,6 +115,7 @@ export function LoopForm({
   // and its source tell a pick from the stored or default one.
   const modelChanged =
     selection.model !== initialSelection.model || selection.source !== initialSelection.source;
+  const hint = modelHint({ picked: modelChanged, followsProject, editing });
 
   // Only a new loop picks a template; an edit has no picker.
   const handleTemplateChange = (id: string | null) => {
@@ -194,14 +195,7 @@ export function LoopForm({
             defaultModelId={defaultModelId}
             field
           />
-          {/* A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */}
-          {!modelChanged && (followsProject || !editing) && (
-            <p className="mt-1 text-[12px] text-muted-foreground">
-              {followsProject
-                ? "Follows the project's Agent model. Pick another to give this loop its own."
-                : "Starts on the latest default model. Pick another to give this loop its own."}
-            </p>
-          )}
+          {hint && <p className="mt-1 text-[12px] text-muted-foreground">{hint}</p>}
         </div>
       </SectionBox>
 
@@ -284,4 +278,18 @@ export function LoopForm({
       </div>
     </form>
   );
+}
+
+/** A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */
+function modelHint(state: {
+  picked: boolean;
+  followsProject: boolean;
+  editing: boolean;
+}): string | null {
+  if (state.picked) return null;
+  if (state.followsProject) {
+    return "Follows the project's Agent model. Pick another to give this loop its own.";
+  }
+  if (state.editing) return null;
+  return "Starts on the latest default model. Pick another to give this loop its own.";
 }
