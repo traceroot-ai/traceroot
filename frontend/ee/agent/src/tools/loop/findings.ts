@@ -92,6 +92,12 @@ function notRecorded(reason: string): AgentToolResult<undefined> {
   return text(`Not recorded: ${reason}`);
 }
 
+/** Distinct trimmed non-empty ids, in order; none if `raw` is not a list. */
+function cleanIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((id) => String(id ?? "").trim()))].filter(Boolean);
+}
+
 function boundedText(
   name: string,
   raw: unknown,
@@ -137,12 +143,7 @@ export function createRecordFindingTool(
         fields[name] = checked.value;
       }
 
-      if (!Array.isArray(args.traceIds) || args.traceIds.length === 0) {
-        return notRecorded("traceIds must list at least one trace id.");
-      }
-      const traceIds = [...new Set(args.traceIds.map((id) => String(id ?? "").trim()))].filter(
-        Boolean,
-      );
+      const traceIds = cleanIds(args.traceIds);
       if (traceIds.length === 0) return notRecorded("traceIds must list at least one trace id.");
       if (traceIds.length > LOOP_LIMITS.tracesPerFinding) {
         return notRecorded(
@@ -156,13 +157,7 @@ export function createRecordFindingTool(
             "Cite only traces you opened with get_trace.",
         );
       }
-      const comparisons = [
-        ...new Set(
-          (Array.isArray(args.comparisonTraceIds) ? args.comparisonTraceIds : []).map((id) =>
-            String(id ?? "").trim(),
-          ),
-        ),
-      ].filter(Boolean);
+      const comparisons = cleanIds(args.comparisonTraceIds);
       // A trace either shows the problem or was compared against it, never both.
       const both = traceIds.filter((id) => comparisons.includes(id));
       if (both.length > 0) {
