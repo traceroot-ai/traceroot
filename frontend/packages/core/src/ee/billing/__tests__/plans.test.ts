@@ -180,9 +180,9 @@ describe("isLoopRunBlocked", () => {
 
 describe("planFeatures", () => {
   it("shows the Loop lines only while Loops are on", () => {
-    expect(planFeatures(PLANS[PlanType.FREE], true)).toContain("30 Loop runs / month");
+    expect(planFeatures(PLANS[PlanType.FREE], true)).toContain("30 loop runs / month");
     expect(planFeatures(PLANS[PlanType.STARTER], true)).toContain(
-      "Unlimited detector and Loop runs",
+      "Unlimited detector and loop runs",
     );
     expect(planFeatures(PLANS[PlanType.FREE], false)).toEqual([
       "2 seats",
