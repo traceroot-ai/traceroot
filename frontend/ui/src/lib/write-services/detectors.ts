@@ -17,8 +17,9 @@ import {
   detectorModelProblem,
   listWorkspaceModels,
 } from "@traceroot/core";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { z } from "zod";
-import { isPrismaKnownError, prismaErrorTarget } from "@/lib/eval/prisma-errors";
+import { isNameCollision, isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { captureDetectorCreated, type CreatedDetector } from "@/lib/detector-created-event";
 import {
   DEFAULT_DETECTOR_SAMPLE_RATE,
@@ -220,7 +221,7 @@ export async function createDetector(input: {
       // findFirst is the fast path; uq_detector_project_name is the backstop
       // that makes the idempotency atomic under concurrency.
       const existing = await tx.detector.findFirst({
-        where: { projectId: input.projectId, name },
+        where: { projectId: input.projectId, name, ...USER_DETECTOR_WHERE },
         select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
       });
       if (existing) {
@@ -288,7 +289,7 @@ export async function createDetector(input: {
     // answer idempotently, exactly as the fast path would have. The create
     // only ran after validation, so the parsed name is the raw input name.
     const raced = await prisma.detector.findFirst({
-      where: { projectId: input.projectId, name: input.name },
+      where: { projectId: input.projectId, name: input.name, ...USER_DETECTOR_WHERE },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     if (!raced) throw e;
@@ -355,16 +356,6 @@ const DETECTOR_NAME_TAKEN = {
 } as const;
 
 /**
- * Whether a P2002 is the per-project name index. The trigger upsert can raise
- * its own P2002 (racing a concurrent first insert on the trigger's
- * detector-id key) even when the patch carries a name, so discriminate by
- * the violated constraint: Prisma reports it as the index name or as the
- * (projectId, name) fields, and only the name index mentions "name".
- */
-const isNameCollision = (e: unknown) =>
-  isPrismaKnownError(e, "P2002") && prismaErrorTarget(e).includes("name");
-
-/**
  * Partially update a detector for a MEMBER of its project. Trigger conditions
  * replace the whole trigger through the nested relation; an empty array
  * removes it. Flipping `enabled` only writes the column: detection is
@@ -402,7 +393,11 @@ export async function updateDetector(input: {
       }
 
       const existing = await tx.detector.findFirst({
-        where: { id: input.detectorId, projectId: input.projectId },
+        where: {
+          id: input.detectorId,
+          projectId: input.projectId,
+          ...USER_DETECTOR_WHERE,
+        },
         include: { trigger: true },
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
@@ -454,6 +449,8 @@ export async function updateDetector(input: {
   } catch (e) {
     // Deleted concurrently between the scoped read and the write.
     if (isPrismaKnownError(e, "P2025")) return DETECTOR_NOT_FOUND;
+    // The trigger upsert can raise its own P2002 (racing a concurrent first
+    // insert on the trigger's detector-id key), so only the name index counts.
     if (isNameCollision(e)) return DETECTOR_NAME_TAKEN;
     throw e;
   }
@@ -482,7 +479,11 @@ export async function deleteDetector(input: {
       if (!access.ok) return { result: access };
 
       const existing = await tx.detector.findFirst({
-        where: { id: input.detectorId, projectId: input.projectId },
+        where: {
+          id: input.detectorId,
+          projectId: input.projectId,
+          ...USER_DETECTOR_WHERE,
+        },
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
 
