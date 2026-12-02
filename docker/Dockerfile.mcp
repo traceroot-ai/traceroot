@@ -10,6 +10,7 @@ FROM base AS manifests
 WORKDIR /app
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 COPY frontend/.npmrc ./.npmrc
+COPY frontend/patches ./patches
 COPY frontend/mcp/package.json ./mcp/package.json
 COPY frontend/packages/tools/package.json ./packages/tools/package.json
 COPY frontend/packages/core/package.json ./packages/core/package.json

@@ -336,13 +336,13 @@
   {
     "id": "tr-gpt-5-6-sol",
     "modelName": "gpt-5.6-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
-      "input": 0.000004,
-      "output": 0.00002,
-      "cacheRead": 0.0000004,
-      "cacheWrite": 0.000005
+      "input": 0.000005,
+      "output": 0.00003,
+      "cacheRead": 0.0000005,
+      "cacheWrite": 0.00000625
     }
   },
   {
@@ -1162,9 +1162,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-argon$",
     "provider": "google",
     "prices": {
-      "input": 0.000002,
-      "output": 0.00001,
-      "cacheRead": 0.0000001,
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1186,9 +1186,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-carbon$",
     "provider": "google",
     "prices": {
-      "input": 0.000002,
-      "output": 0.00001,
-      "cacheRead": 0.0000001,
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1545,7 +1545,7 @@
   {
     "id": "tr-grok-4-3",
     "modelName": "grok-4.3",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3(-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,
@@ -1557,7 +1557,7 @@
   {
     "id": "tr-grok-4-5",
     "modelName": "grok-4.5",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5(-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1569,7 +1569,7 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1581,7 +1581,7 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,

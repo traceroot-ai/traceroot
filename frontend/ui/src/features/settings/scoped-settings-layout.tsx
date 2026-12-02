@@ -5,7 +5,7 @@
 // demo-access.tsx). A page only names its id and tab.
 import { type ReactNode, useEffect } from "react";
 import Link from "next/link";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { ApiError } from "@/lib/api/errors";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
