@@ -3,7 +3,7 @@ title: MCP server
 description: Ask Claude, ChatGPT, Cursor or Gemini about your traces, findings, alerts and datasets
 ---
 
-The TraceRoot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "which datasets do I have, and what changed in the latest version?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
+The traceroot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "which datasets do I have, and what changed in the latest version?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
 
 It is **read-only**, and each connection can read **one project**. You choose which when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
 
@@ -13,7 +13,7 @@ It offers 24 tools: list and read traces, sessions, findings, detectors, alerts,
 
 ## Connect
 
-TraceRoot Cloud's MCP server is at:
+traceroot Cloud's MCP server is at:
 
 ```
 https://mcp.traceroot.ai/mcp
@@ -21,7 +21,7 @@ https://mcp.traceroot.ai/mcp
 
 The steps below use it. If you self-host, use the value you set as `MCP_RESOURCE_URL` instead; see [Self-hosting](#self-hosting).
 
-Connecting asks you to sign in to TraceRoot, pick the project the assistant may read, and approve. No API key is needed.
+Connecting asks you to sign in to traceroot, pick the project the assistant may read, and approve. No API key is needed.
 
 <Tabs>
   <Tab title="Claude">
@@ -29,7 +29,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
 
     1. Open **Settings → Connectors** and choose **Add custom connector**.
     2. Enter `https://mcp.traceroot.ai/mcp` and add it.
-    3. Connect, then sign in to TraceRoot, pick a project and approve.
+    3. Connect, then sign in to traceroot, pick a project and approve.
 
     Claude connects to your server from Anthropic's cloud, so the URL must be reachable from the public internet. Claude Desktop does not accept remote servers in its configuration file; add them under Connectors. Team and Enterprise organizations add the connector once, as an owner, and members then connect it themselves.
 
@@ -47,7 +47,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     1. Open **Plugins**, select the plus button, then **Add custom MCP server**.
     2. Enter a name and, under **Connection**, `https://mcp.traceroot.ai/mcp`.
     3. Choose OAuth as the authentication, accept the warning about custom servers and select **Create as a plugin**.
-    4. Sign in to TraceRoot, pick a project and approve.
+    4. Sign in to traceroot, pick a project and approve.
 
     OpenAI still offers an older path: admins and owners start from **Workspace settings → Apps → Create**, other users from their user settings, under **Apps → Create**.
 
@@ -66,7 +66,7 @@ Connecting asks you to sign in to TraceRoot, pick the project the assistant may 
     }
     ```
 
-    Cursor starts the sign-in when the server asks for it: sign in to TraceRoot, pick a project and approve.
+    Cursor starts the sign-in when the server asks for it: sign in to traceroot, pick a project and approve.
 
     If the sign-in does not finish, check that nothing else is using port 8787: the desktop app receives the sign-in at `http://localhost:8787/callback`.
   </Tab>
@@ -147,5 +147,5 @@ Behind a proxy or load balancer, also set `AUTH_TRUSTED_PROXY_CIDRS` on `web` to
 The `web` container also needs outbound HTTPS. Claude, Claude Code and ChatGPT identify themselves by the URL of a small public document that names them and their sign-in callback, and `web` fetches it when they connect. If `web` cannot reach it, the connection fails with `invalid_client`.
 
 <Note>
-  The MCP server never holds your data or a login of its own. It forwards the assistant's credential to the TraceRoot API, which checks the token, the project it was granted for, and that the connection is still allowed on every request.
+  The MCP server never holds your data or a login of its own. It forwards the assistant's credential to the traceroot API, which checks the token, the project it was granted for, and that the connection is still allowed on every request.
 </Note>
