@@ -15,6 +15,10 @@ mutations never queue up behind one another. A table whose mutation keeps failin
 reported as ``failing``, with ClickHouse's reason in the log, rather than waited on in
 silence.
 
+Postgres rows derived from one trace (its RCA, its signal hits, its labels) are
+deleted with the same cutoffs, in bounded batches; what a sweep leaves, the next
+one takes.
+
 Billing counts usage from these rows, so while billing is on, projects in Free-plan
 workspaces are not swept: Free usage is counted over every row ever stored, and
 deleting rows would hand back usage the workspace has already used. For every other
@@ -36,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import psycopg2
+from psycopg2 import sql
 
 from db.clickhouse.client import ClickHouseClient
 from ee.license import is_billing_enabled
@@ -63,7 +68,22 @@ UNSWEPT_TABLES: dict[str, str] = {
     "spans_old": "the copy of spans that 005 set aside before rebuilding it; nothing reads or writes it",
 }
 
-TableStatus = Literal["deleting", "busy", "failing", "counted"]
+# Postgres tables whose rows each belong to one trace, and the column their age is
+# read from. Deleting an RCA also deletes its executions and the signal links to it
+# (ON DELETE CASCADE); a chat session it opened stays, unlinked. Signals keep their
+# hit count and first/last seen times, which still include deleted hits until a merge
+# or a moved hit recounts them from the hits that are left.
+PG_TTL_TABLES: dict[str, str] = {
+    "detector_rcas": "create_time",
+    "signal_hits": "seen_at",
+    "labels": "create_time",
+}
+PG_DELETE_BATCH = 5_000
+# At most this many batches per table and expiry group in one sweep, so a large backlog
+# is worked off over several days instead of in one long request.
+PG_MAX_BATCHES = 20
+
+TableStatus = Literal["deleting", "busy", "failing", "counted", "deleted"]
 
 
 @dataclass(frozen=True)
@@ -81,7 +101,8 @@ class ExpiryGroup:
 class TableSweep:
     table: str
     status: TableStatus
-    # Rows that would be deleted, per project; filled only by a dry run.
+    # Rows that would be deleted per project in a dry run, or that were deleted from a
+    # Postgres table. ClickHouse deletes run in the background, so they report none.
     rows: dict[str, int] = field(default_factory=dict)
 
 
@@ -240,3 +261,62 @@ def sweep(
         ", ".join(f"{t.table}={t.status}" for t in report.tables),
     )
     return report
+
+
+def _pg_table_sweep(cur, table: str, column: str, groups: list[ExpiryGroup], dry_run: bool):
+    rows: dict[str, int] = defaultdict(int)
+    for group in groups:
+        where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
+        params = (list(group.project_ids), group.cutoff)
+        if dry_run:
+            cur.execute(
+                sql.SQL("SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id").format(
+                    sql.Identifier(table), where
+                ),
+                params,
+            )
+            for project_id, count in cur.fetchall():
+                rows[project_id] += int(count)
+            continue
+        delete = sql.SQL(
+            "DELETE FROM {table} WHERE ctid IN "
+            "(SELECT ctid FROM {table} WHERE {where} LIMIT %s) RETURNING project_id"
+        ).format(table=sql.Identifier(table), where=where)
+        for _ in range(PG_MAX_BATCHES):
+            cur.execute(delete, (*params, PG_DELETE_BATCH))
+            deleted = cur.fetchall()
+            cur.connection.commit()
+            for (project_id,) in deleted:
+                rows[project_id] += 1
+            if len(deleted) < PG_DELETE_BATCH:
+                break
+    return TableSweep(table=table, status="counted" if dry_run else "deleted", rows=dict(rows))
+
+
+def sweep_postgres(
+    project_ttls: list[tuple[str, int]], now: datetime, dry_run: bool = False
+) -> list[TableSweep]:
+    """Delete, or with ``dry_run`` count, the Postgres rows of traces past their TTL.
+
+    Args:
+        project_ttls: ``(project_id, trace_ttl_days)`` for every project with a TTL.
+        now: The time the cutoffs are measured from.
+        dry_run: Count the rows that would be deleted and delete nothing.
+
+    Returns:
+        list[TableSweep]: One entry per table, with the rows deleted (or counted) per
+        project. Empty when no project has a TTL.
+    """
+    groups = expiry_groups(project_ttls, now)
+    if not groups:
+        return []
+    conn = psycopg2.connect(settings.database_url)
+    try:
+        with conn.cursor() as cur:
+            return [
+                _pg_table_sweep(cur, table, column, groups, dry_run)
+                for table, column in PG_TTL_TABLES.items()
+            ]
+    finally:
+        conn.rollback()
+        conn.close()
