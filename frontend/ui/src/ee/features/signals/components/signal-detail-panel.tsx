@@ -144,19 +144,25 @@ export function SignalDetailPanel({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      {/* A container, so the header fits the panel's own width: a narrow panel
-          drops the label and title first and shortens the id, and the copy
-          button and actions always stay in view. */}
+      {/* A container, so the header fits the panel's own width: the body never
+          shows the title, so a narrow panel drops the label and the id first
+          and shortens the title; the copy button and actions always stay in view. */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4 @container">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <DOMAIN_ICONS.signal className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="hidden shrink-0 text-[13px] font-medium @[420px]:inline">Signal</span>
           {detail && (
-            <h2 className="hidden truncate text-[13px] text-muted-foreground @[640px]:block">
+            <h2
+              className="min-w-0 truncate text-[13px] text-muted-foreground"
+              title={detail.signal.title}
+            >
               {detail.signal.title}
             </h2>
           )}
-          <span className="min-w-0 truncate text-[12px] text-muted-foreground" title={signalId}>
+          <span
+            className="hidden min-w-0 max-w-[16rem] truncate text-[12px] text-muted-foreground @[640px]:inline"
+            title={signalId}
+          >
             {signalId}
           </span>
           <CopyButton
