@@ -503,6 +503,35 @@ describe("loop_record_finding", () => {
     expect(state.readTraceIds.size).toBe(0);
   });
 
+  // A healthy trace a run compared against has its own place, so it never becomes one of the
+  // signal's examples: on staging a run cited a successful trace it had read as a comparison.
+  it("keeps comparison traces apart from the finding's examples", async () => {
+    const { record, state } = await readRun();
+    const result = await record({ traceIds: ["t1", "t2"], comparisonTraceIds: ["t3", "t3"] });
+    expect(textOf(result)).toContain("with 2 traces and 1 comparison traces (not examples)");
+    expect(state.findings.get("checkout-timeouts")!.traceIds).toEqual(["t1", "t2"]);
+    expect(state.findings.get("checkout-timeouts")).not.toHaveProperty("comparisonTraceIds");
+    expect(state.comparisonTraceIds.get("checkout-timeouts")).toEqual(["t3"]);
+  });
+
+  it("refuses a trace listed both as an example and as a comparison, across calls", async () => {
+    const { record, state } = await readRun();
+    const same = await record({ traceIds: ["t1", "t2"], comparisonTraceIds: ["t2"] });
+    expect(textOf(same)).toContain("listed both as showing the problem and as comparisons: t2");
+    expect(state.findings.size).toBe(0);
+    await record({ traceIds: ["t1"], comparisonTraceIds: ["t3"] });
+    const later = await record({ traceIds: ["t3"] });
+    expect(textOf(later)).toContain("listed both as showing the problem and as comparisons: t3");
+    expect(state.findings.get("checkout-timeouts")!.traceIds).toEqual(["t1"]);
+  });
+
+  it("refuses a comparison trace the run did not open", async () => {
+    const { record, state } = await readRun();
+    const result = await record({ comparisonTraceIds: ["unread-1"] });
+    expect(textOf(result)).toContain("comparison traces were not read this run: unread-1");
+    expect(state.findings.size).toBe(0);
+  });
+
   it("records a finding with plain text and is not wrapped as untrusted", async () => {
     const { record, state } = await readRun();
     const result = await record({
