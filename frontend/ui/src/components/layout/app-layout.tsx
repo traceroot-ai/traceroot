@@ -212,7 +212,7 @@ export function AppLayout({
             )}
           >
             <div data-testid="desktop-nav" className="hidden md:block">
-              <Sidebar collapsed={sidebarCollapsed} />
+              <Sidebar collapsed={sidebarCollapsed} loopsEnabled={loopsEnabled} />
             </div>
             <DrawerPortal>
               <DialogOverlay
@@ -229,7 +229,7 @@ export function AppLayout({
               className="border-r-0 md:hidden"
             >
               <DrawerTitle className="sr-only">Navigation</DrawerTitle>
-              <Sidebar collapsed={false} />
+              <Sidebar collapsed={false} loopsEnabled={loopsEnabled} />
             </DrawerContent>
 
             <ResizablePanelGroup
