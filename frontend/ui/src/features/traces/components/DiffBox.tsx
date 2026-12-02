@@ -3,7 +3,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { DiffLayout } from "./ValueDiff";
 
 /**
  * A collapsible box of the span detail panel in diff mode: the same chrome as the panel's
@@ -19,7 +18,7 @@ export function DiffBox({
   children,
 }: {
   title: string;
-  /** Controls in the header, right-aligned (a layout toggle, say). */
+  /** Controls in the header, right-aligned (a copy button, say). */
   actions?: ReactNode;
   defaultOpen?: boolean;
   /** The body runs to the box's edges (a table with its own cell padding). */
@@ -91,20 +90,4 @@ export function DiffChoice<T extends string>({
       ))}
     </div>
   );
-}
-
-const LAYOUTS: { value: DiffLayout; label: string }[] = [
-  { value: "columns", label: "Side by side" },
-  { value: "inline", label: "Inline" },
-];
-
-/** Side by side or inline, for a box whose body is a diff. */
-export function DiffLayoutToggle({
-  layout,
-  onChange,
-}: {
-  layout: DiffLayout;
-  onChange: (layout: DiffLayout) => void;
-}) {
-  return <DiffChoice label="Diff layout" options={LAYOUTS} value={layout} onChange={onChange} />;
 }
