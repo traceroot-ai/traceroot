@@ -124,7 +124,7 @@ class Driver:
         # Check prerequisites (tools we can't auto-install)
         with ThreadPoolExecutor(max_workers=20) as executor:
             tasks = [executor.submit(dep.check) for dep in self.prerequisites]
-            for dep, task in zip(self.prerequisites, tasks):
+            for dep, task in zip(self.prerequisites, tasks, strict=False):
                 print("Checking prerequisite:", dep.name)
                 result = task.result()
                 if not result.succeeded:

@@ -84,9 +84,8 @@ omit = ["tests/*", "*/tests/*"]
 [tool.coverage.report]
 show_missing = true
 sort = "cover"
-
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -101,21 +100,32 @@ select = [
     "SIM",  # flake8-simplify
     "RUF",  # ruff-specific rules
 ]
+
+# Framework-pattern ignores: FastAPI Query/Depends in defaults is the standard pattern
+# SlowAPI key_func patterns, and OTel attribute construction patterns.
 ignore = [
-    "E501",    # line-too-long (formatter handles this)
-    "B008",    # function-call-in-default-argument (FastAPI Query/Depends pattern)
-    "B905",    # zip-without-explicit-strict
-    "RUF005",  # collection-literal-concatenation (list + list is fine)
-    "RUF022",  # unsorted-all (__all__ grouped by category)
-    "SIM108",  # if-else-block-instead-of-if-exp (readability preference)
-    "SIM105",  # suppressible-exception
-    "SIM116",  # if-else-block-instead-of-dict-lookup
+    "E501",    # line-too-long: many lines are inherently long (SQL, traces, configs)
+    "B008",    # function-call-in-default-argument (FastAPI Query/Depends pattern - standard framework pattern)
+    "B905",    # zip-without-explicit-strict: strict=False is appropriate for many parsing cases
+    "RUF005",  # collection-literal-concatenation: + operator is sometimes more readable
+    "SIM108",  # if-else-block-instead-of-if-exp: ternary reduces readability in complex cases
+    "SIM105",  # suppressible-exception: try/except/pass is sometimes clearer
+    "SIM116",  # if-else-block-instead-of-dict-lookup: dict.get() may be less readable
 ]
+
+[tool.ruff.lint.isort]
+known-first-party = ["db", "rest", "shared", "worker", "traceroot"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
 
 [tool.ruff.lint.per-file-ignores]
 "backend/rest/main.py" = ["E402"]  # load_dotenv() must run before imports
 "backend/worker/celery_app.py" = ["E402"]  # load_dotenv() must run before imports
 "examples/**/*.py" = ["E402"]  # examples need dotenv/traceroot init before other imports
+"tests/**/*.py" = ["E501"]  # test lines often exceed 100 chars due to SQL/query strings
 
 [tool.ruff.lint.isort]
 known-first-party = ["db", "rest", "shared", "worker", "traceroot"]

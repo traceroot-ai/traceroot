@@ -1025,9 +1025,7 @@ class TestTransformOtelToClickhouse:
             make_attr("llm.token_count.prompt", 1000),
             make_attr("llm.token_count.completion", 0),
         ]
-        cached = base + [
-            make_attr("llm.token_count.prompt_details.cache_read", 950),
-        ]
+        cached = [*base, make_attr("llm.token_count.prompt_details.cache_read", 950)]
         assert cost_for(cached) < cost_for(base)
 
     def test_cache_write_1h_portion_is_extracted_and_priced(self):
@@ -1281,36 +1279,21 @@ def _semconv_agent_trace_spans(*, with_openinference_kinds: bool):
         "aa" * 16,
         "bb" * 8,
         name="example-agent.root",
-        attributes=oi("AGENT")
-        + [
-            make_attr("gen_ai.operation.name", "invoke_agent"),
-            make_attr("gen_ai.agent.name", "example-agent.root"),
-            make_attr("gen_ai.request.model", model),
-            make_attr("gen_ai.usage.input_tokens", 10),
-            make_attr("gen_ai.usage.output_tokens", 16),
-            make_attr("ai.usage.inputTokenDetails.noCacheTokens", 10),
-        ],
+        attributes=[*oi("AGENT"), make_attr("gen_ai.operation.name", "invoke_agent"), make_attr("gen_ai.agent.name", "example-agent.root"), make_attr("gen_ai.request.model", model), make_attr("gen_ai.usage.input_tokens", 10), make_attr("gen_ai.usage.output_tokens", 16), make_attr("ai.usage.inputTokenDetails.noCacheTokens", 10)],
     )
     step = make_span(
         "aa" * 16,
         "cc" * 8,
         name="step 1",
         parent_span_id_hex="bb" * 8,
-        attributes=oi("LLM") + [make_attr("gen_ai.operation.name", "agent_step")],
+        attributes=[*oi("LLM"), make_attr("gen_ai.operation.name", "agent_step")],
     )
     chat = make_span(
         "aa" * 16,
         "dd" * 8,
         name=f"chat {model}",
         parent_span_id_hex="cc" * 8,
-        attributes=oi("LLM")
-        + [
-            make_attr("gen_ai.operation.name", "chat"),
-            make_attr("gen_ai.request.model", model),
-            make_attr("gen_ai.usage.input_tokens", 10),
-            make_attr("gen_ai.usage.output_tokens", 16),
-            make_attr("ai.usage.inputTokenDetails.noCacheTokens", 10),
-        ],
+        attributes=[*oi("LLM"), make_attr("gen_ai.operation.name", "chat"), make_attr("gen_ai.request.model", model), make_attr("gen_ai.usage.input_tokens", 10), make_attr("gen_ai.usage.output_tokens", 16), make_attr("ai.usage.inputTokenDetails.noCacheTokens", 10)],
     )
     return [root, step, chat]
 

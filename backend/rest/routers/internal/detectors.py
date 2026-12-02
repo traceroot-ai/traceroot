@@ -353,7 +353,7 @@ async def list_detector_runs(
 
     runs = []
     for row in result.result_rows:
-        row_dict = dict(zip(result.column_names, row))
+        row_dict = dict(zip(result.column_names, row, strict=False))
         if hasattr(row_dict.get("timestamp"), "isoformat"):
             row_dict["timestamp"] = row_dict["timestamp"].isoformat()
         runs.append(row_dict)
@@ -398,7 +398,7 @@ def get_spans_jsonl(trace_id: str, project_id: str):
         raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
     lines = [
-        json.dumps(dict(zip(result.column_names, row)), default=_default)
+        json.dumps(dict(zip(result.column_names, row, strict=False)), default=_default)
         for row in result.result_rows
     ]
     return PlainTextResponse("\n".join(lines))
@@ -474,7 +474,7 @@ async def get_trace_findings(trace_id: str, project_id: str):
     )
     findings = []
     for row in result.result_rows:
-        row_dict = dict(zip(result.column_names, row))
+        row_dict = dict(zip(result.column_names, row, strict=False))
         if hasattr(row_dict.get("timestamp"), "isoformat"):
             row_dict["timestamp"] = row_dict["timestamp"].isoformat()
         findings.append(row_dict)
@@ -533,7 +533,7 @@ async def list_trace_detector_runs(trace_id: str, project_id: str):
 
     runs = []
     for row in result.result_rows:
-        row_dict = dict(zip(result.column_names, row))
+        row_dict = dict(zip(result.column_names, row, strict=False))
         if hasattr(row_dict.get("timestamp"), "isoformat"):
             row_dict["timestamp"] = row_dict["timestamp"].isoformat()
         runs.append(row_dict)
@@ -758,7 +758,7 @@ async def list_detector_window_summary(
     result = ch.query(query, parameters=params)
     data: dict[str, dict] = {}
     for row in result.result_rows:
-        row_dict = dict(zip(result.column_names, row))
+        row_dict = dict(zip(result.column_names, row, strict=False))
         # One representative trace today, shaped as a list so surfacing more
         # later (groupArray in the query) needs no contract change. "" (a
         # detector that ran but never fired) collapses to an empty list.

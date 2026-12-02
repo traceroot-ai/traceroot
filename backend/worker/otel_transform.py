@@ -733,20 +733,20 @@ def transform_otel_to_clickhouse(
 ) -> tuple[list[dict], list[dict]]:
     """Transform OTEL JSON to ClickHouse traces and spans.
 
-    Never sets `source` on a record. Classification belongs to the ingest route, not
-    the payload: the internal route stamps the authenticated caller's source ('detector'
-    or 'agent') after this returns, and every
-    other row is written as 'user' by the insert helpers (the column's DEFAULT is the
-    backfill backstop for pre-migration rows, not the path live writes take). That makes the anti-spoof
-    guarantee structural — a tenant-supplied traceroot.source is simply never read
-    into a record, so there is no flag that could honor it by mistake.
+    Never sets ``source`` on a record. Classification belongs to the ingest route, not
+    the payload: the internal route stamps the authenticated caller's source
+    (`detector` or `agent`) after this returns, and every other row is written as ``'user'``
+    by the insert helpers (the column's ``DEFAULT`` is the backfill backstop for
+    pre-migration rows, not the path live writes take). This makes the anti-spoof
+    guarantee structural: a tenant-supplied ``traceroot.source`` is simply never read
+    into a record, so no flag could honour it by mistake.
 
-    Do not reintroduce a "trust the payload marker" path for a new caller. `source` is a
-    trust label with two readers: reads exclude non-'user' rows, and one endpoint selects
-    them (the runs surface opens a self-trace by asking for source='detector'). A
-    tenant-settable value would therefore not merely hide their traffic from their own
-    lists — it would inject it into a surface presented as internal telemetry. Metering is
-    unaffected either way, since it counts every stored row. A future internal emitter
+    Do not reintroduce a "trust the payload marker" path for a new caller. ``source``
+    is a trust label with two readers: reads exclude non-``'user'`` rows, and one endpoint
+    selects them (the runs surface opens a self-trace by asking for ``source='detector'``).
+    A tenant-settable value would therefore not merely hide their traffic from their own
+    lists — it would inject it into a surface presented as internal telemetry. Metering
+    is unaffected either way, since it counts every stored row. A future internal emitter
     should be classified by its ingest route, as the detector one is, never by an attribute
     travelling in the payload.
 

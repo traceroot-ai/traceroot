@@ -655,9 +655,7 @@ for _alert_url in (f"{INTERNAL}/alerts/alr-1", f"{INTERNAL}/alerts/alr-1/status"
     }
 _WRITE_ENVELOPES.update(_ALERT_ENVELOPES)
 
-_ALL_WRITE_ROUTES = [
-    ("POST", "/api/v1/public/workspaces", {"name": "Alpha"}, WS_WRITE_URL)
-] + _OTHER_WRITE_ROUTES
+_ALL_WRITE_ROUTES = [("POST", "/api/v1/public/workspaces", {"name": "Alpha"}, WS_WRITE_URL), *_OTHER_WRITE_ROUTES]
 
 
 @pytest.fixture()

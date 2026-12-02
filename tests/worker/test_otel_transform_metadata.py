@@ -273,7 +273,7 @@ def test_reasoning_tokens_do_not_change_cost():
         _otel_payload(base_attrs), project_id="proj-1"
     )
     _t2, spans_with = transform_otel_to_clickhouse(
-        _otel_payload(base_attrs + [_attr("gen_ai.usage.reasoning_tokens", 120)]),
+        _otel_payload([*base_attrs, _attr("gen_ai.usage.reasoning_tokens", 120)]),
         project_id="proj-1",
     )
 

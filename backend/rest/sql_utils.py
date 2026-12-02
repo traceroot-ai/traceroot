@@ -20,6 +20,18 @@ def to_utc_naive(dt: datetime) -> datetime:
     return dt
 
 
+def to_utc_naive_str(dt: datetime) -> str:
+    """Convert datetime to UTC-naive ISO string for ClickHouse DateTime64 parameters.
+
+    ClickHouse ``DateTime64`` parameters expect timezone-naive values; FastAPI's
+    auto-parser hands us aware values when the client passes an offset/Z suffix.
+    Drop the offset after normalizing to UTC and format as ISO string.
+    """
+    if dt.tzinfo is not None:
+        return dt.astimezone(UTC).replace(tzinfo=None).isoformat()
+    return dt.isoformat()
+
+
 def escape_ilike(value: str) -> str:
     """Escape ClickHouse ILIKE wildcards (`%`, `_`) plus the escape char itself.
 

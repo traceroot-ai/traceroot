@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.services.filters.translate import Predicate, build_conditions
-from rest.sql_utils import escape_ilike, to_utc_naive
+from rest.sql_utils import escape_ilike, to_utc_naive, to_utc_naive_str
 from shared.enums import EVALUATION_SPAN_KINDS
 from shared.span_attributes import (
     SPAN_IDS_PATH,
@@ -1054,7 +1054,7 @@ class TraceReaderService:
                 "span_start_time >= {trace_start_time:DateTime64(3)} "
                 f"- INTERVAL {TRACE_SPAN_LOOKBACK_HOURS} HOUR"
             )
-            spans_params["trace_start_time"] = to_utc_naive(trace["trace_start_time"])
+            spans_params["trace_start_time"] = to_utc_naive_str(trace["trace_start_time"])
 
         spans_where_clause = " AND ".join(spans_conditions)
 
