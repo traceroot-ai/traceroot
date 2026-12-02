@@ -4,7 +4,7 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { UNTRUSTED_TAG } from "../../untrusted.js";
 import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
-import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
+import { TRACE_SPAN_CAP, clip, formatTraceDetail, utcInstant } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
 
 const NOW = new Date("2026-11-18T12:00:00.000Z");
@@ -698,8 +698,41 @@ describe("loop memory notes", () => {
     ] as never);
     const text = textOf(await tool("loop_recall").execute("tc", {}));
     expect(text).toContain(
-      `## known-issue\n(updated ${NOW.toISOString()}, expires 2026-11-25T12:00:00.000Z)`,
+      `## known-issue\n(updated ${NOW.toISOString()}, less than an hour before this run, ` +
+        "expires 2026-11-25T12:00:00.000Z)",
     );
+  });
+
+  it("loop_recall dates each note and puts this run's reads above it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const { tool, db } = build();
+    const note = (key: string, updateTime: string) => ({
+      id: key,
+      loopId: "loop-1",
+      loop: { name: "Errors" },
+      key,
+      content: "All recent traces fall before the window; nothing to review.",
+      expiresAt: null,
+      updatedByRunId: "run-0",
+      updateTime: new Date(updateTime),
+    });
+    db.loopMemory.findMany.mockResolvedValueOnce([
+      note("window-check", "2026-11-17T10:00:00.000Z"),
+      note("baseline", "2026-11-13T12:00:00.000Z"),
+    ] as never);
+    const text = textOf(await tool("loop_recall").execute("tc", {}));
+    expect(text).toContain(
+      "## window-check\n(updated 2026-11-17T10:00:00.000Z, 26 hours before this run, by loop Errors)",
+    );
+    expect(text).toContain(
+      "## baseline\n(updated 2026-11-13T12:00:00.000Z, 5 days before this run,",
+    );
+    // The rule sits outside the notes' data block: it is the platform's, not a note's.
+    const rule = text.indexOf("those reads are right and the note is out of date");
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(text.indexOf(`<${UNTRUSTED_TAG}`));
+    expect(text).toContain("never outweighs traces the reads return now");
   });
 
   it("loop_recall says when there are no notes yet", async () => {
@@ -712,5 +745,122 @@ describe("loop memory notes", () => {
     const { tool, db } = build();
     expect(textOf(await tool("loop_remember").execute("tc", {}))).toContain("Not saved");
     expect(db.loopMemory.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("times the Loop agent sees", () => {
+  // A 24-hour window that spans midnight UTC: [2026-11-17T02:00Z, 2026-11-18T02:00Z).
+  const MIDNIGHT_NOW = new Date("2026-11-18T02:00:00.000Z");
+  const answer = (body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })),
+    );
+
+  it("names the run's window as [start, end) UTC on the windowed reads", () => {
+    const { tool } = build();
+    for (const name of ["list_traces", "list_sessions", "get_session"]) {
+      expect(tool(name).description).toContain(
+        "[2026-11-16T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC: every trace it returns started inside it.",
+      );
+    }
+  });
+
+  it("lists trace starts as UTC instants with their date, across midnight", async () => {
+    answer({
+      data: [
+        // The backend's times carry no zone: they are UTC.
+        {
+          trace_id: "late",
+          name: "a",
+          trace_start_time: "2026-11-17T23:10:00.123000",
+          span_count: 1,
+        },
+        { trace_id: "early", name: "b", trace_start_time: "2026-11-18T00:20:00", span_count: 1 },
+        { trace_id: "old", name: "c", trace_start_time: "2026-11-17T01:30:00Z", span_count: 1 },
+      ],
+      meta: { total: 3 },
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW }).tool("list_traces").execute("tc", {}),
+    );
+    expect(text).toContain("- late | a | 2026-11-17T23:10:00.123Z | 0 errors");
+    expect(text).toContain("- early | b | 2026-11-18T00:20:00.000Z | 0 errors");
+    // Same time of day as an in-window trace a day later; only the date puts it outside.
+    expect(text).toContain("- old | c | 2026-11-17T01:30:00.000Z (outside this run's window) |");
+    expect(text).not.toMatch(/late[^\n]*outside|early[^\n]*outside/);
+  });
+
+  it("lists each session's first and last trace start in UTC", async () => {
+    answer({
+      data: [
+        {
+          session_id: "s1",
+          trace_count: 2,
+          user_ids: ["u1"],
+          first_trace_time: "2026-11-17T23:50:00",
+          last_trace_time: "2026-11-18T00:10:00",
+          duration_ms: 1000,
+        },
+      ],
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW }).tool("list_sessions").execute("tc", {}),
+    );
+    expect(text).toContain(
+      "- s1 | 2 traces | 2026-11-17T23:50:00.000Z to 2026-11-18T00:10:00.000Z | 1000ms | users: u1",
+    );
+  });
+
+  it("shows when each of a session's traces started, in UTC", async () => {
+    answer({
+      session_id: "s1",
+      trace_count: 1,
+      traces: [
+        {
+          trace_id: "t1",
+          name: "agent",
+          status: "ok",
+          trace_start_time: "2026-11-17T23:50:00",
+          duration_ms: 5,
+        },
+      ],
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW })
+        .tool("get_session")
+        .execute("tc", { session_id: "s1" }),
+    );
+    expect(text).toContain("#1 t1 — agent | started 2026-11-17T23:50:00.000Z | ok | 5ms");
+  });
+
+  it("says whether a trace read by id started inside the run's window", async () => {
+    const read = async (start: string) => {
+      answer({ trace_id: "t1", name: "agent", trace_start_time: start, spans: [] });
+      return textOf(
+        await build({ lookbackHours: 24, now: MIDNIGHT_NOW })
+          .tool("get_trace")
+          .execute("tc", { trace_id: "t1" }),
+      );
+    };
+    expect(await read("2026-11-17T23:10:00.123000")).toContain(
+      "started 2026-11-17T23:10:00.123Z (inside this run's window)",
+    );
+    expect(await read("2026-11-18T00:20:00")).toContain(
+      "started 2026-11-18T00:20:00.000Z (inside this run's window)",
+    );
+    expect(await read("2026-11-17T01:30:00")).toContain(
+      "started 2026-11-17T01:30:00.000Z (outside this run's window)",
+    );
+  });
+});
+
+describe("utcInstant", () => {
+  it("reads a time without a zone as UTC and keeps an explicit zone", () => {
+    expect(utcInstant("2026-11-17T23:10:00.123456")).toBe("2026-11-17T23:10:00.123Z");
+    expect(utcInstant("2026-11-17 23:10:00")).toBe("2026-11-17T23:10:00.000Z");
+    expect(utcInstant("2026-11-18T01:10:00+02:00")).toBe("2026-11-17T23:10:00.000Z");
+    expect(utcInstant(undefined)).toBe("?");
+    expect(utcInstant("not a time")).toBe("not a time");
   });
 });

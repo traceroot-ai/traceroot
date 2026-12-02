@@ -23,6 +23,7 @@ import {
 import { ROOT_SPAN_NAME, turnTraceId, type AgentTraceMeta } from "./self-trace.js";
 import { getSession, type SessionManager } from "./session.js";
 import { newLoopRunState, type LoopRunState } from "./tools/loop/budget.js";
+import { describeLoopWindow } from "./tools/loop/format.js";
 import { createLoopTools, loopWindow } from "./tools/loop/index.js";
 
 /**
@@ -146,7 +147,7 @@ export function loopRunOutcome(input: {
 
 function kickoffMessage(loopName: string, window: { start_after: string; end_before: string }) {
   return (
-    `Run the loop ${JSON.stringify(loopName)} now over ${window.start_after} → ${window.end_before}. ` +
+    `Run the loop ${JSON.stringify(loopName)} now over the window ${describeLoopWindow(window)}. ` +
     "Follow the procedure, and finish with loop_submit_summary."
   );
 }

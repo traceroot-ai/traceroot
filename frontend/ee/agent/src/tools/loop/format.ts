@@ -1,5 +1,82 @@
 /** Presentation for the Loop agent's reads that the chat agent does not offer. */
+import { formatSessionDetail, formatTraceList } from "../formatters.js";
+import type { LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
+
+/**
+ * A backend time as an ISO 8601 UTC instant ("2026-11-30T23:10:00.000Z").
+ * The backend stores and returns UTC without a zone ("2026-11-30T23:10:00.123000"),
+ * so a time without one is read as UTC. Anything unreadable is shown as sent.
+ */
+export function utcInstant(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") return "?";
+  const text = value.trim().replace(" ", "T");
+  const zoned = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`;
+  const ms = Date.parse(zoned);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : value;
+}
+
+/** The run's window as the prompt, the kickoff and the tools name it: [start, end) in UTC. */
+export function describeLoopWindow(window: LookbackWindow): string {
+  return `[${window.start_after}, ${window.end_before}) UTC`;
+}
+
+/** Whether a UTC instant falls in the run's window, [start_after, end_before). */
+export function inWindow(instant: string, window: LookbackWindow): boolean | null {
+  const at = Date.parse(instant);
+  if (!Number.isFinite(at)) return null;
+  return at >= Date.parse(window.start_after) && at < Date.parse(window.end_before);
+}
+
+const OUTSIDE_WINDOW = "(outside this run's window)";
+
+/** A start time in UTC, marked when it lies outside the run's window. */
+function startTime(value: unknown, window?: LookbackWindow): string {
+  const instant = utcInstant(value);
+  return window && inWindow(instant, window) === false ? `${instant} ${OUTSIDE_WINDOW}` : instant;
+}
+
+/** The trace list with every start time in UTC; a trace outside the run's window says so. */
+export function formatLoopTraceList(window?: LookbackWindow) {
+  return (data: unknown): string => {
+    const body = (data ?? {}) as { data?: unknown };
+    if (!Array.isArray(body.data)) return formatTraceList(data);
+    const rows = body.data.map((t: Record<string, unknown>) => ({
+      ...t,
+      trace_start_time: startTime(t?.trace_start_time, window),
+    }));
+    return formatTraceList({ ...body, data: rows });
+  };
+}
+
+/** The session list with each session's first and last trace start in UTC. */
+export function formatLoopSessionList(window?: LookbackWindow) {
+  return (data: unknown): string => {
+    const body = (data ?? {}) as { data?: unknown };
+    const sessions = Array.isArray(body.data) ? (body.data as any[]) : [];
+    if (sessions.length === 0) return "No sessions found.";
+    const lines = sessions.map((s) => {
+      const dur = s.duration_ms != null ? `${Math.round(s.duration_ms)}ms` : "?";
+      const users = (s.user_ids || []).join(", ") || "none";
+      const span = `${startTime(s.first_trace_time, window)} to ${startTime(s.last_trace_time, window)}`;
+      return `- ${s.session_id} | ${s.trace_count} traces | ${span} | ${dur} | users: ${users}`;
+    });
+    return `Found ${sessions.length} sessions:\n${lines.join("\n")}`;
+  };
+}
+
+/** The session detail with each trace's start in UTC, after the trace's name. */
+export function formatLoopSessionDetail(window?: LookbackWindow) {
+  return (data: unknown): string => {
+    const body = (data ?? {}) as { traces?: unknown };
+    if (!Array.isArray(body.traces)) return formatSessionDetail(data);
+    const traces = body.traces.map((t: Record<string, unknown>) => ({
+      ...t,
+      name: `${t?.name || "(unnamed)"} | started ${startTime(t?.trace_start_time, window)}`,
+    }));
+    return formatSessionDetail({ ...body, traces });
+  };
+}
 
 /** Spans shown per trace; a longer trace says how many were left out. */
 export const TRACE_SPAN_CAP = 200;
@@ -41,8 +118,12 @@ function durationMs(span: SpanRow): string {
   return Number.isFinite(ms) ? `${Math.round(ms)}ms` : "?";
 }
 
-/** One trace as an indented span tree: status, timing, model and errors per span. */
-export function formatTraceDetail(data: unknown): string {
+/**
+ * One trace as an indented span tree: status, timing, model and errors per span.
+ * Its start is in UTC and, given the run's window, says whether it lies inside it:
+ * a trace read by id may come from any time.
+ */
+export function formatTraceDetail(data: unknown, window?: LookbackWindow): string {
   const body = (data ?? {}) as {
     trace_id?: string;
     name?: string;
@@ -54,8 +135,12 @@ export function formatTraceDetail(data: unknown): string {
     spans?: SpanRow[];
   };
   const spans = Array.isArray(body.spans) ? body.spans : [];
+  const started = utcInstant(body.trace_start_time);
+  const placed = window ? inWindow(started, window) : null;
+  const where =
+    placed === null ? "" : placed ? " (inside this run's window)" : ` ${OUTSIDE_WINDOW}`;
   const lines = [
-    `Trace ${body.trace_id} — ${body.name || "(unnamed)"} | started ${body.trace_start_time ?? "?"}` +
+    `Trace ${body.trace_id} — ${body.name || "(unnamed)"} | started ${started}${where}` +
       ` | session ${body.session_id ?? "none"} | user ${body.user_id ?? "none"} | ${spans.length} spans`,
   ];
   if (body.input) lines.push(`Input: ${clip(body.input, SPAN_TEXT_CHARS)}`);

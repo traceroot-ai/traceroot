@@ -641,9 +641,10 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "retention window are listed, so each trace_id can be fetched with "
             "get_trace. A merged signal names the signal its findings moved to "
             "in merged_into_id. source names what raised the signal: a detector, "
-            "a Loop or a deleted Loop; a Loop's findings are not detector findings, "
-            "so open its hits with get_trace. Resolve the signal id by listing "
-            "signals — never guess an id."
+            "a Loop or a deleted Loop. A detector's hit names its finding, read "
+            "with get_finding; a Loop's findings are not detector findings, so "
+            "its hits have a null finding_id and open with get_trace. Resolve "
+            "the signal id by listing signals — never guess an id."
         ),
         "enabled": True,
     },
