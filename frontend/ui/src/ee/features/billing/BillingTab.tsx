@@ -16,7 +16,7 @@ import {
   isLoopRunBlocked,
 } from "@traceroot/core";
 import type { UsageStats, AIUsageByModel } from "@/types/api";
-import { formatRcaQuotaLabel, formatDetectorScanLabel } from "./usage-labels";
+import { formatQuotaLabel, formatRunsLabel } from "./usage-labels";
 import { PricingDialog } from "./PricingDialog";
 
 function formatCost(cost: number): string {
@@ -324,11 +324,7 @@ export function BillingTab({
       <UsageSection
         title="Chat usage"
         runsLabel="Chat runs"
-        runsValue={
-          aiRunQuota.included === Infinity
-            ? `${aiUsage?.runsUsed ?? 0} (Unlimited)`
-            : `${aiUsage?.runsUsed ?? 0} / ${aiRunQuota.included}`
-        }
+        runsValue={formatQuotaLabel(aiRunQuota, aiUsage?.runsUsed ?? 0)}
         runsHelper={
           "Each chat request." +
           (currentPlan !== PlanType.FREE && currentPlan !== PlanType.ENTERPRISE
@@ -349,11 +345,7 @@ export function BillingTab({
       <UsageSection
         title="Detector usage"
         runsLabel="Detector runs"
-        runsValue={
-          detectorRunQuota.included === Infinity
-            ? formatDetectorScanLabel(detectorUsage?.scansRun ?? 0)
-            : `${detectorUsage?.scansRun ?? 0} / ${detectorRunQuota.included}`
-        }
+        runsValue={formatRunsLabel(detectorUsage?.scansRun ?? 0, detectorRunQuota.included)}
         runsHelper="Each detector scan."
         systemCost={detectorUsage?.systemTokenCost ?? 0}
         systemHelper="Usage based."
@@ -366,11 +358,7 @@ export function BillingTab({
         <UsageSection
           title="Loop usage"
           runsLabel="Loop runs"
-          runsValue={
-            loopRunQuota.included === Infinity
-              ? formatDetectorScanLabel(loopRunsUsed)
-              : `${loopRunsUsed} / ${loopRunQuota.included}`
-          }
+          runsValue={formatRunsLabel(loopRunsUsed, loopRunQuota.included)}
           runsHelper={
             loopCapReached ? "Limit reached. Runs are skipped until you upgrade." : "Each loop run."
           }
@@ -387,7 +375,7 @@ export function BillingTab({
       <UsageSection
         title="Root cause analysis usage"
         runsLabel="Root cause analysis runs"
-        runsValue={formatRcaQuotaLabel(rcaRunQuota, rcaUsage?.runsUsed ?? 0)}
+        runsValue={formatQuotaLabel(rcaRunQuota, rcaUsage?.runsUsed ?? 0)}
         runsHelper={
           "Triggered by detector findings." +
           (currentPlan !== PlanType.FREE && currentPlan !== PlanType.ENTERPRISE
