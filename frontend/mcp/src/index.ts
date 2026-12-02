@@ -1,5 +1,4 @@
-import { serve } from "@hono/node-server";
-import { createApp, parseAllowedHosts, parseListenPort } from "./app.js";
+import { createApp, listen, parseAllowedHosts, parseListenPort } from "./app.js";
 import { shouldServeAfterIssuerCheck } from "./issuer-check.js";
 import { parseOAuthConfig } from "./oauth.js";
 
@@ -26,5 +25,5 @@ const app = createApp({
   oauth,
 });
 
-serve({ fetch: app.fetch, port: PORT });
+listen(app, PORT);
 console.log(`TraceRoot MCP server listening on :${PORT}`);
