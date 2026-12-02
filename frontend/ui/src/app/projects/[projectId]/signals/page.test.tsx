@@ -14,8 +14,15 @@ const list = vi.hoisted(() => ({
   dateFilter: { id: "7d", isCustom: false },
   customStartDate: null as Date | null,
   customEndDate: null as Date | null,
+  meta: { page: 0, limit: 50, total: 0 },
+  rows: [] as unknown[],
 }));
 const detectorNames = vi.hoisted(() => ({ data: [] as { id: string; name: string }[] }));
+const loopList = vi.hoisted(() => ({
+  data: undefined as { data: { id: string; name: string }[] } | undefined,
+  useLoopList: vi.fn(),
+  enabled: true,
+}));
 // Captures the filter fields the page builds, to check the Detector field's options.
 const filterInput = vi.hoisted(() => ({ fields: undefined as unknown }));
 
@@ -31,8 +38,10 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
       customStartDate: list.customStartDate,
       customEndDate: list.customEndDate,
       filters: list.filters,
+      page: 2,
+      limit: 100,
     },
-    queryOptions: { page: 0, limit: 50, filters: list.filters },
+    queryOptions: { page: 2, limit: 100, filters: list.filters },
     updateFilters: list.updateFilters,
     updateDateFilter: vi.fn(),
     updateCustomRange: vi.fn(),
@@ -43,15 +52,21 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
 vi.mock("@/lib/hooks/use-retention", () => ({
   useRetention: () => ({ retentionDays: null, showPricing: false, billingPlan: "free" }),
 }));
-vi.mock("@/components/layout/app-layout", () => ({
-  useLayout: () => ({ sidebarCollapsed: false }),
+vi.mock("@/components/layout/layout-context", () => ({
+  useLayout: () => ({ sidebarCollapsed: false, loopsEnabled: loopList.enabled }),
 }));
 vi.mock("@/features/detectors/hooks/use-detectors", () => ({
   useAllDetectorNames: () => ({ data: detectorNames.data }),
 }));
+vi.mock("@/features/loops/hooks/use-loops", () => ({
+  useLoopList: (...args: unknown[]) => {
+    loopList.useLoopList(...args);
+    return { data: loopList.data };
+  },
+}));
 vi.mock("@/ee/features/signals/hooks", () => ({
   useSignals: () => ({
-    data: { data: [], meta: { page: 0, limit: 50, total: 0 } },
+    data: { data: list.rows, meta: list.meta },
     isLoading: false,
     error: null,
   }),
@@ -89,7 +104,11 @@ vi.mock("@/features/filters/trace-search-filter-input", () => ({
   },
 }));
 vi.mock("@/components/date-filter-select", () => ({ DateFilterSelect: () => null }));
-vi.mock("@/components/list-pagination", () => ({ ListPagination: () => null }));
+vi.mock("@/components/list-pagination", () => ({
+  ListPagination: ({ page, limit }: { page: number; limit: number }) => (
+    <div data-testid="pager">{`page ${page} limit ${limit}`}</div>
+  ),
+}));
 
 import SignalsPage from "./page";
 
@@ -101,11 +120,16 @@ afterEach(() => {
   list.setupEnabled = [];
   linkQuery.value = "";
   detectorNames.data = [];
+  loopList.data = undefined;
+  loopList.useLoopList.mockClear();
+  loopList.enabled = true;
   filterInput.fields = undefined;
   navigation.push.mockReset();
   list.dateFilter = { id: "7d", isCustom: false };
   list.customStartDate = null;
   list.customEndDate = null;
+  list.meta = { page: 0, limit: 50, total: 0 };
+  list.rows = [];
 });
 
 const setup = (over: Record<string, number> = {}) => ({
@@ -222,9 +246,175 @@ describe("Signals page detector filter options", () => {
       "Signal name",
       "Detector ID",
       "Detector name",
+      "Loop name",
       "Status",
     ]);
     const detectorField = fields.find((f) => f.field === "detector");
     expect(detectorField?.enum_values).toEqual(["alpha", "Beta"]);
+    // No Loops loaded yet: the Loop chip has no options rather than failing.
+    expect(fields.find((f) => f.field === "loop")?.enum_values).toEqual([]);
+  });
+
+  it("offers every Loop by name, sorted, for the Loop filter", () => {
+    loopList.data = {
+      data: [
+        { id: "l2", name: "Coding agents" },
+        { id: "l1", name: "Checkout watch" },
+      ],
+    };
+    render(<SignalsPage />);
+    expect(loopList.useLoopList).toHaveBeenCalledWith("p1", { limit: 5 }, { enabled: true });
+    const fields = filterInput.fields as Array<{
+      field: string;
+      type: string;
+      operators: string[];
+      enum_values?: string[];
+    }>;
+    expect(fields.find((f) => f.field === "loop")).toMatchObject({
+      type: "categorical",
+      operators: ["in"],
+      enum_values: ["Checkout watch", "Coding agents"],
+    });
+  });
+});
+
+describe("Signals page with loops switched off", () => {
+  it("leaves out the Loop filter and does not ask for the loops", () => {
+    loopList.enabled = false;
+    render(<SignalsPage />);
+    const fields = filterInput.fields as Array<{ field: string }>;
+    expect(fields.map((f) => f.field)).not.toContain("loop");
+    expect(loopList.useLoopList).toHaveBeenCalledWith("p1", { limit: 5 }, { enabled: false });
+  });
+});
+
+describe("Signals page pagination", () => {
+  it("drives the pager from the client page state, not the server's echo", () => {
+    // meta.page/limit are the previous query's echo while placeholder data is shown.
+    list.meta = { page: 0, limit: 50, total: 500 };
+    render(<SignalsPage />);
+    expect(screen.getByTestId("pager").textContent).toBe("page 2 limit 100");
+  });
+});
+
+describe("Signals page provenance", () => {
+  const row = (
+    id: string,
+    detectorId: string,
+    detectorName: string | null,
+    loop: { id: string; name: string } | null = null,
+  ) => ({
+    id,
+    detectorId,
+    detectorName,
+    source: loop ? { kind: "loop", loopId: loop.id, loopName: loop.name } : { kind: "detector" },
+    title: `Signal ${id}`,
+    status: "open",
+    hitCount: 2,
+    rangeHitCount: 2,
+    createTime: "2026-11-11T09:00:00Z",
+  });
+  const deletedLoop = { kind: "deleted_loop" };
+
+  it("shows the Loop that found a signal, linking to it, and a detector's name for the rest", () => {
+    list.rows = [
+      row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" }),
+      row("s2", "det-1", "Failures"),
+    ];
+    list.meta = { page: 0, limit: 50, total: 2 };
+    render(<SignalsPage />);
+
+    // The cell names the Loop beside its icon; the title says what the name is.
+    const found = screen.getByRole("link", { name: "Coding agents" });
+    expect(found.getAttribute("href")).toBe("/projects/p1/loops/loop-1");
+    expect(found.getAttribute("title")).toBe("Found by loop Coding agents");
+    // The hidden detector's own name is not shown for it; the other signal keeps its detector.
+    expect(screen.queryByText("loop:det-loop")).toBeNull();
+    expect(screen.getByText("Failures")).toBeTruthy();
+    // The in-house headers stay: the Loop shows in the Detector name column.
+    expect(screen.getByRole("columnheader", { name: "Detector name" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Affected traces" })).toBeTruthy();
+    // The Detector ID column shows no hidden detector's ID for a Loop: the name cell links it.
+    expect(screen.queryByText("det-loop")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open loop/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open detector Failures" }).getAttribute("href")).toBe(
+      "/projects/p1/detectors/det-1",
+    );
+  });
+
+  it("says a deleted Loop found a signal, muted and with no link", () => {
+    list.rows = [{ ...row("s1", "det-gone", null), source: deletedLoop }];
+    list.meta = { page: 0, limit: 50, total: 1 };
+    render(<SignalsPage />);
+    const name = screen.getByText("Deleted loop");
+    expect(name.className).toContain("text-muted-foreground");
+    expect(name.closest("a")).toBeNull();
+    expect(screen.queryByText("det-gone")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Found by loop|Open detector/ })).toBeNull();
+    // Its hits are still the examples its runs cited.
+    expect(screen.getByRole("link", { name: "View example traces for Signal s1" })).toBeTruthy();
+  });
+
+  it("keeps the IDs from xl, and truncates long titles and Loop names so Status stays in view", () => {
+    const long = "A very long Loop name that would otherwise push Status off the screen";
+    list.rows = [
+      row("s1", "det-loop", null, { id: "loop-1", name: long }),
+      row("s2", "det-1", `Detector ${long}`),
+    ];
+    list.meta = { page: 0, limit: 50, total: 2 };
+    render(<SignalsPage />);
+    for (const name of ["Signal ID", "Detector ID"]) {
+      const th = screen.getByRole("columnheader", { name });
+      expect(th.className).toContain("hidden");
+      expect(th.className).toMatch(/(^| )xl:table-cell/);
+    }
+    const found = screen.getByRole("link", { name: long });
+    expect(found.className).toContain("max-w-[12rem]");
+    expect(found.getAttribute("title")).toBe(`Found by loop ${long}`);
+    expect(found.querySelector(".truncate")?.textContent).toBe(long);
+    // A detector's name is the cell's own text, as before loops.
+    expect(screen.getByText(`Detector ${long}`).tagName).toBe("TD");
+    expect(screen.getByText("Signal s1").className).toContain("max-w-[24rem] truncate");
+  });
+
+  it("counts a Loop's cited examples as a bare number, like a detector's affected traces", () => {
+    list.rows = [
+      row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" }),
+      row("s2", "det-1", "Failures"),
+    ];
+    list.meta = { page: 0, limit: 50, total: 2 };
+    render(<SignalsPage />);
+    const examples = screen.getByRole("link", { name: "View example traces for Signal s1" });
+    expect(examples.textContent).toBe("2");
+    expect(examples.getAttribute("title")).toBe("View example traces for Signal s1");
+    const affected = screen.getByRole("link", { name: "View affected traces for Signal s2" });
+    expect(affected.textContent).toBe("2");
+  });
+
+  it("heads the count Example traces, as the panel does, only while filtered to a Loop", () => {
+    // Every row a Loop's, but no Loop filter: the header follows the query, not the page.
+    list.rows = [
+      row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" }),
+      { ...row("s2", "det-gone", null), source: deletedLoop },
+    ];
+    list.meta = { page: 0, limit: 50, total: 2 };
+    const { unmount } = render(<SignalsPage />);
+    expect(screen.getByRole("columnheader", { name: "Affected traces" })).toBeTruthy();
+    unmount();
+    list.filters = [{ field: "loop", op: "in", value: ["Coding agents"] }];
+    render(<SignalsPage />);
+    expect(screen.getByRole("columnheader", { name: "Example traces" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Affected traces" })).toBeNull();
+  });
+
+  it("names a Loop without linking to it where loops are switched off", () => {
+    loopList.enabled = false;
+    list.rows = [row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" })];
+    list.meta = { page: 0, limit: 50, total: 1 };
+    render(<SignalsPage />);
+    expect(screen.getByText("Coding agents").closest("span[title]")?.getAttribute("title")).toBe(
+      "Found by loop Coding agents",
+    );
+    expect(screen.queryByRole("link", { name: "Coding agents" })).toBeNull();
   });
 });

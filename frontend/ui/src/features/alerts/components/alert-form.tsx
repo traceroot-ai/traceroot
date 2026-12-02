@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { DEFAULT_ALERT_WINDOW, type AlertWindow } from "@traceroot/core";
 import {
   DEFAULT_ALERT_NO_DATA_MODE,
   DEFAULT_ALERT_RENOTIFY,
   DEFAULT_ALERT_VIEW,
+  alertThresholdProblem,
   getMeasure,
   isCompleteAlertFilter,
   type AlertAggregation,
@@ -71,6 +73,7 @@ const INITIAL_DRAFT: AlertDraft = {
  */
 export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: AlertFormProps) {
   const router = useRouter();
+  const listHref = useListReturnHref(`alerts:${projectId}`, `/projects/${projectId}/alerts`);
   const [draft, setDraft] = useState<AlertDraft>(initialDraft ?? INITIAL_DRAFT);
   const createAlert = useCreateAlert(projectId);
   const updateAlert = useUpdateAlert(projectId);
@@ -93,6 +96,22 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
   // Parsed, not coerced: Number("") is 0, and 0 is a threshold the schema
   // accepts, so a blank input would silently save a rule that fires above zero.
   const threshold = parseThreshold(draft.threshold);
+  // The write service's own check, so the form holds back what the API would
+  // refuse and says why instead of answering with a failed save. Like the
+  // service, an edit is judged only when it changes the loaded condition, so a
+  // rule saved before this check can still be renamed.
+  const measure = getMeasure(draft.view, draft.measureId);
+  const changesCondition =
+    !isEdit ||
+    initialDraft === undefined ||
+    draft.view !== initialDraft.view ||
+    draft.measureId !== initialDraft.measureId ||
+    draft.operator !== initialDraft.operator ||
+    threshold !== parseThreshold(initialDraft.threshold);
+  const thresholdProblem =
+    threshold === null || measure === undefined || !changesCondition
+      ? null
+      : alertThresholdProblem(measure, draft.operator, threshold);
   const isNameValid = draft.name.trim() !== "";
   // The same predicate the preview panel reports unavailable through, and the
   // one the API gates on.
@@ -101,7 +120,12 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
   const isPending = createAlert.isPending || updateAlert.isPending;
   const submitError = createAlert.error ?? updateAlert.error;
   const canSubmit =
-    threshold !== null && isNameValid && isDraftEvaluable && !isPending && !isBlockedByCapacity;
+    threshold !== null &&
+    thresholdProblem === null &&
+    isNameValid &&
+    isDraftEvaluable &&
+    !isPending &&
+    !isBlockedByCapacity;
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -128,9 +152,14 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
       renotify: draft.renotify,
       noDataMode: draft.noDataMode,
     };
-    const options = { onSuccess: () => router.push(`/projects/${projectId}/alerts`) };
+    // Both saves return to the list page the user came from. A created rule is
+    // no exception: the list is oldest-first, so a new rule lands on the last
+    // page. Resetting to the first page would not reliably show it either, and
+    // would lose the user's place.
+    const options = { onSuccess: () => router.push(listHref) };
     // The whole rule goes on every edit, not a diff: the route's change
-    // detection compares values, so unchanged fields stay unchanged.
+    // detection compares values, so unchanged fields stay unchanged. The
+    // threshold check judges the submitted rule, not the change.
     if (alertId !== undefined) updateAlert.mutate({ alertId, input }, options);
     else createAlert.mutate(input, options);
   };
@@ -159,6 +188,7 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
             aggregation={draft.aggregation}
             operator={draft.operator}
             threshold={draft.threshold}
+            thresholdProblem={thresholdProblem}
             window={draft.window}
             onMeasureChange={handleMeasureChange}
             onAggregationChange={(aggregation) => setDraft((d) => ({ ...d, aggregation }))}
@@ -178,7 +208,7 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
           />
         </div>
 
-        <div className="shrink-0 bg-background pt-3">
+        <div className="shrink-0 border-t border-border bg-background pt-3">
           <div className="flex items-center justify-end gap-2">
             {!isEdit && (
               <AlertsCapacityNotice capacity={capacity} className="mr-auto text-muted-foreground" />
@@ -193,17 +223,11 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
                 to Slack.
               </p>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => router.push(`/projects/${projectId}/alerts`)}
-              className="h-7 text-[12px]"
-            >
+            <Button type="button" variant="outline" onClick={() => router.push(listHref)}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" className="h-7 text-[12px]" disabled={!canSubmit}>
-              {isEdit ? "Save Alert" : "Create Alert"}
+            <Button type="submit" disabled={!canSubmit}>
+              {isEdit ? "Save alert" : "Create alert"}
             </Button>
           </div>
         </div>

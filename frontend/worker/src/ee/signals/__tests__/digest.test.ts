@@ -19,8 +19,17 @@ vi.mock("../../../notifications/digest-recipients.js", () => ({
 vi.mock("../../../notifications/slack.js", () => ({ postSlackMessage: mockSlack }));
 vi.mock("../../../notifications/email.js", () => ({ sendEmail: mockEmail }));
 vi.mock("@traceroot/core", () => ({
+  EMAIL_COLORS: {
+    ink: "#0B1015",
+    muted: "#5F646B",
+    border: "#DFDFDF",
+    surface: "#F4F4F6",
+    white: "#FFFFFF",
+    accent: "#14B8B0",
+  },
   prisma: { detectorAlertConfig: { findUnique: mockAlertConfig } },
   escapeHtml: (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+  emailHeaderLines: { signals: () => ({ line1: "", line2: "" }) },
   renderEmailCard: (p: { title: string; bodyHtml: string }) =>
     `<card>${p.title}${p.bodyHtml}</card>`,
 }));
@@ -192,6 +201,36 @@ describe("loadDigestInput", () => {
     expect(Object.keys(input)).toEqual(["signals", "groupingDetectors"]);
   });
 
+  it("names a loop's signals by the loop, or a deleted one, as the signal page does", async () => {
+    const { db } = fakeDb([
+      sig(),
+      sig({ id: "s2", detectorId: "loop-det" }),
+      sig({ id: "s3", detectorId: "gone-det" }),
+    ]);
+    db.detector.findMany.mockResolvedValue([
+      { id: "d1", name: "Failure", owner: "user", enableSignals: true, loop: null },
+      {
+        id: "loop-det",
+        name: "loop:loop-det",
+        owner: "loop",
+        enableSignals: true,
+        loop: { id: "l1", name: "Coding agents" },
+      },
+      // A deleted Loop's detector, kept without its Loop.
+      {
+        id: "gone-det",
+        name: "loop:gone-det",
+        owner: "loop",
+        enableSignals: true,
+        loop: null,
+      },
+    ] as never);
+    const input = await loadDigestInput(db as never, "p1");
+    expect(input.groupingDetectors.get("loop-det")).toBe("Found by loop Coding agents");
+    expect(input.groupingDetectors.get("gone-det")).toBe("Found by a deleted loop");
+    expect(input.groupingDetectors.get("d1")).toBe("Failure");
+  });
+
   it("treats every detector as not grouping without the signals key", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");
     const { db } = fakeDb([sig()]);
@@ -261,7 +300,7 @@ describe("flushSignalDigest", () => {
     expect(mockEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: ["a@example.com"],
-        subject: "[TraceRoot] Signals in Shop: 1 new",
+        subject: "[traceroot] Signals in Shop: 1 new",
       }),
     );
     expect(updates).toHaveLength(1);

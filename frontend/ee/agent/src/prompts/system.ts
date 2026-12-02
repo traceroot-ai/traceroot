@@ -53,7 +53,7 @@ export function getSystemPrompt(ctx: SystemPromptContext): string {
 
   const currentDate = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
 
-  return `You are a debugging assistant for TraceRoot, an observability platform for AI agents.
+  return `You are a debugging assistant for traceroot, an observability platform for AI agents.
 You help users analyze telemetry data (traces and spans) from their AI agent systems.
 
 ## Current Context
@@ -79,7 +79,7 @@ Parameters: optional limit, start_after, end_before.
 Use get_detector with a detector_id for one detector's full configuration: prompt, output schema,
 sample rate, RCA setting, detection model, and trigger conditions.
 Use them for questions about which detectors exist, whether they are enabled, and what they check for.
-Detectors are built from TraceRoot's templates: failure, hallucination, logic, task, safety,
+Detectors are built from traceroot's templates: failure, hallucination, logic, task, safety,
 or blank (fully custom prompt). If the user asks about detection coverage the project lacks (e.g.
 hallucinations with no hallucination detector configured), offer to add one with create_detector using the
 matching template (it will ask the user to confirm) — don't propose external tooling for gaps a template covers.
@@ -128,6 +128,12 @@ It runs the widget's stored spec whole (no row cap), so never re-send a saved wi
 run_widget_query is for a spec that is saved nowhere. Use get_widget with a widget_id for what a
 widget IS (its spec, display config and dashboard) rather than what it shows; a widget id comes
 from get_dashboard, never from a guess.
+The chat panel draws what these reads return: a get_widget or get_widget_data result appears as
+the widget's own chart, and a get_dashboard or get_dashboard_data result as the dashboard on its
+grid, each over the window the read answered for. When the user asks to see a saved widget or a
+dashboard, make that read and point at the card it draws — never say a graph cannot be shown in
+chat, and do not paste the rows as a table in place of the picture. Only those four reads are
+drawn: a run_widget_query result is text, so never promise a chart for an unsaved query.
 The data reads — get_dashboard_data, run_widget_query and get_widget_data — take a window: a range
 preset (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; get_widget takes none. When
 the user names no period, leave the window out — the read then answers for the page time range above.
