@@ -55,13 +55,16 @@ export async function POST(request: NextRequest) {
     createdAt: { lte: new Date((issuedAt + 1) * 1000) },
   };
 
-  const [consent, client, refreshFamilyRow] = await Promise.all([
+  const [consent, client, refreshFamilyRow, user] = await Promise.all([
     prisma.oauthConsent.findFirst({ where: grant, select: { scopes: true } }),
     prisma.oauthClient.findUnique({ where: { clientId }, select: { disabled: true } }),
     prisma.oauthRefreshToken.findFirst({ where: grant, select: { id: true } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { banned: true, banExpires: true } }),
   ]);
   const refreshFamilyGone = consent?.scopes.includes(OFFLINE_ACCESS_SCOPE) && !refreshFamilyRow;
-  if (!consent || !client || client.disabled || refreshFamilyGone) {
+  // A ban ends the user's sessions; it ends their assistants' access too.
+  const banned = user?.banned === true && (!user.banExpires || user.banExpires > new Date());
+  if (!consent || !client || client.disabled || refreshFamilyGone || !user || banned) {
     return NextResponse.json({ valid: false }, { status: 401 });
   }
 

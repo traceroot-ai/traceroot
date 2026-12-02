@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { serve } from "@hono/node-server";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { CredentialCheck, INVALID_DETAIL, bearerOf } from "./credential-check.js";
 import {
   challenge,
@@ -12,6 +14,9 @@ import {
 } from "./oauth.js";
 import { createServer, type ServerConfig } from "./server.js";
 
+/** Largest request body `/mcp` accepts. */
+export const MAX_REQUEST_BYTES = 64 * 1024;
+
 export interface AppConfig extends ServerConfig {
   /** Hostnames the endpoint answers to (DNS-rebinding protection); unset allows any. */
   allowedHosts?: string[];
@@ -19,6 +24,27 @@ export interface AppConfig extends ServerConfig {
   oauth?: OAuthConfig;
   /** How long the backend's verdict on a credential is reused. */
   credentialTtlMs?: number;
+}
+
+/**
+ * How long an idle connection stays open. Longer than the load balancer in
+ * front keeps its idle connections (an AWS ALB keeps them 60 s by default):
+ * Node otherwise closes them after about 6 s, and a request the load balancer
+ * sends on a connection the server has just closed comes back as a 502 from the
+ * load balancer. Raise it with the load balancer's idle timeout.
+ */
+export const KEEP_ALIVE_TIMEOUT_MS = 65_000;
+
+/** Serve `app` on `port`, keeping idle connections open past the load balancer's timeout. */
+export function listen(
+  app: { fetch: (request: Request) => Response | Promise<Response> },
+  port: number,
+) {
+  return serve({
+    fetch: app.fetch,
+    port,
+    serverOptions: { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS },
+  });
 }
 
 /**
@@ -98,6 +124,16 @@ export function createApp(config: AppConfig): Hono {
       },
     );
 
+  // A tool call's arguments are a few kilobytes; nothing a client sends needs
+  // more than this. Checked before the body is read, so an oversized request
+  // costs no memory.
+  app.use(
+    "/mcp",
+    bodyLimit({
+      maxSize: MAX_REQUEST_BYTES,
+      onError: (c) => c.json({ error: "Request body too large" }, 413),
+    }),
+  );
   app.all("/mcp", async (c) => {
     const bearer = bearerOf(c.req.header("authorization") ?? "");
     if (!bearer) return unauthorized();

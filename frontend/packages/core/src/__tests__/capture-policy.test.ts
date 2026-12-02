@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CREDENTIAL_KEY,
+  REDACTED,
   applyCapturePolicy,
   boundedText,
   redactSecrets,
@@ -785,5 +786,45 @@ describe("redactSecrets credential shapes", () => {
     ["https://x.test/hook?token=t0k3n&limit=5", "https://x.test/hook?token=[REDACTED]&limit=5"],
   ])("redacts %s", (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
+  });
+});
+
+describe("keys that need no name next to them", () => {
+  it.each([
+    ["a bare TraceRoot key", "key tr-0b5e2a1c-9d4f-4e1a-8c3b-7f6a5d4e3c2b in the log", "0b5e2a1c"],
+    ["a bare Google key", "using AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q now", "AIzaSyA1b2"],
+    ["Basic credentials", "Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"],
+    ["a Python dict", "{'api_key': 'plain-secret-value', 'n': 1}", "plain-secret-value"],
+  ])("redacts %s", (_name, text, secret) => {
+    const out = redactSecrets(text);
+    expect(out).not.toContain(secret);
+    expect(out).toContain(REDACTED);
+  });
+
+  it.each(["Basic instructions for setup", "a tr-trace-id and tr-1234", "AIza short"])(
+    "keeps ordinary text: %s",
+    (text) => {
+      expect(redactSecrets(text)).toBe(text);
+    },
+  );
+});
+
+describe("secret query parameters", () => {
+  it.each([
+    "access-token",
+    "refresh-token",
+    "id-token",
+    "auth-token",
+    "client-secret",
+    "access_token",
+  ])("redacts %s in a URL", (name) => {
+    const out = redactSecrets(`see https://api.example.test/cb?${name}=s3cr3tvalue1&page=2`);
+    expect(out).not.toContain("s3cr3tvalue1");
+    expect(out).toContain("page=2");
+  });
+
+  it("keeps a public client_id", () => {
+    const url = "https://auth.example.test/authorize?client_id=public-app&page=2";
+    expect(redactSecrets(url)).toBe(url);
   });
 });
