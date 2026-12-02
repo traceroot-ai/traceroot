@@ -930,8 +930,10 @@ model Signal {
   firstSeenAt       DateTime  @map("first_seen_at") @db.Timestamp(6)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamp(6)
   // Digest state. notifiedReopenSeq: the opening last announced (null = never);
-  // notifiedHitCount: number of hits with reportedAt; notifiedAt: last digest that
-  // included this signal (rate-limits ongoing-only digests).
+  // notifiedHitCount: hitCount minus the hits without reportedAt, so hits that
+  // trace_ttl_days deleted stay in both until a merge or move recounts them;
+  // notifiedAt: last digest that included this signal (rate-limits ongoing-only
+  // digests).
   notifiedReopenSeq Int?      @map("notified_reopen_seq")
   notifiedHitCount  Int       @default(0) @map("notified_hit_count")
   notifiedAt        DateTime? @map("notified_at") @db.Timestamp(6)

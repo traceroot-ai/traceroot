@@ -217,9 +217,11 @@ export async function recordDigest(db: DigestDb, plan: DigestPlan, sentAt: Date)
         WHERE id = ${c.id}`;
     }
     const affected = [...new Set([...ids, ...owners.map((h) => h.signalId)])];
+    // Counted down from hit_count, which still includes hits trace_ttl_days has
+    // deleted: every hit not still waiting to be reported counts as reported.
     await tx.$executeRaw`
-      UPDATE signals SET notified_hit_count = (
-        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NOT NULL
+      UPDATE signals SET notified_hit_count = signals.hit_count - (
+        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NULL
       ) WHERE id = ANY(${affected})`;
   });
 }
