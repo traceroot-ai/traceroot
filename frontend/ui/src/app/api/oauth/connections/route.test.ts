@@ -16,9 +16,11 @@ vi.mock("next/server", () => ({
 
 const consentFindMany = vi.fn();
 const projectFindMany = vi.fn();
+const refreshFindMany = vi.fn();
 vi.mock("@traceroot/core", () => ({
   prisma: {
     oauthConsent: { findMany: (...args: unknown[]) => consentFindMany(...args) },
+    oauthRefreshToken: { findMany: (...args: unknown[]) => refreshFindMany(...args) },
     project: { findMany: (...args: unknown[]) => projectFindMany(...args) },
   },
 }));
@@ -36,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireAuthMock.mockResolvedValue({ user: { id: "u1" } });
   projectFindMany.mockResolvedValue([{ id: "p1", name: "Checkout agent" }]);
+  refreshFindMany.mockResolvedValue([]);
 });
 
 describe("GET /api/oauth/connections", () => {
@@ -79,6 +82,30 @@ describe("GET /api/oauth/connections", () => {
       { id: "c2", clientName: "assistant.example.com", verifiedHost: null },
     ]);
     expect(consentFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: "u1" } }),
+    );
+  });
+
+  it("leaves out a connection whose refresh tokens were revoked, as the grant check refuses it", async () => {
+    const consent = (id: string, clientId: string, scopes: string[]) => ({
+      id,
+      referenceId: "p1",
+      scopes,
+      createdAt,
+      client: { name: id, clientId, clientDiscoveryId: null, redirectUris: [] },
+    });
+    consentFindMany.mockResolvedValue([
+      consent("live", "client-live", ["mcp:read", "offline_access"]),
+      consent("revoked", "client-revoked", ["mcp:read", "offline_access"]),
+      consent("no-refresh", "client-plain", ["mcp:read"]),
+    ]);
+    refreshFindMany.mockResolvedValue([{ clientId: "client-live", referenceId: "p1" }]);
+
+    const res = await (GET as unknown as () => Promise<{ json: () => Promise<unknown> }>)();
+    const { connections } = (await res.json()) as { connections: { id: string }[] };
+
+    expect(connections.map((c) => c.id)).toEqual(["live", "no-refresh"]);
+    expect(refreshFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: "u1" } }),
     );
   });
