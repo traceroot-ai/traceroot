@@ -3,7 +3,7 @@ import {
   LOOP_LIMITS,
   type ExistingLoopSignal,
 } from "@traceroot/core/loops/pure";
-import { describeLoopWindow } from "../tools/loop/format.js";
+import { describeLoopWindow } from "../tools/query-window.js";
 import { escapeTag, untrusted } from "../untrusted.js";
 
 /**
