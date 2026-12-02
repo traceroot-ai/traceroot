@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useLayout } from "@/components/layout/app-layout";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { TraceViewerPanel, type TraceDiffBaseline } from "@/features/traces/components";
 import { useTraceStream } from "@/features/traces/hooks";
@@ -84,8 +85,8 @@ export function CaseInspector({
   returnFocus,
 }: CaseInspectorProps) {
   const [fullscreen, setFullscreen] = React.useState(false);
-  // How the root compares the outputs, kept as the panel moves from case to case.
-  const [outputMode, setOutputMode] = React.useState<OutputMode>("side_by_side");
+  // What the root compares the candidate's output with, kept from case to case.
+  const [outputMode, setOutputMode] = React.useState<OutputMode>("vs_baseline");
   // A save opened from the root stays open while the panel moves on.
   const [save, setSave] = React.useState<DatasetSave | null>(null);
   const saveTrigger = React.useRef<HTMLButtonElement>(null);
@@ -100,22 +101,16 @@ export function CaseInspector({
   const previous = index > 0 ? rows[index - 1] : null;
   const next = index >= 0 && index < rows.length - 1 ? rows[index + 1] : null;
 
-  const caseText = index >= 0 ? `Case ${index + 1} of ${rows.length}` : "Case";
-  // Announced only when the case itself changes: filtering the table behind the open panel
-  // moves the position without moving the case, and shouldn't be read out again.
-  const latched = React.useRef({ row, text: caseText, n: 0 });
-  if (latched.current.row !== row) {
-    latched.current = { row, text: caseText, n: latched.current.n + 1 };
-  }
-  const announced = latched.current;
-
   const [baselineId, candidateId] = pair;
   const runOf = (runId: string) => model.runs.find((b) => b.run.id === runId)!.run;
   const baselineRun = runOf(baselineId);
   const candidateRun = runOf(candidateId);
   const baselineResult = row.byRun.get(baselineId);
   const candidateResult = row.byRun.get(candidateId);
-  const input = (baselineResult ?? candidateResult ?? [...row.byRun.values()][0])?.input;
+  // The case as the baseline's dataset names it, else as the run that has it does.
+  const shown = baselineResult ?? candidateResult ?? [...row.byRun.values()][0];
+  const caseId = shown?.testCaseId ?? "";
+  const input = shown?.input;
   const preview = React.useMemo(
     () => (input ? normalizeForDiff(input).replace(/\s+/g, " ").trim() : ""),
     [input],
@@ -264,13 +259,25 @@ export function CaseInspector({
           headerItem={{
             title: (
               <>
-                <DrawerTitle className="shrink-0 text-[13px] font-medium">{caseText}</DrawerTitle>
-                <span key={announced.n} role="status" aria-live="polite" className="sr-only">
-                  {announced.text}
+                {/* As the trace header reads "Trace <id>". */}
+                <DrawerTitle className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+                  <span className="shrink-0">Case</span>{" "}
+                  <span className="truncate text-xs font-normal text-muted-foreground">
+                    {caseId}
+                  </span>
+                </DrawerTitle>
+                {caseId && (
+                  <CopyButton
+                    value={caseId}
+                    className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                    title="Copy case id"
+                  />
+                )}
+                {/* Read out when the case changes; a filter behind the panel doesn't move it. */}
+                <span key={row.key} role="status" aria-live="polite" className="sr-only">
+                  {caseId ? `Case ${caseId}` : "Case"}
                 </span>
-                <DrawerDescription className="truncate text-xs">
-                  {preview || "No input"}
-                </DrawerDescription>
+                <DrawerDescription className="sr-only">{preview || "No input"}</DrawerDescription>
               </>
             ),
             noun: "case",

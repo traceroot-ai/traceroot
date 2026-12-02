@@ -1,17 +1,13 @@
 /**
- * How the comparison table is laid out for this viewer: row density, whether long text
- * clips to one line or wraps in full, which columns are hidden, and what a candidate's
- * output marks its changed words against. It is kept per viewer
- * and project in the browser, never in the URL: a shared link names the cases, not
- * someone's layout.
+ * Which comparison columns are hidden, and what a candidate's output marks its changed
+ * words against. It is kept per viewer and project in the browser, never in the URL: a
+ * shared link names the cases, not someone's layout.
  *
  * The entry can be stale or hand-edited, so a read is never trusted: `normalizeDisplay`
  * keeps each setting it recognises and reads the rest as the default, which is the
  * table's long-standing look.
  */
 
-export type Density = "compact" | "comfortable";
-export type TextMode = "clip" | "wrap";
 /** What a candidate's output is compared with to mark its changed words. */
 export type DiffReference = "baseline" | "expected" | "off";
 
@@ -20,8 +16,6 @@ export type DiffReference = "baseline" | "expected" | "off";
 export type ColumnId = "output" | "expected" | "latency" | "cost" | `metric:${string}`;
 
 export interface DisplayPrefs {
-  density: Density;
-  text: TextMode;
   /** Columns hidden, rather than shown, so a metric new to the project shows up. A hidden
    *  metric stays hidden in every comparison on the project that has it. */
   hidden: ColumnId[];
@@ -29,8 +23,6 @@ export interface DisplayPrefs {
 }
 
 export const DEFAULT_DISPLAY: DisplayPrefs = {
-  density: "compact",
-  text: "clip",
   hidden: [],
   diff: "baseline",
 };
@@ -51,10 +43,8 @@ export function normalizeDisplay(stored: unknown): DisplayPrefs {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
     return DEFAULT_DISPLAY;
   }
-  const { density, text, hidden, diff } = stored as Record<string, unknown>;
+  const { hidden, diff } = stored as Record<string, unknown>;
   return {
-    density: density === "comfortable" ? "comfortable" : "compact",
-    text: text === "wrap" ? "wrap" : "clip",
     hidden: Array.isArray(hidden) ? [...new Set(hidden.filter(isColumnId))] : [],
     diff: diff === "expected" || diff === "off" ? diff : "baseline",
   };
