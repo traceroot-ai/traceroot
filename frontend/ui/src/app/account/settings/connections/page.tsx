@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { ConnectedAssistants } from "@/features/settings/account";
 import { SettingsLayout, ACCOUNT_SETTINGS_TABS } from "@/features/settings/settings-layout";
 
