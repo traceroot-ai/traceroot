@@ -1,4 +1,4 @@
-import { generateJWT } from "./jwt.ts";
+import { generateJWT } from "./jwt";
 
 function normalizeInstallationId(installationId: string): string {
   const normalized = installationId.trim();
@@ -12,7 +12,6 @@ export async function getInstallationToken(
   installationId: string,
   appId: string,
   privateKey: string,
-  signal?: AbortSignal,
 ): Promise<{ token: string; expires_at: string }> {
   const safeInstallationId = normalizeInstallationId(installationId);
   const jwtToken = generateJWT(appId, privateKey.replace(/\\n/g, "\n"));
@@ -26,7 +25,6 @@ export async function getInstallationToken(
         Accept: "application/vnd.github.v3+json",
         "User-Agent": "TraceRoot",
       },
-      signal,
     },
   );
 

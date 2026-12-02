@@ -1,5 +1,5 @@
-export { generateJWT } from "./jwt.ts";
-export { getInstallationToken, getInstallation, type GitHubInstallation } from "./auth.ts";
+export { generateJWT } from "./jwt";
+export { getInstallationToken, getInstallation, type GitHubInstallation } from "./auth";
 export {
   GITHUB_ACCESS_TOKEN_COOKIE,
   GITHUB_INSTALLATION_ID_COOKIE,
@@ -7,10 +7,10 @@ export {
   GITHUB_INSTALL_STATE_COOKIE,
   GITHUB_RETURN_TO_COOKIE,
   GITHUB_WORKSPACE_ID_COOKIE,
-} from "./constants.ts";
+} from "./constants";
 export {
   validateCallbackParams,
   verifyInstallationId,
   type CallbackParams,
   type ValidationResult,
-} from "./callback-validation.ts";
+} from "./callback-validation";

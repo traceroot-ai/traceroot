@@ -168,9 +168,6 @@ importers:
       '@traceroot/core':
         specifier: workspace:*
         version: link:../packages/core
-      '@traceroot/github':
-        specifier: workspace:*
-        version: link:../packages/github
       '@traceroot/slack':
         specifier: workspace:*
         version: link:../packages/slack

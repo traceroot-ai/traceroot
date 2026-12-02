@@ -110,12 +110,12 @@ describe("ConsentClient", () => {
     expect(screen.getByText("Access").nextElementSibling?.textContent).toContain("Read-only.");
   });
 
-  it("says the assistant can also send feedback and file a public issue when asked", async () => {
+  it("says the assistant can also send feedback when asked, with the user's name and email", async () => {
     renderConsent({ client: CLAUDE });
 
     await screen.findByTestId("consent-project");
     expect(screen.getByText("Can also").nextElementSibling?.textContent).toBe(
-      "Send feedback to the traceroot team and, when you ask, file a public GitHub issue",
+      "Send feedback you ask it to send to the traceroot team, with your name and email",
     );
   });
 
