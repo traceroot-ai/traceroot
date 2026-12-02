@@ -63,19 +63,19 @@ export function isSystemModelId(modelId: string): boolean {
 // These hosted models are absent from the pinned pi-ai registry.
 type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
+// Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
+const anthropicAdaptiveHostedFallback = {
+  contextWindow: 1_000_000,
+  reasoning: false,
+  headers: { "anthropic-beta": "" },
+  compat: { supportsTemperature: false },
+};
 const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-5.6-sol": openAIHostedFallback,
   "gpt-5.6-terra": openAIHostedFallback,
   "gpt-6-sol": openAIHostedFallback,
-  "claude-sonnet-5-5": {
-    contextWindow: 1_000_000,
-    // The Agent SDK sends an unsupported explicit thinking mode for reasoning
-    // models. Omit it so Sonnet uses the provider's adaptive thinking default.
-    reasoning: false,
-    // Both pinned SDKs otherwise opt into the legacy interleaved-thinking beta.
-    headers: { "anthropic-beta": "" },
-    compat: { supportsTemperature: false },
-  },
+  "claude-opus-5-5": anthropicAdaptiveHostedFallback,
+  "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
 };
 
 /**
