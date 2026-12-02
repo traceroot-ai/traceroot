@@ -246,7 +246,7 @@ describe("Signals page detector filter options", () => {
       "Signal name",
       "Detector ID",
       "Detector name",
-      "Loop",
+      "Loop name",
       "Status",
     ]);
     const detectorField = fields.find((f) => f.field === "detector");
@@ -324,8 +324,10 @@ describe("Signals page provenance", () => {
     list.meta = { page: 0, limit: 50, total: 2 };
     render(<SignalsPage />);
 
-    const found = screen.getByRole("link", { name: /Found by loop Coding agents/ });
+    // The cell names the Loop beside its icon; the title says what the name is.
+    const found = screen.getByRole("link", { name: "Coding agents" });
     expect(found.getAttribute("href")).toBe("/projects/p1/loops/loop-1");
+    expect(found.getAttribute("title")).toBe("Found by loop Coding agents");
     // The hidden detector's own name is not shown for it; the other signal keeps its detector.
     expect(screen.queryByText("loop:det-loop")).toBeNull();
     expect(screen.getByText("Failures")).toBeTruthy();
@@ -353,7 +355,7 @@ describe("Signals page provenance", () => {
     expect(screen.getByRole("link", { name: "View example traces for Signal s1" })).toBeTruthy();
   });
 
-  it("keeps the IDs from xl, and truncates long names so Status stays in view", () => {
+  it("keeps the IDs from xl, and truncates long titles and Loop names so Status stays in view", () => {
     const long = "A very long Loop name that would otherwise push Status off the screen";
     list.rows = [
       row("s1", "det-loop", null, { id: "loop-1", name: long }),
@@ -366,14 +368,13 @@ describe("Signals page provenance", () => {
       expect(th.className).toContain("hidden");
       expect(th.className).toMatch(/(^| )xl:table-cell/);
     }
-    const found = screen.getByRole("link", { name: `Found by loop ${long}` });
+    const found = screen.getByRole("link", { name: long });
     expect(found.className).toContain("max-w-[12rem]");
     expect(found.getAttribute("title")).toBe(`Found by loop ${long}`);
-    expect(found.querySelector(".truncate")?.textContent).toBe(`Found by loop ${long}`);
-    const detector = screen.getByText(`Detector ${long}`);
-    expect(detector.className).toContain("truncate");
-    expect(detector.getAttribute("title")).toBe(`Detector ${long}`);
-    expect(screen.getByText("Signal s1").className).toContain("truncate");
+    expect(found.querySelector(".truncate")?.textContent).toBe(long);
+    // A detector's name is the cell's own text, as before loops.
+    expect(screen.getByText(`Detector ${long}`).tagName).toBe("TD");
+    expect(screen.getByText("Signal s1").className).toContain("max-w-[24rem] truncate");
   });
 
   it("counts a Loop's cited examples as a bare number, like a detector's affected traces", () => {
@@ -411,7 +412,9 @@ describe("Signals page provenance", () => {
     list.rows = [row("s1", "det-loop", null, { id: "loop-1", name: "Coding agents" })];
     list.meta = { page: 0, limit: 50, total: 1 };
     render(<SignalsPage />);
-    expect(screen.getByText("Found by loop Coding agents")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Found by loop/ })).toBeNull();
+    expect(screen.getByText("Coding agents").closest("span[title]")?.getAttribute("title")).toBe(
+      "Found by loop Coding agents",
+    );
+    expect(screen.queryByRole("link", { name: "Coding agents" })).toBeNull();
   });
 });

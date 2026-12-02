@@ -480,11 +480,13 @@ function HitCount({
     // the problem, so they are never shown as a share of the traces in the window.
     return (
       <>
-        <span className="font-medium text-foreground">{affected}</span> example{" "}
-        {affected === 1 ? "trace" : "traces"}
-        <span className="block pt-0.5 text-[12px]">
-          A loop cites up to {LOOP_LIMITS.tracesPerFinding} example traces per finding.
-        </span>
+        <span
+          className="font-medium text-foreground"
+          title={`A loop cites up to ${LOOP_LIMITS.tracesPerFinding} example traces per finding.`}
+        >
+          {affected}
+        </span>{" "}
+        example {affected === 1 ? "trace" : "traces"}
       </>
     );
   }

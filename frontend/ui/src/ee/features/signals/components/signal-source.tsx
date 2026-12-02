@@ -35,6 +35,7 @@ export function SignalSourceCell({
         <FoundByLoopLink
           projectId={projectId}
           loop={{ id: source.loopId, name: source.loopName }}
+          label={source.loopName}
           onClick={(e) => e.stopPropagation()}
           className="flex max-w-[12rem] items-center gap-1 hover:underline"
         />
@@ -42,11 +43,7 @@ export function SignalSourceCell({
     case "deleted_loop":
       return <div className="max-w-[12rem] truncate text-muted-foreground">Deleted loop</div>;
     case "detector":
-      return (
-        <div className="max-w-[12rem] truncate" title={detectorName ?? undefined}>
-          {detectorName ?? "—"}
-        </div>
-      );
+      return <>{detectorName ?? "—"}</>;
   }
 }
 
@@ -68,7 +65,11 @@ export function SignalSourceSummary({
       const loop = { id: source.loopId, name: source.loopName };
       return (
         <div className="flex flex-wrap items-center gap-x-1.5 px-3 pb-2.5 text-[12px] text-muted-foreground">
-          <FoundByLoopLink projectId={projectId} loop={loop} />
+          <FoundByLoopLink
+            projectId={projectId}
+            loop={loop}
+            className="inline-flex max-w-full items-center gap-1 text-foreground hover:underline"
+          />
           <FoundInRuns projectId={projectId} loop={loop} signalId={signalId} />
         </div>
       );
@@ -83,17 +84,20 @@ export function SignalSourceSummary({
 }
 
 /**
- * "Found by loop <name>", linking to the Loop that recorded a signal; a long name truncates.
- * Where loops are switched off the Loop's page is not found, so the name is plain text.
+ * "Found by loop <name>" (or the given label), linking to the Loop that recorded a
+ * signal; a long name truncates. Where loops are switched off the Loop's page is not
+ * found, so the name is plain text.
  */
 function FoundByLoopLink({
   projectId,
   loop,
+  label = `Found by loop ${loop.name}`,
   className,
   onClick,
 }: {
   projectId: string;
   loop: { id: string; name: string };
+  label?: string;
   className?: string;
   onClick?: (e: React.MouseEvent) => void;
 }) {
@@ -101,7 +105,7 @@ function FoundByLoopLink({
   const content = (
     <>
       <DOMAIN_ICONS.loop className="h-3 w-3 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 truncate">Found by loop {loop.name}</span>
+      <span className="min-w-0 truncate">{label}</span>
     </>
   );
   const title = `Found by loop ${loop.name}`;
