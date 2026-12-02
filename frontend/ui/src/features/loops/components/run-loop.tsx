@@ -6,11 +6,12 @@ import {
   LOOP_RUN_PLAN_BLOCKED,
 } from "@traceroot/core/loops/pure";
 import { Button } from "@/components/ui/button";
-import { useRunLoop } from "../hooks/use-loops";
 
 interface RunLoopProps {
-  projectId: string;
-  loopId: string;
+  /** Queues a manual run. The page owns the request, and shows its refusal in its notices. */
+  onRun: () => void;
+  /** The run request is in flight. */
+  isPending: boolean;
   /** A run is queued or running: a Loop never has two. */
   active: boolean;
   /** The active run has started: the button says so instead of "Run queued". */
@@ -28,9 +29,8 @@ interface RunLoopProps {
  * Disabled, with the reason, while a run is active, the Loop is paused, or the
  * plan's runs are used up.
  */
-export function RunLoop({ projectId, loopId, active, running, planBlocked, paused }: RunLoopProps) {
-  const run = useRunLoop(projectId, loopId);
-  const busy = active || run.isPending;
+export function RunLoop({ onRun, isPending, active, running, planBlocked, paused }: RunLoopProps) {
+  const busy = active || isPending;
   // The same order the run route checks: an active run, then a pause, then the plan.
   const reason = active
     ? LOOP_RUN_IN_PROGRESS
@@ -40,18 +40,11 @@ export function RunLoop({ projectId, loopId, active, running, planBlocked, pause
         ? LOOP_RUN_PLAN_BLOCKED
         : null;
   return (
-    <div className="flex items-center gap-2" aria-live="polite">
-      {run.isError && (
-        <span role="alert" className="text-[12px] text-destructive">
-          {run.error.message}
-        </span>
-      )}
-      {/* A disabled button shows no tooltip in every browser: the wrapper carries it. */}
-      <span title={reason ?? undefined} className="inline-flex">
-        <Button size="sm" disabled={busy || reason !== null} onClick={() => run.mutate()}>
-          {running ? "Running…" : busy ? "Run queued" : "Run now"}
-        </Button>
-      </span>
-    </div>
+    // A disabled button shows no tooltip in every browser: the wrapper carries it.
+    <span title={reason ?? undefined} className="inline-flex" aria-live="polite">
+      <Button size="sm" disabled={busy || reason !== null} onClick={onRun}>
+        {running ? "Running..." : busy ? "Run queued" : "Run now"}
+      </Button>
+    </span>
   );
 }
