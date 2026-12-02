@@ -5,9 +5,9 @@ The hosted MCP server. It serves tools from the shared registry
 caller's credential to the public API, which validates it. It stores nothing and
 never reads `INTERNAL_API_SECRET`, so it cannot call the web app's internal
 routes. The only credentials it holds are optional ones set below: a project
-API key for its own telemetry, and a Slack webhook and GitHub App private key
-for its one tool of its own, `submit_feedback`, which sends an assistant's
-feedback to the TraceRoot team (see [Feedback](#feedback)).
+API key for its own telemetry, and a Slack webhook for its one tool of its own,
+`submit_feedback`, which sends feedback the user asks to send to the TraceRoot
+team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------- |

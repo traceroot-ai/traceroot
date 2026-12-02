@@ -57,10 +57,10 @@ afterEach(async () => {
 async function connect(
   app: ReturnType<typeof createApp>,
   key = "tr-test-key",
-  options: { modern?: boolean; wire?: string[]; scheme?: string } = {},
+  options: { modern?: boolean; wire?: string[] } = {},
 ) {
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
-    requestInit: { headers: { Authorization: `${options.scheme ?? "Bearer"} ${key}` } },
+    requestInit: { headers: { Authorization: `Bearer ${key}` } },
     fetch: async (url, init) => {
       const response = await app.fetch(request(url, init));
       if (options.wire) {

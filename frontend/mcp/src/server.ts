@@ -54,7 +54,7 @@ export interface ServerConfig {
   feedback?: FeedbackDesk;
 }
 
-const NO_FEEDBACK_DESTINATIONS = new FeedbackDesk({});
+const FEEDBACK_OFF = new FeedbackDesk({});
 
 /** The fields of a telemetry record that the call itself decides. */
 type CallOutcome = McpCallReport & Pick<ToolCallRecord, "unwrappedArguments">;
@@ -159,7 +159,7 @@ export function createServer(
   };
   // Arguments the validator read from inside a wrapper object, for telemetry.
   const unwrapped = new WeakSet<object>();
-  const feedback = feedbackTool(config.feedback ?? NO_FEEDBACK_DESTINATIONS, () => ({
+  const feedback = feedbackTool(config.feedback ?? FEEDBACK_OFF, () => ({
     // A stateless request often has no handshake: then the User-Agent names the client.
     client: server.server.getClientVersion() ?? { name: userAgent?.slice(0, 200) },
   }));

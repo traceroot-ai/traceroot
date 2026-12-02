@@ -7,9 +7,6 @@ export type UserProjectAccess = {
   valid: true;
   hasAccess: true;
   userId: string;
-  // Who the user is, for callers that attribute a request to a person.
-  userName: string | null;
-  userEmail: string;
   role: string;
   workspaceId: string;
   billingPlan: string;
@@ -32,15 +29,13 @@ export async function resolveUserProjectAccess(
   if (!project) return null;
   const membership = await prisma.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId: project.workspaceId, userId } },
-    select: { role: true, user: { select: { name: true, email: true } } },
+    select: { role: true },
   });
   if (!membership) return null;
   return {
     valid: true,
     hasAccess: true,
     userId,
-    userName: membership.user.name,
-    userEmail: membership.user.email,
     role: membership.role,
     workspaceId: project.workspaceId,
     billingPlan: project.workspace?.billingPlan || PlanType.FREE,

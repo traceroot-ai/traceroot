@@ -115,7 +115,7 @@ describe("ConsentClient", () => {
 
     await screen.findByTestId("consent-project");
     expect(screen.getByText("Can also").nextElementSibling?.textContent).toBe(
-      "Send feedback you ask it to send to the traceroot team, with your name, email and project",
+      "Send feedback you ask it to send to the traceroot team, with your name, email and project, if this server has feedback set up",
     );
   });
 
