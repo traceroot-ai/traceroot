@@ -374,12 +374,15 @@ describe("POST loop-runs/:runId — the turn", () => {
     runs(async () => {
       await call("get_trace", { trace_id: "t1" });
       await call("get_trace", { trace_id: "t2" });
+      await call("get_trace", { trace_id: "healthy-1" });
       await call("loop_record_finding", {
         key: "known-timeouts",
         title: "Timeouts",
         covers: "Calls that time out.",
         summary: "2 of 10 traces.",
         traceIds: ["t1", "t2"],
+        // A comparison stays in the agent: the worker turns only traceIds into hits.
+        comparisonTraceIds: ["healthy-1"],
       });
       await call("loop_submit_summary", { summary: "One known problem." });
     });
