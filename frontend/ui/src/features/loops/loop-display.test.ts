@@ -46,9 +46,9 @@ describe("next run, relative", () => {
     expect(nextRunLabel(after(60 * 50), now)).toBe("in 2d");
   });
 
-  it("reads Due now once the time has passed, never a time in the past", () => {
-    expect(nextRunLabel(now, now)).toBe("Due now");
-    expect(nextRunLabel(after(-5), now)).toBe("Due now");
+  it("reads due now once the time has passed, never a time in the past", () => {
+    expect(nextRunLabel(now, now)).toBe("due now");
+    expect(nextRunLabel(after(-5), now)).toBe("due now");
   });
 
   it("gives the exact time in the loop's zone, and the viewer's when it differs", () => {
@@ -93,6 +93,7 @@ describe("status and outcome wording", () => {
     expect(runOutcomeLabel("succeeded", 2)).toBe("Succeeded · 2 findings");
     expect(runOutcomeLabel("succeeded", 1)).toBe("Succeeded · 1 finding");
     expect(runOutcomeLabel("succeeded", 0)).toBe("Succeeded");
+    expect(runOutcomeLabel("quiet", 0)).toBe("Nothing new");
     expect(runOutcomeLabel("pending", 0)).toBe("Queued");
     expect(runOutcomeLabel("skipped_blocked", 0)).toBe("Skipped (plan limit)");
     expect(runOutcomeLabel("skipped_paused", 0)).toBe("Skipped (loop paused)");
