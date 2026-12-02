@@ -163,11 +163,12 @@ export function createRecordFindingTool(
           ),
         ),
       ].filter(Boolean);
-      const unreadComparisons = comparisons.filter((id) => !state.readTraceIds.has(id));
-      if (unreadComparisons.length > 0) {
+      // A trace either shows the problem or was compared against it, never both.
+      const both = traceIds.filter((id) => comparisons.includes(id));
+      if (both.length > 0) {
         return notRecorded(
-          `these comparison traces were not read this run: ${unreadComparisons.join(", ")}. ` +
-            "Compare only against traces you opened with get_trace.",
+          `these traces are listed both as showing the problem and as comparisons: ${both.join(", ")}. ` +
+            "Put a trace in traceIds only if it shows the problem itself; a healthy or baseline trace goes in comparisonTraceIds.",
         );
       }
 
@@ -194,28 +195,10 @@ export function createRecordFindingTool(
             `at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
         );
       }
-      const mergedComparisons = [
-        ...new Set([...(state.comparisonTraceIds.get(key) ?? []), ...comparisons]),
-      ];
-      // A trace either shows the problem or was compared against it, never both.
-      const both = merged.filter((id) => mergedComparisons.includes(id));
-      if (both.length > 0) {
-        return notRecorded(
-          `these traces are listed both as showing the problem and as comparisons: ${both.join(", ")}. ` +
-            "Put a trace in traceIds only if it shows the problem itself; a healthy or baseline trace goes in comparisonTraceIds.",
-        );
-      }
-      if (mergedComparisons.length > LOOP_LIMITS.tracesPerFinding) {
-        return notRecorded(
-          `"${key}" would hold ${mergedComparisons.length} comparison traces; ` +
-            `at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
-        );
-      }
       const finding: LoopFinding = { key, ...fields, traceIds: merged };
       // A dry run keeps the finding too, so its later calls meet the same caps;
       // the route answers no findings for it.
       state.findings.set(key, finding);
-      if (mergedComparisons.length > 0) state.comparisonTraceIds.set(key, mergedComparisons);
       if (dryRun) return text(DRY_RUN_FINDING_REPLY);
       const kind = previous
         ? "updated"
@@ -223,9 +206,7 @@ export function createRecordFindingTool(
           ? "recorded (existing key)"
           : "recorded (new key)";
       const compared =
-        mergedComparisons.length > 0
-          ? ` and ${mergedComparisons.length} comparison traces (not examples)`
-          : "";
+        comparisons.length > 0 ? ` and ${comparisons.length} comparison traces (not examples)` : "";
       return text(`Finding "${key}" ${kind} with ${merged.length} traces${compared}.`);
     },
   };
