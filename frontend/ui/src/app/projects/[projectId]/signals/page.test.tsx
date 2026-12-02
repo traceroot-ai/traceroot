@@ -307,9 +307,7 @@ describe("Signals page provenance", () => {
     id,
     detectorId,
     detectorName,
-    source: loop
-      ? { kind: "loop", loopId: loop.id, loopName: loop.name }
-      : { kind: "detector" },
+    source: loop ? { kind: "loop", loopId: loop.id, loopName: loop.name } : { kind: "detector" },
     title: `Signal ${id}`,
     status: "open",
     hitCount: 2,
