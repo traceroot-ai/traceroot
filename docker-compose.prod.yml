@@ -668,7 +668,7 @@ services:
       # TraceRoot SDK to the project that owns this API key. Blank key: stdout only.
       TRACEROOT_API_KEY: ${MCP_TELEMETRY_API_KEY:-}
       TRACEROOT_HOST_URL: ${MCP_TELEMETRY_HOST_URL:-http://rest:8000}
-      # Where submit_feedback delivers (see .env.example); blank turns feedback off.
+      # Where submit_feedback delivers (see .env.example); blank turns Slack delivery off.
       MCP_FEEDBACK_SLACK_WEBHOOK_URL: ${MCP_FEEDBACK_SLACK_WEBHOOK_URL:-}
       # Where the web app answers inside this network. With OAuth on, the server
       # advertises the issuer the web app's metadata names.
