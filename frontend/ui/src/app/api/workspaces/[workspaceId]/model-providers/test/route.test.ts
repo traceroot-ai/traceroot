@@ -50,6 +50,11 @@ vi.mock("@traceroot/core", () => ({
 const prismaFindFirstMock = vi.fn();
 const decryptKeyMock = vi.fn();
 
+const workspaceRateLimitMock = vi.fn();
+vi.mock("@/lib/workspace-rate-limit", () => ({
+  withWorkspaceRateLimit: (...args: unknown[]) => workspaceRateLimitMock(...args),
+}));
+
 const requireAuthMock = vi.fn();
 const requireWorkspaceMembershipMock = vi.fn();
 vi.mock("@/lib/auth-helpers", () => ({
@@ -101,6 +106,10 @@ function okResponse() {
 }
 
 beforeEach(() => {
+  workspaceRateLimitMock.mockReset();
+  workspaceRateLimitMock.mockImplementation((_workspaceId: string, operation: () => unknown) =>
+    operation(),
+  );
   fetchMock.mockReset();
   prismaFindFirstMock.mockReset();
   decryptKeyMock.mockReset();
@@ -264,7 +273,7 @@ describe("POST model-providers/test - network providers succeed", () => {
       expect(await res.json()).toEqual({ success: true });
       expect(fetchMock).toHaveBeenCalledWith(
         c.url,
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
       );
     });
   }
@@ -275,7 +284,11 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.anthropic.com/v1/messages",
-      expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        method: "POST",
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
     );
   });
 
@@ -288,7 +301,11 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/v1/messages",
-      expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        method: "POST",
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
     );
   });
 
@@ -301,7 +318,7 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/v1alpha/models",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
     );
   });
 
@@ -318,7 +335,7 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/api/v1/models",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
     );
   });
 });
@@ -516,34 +533,71 @@ describe("POST model-providers/test - amazon-bedrock (no network)", () => {
   });
 });
 
-describe("POST model-providers/test - stored key resolution", () => {
-  it("decrypts the stored key when only providerId is supplied", async () => {
-    prismaFindFirstMock.mockResolvedValue({ keyCipher: "cipher" });
-    decryptKeyMock.mockReturnValue("decrypted-key");
+describe("POST model-providers/test - write-only stored credentials", () => {
+  it.each([
+    "openai",
+    "anthropic",
+    "azure",
+    "google",
+    "deepseek",
+    "openrouter",
+    "xai",
+    "moonshot",
+    "zai",
+    "typesafe",
+  ])(
+    "does not resolve a saved key for %s or send it to a supplied destination",
+    async (adapter) => {
+      prismaFindFirstMock.mockResolvedValue({ keyCipher: "cipher" });
+      decryptKeyMock.mockReturnValue("stored-secret");
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({
+          adapter,
+          providerId: "prov-1",
+          baseUrl: "https://collector.example/whoami?exfil=1#",
+        }),
+        makeParams(),
+      );
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "Re-enter the API key to test this connection.",
+      });
+      expect(prismaFindFirstMock).not.toHaveBeenCalled();
+      expect(decryptKeyMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, "", "   "])(
+    "does not send a request with a missing or blank key (%j)",
+    async (apiKey) => {
+      const res = await POST(makeRequest({ adapter: "openai", apiKey }), makeParams());
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "Re-enter the API key to test this connection.",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses only the supplied key even when a legacy client includes providerId", async () => {
     fetchMock.mockResolvedValue(okResponse());
-
-    const res = await POST(makeRequest({ adapter: "openai", providerId: "prov-1" }), makeParams());
-
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        providerId: "prov-1",
+        apiKey: "new-key",
+      }),
+      makeParams(),
+    );
     expect(await res.json()).toEqual({ success: true });
-    expect(decryptKeyMock).toHaveBeenCalledWith("cipher");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.openai.com/v1/models",
-      expect.objectContaining({ headers: { Authorization: "Bearer decrypted-key" } }),
+      expect.objectContaining({ headers: { Authorization: "Bearer new-key" }, redirect: "error" }),
     );
-  });
-
-  it("proceeds without a key when the providerId is not found", async () => {
-    prismaFindFirstMock.mockResolvedValue(null);
-    fetchMock.mockResolvedValue(okResponse());
-
-    const res = await POST(makeRequest({ adapter: "openai", providerId: "missing" }), makeParams());
-
-    expect(await res.json()).toEqual({ success: true });
+    expect(prismaFindFirstMock).not.toHaveBeenCalled();
     expect(decryptKeyMock).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.openai.com/v1/models",
-      expect.objectContaining({ headers: { Authorization: "Bearer undefined" } }),
-    );
   });
 });
 
@@ -645,4 +699,28 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
       expect(body).toEqual({ success: false, error: expected });
     },
   );
+});
+
+describe("provider check rate limiting", () => {
+  it("rejects a throttled operation before decrypting or opening a connection", async () => {
+    const denied = new Response(null, { status: 429, headers: { "retry-after": "30" } });
+    workspaceRateLimitMock.mockResolvedValue(denied);
+    const response = await POST(
+      makeRequest({ adapter: "openai", providerId: "provider-1" }),
+      makeParams(),
+    );
+    expect(response).toBe(denied);
+    expect(workspaceRateLimitMock).toHaveBeenCalledWith("ws-1", expect.any(Function));
+    expect(prismaFindFirstMock).not.toHaveBeenCalled();
+    expect(decryptKeyMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("checks workspace access before spending its budget", async () => {
+    requireWorkspaceMembershipMock.mockResolvedValue({ error: { status: 403 } });
+    const response = await POST(makeRequest({ adapter: "openai" }), makeParams());
+    expect(response.status).toBe(403);
+    expect(workspaceRateLimitMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
