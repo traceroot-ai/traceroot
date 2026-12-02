@@ -1,19 +1,7 @@
 /** Presentation for the Loop agent's reads that the chat agent does not offer. */
 import { formatSessionDetail, formatTraceList, utcInstant } from "../formatters.js";
-import type { LookbackWindow } from "../query-window.js";
+import { inWindow, type LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
-
-/** The run's window as the prompt, the kickoff and the tools name it: [start, end) in UTC. */
-export function describeLoopWindow(window: LookbackWindow): string {
-  return `[${window.start_after}, ${window.end_before}) UTC`;
-}
-
-/** Whether a UTC instant falls in the run's window, [start_after, end_before). */
-export function inWindow(instant: string, window: LookbackWindow): boolean | null {
-  const at = Date.parse(instant);
-  if (!Number.isFinite(at)) return null;
-  return at >= Date.parse(window.start_after) && at < Date.parse(window.end_before);
-}
 
 const OUTSIDE_WINDOW = "(outside this run's window)";
 

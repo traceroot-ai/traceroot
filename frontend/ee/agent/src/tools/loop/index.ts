@@ -4,7 +4,12 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { prisma, type Prisma } from "@traceroot/core";
 import { untrusted } from "../../untrusted.js";
 import { LOOP_LIMITS, LOOP_MEMORY, listMemory, upsertMemory } from "@traceroot/core/loops";
-import { lookbackDefaults, lookbackWindow, type LookbackWindow } from "../query-window.js";
+import {
+  describeLoopWindow,
+  lookbackDefaults,
+  lookbackWindow,
+  type LookbackWindow,
+} from "../query-window.js";
 import { createRegistryBinder } from "../registry-tools.js";
 import {
   BLOCKED_CALLS_BEFORE_STOP,
@@ -17,7 +22,6 @@ import {
 import { createRecordFindingTool, noteReadTraces } from "./findings.js";
 import {
   clip,
-  describeLoopWindow,
   formatLoopSessionDetail,
   formatLoopSessionList,
   formatLoopTraceList,
