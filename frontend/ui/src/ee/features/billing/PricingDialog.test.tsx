@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const layout = vi.hoisted(() => ({ loopsEnabled: true }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 vi.mock("./api", () => ({ createCheckoutSession: vi.fn(), changePlan: vi.fn() }));
 
 import { PricingDialog } from "./PricingDialog";

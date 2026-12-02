@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { ExternalLink, AlertCircle, CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import {
   PLANS,
   PlanType,

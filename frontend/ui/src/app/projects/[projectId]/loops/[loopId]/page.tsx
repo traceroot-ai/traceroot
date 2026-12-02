@@ -6,7 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ListPagination } from "@/components/list-pagination";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
 import { DeleteLoopDialog } from "@/features/loops/components/delete-loop-dialog";

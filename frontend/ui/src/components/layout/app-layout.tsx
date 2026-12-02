@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-  createContext,
-  useContext,
-  ReactNode,
-} from "react";
+import { useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "./sidebar";
 import { Button } from "@/components/ui/button";
@@ -28,62 +20,10 @@ import { cn } from "@/lib/utils";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { AiChatProvider } from "@/features/ai-assistant/components/ai-chat-context";
 import type { AiTraceContext } from "@/features/ai-assistant/types";
-
-interface LayoutContextType {
-  sidebarCollapsed: boolean;
-  setSidebarCollapsed: (collapsed: boolean) => void;
-  headerContent: ReactNode;
-  setHeaderContent: (content: ReactNode) => void;
-  aiPanelOpen: boolean;
-  setAiPanelOpen: (open: boolean) => void;
-  aiContext: AiTraceContext | null;
-  setAiContext: (context: AiTraceContext | null) => void;
-  // Pre-load an existing chat session (e.g. RCA from the detector findings
-  // flow). Set alongside aiContext + aiPanelOpen when opening the panel into
-  // an existing session; clear when opening a fresh chat.
-  aiInitialSessionId: string | undefined;
-  setAiInitialSessionId: (sessionId: string | undefined) => void;
-  // Open the rail on an existing chat session, with no trace context. Unlike
-  // setting the three fields above, it survives the reset that closes the rail
-  // on navigation, so a page can open a session from its first effects.
-  openAiSession: (sessionId: string) => void;
-  hideAiButton: boolean;
-  setHideAiButton: (hide: boolean) => void;
-  // Hosts (TraceViewerPanel / SessionDetailPanel) claim ownership of the AI
-  // visual slot on mount so AppLayout's project-wide rail steps aside and the
-  // host's own ResizablePanel renders the assistant instead. Returns an
-  // unregister callback for the host's effect cleanup.
-  viewerOwnsAiSlot: boolean;
-  registerAiHost: () => () => void;
-  // LOOPS_ENABLED, read on the server by the root layout (lib/loops-enabled.ts).
-  loopsEnabled: boolean;
-}
-
-const LayoutContext = createContext<LayoutContextType>({
-  sidebarCollapsed: false,
-  setSidebarCollapsed: () => {},
-  headerContent: null,
-  setHeaderContent: () => {},
-  aiPanelOpen: false,
-  setAiPanelOpen: () => {},
-  aiContext: null,
-  setAiContext: () => {},
-  aiInitialSessionId: undefined,
-  setAiInitialSessionId: () => {},
-  openAiSession: () => {},
-  hideAiButton: false,
-  setHideAiButton: () => {},
-  viewerOwnsAiSlot: false,
-  registerAiHost: () => () => {},
-  loopsEnabled: false,
-});
+import { LayoutContext } from "./layout-context";
 
 // Between the mobile drawer (md, 768px) and a roomy desktop the full sidebar costs too much width.
 const COMPACT_NAV_QUERY = "(max-width: 1099px)";
-
-export function useLayout() {
-  return useContext(LayoutContext);
-}
 
 export function AppLayout({
   children,
@@ -212,7 +152,7 @@ export function AppLayout({
             )}
           >
             <div data-testid="desktop-nav" className="hidden md:block">
-              <Sidebar collapsed={sidebarCollapsed} loopsEnabled={loopsEnabled} />
+              <Sidebar collapsed={sidebarCollapsed} />
             </div>
             <DrawerPortal>
               <DialogOverlay
@@ -229,7 +169,7 @@ export function AppLayout({
               className="border-r-0 md:hidden"
             >
               <DrawerTitle className="sr-only">Navigation</DrawerTitle>
-              <Sidebar collapsed={false} loopsEnabled={loopsEnabled} />
+              <Sidebar collapsed={false} />
             </DrawerContent>
 
             <ResizablePanelGroup

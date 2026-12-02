@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 const layout = vi.hoisted(() => ({ loopsEnabled: true }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 
 import { SignalsEmptyState } from "./signals-empty-state";
 

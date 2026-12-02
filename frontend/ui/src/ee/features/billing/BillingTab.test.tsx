@@ -14,7 +14,7 @@ vi.mock("./api", () => ({
 }));
 
 const layout = vi.hoisted(() => ({ loopsEnabled: false }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 
 vi.mock("./PricingDialog", () => ({
   PricingDialog: () => null,

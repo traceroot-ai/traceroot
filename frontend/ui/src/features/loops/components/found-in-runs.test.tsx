@@ -7,7 +7,7 @@ const loops = vi.hoisted(() => ({
   useLoopRuns: vi.fn(),
 }));
 const layout = vi.hoisted(() => ({ loopsEnabled: true }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 vi.mock("../hooks/use-loops", () => ({
   useLoopRuns: (...args: unknown[]) => {
     loops.useLoopRuns(...args);

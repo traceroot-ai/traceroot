@@ -52,7 +52,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
 vi.mock("@/lib/hooks/use-retention", () => ({
   useRetention: () => ({ retentionDays: null, showPricing: false, billingPlan: "free" }),
 }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({ sidebarCollapsed: false, loopsEnabled: loopList.enabled }),
 }));
 vi.mock("@/features/detectors/hooks/use-detectors", () => ({

@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { SignalSource } from "@traceroot/core/signals";
 import { cn } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { FoundInRuns } from "@/features/loops/components/found-in-runs";
 
 /**

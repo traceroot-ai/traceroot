@@ -19,6 +19,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
+import { useLayout } from "./layout-context";
 import { NAV_HOME, isNavItemActive, navHref, visibleNavGroups, type NavItem } from "./nav-items";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Logo } from "@/components/Logo";
@@ -46,8 +47,6 @@ function getInitials(name?: string | null, email?: string | null): string {
 
 interface SidebarProps {
   collapsed?: boolean;
-  /** Loops is switched on for this deployment: its nav item shows. */
-  loopsEnabled?: boolean;
 }
 
 function NavLink({
@@ -89,7 +88,8 @@ function NavLink({
   );
 }
 
-export function Sidebar({ collapsed = false, loopsEnabled = false }: SidebarProps) {
+export function Sidebar({ collapsed = false }: SidebarProps) {
+  const { loopsEnabled } = useLayout();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const pathname = usePathname();
   const { data: sessionData } = authClient.useSession();

@@ -38,7 +38,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
 vi.mock("@/lib/hooks/use-list-return", () => ({
   useListReturnHref: (_key: string, path: string) => `${path}?page_index=2`,
 }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => mocks.layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => mocks.layout }));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 vi.mock("@/features/projects/hooks", () => ({
   useProject: () => ({ data: { workspace_id: "ws-1" } }),

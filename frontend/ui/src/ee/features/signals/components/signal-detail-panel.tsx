@@ -10,7 +10,7 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { MarkdownView } from "@/components/ui/markdown-view";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TR } from "@/components/ui/table";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { QueryWidgetRenderer } from "@/features/dashboards/components/renderers";
 import { cn, formatCost, formatDate, formatDuration, formatRelativeTime } from "@/lib/utils";

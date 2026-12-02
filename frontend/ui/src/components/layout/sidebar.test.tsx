@@ -35,6 +35,9 @@ vi.mock("@/components/layout/SidebarUpgradeButton", () => ({
   SidebarUpgradeButton: () => <button data-testid="upgrade-button" />,
 }));
 
+const layout = { loopsEnabled: false };
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
+
 import { Sidebar } from "@/components/layout/sidebar";
 
 describe("Sidebar", () => {
@@ -55,7 +58,11 @@ describe("Sidebar", () => {
     container.remove();
   });
 
-  function render(props: { collapsed?: boolean; loopsEnabled?: boolean } = {}) {
+  function render({
+    loopsEnabled = false,
+    ...props
+  }: { collapsed?: boolean; loopsEnabled?: boolean } = {}) {
+    layout.loopsEnabled = loopsEnabled;
     act(() => {
       root.render(<Sidebar {...props} />);
     });

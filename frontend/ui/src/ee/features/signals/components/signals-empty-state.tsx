@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { buttonVariants } from "@/components/ui/button";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { cn } from "@/lib/utils";
 import type { SignalSetup } from "../hooks";
 

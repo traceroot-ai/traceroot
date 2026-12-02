@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { useLoopRuns } from "../hooks/use-loops";
 
 /** How many of the latest runs are named. */
