@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
 import { formatRelativeTime } from "@/lib/utils";
 import type { LoopMemoryDto } from "@traceroot/core/loops/pure";
 
@@ -39,7 +38,7 @@ export function LoopMemoryList({ notes }: LoopMemoryListProps) {
         <li key={note.id} className="px-4 py-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-mono text-[12px] font-medium text-foreground">{note.key}</span>
-            <Badge>{writer(note)}</Badge>
+            <span className="text-[12px] text-muted-foreground">{writer(note)}</span>
             <span className="text-[12px] text-muted-foreground">{expiry(note)}</span>
             <span className="ml-auto text-[12px] text-muted-foreground">
               Updated {formatRelativeTime(note.updateTime)}

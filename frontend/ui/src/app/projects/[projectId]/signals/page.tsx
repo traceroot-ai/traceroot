@@ -76,7 +76,7 @@ function signalFilterFields(detectorNames: string[], loopNames: string[] | null)
       ? [
           field({
             field: "loop",
-            label: "Loop",
+            label: "Loop name",
             type: "categorical",
             operators: ["in"],
             value_source: "static_enum",
@@ -315,7 +315,7 @@ export default function SignalsPage() {
                       </td>
                       {/* An auto-layout table ignores a cell's max-width, so a block inside caps it. */}
                       <td className={cn(TD, "text-foreground")} title={signal.title}>
-                        <div className="max-w-[16rem] truncate">{signal.title}</div>
+                        <div className="max-w-[24rem] truncate">{signal.title}</div>
                       </td>
                       <td
                         className={cn(

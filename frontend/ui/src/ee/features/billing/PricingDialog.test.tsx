@@ -18,8 +18,8 @@ const open = () => render(<PricingDialog open onOpenChange={() => {}} workspaceI
 describe("PricingDialog", () => {
   it("lists the plans' loop runs while loops are on", () => {
     open();
-    expect(screen.getByText("30 Loop runs / month")).toBeTruthy();
-    expect(screen.getByText("Unlimited detector and Loop runs")).toBeTruthy();
+    expect(screen.getByText("30 loop runs / month")).toBeTruthy();
+    expect(screen.getByText("Unlimited detector and loop runs")).toBeTruthy();
   });
 
   it("drops the loop lines, keeping unlimited detector runs, where loops are switched off", () => {

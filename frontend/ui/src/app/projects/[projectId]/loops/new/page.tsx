@@ -24,6 +24,7 @@ export default function NewLoopPage() {
             projectId={projectId}
             isPending={createMutation.isPending}
             error={createMutation.error}
+            onErrorReset={createMutation.reset}
             onCancel={() => router.push(listHref)}
             onSubmit={(values) =>
               createMutation.mutate(values, { onSuccess: () => router.push(listHref) })

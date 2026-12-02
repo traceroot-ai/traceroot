@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SignalSource } from "@traceroot/core/signals";
 
 const layoutMocks = vi.hoisted(() => ({
@@ -169,20 +169,26 @@ afterEach(() => {
 describe("SignalDetailPanel header", () => {
   // Layout itself is checked in the browser; this pins the structure that keeps
   // a narrow panel's header from overlapping: the header sizes to the panel,
-  // the id shortens in place, and its copy button stays beside it.
-  it("shortens the id within the header instead of letting it run under the actions", () => {
+  // the title (shown nowhere else) stays and shortens in place, the id is the
+  // first to go, and the copy button stays.
+  it("keeps the title and shortens it, dropping the id first in a narrow panel", () => {
     renderPanel();
     const copy = screen.getByTitle("Copy signal ID");
+    const title = screen.getByRole("heading", { level: 2 });
+    expect(title.className).toContain("truncate");
+    expect(title.className).toContain("min-w-0");
+    expect(title.className).not.toContain("hidden");
     const id = screen.getByTitle("sig-1");
     expect(id.textContent).toBe("sig-1");
+    expect(id.className).toMatch(/(^| )hidden( |$)/);
+    expect(id.className).toContain("@[640px]:inline");
     expect(id.className).toContain("truncate");
-    expect(id.className).toContain("min-w-0");
-    expect(id.className).not.toContain("shrink-0");
-    const ids = id.parentElement!;
-    expect(ids.contains(copy)).toBe(true);
-    expect(ids.className).toContain("overflow-hidden");
-    expect(ids.className).toContain("flex-1");
-    expect(ids.parentElement!.className).toContain("@container");
+    const row = title.parentElement!;
+    expect(row.contains(id)).toBe(true);
+    expect(row.contains(copy)).toBe(true);
+    expect(row.className).toContain("overflow-hidden");
+    expect(row.className).toContain("flex-1");
+    expect(row.parentElement!.className).toContain("@container");
   });
 });
 
@@ -305,8 +311,10 @@ describe("SignalDetailPanel provenance", () => {
       loopName: "Coding agents",
     };
     renderPanel();
-    const link = screen.getByRole("link", { name: /Found by loop Coding agents/ });
+    const link = screen.getByRole("link", { name: "Found by loop Coding agents" });
     expect(link.getAttribute("href")).toBe("/projects/proj-1/loops/loop-1");
+    // Styled as the run links beside it.
+    expect(link.className).toContain("text-foreground");
     // The runs that found it are read for that Loop.
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
@@ -330,7 +338,7 @@ describe("SignalDetailPanel provenance", () => {
     renderPanel();
     expect(screen.getByText("Found by loop Coding agents")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Found by loop/ })).toBeNull();
-    expect(screen.queryByText(/Seen in/)).toBeNull();
+    expect(screen.queryByText(/seen in/)).toBeNull();
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
       "loop-1",
@@ -437,7 +445,11 @@ describe("SignalDetailPanel for a Loop's signal", () => {
     const summary = screen.getByText(
       (_, el) => el?.tagName === "P" && /^3 example traces/.test(el.textContent ?? ""),
     );
-    expect(summary.textContent).toContain("A loop cites up to 20 example traces per finding.");
+    // The cap is the count's title, not a line of its own.
+    expect(summary.textContent).not.toContain("A loop cites");
+    expect(within(summary).getByText("3").getAttribute("title")).toBe(
+      "A loop cites up to 20 example traces per finding.",
+    );
     expect(screen.queryByText(/affected/)).toBeNull();
     expect(screen.queryByText(/%/)).toBeNull();
     expect(chart.rows).toEqual([

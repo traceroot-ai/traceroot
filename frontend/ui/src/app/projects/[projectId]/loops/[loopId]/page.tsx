@@ -19,6 +19,7 @@ import {
   useLoop,
   useLoopRun,
   useLoopRuns,
+  useRunLoop,
   useSetLoopStatus,
 } from "@/features/loops/hooks/use-loops";
 import { formatInZone, pauseDetail } from "@/features/loops/loop-display";
@@ -58,6 +59,7 @@ export default function LoopDetailPage() {
   const { data: workspace } = useWorkspace(project?.workspace_id ?? "");
   const planBlocked = workspace?.loopBlocked === true && workspace.billingPlan === PlanType.FREE;
   const statusMutation = useSetLoopStatus(projectId);
+  const runMutation = useRunLoop(projectId, loopId);
   const deleteMutation = useDeleteLoop(projectId);
   const { openAiSession } = useLayout();
 
@@ -85,21 +87,23 @@ export default function LoopDetailPage() {
 
   const stopped = loop ? loop.status !== "active" : false;
 
-  // Everything the page has to say about the loop, in one notice bar.
-  const notices: React.ReactNode[] = [];
+  // What the page has to say about the loop, above the runs: a warning for what stops
+  // its runs, a muted line for the rest, and a failed request in red.
+  const warnings: React.ReactNode[] = [];
+  const notes: string[] = [];
+  const errors: string[] = [];
   if (loop?.status === "paused_by_system") {
-    notices.push(pauseDetail(loop.status, loop.failureStreak));
+    warnings.push(pauseDetail(loop.status, loop.failureStreak));
   } else if (loop?.status === "paused") {
-    notices.push("Paused. It runs on its schedule again once resumed.");
+    notes.push("Paused. Resume it to run on schedule again.");
   }
   if (planBlocked) {
-    const included = LOOP_RUN_QUOTAS[PlanType.FREE].included;
-    notices.push(
+    warnings.push(
       <>
-        Your Free plan&apos;s {included} loop runs are used (
-        {workspace?.currentUsage?.loop?.runsUsed ?? 0} / {included}). Runs are skipped until you{" "}
+        Your Free plan&apos;s {LOOP_RUN_QUOTAS[PlanType.FREE].included} loop runs are used up. Runs
+        are skipped until you{" "}
         <Link
-          href={`/workspaces/${project?.workspace_id}/settings/billing`}
+          href={`/workspaces/${project?.workspace_id}/settings/billing?upgrade=loop-runs`}
           className="font-medium underline"
         >
           upgrade
@@ -109,20 +113,21 @@ export default function LoopDetailPage() {
     );
   }
   if (loop?.dryRun) {
-    notices.push("Dry run: this loop records a summary for each run and writes no findings.");
+    notes.push("Dry run: this loop records a summary for each run and writes no findings.");
   }
   if (linkedRun && !linkedRun.sessionId) {
-    notices.push(`Run #${linkedRun.seq} has no transcript yet.`);
+    notes.push(`Run #${linkedRun.seq} has no transcript yet.`);
   } else if (linkedRunId && linkedById.error) {
-    notices.push("The linked run was not found.");
+    notes.push("The linked run was not found.");
   }
-  if (statusMutation.error) notices.push(statusMutation.error.message);
+  if (runMutation.error) errors.push(runMutation.error.message);
+  if (statusMutation.error) errors.push(statusMutation.error.message);
 
   const actions = loop ? (
     <>
       <RunLoop
-        projectId={projectId}
-        loopId={loop.id}
+        onRun={() => runMutation.mutate()}
+        isPending={runMutation.isPending}
         active={active}
         running={loop.lastRun?.status === "running"}
         planBlocked={planBlocked}
@@ -165,13 +170,30 @@ export default function LoopDetailPage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            {notices.length > 0 && (
+            {warnings.length > 0 && (
               <div className="border-b border-warning-border bg-warning-soft px-3 py-2 text-[12px] text-warning">
-                {notices.map((notice, i) => (
-                  <p key={i}>{notice}</p>
+                {warnings.map((warning, i) => (
+                  <p key={i}>{warning}</p>
                 ))}
               </div>
             )}
+            {notes.map((note) => (
+              <p
+                key={note}
+                className="border-b border-border px-4 py-2 text-[12px] text-muted-foreground"
+              >
+                {note}
+              </p>
+            ))}
+            {errors.map((message) => (
+              <p
+                key={message}
+                role="alert"
+                className="border-b border-border px-4 py-2 text-[12px] text-destructive"
+              >
+                {message}
+              </p>
+            ))}
 
             <div className="flex-1 overflow-auto bg-background">
               {runs.isLoading ? (
@@ -192,7 +214,7 @@ export default function LoopDetailPage() {
                           loop.schedule.kind === "interval" ? null : loop.schedule.timezone,
                         )}. `
                       : "No run is scheduled while the loop is paused. "}
-                    {stopped ? "Resume it to run it again." : "Use Run now to start one."}
+                    {!stopped && "Use Run now to start one."}
                   </p>
                 </div>
               ) : (
