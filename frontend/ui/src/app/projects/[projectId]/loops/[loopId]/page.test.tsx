@@ -286,6 +286,20 @@ describe("Loop detail", () => {
     expect(screen.queryByText(/looks again/)).toBeNull();
   });
 
+  it("shows both errors when Run now and a pause fail with the same text", () => {
+    mocks.runError = new Error("Network error");
+    mocks.statusError = new Error("Network error");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<LoopDetailPage />);
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+      "Network error",
+      "Network error",
+    ]);
+    // React reports a duplicate key through console.error.
+    expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    consoleError.mockRestore();
+  });
+
   it("shows a refused Run now and a failed pause as red lines above the runs, not in the header", () => {
     mocks.runError = new Error("This loop already has a run in progress");
     mocks.statusError = new Error("Failed to pause loop");
