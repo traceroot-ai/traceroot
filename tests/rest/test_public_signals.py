@@ -332,6 +332,84 @@ def test_get_signal_fails_closed_on_a_malformed_source():
         assert resp.json() == {"detail": "Signal service error"}
 
 
+LOOP_HIT = {
+    "traceId": "trace-loop",
+    "findingId": "4f1c0b4e-loop-finding",
+    "traceStartTime": "2026-10-14T07:59:00.000Z",
+}
+
+
+@respx.mock
+def test_get_signal_keeps_a_detector_hits_finding_id():
+    """A detector's hit names the finding GET /detectors/findings/{finding_id} reads."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, "recentHits": [{**LOOP_HIT, "findingId": "f-det"}]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {
+            "trace_id": "trace-loop",
+            "finding_id": "f-det",
+            "trace_start_time": "2026-10-14T07:59:00Z",
+        }
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_loop_hits_finding_id_null():
+    """A Loop's finding belongs to its hidden detector, which the detector reads never
+    return, so its id is not handed out: the hit opens with its trace."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [LOOP_HIT]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_deleted_loop_hits_finding_id_null():
+    upstream = {
+        **DETAIL_UPSTREAM,
+        **LOOP_UPSTREAM,
+        "source": {"kind": "deleted_loop"},
+        "recentHits": [LOOP_HIT],
+    }
+
+    resp, _ = _get_signal(upstream)
+
+    assert resp.status_code == 200
+    assert resp.json()["source"] == {"kind": "deleted_loop"}
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_still_fails_closed_on_a_loop_hit_without_its_trace():
+    for hit in [
+        {"findingId": "f", "traceStartTime": "2026-10-14T07:59:00.000Z"},
+        {"traceId": "t", "findingId": "f"},
+        "trace-loop",
+    ]:
+        resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [hit]})
+        assert resp.status_code == 503, hit
+        assert resp.json() == {"detail": "Signal service error"}
+
+
+@respx.mock
+def test_get_signal_reads_another_projects_signal_as_not_found():
+    """The read is keyed by the key's own project; a signal of another project, Loop
+    or detector, is answered 404 by the service and no hit is returned."""
+    _mock_key_auth()
+    read = respx.post(READ_URL).mock(return_value=Response(404, json={"error": "Signal not found"}))
+
+    resp = _client().get("/api/v1/public/signals/sig-of-proj-B", headers=KEY_HEADER)
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Signal not found"}
+    assert _sent(read) == {"projectId": "proj-A", "signalId": "sig-of-proj-B"}
+
+
 @respx.mock
 def test_get_signal_passes_the_404_through():
     _mock_key_auth()

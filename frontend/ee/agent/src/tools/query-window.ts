@@ -90,6 +90,18 @@ export function lookbackWindow(hours: number, now: Date, maxHours: number): Look
   };
 }
 
+/** The run's window as the prompt, the kickoff and the tools name it: [start, end) in UTC. */
+export function describeLoopWindow(window: LookbackWindow): string {
+  return `[${window.start_after}, ${window.end_before}) UTC`;
+}
+
+/** Whether a UTC instant falls in the run's window, [start_after, end_before). */
+export function inWindow(instant: string, window: LookbackWindow): boolean | null {
+  const at = Date.parse(instant);
+  if (!Number.isFinite(at)) return null;
+  return at >= Date.parse(window.start_after) && at < Date.parse(window.end_before);
+}
+
 /**
  * The per-call defaults for a read bounded by `start_after`/`end_before`: the
  * run's window, unless the model named either bound itself — then its own

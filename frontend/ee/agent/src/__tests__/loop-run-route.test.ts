@@ -320,6 +320,21 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
   });
 
+  it("names the window as [start, end) in UTC in the kickoff and the prompt, across midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T01:30:00.000Z"));
+    runs(() => call("loop_submit_summary", { summary: "Nothing new." }).then(() => undefined));
+    expect((await post(BODY)).status).toBe(200);
+    const window = "[2026-11-17T01:30:00.000Z, 2026-11-18T01:30:00.000Z) UTC";
+    expect(mocks.appendMessage).toHaveBeenCalledWith(
+      "user",
+      `Run the loop "Errors" now over the window ${window}. ` +
+        "Follow the procedure, and finish with loop_submit_summary.",
+      { turnKind: "loop_execution" },
+    );
+    expect(config!.systemPrompt).toContain(`- Window: the last 24 hours, ${window}:`);
+  });
+
   it("tells the agent a scheduled run was started by its schedule", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, trigger: "schedule" });
     runs(() => call("loop_submit_summary", { summary: "Nothing new." }).then(() => undefined));
