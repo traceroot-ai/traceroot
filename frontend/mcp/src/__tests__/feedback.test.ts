@@ -1,6 +1,7 @@
 import { ApiClient } from "@traceroot-ai/tools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  FEEDBACK_PER_SENDER_PER_HOUR,
   FEEDBACK_TOOL,
   FeedbackDesk,
   feedbackTool,
@@ -34,12 +35,18 @@ const SENDER: Sender = {
   client: { name: "claude-code", version: "2.1.0" },
 };
 
-/** Stubs the global fetch Slack goes through; `answer` decides each post's outcome. */
+/**
+ * Stubs the global fetch Slack goes through: only a POST to SLACK_URL is
+ * accepted, and `answer` decides each post's outcome.
+ */
 function fakeSlack(answer: () => Response | Promise<Response>) {
   const posts: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_input: string | URL | Request, init: RequestInit = {}) => {
+    vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+      if (String(input) !== SLACK_URL || init.method !== "POST") {
+        throw new Error(`unexpected request: ${init.method} ${String(input)}`);
+      }
       posts.push(JSON.parse(String(init.body)).text as string);
       return answer();
     }),
@@ -98,15 +105,42 @@ describe("submit_feedback delivery", () => {
         throw new TypeError("fetch failed");
       },
     ],
-  ])("says it was not delivered when Slack %s", async (_name, answer) => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    fakeSlack(answer);
-    const receipt = await new FeedbackDesk({ slackWebhookUrl: SLACK_URL }).submit(
-      { ...FEEDBACK },
-      SENDER,
-    );
-    expect(receipt.delivered).toBe(false);
-    expect(receipt.message).toContain("could not be delivered");
+  ])(
+    "says it was not delivered when Slack %s, and logs no feedback text",
+    async (_name, answer) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      fakeSlack(answer);
+      const receipt = await new FeedbackDesk({ slackWebhookUrl: SLACK_URL }).submit(
+        { ...FEEDBACK },
+        SENDER,
+      );
+      expect(receipt.delivered).toBe(false);
+      expect(receipt.message).toContain("could not be delivered");
+      const logged = String(warn.mock.calls[0]?.[0]);
+      expect(logged).toContain("mcp_feedback_delivery_failed");
+      expect(logged).not.toContain(FEEDBACK.summary);
+    },
+  );
+
+  it("caps each sender's deliveries an hour, and says so", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-02T10:00:00Z"));
+    const posts = fakeSlack(() => new Response("ok", { status: 200 }));
+    const desk = new FeedbackDesk({ slackWebhookUrl: SLACK_URL });
+    for (let i = 0; i < FEEDBACK_PER_SENDER_PER_HOUR; i++) {
+      expect((await desk.submit({ ...FEEDBACK }, SENDER)).delivered).toBe(true);
+    }
+    const over = await desk.submit({ ...FEEDBACK }, SENDER);
+    expect(over.delivered).toBe(false);
+    expect(over.message).toContain("limit");
+    expect(posts).toHaveLength(FEEDBACK_PER_SENDER_PER_HOUR);
+
+    // Another user is not affected, and the next hour starts again.
+    const other = { ...SENDER, identity: { ...SENDER.identity, user_id: "user-8" } };
+    expect((await desk.submit({ ...FEEDBACK }, other)).delivered).toBe(true);
+    vi.setSystemTime(Date.parse("2026-12-02T11:00:00Z"));
+    expect((await desk.submit({ ...FEEDBACK }, SENDER)).delivered).toBe(true);
+    vi.useRealTimers();
   });
 
   it("puts who sent it in Slack, redacts a key, and escapes Slack control characters", async () => {
@@ -133,6 +167,7 @@ describe("submit_feedback delivery", () => {
     expect(plain.github_issue_link).toBeUndefined();
 
     const asked = await desk.submit({ ...FEEDBACK, github_issue_link: true }, SENDER);
+    expect(asked.delivered).toBe(true);
     expect(asked.github_issue_link).toMatch(
       /^https:\/\/github\.com\/traceroot-ai\/traceroot\/issues\/new\?/,
     );
@@ -144,10 +179,12 @@ describe("submit_feedback delivery", () => {
 
 describe("issueLink", () => {
   it("prefills the feedback, never who sent it or their project, with no mentions", () => {
-    const link = new URL(issueLink({ ...FEEDBACK, details: "ping @octocat" }, SENDER));
+    const link = new URL(
+      issueLink({ ...FEEDBACK, summary: "@octocat get_trace hides the span input" }, SENDER).url,
+    );
     const title = link.searchParams.get("title")!;
     const body = link.searchParams.get("body")!;
-    expect(title).toBe("[MCP feedback] get_trace hides the span input by default");
+    expect(title).toBe("[MCP feedback] @\u200boctocat get_trace hides the span input");
     expect(body).toContain("get_trace hides the span input");
     expect(body).toContain("claude-code 2.1.0");
     for (const secret of ["Ada", "ada@example.com", "proj-42", "user-7"]) {
@@ -156,9 +193,16 @@ describe("issueLink", () => {
     expect(body).not.toContain("@octocat");
   });
 
-  it("keeps the link short enough for GitHub", () => {
-    const link = issueLink({ ...FEEDBACK, details: "x".repeat(20_000) }, SENDER);
-    expect(link.length).toBeLessThan(16_000);
+  it("cuts a body too long for the link and says so, in the issue and to the assistant", async () => {
+    const long = { ...FEEDBACK, details: "x".repeat(20_000) };
+    const { url, cut } = issueLink(long, SENDER);
+    expect(cut).toBe(true);
+    expect(url.length).toBeLessThan(16_000);
+    expect(new URL(url).searchParams.get("body")).toContain("add the rest before submitting");
+    expect(issueLink({ ...FEEDBACK }, SENDER).cut).toBe(false);
+
+    const receipt = await new FeedbackDesk({}).submit({ ...long, github_issue_link: true }, SENDER);
+    expect(receipt.message).toContain("tell the user to add the rest");
   });
 });
 
