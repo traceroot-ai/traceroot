@@ -11,7 +11,7 @@ traceroot: the open-source platform that continuously improves your ai agents.
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
-  <a href="https://traceroot.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/badges/traced-with-traceroot-dark.svg"><img src="./docs/images/badges/traced-with-traceroot-light.svg" alt="traced with traceroot" height="20" width="135"></picture></a>
+  <a href="https://traceroot.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/badges/traced-with-traceroot-dark.svg"><img src="./docs/images/badges/traced-with-traceroot-light.svg" alt="traced with traceroot"></picture></a>
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
