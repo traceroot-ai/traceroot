@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   createLoopSchema,
@@ -76,6 +79,16 @@ describe("createLoopSchema", () => {
     const base = { name: "x", schedule, instructions: "a" };
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 169 }).success).toBe(false);
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 168 }).success).toBe(true);
+  });
+
+  it("defaults the lookback to the Prisma column default, which cannot import the constant", () => {
+    const schemaPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../prisma/schema.prisma",
+    );
+    const match = readFileSync(schemaPath, "utf8").match(/lookbackHours\s+Int\s+@default\((\d+)\)/);
+    expect(match).not.toBeNull();
+    expect(Number(match![1])).toBe(LOOP_LIMITS.defaultLookbackHours);
   });
 });
 
