@@ -9,21 +9,26 @@ export async function createProjectWithDefaults(
 ) {
   const { actorUserId, ...projectData } = input;
   // AgentID-only identities do not establish ownership of the email they supply.
-  const creator = await tx.user.findUnique({
+  const creator = await tx.workspaceMember.findFirst({
     where: {
-      id: actorUserId,
-      OR: [
-        { accounts: { none: {} } },
-        { accounts: { some: { providerId: { not: AGENTID_PROVIDER_ID } } } },
-      ],
+      workspaceId: input.workspaceId,
+      userId: actorUserId,
+      user: {
+        OR: [
+          { accounts: { none: {} } },
+          { accounts: { some: { providerId: { not: AGENTID_PROVIDER_ID } } } },
+        ],
+      },
     },
-    select: { email: true },
+    select: { id: true, user: { select: { email: true } } },
   });
   const project = await tx.project.create({
     data: {
       id: crypto.randomUUID(),
       ...projectData,
-      alertConfig: creator ? { create: { emailAddresses: [creator.email] } } : undefined,
+      alertConfig: creator
+        ? { create: { autoRecipientMemberId: creator.id, autoRecipientEmail: creator.user.email } }
+        : undefined,
     },
   });
   await seedDefaultDashboard(tx, { projectId: project.id, actorUserId });
