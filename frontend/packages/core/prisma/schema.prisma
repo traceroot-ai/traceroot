@@ -720,7 +720,7 @@ model Loop {
   model             String?   @db.VarChar
   provider          String?   @db.VarChar
   source            String?   @db.VarChar // "system" | "byok" | null
-  lookbackHours     Int       @default(24) @map("lookback_hours")
+  lookbackHours     Int       @default(168) @map("lookback_hours")
   nextRunAt         DateTime? @map("next_run_at") @db.Timestamp(6)
   lastRunAt         DateTime? @map("last_run_at") @db.Timestamp(6)
   failureStreak     Int       @default(0) @map("failure_streak")
