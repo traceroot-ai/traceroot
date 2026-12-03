@@ -436,6 +436,12 @@
                 ]
               },
               {
+                "group": "MCP",
+                "pages": [
+                  "zh/mcp/get-started"
+                ]
+              },
+              {
                 "group": "Detectors",
                 "pages": [
                   "zh/detectors/introduction"
@@ -566,6 +572,14 @@
                 "group": "登录",
                 "pages": [
                   "zh/integrations/agentid"
+                ]
+              },
+              {
+                "group": "沙箱",
+                "pages": [
+                  "zh/integrations/docker",
+                  "zh/integrations/daytona",
+                  "zh/integrations/smol-machines"
                 ]
               },
               {
