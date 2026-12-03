@@ -11,8 +11,12 @@ vi.mock("next/server", () => ({
 }));
 
 const userFindUnique = vi.fn();
+const projectFindUnique = vi.fn();
 vi.mock("@traceroot/core", () => ({
-  prisma: { user: { findUnique: (...args: unknown[]) => userFindUnique(...args) } },
+  prisma: {
+    user: { findUnique: (...args: unknown[]) => userFindUnique(...args) },
+    project: { findUnique: (...args: unknown[]) => projectFindUnique(...args) },
+  },
 }));
 const verifyInternalSecret = vi.fn();
 vi.mock("@/lib/auth-helpers", () => ({
@@ -26,6 +30,7 @@ const call = (body: unknown) =>
 
 beforeEach(() => {
   userFindUnique.mockReset();
+  projectFindUnique.mockReset();
   verifyInternalSecret.mockReset().mockReturnValue(true);
 });
 
@@ -39,6 +44,35 @@ describe("POST /api/internal/user-identity", () => {
       where: { id: "u1" },
       select: { name: true, email: true },
     });
+  });
+
+  it("names the project when the caller names one", async () => {
+    userFindUnique.mockResolvedValue({ name: "Ada", email: "ada@example.com" });
+    projectFindUnique.mockResolvedValue({ name: "Checkout agent" });
+    const res = await call({ userId: "u1", projectId: "p1" });
+    expect(await res.json()).toEqual({
+      valid: true,
+      name: "Ada",
+      email: "ada@example.com",
+      projectName: "Checkout agent",
+    });
+    expect(projectFindUnique).toHaveBeenCalledWith({
+      where: { id: "p1" },
+      select: { name: true },
+    });
+  });
+
+  it("answers a null project name for a project that does not exist", async () => {
+    userFindUnique.mockResolvedValue({ name: "Ada", email: "ada@example.com" });
+    projectFindUnique.mockResolvedValue(null);
+    const res = await call({ userId: "u1", projectId: "gone" });
+    expect((await res.json()).projectName).toBeNull();
+  });
+
+  it("looks up no project when the caller names none", async () => {
+    userFindUnique.mockResolvedValue({ name: "Ada", email: "ada@example.com" });
+    await call({ userId: "u1" });
+    expect(projectFindUnique).not.toHaveBeenCalled();
   });
 
   it("is a 401 for a user that no longer exists", async () => {
