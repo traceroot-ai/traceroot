@@ -25,3 +25,9 @@ class TestCountTokens:
 
     def test_none_text_returns_zero(self):
         assert count_tokens(None, "gpt-4o") == 0
+
+    def test_special_token_text_does_not_raise(self):
+        """Literal special-token strings in untrusted trace text must not crash tiktoken."""
+        text = "Explain <|endoftext|>, <|fim_prefix|>, and <|endofprompt|>."
+        assert count_tokens(text, "gpt-4o") > 0
+        assert count_tokens(text, "some-unknown-model") > 0

@@ -653,3 +653,22 @@ def test_ok_status_llm_span_still_gets_estimated_tokens():
     )
     assert spans[0].get("status") != "ERROR"
     _assert_estimated_tokens(spans[0])
+
+
+def test_special_token_text_in_estimated_llm_span_does_not_crash():
+    """Trace payloads containing literal tiktoken special tokens must estimate normally
+    instead of raising ValueError and failing the whole OTLP batch."""
+    spans = _transform(
+        [
+            _span_with(
+                [
+                    make_attr("openinference.span.kind", "LLM"),
+                    make_attr("llm.model_name", "gpt-4o"),
+                    make_attr("input.value", "Explain <|endoftext|> and <|fim_prefix|>."),
+                    make_attr("output.value", "They are delimiter tokens like <|endofprompt|>."),
+                ]
+            )
+        ]
+    )
+    assert len(spans) == 1
+    _assert_estimated_tokens(spans[0])
