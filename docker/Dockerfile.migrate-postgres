@@ -22,6 +22,8 @@ RUN apk upgrade --no-cache && apk add --no-cache openssl && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/core/node_modules ./packages/core/node_modules
+# pnpm skips dependency postinstall scripts. Fetch the native engines at build time.
+RUN ./packages/core/node_modules/.bin/prisma --version
 COPY frontend/packages/core/prisma ./packages/core/prisma
 COPY docker/postgres-migration-options.cjs ./
 ENV NODE_OPTIONS="--require=/app/postgres-migration-options.cjs"
