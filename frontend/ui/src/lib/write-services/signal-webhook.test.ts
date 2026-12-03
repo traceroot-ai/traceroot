@@ -215,6 +215,19 @@ describe("saveSignalWebhook", () => {
     expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
   });
 
+  it("does not wait longer than a send would for a resolver that never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      resolvePublic.mockReturnValue(new Promise(() => undefined));
+      const pending = saveSignalWebhook({ ...base, enabled: true, url: URL_OK });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toMatchObject({ ok: false, status: 400 });
+      expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never puts the url or a secret in an error", async () => {
     const r = await saveSignalWebhook({
       ...base,
@@ -299,6 +312,20 @@ describe("testSignalWebhook", () => {
     send.mockResolvedValue({ ok: false, reason: "blocked-address", durationMs: 1 });
     const r = await testSignalWebhook(base);
     expect(r).toMatchObject({ ok: true, data: { ok: false, reason: "blocked-address" } });
+  });
+
+  it("says the stored secret cannot be read, not that encryption is missing", async () => {
+    project({
+      webhookEnabled: true,
+      webhookUrl: URL_OK,
+      webhookSecretEncrypted: "not-a-valid-ciphertext",
+      webhookSecretLast4: "5555",
+    });
+    const r = await testSignalWebhook(base);
+    expect(r).toMatchObject({ ok: false, status: 503 });
+    expect(JSON.stringify(r)).toContain("cannot be read");
+    expect(JSON.stringify(r)).not.toContain("not configured");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("does nothing when no webhook is set up", async () => {

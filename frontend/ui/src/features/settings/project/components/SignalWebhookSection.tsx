@@ -112,7 +112,8 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
       </div>
     );
   }
-  if (error) {
+  // A failed background refetch must not hide settings that are already loaded.
+  if (error && !data) {
     const forbidden = error instanceof ApiError && error.status === 403;
     return (
       <div className="border-t border-border px-4 py-3">
@@ -135,7 +136,12 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
     <div className="border-t border-border px-4 py-3">
       {header}
       <label className="mt-2 flex items-center gap-2 text-[13px]">
-        <Switch id="signal-webhook-enabled" checked={enabled} onCheckedChange={setEnabled} />
+        <Switch
+          id="signal-webhook-enabled"
+          checked={enabled}
+          onCheckedChange={setEnabled}
+          disabled={save.isPending}
+        />
         <span>Send new and reopened signals to a webhook</span>
       </label>
       <div className="mt-2 max-w-xl">
@@ -144,6 +150,7 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
           placeholder="https://example.com/traceroot-webhook"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
+          disabled={save.isPending}
           autoComplete="off"
           spellCheck={false}
         />
@@ -212,6 +219,7 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
       <Dialog open={secret !== null} onOpenChange={(open) => !open && setSecret(null)}>
         <DialogContent
           // The secret is shown once: only the button closes it, so a stray click does not lose it.
+          hideClose
           onInteractOutside={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
         >

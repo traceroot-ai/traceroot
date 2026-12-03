@@ -13,6 +13,7 @@ import {
   resolvePublicAddresses,
   secretLast4,
   sendSignalWebhook,
+  WEBHOOK_TIMEOUT_MS,
   type WebhookFailureReason,
 } from "@traceroot/core/signal-webhook";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
@@ -43,6 +44,8 @@ const REASON_MESSAGE: Record<string, string> = {
   "dns-failure": "The URL's host name could not be resolved.",
 };
 const NOT_CONFIGURED = "Set up the webhook before testing it.";
+const UNREADABLE_SECRET =
+  "The stored signing secret cannot be read with this server's encryption key. Remove the webhook and set it up again.";
 const NO_ENCRYPTION =
   "Webhook secrets cannot be stored because encryption is not configured on this server.";
 
@@ -112,7 +115,17 @@ export async function saveSignalWebhook(
     if (!checked.ok) return { ok: false, status: 400, error: REASON_MESSAGE[checked.reason] };
     const host = checked.url.hostname.replace(/^\[|\]$/g, "");
     if (!/^[0-9.]+$/.test(host) && !host.includes(":")) {
-      const resolved = await resolvePublicAddresses(host);
+      // The same limit as a send, so a slow resolver cannot hold this request.
+      let timer: NodeJS.Timeout | undefined;
+      const resolved = await Promise.race([
+        resolvePublicAddresses(host),
+        new Promise<{ ok: false; reason: "dns-failure" }>((timedOut) => {
+          timer = setTimeout(
+            () => timedOut({ ok: false, reason: "dns-failure" }),
+            WEBHOOK_TIMEOUT_MS,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (!resolved.ok) return { ok: false, status: 400, error: REASON_MESSAGE[resolved.reason] };
     }
   }
@@ -250,7 +263,7 @@ export async function testSignalWebhook(input: Target): Promise<Result<SignalWeb
   try {
     secret = decryptKey(cfg.webhookSecretEncrypted);
   } catch {
-    return { ok: false, status: 503, error: NO_ENCRYPTION };
+    return { ok: false, status: 503, error: UNREADABLE_SECRET };
   }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
   const body = buildTestWebhookBody({

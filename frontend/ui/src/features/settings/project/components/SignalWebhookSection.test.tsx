@@ -24,14 +24,15 @@ vi.mock("@/lib/api", () => ({
 import { ApiError } from "@/lib/api";
 import { SignalWebhookSection, describeTestResult } from "./SignalWebhookSection";
 
-const renderIt = () =>
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+let client: QueryClient;
+const renderIt = () => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
       <SignalWebhookSection workspaceId="w1" projectId="p1" />
     </QueryClientProvider>,
   );
+};
 
 beforeEach(() => {
   api.getSignalWebhook.mockResolvedValue({ enabled: false, url: null, secret_last4: null });
@@ -154,6 +155,61 @@ describe("SignalWebhookSection", () => {
     await screen.findAllByText("trwhsec_FULLSECRET");
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.getAllByText("trwhsec_FULLSECRET").length).toBeGreaterThan(0);
+  });
+
+  it("locks the switch and the url while a save is in flight, so edits are not lost", async () => {
+    let finish: (v: unknown) => void = () => {};
+    api.saveSignalWebhook.mockReturnValue(new Promise((r) => (finish = r)));
+    renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://hooks.example.com/in" } });
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    await waitFor(() => expect(input.disabled).toBe(true));
+    expect((screen.getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
+    finish({
+      enabled: false,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+      secret: "trwhsec_X",
+    });
+    await waitFor(() => expect(input.disabled).toBe(false));
+  });
+
+  it("keeps showing loaded settings when a background refetch fails", async () => {
+    api.getSignalWebhook.mockResolvedValueOnce({
+      enabled: true,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("https://hooks.example.com/in"));
+    api.getSignalWebhook.mockRejectedValue(new Error("network"));
+    await client.refetchQueries({ queryKey: ["signal-webhook", "p1"] });
+    await waitFor(() =>
+      expect(client.getQueryState(["signal-webhook", "p1"])?.status).toBe("error"),
+    );
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect((screen.getByLabelText("Webhook URL") as HTMLInputElement).value).toBe(
+      "https://hooks.example.com/in",
+    );
+  });
+
+  it("has no close button on the one-time secret dialog", async () => {
+    api.saveSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+      secret: "trwhsec_FULLSECRET",
+    });
+    renderIt();
+    fireEvent.change(await screen.findByLabelText("Webhook URL"), {
+      target: { value: "https://hooks.example.com/in" },
+    });
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    await screen.findAllByText("trwhsec_FULLSECRET");
+    expect(screen.queryByText("Close")).toBeNull();
+    expect(screen.getByText(/I've copied the secret/)).toBeTruthy();
   });
 
   it("shows a server refusal of the url", async () => {
