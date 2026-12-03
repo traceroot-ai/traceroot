@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   useAlertList: vi.fn(),
   capacity: undefined as AlertCapacity | undefined,
   role: "MEMBER",
+  optionsFailed: false,
+  retryOptions: vi.fn(),
   keyword: "",
   deleteMutate: vi.fn(),
   statusMutate: vi.fn(),
@@ -88,7 +90,13 @@ vi.mock("@/features/alerts/hooks/use-alerts", () => ({
 
 vi.mock("@/features/alerts/hooks/use-alert-channel-options", () => ({
   useAlertChannelOptions: () => ({
-    data: mocks.role === "VIEWER" ? { readOnly: true } : { workspaceId: "ws-1" },
+    data: mocks.optionsFailed
+      ? undefined
+      : mocks.role === "VIEWER"
+        ? { readOnly: true }
+        : { workspaceId: "ws-1" },
+    isError: mocks.optionsFailed,
+    refetch: mocks.retryOptions,
   }),
 }));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
@@ -160,6 +168,8 @@ afterEach(() => {
   mocks.deleteMutate.mockClear();
   mocks.statusMutate.mockClear();
   mocks.role = "MEMBER";
+  mocks.optionsFailed = false;
+  mocks.retryOptions.mockClear();
   mocks.keyword = "";
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
@@ -207,6 +217,15 @@ describe("AlertsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New alert" }));
     expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/alerts/new");
+  });
+
+  it("keeps the list readable and allows retrying an unavailable permissions check", () => {
+    mocks.optionsFailed = true;
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.retryOptions).toHaveBeenCalledOnce();
   });
 
   it("shows a no-match message rather than onboarding when a search empties the list", () => {

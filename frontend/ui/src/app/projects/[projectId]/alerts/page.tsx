@@ -11,6 +11,7 @@ import { SearchFilterBar } from "@/components/search-filter-bar";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useAlertChannelOptions } from "@/features/alerts/hooks/use-alert-channel-options";
 import { AlertsOnboarding } from "@/features/alerts/components/alerts-onboarding";
+import { AlertChannelLoadState } from "@/features/alerts/components/alert-channels";
 import { AlertsCapacityNotice } from "@/features/alerts/components/alerts-capacity-notice";
 import { AlertsTable } from "@/features/alerts/components/alerts-table";
 import { DeleteAlertDialog } from "@/features/alerts/components/delete-alert-dialog";
@@ -57,7 +58,11 @@ export default function AlertsPage() {
   );
 
   const { data: capacity } = useAlertCapacity(projectId);
-  const { data: options } = useAlertChannelOptions(projectId);
+  const {
+    data: options,
+    isError: optionsFailed,
+    refetch: retryOptions,
+  } = useAlertChannelOptions(projectId);
   const canEdit = !!options && !("readOnly" in options);
 
   const deleteMutation = useDeleteAlert(projectId);
@@ -117,6 +122,9 @@ export default function AlertsPage() {
             takes no time range. */}
         {showListChrome && (
           <SearchFilterBar searchValue={state.keyword} onSearchChange={updateKeyword} />
+        )}
+        {showListChrome && !options && optionsFailed && (
+          <AlertChannelLoadState retry={() => void retryOptions()} />
         )}
 
         {showListChrome && canEdit && (
