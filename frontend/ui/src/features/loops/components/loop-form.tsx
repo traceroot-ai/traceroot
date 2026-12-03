@@ -35,9 +35,12 @@ import { TemplateChips } from "./template-chips";
 
 /** What the form hands up: a create body (a patch for an edit is the same fields). */
 export type LoopFormValues = Required<
-  Pick<CreateLoopInput, "name" | "template" | "instructions" | "schedule" | "dryRun">
+  Pick<
+    CreateLoopInput,
+    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours"
+  >
 > &
-  Pick<CreateLoopInput, "model" | "provider" | "source" | "lookbackHours">;
+  Pick<CreateLoopInput, "model" | "provider" | "source">;
 
 interface LoopFormProps {
   projectId: string;
