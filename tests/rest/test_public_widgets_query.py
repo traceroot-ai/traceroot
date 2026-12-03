@@ -166,7 +166,7 @@ def test_a_window_entirely_before_retention_is_422_naming_retention():
 
 @respx.mock
 def test_offset_bound_past_datetime_range_is_not_a_500():
-    """0001-01-01T00:00+01:00 overflows astimezone(UTC); it clamps like the naive form."""
+    """0001-01-01T00:00+01:00 overflows astimezone(UTC); it clamps to ClickHouse's floor."""
     _mock_key_auth()
     body = {
         "spec": SPEC,
@@ -175,7 +175,7 @@ def test_offset_bound_past_datetime_range_is_not_a_500():
     }
     resp, run = _post(body, KEY_HEADER)
     assert resp.status_code == 200, resp.text
-    assert run.call_args.kwargs["start_time"] == datetime.min.replace(tzinfo=UTC)
+    assert run.call_args.kwargs["start_time"] == datetime(1900, 1, 1, tzinfo=UTC)
 
 
 @respx.mock

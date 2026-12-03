@@ -7,22 +7,30 @@ spot rather than as private symbols inside any one caller.
 
 from datetime import UTC, datetime, timedelta
 
+# The range ClickHouse DateTime64 stores; it saturates values outside it.
+CH_DATETIME64_MIN = datetime(1900, 1, 1)
+CH_DATETIME64_MAX = datetime(2299, 12, 31, 23, 59, 59, 999000)
+
 
 def to_utc_naive(dt: datetime) -> datetime:
     """Convert datetime to UTC naive datetime for ClickHouse comparison.
 
     ClickHouse `DateTime64` parameters expect timezone-naive values; FastAPI's
     auto-parser hands us aware values when the client passes an offset/Z suffix.
-    Drop the offset after normalizing to UTC. A value whose UTC instant falls
-    outside datetime's range (0001-01-01T00:00+01:00, say) is clamped to
-    datetime.min/max, which sorts the same way, rather than raising.
+    Drop the offset after normalizing to UTC, then clamp to the range
+    ClickHouse stores (1900-01-01 to 2299-12-31), which it would saturate to
+    anyway. Clamping keeps far-off bounds bindable: on Linux, strftime (used
+    by clickhouse-connect and our own string params) writes a year below 1000
+    without zero padding ("1-01-01"), which ClickHouse cannot parse, and an
+    offset instant past datetime's own range (0001-01-01T00:00+01:00) makes
+    astimezone raise OverflowError.
     """
     if dt.tzinfo is not None:
         try:
-            return dt.astimezone(UTC).replace(tzinfo=None)
+            dt = dt.astimezone(UTC).replace(tzinfo=None)
         except OverflowError:
-            return datetime.min if dt.utcoffset() > timedelta(0) else datetime.max
-    return dt
+            return CH_DATETIME64_MIN if dt.utcoffset() > timedelta(0) else CH_DATETIME64_MAX
+    return min(max(dt, CH_DATETIME64_MIN), CH_DATETIME64_MAX)
 
 
 def escape_ilike(value: str) -> str:

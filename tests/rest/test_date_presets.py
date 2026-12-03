@@ -14,6 +14,7 @@ from rest.services.date_presets import (
     WindowSpecError,
     resolve_window,
 )
+from rest.sql_utils import CH_DATETIME64_MAX, CH_DATETIME64_MIN
 
 NOW = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
 
@@ -113,7 +114,7 @@ def test_offset_bounds_past_datetime_range_clamp_instead_of_overflowing():
     start = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))
     end = datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-2)))
     assert resolve_window(None, start, end) == (
-        datetime.min.replace(tzinfo=UTC),
-        datetime.max.replace(tzinfo=UTC),
+        CH_DATETIME64_MIN.replace(tzinfo=UTC),
+        CH_DATETIME64_MAX.replace(tzinfo=UTC),
         None,
     )
