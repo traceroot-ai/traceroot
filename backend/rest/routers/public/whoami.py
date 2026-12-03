@@ -13,7 +13,8 @@ nothing they could not already establish that way.
 
 ``/check`` is the MCP server's credential probe: it takes every credential the
 tools take, answers whether the backend accepts it, and names its holder (the
-person's name and email, looked up on this call only, or the API key's name).
+person's name and email, looked up on this call only, or the API key's name) and
+its project (name and UI link).
 """
 
 from typing import Literal
@@ -31,6 +32,7 @@ from rest.rate_limit import (
 from rest.routers.public.auth_core import post_internal_auth
 from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
 from rest.schemas.public import WhoamiResponse
+from rest.url_utils import build_project_url
 from shared.config import settings
 
 router = APIRouter(prefix="/public/whoami", tags=["Whoami"])
@@ -81,10 +83,16 @@ class CredentialIdentity(BaseModel):
 
 
 class CredentialCheckResponse(BaseModel):
-    """An accepted credential's class, the project it resolved to and its holder."""
+    """An accepted credential's class, the project it resolved to and its holder.
+
+    ``project_name`` is null when the backend could not learn it; ``project_url``
+    is the project's page in the app, for a person to open.
+    """
 
     kind: Literal["api_key", "user", "oauth"]
     project_id: str
+    project_name: str | None
+    project_url: str
     identity: CredentialIdentity
 
 
@@ -102,8 +110,9 @@ async def check_credential(
     401 when it is invalid, expired or revoked (an OAuth grant is checked live),
     403 when it is genuine but has no access, 400 when a user credential names
     no ``project_id``. For a person's credential, their name and email are
-    looked up here, not carried in every access answer; a person who no longer
-    exists is 401.
+    looked up here, not carried in every access answer, together with the
+    project's name (an API key's answer already carries it); a person who no
+    longer exists is 401.
 
     Args:
         request (Request): The incoming request (rate-limit bookkeeping).
@@ -117,13 +126,15 @@ async def check_credential(
     if auth.user_id:
         person = await post_internal_auth(
             "/api/internal/user-identity",
-            {"userId": auth.user_id},
+            {"userId": auth.user_id, "projectId": auth.project_id},
             log_label="user identity",
             invalid_detail="Invalid token",
         )
     return CredentialCheckResponse(
         kind=auth.kind,
         project_id=auth.project_id,
+        project_name=auth.project_name or person.get("projectName"),
+        project_url=build_project_url(settings.traceroot_public_ui_url, auth.project_id),
         identity=CredentialIdentity(
             user_id=auth.user_id,
             name=person.get("name"),

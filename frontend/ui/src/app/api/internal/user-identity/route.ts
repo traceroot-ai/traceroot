@@ -5,13 +5,17 @@ import { verifyInternalSecret } from "@/lib/auth-helpers";
 
 const bodySchema = z.object({
   userId: z.string("userId is required").min(1, "userId is required"),
+  projectId: z.string().min(1).optional(),
 });
 
-// POST /api/internal/user-identity: a user's name and email, by id.
-// Only the MCP server's credential check reads them, to say who sent feedback,
-// so they are looked up here on that one call rather than carried in every
-// access answer. A user who no longer exists is { valid: false } (401). Never
-// log ids, names or emails.
+// POST /api/internal/user-identity: a user's name and email, by id, and the
+// name of the project they are calling for, when it names one.
+// Only the MCP server's credential check reads them, to say who sent feedback
+// and from which project, so they are looked up here on that one call rather
+// than carried in every access answer. The caller has already checked the
+// user's access to that project. A user who no longer exists is
+// { valid: false } (401); a project that does not is a null projectName.
+// Never log ids, names or emails.
 export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -31,5 +35,14 @@ export async function POST(request: NextRequest) {
     select: { name: true, email: true },
   });
   if (!user) return NextResponse.json({ valid: false }, { status: 401 });
-  return NextResponse.json({ valid: true, name: user.name, email: user.email });
+  const { projectId } = parsed.data;
+  const project = projectId
+    ? await prisma.project.findUnique({ where: { id: projectId }, select: { name: true } })
+    : null;
+  return NextResponse.json({
+    valid: true,
+    name: user.name,
+    email: user.email,
+    ...(projectId ? { projectName: project?.name ?? null } : {}),
+  });
 }

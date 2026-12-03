@@ -308,6 +308,12 @@ class TestCredentialCheck:
 
     PATH = "/api/v1/public/whoami/check"
 
+    @pytest.fixture(autouse=True)
+    def _public_ui_url(self, monkeypatch):
+        from shared.config import settings
+
+        monkeypatch.setattr(settings, "traceroot_public_ui_url", "http://localhost:3000")
+
     @respx.mock
     def test_an_api_key_is_accepted_with_its_project_and_name(self):
         respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
@@ -320,6 +326,7 @@ class TestCredentialCheck:
                     "billingPlan": "pro",
                     "ingestionBlocked": False,
                     "keyName": "CI key",
+                    "projectName": "Checkout agent",
                 },
             )
         )
@@ -328,6 +335,8 @@ class TestCredentialCheck:
         assert resp.json() == {
             "kind": "api_key",
             "project_id": "proj-123",
+            "project_name": "Checkout agent",
+            "project_url": "http://localhost:3000/projects/proj-123/home",
             "identity": {"user_id": None, "name": None, "email": None, "api_key_name": "CI key"},
         }
 
@@ -348,6 +357,7 @@ class TestCredentialCheck:
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
         assert resp.status_code == 200
         assert resp.json()["identity"]["api_key_name"] is None
+        assert resp.json()["project_name"] is None
 
     @respx.mock
     def test_a_user_session_reports_the_person(self):
@@ -356,7 +366,13 @@ class TestCredentialCheck:
         )
         identity = respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
             return_value=Response(
-                200, json={"valid": True, "name": "Ada", "email": "ada@example.com"}
+                200,
+                json={
+                    "valid": True,
+                    "name": "Ada",
+                    "email": "ada@example.com",
+                    "projectName": "Checkout agent",
+                },
             )
         )
         resp = TestClient(app).get(
@@ -368,6 +384,8 @@ class TestCredentialCheck:
         assert resp.json() == {
             "kind": "user",
             "project_id": "proj-123",
+            "project_name": "Checkout agent",
+            "project_url": "http://localhost:3000/projects/proj-123/home",
             "identity": {
                 "user_id": "user-1",
                 "name": "Ada",
@@ -375,7 +393,10 @@ class TestCredentialCheck:
                 "api_key_name": None,
             },
         }
-        assert json.loads(identity.calls.last.request.content) == {"userId": "user-1"}
+        assert json.loads(identity.calls.last.request.content) == {
+            "userId": "user-1",
+            "projectId": "proj-123",
+        }
 
     @respx.mock
     def test_an_api_key_needs_no_person_lookup(self):
@@ -432,6 +453,8 @@ class TestCredentialCheck:
         assert resp.json() == {
             "kind": "oauth",
             "project_id": "proj-123",
+            "project_name": None,
+            "project_url": "http://localhost:3000/projects/proj-123/home",
             "identity": {
                 "user_id": "user-1",
                 "name": None,
@@ -447,3 +470,23 @@ class TestCredentialCheck:
         )
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-revoked"})
         assert resp.status_code == 401
+
+    @respx.mock
+    def test_the_project_link_uses_the_public_ui_url(self, monkeypatch):
+        from shared.config import settings
+
+        monkeypatch.setattr(settings, "traceroot_public_ui_url", "https://app.example.com/")
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj/1",
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
+        assert resp.json()["project_url"] == "https://app.example.com/projects/proj%2F1/home"
