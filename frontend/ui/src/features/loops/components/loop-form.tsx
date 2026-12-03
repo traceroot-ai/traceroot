@@ -243,13 +243,14 @@ export function LoopForm({
 
       <SectionBox label="Lookback">
         <div className="p-4">
-          <FieldLabel>Read the last (hours)</FieldLabel>
+          <FieldLabel>Look back (hours)</FieldLabel>
           <Input
             type="number"
             value={lookbackDraft}
             onChange={(e) => setLookbackDraft(e.target.value)}
             aria-label="Lookback hours"
             aria-invalid={lookbackError !== null || undefined}
+            aria-describedby={lookbackError ? "loop-lookback-error" : undefined}
             min={1}
             max={LOOP_LIMITS.maxLookbackHours}
             step="1"
@@ -257,10 +258,12 @@ export function LoopForm({
           />
           <p className="mt-1.5 text-[12px] text-muted-foreground">
             {lookbackError ? (
-              <span className="text-destructive">{lookbackError}</span>
+              <span id="loop-lookback-error" className="text-destructive">
+                {lookbackError}
+              </span>
             ) : (
               <>
-                Each run reads the traces from this far back, up to{" "}
+                How far back each run looks for traces, up to{" "}
                 {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
               </>
             )}

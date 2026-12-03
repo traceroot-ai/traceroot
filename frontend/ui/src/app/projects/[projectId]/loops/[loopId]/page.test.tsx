@@ -266,8 +266,8 @@ describe("Loop detail", () => {
   });
 
   it.each([
-    [168, "Each run reads the last 7 days."],
-    [36, "Each run reads the last 1 day 12 hours."],
+    [168, "Each run looks at traces from the last 7 days."],
+    [36, "Each run looks at traces from the last 1 day 12 hours."],
   ])("notes a %ih lookback as a muted line", (lookbackHours, text) => {
     mocks.loop = { data: loop({ lookbackHours }), isLoading: false, error: null };
     render(<LoopDetailPage />);

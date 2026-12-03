@@ -115,7 +115,8 @@ export default function LoopDetailPage() {
   if (loop?.dryRun) {
     notes.push("Dry run: this loop records a summary for each run and writes no findings.");
   }
-  if (loop) notes.push(`Each run reads the last ${formatLookback(loop.lookbackHours)}.`);
+  if (loop)
+    notes.push(`Each run looks at traces from the last ${formatLookback(loop.lookbackHours)}.`);
   if (linkedRun && !linkedRun.sessionId) {
     notes.push(`Run #${linkedRun.seq} has no transcript yet.`);
   } else if (linkedRunId && linkedById.error) {
