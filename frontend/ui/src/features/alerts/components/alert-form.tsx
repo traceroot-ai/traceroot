@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertChannelFields, channelProblem } from "./alert-channels";
+import { AlertChannelLoadState, AlertChannelFields, channelProblem } from "./alert-channels";
 import {
   defaultAlertChannels,
   firstAlertChannelsKey,
@@ -82,13 +82,8 @@ const INITIAL_DRAFT: AlertDraft = {
  * previews the right metric.
  */
 export function AlertForm(props: AlertFormProps) {
-  const { data, isError } = useAlertChannelOptions(props.projectId);
-  if (!data)
-    return (
-      <p className="p-4 text-[13px] text-muted-foreground">
-        {isError ? "Notification channels could not be loaded." : "Loading notification channels…"}
-      </p>
-    );
+  const { data, isError, refetch } = useAlertChannelOptions(props.projectId);
+  if (!data) return <AlertChannelLoadState retry={isError ? () => void refetch() : undefined} />;
   if ("readOnly" in data) {
     if (props.alertId) return <AlertEditor key={props.alertId} {...props} />;
     return (
@@ -116,15 +111,16 @@ function AlertEditor({
 }: AlertFormProps & { channelOptions?: AlertChannelOptions }) {
   const client = useQueryClient();
   const userId = channelOptions?.userId;
-  const [channels, setChannels] = useState<AlertChannels>(
-    () =>
-      initialChannels ??
-      (channelOptions && !alertId
-        ? (client.getQueryData<AlertChannels>(
-            firstAlertChannelsKey(projectId, channelOptions.userId),
-          ) ?? defaultAlertChannels(channelOptions))
-        : { slack: true, email: null }),
+  // Until the user edits the destinations, show the latest server value, including changes from other tabs.
+  const [channelDraft, setChannelDraft] = useState<AlertChannels | undefined>(() =>
+    !alertId && userId ? client.getQueryData(firstAlertChannelsKey(projectId, userId)) : undefined,
   );
+  const savedChannels =
+    initialChannels ??
+    (!alertId && channelOptions
+      ? defaultAlertChannels(channelOptions)
+      : { slack: true, email: null });
+  const channels = channelDraft ?? savedChannels;
   useEffect(() => {
     if (!alertId && userId)
       client.removeQueries({ queryKey: firstAlertChannelsKey(projectId, userId), exact: true });
@@ -177,9 +173,7 @@ function AlertEditor({
   const isPending = createAlert.isPending || updateAlert.isPending;
   const submitError = createAlert.error ?? updateAlert.error;
   const channelsChanged =
-    !isEdit ||
-    channels.email !== (initialChannels?.email ?? null) ||
-    channels.slack !== (initialChannels?.slack ?? true);
+    !isEdit || channels.email !== savedChannels.email || channels.slack !== savedChannels.slack;
   const canSubmit =
     !!channelOptions &&
     (!channelsChanged || !channelProblem(channels, channelOptions)) &&
@@ -276,7 +270,13 @@ function AlertEditor({
               <AlertChannelFields
                 value={channels}
                 options={channelOptions}
-                onChange={setChannels}
+                onChange={(next) =>
+                  setChannelDraft(
+                    next.slack === savedChannels.slack && next.email === savedChannels.email
+                      ? undefined
+                      : next,
+                  )
+                }
               />
             ) : (
               <p className="text-[13px]">

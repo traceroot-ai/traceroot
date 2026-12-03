@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertChannelFields } from "./alert-channels";
+import { AlertChannelLoadState, AlertChannelFields } from "./alert-channels";
 import {
   defaultAlertChannels,
   firstAlertChannelsKey,
@@ -19,13 +19,9 @@ interface AlertsOnboardingProps {
 }
 
 export function AlertsOnboarding({ projectId }: AlertsOnboardingProps) {
-  const { data: options, isError } = useAlertChannelOptions(projectId);
+  const { data: options, isError, refetch } = useAlertChannelOptions(projectId);
   if (!options) {
-    return (
-      <p className="p-4 text-[13px] text-muted-foreground">
-        {isError ? "Notification channels could not be loaded." : "Loading notification channels…"}
-      </p>
-    );
+    return <AlertChannelLoadState retry={isError ? () => void refetch() : undefined} />;
   }
   if ("readOnly" in options)
     return <p className="p-12 text-center text-[13px] text-muted-foreground">No alerts yet.</p>;

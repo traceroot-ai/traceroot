@@ -86,8 +86,10 @@ vi.mock("@/features/alerts/hooks/use-alerts", () => ({
   useSetAlertStatus: () => mocks.useSetAlertStatus(),
 }));
 
-vi.mock("@/features/workspaces/hooks", () => ({
-  useWorkspace: () => ({ data: { role: mocks.role } }),
+vi.mock("@/features/alerts/hooks/use-alert-channel-options", () => ({
+  useAlertChannelOptions: () => ({
+    data: mocks.role === "VIEWER" ? { readOnly: true } : { workspaceId: "ws-1" },
+  }),
 }));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 // The page resolves the workspace per row badge. Unresolved here: reason shows, link does not.

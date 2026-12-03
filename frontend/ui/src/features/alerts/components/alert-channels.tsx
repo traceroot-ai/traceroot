@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { slackInstallHref } from "@/components/slack/SlackConnectButton";
@@ -9,6 +10,21 @@ import { alertChannelsSchema, type AlertChannels } from "../channel-schema";
 import type { AlertChannelOptions } from "../hooks/use-alert-channel-options";
 import { CONTROL_SIZE } from "./form-controls";
 import { SlackIntegrationLink } from "./slack-integration-link";
+
+export function AlertChannelLoadState({ retry }: { retry?: () => void }) {
+  return (
+    <div className="flex items-center gap-3 p-4 text-[13px] text-muted-foreground">
+      <span role="status">
+        {retry ? "Notification channels could not be loaded." : "Loading notification channels…"}
+      </span>
+      {retry && (
+        <Button type="button" variant="outline" size="sm" onClick={retry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function channelProblem(value: AlertChannels, options: AlertChannelOptions): string | null {
   if (value.email === null && !value.slack) return "Select at least one notification channel.";
@@ -30,7 +46,8 @@ export function AlertChannelFields({
 }) {
   const id = useId();
   const emailOn = value.email !== null;
-  const [lastEmail, setLastEmail] = useState(value.email ?? options.defaultEmail ?? "");
+  const [lastEmail, setLastEmail] = useState<string>();
+  const suggestedEmail = lastEmail ?? options.defaultEmail ?? "";
   const { slack } = options;
   const settings = slackSettingsPath(options.workspaceId);
   const problem = channelProblem(value, options);
@@ -44,7 +61,7 @@ export function AlertChannelFields({
             disabled={!emailOn && !options.emailAvailable}
             onCheckedChange={(checked) => {
               if (value.email !== null) setLastEmail(value.email);
-              onChange({ ...value, email: checked ? lastEmail : null });
+              onChange({ ...value, email: checked ? suggestedEmail : null });
             }}
           />
           Email
@@ -54,7 +71,7 @@ export function AlertChannelFields({
           aria-label="Recipient email"
           className={CONTROL_SIZE}
           placeholder="name@company.com"
-          value={value.email ?? lastEmail}
+          value={value.email ?? suggestedEmail}
           disabled={!emailOn || !options.emailAvailable}
           maxLength={254}
           aria-invalid={

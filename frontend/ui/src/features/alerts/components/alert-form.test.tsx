@@ -38,6 +38,8 @@ vi.mock("recharts", async (importOriginal) => {
 
 const mocks = vi.hoisted(() => ({
   readOnly: false,
+  optionsError: false,
+  retry: vi.fn(),
   push: vi.fn(),
   useProject: vi.fn(),
   useWidgetPreview: vi.fn(),
@@ -51,22 +53,26 @@ vi.mock("next/navigation", () => ({
 vi.mock("../hooks/use-alert-channel-options", async (original) => ({
   ...(await original<typeof import("../hooks/use-alert-channel-options")>()),
   useAlertChannelOptions: () => ({
-    data: mocks.readOnly
-      ? { readOnly: true }
-      : {
-          userId: "u1",
-          workspaceId: "w1",
-          defaultEmail: "creator@example.com",
-          emailAvailable: true,
-          slack: {
-            available: true,
-            entitled: true,
-            connected: true,
-            teamName: "Demo",
-            channelName: "on-call",
-            canManage: true,
+    refetch: mocks.retry,
+    isError: mocks.optionsError,
+    data: mocks.optionsError
+      ? undefined
+      : mocks.readOnly
+        ? { readOnly: true }
+        : {
+            userId: "u1",
+            workspaceId: "w1",
+            defaultEmail: "creator@example.com",
+            emailAvailable: true,
+            slack: {
+              available: true,
+              entitled: true,
+              connected: true,
+              teamName: "Demo",
+              channelName: "on-call",
+              canManage: true,
+            },
           },
-        },
   }),
 }));
 vi.mock("@/features/projects/hooks", () => ({ useProject: mocks.useProject }));
@@ -138,6 +144,7 @@ describe("AlertForm", () => {
   afterEach(() => {
     cleanup();
     mocks.readOnly = false;
+    mocks.optionsError = false;
     vi.clearAllMocks();
     vi.unstubAllGlobals();
   });
@@ -218,6 +225,34 @@ describe("AlertForm", () => {
     renderForm();
     expect(screen.getByText("You need write access to create an alert.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create alert" })).toBeNull();
+  });
+
+  it("preserves a recipient removal from another tab during a name-only edit", async () => {
+    const fetchMock = stubFetch({ alert: { id: "saved" } });
+    const props = { alertId: "saved", initialDraft: SAVED_DRAFT };
+    const view = renderForm({
+      ...props,
+      initialChannels: { slack: true, email: "previous@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Updated name" } });
+    view.rerender(
+      <AlertForm projectId="proj-1" {...props} initialChannels={{ slack: true, email: null }} />,
+    );
+    expect((screen.getByRole("checkbox", { name: "Email" }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(writeCalls(fetchMock)).toHaveLength(1));
+    expect(postedRule(fetchMock).name).toBe("Updated name");
+    expect(postedRule(fetchMock)).not.toHaveProperty("channels");
+  });
+
+  it("allows retrying notification options before enabling edits", () => {
+    mocks.optionsError = true;
+    renderForm({ alertId: "saved", initialDraft: SAVED_DRAFT });
+    expect(screen.queryByRole("button", { name: "Save alert" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.retry).toHaveBeenCalledOnce();
   });
 
   it("uses the onboarding selection for the first rule only", () => {
