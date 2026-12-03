@@ -145,6 +145,12 @@
                 ]
               },
               {
+                "group": "MCP",
+                "pages": [
+                  "mcp/get-started"
+                ]
+              },
+              {
                 "group": "Detectors",
                 "pages": [
                   "detectors/introduction"
@@ -275,6 +281,14 @@
                 "group": "Sign-in",
                 "pages": [
                   "integrations/agentid"
+                ]
+              },
+              {
+                "group": "Sandboxes",
+                "pages": [
+                  "integrations/docker",
+                  "integrations/daytona",
+                  "integrations/smol-machines"
                 ]
               },
               {

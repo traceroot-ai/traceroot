@@ -9,7 +9,12 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from rest.main import app
-from rest.routers.public.deps import ApiKeyScope, AuthResult, authenticate_api_key
+from rest.routers.public.deps import (
+    ApiKeyScope,
+    AuthResult,
+    authenticate_api_key,
+    authenticate_public_caller,
+)
 from rest.schemas.public import WhoamiResponse
 
 BASE_URL = "http://localhost:3000"
@@ -285,3 +290,48 @@ def test_reported_scopes_are_the_auth_layers_scopes():
     """
     reported = get_args(get_type_hints(WhoamiResponse)["key_scope"])
     assert reported == get_args(ApiKeyScope)
+
+
+class TestCredentialCheck:
+    """GET /api/v1/public/whoami/check: the MCP server's credential probe."""
+
+    PATH = "/api/v1/public/whoami/check"
+
+    @respx.mock
+    def test_an_api_key_is_accepted_with_its_project(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj-123",
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
+        assert resp.status_code == 200
+        assert resp.json() == {"kind": "api_key", "project_id": "proj-123"}
+
+    def test_an_oauth_token_reports_its_kind(self):
+        app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
+            kind="oauth",
+            project_id="proj-123",
+            workspace_id="ws-456",
+            billing_plan="pro",
+            ingestion_blocked=True,
+            user_id="user-1",
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        assert resp.json() == {"kind": "oauth", "project_id": "proj-123"}
+
+    @respx.mock
+    def test_a_refused_credential_is_401(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(401, json={"valid": False})
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-revoked"})
+        assert resp.status_code == 401
