@@ -15,12 +15,14 @@ import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
+  createLoopSchema,
   getLoopTemplate,
   templateLoopInput,
   type CreateLoopInput,
 } from "@traceroot/core/loops/pure";
 import { loopModelFields, useLoopModelDefaults, type Loop } from "../hooks/use-loops";
 import { useBrowserTimezone } from "../hooks/use-now";
+import { formatLookback } from "../loop-display";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
@@ -89,6 +91,10 @@ export function LoopForm({
     setSchedule((draft) => ({ ...draft, timezone: browserZone }));
   }, [editing, browserZone]);
   const [dryRun, setDryRun] = useState(loop?.dryRun ?? false);
+  // The typed string, so a cleared field stays cleared; templates carry no lookback.
+  const [lookbackDraft, setLookbackDraft] = useState(
+    String(loop?.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours),
+  );
 
   // A new loop starts on the current default model rather than the project's
   // Agent model, which may be a legacy one, but only when the workspace offers
@@ -130,6 +136,7 @@ export function LoopForm({
   };
 
   const scheduleError = scheduleProblem(schedule);
+  const lookback = checkLookback(lookbackDraft);
   const needsInstructions = instructions.trim().length === 0;
   // A 409 is also the loop limit; only the name collision belongs under the field.
   const isDuplicateName = error instanceof ApiError && error.message === LOOP_NAME_TAKEN;
@@ -148,6 +155,7 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
+      lookbackHours: lookback.hours ?? undefined,
       ...model,
     });
   };
@@ -233,6 +241,35 @@ export function LoopForm({
         }}
       />
 
+      <SectionBox label="Lookback">
+        <div className="p-4">
+          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <Input
+              type="number"
+              value={lookbackDraft}
+              onChange={(e) => setLookbackDraft(e.target.value)}
+              aria-label="Lookback hours"
+              aria-invalid={lookback.problem !== null || undefined}
+              min={1}
+              max={LOOP_LIMITS.maxLookbackHours}
+              step="1"
+              className="h-7 w-24 text-[13px]"
+            />
+            <span>hours</span>
+            {lookback.hours !== null && lookback.hours >= 24 && (
+              <span>= {formatLookback(lookback.hours)}</span>
+            )}
+          </div>
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            Each run reads the traces from this far back, up to{" "}
+            {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
+          </p>
+          {lookback.problem && (
+            <p className="mt-1 text-[12px] text-destructive">{lookback.problem}</p>
+          )}
+        </div>
+      </SectionBox>
+
       <SectionBox label="Findings">
         <div className="flex items-center justify-between gap-4 p-4">
           <label htmlFor="loop-dry-run" className="cursor-pointer">
@@ -267,6 +304,7 @@ export function LoopForm({
             !name.trim() ||
             needsInstructions ||
             scheduleError !== null ||
+            lookback.problem !== null ||
             // A create needs to know whether the default model is on offer.
             (!editing && !modelChanged && defaults.isPending)
           }
@@ -282,4 +320,14 @@ export function LoopForm({
       </div>
     </form>
   );
+}
+
+/** The typed lookback as the route reads it, or its problem in the route's own words. */
+function checkLookback(
+  draft: string,
+): { hours: number; problem: null } | { hours: null; problem: string } {
+  const parsed = createLoopSchema.shape.lookbackHours.unwrap().safeParse(Number(draft));
+  return parsed.success
+    ? { hours: parsed.data, problem: null }
+    : { hours: null, problem: parsed.error.issues[0].message };
 }
