@@ -204,6 +204,8 @@ describe("alertStateReset", () => {
       alertedAt: null,
       pageDeliveredAt: null,
       pageSlackChannelId: null,
+      slackDeliveredEmissionAt: null,
+      emailDeliveredEmissionAt: null,
       pageEmailRecipient: null,
       lastEvaluatedAt: null,
       nextRunAt: RESET_AT,

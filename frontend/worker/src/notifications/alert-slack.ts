@@ -1,6 +1,7 @@
 import { Queue, Worker, type Job } from "bullmq";
 import {
   ALERT_CLOSE_MAX_RESENDS,
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
   decryptKey,
   prisma,
   deliveredAlertTargets,
@@ -32,6 +33,7 @@ import {
   type AlertNotification,
   type AlertNotificationJob,
   type AlertQueueJob,
+  type AlertRouteFailure,
 } from "../queues/alert-notification-queue.js";
 import {
   clearAlertPageDelivered,
@@ -145,6 +147,8 @@ const sendSelect = {
   pageDeliveredAt: true,
   pageEmailRecipient: true,
   pageSlackChannelId: true,
+  slackDeliveredEmissionAt: true,
+  emailDeliveredEmissionAt: true,
   project: { select: { name: true, deleteTime: true, workspace: { select: { name: true } } } },
 } as const;
 
@@ -152,18 +156,21 @@ type AlertSendCheck =
   | {
       ok: true;
       alert: import("@traceroot/core").Prisma.AlertGetPayload<{ select: typeof sendSelect }>;
+      receipts: { slack: boolean; email: boolean };
     }
-  | { ok: false; outcome: AlertNotifyOutcome };
+  | { ok: false; outcome: AlertNotifyOutcome; delivered: boolean };
 
 function blocked(
   payload: AlertNotificationJob,
   status: AlertNotifyStatus,
   reason: string,
   notAfter?: Date,
+  delivered = false,
 ): AlertSendCheck {
   const { alertId, severity } = payload;
   return {
     ok: false,
+    delivered,
     outcome: { alertId, status, severity, error: reason, at: new Date(), notAfter },
   };
 }
@@ -200,7 +207,14 @@ async function checkAlertStillSendable(payload: AlertNotificationJob): Promise<A
     select: sendSelect,
   });
   if (alert === null) return blocked(payload, "FAILED", "alert-deleted");
-  if (alert.status !== ACTIVE) return blocked(payload, "FAILED", "alert-paused");
+  const stamp = payload.emission?.evaluatedAt;
+  const receipts = {
+    slack: stamp !== undefined && alert.slackDeliveredEmissionAt?.getTime() === stamp,
+    email: stamp !== undefined && alert.emailDeliveredEmissionAt?.getTime() === stamp,
+  };
+  const delivered = receipts.slack || receipts.email;
+  if (alert.status !== ACTIVE)
+    return blocked(payload, "FAILED", "alert-paused", undefined, delivered);
 
   // A job enqueued before the claim travelled cannot be placed against the row, so
   // it is delivered on the same terms it was queued under.
@@ -208,8 +222,9 @@ async function checkAlertStillSendable(payload: AlertNotificationJob): Promise<A
   if (emission !== undefined && !isCurrentEmission(alert, payload, emission)) {
     return blocked(payload, "SUPERSEDED", "superseded", new Date(emission.evaluatedAt));
   }
-  if (alert.project?.deleteTime) return blocked(payload, "FAILED", "project-missing");
-  return { ok: true, alert };
+  if (alert.project?.deleteTime)
+    return blocked(payload, "FAILED", "project-missing", undefined, delivered);
+  return { ok: true, alert, receipts };
 }
 
 // Errors Slack recovers from itself. Any other is config or payload: retrying changes nothing.
@@ -305,7 +320,7 @@ async function compensateNonDelivery(payload: AlertNotificationJob, reason: stri
  * first breach. So it is recorded the way `alert-paused` is: the outcome lands on
  * the row, the severity stays where the evaluation put it, and the owner reads a
  * rule in ALERT whose notification says which setting to go and fix. Fixing it is
- * then enough: the scheduler re-pages once the Slack settings change (`isAwaitingRedelivery`).
+ * then enough: the scheduler re-pages once the configuration is repaired.
  */
 const PERMANENT_DELIVERY_FAILURES = new Set([
   ...SLACK_CONFIGURATION_FAILURES,
@@ -360,7 +375,7 @@ type Channel = keyof AlertDeliveryTargets;
 type Checkpoint = (
   remaining: AlertDeliveryTargets,
   delivered: boolean,
-  failedChannel?: Channel,
+  failure?: AlertRouteFailure,
 ) => Promise<void>;
 type SendResult = "sent" | "skipped" | { error: string } | { blocked: AlertNotifyOutcome };
 
@@ -371,11 +386,10 @@ async function sendToTargets(
   delivered: boolean,
   send: (channel: Channel, target: string) => Promise<SendResult>,
   checkpoint?: Checkpoint,
-  failedChannel?: Channel,
+  failure?: AlertRouteFailure,
 ) {
   const remaining = { ...targets };
   const failures: unknown[] = [];
-  let error: string | undefined;
   let blocked: AlertNotifyOutcome | undefined;
   for (const channel of ["slack", "email"] as const) {
     const target = targets[channel];
@@ -383,12 +397,12 @@ async function sendToTargets(
     let result: SendResult;
     try {
       result = await send(channel, target);
-    } catch (failure) {
-      failures.push(failure);
+    } catch (sendError) {
+      failures.push(sendError);
       // A Slack retry stays bound to the channel resolved on the first send.
       if (channel === "slack" && targets.slack !== target) {
         remaining.slack = targets.slack;
-        await checkpoint?.({ ...remaining }, delivered, failedChannel);
+        await checkpoint?.({ ...remaining }, delivered, failure);
       }
       continue;
     }
@@ -396,18 +410,17 @@ async function sendToTargets(
     else if (typeof result === "object") {
       if ("blocked" in result) blocked = result.blocked;
       else {
-        error = result.error;
-        failedChannel = channel;
+        failure = { channel, reason: result.error, target };
       }
     }
     delete remaining[channel];
     // Save progress before touching the sibling transport. Pass a copy because
     // BullMQ retains the object passed to updateData on the running job.
     if (delivered || Object.keys(remaining).length)
-      await checkpoint?.({ ...remaining }, delivered, failedChannel);
+      await checkpoint?.({ ...remaining }, delivered, failure);
   }
   if (failures.length) throw failures[0];
-  return { delivered, error, failedChannel, blocked };
+  return { delivered, failure, blocked };
 }
 
 export async function sendAlertNotification(
@@ -418,10 +431,29 @@ export async function sendAlertNotification(
   const sendable = await checkAlertStillSendable(payload);
   if (!sendable.ok) {
     logInfo(`page skipped alert=${payload.alertId} reason=${sendable.outcome.error}`);
-    if (!payload.delivered) await recordAlertNotifyOutcome(sendable.outcome);
+    if (!payload.delivered && !sendable.delivered) await recordAlertNotifyOutcome(sendable.outcome);
     return;
   }
   const targets = { ...(payload.targets ?? { slack: "" }) };
+  // The job checkpoint may have been lost with its worker. These receipts
+  // identify this exact emission, so later reminders still reach both routes.
+  // Jobs queued before a failure carried its reason only identified the channel.
+  const failure =
+    payload.failure ??
+    (payload.failedChannel && {
+      channel: payload.failedChannel,
+      reason: `permanent-${payload.failedChannel}-error`,
+    });
+  const { receipts } = sendable;
+  const delivered = payload.delivered === true || receipts.slack || receipts.email;
+  if (
+    (receipts.slack && targets.slack !== undefined) ||
+    (receipts.email && targets.email !== undefined)
+  ) {
+    if (receipts.slack) delete targets.slack;
+    if (receipts.email) delete targets.email;
+    if (payload.targets) await checkpoint?.({ ...targets }, true, failure);
+  }
   if (payload.severity === "OK" && payload.targets !== undefined) {
     const seen = deliveredAlertTargets(sendable.alert);
     if (targets.email !== seen.email) delete targets.email;
@@ -438,12 +470,13 @@ export async function sendAlertNotification(
   let deliveredAt: Date | undefined;
   const outcome = await sendToTargets(
     targets,
-    payload.delivered === true,
+    delivered,
     async (channel, target) => {
       let receipt: Pick<AlertPageDelivery, "pageEmailRecipient" | "pageSlackChannelId">;
       if (channel === "email") {
         const live = await checkAlertStillSendable(payload);
         if (!live.ok) return { blocked: live.outcome };
+        if (live.receipts.email) return "sent";
         if (live.alert.emailRecipient !== target) return "skipped";
         const { project } = live.alert;
         const mail = metricAlertEmail({
@@ -479,6 +512,7 @@ export async function sendAlertNotification(
         const message = buildAlertBlocks(params);
         const live = await checkAlertStillSendable(payload);
         if (!live.ok) return { blocked: live.outcome };
+        if (live.receipts.slack) return "sent";
         if (live.alert.slackEnabled === false) return "skipped";
         try {
           await createSlackClient(botToken).chat.postMessage({
@@ -502,7 +536,7 @@ export async function sendAlertNotification(
       return "sent";
     },
     payload.targets ? checkpoint : undefined,
-    payload.failedChannel,
+    failure,
   );
 
   if (outcome.delivered) {
@@ -510,7 +544,13 @@ export async function sendAlertNotification(
       alertId: payload.alertId,
       severity: payload.severity,
       status: "DELIVERED",
-      error: outcome.failedChannel ? `partial-${outcome.failedChannel}-failed` : null,
+      pendingEmail: outcome.failure?.channel === "email" ? outcome.failure.target : undefined,
+      error:
+        outcome.failure?.reason === "smtp-not-configured"
+          ? ALERT_PARTIAL_SMTP_NOT_CONFIGURED
+          : outcome.failure
+            ? `partial-${outcome.failure.channel}-failed`
+            : null,
       at: deliveredAt ?? new Date(),
       emittedAt: payload.emission ? new Date(payload.emission.evaluatedAt) : undefined,
     });
@@ -520,8 +560,8 @@ export async function sendAlertNotification(
   } else if (outcome.blocked) {
     logInfo(`page skipped alert=${payload.alertId} reason=${outcome.blocked.error} at=send`);
     await recordAlertNotifyOutcome(outcome.blocked);
-  } else if (outcome.error) {
-    await recordNonDelivery(payload, outcome.error);
+  } else if (outcome.failure) {
+    await recordNonDelivery(payload, outcome.failure.reason);
   } else if (payload.severity !== "OK" && payload.emission) {
     // Every selected destination was removed before it accepted the page. Re-evaluate
     // against the replacement destinations even when periodic renotification is off.
@@ -749,7 +789,7 @@ function carriedClose(page: AlertNotificationJob): AlertCloseJob | null {
 }
 
 // Retain progress in this worker when Redis temporarily rejects the checkpoint.
-// BullMQ's persisted job data is the source of truth across worker restarts.
+// On another worker, a page can also recover progress from its emission receipts.
 const unpersisted = new Map<string, AlertQueueJob>();
 type AlertJob = Pick<Job<AlertQueueJob>, "data" | "updateData" | "id">;
 
@@ -802,13 +842,14 @@ export async function processAlertJob(job: AlertJob) {
     if (!pendingClose || (ready && Object.keys(ready).length)) {
       await sendAlertNotification(
         { ...page, targets: ready },
-        async (targets, delivered, failedChannel) => {
+        async (targets, delivered, failure) => {
           const remaining = { ...waiting, ...targets };
           await save({
             ...page,
             targets: remaining,
             delivered,
-            failedChannel,
+            failedChannel: failure?.channel,
+            failure,
             ...(pendingClose && { closeFirst: pendingClose }),
           });
           if (delivered && Object.keys(remaining).length)

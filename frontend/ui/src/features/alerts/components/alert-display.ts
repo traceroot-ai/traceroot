@@ -1,4 +1,9 @@
-import type { AlertSeverity, AlertStatus, AlertWindow } from "@traceroot/core";
+import {
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
+  type AlertSeverity,
+  type AlertStatus,
+  type AlertWindow,
+} from "@traceroot/core";
 
 export type AlertTone = "ok" | "alert" | "warning" | "neutral";
 
@@ -89,6 +94,8 @@ function describeUndelivered(alert: AlertDisplayInput): string | undefined {
   const status = alert.lastNotifyStatus;
   if (!status) return undefined;
   if (status === DELIVERED) {
+    if (alert.lastNotifyError === ALERT_PARTIAL_SMTP_NOT_CONFIGURED)
+      return "Delivered to Slack. Email will retry once SMTP is configured.";
     if (alert.lastNotifyError === "partial-email-failed")
       return "Delivered to Slack. Email delivery failed.";
     if (alert.lastNotifyError === "partial-slack-failed")

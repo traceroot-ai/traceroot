@@ -145,10 +145,12 @@ beforeEach(() => {
     order.push("lock");
     return [];
   });
-  tx.alert.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
-    const [found] = rowsMatching(where);
-    return found === undefined ? null : { ...found };
-  });
+  tx.alert.findFirst.mockImplementation(
+    async ({ where, select }: { where: Where; select: Record<string, boolean> }) => {
+      const [found] = rowsMatching(where);
+      return found ? Object.fromEntries(Object.keys(select).map((key) => [key, found[key]])) : null;
+    },
+  );
   tx.alert.updateMany.mockImplementation(async ({ where, data }: { where: Where; data: Where }) => {
     order.push("write");
     const rows = rowsMatching(where);
@@ -331,6 +333,31 @@ describe("updateAlert", () => {
       pageSlackChannelId: null,
       pendingClose: null,
     });
+    expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({
+      pageDeliveredAt: true,
+      pageEmailRecipient: true,
+      pageSlackChannelId: true,
+    });
+  });
+
+  it("clears a pending email retry when the editor replaces that recipient", async () => {
+    mockAccess();
+    store.set("alert-1", {
+      ...row({ emailRecipient: "old@example.com" }),
+      pageSlackChannelId: "C_ONCALL",
+      lastNotifyStatus: "DELIVERED",
+      lastNotifyError: "partial-smtp-not-configured",
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels: { slack: true, email: "new@example.com" } })).toMatchObject({
+        ok: true,
+        stateReset: false,
+      });
+      expect(current()).toMatchObject({ lastNotifyError: null, pageSlackChannelId: "C_ONCALL" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns 404 for a missing project, the same 404 for a non-member, and 403 for a VIEWER", async () => {

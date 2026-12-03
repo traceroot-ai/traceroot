@@ -153,6 +153,10 @@ describe("resolveAlertDisplayState", () => {
 
   it.each([
     ["partial-email-failed", "Delivered to Slack. Email delivery failed."],
+    [
+      "partial-smtp-not-configured",
+      "Delivered to Slack. Email will retry once SMTP is configured.",
+    ],
     ["partial-slack-failed", "Delivered by email. Slack delivery failed."],
   ])(
     "identifies the destination that received a partially delivered notification",
