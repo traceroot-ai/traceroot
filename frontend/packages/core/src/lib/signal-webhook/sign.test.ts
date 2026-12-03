@@ -28,7 +28,9 @@ describe("signWebhookBody", () => {
     expect(h[TIMESTAMP_HEADER]).toBe("1700000000");
     expect(h[SIGNATURE_HEADER]).toMatch(/^[0-9a-f]{64}$/);
     // Computed independently with `openssl dgst -sha256 -hmac` over: 1700000000.{"a":1}
-    expect(h[SIGNATURE_HEADER]).toBe("5e0e4a1c4083469c2bdf8a3e9fa433b0d7050b740c71c92c24bcd0c01c0c4496");
+    expect(h[SIGNATURE_HEADER]).toBe(
+      "5e0e4a1c4083469c2bdf8a3e9fa433b0d7050b740c71c92c24bcd0c01c0c4496",
+    );
   });
 });
 
@@ -64,7 +66,8 @@ describe("verifyWebhookSignature (reference receiver)", () => {
     }));
   it("rejects a stale timestamp even when the signature matches it", () =>
     expect(verify({ now: now + 301 })).toEqual({ ok: false, reason: "stale-timestamp" }));
-  it("accepts within the five minute window", () => expect(verify({ now: now + 300 })).toEqual({ ok: true }));
+  it("accepts within the five minute window", () =>
+    expect(verify({ now: now + 300 })).toEqual({ ok: true }));
   it("rejects a malformed timestamp or signature", () => {
     expect(verify({ ts: "abc" })).toEqual({ ok: false, reason: "stale-timestamp" });
     expect(verify({ sig: "zz" })).toEqual({ ok: false, reason: "bad-signature" });

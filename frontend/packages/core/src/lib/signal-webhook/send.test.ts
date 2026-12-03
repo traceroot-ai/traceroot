@@ -28,8 +28,23 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "wh-test-"));
   execFileSync(
     "openssl",
-    ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"),
-      "-days", "1", "-subj", "/CN=hooks.test", "-addext", "subjectAltName=DNS:hooks.test"],
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      join(dir, "k.pem"),
+      "-out",
+      join(dir, "c.pem"),
+      "-days",
+      "1",
+      "-subj",
+      "/CN=hooks.test",
+      "-addext",
+      "subjectAltName=DNS:hooks.test",
+    ],
     { stdio: "ignore" },
   );
   cert = readFileSync(join(dir, "c.pem"), "utf8");
@@ -55,7 +70,13 @@ beforeEach(() => {
 });
 
 const sender = (over: Parameters<typeof createSignalWebhookSender>[0] = {}) =>
-  createSignalWebhookSender({ resolve: toLocal, isBlocked: allowAll, ca: cert, timeoutMs: 1500, ...over });
+  createSignalWebhookSender({
+    resolve: toLocal,
+    isBlocked: allowAll,
+    ca: cert,
+    timeoutMs: 1500,
+    ...over,
+  });
 const url = () => `https://hooks.test:${port}/in`;
 
 describe("signed delivery over real TLS", () => {
@@ -92,7 +113,8 @@ describe("signed delivery over real TLS", () => {
   });
 
   it("does not follow a redirect", async () => {
-    respond = (res) => res.writeHead(302, { Location: `https://hooks.test:${port}/elsewhere` }).end();
+    respond = (res) =>
+      res.writeHead(302, { Location: `https://hooks.test:${port}/elsewhere` }).end();
     const r = await sender()({ url: url(), secret: SECRET, body: "{}" });
     expect(r).toMatchObject({ ok: false, status: 302, reason: "redirect-not-followed" });
     expect(hits.map((h) => h.url)).toEqual(["/in"]);
@@ -120,7 +142,11 @@ describe("signed delivery over real TLS", () => {
   });
 
   it("rejects a certificate it does not trust", async () => {
-    const r = await createSignalWebhookSender({ resolve: toLocal, isBlocked: allowAll, timeoutMs: 1500 })({
+    const r = await createSignalWebhookSender({
+      resolve: toLocal,
+      isBlocked: allowAll,
+      timeoutMs: 1500,
+    })({
       url: url(),
       secret: SECRET,
       body: "{}",

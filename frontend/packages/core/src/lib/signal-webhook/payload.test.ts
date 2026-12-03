@@ -24,7 +24,10 @@ const base = {
 
 describe("buildSignalWebhookBodies", () => {
   it("sends five signals in one request", () => {
-    const bodies = buildSignalWebhookBodies({ ...base, signals: [1, 2, 3, 4, 5].map((n) => sig(n)) });
+    const bodies = buildSignalWebhookBodies({
+      ...base,
+      signals: [1, 2, 3, 4, 5].map((n) => sig(n)),
+    });
     expect(bodies).toHaveLength(1);
     expect(bodies[0].signals).toHaveLength(5);
     expect(bodies[0]).toMatchObject({
@@ -41,7 +44,9 @@ describe("buildSignalWebhookBodies", () => {
     const [body] = buildSignalWebhookBodies({
       ...base,
       // Extra properties on the input must not leak into the request.
-      signals: [{ ...sig(1), detectorId: "d1", email: "a@b.c", runIds: ["r1"] } as WebhookSignalInput],
+      signals: [
+        { ...sig(1), detectorId: "d1", email: "a@b.c", runIds: ["r1"] } as WebhookSignalInput,
+      ],
     });
     expect(body.signals[0]).toEqual({
       title: "Title 1",

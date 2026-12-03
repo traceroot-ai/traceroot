@@ -56,7 +56,7 @@ function parseV4(address: string): number | null {
 function v4Blocked(value: number): boolean {
   return BLOCKED_V4.some(([base, bits]) => {
     const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-    return ((value & mask) >>> 0) === ((base & mask) >>> 0);
+    return (value & mask) >>> 0 === (base & mask) >>> 0;
   });
 }
 

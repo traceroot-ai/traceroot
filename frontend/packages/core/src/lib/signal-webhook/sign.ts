@@ -32,7 +32,9 @@ export function signWebhookBody(
   return { [TIMESTAMP_HEADER]: timestamp, [SIGNATURE_HEADER]: mac(secret, timestamp, body) };
 }
 
-export type VerifyResult = { ok: true } | { ok: false; reason: "bad-signature" | "stale-timestamp" };
+export type VerifyResult =
+  | { ok: true }
+  | { ok: false; reason: "bad-signature" | "stale-timestamp" };
 
 /**
  * What a receiver does, written out as the reference for the docs and the

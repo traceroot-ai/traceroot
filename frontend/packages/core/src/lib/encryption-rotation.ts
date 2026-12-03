@@ -182,7 +182,9 @@ export async function rotateEncryptionKey(
         select: webhookSelect,
       })) {
         if (row.webhookSecretEncrypted && tryDecrypt(row.webhookSecretEncrypted, newKey) === null) {
-          throw new EncryptionRotationError(`detector_alert_configs row ${row.id} failed verification`);
+          throw new EncryptionRotationError(
+            `detector_alert_configs row ${row.id} failed verification`,
+          );
         }
       }
 
