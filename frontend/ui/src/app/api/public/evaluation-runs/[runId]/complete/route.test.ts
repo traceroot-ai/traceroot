@@ -169,6 +169,59 @@ describe("POST /api/public/evaluation-runs/[runId]/complete", () => {
     });
   });
 
+  it("treats a completion that read the run as running after another finished it as a replay", async () => {
+    storeResult("case-1", { scores: [valued("accuracy")] });
+    // The late completion reads the run while it is running, then waits until another
+    // completion has finished the run before it writes.
+    const read = store.evaluationRun.findFirst;
+    let lateRead!: () => void;
+    const runRead = new Promise<void>((resolve) => (lateRead = resolve));
+    let resumeLate!: () => void;
+    const firstDone = new Promise<void>((resolve) => (resumeLate = resolve));
+    vi.spyOn(store.evaluationRun, "findFirst").mockImplementationOnce(async (args) => {
+      const run = { ...(await read(args)) };
+      lateRead();
+      await firstDone;
+      return run;
+    });
+    // The first completion's own count fails, so the run keeps the counts it was sent.
+    vi.spyOn(store.evaluationResult, "count").mockRejectedValueOnce(new Error("lock timeout"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const late = POST(
+      makeRequest({
+        status: "incomplete",
+        case_count: 4,
+        scored_count: 3,
+        task_error_count: 0,
+        scorer_error_count: 0,
+      }),
+      params,
+    );
+    await runRead;
+    const first = await POST(makeRequest(FINISHED), params);
+
+    expect(first.status).toBe(500);
+    expect(storedRun()).toMatchObject({ status: "completed", scoredCount: 10 });
+
+    vi.setSystemTime(new Date("2026-07-31T12:05:00.000Z"));
+    resumeLate();
+    const res = await late;
+
+    // The late call writes nothing of its own, counts the stored results again, and answers
+    // with the status the first completion stored.
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ evaluation_run_id: "run-1", status: "completed" });
+    expect(storedRun()).toMatchObject({
+      status: "completed",
+      caseCount: 10,
+      completedAt: new Date("2026-07-31T12:00:00.000Z"),
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+  });
+
   it("leaves the case count untouched when the caller omits it", async () => {
     await POST(makeRequest(FINISHED), params);
 

@@ -95,16 +95,24 @@ export async function POST(request: Request, { params }: RouteParams) {
     return NextResponse.json({ evaluation_run_id: runId, status: c.status });
   }
 
-  const updated = await prisma.evaluationRun.update({
-    where: { id: runId },
+  // The call that finishes the run writes only while the row is still running. If another
+  // completion finished it since the read above, this call is a replay of that one: it
+  // writes nothing, so the first completion's status, timestamp and counts stay, and it
+  // still counts again below.
+  const { count } = await prisma.evaluationRun.updateMany({
+    where: { id: runId, ...(run.status === "running" ? { status: "running" } : {}) },
     data: {
       ...data,
       // Keep the first completion's timestamp: a retried /complete must not move
       // the run's recorded finish time (and with it its reported duration).
       completedAt: run.completedAt ?? new Date(),
     },
-    select: { id: true, status: true },
   });
+  const stored =
+    count > 0
+      ? { status: c.status }
+      : await prisma.evaluationRun.findFirst({ where: { id: runId }, select: { status: true } });
+  if (!stored) return NextResponse.json({ error: "Evaluation run not found" }, { status: 404 });
 
   // After the status write has committed, not in one transaction with it: a result stored
   // from here on must find the run finished, so its own writer counts it.
@@ -119,5 +127,5 @@ export async function POST(request: Request, { params }: RouteParams) {
     return NextResponse.json({ error: "Failed to update the run's counts" }, { status: 500 });
   }
 
-  return NextResponse.json({ evaluation_run_id: updated.id, status: updated.status });
+  return NextResponse.json({ evaluation_run_id: runId, status: stored.status });
 }
