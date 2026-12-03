@@ -22,7 +22,7 @@ import {
   useRunLoop,
   useSetLoopStatus,
 } from "@/features/loops/hooks/use-loops";
-import { formatInZone, pauseDetail } from "@/features/loops/loop-display";
+import { formatInZone, formatLookback, pauseDetail } from "@/features/loops/loop-display";
 import { useWorkspace } from "@/features/workspaces/hooks";
 import { useListPageState } from "@/lib/hooks/use-list-page-state";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
@@ -115,6 +115,7 @@ export default function LoopDetailPage() {
   if (loop?.dryRun) {
     notes.push("Dry run: this loop records a summary for each run and writes no findings.");
   }
+  if (loop) notes.push(`Each run reads the last ${formatLookback(loop.lookbackHours)}.`);
   if (linkedRun && !linkedRun.sessionId) {
     notes.push(`Run #${linkedRun.seq} has no transcript yet.`);
   } else if (linkedRunId && linkedById.error) {
