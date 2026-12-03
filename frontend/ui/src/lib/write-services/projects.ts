@@ -379,7 +379,14 @@ export async function updateProject(input: {
       checkRecipients ? { isolationLevel: "Serializable" } : undefined,
     );
   } catch (e) {
-    if (checkRecipients && isPrismaKnownError(e, "P2034")) return RECIPIENTS_CHANGED;
+    if (checkRecipients && isPrismaKnownError(e, "P2034")) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          "Project settings changed concurrently. Review the current recipients and try again.",
+      };
+    }
     // Deleted or soft-deleted concurrently between the scoped read and the write.
     if (isPrismaKnownError(e, "P2025")) return PROJECT_NOT_FOUND;
     // Only a rename can hit the live-name index. The alertConfig upsert can

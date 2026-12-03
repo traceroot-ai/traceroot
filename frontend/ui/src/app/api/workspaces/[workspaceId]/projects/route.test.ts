@@ -21,7 +21,10 @@ const projectCreateMock = vi.fn();
 vi.mock("@traceroot/core", () => {
   const project = { create: (...args: unknown[]) => projectCreateMock(...args) };
   const workspaceMember = {
-    findFirst: async () => ({ id: "m1", user: { email: "creator@example.com" } }),
+    findFirst: async ({ where }: { where: { workspaceId: string; userId: string } }) =>
+      where.workspaceId === "ws-1" && where.userId === "user-1"
+        ? { id: "m1", user: { email: "creator@example.com" } }
+        : null,
   };
   return {
     Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },

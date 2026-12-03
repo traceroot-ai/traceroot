@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { prisma } from "@traceroot/core";
 import { DELETE_REASON_MESSAGE, NO_FIELDS_MESSAGE } from "./update-support";
 
 // The transaction client and the root client carry separate auditLog mocks so
@@ -16,11 +17,11 @@ const { tx, root, order } = vi.hoisted(() => ({
 vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
-    $transaction: async (fn: (t: unknown) => unknown) => {
+    $transaction: vi.fn(async (fn: (t: unknown) => unknown) => {
       const outcome = await fn(tx);
       order.push("commit");
       return outcome;
-    },
+    }),
     auditLog: root.auditLog,
   },
 }));
@@ -408,7 +409,11 @@ describe("updateProject", () => {
     expect(
       await runUpdate({ alertEmails: ["ops@example.com"] }, { expectedAlertEmails: [] }),
     ).toMatchObject({ ok: false, status: 409 });
+    expect(prisma.$transaction).toHaveBeenLastCalledWith(expect.any(Function), {
+      isolationLevel: "Serializable",
+    });
     await expect(runUpdate({ name: "Renamed" })).rejects.toMatchObject({ code: "P2034" });
+    expect(prisma.$transaction).toHaveBeenLastCalledWith(expect.any(Function), undefined);
   });
 
   it("writes only a live row, so a project soft-deleted after the read is a 404, and propagates other failures", async () => {
