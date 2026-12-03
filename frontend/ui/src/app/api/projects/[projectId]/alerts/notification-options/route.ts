@@ -2,7 +2,7 @@ import { prisma, Role } from "@traceroot/core";
 import { getAlertSlackConfig, resolveAlertSlackConfig } from "@traceroot/slack";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
 import { isDemoViewer } from "@/lib/demo-workspace";
-import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
+import { registeredEmailUserFilter } from "@/lib/registered-notification-email";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 
 async function handleGET(_req: Request, { params }: { params: Promise<{ projectId: string }> }) {
@@ -18,13 +18,7 @@ async function handleGET(_req: Request, { params }: { params: Promise<{ projectI
 
   const [account, config] = await Promise.all([
     prisma.user.findUnique({
-      where: {
-        id: auth.user.id,
-        OR: [
-          { accounts: { none: {} } },
-          { accounts: { some: { providerId: { not: AGENTID_PROVIDER_ID } } } },
-        ],
-      },
+      where: { id: auth.user.id, ...registeredEmailUserFilter },
       select: { email: true },
     }),
     getAlertSlackConfig(projectId),
