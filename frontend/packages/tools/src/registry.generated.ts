@@ -22,6 +22,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
           properties: {
             email: {
               description: "One recipient address, or null to turn email off",
+              format: "email",
               type: ["string", "null"],
             },
             slack: {
@@ -2368,6 +2369,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
           properties: {
             email: {
               description: "One recipient address, or null to turn email off",
+              format: "email",
               type: ["string", "null"],
             },
             slack: {

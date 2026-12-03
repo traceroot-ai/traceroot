@@ -26,6 +26,7 @@
         "properties": {
           "email": {
             "description": "One recipient address, or null to turn email off",
+            "format": "email",
             "title": "Email",
             "type": [
               "string",

@@ -63,9 +63,29 @@ describe("alert notification options", () => {
         canManage: false,
       },
     });
-    expect(mocks.user.mock.calls[0][0].where).toEqual({
-      id: "u",
-      OR: [{ accounts: { none: {} } }, { accounts: { some: { providerId: { not: "agentid" } } } }],
+    expect(mocks.user).toHaveBeenCalledWith({
+      where: {
+        id: "u",
+        OR: [
+          { accounts: { none: {} } },
+          { accounts: { some: { providerId: { not: "agentid" } } } },
+        ],
+      },
+      select: { email: true },
+    });
+    expect(mocks.project).toHaveBeenCalledWith({
+      where: { id: "project", deleteTime: null },
+      select: {
+        alertConfig: { select: { slackChannelId: true, slackChannelName: true } },
+        workspace: {
+          select: {
+            billingPlan: true,
+            slackIntegration: {
+              select: { channelId: true, channelName: true, teamName: true, botToken: true },
+            },
+          },
+        },
+      },
     });
   });
   it("returns an empty default for an ineligible account and reports missing SMTP", async () => {

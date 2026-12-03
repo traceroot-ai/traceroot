@@ -41,6 +41,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import { POST } from "./route";
+import { alertSummarySelect } from "@/app/api/projects/[projectId]/alerts/serialize";
 
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
@@ -170,8 +171,9 @@ describe("POST /api/internal/project-alerts", () => {
       ],
       meta: { page: 0, limit: 50, total: 2, capacity: { used: 2, max: 100 } },
     });
-    expect(alertFindManyMock.mock.calls[0][0]).toMatchObject({
+    expect(alertFindManyMock).toHaveBeenCalledWith({
       where: { projectId: "proj-1" },
+      select: alertSummarySelect,
       orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: 0,
       take: 50,
