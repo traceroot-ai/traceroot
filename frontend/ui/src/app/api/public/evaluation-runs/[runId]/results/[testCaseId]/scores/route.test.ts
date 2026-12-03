@@ -39,6 +39,7 @@ afterEach(() => {
 
 beforeEach(() => {
   store = makeEvalStore();
+  store.evaluationRun.rows.push({ id: "run-1", projectId: "proj-1", status: "running" });
   store.evaluationResult.rows.push({
     id: "result-1",
     runId: "run-1",
@@ -111,6 +112,7 @@ describe("POST … /results/[testCaseId]/scores", () => {
 
   it("returns a JSON 500 rather than leaking a database error", async () => {
     store.score.failNextWrite(new Error("connection terminated unexpectedly"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(judgeScore), params);
 
@@ -128,9 +130,7 @@ describe("POST … /results/[testCaseId]/scores", () => {
   });
 
   it("counts a score that arrives after the run completed", async () => {
-    store.evaluationRun.rows.push({
-      id: "run-1",
-      projectId: "proj-1",
+    Object.assign(store.evaluationRun.rows[0], {
       status: "completed",
       scoredCount: 0,
       taskErrorCount: 0,
@@ -150,18 +150,31 @@ describe("POST … /results/[testCaseId]/scores", () => {
     });
   });
 
-  it("answers a JSON 500 when counting a finished run fails, with the score stored", async () => {
-    store.evaluationRun.rows.push({ id: "run-1", projectId: "proj-1", status: "completed" });
-    vi.spyOn(store.evaluationResult, "count").mockRejectedValueOnce(new Error("lock timeout"));
+  it("rolls the score back when the count's final write fails", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    // The run's only write in this request is the recount's update of its counts.
+    store.evaluationRun.failNextWrite(new Error("lock timeout"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(judgeScore), params);
 
+    // The caller is told the score failed, and it is not stored.
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "Failed to update the run's counts" });
-    expect(store.score.rows).toHaveLength(1);
+    expect(await res.json()).toEqual({ error: "Failed to record score" });
+    expect(store.score.rows).toHaveLength(0);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
     expect(log).toHaveBeenCalledWith(
-      "Failed to update the counts of evaluation run run-1 (project proj-1)",
+      "Failed to record a score of evaluation run run-1 (project proj-1)",
       expect.objectContaining({ message: "lock timeout" }),
     );
   });

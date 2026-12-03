@@ -419,6 +419,8 @@ describe("A3: patch dataset metadata", () => {
 
 describe("B3: additive scores", () => {
   beforeEach(() => {
+    // The result's run, as its foreign key requires: the scores route reads its status.
+    fakePrisma.evaluationRun.rows.push({ id: "run1", projectId: PROJECT_ID, status: "running" });
     fakePrisma.evaluationResult.rows.push({
       id: "res1",
       runId: "run1",

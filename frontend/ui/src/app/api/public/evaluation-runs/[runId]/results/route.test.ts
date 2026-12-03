@@ -252,6 +252,7 @@ describe("POST … /results — concurrency and failure", () => {
 
   it("returns a JSON 500 rather than leaking a database error", async () => {
     store.evaluationResult.failNextWrite(new Error("connection terminated unexpectedly"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(firstReport()), params);
 
@@ -290,28 +291,92 @@ describe("POST … /results — the run's counts", () => {
 
   it("leaves a running run's counts to its completion", async () => {
     Object.assign(store.evaluationRun.rows[0], { scoredCount: 0 });
+    const locks = recordLocks();
 
     await POST(makeRequest(firstReport()), params);
 
     expect(store.evaluationRun.rows[0]).toMatchObject({ status: "running", scoredCount: 0 });
+    // A shared lock: the run's other results still write alongside this one, while its
+    // completion's status write waits for this one to commit.
+    expect(locks).toEqual([{ lock: "FOR SHARE", resultsStored: 0 }]);
   });
 
-  it("answers a JSON 500 when counting a finished run fails, with the result stored", async () => {
-    Object.assign(store.evaluationRun.rows[0], { status: "completed" });
-    vi.spyOn(store.evaluationResult, "count").mockRejectedValueOnce(new Error("lock timeout"));
+  it("writes again under the exclusive lock when the run finishes between the read and the write", async () => {
+    const read = store.evaluationRun.findFirst;
+    vi.spyOn(store.evaluationRun, "findFirst").mockImplementationOnce(async (args) => {
+      // The route reads the run while it is running, and the completion commits right after.
+      const run = { ...(await read(args)) };
+      Object.assign(store.evaluationRun.rows[0], {
+        status: "completed",
+        scoredCount: 0,
+        taskErrorCount: 0,
+        scorerErrorCount: 0,
+      });
+      return run;
+    });
+    const transaction = vi.spyOn(store, "$transaction");
+    const upsert = vi.spyOn(store.evaluationResult, "upsert");
+    const locks = recordLocks();
+
+    const res = await POST(makeRequest(firstReport()), params);
+
+    expect(res.status).toBe(200);
+    // The shared-lock transaction finds the run finished and writes nothing; a second
+    // transaction takes the exclusive lock, writes the result and counts it.
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(locks).toEqual([
+      { lock: "FOR SHARE", resultsStored: 0 },
+      { lock: "FOR UPDATE", resultsStored: 0 },
+    ]);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(store.evaluationResult.rows).toHaveLength(1);
+    expect(store.evaluationRun.rows[0]).toMatchObject({ status: "completed", scoredCount: 1 });
+  });
+
+  it("rolls the result back when the count's final write fails", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    // The run's only write in this request is the recount's update of its counts.
+    store.evaluationRun.failNextWrite(new Error("lock timeout"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(firstReport()), params);
 
+    // The SDK records this case's upload as failed, and nothing of it is stored.
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "Failed to update the run's counts" });
-    expect(storedResult()).toMatchObject({ testCaseId: "case-1" });
+    expect(await res.json()).toEqual({ error: "Failed to record result" });
+    expect(store.evaluationResult.rows).toHaveLength(0);
+    expect(store.score.rows).toHaveLength(0);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
     expect(log).toHaveBeenCalledWith(
-      "Failed to update the counts of evaluation run run-1 (project proj-1)",
+      "Failed to record a result of evaluation run run-1 (project proj-1)",
       expect.objectContaining({ message: "lock timeout" }),
     );
   });
 });
+
+/** Record the row lock each raw query takes, in order, and how many results were stored then. */
+function recordLocks() {
+  const locks: { lock: string | undefined; resultsStored: number }[] = [];
+  const queryRaw = store.$queryRaw;
+  vi.spyOn(store, "$queryRaw").mockImplementation((sql, ...values) => {
+    locks.push({
+      lock: sql.join("?").match(/FOR (SHARE|UPDATE)/)?.[0],
+      resultsStored: store.evaluationResult.rows.length,
+    });
+    return queryRaw(sql, ...values);
+  });
+  return locks;
+}
 
 describe("POST … /results — validation", () => {
   it("rejects a body that reports the same scorer twice", async () => {

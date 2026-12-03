@@ -448,11 +448,14 @@ export class FakePrisma {
   }
 
   /**
-   * Answers no rows: the routes use raw SQL inside a transaction only to lock a row, and
-   * this store's transactions have nothing to lock it against.
+   * Takes no lock: the routes use raw SQL inside a transaction only to lock a row, and this
+   * store's transactions have nothing to lock it against. A lock on `evaluation_runs` answers
+   * the run row whose id is its first parameter, as the routes read its status under the
+   * lock; any other query answers no rows.
    */
-  async $queryRaw(): Promise<Row[]> {
-    return [];
+  async $queryRaw(sql: TemplateStringsArray, ...values: unknown[]): Promise<Row[]> {
+    if (!sql.join("?").includes("FROM evaluation_runs")) return [];
+    return this.evaluationRun.rows.filter((run) => run.id === values[0]);
   }
 
   /** A `this`-shaped view whose models are `TxModel`s sharing one undo log. */

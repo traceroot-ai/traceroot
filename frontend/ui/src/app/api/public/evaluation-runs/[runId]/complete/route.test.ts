@@ -134,6 +134,41 @@ describe("POST /api/public/evaluation-runs/[runId]/complete", () => {
     expect(storedRun()).toMatchObject({ status: "running", completedAt: null, scoredCount: 4 });
   });
 
+  it("refuses a heartbeat that read the run as running before a completion finished it", async () => {
+    storeResult("case-1", { scores: [valued("accuracy")] });
+    // The heartbeat reads the run while it is running, then waits until the completion below
+    // has finished the run and counted its results before it writes.
+    const read = store.evaluationRun.findFirst;
+    let heartbeatRead!: () => void;
+    const runRead = new Promise<void>((resolve) => (heartbeatRead = resolve));
+    let resumeHeartbeat!: () => void;
+    const completionDone = new Promise<void>((resolve) => (resumeHeartbeat = resolve));
+    vi.spyOn(store.evaluationRun, "findFirst").mockImplementationOnce(async (args) => {
+      const run = { ...(await read(args)) };
+      heartbeatRead();
+      await completionDone;
+      return run;
+    });
+
+    const heartbeat = POST(makeRequest({ status: "running", scored_count: 4 }), params);
+    await runRead;
+    const completion = await POST(makeRequest(FINISHED), params);
+    resumeHeartbeat();
+    const res = await heartbeat;
+
+    expect(completion.status).toBe(200);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Run is already finished and cannot be reopened" });
+    // The completion's status, timestamp and recount survive the late heartbeat.
+    expect(storedRun()).toMatchObject({
+      status: "completed",
+      completedAt: new Date("2026-07-31T12:00:00.000Z"),
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+  });
+
   it("leaves the case count untouched when the caller omits it", async () => {
     await POST(makeRequest(FINISHED), params);
 

@@ -9,11 +9,14 @@
  * (including Prisma's compound-unique `{ a_b: { a, b } }` form, `{ not: value }`,
  * and a filter through a relation: `{ scores: { some: {...} } }` on a result,
  * `{ result: {...} }` on a score; any other relation operator throws), `create`,
- * `createMany`, `update`, `upsert`, `deleteMany`, `count`, `findFirst/findMany`,
- * and an interactive `$transaction` (same store, no rollback). A `null` in `where`
- * matches an absent column, as SQL NULL does. `select` is ignored — the row is
- * returned whole. `$queryRaw` answers no rows: the routes use it only to lock a
- * row, and one in-memory store has no concurrent transaction to lock it against.
+ * `createMany`, `update`, `updateMany`, `upsert`, `deleteMany`, `count`,
+ * `findFirst/findMany`, and an interactive `$transaction` on the same store that, if
+ * `fn` rejects, puts every row back as it was when the transaction began (so drive one
+ * transaction at a time). A `null` in `where` matches an absent column, as SQL NULL
+ * does. `select` is ignored — the row is returned whole. `$queryRaw` takes no lock (the
+ * routes use it only to lock a row, and one store has no concurrent transaction to lock it
+ * against): it answers a lock on `evaluation_runs` with the run row whose id is its first
+ * parameter, and any other query with no rows.
  */
 import { Prisma } from "@prisma/client";
 
@@ -115,6 +118,13 @@ class Table {
     return row;
   };
 
+  updateMany = async (args: { where: Row; data: Row }) => {
+    this.throwIfArmed();
+    const rows = this.rows.filter((row) => this.matches(row, args.where));
+    for (const row of rows) Object.assign(row, args.data);
+    return { count: rows.length };
+  };
+
   upsert = async (args: { where: Row; create: Row; update: Row }) => {
     this.throwIfArmed();
     const row = this.rows.find((candidate) => this.matches(candidate, args.where));
@@ -135,16 +145,33 @@ export type EvalStore = {
   evaluationResult: Table;
   score: Table;
   $transaction: <T>(fn: (tx: EvalStore) => Promise<T>) => Promise<T>;
-  $queryRaw: (...args: unknown[]) => Promise<Row[]>;
+  $queryRaw: (sql: TemplateStringsArray, ...values: unknown[]) => Promise<Row[]>;
 };
 
 export function makeEvalStore(): EvalStore {
-  const store = {
+  const store: EvalStore = {
     evaluationRun: new Table("run"),
     evaluationResult: new Table("result"),
     score: new Table("score"),
-    $transaction: <T>(fn: (tx: EvalStore) => Promise<T>): Promise<T> => fn(store),
-    $queryRaw: async (): Promise<Row[]> => [],
+    $transaction: async <T>(fn: (tx: EvalStore) => Promise<T>): Promise<T> => {
+      const tables = [store.evaluationRun, store.evaluationResult, store.score];
+      const begun = tables.map((table) => table.rows.map((row) => [row, { ...row }] as const));
+      try {
+        return await fn(store);
+      } catch (e) {
+        tables.forEach((table, i) => {
+          table.rows = begun[i].map(([row, columns]) => {
+            for (const column of Object.keys(row)) delete row[column];
+            return Object.assign(row, columns);
+          });
+        });
+        throw e;
+      }
+    },
+    $queryRaw: async (sql, ...values) =>
+      sql.join("?").includes("FROM evaluation_runs")
+        ? store.evaluationRun.rows.filter((run) => run.id === values[0])
+        : [],
   };
   store.evaluationResult.relations.scores = (result) =>
     store.score.rows.filter((score) => score.resultId === result.id);
@@ -167,6 +194,7 @@ export function prismaFacade(currentStore: () => EvalStore) {
     create: (args: { data: Row }) => currentStore()[name].create(args),
     createMany: (args: { data: Row[] }) => currentStore()[name].createMany(args),
     update: (args: { where: Row; data: Row }) => currentStore()[name].update(args),
+    updateMany: (args: { where: Row; data: Row }) => currentStore()[name].updateMany(args),
     upsert: (args: { where: Row; create: Row; update: Row }) => currentStore()[name].upsert(args),
     deleteMany: (args?: { where?: Row }) => currentStore()[name].deleteMany(args),
     count: (args?: { where?: Row }) => currentStore()[name].count(args),

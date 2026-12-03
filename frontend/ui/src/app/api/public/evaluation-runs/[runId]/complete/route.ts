@@ -57,12 +57,12 @@ export async function POST(request: Request, { params }: RouteParams) {
   // A finished run stays finished. Accepting "running" here would leave status
   // and completedAt describing different things for the same row, so readers
   // filtering on status disagree with readers filtering on completedAt IS NULL.
-  if (!terminal && run.status !== "running") {
-    return NextResponse.json(
-      { error: `Run is already ${run.status} and cannot be reopened` },
+  const refuseReopen = (status: string) =>
+    NextResponse.json(
+      { error: `Run is already ${status} and cannot be reopened` },
       { status: 409 },
     );
-  }
+  if (!terminal && run.status !== "running") return refuseReopen(run.status);
 
   // The counts sent here are kept until the run's stored results are counted: while it is
   // still running, and on the call that finishes it, so a count that fails below leaves
@@ -77,33 +77,46 @@ export async function POST(request: Request, { params }: RouteParams) {
         }
       : {};
 
+  const data = {
+    status: c.status,
+    ...(scorersChanged ? { scorers: mergedScorers as unknown as Prisma.InputJsonValue } : {}),
+    ...(c.case_count != null ? { caseCount: c.case_count } : {}),
+    ...sentCounts,
+  };
+
+  if (!terminal) {
+    // Written only while the row is still running, so a completion that finished the run
+    // since the read above keeps its status and counts.
+    const { count } = await prisma.evaluationRun.updateMany({
+      where: { id: runId, status: "running" },
+      data,
+    });
+    if (count === 0) return refuseReopen("finished");
+    return NextResponse.json({ evaluation_run_id: runId, status: c.status });
+  }
+
   const updated = await prisma.evaluationRun.update({
     where: { id: runId },
     data: {
-      status: c.status,
-      ...(scorersChanged ? { scorers: mergedScorers as unknown as Prisma.InputJsonValue } : {}),
-      ...(c.case_count != null ? { caseCount: c.case_count } : {}),
-      ...sentCounts,
+      ...data,
       // Keep the first completion's timestamp: a retried /complete must not move
       // the run's recorded finish time (and with it its reported duration).
-      ...(terminal ? { completedAt: run.completedAt ?? new Date() } : {}),
+      completedAt: run.completedAt ?? new Date(),
     },
     select: { id: true, status: true },
   });
 
   // After the status write has committed, not in one transaction with it: a result stored
   // from here on must find the run finished, so its own writer counts it.
-  if (terminal) {
-    try {
-      await syncFinishedRunCounts(runId, projectId);
-    } catch (err) {
-      // The status is saved; a retried completion counts again.
-      console.error(
-        `Failed to update the counts of evaluation run ${runId} (project ${projectId})`,
-        err,
-      );
-      return NextResponse.json({ error: "Failed to update the run's counts" }, { status: 500 });
-    }
+  try {
+    await syncFinishedRunCounts(runId, projectId);
+  } catch (err) {
+    // The status is saved; a retried completion counts again.
+    console.error(
+      `Failed to update the counts of evaluation run ${runId} (project ${projectId})`,
+      err,
+    );
+    return NextResponse.json({ error: "Failed to update the run's counts" }, { status: 500 });
   }
 
   return NextResponse.json({ evaluation_run_id: updated.id, status: updated.status });
