@@ -45,6 +45,7 @@ vi.mock("@traceroot/core", async (orig) => {
       $transaction: (fn: (t: unknown) => unknown) => {
         mockTransaction();
         return fn({
+          user: { findUnique: async () => ({ email: "creator@example.com" }) },
           project: {
             create: (...a: any[]) => mockTxProjectCreate(...a),
             findUnique: (...a: unknown[]) => mockFindFirst(...a),

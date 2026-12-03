@@ -20,13 +20,14 @@ vi.mock("next/server", () => ({
 const projectCreateMock = vi.fn();
 vi.mock("@traceroot/core", () => {
   const project = { create: (...args: unknown[]) => projectCreateMock(...args) };
+  const user = { findUnique: async () => ({ email: "creator@example.com" }) };
   return {
     Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
     prisma: {
       project,
       // The route creates the project and seeds its Default dashboard in one
       // transaction; the seed itself is covered by its own tests.
-      $transaction: (fn: (tx: unknown) => unknown) => fn({ project }),
+      $transaction: (fn: (tx: unknown) => unknown) => fn({ project, user }),
     },
   };
 });
@@ -77,7 +78,11 @@ describe("POST /api/workspaces/[workspaceId]/projects", () => {
     const res = (await POST(makeRequest({ name: "Checkout" }), makeParams())) as MockResponse;
     expect(res.status).toBe(201);
     expect(projectCreateMock).toHaveBeenCalledWith({
-      data: expect.objectContaining({ workspaceId: "ws-1", name: "Checkout" }),
+      data: expect.objectContaining({
+        workspaceId: "ws-1",
+        name: "Checkout",
+        alertConfig: { create: { emailAddresses: ["creator@example.com"] } },
+      }),
     });
     expect(await res.json()).toEqual({
       id: "p1",
