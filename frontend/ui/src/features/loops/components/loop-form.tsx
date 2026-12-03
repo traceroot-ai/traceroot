@@ -149,8 +149,6 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
-      // A template sets a new loop's lookback; an edit leaves it as stored.
-      ...(!editing && template ? { lookbackHours: getLoopTemplate(template)?.lookbackHours } : {}),
       ...model,
     });
   };

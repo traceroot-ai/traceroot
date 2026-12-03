@@ -154,9 +154,10 @@ describe("create", () => {
         provider: "OpenAI",
         source: "system",
         template: "coding-agents",
-        lookbackHours: 24,
       }),
     );
+    // The server sets a new loop's lookback.
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("lookbackHours");
   });
 
   it("drops the default-model hint once another model is picked", () => {
@@ -248,7 +249,7 @@ describe("create", () => {
     expect(box().value).toBe("my own");
   });
 
-  it("offers a second template with its own instructions and lookback", () => {
+  it("offers a second template with its own instructions", () => {
     const onSubmit = setup();
     fireEvent.click(screen.getByRole("button", { name: "Cost drivers" }));
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Cost drivers");
@@ -256,9 +257,8 @@ describe("create", () => {
       "where this project's model spend is going",
     );
     submit();
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "cost-drivers", lookbackHours: 168 }),
-    );
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ template: "cost-drivers" }));
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("lookbackHours");
   });
 
   it("needs instructions for every loop, templated or Custom, and says so", () => {
