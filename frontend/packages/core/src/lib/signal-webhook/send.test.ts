@@ -152,6 +152,7 @@ describe("signed delivery over real TLS", () => {
       body: "{}",
       timeoutMs: 60_000,
     });
+    expect(loose).toMatchObject({ ok: false, reason: "timeout" });
     expect(loose.durationMs).toBeLessThan(1000);
   });
 
