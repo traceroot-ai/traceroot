@@ -102,6 +102,7 @@ function v6Blocked(g: number[]): boolean {
   if ((g[0] & 0xe000) !== 0x2000) return true;
   if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo
   if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentation
+  if (g[0] === 0x2001 && g[1] === 0x0002 && g[2] === 0) return true; // benchmarking
   if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0010) return true; // ORCHID
   if (g[0] === 0x2002) return true; // 6to4: embeds an IPv4 address
   if (g[0] === 0x3fff && (g[1] & 0xf000) === 0) return true; // documentation

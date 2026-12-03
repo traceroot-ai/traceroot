@@ -3,6 +3,9 @@ import { buildSignalWebhookBodies, sendSignalWebhook } from "@traceroot/core/sig
 import type { DigestItem } from "./digest.js";
 import { signalUrl } from "./digest-render.js";
 
+/** All parts of one digest together get this long; later parts are skipped past it. */
+const DELIVERY_BUDGET_MS = 15_000;
+
 /**
  * Send the digest's new and reopened signals to the project's webhook: one
  * signed request for the window (more only past 50 signals). Never throws and
@@ -38,7 +41,14 @@ export async function deliverSignalWebhook(params: {
       now: new Date(),
       signalUrl: (signalId) => signalUrl(projectId, { signalId }),
     });
+    const started = Date.now();
     for (const body of bodies) {
+      if (Date.now() - started > DELIVERY_BUDGET_MS) {
+        console.error(
+          `[Digest] signals webhook failed project=${projectId} reason=deadline part=${body.part}/${body.parts}`,
+        );
+        return false;
+      }
       const result = await sendSignalWebhook({
         url: webhook.url,
         secret,

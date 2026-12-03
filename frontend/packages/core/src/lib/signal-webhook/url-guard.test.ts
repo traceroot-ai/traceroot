@@ -65,6 +65,7 @@ describe("isBlockedAddress", () => {
     "2002:7f00:1::",
     "2001:0:4136:e378:8000:63bf:3fff:fdd2",
     "2001:db8::1",
+    "2001:2::1",
   ])("blocks %s", (ip) => expect(isBlockedAddress(ip)).toBe(true));
 
   it.each(["93.184.216.34", "8.8.8.8", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"])(

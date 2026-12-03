@@ -94,6 +94,23 @@ describe("deliverSignalWebhook", () => {
     expect(logs.join("\n")).not.toContain("trwhsec_SECRET");
   });
 
+  it("skips the remaining parts once the delivery budget is spent", async () => {
+    vi.useFakeTimers();
+    try {
+      send.mockImplementation(async () => {
+        vi.advanceTimersByTime(8_000); // each part takes 8 s; the budget is 15 s
+        return { ok: true, status: 200, durationMs: 8_000 };
+      });
+      const many = Array.from({ length: 250 }, (_, i) => item(i + 1)); // 5 parts
+      const ok = await deliverSignalWebhook({ projectId: "p1", webhook, items: many });
+      expect(ok).toBe(false);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(logs.join("\n")).toContain("reason=deadline part=3/5");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops after the first failed part", async () => {
     send.mockResolvedValueOnce({ ok: true, status: 200, durationMs: 1 });
     send.mockResolvedValueOnce({ ok: false, reason: "timeout", durationMs: 5000 });
