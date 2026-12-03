@@ -25,4 +25,5 @@ COPY --from=deps /app/packages/core/node_modules ./packages/core/node_modules
 COPY frontend/packages/core/prisma ./packages/core/prisma
 COPY docker/postgres-migration-options.cjs ./
 ENV NODE_OPTIONS="--require=/app/postgres-migration-options.cjs"
+USER node
 ENTRYPOINT ["./packages/core/node_modules/.bin/prisma", "migrate", "deploy", "--schema", "packages/core/prisma/schema.prisma"]
