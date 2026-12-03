@@ -105,6 +105,9 @@ describe("deliverSignalWebhook", () => {
       const ok = await deliverSignalWebhook({ projectId: "p1", webhook, items: many });
       expect(ok).toBe(false);
       expect(send).toHaveBeenCalledTimes(2);
+      // Each part may only use what is left of the 15 s budget.
+      expect(send.mock.calls[0][0].timeoutMs).toBe(15_000);
+      expect(send.mock.calls[1][0].timeoutMs).toBe(7_000);
       expect(logs.join("\n")).toContain("reason=deadline part=3/5");
     } finally {
       vi.useRealTimers();

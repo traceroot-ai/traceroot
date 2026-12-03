@@ -250,6 +250,7 @@ export async function flushSignalDigest(
   const input = await loadDigestInput(db, projectId);
   if (input.signals.length === 0) return null;
   const plan = planSignalDigest(input);
+  let webhook: { url: string; encryptedSecret: string } | null = null;
   if (plan.items.length > 0) {
     const recipients = await resolveRecipients(projectId);
     if (!recipients) {
@@ -292,23 +293,9 @@ export async function flushSignalDigest(
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
       }
-      // The webhook goes last, and only once this digest is going to be
-      // recorded: a retry of a failed Slack or email send would otherwise
-      // deliver the same signals to the webhook twice. Its outcome never
-      // changes what is recorded; a failure is only logged (no retry).
-      if (recipients.webhook) {
-        try {
-          await deliverSignalWebhook({
-            projectId,
-            webhook: recipients.webhook,
-            items: plan.items,
-          });
-        } catch {
-          console.error(
-            `[Digest] signals webhook failed project=${projectId} reason=unexpected-error`,
-          );
-        }
-      }
+      // The webhook is sent after the digest is recorded, below: a retry of a
+      // failed Slack or email send, or a failed record, then never repeats it.
+      webhook = recipients.webhook;
       console.log(
         `[Digest] sent signals project=${projectId} ` +
           SECTION_KINDS.map((k) => `${k}=${plan.items.filter((i) => i.kind === k).length}`).join(
@@ -318,6 +305,14 @@ export async function flushSignalDigest(
     }
   }
   await recordDigest(db, plan, new Date(now));
+  // Its outcome never changes what was recorded; a failure is only logged (no retry).
+  if (webhook) {
+    try {
+      await deliverSignalWebhook({ projectId, webhook, items: plan.items });
+    } catch {
+      console.error(`[Digest] signals webhook failed project=${projectId} reason=unexpected-error`);
+    }
+  }
   return plan;
 }
 

@@ -146,8 +146,9 @@ export async function rotateEncryptionKey(
       const webhookSelect = { id: true, webhookSecretEncrypted: true } as const;
       const configs = (
         await tx.detectorAlertConfig.findMany({ where: webhookWhere, select: webhookSelect })
-      ).filter((row): row is { id: string; webhookSecretEncrypted: string } =>
-        Boolean(row.webhookSecretEncrypted),
+      ).filter(
+        (row): row is { id: string; webhookSecretEncrypted: string } =>
+          row.webhookSecretEncrypted !== null,
       );
       const webhookSecrets = await rotateColumn(
         "detector_alert_configs",
@@ -181,7 +182,10 @@ export async function rotateEncryptionKey(
         where: webhookWhere,
         select: webhookSelect,
       })) {
-        if (row.webhookSecretEncrypted && tryDecrypt(row.webhookSecretEncrypted, newKey) === null) {
+        if (
+          row.webhookSecretEncrypted !== null &&
+          tryDecrypt(row.webhookSecretEncrypted, newKey) === null
+        ) {
           throw new EncryptionRotationError(
             `detector_alert_configs row ${row.id} failed verification`,
           );

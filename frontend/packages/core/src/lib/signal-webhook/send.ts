@@ -50,13 +50,16 @@ function classify(error: unknown): WebhookFailureReason {
 export function createSignalWebhookSender(options: SenderOptions = {}) {
   const resolve = options.resolve ?? systemResolver;
   const blocked = options.isBlocked ?? isBlockedAddress;
-  const timeoutMs = options.timeoutMs ?? WEBHOOK_TIMEOUT_MS;
+  const defaultTimeoutMs = options.timeoutMs ?? WEBHOOK_TIMEOUT_MS;
 
   return async function send(input: {
     url: string;
     secret: string;
     body: string;
+    /** A tighter limit for this request, never a looser one. */
+    timeoutMs?: number;
   }): Promise<WebhookSendResult> {
+    const timeoutMs = Math.min(defaultTimeoutMs, input.timeoutMs ?? defaultTimeoutMs);
     const started = Date.now();
     const done = (r: Omit<WebhookSendResult, "durationMs">): WebhookSendResult => ({
       ...r,

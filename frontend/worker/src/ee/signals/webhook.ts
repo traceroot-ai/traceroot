@@ -5,6 +5,8 @@ import { signalUrl } from "./digest-render.js";
 
 /** All parts of one digest together get this long; later parts are skipped past it. */
 const DELIVERY_BUDGET_MS = 15_000;
+/** A part is not started with less than this left, and none runs past the budget. */
+const MIN_ATTEMPT_MS = 1_000;
 
 /**
  * Send the digest's new and reopened signals to the project's webhook: one
@@ -43,7 +45,8 @@ export async function deliverSignalWebhook(params: {
     });
     const started = Date.now();
     for (const body of bodies) {
-      if (Date.now() - started > DELIVERY_BUDGET_MS) {
+      const remaining = DELIVERY_BUDGET_MS - (Date.now() - started);
+      if (remaining < MIN_ATTEMPT_MS) {
         console.error(
           `[Digest] signals webhook failed project=${projectId} reason=deadline part=${body.part}/${body.parts}`,
         );
@@ -53,6 +56,7 @@ export async function deliverSignalWebhook(params: {
         url: webhook.url,
         secret,
         body: JSON.stringify(body),
+        timeoutMs: remaining,
       });
       if (!result.ok) {
         console.error(

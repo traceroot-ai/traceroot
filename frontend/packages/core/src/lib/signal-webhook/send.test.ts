@@ -136,6 +136,25 @@ describe("signed delivery over real TLS", () => {
     expect(r.durationMs).toBeLessThan(1500);
   });
 
+  it("honours a tighter per-request limit but never a looser one", async () => {
+    respond = () => undefined;
+    const tight = await sender({ timeoutMs: 1500 })({
+      url: url(),
+      secret: SECRET,
+      body: "{}",
+      timeoutMs: 150,
+    });
+    expect(tight).toMatchObject({ ok: false, reason: "timeout" });
+    expect(tight.durationMs).toBeLessThan(1000);
+    const loose = await sender({ timeoutMs: 200 })({
+      url: url(),
+      secret: SECRET,
+      body: "{}",
+      timeoutMs: 60_000,
+    });
+    expect(loose.durationMs).toBeLessThan(1000);
+  });
+
   it("reports an unreachable host", async () => {
     const r = await sender()({ url: "https://hooks.test:1/in", secret: SECRET, body: "{}" });
     expect(r).toMatchObject({ ok: false, reason: "connect-failed" });

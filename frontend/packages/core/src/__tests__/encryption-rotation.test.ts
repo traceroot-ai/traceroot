@@ -150,6 +150,13 @@ describe("rotateEncryptionKey", () => {
     expect(state.providers[0].keyCipher).toBe(good);
   });
 
+  it("does not skip a webhook secret that is an empty string", async () => {
+    const { db } = fakeDb([], [], [{ id: "c1", webhookSecretEncrypted: "" }]);
+    await expect(rotateEncryptionKey(db, OLD_KEY, NEW_KEY)).rejects.toThrow(
+      /detector_alert_configs.*c1/,
+    );
+  });
+
   it("is a no-op on empty tables", async () => {
     const { db } = fakeDb([], []);
     const summary = await rotateEncryptionKey(db, OLD_KEY, NEW_KEY);

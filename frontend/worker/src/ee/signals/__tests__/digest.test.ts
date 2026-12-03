@@ -432,14 +432,34 @@ describe("flushSignalDigest", () => {
       spies.forEach((s) => s.mockRestore());
     });
 
-    it("sends to the webhook after Slack and email have settled", async () => {
+    it("records the digest first, then sends to the webhook, after Slack and email have settled", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      let release: (v: boolean) => void = () => {};
+      mockSlack.mockReturnValue(new Promise<boolean>((r) => (release = r)));
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      let recordedWhenSent = -1;
+      mockWebhook.mockImplementation(async () => {
+        recordedWhenSent = updates.length;
+        return true;
+      });
+      const flushed = flushSignalDigest("p1", T0, db as never);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mockWebhook).not.toHaveBeenCalled(); // Slack has not settled
+      release(true);
+      await flushed;
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(recordedWhenSent).toBe(1); // the digest was already recorded
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("does not send to the webhook when recording the digest fails", async () => {
       mockRecipients.mockResolvedValue(withHook);
       const spies = quiet();
       const { db } = fakeDb([sig()]);
-      await flushSignalDigest("p1", T0, db as never);
-      const order = (m: ReturnType<typeof vi.fn>) => m.mock.invocationCallOrder[0];
-      expect(order(mockWebhook)).toBeGreaterThan(order(mockSlack));
-      expect(order(mockWebhook)).toBeGreaterThan(order(mockEmail));
+      db.$transaction.mockRejectedValueOnce(new Error("db down"));
+      await expect(flushSignalDigest("p1", T0, db as never)).rejects.toThrow("db down");
+      expect(mockWebhook).not.toHaveBeenCalled();
       spies.forEach((s) => s.mockRestore());
     });
   });
