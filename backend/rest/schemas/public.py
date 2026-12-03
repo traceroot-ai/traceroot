@@ -623,9 +623,9 @@ class AlertChannels(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     slack: bool
-    email: Annotated[str | None, WithJsonSchema({"type": ["string", "null"]})] = Field(
-        description="One recipient address, or null to turn email off"
-    )
+    email: Annotated[
+        str | None, WithJsonSchema({"type": ["string", "null"], "format": "email"})
+    ] = Field(description="One recipient address, or null to turn email off")
 
 
 class AlertDetail(AlertSummary):
