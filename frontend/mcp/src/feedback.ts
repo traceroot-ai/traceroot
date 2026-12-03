@@ -6,7 +6,9 @@
  *   check must name who is sending it, or nothing is sent.
  * - Slack (MCP_FEEDBACK_SLACK_WEBHOOK_URL) is the one destination, with who
  *   sent it (identity, project, client). Unset, nothing is sent, and the
- *   answer says so.
+ *   answer says so. What the sender wrote goes in rich text blocks, which
+ *   Slack shows as literal text, so it cannot mention anyone or pass for the
+ *   attribution footer.
  * - A public GitHub issue is never filed by the server. When the user wants
  *   one, the answer carries a link that opens a prefilled issue in
  *   traceroot-ai/traceroot for them to read and submit themselves, with no
@@ -16,7 +18,7 @@
  * it goes anywhere.
  */
 import type { ApiClient, InputSchema, ToolAnnotations } from "@traceroot-ai/tools";
-import { escapeMrkdwn } from "@traceroot/slack/block-kit";
+import { escapeMrkdwn, truncate } from "@traceroot/slack/block-kit";
 import { PROBE_PATH } from "./credential-check.js";
 import type { RedactionTally } from "@traceroot/core/capture-policy";
 import { REDACTED_KEYS_FIELD, redactCredentials } from "./redaction.js";
@@ -161,6 +163,9 @@ export interface Feedback {
 export interface Identity {
   kind: string;
   project_id: string;
+  project_name: string | null;
+  /** The project's page in the app. */
+  project_url: string | null;
   user_id: string | null;
   name: string | null;
   email: string | null;
@@ -272,7 +277,7 @@ async function postSlack(
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: slackText(feedback, sender) }),
+      body: JSON.stringify(slackMessage(feedback, sender)),
       signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
     });
     await response.body?.cancel().catch(() => undefined);
@@ -320,6 +325,8 @@ async function confirmedIdentity(
   return {
     kind,
     project_id,
+    project_name: str(top.project_name),
+    project_url: str(top.project_url),
     user_id: str(who.user_id),
     name: str(who.name),
     email: str(who.email),
@@ -395,42 +402,132 @@ export function issueLink(
   return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
 }
 
+const TYPE_LABELS: Record<string, string> = {
+  mcp: "MCP",
+  product: "Product",
+  docs: "Docs",
+  other: "Other",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  tool_correctness: "Tool correctness",
+  tool_description: "Tool description",
+  tool_input_schema: "Tool input schema",
+  tool_output_format: "Tool output",
+  missing_tool: "Missing tool",
+  instructions_clarity: "Instructions",
+  performance: "Performance",
+  error_message: "Error message",
+  other: "Other",
+};
+
+const SENTIMENT_LABELS: Record<string, string> = {
+  positive: "Positive",
+  neutral: "Neutral",
+  negative: "Negative",
+  mixed: "Mixed",
+};
+
+/** The free-text sections of the Slack post, in the order they are shown. */
+const SLACK_SECTIONS = [
+  ["friction_points", "Friction"],
+  ["details", "Details"],
+  ["suggested_improvement", "Suggested improvement"],
+] as const;
+
 /**
- * The Slack post: everything, including who sent it. What the sender wrote is
- * quoted line by line, so no line of it can pass for one of the post's own
- * fields (a "*From:*" line, say).
+ * Longest text in one rich text element. A field is at most 4000 characters,
+ * so a long one is split across elements of the same quote, each well under
+ * the 3000 Slack allows a text object.
  */
-export function slackText(feedback: Feedback, sender: Sender): string {
-  const e = escapeMrkdwn;
-  const quoted = (text: string) =>
-    text
-      .split(/\r?\n/)
-      .map((line) => `> ${e(line)}`)
-      .join("\n");
-  const { identity } = sender;
-  const who = [
-    identity.name,
-    identity.email && `(${identity.email})`,
-    identity.api_key_name && `API key "${identity.api_key_name}"`,
-    identity.user_id && `user ${identity.user_id}`,
-    identity.kind && `via ${identity.kind}`,
+const RICH_TEXT_CHUNK = 2_500;
+
+type RichText = { type: "text"; text: string; style?: { bold?: boolean; italic?: boolean } };
+
+const richText = (text: string, style?: RichText["style"]): RichText[] => {
+  const parts: RichText[] = [];
+  let at = 0;
+  do {
+    let end = Math.min(at + RICH_TEXT_CHUNK, text.length);
+    // Never split a surrogate pair across two elements.
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end -= 1;
+    parts.push({ type: "text", text: text.slice(at, end), ...(style ? { style } : {}) });
+    at = end;
+  } while (at < text.length);
+  return parts;
+};
+
+const richBlock = (...elements: object[]) => ({ type: "rich_text", elements });
+const richLine = (text: string, style?: RichText["style"]) => ({
+  type: "rich_text_section",
+  elements: richText(text, style),
+});
+
+/** "Type: MCP · Category: Tool output · Sentiment: Negative · Task: Blocked". */
+function classification(feedback: Feedback): string {
+  const label = (labels: Record<string, string>, value: string) => labels[value] ?? value;
+  return [
+    `Type: ${label(TYPE_LABELS, feedback.feedback_type)}`,
+    feedback.category && `Category: ${label(CATEGORY_LABELS, feedback.category)}`,
+    `Sentiment: ${label(SENTIMENT_LABELS, feedback.sentiment)}`,
+    feedback.task_completed !== undefined &&
+      `Task: ${feedback.task_completed ? "Completed" : "Blocked"}`,
+    feedback.tools_used?.length && `Tools: ${oneLine(feedback.tools_used.join(", "))}`,
   ]
     .filter(Boolean)
-    .join(" ");
-  const lines = [
-    `*MCP feedback* · ${feedback.feedback_type} · ${feedback.sentiment}` +
-      (feedback.category ? ` · ${feedback.category}` : ""),
-    quoted(feedback.summary),
-    `*From:* ${e(who)} · project ${e(identity.project_id)} · ${e(clientLabel(sender.client))}`,
-    feedback.task_completed !== undefined &&
-      `*Task completed:* ${feedback.task_completed ? "yes" : "no"}`,
-    feedback.tools_used?.length && `*Tools used:* ${e(oneLine(feedback.tools_used.join(", ")))}`,
-    ...TEXT_FIELDS.filter(([field]) => feedback[field]).map(
-      ([field, heading]) => `*${heading}:*\n${quoted(feedback[field] ?? "")}`,
+    .join(" · ");
+}
+
+/** The sender as a person reads them: name and email, or the API key's name. */
+function senderLabel({ identity }: Sender): string {
+  const person = [identity.name, identity.email].filter(Boolean).map((v) => oneLine(v!));
+  if (person.length) return person.join(" · ");
+  if (identity.api_key_name) return `API key "${oneLine(identity.api_key_name)}"`;
+  return identity.kind === "api_key" ? "A project API key" : "An unnamed user";
+}
+
+/** Only an http(s) address with nothing in it that would end a Slack link early. */
+const linkable = (url: string | null): url is string => !!url && /^https?:\/\/[^\s<>|]+$/.test(url);
+
+/** The project, by name linked to its page; its id when the name is unknown. */
+function projectLabel({ identity }: Sender): string {
+  const name = escapeMrkdwn(truncate(oneLine(identity.project_name ?? identity.project_id), 200));
+  return linkable(identity.project_url) ? `<${identity.project_url}|${name}>` : name;
+}
+
+/**
+ * The Slack post: a bold summary, a line classifying it, what the sender wrote
+ * (each field quoted in full, line breaks kept), and who sent it last. `text`
+ * is what notifications and screen readers show.
+ */
+export function slackMessage(
+  feedback: Feedback,
+  sender: Sender,
+): { text: string; blocks: object[] } {
+  const summary = oneLine(feedback.summary);
+  const sections = SLACK_SECTIONS.filter(([field]) => feedback[field]).map(([field, heading]) =>
+    richBlock(richLine(heading, { bold: true }), {
+      type: "rich_text_quote",
+      elements: richText((feedback[field] ?? "").replace(/\r\n?/g, "\n")),
+    }),
+  );
+  const footer = (text: string) => ({ type: "context", elements: [{ type: "mrkdwn", text }] });
+  return {
+    text: escapeMrkdwn(
+      `${TYPE_LABELS[feedback.feedback_type] ?? feedback.feedback_type} feedback: ${truncate(summary, 150)}`,
     ),
-    feedback.github_issue_link && "*The user asked for a public GitHub issue link.*",
-  ];
-  return lines.filter(Boolean).join("\n");
+    blocks: [
+      richBlock(richLine(summary, { bold: true }), richLine(classification(feedback))),
+      ...sections,
+      ...(feedback.github_issue_link
+        ? [richBlock(richLine("Public GitHub issue link requested", { italic: true }))]
+        : []),
+      footer(escapeMrkdwn(senderLabel(sender))),
+      footer(
+        `${escapeMrkdwn(sender.client?.name ? clientLabel(sender.client) : "Unnamed client")} · ${projectLabel(sender)}`,
+      ),
+    ],
+  };
 }
 
 /**
