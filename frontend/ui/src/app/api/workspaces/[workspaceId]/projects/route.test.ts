@@ -17,15 +17,13 @@ vi.mock("next/server", () => ({
   },
 }));
 
-const projectCreateMock = vi.fn();
+const { projectCreateMock, findCreator } = vi.hoisted(() => ({
+  projectCreateMock: vi.fn(),
+  findCreator: vi.fn(),
+}));
 vi.mock("@traceroot/core", () => {
-  const project = { create: (...args: unknown[]) => projectCreateMock(...args) };
-  const workspaceMember = {
-    findFirst: async ({ where }: { where: { workspaceId: string; userId: string } }) =>
-      where.workspaceId === "ws-1" && where.userId === "user-1"
-        ? { id: "m1", user: { email: "creator@example.com" } }
-        : null,
-  };
+  const project = { create: projectCreateMock };
+  const workspaceMember = { findFirst: findCreator };
   return {
     Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
     prisma: {
@@ -65,6 +63,7 @@ function makeParams(workspaceId = "ws-1") {
 
 beforeEach(() => {
   projectCreateMock.mockReset();
+  findCreator.mockReset().mockResolvedValue({ id: "m1", user: { email: "creator@example.com" } });
   requireAuthMock.mockReset();
   requireAuthMock.mockResolvedValue({ user: { id: "user-1" } });
   requireWorkspaceMembershipMock.mockReset();
@@ -82,6 +81,19 @@ describe("POST /api/workspaces/[workspaceId]/projects", () => {
     });
     const res = (await POST(makeRequest({ name: "Checkout" }), makeParams())) as MockResponse;
     expect(res.status).toBe(201);
+    expect(findCreator).toHaveBeenCalledWith({
+      where: {
+        workspaceId: "ws-1",
+        userId: "user-1",
+        user: {
+          OR: [
+            { accounts: { none: {} } },
+            { accounts: { some: { providerId: { not: "agentid" } } } },
+          ],
+        },
+      },
+      select: { id: true, user: { select: { email: true } } },
+    });
     expect(projectCreateMock).toHaveBeenCalledWith({
       data: expect.objectContaining({
         workspaceId: "ws-1",

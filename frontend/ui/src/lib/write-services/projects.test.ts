@@ -162,19 +162,6 @@ describe("createProject", () => {
       provenance: { transport: "public-api" },
     });
     expect(result).toMatchObject({ ok: true, created: true });
-    expect(tx.workspaceMember.findFirst).toHaveBeenCalledWith({
-      where: {
-        workspaceId: "w1",
-        userId: "agent-user",
-        user: {
-          OR: [
-            { accounts: { none: {} } },
-            { accounts: { some: { providerId: { not: "agentid" } } } },
-          ],
-        },
-      },
-      select: { id: true, user: { select: { email: true } } },
-    });
     expect(tx.project.create.mock.calls[0][0].data.alertConfig).toBeUndefined();
   });
 
