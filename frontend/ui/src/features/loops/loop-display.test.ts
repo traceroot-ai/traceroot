@@ -105,13 +105,13 @@ describe("status and outcome wording", () => {
 });
 
 describe("formatLookback", () => {
-  it("reads hours as days and hours", () => {
+  it("reads whole days from 2 days up, hours otherwise", () => {
     expect(formatLookback(1)).toBe("1 hour");
     expect(formatLookback(5)).toBe("5 hours");
-    expect(formatLookback(24)).toBe("1 day");
-    expect(formatLookback(25)).toBe("1 day 1 hour");
-    expect(formatLookback(36)).toBe("1 day 12 hours");
+    expect(formatLookback(24)).toBe("24 hours");
+    expect(formatLookback(36)).toBe("36 hours");
     expect(formatLookback(48)).toBe("2 days");
+    expect(formatLookback(167)).toBe("167 hours");
     expect(formatLookback(168)).toBe("7 days");
   });
 });

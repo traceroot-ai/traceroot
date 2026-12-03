@@ -5,7 +5,6 @@ import {
   type LoopSchedule,
   type LoopStatus,
 } from "@traceroot/core/loops/pure";
-import { formatDuration } from "date-fns";
 import type { AlertTone } from "@/features/alerts/components/alert-display";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -43,9 +42,11 @@ export function scheduleZoneTitle(schedule: LoopSchedule): string | undefined {
   return schedule.kind === "interval" ? undefined : `Runs on ${schedule.timezone} time`;
 }
 
-/** A loop's lookback in words: "5 hours", "1 day", "1 day 12 hours". */
-export const formatLookback = (hours: number) =>
-  formatDuration({ days: Math.floor(hours / 24), hours: hours % 24 });
+/** A loop's lookback in words: whole days from 2 days up ("7 days"), hours otherwise ("36 hours"). */
+export function formatLookback(hours: number): string {
+  if (hours >= 48 && hours % 24 === 0) return `${hours / 24} days`;
+  return hours === 1 ? "1 hour" : `${hours} hours`;
+}
 
 /** How far off a run is: "in 45m", "in 3h 20m", "in 2d"; "due now" once its time has passed. */
 export function nextRunLabel(at: Date, now: Date): string {
