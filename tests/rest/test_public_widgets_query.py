@@ -165,6 +165,20 @@ def test_a_window_entirely_before_retention_is_422_naming_retention():
 
 
 @respx.mock
+def test_offset_bound_past_datetime_range_is_not_a_500():
+    """0001-01-01T00:00+01:00 overflows astimezone(UTC); it clamps like the naive form."""
+    _mock_key_auth()
+    body = {
+        "spec": SPEC,
+        "start_time": "0001-01-01T00:00:00+01:00",
+        "end_time": "2026-06-08T00:00:00Z",
+    }
+    resp, run = _post(body, KEY_HEADER)
+    assert resp.status_code == 200, resp.text
+    assert run.call_args.kwargs["start_time"] == datetime.min.replace(tzinfo=UTC)
+
+
+@respx.mock
 def test_an_unexpected_engine_failure_is_a_500_with_a_generic_detail():
     _mock_key_auth()
     with patch(
