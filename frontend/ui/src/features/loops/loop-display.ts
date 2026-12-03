@@ -42,6 +42,17 @@ export function scheduleZoneTitle(schedule: LoopSchedule): string | undefined {
   return schedule.kind === "interval" ? undefined : `Runs on ${schedule.timezone} time`;
 }
 
+/** A loop's lookback in words: "5 hours", "1 day", "1 day 12 hours". */
+export function formatLookback(hours: number): string {
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  const parts = [
+    days > 0 ? `${days} ${days === 1 ? "day" : "days"}` : "",
+    rest > 0 || days === 0 ? `${rest} ${rest === 1 ? "hour" : "hours"}` : "",
+  ];
+  return parts.filter(Boolean).join(" ");
+}
+
 /** How far off a run is: "in 45m", "in 3h 20m", "in 2d"; "due now" once its time has passed. */
 export function nextRunLabel(at: Date, now: Date): string {
   const minutes = Math.round((at.getTime() - now.getTime()) / 60_000);

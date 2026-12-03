@@ -121,6 +121,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     instructions: "compare releases",
     schedule: { kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" },
     dryRun: true,
+    lookbackHours: 36,
     model: null,
     provider: null,
     source: null,
@@ -156,8 +157,7 @@ describe("create", () => {
         template: "coding-agents",
       }),
     );
-    // The server sets a new loop's lookback.
-    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("lookbackHours");
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 168 });
   });
 
   it("drops the default-model hint once another model is picked", () => {
@@ -257,8 +257,9 @@ describe("create", () => {
       "where this project's model spend is going",
     );
     submit();
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ template: "cost-drivers" }));
-    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("lookbackHours");
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ template: "cost-drivers", lookbackHours: 168 }),
+    );
   });
 
   it("needs instructions for every loop, templated or Custom, and says so", () => {
@@ -477,8 +478,11 @@ describe("edit", () => {
     expect(screen.queryByText("Template", { selector: "span" })).toBeNull();
     submit();
     const values = onSubmit.mock.calls[0][0];
-    expect(values).toMatchObject({ template: "coding-agents", instructions: "mine" });
-    expect(values).not.toHaveProperty("lookbackHours");
+    expect(values).toMatchObject({
+      template: "coding-agents",
+      instructions: "mine",
+      lookbackHours: 36,
+    });
   });
 
   it("labels the save button for an edit", () => {
@@ -523,5 +527,48 @@ describe("loopModelDefaults", () => {
     expect(d.loopDefault).toBeNull();
     expect(d.agentDefault).toMatchObject({ model: "gpt-5.5" });
     expect(loopModelDefaults(undefined)).toEqual({ loopDefault: null, agentDefault: null });
+  });
+});
+
+describe("lookback", () => {
+  const field = () => screen.getByLabelText("Lookback hours") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+
+  it("starts a new loop on 7 days and says what it reads", () => {
+    setup();
+    expect(field().value).toBe("168");
+    expect(screen.getByText("= 7 days")).toBeTruthy();
+    expect(
+      screen.getByText("Each run reads the traces from this far back, up to 7 days."),
+    ).toBeTruthy();
+  });
+
+  it("sends the hours typed, read out in days", () => {
+    const onSubmit = setup();
+    type("36");
+    expect(screen.getByText("= 1 day 12 hours")).toBeTruthy();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
+  });
+
+  it("reads out nothing under a day", () => {
+    setup();
+    type("5");
+    expect(screen.queryByText(/^= /)).toBeNull();
+  });
+
+  it.each([
+    ["0", "lookbackHours must be between 1 and 168"],
+    ["169", "lookbackHours must be between 1 and 168"],
+    ["1.5", "lookbackHours must be a whole number"],
+  ])("refuses %s in the route's words and blocks Save", (value, message) => {
+    const onSubmit = setup({ loop: loop() });
+    type(value);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText(/^= /)).toBeNull();
+    const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
