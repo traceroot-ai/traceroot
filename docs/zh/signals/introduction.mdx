@@ -55,7 +55,7 @@ signal 在任何状态下都会继续收集新的 finding。[通知](/zh/detecto
 脚本可以通过公开 API 读取 signal 并修改它们的状态：
 
 - `GET /api/v1/public/signals` 列出项目的 signal，最新的排在前面。可以按 `status` 或 `detector_id` 筛选。已合并的 signal 不在其中。
-- `GET /api/v1/public/signals/{signal_id}` 返回一个 signal，并在 `recent_hits` 里给出它最近命中的最多 20 条 trace，按 trace 开始时间从新到旧排列。每次命中都带有 `trace_id`、`finding_id` 和 `trace_start_time`，并且只列出套餐保留期之内的 trace。已合并的 signal 会在 `merged_into_id` 里给出它并入的那个 signal。
+- `GET /api/v1/public/signals/{signal_id}` 返回一个 signal，并在 `recent_hits` 里给出它最近命中的最多 20 条 trace，按 trace 开始时间从新到旧排列。每次命中都带有 `trace_id`、`finding_id` 和 `trace_start_time`，并且只列出套餐保留期之内的 trace。对于 detector 的 signal，用 `GET /api/v1/public/detectors/findings/{finding_id}` 读取这次命中的 finding。对于 loop 的 signal，`finding_id` 为 null：loop 的 finding 不是 detector finding，所以要用 `GET /api/v1/public/traces/{trace_id}` 打开这次命中的 trace。已合并的 signal 会在 `merged_into_id` 里给出它并入的那个 signal。
 - `PATCH /api/v1/public/signals/{signal_id}/status` 解决或重新打开一个 signal。解决时需要 `reason`（`fixed_elsewhere`、`fixed_by_pr`、`already_fixed_before` 或 `other`），选 `other` 时还需要 `note`。传入 `expected_status`，可以在你读取之后有人改过状态的情况下拒绝这次修改。
 
 [traceroot CLI](/zh/cli/get-started) 目前还没有这些 signal 命令。

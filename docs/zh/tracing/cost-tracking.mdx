@@ -158,6 +158,32 @@ traceroot 会从已插桩的 LLM 调用里采集 token 用量。只要上报的 
   在 TypeScript 里，使用 `input`、`output`、`cacheRead`、`cacheWrite` 和 `total`。
 </Note>
 
+## usage 计数如何合并
+
+在 Python 里，`update_current_span(usage=...)` 和插桩库写入的计数是分开存储的。traceroot 按下面的顺序读取一个 span 的 token 计数：
+
+- 如果插桩库提供了输入或输出 token 计数，例如 OpenInference 的 `llm.token_count.prompt` 和 `llm.token_count.completion`，或者 OpenTelemetry GenAI 的 `gen_ai.usage.input_tokens` 和 `gen_ai.usage.output_tokens`，整个 span 都使用这些计数，你上报的 usage 会被忽略，缓存计数也一样。
+- 否则使用你上报的 usage，前提是其中包含输入或输出 token。只有缓存或推理计数的 usage 会被忽略。
+
+一个 span 的所有计数都通过同一个渠道上报：要么用插桩库，要么用 `update_current_span`，不要分在两边。
+
+在 TypeScript 里，`updateCurrentSpan` 会把你上报的计数写成同样的 OpenInference `llm.token_count.*` 属性，所以它们就是插桩计数，会被直接使用。
+
+只有带模型名称的 span 才会统计 usage。普通 OpenTelemetry span 可以把模型名称放在 `llm.model_name` 或 `gen_ai.request.model` 里。
+
+### 来自普通 OpenTelemetry 的 span
+
+如果你用自己的 OpenTelemetry tracer 发出 span，请在模型名称旁边设置这些 OpenInference 属性：
+
+| 计数 | 属性 |
+| --- | --- |
+| 输入 | `llm.token_count.prompt` |
+| 输出 | `llm.token_count.completion` |
+| 缓存读取 | `llm.token_count.prompt_details.cache_read` |
+| 缓存写入 | `llm.token_count.prompt_details.cache_write` |
+
+`llm.token_count.prompt` 是包含缓存 token 在内的总输入。traceroot 会从中减去缓存读取和缓存写入的计数，得到未缓存的输入，所以不要上报已经减过的输入计数。
+
 ## 直接上报成本
 
 如果你已经知道一次调用花了多少钱（比如协议价、网关的账单，或者没有价格条目的模型），可以和 usage 一起上报：

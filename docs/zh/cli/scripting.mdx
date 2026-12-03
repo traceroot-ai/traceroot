@@ -26,7 +26,7 @@ API key 不能[列出工作空间或项目，也不能修改资源](/zh/cli/auth
 
 ## JSON 输出
 
-加上 `--json` 后，命令会向 stdout 写入一个 JSON 文档。如果命令失败，stdout 为空，stderr 会收到 `{"error":{"code":"...","message":"..."}}`。
+加上 `--json` 后，命令会向 stdout 写入一个 JSON 文档。如果命令失败，stdout 为空，stderr 会收到 `{"error":{"code":"...","message":"..."}}`。命令成功时，stderr 也可能带有纯文本提示，所以要逐行读取，就像下面第二个示例那样。
 
 有三条命令不一样。`doctor` 和 `setup doctor` 把报告写到 stdout，有检查项失败时以退出码 1 退出。`setup` 每行写一个 JSON 事件，最后是一个带有 `ok` 和 `data.trace_url` 的 `result` 事件。如果它失败了，`result` 会带一个 `error`，使用的是 setup 自己的错误码。除非这次运行根本没有开始，stderr 不会收到 JSON 错误，不过进度文本仍然会写到那里。不加 `--json` 时，它的所有消息都写到 stderr，包括第一条 trace 的链接。
 
@@ -42,7 +42,7 @@ API key 不能[列出工作空间或项目，也不能修改资源](/zh/cli/auth
 
 ```bash
 traceroot traces list --since 1h --json | jq -r '.data[] | select(.error_count > 0) | .trace_id'
-traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -r '.error.code'
+traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .error.code // empty'
 ```
 
 ## 退出码
