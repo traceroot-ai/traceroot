@@ -41,15 +41,18 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
+# ClickHouse ignores any argument a view does not declare, so `trace_ids` is safe on
+# both views whether or not they take it, and one constant serves both.
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3)"
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 
 def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, dict]:
     """Render as the gateway would. ``open_bounds`` renders the same query without the
-    time window, which is the reference a bounded query must agree with."""
+    time window or the trace IDs, which is the reference a bounded query must agree with."""
     if not open_bounds:
         return rewriter.scope_and_render(sql, project)
     with pytest.MonkeyPatch.context() as mp:
