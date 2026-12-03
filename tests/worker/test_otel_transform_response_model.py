@@ -70,6 +70,13 @@ def test_span_without_a_response_model_does_no_extra_lookup():
     assert span["_lookups"] == ["gpt-4o"]
 
 
+def test_span_whose_response_model_matches_the_request_does_no_extra_lookup():
+    span = _transform(_usage_span("gpt-4o", "gpt-4o"))
+
+    assert span["cost"] == pytest.approx(1000 * GPT_4O["input"] + 500 * GPT_4O["output"])
+    assert span["_lookups"] == ["gpt-4o"]
+
+
 def test_estimated_usage_is_priced_from_the_response_model():
     text = "What is the weather in Tokyo and San Francisco today? " * 10
     span = _transform(
