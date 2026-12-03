@@ -112,9 +112,10 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
       </div>
     );
   }
-  // A failed background refetch must not hide settings that are already loaded.
-  if (error && !data) {
-    const forbidden = error instanceof ApiError && error.status === 403;
+  // A failed background refetch must not hide settings that are already loaded,
+  // except a 403: someone who lost admin access must stop seeing the URL.
+  const forbidden = error instanceof ApiError && error.status === 403;
+  if (error && (!data || forbidden)) {
     return (
       <div className="border-t border-border px-4 py-3">
         {header}

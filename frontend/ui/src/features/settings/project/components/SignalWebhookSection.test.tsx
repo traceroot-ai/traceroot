@@ -195,6 +195,20 @@ describe("SignalWebhookSection", () => {
     );
   });
 
+  it("stops showing the settings when a refetch says access was lost (403)", async () => {
+    api.getSignalWebhook.mockResolvedValueOnce({
+      enabled: true,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    await screen.findByLabelText("Webhook URL");
+    api.getSignalWebhook.mockRejectedValue(new ApiError(403, "Requires ADMIN role or higher"));
+    await client.refetchQueries({ queryKey: ["signal-webhook", "p1"] });
+    expect(await screen.findByText(/Only workspace admins/)).toBeTruthy();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+  });
+
   it("has no close button on the one-time secret dialog", async () => {
     api.saveSignalWebhook.mockResolvedValue({
       enabled: true,
