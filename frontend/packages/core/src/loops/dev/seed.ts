@@ -617,7 +617,7 @@ function transcript(
     {
       ...base,
       role: "user",
-      content: `Run the "${spec.name}" loop. Look back 24 hours.`,
+      content: `Run the "${spec.name}" loop. Look back ${LOOP_LIMITS.defaultLookbackHours} hours.`,
       createTime: step(0),
     },
     {
