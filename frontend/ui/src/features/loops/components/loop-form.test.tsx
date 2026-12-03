@@ -155,9 +155,9 @@ describe("create", () => {
         provider: "OpenAI",
         source: "system",
         template: "coding-agents",
+        lookbackHours: 168,
       }),
     );
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 168 });
   });
 
   it("drops the default-model hint once another model is picked", () => {

@@ -80,8 +80,10 @@ describe("createLoopSchema", () => {
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 169 }).success).toBe(false);
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 168 }).success).toBe(true);
   });
+});
 
-  it("defaults the lookback to the Prisma column default, which cannot import the constant", () => {
+describe("LOOP_LIMITS.defaultLookbackHours", () => {
+  it("matches the Prisma column default, which cannot import the constant", () => {
     const schemaPath = path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
       "../../../prisma/schema.prisma",
