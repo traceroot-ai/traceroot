@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { SectionBox } from "@/features/dashboards/components/SectionBox";
+import { FieldLabel, SectionBox } from "@/features/dashboards/components/SectionBox";
 import {
   ModelSelector,
   type ModelSelection,
@@ -237,30 +237,28 @@ export function LoopForm({
 
       <SectionBox label="Lookback">
         <div className="p-4">
-          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <Input
-              type="number"
-              value={lookbackDraft}
-              onChange={(e) => setLookbackDraft(e.target.value)}
-              aria-label="Lookback hours"
-              aria-invalid={lookback.problem !== null || undefined}
-              min={1}
-              max={LOOP_LIMITS.maxLookbackHours}
-              step="1"
-              className="h-7 w-24 text-[13px]"
-            />
-            <span>hours</span>
-            {lookback.hours !== null && lookback.hours >= 24 && (
-              <span>= {formatLookback(lookback.hours)}</span>
-            )}
-          </div>
+          <FieldLabel>Read the last (hours)</FieldLabel>
+          <Input
+            type="number"
+            value={lookbackDraft}
+            onChange={(e) => setLookbackDraft(e.target.value)}
+            aria-label="Lookback hours"
+            aria-invalid={lookback.problem !== null || undefined}
+            min={1}
+            max={LOOP_LIMITS.maxLookbackHours}
+            step="1"
+            className="h-7 text-[13px]"
+          />
           <p className="mt-1.5 text-[12px] text-muted-foreground">
-            Each run reads the traces from this far back, up to{" "}
-            {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
+            {lookback.problem ? (
+              <span className="text-destructive">{lookback.problem}</span>
+            ) : (
+              <>
+                Each run reads the traces from this far back, up to{" "}
+                {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
+              </>
+            )}
           </p>
-          {lookback.problem && (
-            <p className="mt-1 text-[12px] text-destructive">{lookback.problem}</p>
-          )}
         </div>
       </SectionBox>
 
