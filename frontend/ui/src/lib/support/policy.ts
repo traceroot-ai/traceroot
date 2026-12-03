@@ -24,6 +24,13 @@ export function impersonationDenial(
   // keys on the next agent request. Neither staff tier may manage credentials.
   if (/^\/api\/workspaces\/[^/]+\/model-providers(\/|$)/.test(path) && !isRead(method))
     return "Provider credentials are unavailable while impersonating";
+  // The signal webhook sends every digest to its URL, and the first save returns
+  // the signing secret, so neither staff tier may change it.
+  if (
+    /^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/signal-webhook(\/|$)/.test(path) &&
+    !isRead(method)
+  )
+    return "Webhook settings are unavailable while impersonating";
   if (role !== "admin" && !isRead(method)) return "Read-only while impersonating";
   return null;
 }

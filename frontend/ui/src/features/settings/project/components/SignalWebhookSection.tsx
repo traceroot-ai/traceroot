@@ -153,6 +153,11 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
         endpoints only; redirects are not followed. There are no retries in this version: if the
         endpoint is down, that window is not sent again.
       </p>
+      {!url.trim() && saved.url && (
+        <p className="mt-1 text-[12px] text-muted-foreground">
+          Enter a URL to save, or use Remove to delete the webhook.
+        </p>
+      )}
       {hasSaved && (
         <p className="mt-1 text-[12px] text-muted-foreground">
           Signing secret: <span className="font-mono">trwhsec_…{saved.secret_last4}</span> (shown
@@ -165,7 +170,7 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
           className="min-w-[5.5rem]"
           aria-label="Save webhook"
           onClick={() => save.mutate()}
-          disabled={!workspaceId || save.isPending || !isDirty}
+          disabled={!workspaceId || save.isPending || !isDirty || !url.trim()}
         >
           {save.isPending ? "Saving..." : "Save"}
         </Button>
@@ -205,7 +210,11 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
       )}
 
       <Dialog open={secret !== null} onOpenChange={(open) => !open && setSecret(null)}>
-        <DialogContent>
+        <DialogContent
+          // The secret is shown once: only the button closes it, so a stray click does not lose it.
+          onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
           <DialogHeader>
             <DialogTitle>Webhook signing secret</DialogTitle>
             <DialogDescription>

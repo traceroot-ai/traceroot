@@ -100,8 +100,21 @@ describe("support policy", () => {
       ["/api/workspaces/w/model-providers/p", "PATCH"],
       ["/api/workspaces/w/model-providers/p", "DELETE"],
       ["/api/workspaces/w/model-providers", "POST"],
+      ["/api/workspaces/w/projects/p/signal-webhook", "PUT"],
+      ["/api/workspaces/w/projects/p/signal-webhook", "DELETE"],
+      ["/api/workspaces/w/projects/p/signal-webhook/test", "POST"],
     ])
       expect(impersonationDenial(path, method, role)).toBeTruthy();
+  });
+  it("denies webhook writes to admin staff too, and still allows the read", () => {
+    const path = "/api/workspaces/w/projects/p/signal-webhook";
+    expect(impersonationDenial(path, "PUT", "admin")).toBe(
+      "Webhook settings are unavailable while impersonating",
+    );
+    expect(impersonationDenial(`${path}/test`, "POST", "admin")).toBe(
+      "Webhook settings are unavailable while impersonating",
+    );
+    expect(impersonationDenial(path, "GET", "admin")).toBeNull();
   });
   it("still permits masked provider reads", () => {
     expect(impersonationDenial("/api/workspaces/w/model-providers", "GET", "support")).toBeNull();

@@ -124,6 +124,38 @@ describe("SignalWebhookSection", () => {
     expect((screen.getByLabelText("Send test") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("does not let an emptied url be saved, and says how to remove the webhook", async () => {
+    api.getSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    const input = await screen.findByLabelText("Webhook URL");
+    await waitFor(() => expect((input as HTMLInputElement).value).not.toBe(""));
+    fireEvent.change(input, { target: { value: "" } });
+    expect((screen.getByLabelText("Save webhook") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/use Remove to delete the webhook/)).toBeTruthy();
+    expect(api.saveSignalWebhook).not.toHaveBeenCalled();
+  });
+
+  it("keeps the secret dialog open when the user presses Escape", async () => {
+    api.saveSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+      secret: "trwhsec_FULLSECRET",
+    });
+    renderIt();
+    fireEvent.change(await screen.findByLabelText("Webhook URL"), {
+      target: { value: "https://hooks.example.com/in" },
+    });
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    await screen.findAllByText("trwhsec_FULLSECRET");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.getAllByText("trwhsec_FULLSECRET").length).toBeGreaterThan(0);
+  });
+
   it("shows a server refusal of the url", async () => {
     api.saveSignalWebhook.mockRejectedValue(
       new ApiError(400, "The URL must be a public https address without a username or password."),
