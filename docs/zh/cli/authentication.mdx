@@ -11,7 +11,7 @@ description: traceroot CLI 如何选择凭证、项目和 host，以及它会读
 | 列出工作空间和项目 | 可以 | 不可以 |
 | 创建、修改或删除工作空间、项目、detector、告警、仪表盘或组件 | 可以，前提是你的[角色](/zh/getting-started/concepts#角色)允许 | 不可以 |
 
-被拒绝的命令以退出码 3 退出。`TRACEROOT_TOKEN` 存放的是 session token，效果等同于浏览器登录。如果它的值以 `tr-` 或 `tr_` 开头，就会被当作 API key。session token 从哪里来，见 [API 认证](/zh/api-reference/authentication#会话令牌和-cli-访问令牌)。
+被拒绝的命令以退出码 3 退出。`TRACEROOT_TOKEN` 存放的是会话令牌，效果等同于浏览器登录。如果它的值以 `tr-` 或 `tr_` 开头，就会被当作 API key。会话令牌从哪里来，见 [API 认证](/zh/api-reference/authentication#会话令牌和-cli-访问令牌)。
 
 ## login 做了什么
 
@@ -19,7 +19,7 @@ description: traceroot CLI 如何选择凭证、项目和 host，以及它会读
 
 | 胜出的凭证 | `login` 的行为 |
 | :- | :- |
-| 没有凭证，或者 `TRACEROOT_TOKEN` 里是 session token | 运行浏览器登录并保存会话 |
+| 没有凭证，或者 `TRACEROOT_TOKEN` 里是会话令牌 | 运行浏览器登录并保存会话 |
 | 来自 `--api-key`、`--env-file`、`TRACEROOT_API_KEY` 或 `./.env` 的 key，或者 `TRACEROOT_TOKEN` 里以 `tr-` 或 `tr_` 开头的值 | 检查这个 key，然后把它和 host 保存到 `./.traceroot/config.json`。不打开浏览器 |
 | 已保存的会话，或者 `./.traceroot/config.json` 里的 key | 提示你已经登录。在终端里，它会问你是否重新登录。其他情况下它以退出码 0 退出，不做任何修改；如果已保存的会话已经失效，则会开始一次新的登录 |
 
@@ -30,7 +30,7 @@ description: traceroot CLI 如何选择凭证、项目和 host，以及它会读
 `traceroot logout` 的行为同样取决于凭证：
 
 - **已保存的会话**：吊销并删除它。之后 `./.traceroot/config.json` 里的 key 会接替生效，所以要再运行一次 `logout` 把它也删掉。如果吊销失败，会话会保留，命令以退出码 5 退出。
-- **`TRACEROOT_TOKEN` 里的 session token**：吊销这个会话。变量需要你自己取消设置。
+- **`TRACEROOT_TOKEN` 里的会话令牌**：吊销这个会话。变量需要你自己取消设置。
 - **`./.traceroot/config.json` 里的 key**：删除这个 key。
 - **其他任何 key**：不做任何修改。请自己删除它。
 
@@ -80,7 +80,7 @@ API key 自带它所属的项目，所以用 key 时读取命令会忽略上面�
 | 变量 | 作用 |
 | :- | :- |
 | `TRACEROOT_API_KEY` | 项目 API key |
-| `TRACEROOT_TOKEN` | session token。以 `tr-` 或 `tr_` 开头的值会被当作 API key |
+| `TRACEROOT_TOKEN` | 会话令牌。以 `tr-` 或 `tr_` 开头的值会被当作 API key |
 | `TRACEROOT_HOST_URL` | API host |
 | `TRACEROOT_AUTH_URL` | Auth host |
 | `TRACEROOT_PROJECT_ID` | 浏览器登录使用的项目 |

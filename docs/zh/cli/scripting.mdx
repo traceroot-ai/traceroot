@@ -22,7 +22,7 @@ echo "$findings" | jq -e '.count == 0'
 
 CLI 调用失败时，脚本会带着 CLI 自己的[退出码](#退出码)停下，所以你可以区分认证失败（3）和网络失败（5）。有 finding 时 `jq -e` 以退出码 1 退出。
 
-API key 不能[列出工作空间或项目，也不能修改资源](/zh/cli/authentication#浏览器登录与-api-key)。要做这些操作，请把一个 [session token](/zh/api-reference/authentication#会话令牌和-cli-访问令牌) 存成 secret，并把 `TRACEROOT_TOKEN` 设置成它。它以你的账户身份操作，和浏览器登录一样需要指定[项目](/zh/cli/authentication#选择项目)，连续 7 天不使用就会失效。`setup` 的用法见[无提示运行](/zh/cli/get-started#无提示运行)。
+API key 不能[列出工作空间或项目，也不能修改资源](/zh/cli/authentication#浏览器登录与-api-key)。要做这些操作，请把一个[会话令牌](/zh/api-reference/authentication#会话令牌和-cli-访问令牌) 存成 secret，并把 `TRACEROOT_TOKEN` 设置成它。它以你的账户身份操作，和浏览器登录一样需要指定[项目](/zh/cli/authentication#选择项目)，连续 7 天不使用就会失效。`setup` 的用法见[无提示运行](/zh/cli/get-started#无提示运行)。
 
 ## JSON 输出
 
