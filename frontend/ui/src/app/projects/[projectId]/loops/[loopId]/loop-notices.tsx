@@ -58,7 +58,7 @@ export function loopNotices({
   if (loop) {
     notes.push({
       tone: "note",
-      content: `Each run reads the last ${formatLookback(loop.lookbackHours)}.`,
+      content: `Each run looks at traces from the last ${formatLookback(loop.lookbackHours)}.`,
     });
   }
   if (linkedRun && !linkedRun.sessionId) {

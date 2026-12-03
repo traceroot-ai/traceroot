@@ -531,15 +531,14 @@ describe("loopModelDefaults", () => {
 });
 
 describe("lookback", () => {
+  const LOOKBACK_RULE = "Lookback must be a whole number of hours from 1 to 168";
   const field = () => screen.getByLabelText("Lookback hours") as HTMLInputElement;
   const type = (value: string) => fireEvent.change(field(), { target: { value } });
 
   it("starts a new loop on 7 days and says what it reads", () => {
     setup();
     expect(field().value).toBe("168");
-    expect(
-      screen.getByText("Each run reads the traces from this far back, up to 7 days."),
-    ).toBeTruthy();
+    expect(screen.getByText("How far back each run looks for traces, up to 7 days.")).toBeTruthy();
   });
 
   it("sends the hours typed", () => {
@@ -549,17 +548,52 @@ describe("lookback", () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
   });
 
-  it.each([
-    ["0", "lookbackHours must be between 1 and 168"],
-    ["169", "lookbackHours must be between 1 and 168"],
-    ["1.5", "lookbackHours must be a whole number"],
-  ])("refuses %s in the route's words and blocks Save", (value, message) => {
+  it.each(["0", "169", "1.5"])("refuses %s in the route's words and blocks Save", (value) => {
     const onSubmit = setup({ loop: loop() });
     type(value);
-    expect(screen.getByText(message).className).toContain("text-destructive");
+    expect(screen.getByText(LOOKBACK_RULE).className).toContain("text-destructive");
     const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     submit();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed lookback when the template changes", () => {
+    const onSubmit = setup();
+    type("48");
+    for (const name of ["Cost drivers", "Custom", "Coding agents"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(field().value).toBe("48");
+    }
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      template: "coding-agents",
+      lookbackHours: 48,
+    });
+  });
+
+  it("sends the 7-day default for a Custom loop", () => {
+    const onSubmit = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Timeouts" } });
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Find timeouts" } });
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ template: null, lookbackHours: 168 });
+  });
+
+  it("starts an edit from the stored lookback and saves a change", () => {
+    const onSubmit = setup({ loop: loop({ lookbackHours: 24 }) });
+    expect(field().value).toBe("24");
+    type("72");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 72 });
+  });
+
+  it("points the field at its error", () => {
+    setup();
+    type("169");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    const id = field().getAttribute("aria-describedby");
+    expect(document.getElementById(id!)?.textContent).toBe(LOOKBACK_RULE);
   });
 });
