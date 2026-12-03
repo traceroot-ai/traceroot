@@ -10,7 +10,7 @@ The traceroot Agent investigates failures using trace data. Connect your reposit
 1. **Examine the trace** — reviews error spans, call hierarchy, input/output data, and timing
 2. **Clone the repo** — checks access and clones the Git ref recorded in the trace. If the trace names a repository but omits the ref, the agent reads its default branch.
 3. **Read the source** — uses span locations, function names, or error messages to find the relevant code.
-4. **Report the root cause** — explains what the trace establishes. When the agent reads the default branch because the ref is missing, it names the branch and commit it inspected. Code matches from that version are leads to verify against the deployment.
+4. **Report the root cause** — explains what the trace establishes and cites the commit inspected. A matching commit SHA in the trace identifies the deployed code. A branch or tag may have moved since the failure. When the trace records a branch or tag, or omits the ref, the report names the branch or tag and the commit it inspected, marks the deployed version as unknown, and treats matching code as a lead to verify.
 
 ## Sandbox Isolation
 

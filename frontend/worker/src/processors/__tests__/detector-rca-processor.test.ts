@@ -1100,7 +1100,7 @@ describe("signal RCAs", () => {
     );
     expect(body.message).toContain("Output one section per hit");
     expect(body.message).toContain("omit ref to inspect the default branch");
-    expect(body.message).toContain("Source citation from this trace");
+    expect(body.message).toContain("Source citation returned by git_clone for this trace");
     expect(body.message).toContain('"Insufficient evidence"');
     expect(body.message).not.toContain("shared across these findings");
     expect(finishFindingIfLatestMock).toHaveBeenCalledWith(

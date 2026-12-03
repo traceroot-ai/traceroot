@@ -147,11 +147,7 @@ export function createDownloadTracesTool(
           const { dir, spanCount, gitContext } = r.value;
           lines.push(`✓ ${traceId} → ${dir}/ (${spanCount} spans)`);
           if (gitContext) {
-            const citation = gitContext.git_ref?.trim()
-              ? "<file>:<verified line> at <checked-out commit> (ref recorded by this trace)"
-              : "<file> (<function>) on <branch>@<commit> (deployed version unknown, verify against the deployment)";
             lines.push(`    Git context from trace.jsonl: ${JSON.stringify(gitContext)}`);
-            lines.push(`    Source citation: ${citation}`);
           }
           lines.push(`    cat ${dir}/tree.json | jq .`);
           lines.push(`    grep '"span_kind":"LLM"' ${dir}/spans.jsonl`);

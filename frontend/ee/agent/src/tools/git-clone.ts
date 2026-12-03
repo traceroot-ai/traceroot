@@ -147,8 +147,27 @@ export function createGitCloneTool(
         };
       }
 
-      // 5. Get commit info
-      const commitInfo = await executor.exec(`cd "${clonePath}" && git log -1 --format="%h %s"`);
+      // A branch can exist only as an origin ref after checkout. Even a name
+      // that matches the commit's hex prefix still identifies a movable ref.
+      const readRef = params.ref
+        ? `if git show-ref --verify --quiet "refs/remotes/origin/$GIT_REF" ||
+              git show-ref --verify --quiet "refs/tags/$GIT_REF"; then
+             echo "$GIT_REF"
+           fi`
+        : "git rev-parse --abbrev-ref HEAD";
+      const commitInfo = await executor.exec(
+        `cd "${clonePath}" && git log -1 --format="%H %s" && ${readRef}`,
+        { env: { GIT_REF: params.ref ?? "" } },
+      );
+      const [commitLine, refName] = commitInfo.stdout.trim().split("\n");
+      const [sha] = commitLine.split(" ");
+      let citation = "not identified (could not verify the checked-out commit)";
+      if (commitInfo.code === 0 && sha) {
+        const pinned = !refName && params.ref && sha.startsWith(params.ref.toLowerCase());
+        citation = pinned
+          ? `<file>:<verified line> at ${sha}`
+          : `<file> (<function>) on ${params.ref ?? refName}@${sha} (deployed version unknown, verify against the deployment)`;
+      }
 
       // 6. Set up gh CLI in sandbox (install + authenticate) so agent can query PRs/issues
       try {
@@ -166,7 +185,7 @@ export function createGitCloneTool(
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  bash: gh pr list --repo ${params.repo} --state merged --limit 5`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.code === 0 ? commitLine : "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\nSource citation: ${citation}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  bash: gh pr list --repo ${params.repo} --state merged --limit 5`,
           },
         ],
         details: undefined,

@@ -4,12 +4,13 @@ import { buildCloneCommand } from "../../executors/git-clone-command.js";
 import { createGitCloneTool, isValidRef, isValidRepo } from "../git-clone.js";
 
 const TOKEN = "ghs_supersecrettoken000000000000000000";
+const INSPECTED_SHA = "abc1234567890123456789012345678901234567";
 
 /**
  * Executor stub that records every exec() command and cloneRepo() call, so the
  * assertions below are about exactly what would reach the sandbox.
  */
-function stubExecutor() {
+function stubExecutor(symbolicRef = "", commitExitCode = 0) {
   const commands: string[] = [];
   const clones: Array<{ url: string; path: string; ref?: string; password?: string }> = [];
   const executor: Executor = {
@@ -18,7 +19,14 @@ function stubExecutor() {
     getWorkspacePath: () => "/workspace",
     exec: vi.fn(async (command: string) => {
       commands.push(command);
-      return { stdout: "abc1234 initial commit", stderr: "", code: 0 };
+      if (command.includes("git log -1")) {
+        return {
+          stdout: `${INSPECTED_SHA} initial commit\n${symbolicRef}\n`,
+          stderr: "",
+          code: commitExitCode,
+        };
+      }
+      return { stdout: "", stderr: "", code: 0 };
     }),
     writeFile: vi.fn(async () => {}),
     readFile: vi.fn(async () => ""),
@@ -56,8 +64,12 @@ function stubTokenFetch() {
   );
 }
 
-async function run(params: { label: string; repo: string; ref?: string }) {
-  const { executor, commands, clones } = stubExecutor();
+async function run(
+  params: { label: string; repo: string; ref?: string },
+  symbolicRef = "",
+  commitExitCode = 0,
+) {
+  const { executor, commands, clones } = stubExecutor(symbolicRef, commitExitCode);
   stubTokenFetch();
   const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
   const result = await tool.execute({} as never, params as never);
@@ -164,6 +176,37 @@ describe("git_clone tool", () => {
     expect(clones).toHaveLength(1);
     expect(clones[0].url).toBe("https://github.com/traceroot-ai/traceroot.git");
     expect(clones[0].ref).toBe("feature/my-branch");
+  });
+
+  it.each([
+    ["release", "release"],
+    ["v1.2.3", "v1.2.3"],
+    [undefined, "main"],
+    [INSPECTED_SHA.slice(0, 7), INSPECTED_SHA.slice(0, 7)],
+  ])(
+    "cites the inspected commit and leaves the deployment unknown for ref %s",
+    async (ref, symbolicRef) => {
+      const { text, clones } = await run(
+        { label: "Source", repo: "acme/payments", ref },
+        symbolicRef,
+      );
+      expect(clones[0].ref).toBe(ref);
+      expect(text).toContain(`${symbolicRef}@${INSPECTED_SHA} (deployed version unknown`);
+    },
+  );
+
+  it.each([INSPECTED_SHA, INSPECTED_SHA.slice(0, 7)])(
+    "cites a matching deployment SHA %s",
+    async (ref) => {
+      const { text } = await run({ label: "Source", repo: "acme/payments", ref });
+      expect(text).toContain(`<file>:<verified line> at ${INSPECTED_SHA}`);
+      expect(text).not.toContain("deployed version unknown");
+    },
+  );
+
+  it("leaves the code location unidentified if Git cannot verify the checkout", async () => {
+    const { text } = await run({ label: "Source", repo: "acme/payments", ref: "release" }, "", 1);
+    expect(text).toContain("Source citation: not identified");
   });
 
   it("reports a clone failure with the token redacted", async () => {

@@ -345,15 +345,15 @@ output, metadata, git_source_file, git_source_line, git_source_function
    - PR diff: gh pr diff {number} --repo {repo}
 
 5. **Correlate everything:**
-   - If you read source with no git_ref in the trace, cite the file and function, the checked-out branch (git branch --show-current in the clone) and the commit SHA returned by git_clone in Code location.
-     State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
-   - A commit SHA recorded by the trace identifies its deployed revision. Use it to connect telemetry errors to source code and recent changes.
+   - Use the Source citation returned by git_clone for this trace's ref. Fill in only locations you have read.
+   - If the trace records a branch or tag, or omits git_ref, cite the inspected branch or tag and its actual commit. State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
+   - When the trace records a commit SHA that matches the checkout, use that revision to connect telemetry errors to source code and recent changes.
      Example: "This error on line 142 started after PR #456 which modified that function."
 
 6. **Before fixing: timeline-based investigation.**
    Only build a regression timeline or create a fix PR when the deployed revision is known. If it is unknown, stop after reporting the RCA.
    Use the trace's timestamp and git_ref to build a timeline of what happened.
-   a. Note the trace timestamp (when the error occurred) and git_ref (what code was running).
+   a. Note the trace timestamp and its deployed commit SHA.
    b. Check commits around that time: git log --oneline --since="2 weeks ago" --until="now" -- path/to/buggy/file
    c. Check PRs merged near the error timestamp: gh pr list --repo {repo} --state merged --limit 20
    d. Search for PRs that touched the buggy file/function: gh pr list --repo {repo} --search "{filename} OR {function_name}"

@@ -24,12 +24,12 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("spans.jsonl");
   });
 
-  it("uses the default branch as RCA evidence when the trace has no git ref", () => {
+  it("uses the inspected source as a lead when the trace has no deployment SHA", () => {
     const prompt = getSystemPrompt({ projectId: "proj-123", traceId: "trace-1" });
     expect(prompt).toContain("whenever trace.jsonl names a git_repo");
     expect(prompt).toContain("If git_ref is missing, null, or blank, omit ref");
-    expect(prompt).toContain("the checked-out branch");
-    expect(prompt).toContain("commit SHA returned by git_clone");
+    expect(prompt).toContain("Source citation returned by git_clone for this trace's ref");
+    expect(prompt).toContain("If the trace records a branch or tag, or omits git_ref");
     expect(prompt).toContain("the deployed version is unknown");
     expect(prompt).toContain("leads to verify against the deployment");
     expect(prompt).toContain(

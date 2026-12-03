@@ -29,7 +29,7 @@ import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 
 const RCA_CODE_LOCATION =
-  '- Code location: [fill in the Source citation from this trace’s download using the source you read and the commit returned by git_clone. If you could not verify a location, write "not identified".]';
+  '- Code location: [fill in the Source citation returned by git_clone for this trace using the source you read. If you could not verify a location, write "not identified".]';
 
 /**
  * The prompt for an RCA started by signals: each listed hit started or reopened
