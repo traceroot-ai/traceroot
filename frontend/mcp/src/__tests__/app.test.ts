@@ -158,10 +158,10 @@ describe("MCP app", () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toMatchObject({ delivered: true });
     expect(toolCalls(fetchImpl)).toHaveLength(0);
-    const posted = JSON.parse(String(slack.mock.calls[0][1]?.body)).text;
-    expect(posted).toContain("Ada (a@x.io)");
+    const posted = JSON.stringify(JSON.parse(String(slack.mock.calls[0][1]?.body)).blocks);
+    expect(posted).toContain("Ada · a@x.io");
     // A 2026-07-28 client names itself on every request.
-    expect(posted).toContain("· project p1 · test-client 0.0.0");
+    expect(posted).toContain("test-client 0.0.0 · p1");
   });
 
   it("calls get_trace end to end with the caller's key and withholds content", async () => {
