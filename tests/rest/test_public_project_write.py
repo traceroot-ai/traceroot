@@ -231,6 +231,26 @@ def test_create_detector_forwards_the_service_role_message():
 
 
 @respx.mock
+def test_create_detector_forwards_the_name_conflict_409():
+    """A name the write service refuses as taken is a 409 with its own message."""
+    _mock_account_auth()
+    _mock_write(
+        DETECTOR_WRITE_URL,
+        {"error": "A detector with this name already exists"},
+        status_code=409,
+    )
+
+    resp = _client().post(
+        "/api/v1/public/detectors",
+        json={"project_id": "proj-1", "name": "loop:d-1", "template": "custom", "prompt": "p"},
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 409
+    assert resp.json() == {"detail": "A detector with this name already exists"}
+
+
+@respx.mock
 def test_create_detector_network_error_is_503():
     """A network error reaching the internal write route fails closed (503)."""
     _mock_account_auth()

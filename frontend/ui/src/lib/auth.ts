@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { after } from "next/server";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { admin, deviceAuthorization, genericOAuth, jwt } from "better-auth/plugins";
@@ -6,6 +7,7 @@ import { prisma } from "@traceroot/core";
 import { env } from "@/env";
 import { DEVICE_CLIENT_IDS } from "@/lib/auth-clients";
 import { generateUserCode } from "@/lib/device-user-code";
+import { mcpOAuthPlugins } from "@/lib/oauth/plugins";
 import { trustedProxyCidrs } from "@/lib/trusted-proxies";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, adminAc } from "better-auth/plugins/admin/access";
@@ -38,6 +40,7 @@ const emailPolicy = signupEmailPolicyHook(isCloud());
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
+    transaction: true,
   }),
 
   secret: env.BETTER_AUTH_SECRET,
@@ -65,7 +68,15 @@ export const auth = betterAuth({
 
   // A reset link does not recover an account with a sign-in identity that
   // never proved the mailbox; see lib/auth-recovery.ts. Read-only.
-  hooks: { before: refuseResetWithUnprovenIdentities },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/change-password") {
+        // Revocation is server policy, even when the caller explicitly opts out.
+        return { context: { body: { ...ctx.body, revokeOtherSessions: true } } };
+      }
+      await refuseResetWithUnprovenIdentities(ctx);
+    }),
+  },
 
   databaseHooks: {
     user: {
@@ -160,6 +171,16 @@ export const auth = betterAuth({
     // the unforgeable per-address bound lives at the edge WAF.
     customRules: {
       "/device/code": { window: 60, max: 10 },
+      // Unauthenticated, and inserts an oauth_clients row on every call, so it
+      // is capped like /device/code above, but higher: a hosted assistant
+      // registers a new client on every fresh connection, and many users of one
+      // assistant reach us from the same few egress addresses.
+      "/oauth2/register": { window: 60, max: 60 },
+      // Code exchanges and refreshes. The provider's own default is 20 a minute
+      // per address, and an assistant's users all refresh from its few egress
+      // addresses, so one busy assistant would be throttled as a whole. A first
+      // value to tune from the logs.
+      "/oauth2/token": { window: 60, max: 120 },
     },
   },
 
@@ -202,6 +223,10 @@ export const auth = betterAuth({
     ...(configuredSocialProviders(env).includes(AGENTID_PROVIDER_ID)
       ? [genericOAuth({ config: [agentIdProvider(env)] })]
       : []),
+    // Lets an assistant connect to the MCP server with a sign-in instead of a
+    // pasted key. Off unless MCP_RESOURCE_URL is set. Its tokens are signed with
+    // the key set above, so the backend verifies them offline the same way.
+    ...(env.MCP_RESOURCE_URL ? mcpOAuthPlugins(env.MCP_RESOURCE_URL) : []),
   ],
 });
 
