@@ -76,6 +76,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     status: "active",
     failureStreak: 0,
     dryRun: false,
+    lookbackHours: 168,
     model: null,
     provider: null,
     source: null,
@@ -262,6 +263,17 @@ describe("Loop detail", () => {
     const bar = screen.getByText(/loop runs are used up/).parentElement!;
     expect(bar.className).toContain("bg-warning-soft");
     expect(within(bar).queryByText(/Dry run|^Paused\./)).toBeNull();
+  });
+
+  it.each([
+    [168, "Each run reads the last 7 days."],
+    [36, "Each run reads the last 1 day 12 hours."],
+  ])("notes a %ih lookback as a muted line", (lookbackHours, text) => {
+    mocks.loop = { data: loop({ lookbackHours }), isLoading: false, error: null };
+    render(<LoopDetailPage />);
+    const note = screen.getByText(text);
+    expect(note.className).toContain("text-muted-foreground");
+    expect(note.className).not.toContain("warning");
   });
 
   it("Run now queues a run, and is replaced by a disabled Run queued while one is active", () => {

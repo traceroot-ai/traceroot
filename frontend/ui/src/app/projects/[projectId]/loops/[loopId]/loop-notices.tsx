@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Loop } from "@/features/loops/hooks/use-loops";
 import type { LoopNotice } from "@/features/loops/components/loop-notice-list";
-import { pauseDetail } from "@/features/loops/loop-display";
+import { formatLookback, pauseDetail } from "@/features/loops/loop-display";
 import type { LoopRunDto } from "@traceroot/core/loops/pure";
 import { LOOP_RUN_QUOTAS, PlanType } from "@traceroot/core";
 
@@ -53,6 +53,12 @@ export function loopNotices({
     notes.push({
       tone: "note",
       content: "Dry run: this loop records a summary for each run and writes no findings.",
+    });
+  }
+  if (loop) {
+    notes.push({
+      tone: "note",
+      content: `Each run reads the last ${formatLookback(loop.lookbackHours)}.`,
     });
   }
   if (linkedRun && !linkedRun.sessionId) {
