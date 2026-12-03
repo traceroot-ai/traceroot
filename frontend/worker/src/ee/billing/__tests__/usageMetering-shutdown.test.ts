@@ -36,11 +36,14 @@ vi.mock("@traceroot/core", () => ({
   isAiRunBlocked: () => false,
   isRcaRunBlocked: () => false,
   isDetectorRunBlocked: () => false,
+  isLoopRunBlocked: () => false,
   findPlanItem: () => undefined,
   DETECTOR_HOSTED_LLM_FREE_THRESHOLD: 100,
+  LOOP_HOSTED_LLM_FREE_THRESHOLD: 30,
   AI_RUN_QUOTAS: { starter: { included: 100 } },
   RCA_RUN_QUOTAS: { starter: { included: 100 } },
   DETECTOR_RUN_QUOTAS: { starter: { included: Infinity } },
+  LOOP_RUN_QUOTAS: { starter: { included: Infinity } },
   EVENT_QUOTAS: { starter: { included: 150_000 } },
 }));
 
@@ -80,6 +83,7 @@ function paidWorkspace(id: string) {
     aiBlocked: false,
     rcaBlocked: false,
     detectorBlocked: false,
+    loopBlocked: false,
     currentUsage: null,
     projects: [{ id: `p_${id}` }],
   };

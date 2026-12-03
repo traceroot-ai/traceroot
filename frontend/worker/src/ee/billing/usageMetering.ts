@@ -51,9 +51,6 @@ function getStripe(): Stripe {
   return stripe;
 }
 
-/**
- * Main billing job - processes all workspaces in a single pass.
- */
 export interface BillingJobOptions {
   /**
    * Read before each workspace. Once true the pass ends there and the next
@@ -64,6 +61,9 @@ export interface BillingJobOptions {
   readonly shouldStop?: () => boolean;
 }
 
+/**
+ * Main billing job - processes all workspaces in a single pass.
+ */
 export async function runBillingJob({ shouldStop }: BillingJobOptions = {}): Promise<void> {
   console.log("[Billing] Starting billing job...");
 
