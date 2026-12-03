@@ -136,7 +136,7 @@ export function LoopForm({
   };
 
   const scheduleError = scheduleProblem(schedule);
-  const lookback = checkLookback(lookbackDraft);
+  const lookbackError = lookbackProblem(lookbackDraft);
   const needsInstructions = instructions.trim().length === 0;
   // A 409 is also the loop limit; only the name collision belongs under the field.
   const isDuplicateName = error instanceof ApiError && error.message === LOOP_NAME_TAKEN;
@@ -155,7 +155,7 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
-      lookbackHours: lookback.hours ?? undefined,
+      lookbackHours: Number(lookbackDraft),
       ...model,
     });
   };
@@ -249,15 +249,15 @@ export function LoopForm({
             value={lookbackDraft}
             onChange={(e) => setLookbackDraft(e.target.value)}
             aria-label="Lookback hours"
-            aria-invalid={lookback.problem !== null || undefined}
+            aria-invalid={lookbackError !== null || undefined}
             min={1}
             max={LOOP_LIMITS.maxLookbackHours}
             step="1"
             className="h-7 text-[13px]"
           />
           <p className="mt-1.5 text-[12px] text-muted-foreground">
-            {lookback.problem ? (
-              <span className="text-destructive">{lookback.problem}</span>
+            {lookbackError ? (
+              <span className="text-destructive">{lookbackError}</span>
             ) : (
               <>
                 Each run reads the traces from this far back, up to{" "}
@@ -302,7 +302,7 @@ export function LoopForm({
             !name.trim() ||
             needsInstructions ||
             scheduleError !== null ||
-            lookback.problem !== null ||
+            lookbackError !== null ||
             // A create needs to know whether the default model is on offer.
             (!editing && !modelChanged && defaults.isPending)
           }
@@ -320,12 +320,8 @@ export function LoopForm({
   );
 }
 
-/** The typed lookback as the route reads it, or its problem in the route's own words. */
-function checkLookback(
-  draft: string,
-): { hours: number; problem: null } | { hours: null; problem: string } {
+/** Why the typed lookback can't be saved, in the route's own words; null when it can. */
+function lookbackProblem(draft: string): string | null {
   const parsed = createLoopSchema.shape.lookbackHours.unwrap().safeParse(Number(draft));
-  return parsed.success
-    ? { hours: parsed.data, problem: null }
-    : { hours: null, problem: parsed.error.issues[0].message };
+  return parsed.success ? null : parsed.error.issues[0].message;
 }
