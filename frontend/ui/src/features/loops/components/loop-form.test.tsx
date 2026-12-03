@@ -537,24 +537,16 @@ describe("lookback", () => {
   it("starts a new loop on 7 days and says what it reads", () => {
     setup();
     expect(field().value).toBe("168");
-    expect(screen.getByText("= 7 days")).toBeTruthy();
     expect(
       screen.getByText("Each run reads the traces from this far back, up to 7 days."),
     ).toBeTruthy();
   });
 
-  it("sends the hours typed, read out in days", () => {
+  it("sends the hours typed", () => {
     const onSubmit = setup();
     type("36");
-    expect(screen.getByText("= 1 day 12 hours")).toBeTruthy();
     submit();
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
-  });
-
-  it("reads out nothing under a day", () => {
-    setup();
-    type("5");
-    expect(screen.queryByText(/^= /)).toBeNull();
   });
 
   it.each([
@@ -564,8 +556,7 @@ describe("lookback", () => {
   ])("refuses %s in the route's words and blocks Save", (value, message) => {
     const onSubmit = setup({ loop: loop() });
     type(value);
-    expect(screen.getByText(message)).toBeTruthy();
-    expect(screen.queryByText(/^= /)).toBeNull();
+    expect(screen.getByText(message).className).toContain("text-destructive");
     const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     submit();
