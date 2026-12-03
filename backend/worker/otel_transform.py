@@ -34,6 +34,7 @@ OTEL JSON structure (camelCase - standard OTLP format):
 import base64
 import json
 import logging
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -113,7 +114,10 @@ def _span_aggregates_child_usage(
     # which nothing else in the pipeline would surface. Narrow on purpose: it costs
     # nothing when the operation name is present, which is the shape observed today.
     return (
-        isinstance(scope_name, str) and scope_name.lower() == "gen_ai" and span_kind != SpanKind.LLM
+        not operation_name
+        and isinstance(scope_name, str)
+        and scope_name.lower() == "gen_ai"
+        and span_kind != SpanKind.LLM
     )
 
 
@@ -157,6 +161,9 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # name is present (the token block is model-gated), so usage reported
         # without traceroot.llm.model is dropped entirely rather than priced.
         "traceroot.llm.usage",
+        # -> cost column (OpenInference caller-reported total). Consumed on any
+        # non-wrapper span, with or without a model name.
+        "llm.cost.total",
     }
 )
 
@@ -194,6 +201,10 @@ def first_present(attrs: dict[str, Any], keys: list[str]) -> Any:
 # magnitude beyond any shipped context window, so nothing legitimate is near it.
 _MAX_PLAUSIBLE_TOKENS = 10**9
 
+# Upper sanity bound for a caller-reported per-call cost (llm.cost.total), in USD.
+# Same Decimal64(9) `cost` column as above: $10^6 stays three orders inside it.
+_MAX_PLAUSIBLE_COST = 10**6
+
 # Matches the filter's MAX_VALUE_LENGTH: a longer value could never be filtered on.
 _MAX_ERROR_TYPE_LENGTH = 1024
 
@@ -218,6 +229,36 @@ def _usable_token_value(value: Any) -> bool:
     except (TypeError, ValueError, OverflowError):
         return False
     return 0 <= parsed <= _MAX_PLAUSIBLE_TOKENS
+
+
+def _usable_cost(value: Any) -> float | None:
+    """Parse a caller-reported total cost (``llm.cost.total``) for the cost column.
+
+    Args:
+        value (Any): Raw OTEL attribute value.
+
+    Returns:
+        float | None: The cost in USD when it is a finite, non-negative number below
+            the plausible bound (zero is kept); None when missing or unusable. A
+            string is unusable even when numeric: the attribute is a number.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        logger.warning("Reported cost is a bool (%r); ignoring it", value)
+        return None
+    if isinstance(value, str):
+        logger.warning("Reported cost is not a usable number (%r); ignoring it", value)
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        logger.warning("Reported cost is not a usable number (%r); ignoring it", value)
+        return None
+    if not math.isfinite(parsed) or not 0 <= parsed < _MAX_PLAUSIBLE_COST:
+        logger.warning("Reported cost %r is out of range; ignoring it", value)
+        return None
+    return parsed
 
 
 def first_present_number(attrs: dict[str, Any], keys: list[str]) -> Any:
@@ -355,7 +396,7 @@ _MANUAL_USAGE_KEYS = (
 )
 
 
-def parse_manual_usage(raw: Any) -> dict[str, int]:
+def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str, int]:
     """Parse the manual usage dict reported via the SDKs' update-span API.
 
     The ``traceroot.llm.usage`` attribute is untrusted wire input: a non-JSON
@@ -370,6 +411,9 @@ def parse_manual_usage(raw: Any) -> dict[str, int]:
     Args:
         raw (Any): The raw attribute value (a JSON string as the SDK writes it,
             or an already-decoded dict).
+        warn_unrecognized (bool): Log the "fields not recognized" warning. Pass
+            False when the caller only inspects the blob and a non-matching
+            shape is expected.
 
     Returns:
         dict[str, int]: The recognized usage fields with non-negative int
@@ -392,7 +436,7 @@ def parse_manual_usage(raw: Any) -> dict[str, int]:
     # yet (audio, image, a new cache variant) reads as if it was never reported.
     # Bounded because the payload is client-controlled.
     unrecognized = sorted(k for k in raw if k not in _MANUAL_USAGE_KEYS)
-    if unrecognized:
+    if unrecognized and warn_unrecognized:
         logger.warning(
             "Manual usage fields %s are not recognized and were ignored; recognized fields are %s",
             unrecognized[:10],
@@ -423,6 +467,42 @@ def parse_manual_usage(raw: Any) -> dict[str, int]:
             continue
         usage[key] = parsed
     return usage
+
+
+def _warn_if_manual_usage_dropped(
+    raw: Any,
+    instrumentor_counts: dict[str, int | None],
+    *,
+    trace_id: str | None,
+    span_id: str | None,
+) -> None:
+    """Warn when instrumentor token counts displaced recognized manual usage fields.
+
+    Instrumentor counts win for the whole span, so a recognized manual field
+    whose value they lack, or report differently, is dropped; this reports
+    which. A 0 counts as a different value: an instrumentor that always writes
+    its cache counts reports 0 on an uncached call. The unrecognized-fields
+    warning stays off because the TypeScript SDK writes a camelCase blob on
+    spans that report usage, next to instrumentor counts.
+
+    Args:
+        raw (Any): The raw ``traceroot.llm.usage`` attribute value.
+        instrumentor_counts (dict[str, int | None]): The instrumentor's value for
+            each of ``_MANUAL_USAGE_KEYS``, ``None`` where it reported none.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
+    """
+    manual_usage = parse_manual_usage(raw, warn_unrecognized=False)
+    dropped = sorted(k for k, v in manual_usage.items() if v > 0 and instrumentor_counts[k] != v)
+    if dropped:
+        logger.warning(
+            "Manual usage fields %s on span %s in trace %s were ignored because "
+            "the span also carries instrumentor token counts, which take "
+            "precedence for the whole span",
+            dropped,
+            span_id,
+            trace_id,
+        )
 
 
 def decode_otel_id(b64_value: str | None) -> str | None:
@@ -813,7 +893,7 @@ def transform_otel_to_clickhouse(
                     span_record["git_source_function"] = git_source_function
 
                 # Extraction priority (first key present/not-None wins):
-                # 1. TraceRoot SDK: user-provided explicit values — highest authority.
+                # 1. traceroot SDK: user-provided explicit values — highest authority.
                 # 2. OpenInference: normalized cross-framework schema (LLM/chain spans).
                 # 3. GenAI semconv: native OTel GenAI attributes (LLM + tool spans).
                 # 4. Framework-specific fallbacks: raw attrs before OpenInference normalization.
@@ -823,7 +903,7 @@ def transform_otel_to_clickhouse(
                 span_input = first_present(
                     span_attrs,
                     [
-                        "traceroot.span.input",  # 1. TraceRoot SDK explicit input
+                        "traceroot.span.input",  # 1. traceroot SDK explicit input
                         "input.value",  # 2. OpenInference normalized input (LLM/chain)
                         "tool.parameters",  # 2. OpenInference tool input (pydantic-ai tool_arguments mapped here)
                         "gen_ai.input.messages",  # 3. GenAI semconv LLM input messages
@@ -834,7 +914,7 @@ def transform_otel_to_clickhouse(
                 span_output = first_present(
                     span_attrs,
                     [
-                        "traceroot.span.output",  # 1. TraceRoot SDK explicit output
+                        "traceroot.span.output",  # 1. traceroot SDK explicit output
                         "output.value",  # 2. OpenInference normalized output (LLM/chain/tool)
                         "gen_ai.output.messages",  # 3. GenAI semconv LLM output messages
                         "gen_ai.tool.call.result",  # 3. GenAI semconv tool-call result
@@ -879,6 +959,12 @@ def transform_otel_to_clickhouse(
                         else None
                     )
                 )
+                # Agent-invocation and step spans stamp aggregate
+                # gen_ai.usage.* totals restating the SUM of their LLM
+                # children — the same wrapper pattern as the raw ai.usage.*
+                # keys gated below, moved into the normalized namespace.
+                # Adopting them prices every token twice.
+                aggregate_wrapper = _span_aggregates_child_usage(scope_name, span_kind, span_attrs)
                 if model_name:
                     span_record["model_name"] = model_name
 
@@ -975,7 +1061,7 @@ def transform_otel_to_clickhouse(
                     # Reasoning tokens (o-series / GPT-5): a SUBSET of output
                     # tokens, already priced at the output rate, so this is
                     # display-only and must NOT feed the cost buckets.
-                    api_reasoning_tokens = first_present(
+                    api_reasoning_tokens = first_present_number(
                         span_attrs,
                         [
                             "llm.token_count.completion_details.reasoning",
@@ -986,15 +1072,6 @@ def transform_otel_to_clickhouse(
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
                         ],
-                    )
-
-                    # Agent-invocation and step spans stamp aggregate
-                    # gen_ai.usage.* totals restating the SUM of their LLM
-                    # children — the same wrapper pattern as the raw ai.usage.*
-                    # keys gated above, moved into the normalized namespace.
-                    # Adopting them prices every token twice.
-                    aggregate_wrapper = _span_aggregates_child_usage(
-                        scope_name, span_kind, span_attrs
                     )
 
                     # Manual usage reported via the SDKs' update-span API
@@ -1035,6 +1112,20 @@ def transform_otel_to_clickhouse(
                                 "output_tokens; ignoring it",
                                 sorted(manual_usage),
                             )
+                    elif not aggregate_wrapper:
+                        _warn_if_manual_usage_dropped(
+                            span_attrs.get("traceroot.llm.usage"),
+                            {
+                                "input_tokens": api_input_tokens,
+                                "output_tokens": api_output_tokens,
+                                "cache_read_tokens": api_cache_read_tokens,
+                                "cache_write_tokens": api_cache_write_tokens,
+                                "cache_write_1h_tokens": api_cache_write_1h_tokens,
+                                "reasoning_tokens": api_reasoning_tokens,
+                            },
+                            trace_id=trace_id,
+                            span_id=span_id,
+                        )
 
                     if not aggregate_wrapper and (
                         api_input_tokens is not None or api_output_tokens is not None
@@ -1161,6 +1252,13 @@ def transform_otel_to_clickhouse(
                         if usage["cost"] is not None:
                             span_record["cost"] = usage["cost"]
 
+                # A reported cost (llm.cost.total) replaces any list price, with or
+                # without a model, so tool and API calls are costed too.
+                if not aggregate_wrapper:
+                    reported_cost = _usable_cost(span_attrs.get("llm.cost.total"))
+                    if reported_cost is not None:
+                        span_record["cost"] = reported_cost
+
                 # Extract metadata
                 # Priority: explicit traceroot.span.metadata > remaining attributes.
                 #
@@ -1188,7 +1286,8 @@ def transform_otel_to_clickhouse(
                     if isinstance(parsed_explicit, str):
                         try:
                             parsed_explicit = json.loads(parsed_explicit)
-                        except (TypeError, ValueError):
+                        # RecursionError: deeply-nested JSON, as in parse_manual_usage.
+                        except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
                         span_record["metadata"] = json.dumps({**parsed_explicit, **span_path_attrs})

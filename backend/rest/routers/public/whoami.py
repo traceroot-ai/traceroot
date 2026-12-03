@@ -3,9 +3,22 @@
 Powers the CLI's `login` (validate + confirm) and `status` commands. Returns
 identity plus both hosts so the CLI stays single-host: ``host`` is the API host
 the client reached, ``ui_base_url`` is where trace links point.
+
+It also reports the key's scope. Scope is otherwise only discoverable by being
+refused, which is the right answer for a route and the wrong one for a decision
+taken before any route is called — a client deciding whether to write a key into
+a file that outlives the run should not have to exercise a privileged endpoint to
+find out whether it is privileged. Reporting it to the key's own holder discloses
+nothing they could not already establish that way.
+
+``/check`` is the MCP server's credential probe: it takes every credential the
+tools take and answers only whether the backend accepts it.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -14,7 +27,7 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.public.deps import KeyStampedAuth
+from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
 from rest.schemas.public import WhoamiResponse
 from shared.config import settings
 
@@ -38,6 +51,48 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
         workspace_name=auth.workspace_name,
         key_name=auth.key_name,
         key_hint=auth.key_hint,
+        # Narrowed through the same function the enforcement path uses, rather
+        # than reported raw. The two must agree: a holder told `admin` and then
+        # refused as `ingest` is worse than either answer alone. This route is
+        # key-only, so `auth.scope` is always populated — routing it through
+        # `parse_scope` costs nothing and means a credential that somehow
+        # carries none is reported as what it would in fact be allowed, not as
+        # a 500. (A user credential carries no scope; were this route ever to
+        # accept one, it would need an answer of its own rather than this.)
+        key_scope=parse_scope(auth.scope),
         host=str(request.base_url).rstrip("/"),
         ui_base_url=settings.traceroot_public_ui_url.rstrip("/"),
     )
+
+
+class CredentialCheckResponse(BaseModel):
+    """An accepted credential's class and the project it resolved to."""
+
+    kind: Literal["api_key", "user", "oauth"]
+    project_id: str
+
+
+# Not in the public spec: a contract with the MCP server, not a tool.
+@router.get("/check", response_model=CredentialCheckResponse, include_in_schema=False)
+@limiter.shared_limit(
+    resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
+)
+async def check_credential(
+    request: Request, response: Response, auth: DualStampedAuth
+) -> CredentialCheckResponse:
+    """Report whether the backend accepts a credential, through the tools' own auth.
+
+    The answer is the read routes' answer, so it is about the credential alone:
+    401 when it is invalid, expired or revoked (an OAuth grant is checked live),
+    403 when it is genuine but has no access, 400 when a user credential names
+    no ``project_id``.
+
+    Args:
+        request (Request): The incoming request (rate-limit bookkeeping).
+        response (Response): The outgoing response (rate-limit headers).
+        auth (DualStampedAuth): The resolved credential.
+
+    Returns:
+        CredentialCheckResponse: The credential's class and project.
+    """
+    return CredentialCheckResponse(kind=auth.kind, project_id=auth.project_id)

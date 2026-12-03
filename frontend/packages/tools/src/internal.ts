@@ -9,6 +9,8 @@ export const INTERNAL_BINDINGS: Readonly<Record<string, string>> = {
   list_traces: "/api/v1/projects/{project_id}/traces",
   list_sessions: "/api/v1/projects/{project_id}/sessions",
   get_session: "/api/v1/projects/{project_id}/sessions/{session_id}",
+  // Bound for the Loop agent's trace reads; the chat agent does not offer it.
+  get_trace: "/api/v1/projects/{project_id}/traces/{trace_id}",
   list_detectors: "/api/v1/projects/{project_id}/detectors",
   get_detector: "/api/v1/projects/{project_id}/detectors/{detector_id}",
   list_findings: "/api/v1/projects/{project_id}/detectors/findings",
@@ -43,6 +45,9 @@ export const INTERNAL_BINDINGS: Readonly<Record<string, string>> = {
  * project writes stay CLI/API surface — and widening this map is a
  * deliberate per-tool decision.
  */
+// set_signal_status is deliberately absent: the agent does not resolve or
+// reopen signals on its own. That stays a person's decision (web app) or a
+// script's (public API) until a separate decision binds it here.
 export const INTERNAL_WRITE_BINDINGS: Readonly<Record<string, string>> = {
   create_detector: "/api/internal/write/detectors",
   create_dashboard: "/api/internal/write/dashboards",

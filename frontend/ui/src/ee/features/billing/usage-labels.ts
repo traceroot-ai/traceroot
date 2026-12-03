@@ -10,7 +10,7 @@ export interface QuotaConfig {
 
 export { RCA_RUN_QUOTAS };
 
-export function formatRcaQuotaLabel(quota: QuotaConfig, runsUsed: number): string {
+export function formatQuotaLabel(quota: QuotaConfig, runsUsed: number): string {
   if (quota.included === Infinity) {
     return `${runsUsed} (Unlimited)`;
   }
@@ -19,4 +19,9 @@ export function formatRcaQuotaLabel(quota: QuotaConfig, runsUsed: number): strin
 
 export function formatDetectorScanLabel(scansRun: number): string {
   return scansRun.toLocaleString();
+}
+
+/** Detector and loop runs: a bare count when unlimited, else used / included. */
+export function formatRunsLabel(used: number, included: number): string {
+  return included === Infinity ? formatDetectorScanLabel(used) : `${used} / ${included}`;
 }
