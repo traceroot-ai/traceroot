@@ -105,7 +105,7 @@ export async function createLoop(input: {
         instructions: v.instructions,
         schedule: v.schedule,
         dryRun: v.dryRun ?? false,
-        lookbackHours: v.lookbackHours ?? template?.lookbackHours ?? 24,
+        lookbackHours: v.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours,
         model: v.model || null,
         provider: v.provider || null,
         source: v.source ?? null,

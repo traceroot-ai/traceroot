@@ -19,6 +19,8 @@ export const LOOP_LIMITS = {
   nameMaxLength: 80,
   instructionsMaxLength: 8_000,
   maxLookbackHours: 168,
+  /** Every new Loop reads its last 7 days unless told otherwise. */
+  defaultLookbackHours: 168,
 } as const;
 
 /** "paused_by_system": paused after LOOP_LIMITS.failureStreakToPause failed scheduled runs in a row. */
