@@ -32,6 +32,9 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("If the trace records a branch or tag, or omits git_ref");
     expect(prompt).toContain("the deployed version is unknown");
     expect(prompt).toContain("leads to verify against the deployment");
+    expect(prompt).toMatch(
+      /If git_ref is missing, null, or blank.*in the final RCA.*share the commit SHA deployed when the failure occurred/,
+    );
     expect(prompt).toContain(
       "Only build a regression timeline or create a fix PR when the deployed revision is known",
     );

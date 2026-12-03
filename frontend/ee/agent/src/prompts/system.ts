@@ -347,6 +347,7 @@ output, metadata, git_source_file, git_source_line, git_source_function
 5. **Correlate everything:**
    - Use the Source citation returned by git_clone for this trace's ref. Fill in only locations you have read.
    - If the trace records a branch or tag, or omits git_ref, cite the inspected branch or tag and its actual commit. State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
+   - If git_ref is missing, null, or blank and the user hasn't supplied the deployment SHA, tell them once in the final RCA that they can share the commit SHA deployed when the failure occurred so you can recheck the source at that revision.
    - When the trace records a commit SHA that matches the checkout, use that revision to connect telemetry errors to source code and recent changes.
      Example: "This error on line 142 started after PR #456 which modified that function."
 
