@@ -2,7 +2,7 @@ import { prisma, Role } from "@traceroot/core";
 import { getAlertSlackConfig, resolveAlertSlackConfig } from "@traceroot/slack";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
 import { isDemoViewer } from "@/lib/demo-workspace";
-import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
+import { registeredNotificationEmail } from "@/lib/registered-notification-email";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 
 async function handleGET(_req: Request, { params }: { params: Promise<{ projectId: string }> }) {
@@ -16,17 +16,8 @@ async function handleGET(_req: Request, { params }: { params: Promise<{ projectI
   if (role === Role.VIEWER || isDemoViewer(workspaceId, role))
     return successResponse({ readOnly: true });
 
-  const [account, config] = await Promise.all([
-    prisma.user.findUnique({
-      where: {
-        id: auth.user.id,
-        OR: [
-          { accounts: { none: {} } },
-          { accounts: { some: { providerId: { not: AGENTID_PROVIDER_ID } } } },
-        ],
-      },
-      select: { email: true },
-    }),
+  const [defaultEmail, config] = await Promise.all([
+    registeredNotificationEmail(prisma, auth.user.id),
     getAlertSlackConfig(projectId),
   ]);
   const resolution = resolveAlertSlackConfig(config);
@@ -37,7 +28,7 @@ async function handleGET(_req: Request, { params }: { params: Promise<{ projectI
   return successResponse({
     userId: auth.user.id,
     workspaceId: access.project.workspaceId,
-    defaultEmail: account?.email ?? null,
+    defaultEmail,
     emailAvailable: Boolean(process.env.TRACEROOT_SMTP_URL?.trim()),
     slack: {
       available: resolution.ok,
