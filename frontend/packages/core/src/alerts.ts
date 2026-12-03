@@ -53,6 +53,9 @@ export function isAlertCloseReason(value: string): value is AlertCloseReason {
 /** Destinations that received a page. An empty Slack ID denotes a legacy workspace route. */
 export type AlertDeliveryTargets = { email?: string; slack?: string };
 
+/** Persisted when Slack delivered but the email transport was not configured. */
+export const ALERT_PARTIAL_SMTP_NOT_CONFIGURED = "partial-smtp-not-configured";
+
 export function deliveredAlertTargets(row: {
   pageEmailRecipient: string | null;
   pageSlackChannelId: string | null;

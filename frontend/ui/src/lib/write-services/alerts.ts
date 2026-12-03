@@ -14,6 +14,7 @@ import { Prisma } from "@prisma/client";
 import { resolveAlertChannel } from "@traceroot/slack";
 import {
   canonicalizeAlertFilters,
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
   deliveredAlertTargets,
   parseAlertPendingClose,
   type AlertDeliveryTargets,
@@ -499,6 +500,13 @@ export async function updateAlert(input: {
         row.pageDeliveredAt === null);
     const data: Prisma.AlertUpdateManyMutationInput = {
       ...alertUpdateData(edit),
+      // A newly chosen recipient starts with the next notification.
+      ...(edit.channels &&
+        ((edit.channels.email !== currentChannels.email &&
+          existing.lastNotifyError === ALERT_PARTIAL_SMTP_NOT_CONFIGURED) ||
+          (!edit.channels.slack && existing.lastNotifyError === "partial-slack-failed")) && {
+          lastNotifyError: null,
+        }),
       ...(resetsEvaluation ? alertStateReset() : {}),
     };
 

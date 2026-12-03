@@ -1,6 +1,5 @@
 import nodemailer from "nodemailer";
 
-const SMTP_URL = process.env.TRACEROOT_SMTP_URL;
 export const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 
 /**
@@ -23,13 +22,15 @@ export async function sendEmail(
 }
 
 export function createTransport(timeoutMs?: number) {
-  if (!SMTP_URL) return null;
-  const url = new URL(SMTP_URL);
+  const smtpUrl = process.env.TRACEROOT_SMTP_URL?.trim();
+  if (!smtpUrl) return null;
+  const url = new URL(smtpUrl);
   // smtps:// means implicit TLS (default port 465); smtp:// means plaintext /
   // STARTTLS (default 587). An explicit port always wins, and port 465
   // implies implicit TLS regardless of scheme.
   const secureScheme = url.protocol === "smtps:";
-  const port = parseInt(url.port) || (secureScheme ? 465 : 587);
+  const port = url.port ? Number(url.port) : secureScheme ? 465 : 587;
+  if (port === 0) throw new Error("SMTP port must be between 1 and 65535");
   return nodemailer.createTransport({
     ...(timeoutMs === undefined
       ? {}
@@ -37,9 +38,8 @@ export function createTransport(timeoutMs?: number) {
     host: url.hostname,
     port,
     secure: secureScheme || port === 465,
-    auth: {
-      user: decodeURIComponent(url.username),
-      pass: decodeURIComponent(url.password),
-    },
+    ...(url.username || url.password
+      ? { auth: { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } }
+      : {}),
   });
 }

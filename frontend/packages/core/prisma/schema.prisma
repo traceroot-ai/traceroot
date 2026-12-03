@@ -1393,6 +1393,10 @@ model Alert {
   // The destinations that actually received the outstanding notification.
   pageEmailRecipient String?   @map("page_email_recipient") @db.VarChar
   pageSlackChannelId String?   @map("page_slack_channel_id") @db.VarChar
+  // Emission stamps survive queue retries. An incident can have several reminders
+  // and a recovery, each of which is delivered once per destination.
+  slackDeliveredEmissionAt DateTime? @map("slack_delivered_emission_at") @db.Timestamp(6)
+  emailDeliveredEmissionAt DateTime? @map("email_delivered_emission_at") @db.Timestamp(6)
   // Null `nextRunAt` means due immediately; `lastClaimedAt` is the CAS token a
   // completing tick writes back against.
   nextRunAt          DateTime? @map("next_run_at") @db.Timestamp(6)

@@ -25,6 +25,8 @@ export interface AlertEmissionClaim {
 
 export interface AlertNotification {
   targets?: AlertDeliveryTargets;
+  /** A sibling already received the event, including on a previous delivery cycle. */
+  delivered?: boolean;
   alertId: string;
   projectId: string;
   name: string;
@@ -52,11 +54,16 @@ export interface AlertNotification {
   closeFirst?: AlertPendingClose;
 }
 
+export interface AlertRouteFailure {
+  channel: keyof AlertDeliveryTargets;
+  reason: string;
+  target?: string;
+}
+
 /** The same notification as it survives Redis: JSON carries no Date. */
 export interface AlertNotificationJob extends Omit<AlertNotification, "windowStart" | "windowEnd"> {
-  /** A sibling channel has already accepted this event on a previous attempt. */
-  delivered?: boolean;
   failedChannel?: keyof AlertDeliveryTargets;
+  failure?: AlertRouteFailure;
   windowStart: number;
   windowEnd: number;
 }

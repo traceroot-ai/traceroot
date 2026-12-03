@@ -33,6 +33,8 @@ export function alertStateReset() {
     pageDeliveredAt: null,
     pageSlackChannelId: null,
     pageEmailRecipient: null,
+    slackDeliveredEmissionAt: null,
+    emailDeliveredEmissionAt: null,
     lastEvaluatedAt: null,
     nextRunAt: new Date(),
     lastClaimedAt: null,
