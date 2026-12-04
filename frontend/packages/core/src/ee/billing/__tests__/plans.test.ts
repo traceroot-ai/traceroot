@@ -10,6 +10,7 @@ import {
   isDetectorRunBlocked,
   isIngestionBlocked,
   hasEntitlement,
+  getRetentionDays,
 } from "../plans.ts";
 
 describe("slack-integration entitlement", () => {
@@ -134,5 +135,27 @@ describe("isDetectorRunBlocked", () => {
   it("respects ENABLE_BILLING=false (unblocks all)", () => {
     vi.stubEnv("ENABLE_BILLING", "false");
     expect(isDetectorRunBlocked(PlanType.FREE, 9999)).toBe(false);
+  });
+});
+
+describe("getRetentionDays", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("applies per-plan read windows when billing is enabled", () => {
+    vi.stubEnv("ENABLE_BILLING", "true");
+    expect(getRetentionDays(PlanType.FREE)).toBe(15);
+    expect(getRetentionDays(PlanType.STARTER)).toBe(30);
+    expect(getRetentionDays(PlanType.PRO)).toBe(90);
+    expect(getRetentionDays(PlanType.ENTERPRISE)).toBeNull();
+    expect(getRetentionDays("bogus")).toBe(15); // fail closed
+  });
+
+  it("no read window on self-hosted with billing disabled", () => {
+    vi.stubEnv("ENABLE_BILLING", "false");
+    expect(getRetentionDays(PlanType.FREE)).toBeNull();
+    expect(getRetentionDays(PlanType.STARTER)).toBeNull();
+    expect(getRetentionDays("bogus")).toBeNull();
   });
 });

@@ -49,6 +49,27 @@ class TestGetRetentionCutoff:
         assert cutoff.tzinfo is None
 
 
+class TestBillingDisabledSelfHosted:
+    """ENABLE_BILLING=false (self-hosted): no plans, no read window."""
+
+    @pytest.fixture(autouse=True)
+    def _disable_billing(self, monkeypatch):
+        monkeypatch.setenv("ENABLE_BILLING", "false")
+
+    def test_cutoff_is_none_for_every_plan(self):
+        for plan in ("free", "starter", "pro", "enterprise", "bogus"):
+            assert get_retention_cutoff(plan) is None
+
+    def test_old_trace_by_id_is_not_rejected(self):
+        old = datetime(2020, 1, 1)
+        enforce_retention_by_time("free", old)  # no 403
+
+    def test_lists_are_not_clamped(self):
+        old = datetime(2020, 1, 1)
+        sa, eb = clamp_retention_window("free", old, None)
+        assert sa == old and eb is None
+
+
 class TestEnforceRetentionByTime:
     def test_enterprise_never_raises(self):
         old = datetime(2020, 1, 1)

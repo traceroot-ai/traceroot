@@ -165,6 +165,9 @@ export const FAIL_CLOSED_RETENTION_DAYS = 15;
  * prototype-chain keys (e.g. "constructor") resolving to a bogus window.
  */
 export function getRetentionDays(plan: string): number | null {
+  // Self-hosted with billing disabled has no plans; no read window applies.
+  // Matches hasEntitlement and the backend retention gate; cloud unchanged.
+  if (!isBillingEnabled()) return null;
   return Object.prototype.hasOwnProperty.call(RETENTION_DAYS, plan)
     ? RETENTION_DAYS[plan as PlanType]
     : FAIL_CLOSED_RETENTION_DAYS;

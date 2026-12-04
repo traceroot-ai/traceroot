@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 
+from ee.license import is_billing_enabled
+
 _PLAN_RETENTION_DAYS: dict[str, int | None] = {
     "free": 15,
     "starter": 30,
@@ -32,7 +34,13 @@ def get_retention_cutoff(billing_plan: str) -> datetime | None:
 
     Adds a 1-hour buffer so "Last N days" filters don't race against the
     server clock and falsely 403 at the exact boundary.
+
+    With billing disabled (self-hosted, `ENABLE_BILLING=false`) there are no
+    plans, so no plan read window applies and nothing is unreadable; every
+    stored trace is readable. Cloud (billing enabled) is unchanged.
     """
+    if not is_billing_enabled():
+        return None
     days = _PLAN_RETENTION_DAYS.get(billing_plan, _FAIL_CLOSED_DAYS)
     if days is None:
         return None
