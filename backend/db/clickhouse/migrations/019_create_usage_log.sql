@@ -1,9 +1,7 @@
 -- +goose Up
 -- An append-only record of every span as it lands, kept apart from `spans` so
 -- that deleting trace data (the retention sweep, delete-by-user, project
--- deletion, privacy requests) can never lower billed usage. Metering today
--- recounts the rows still stored; hourly totals frozen from this table are what
--- it will read instead.
+-- deletion, privacy requests) can never lower billed usage.
 --
 -- One thin row per inserted span: ids plus project and source, never the
 -- span's content. Rows are never updated or deduplicated here. When the same
@@ -12,8 +10,8 @@
 --
 -- No delete path may touch this table. It drops whole day partitions after 62
 -- days, which covers the current and the previous billing period, so any hour
--- can be counted again from its ids in a dispute. The reader never freezes an
--- hour older than this TTL minus one day; change the two together.
+-- can be counted again from its ids in a dispute. The billing worker never
+-- freezes an hour older than this TTL minus one day; change the two together.
 --
 -- recorded_at is ClickHouse's clock at insert, not the span's ch_create_time,
 -- so every hour is cut on one clock.
