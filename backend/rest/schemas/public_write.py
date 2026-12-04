@@ -422,7 +422,8 @@ class AlertFilterItemRequest(AlertFilterItem):
         None, description="The map entry to compare; required for the metadata field"
     )
     value: Annotated[
-        str | Annotated[float, Field(allow_inf_nan=False)],
+        # strict: a lax float turns a JSON true/false into 1.0/0.0 (see WidgetFilter).
+        str | Annotated[float, Field(allow_inf_nan=False, strict=True)],
         WithJsonSchema({"type": ["string", "number"]}),
     ]
 
