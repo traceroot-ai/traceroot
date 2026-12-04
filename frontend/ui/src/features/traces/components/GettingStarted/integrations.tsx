@@ -93,6 +93,9 @@ const MASTRA_INSTALL_COMMAND =
   "npm install @traceroot-ai/mastra @mastra/core @mastra/observability";
 const PI_INSTALL_COMMAND = "npm install @traceroot-ai/traceroot @earendil-works/pi-coding-agent";
 const VERCEL_AI_INSTALL_COMMAND = "npm install @traceroot-ai/traceroot ai @ai-sdk/otel";
+const DSPY_INSTALL_COMMAND = 'pip install "traceroot[dspy]"';
+const AGENT_FRAMEWORK_INSTALL_COMMAND =
+  'pip install "traceroot[agent-framework]" agent-framework-openai';
 
 // Ordered to mirror the docs integrations overview (frameworks first, then model
 // providers, alphabetical within each group). Keep this in sync with
@@ -212,7 +215,7 @@ traceroot.initialize(integrations=[
       kind: "sdk",
       languages: {
         python: {
-          installCommand: PYTHON_INSTALL_COMMAND,
+          installCommand: DSPY_INSTALL_COMMAND,
           initSnippet: `import traceroot
 from traceroot import Integration
 
@@ -336,7 +339,7 @@ traceroot.initialize(integrations=[Integration.LLAMA_INDEX])`,
       kind: "sdk",
       languages: {
         python: {
-          installCommand: PYTHON_INSTALL_COMMAND,
+          installCommand: AGENT_FRAMEWORK_INSTALL_COMMAND,
           initSnippet: `import traceroot
 from traceroot import Integration
 
