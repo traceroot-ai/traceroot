@@ -123,7 +123,7 @@ async function workspacesOf(counts: UsageLogCount[]): Promise<Map<string, string
  * The cursor, created on the first run at the current hour. createMany with
  * skipDuplicates, not upsert, so two first runs at once cannot collide.
  */
-export async function readCursor(now: Date) {
+async function readCursor(now: Date) {
   const start = floorToHour(now);
   await prisma.usageHoursCursor.createMany({
     data: [{ id: CURSOR_ID, startedAt: start, frozenThrough: start }],
