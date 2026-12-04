@@ -63,6 +63,7 @@ model WorkspaceMember {
   updateTime  DateTime   @default(now()) @map("update_time") @db.Timestamp(6)
   workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  automaticDigestRecipients DetectorAlertConfig[]
 
   @@unique([workspaceId, userId], map: "uq_workspace_user")
   @@index([workspaceId], map: "ix_workspace_member_workspace_id")
@@ -817,6 +818,11 @@ model DetectorAlertConfig {
   projectId      String   @unique @map("project_id") @db.VarChar
   emailAddresses String[] @default([]) @map("email_addresses")
 
+  // A creation-time address is eligible only while its original membership exists.
+  autoRecipientMemberId String?          @map("auto_recipient_member_id") @db.VarChar
+  autoRecipientEmail    String?          @map("auto_recipient_email") @db.VarChar
+  autoRecipientMember   WorkspaceMember? @relation(fields: [autoRecipientMemberId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
   // Per-project Slack channel override (no UI in v1).
   // When set, takes precedence over SlackIntegration.channelId.
   slackChannelId   String? @map("slack_channel_id") @db.VarChar
@@ -828,6 +834,7 @@ model DetectorAlertConfig {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@index([autoRecipientMemberId])
   @@map("detector_alert_configs")
 }
 
