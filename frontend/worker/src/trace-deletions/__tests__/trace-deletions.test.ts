@@ -113,6 +113,42 @@ describe("runTraceDeletionTick", () => {
     await expect(runTraceDeletionTick()).rejects.toThrow("trace deletion tick answered 503");
   });
 
+  describe("when the backend never answers", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Node's own timeout signal ignores fake timers, so stand in one that obeys them.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new Error("timed out")), ms);
+        return controller.signal;
+      });
+      fetchMock.mockImplementation(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            init.signal.addEventListener("abort", () => reject(init.signal.reason)),
+          ),
+      );
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("gives up once the timeout has passed, and not before", async () => {
+      let outcome: "pending" | "rejected" = "pending";
+      const tick = runTraceDeletionTick().catch((err: Error) => {
+        outcome = "rejected";
+        return err;
+      });
+
+      await vi.advanceTimersByTimeAsync(TRACE_DELETION_TIMEOUT_MS - 1);
+      expect(outcome).toBe("pending");
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toBe("rejected");
+      expect(await tick).toEqual(new Error("timed out"));
+    });
+  });
+
   it("is skipped with one warning where the internal secret is not set", async () => {
     vi.stubEnv("INTERNAL_API_SECRET", "");
 
@@ -185,5 +221,38 @@ describe("removeTraceDeletionScheduler", () => {
 
     expect(error).toHaveBeenCalled();
     expectQueueAndConnectionClosed();
+  });
+});
+
+describe("closeTraceDeletionWorker", () => {
+  it("cancels a tick in progress before the worker's close resolves", async () => {
+    // A fresh module: shutting down is for good, so no other test may share it.
+    vi.resetModules();
+    const {
+      closeTraceDeletionWorker,
+      runTraceDeletionTick: run,
+      startTraceDeletionWorker: start,
+    } = await import("../trace-deletions.js");
+    let requestSignal: AbortSignal | undefined;
+    fetchMock.mockImplementation((_url: string, init: { signal: AbortSignal }) => {
+      requestSignal = init.signal;
+      return new Promise((_resolve, reject) =>
+        init.signal.addEventListener("abort", () => reject(init.signal.reason)),
+      );
+    });
+    let abortedWhenWorkerClosed: boolean | undefined;
+    bull.close.mockImplementationOnce(async () => {
+      abortedWhenWorkerClosed = requestSignal?.aborted;
+    });
+    const running = run();
+    const rejection = expect(running).rejects.toThrow("the detector service is shutting down");
+    const worker = start() as unknown as Parameters<typeof closeTraceDeletionWorker>[0];
+
+    await closeTraceDeletionWorker(worker);
+
+    await rejection;
+    expect(requestSignal?.aborted).toBe(true);
+    expect(abortedWhenWorkerClosed).toBe(true);
+    expect(bull.close).toHaveBeenCalledOnce();
   });
 });
