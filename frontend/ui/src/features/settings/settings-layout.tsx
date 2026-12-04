@@ -78,7 +78,7 @@ export function SettingsLayout({
 }: SettingsLayoutProps) {
   return (
     <>
-      <nav className="flex w-56 shrink-0 flex-col border-r">
+      <nav className="flex w-12 shrink-0 flex-col border-r md:w-56">
         <ul className="flex-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -91,8 +91,8 @@ export function SettingsLayout({
                     tab.id === activeTab ? "bg-accent" : "hover:bg-muted",
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden md:inline">{tab.label}</span>
                 </Link>
               </li>
             );
@@ -105,7 +105,7 @@ export function SettingsLayout({
                 className="flex h-8 w-full items-center gap-2 px-4 text-[13px] transition-colors hover:bg-muted"
               >
                 <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{crossLink.label}</span>
+                <span className="hidden truncate md:inline">{crossLink.label}</span>
               </Link>
             </li>
           )}

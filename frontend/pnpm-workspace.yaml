@@ -3,6 +3,15 @@ packages:
   - "packages/*"
   - "ui"
   - "worker"
+allowBuilds:
+  '@google/genai': false
+  '@prisma/client': false
+  '@prisma/engines': false
+  core-js: false
+  esbuild: false
+  msgpackr-extract: false
+  prisma: false
+  protobufjs: false
 
 # Security overrides. pnpm 10 reads overrides from this file, not from package.json.
 # Keep each entry scoped to one major with a caret target; never cross majors.
