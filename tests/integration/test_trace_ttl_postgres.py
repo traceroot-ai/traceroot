@@ -162,6 +162,39 @@ def test_a_backlog_is_worked_off_in_bounded_batches(db, monkeypatch):
         assert _ages(conn, table, column, projects["ttl30"], now) == [10], table
 
 
+def test_a_row_another_transaction_holds_is_left_for_the_next_sweep(db):
+    conn, projects, now = db
+    project = projects["ttl30"]
+    holder = psycopg2.connect(DATABASE)
+    try:
+        with holder.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM labels WHERE project_id = %s AND create_time < %s FOR UPDATE",
+                (project, now - timedelta(days=100)),
+            )
+        swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    finally:
+        holder.rollback()
+        holder.close()
+
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10, 120]
+    swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10]
+
+
+def test_postgres_takes_the_sweeps_timeouts():
+    conn = psycopg2.connect(DATABASE, **trace_ttl.PG_CONNECT_OPTIONS)
+    try:
+        with conn.cursor() as cur:
+            for setting in ("statement_timeout", "lock_timeout"):
+                cur.execute(sql.SQL("SHOW {}").format(sql.Identifier(setting)))
+                assert cur.fetchone()[0] != "0", setting
+    finally:
+        conn.close()
+
+
 @pytest.fixture()
 def plans(monkeypatch):
     """One project with a TTL in a Free workspace and one in a Pro workspace."""
