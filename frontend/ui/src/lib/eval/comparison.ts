@@ -3,7 +3,7 @@
  *
  * Pure, deterministic, and free of Prisma/HTTP: it takes DB-shaped inputs (a
  * candidate run + its results/scores, and the baseline run + its results/scores)
- * and derives the comparison the run-detail and run-list read paths return. See
+ * and derives the full run-detail comparison. The list shares its metadata checks. See
  * `docs/offline-eval-comparison-contract.md` for the product semantics.
  *
  * The backend owns comparison: the SDK reports raw scores and a `baseline_run_id`
@@ -120,6 +120,31 @@ export interface ComparisonRun {
   scorers: ComparisonScorerMeta[];
 }
 
+type RunMetadata = Pick<ComparisonRun, "evaluationId" | "datasetVersionId" | "status">;
+
+// Incomplete and cancelled runs may have stopped before scoring all intended cases.
+export const TERMINAL_COMPARISON_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "completed_with_errors",
+  "failed",
+]);
+
+/** Checks the run metadata shared by list and detail. Both paths also require identical case IDs. */
+export function runComparabilityReasons(
+  candidate: RunMetadata & Pick<ComparisonRun, "baselineRunId">,
+  baseline: RunMetadata | null,
+): RunComparabilityReason[] {
+  if (!baseline) return [candidate.baselineRunId ? "baseline_missing" : "no_baseline"];
+  const reasons: RunComparabilityReason[] = [];
+  if (baseline.evaluationId !== candidate.evaluationId) reasons.push("different_evaluation");
+  if (baseline.datasetVersionId !== candidate.datasetVersionId) {
+    reasons.push("different_dataset_version");
+  }
+  if (!TERMINAL_COMPARISON_STATUSES.has(baseline.status)) reasons.push("baseline_not_terminal");
+  if (!TERMINAL_COMPARISON_STATUSES.has(candidate.status)) reasons.push("candidate_not_terminal");
+  return reasons;
+}
+
 export interface CompareRunsInput {
   candidate: ComparisonRun;
   candidateResults: ComparisonResult[];
@@ -223,11 +248,6 @@ export interface CompareRunsOutput {
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-// Deliberately excludes "incomplete" and "cancelled": those statuses mean the run
-// stopped before scoring every case it was going to, so a run in either state must
-// never pass the comparability check as if it were a full, trustworthy result set.
-const TERMINAL_STATUSES = new Set(["completed", "completed_with_errors", "failed"]);
-
 function emptyCounts(): CountBlock {
   return { improved: 0, regressed: 0, unchanged: 0, changed: 0, unpaired: 0, not_comparable: 0 };
 }
@@ -307,21 +327,8 @@ function directionalVerdict(
 export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
   const { candidate, candidateResults, baseline, baselineResults } = input;
 
-  // Availability + trust.
-  const reasons: RunComparabilityReason[] = [];
   const available = baseline !== null;
-  if (!available) {
-    reasons.push(candidate.baselineRunId ? "baseline_missing" : "no_baseline");
-  } else {
-    if (baseline.evaluationId !== candidate.evaluationId) reasons.push("different_evaluation");
-    if (baseline.datasetVersionId !== candidate.datasetVersionId) {
-      reasons.push("different_dataset_version");
-    }
-    if (!TERMINAL_STATUSES.has(baseline.status)) reasons.push("baseline_not_terminal");
-    // The candidate can be watched live (`running`) or stopped early — either way its
-    // own numbers aren't final, so it's just as disqualifying as a non-terminal baseline.
-    if (!TERMINAL_STATUSES.has(candidate.status)) reasons.push("candidate_not_terminal");
-  }
+  const reasons = runComparabilityReasons(candidate, baseline);
 
   // Per-metric metadata keyed on the EMITTED-METRIC name (what a Score row reports), so a
   // definition whose name differs from its metric still resolves. Metric-first: there is no
