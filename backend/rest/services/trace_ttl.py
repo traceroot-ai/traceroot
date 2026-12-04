@@ -84,6 +84,12 @@ PG_DELETE_BATCH = 5_000
 # At most this many batches per table and expiry group in one sweep, so a large backlog
 # is worked off over several days instead of in one long request.
 PG_MAX_BATCHES = 20
+# Each statement gives up well inside the detector worker's 5-minute request timeout,
+# so a query the worker has stopped waiting for doesn't keep running into its retry.
+PG_CONNECT_OPTIONS: dict[str, Any] = {
+    "connect_timeout": 5,
+    "options": "-c statement_timeout=60s -c lock_timeout=5s",
+}
 
 TableStatus = Literal["deleting", "busy", "failing", "counted", "deleted"]
 
@@ -167,7 +173,7 @@ def load_project_ttls() -> list[tuple[str, int]]:
     billing is on, projects in Free-plan workspaces are left out (see the module
     docstring).
     """
-    conn = psycopg2.connect(settings.database_url)
+    conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -281,9 +287,12 @@ def _pg_table_sweep(cur, table: str, column: str, groups: list[ExpiryGroup], dry
             for project_id, count in cur.fetchall():
                 rows[project_id] += int(count)
             continue
+        # A row another transaction holds (a signal write, say) is left for the next
+        # sweep instead of waited on.
         delete = sql.SQL(
             "DELETE FROM {table} WHERE ctid IN "
-            "(SELECT ctid FROM {table} WHERE {where} LIMIT %s) RETURNING project_id"
+            "(SELECT ctid FROM {table} WHERE {where} LIMIT %s FOR UPDATE SKIP LOCKED) "
+            "RETURNING project_id"
         ).format(table=sql.Identifier(table), where=where)
         for _ in range(PG_MAX_BATCHES):
             cur.execute(delete, (*params, PG_DELETE_BATCH))
@@ -313,7 +322,7 @@ def sweep_postgres(
     groups = expiry_groups(project_ttls, now)
     if not groups:
         return []
-    conn = psycopg2.connect(settings.database_url)
+    conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
             return [

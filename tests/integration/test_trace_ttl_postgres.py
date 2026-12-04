@@ -162,6 +162,56 @@ def test_a_backlog_is_worked_off_in_bounded_batches(db, monkeypatch):
         assert _ages(conn, table, column, projects["ttl30"], now) == [10], table
 
 
+def test_a_row_another_transaction_holds_is_left_for_the_next_sweep(db):
+    conn, projects, now = db
+    project = projects["ttl30"]
+    holder = psycopg2.connect(DATABASE)
+    try:
+        with holder.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM labels WHERE project_id = %s AND create_time < %s FOR UPDATE",
+                (project, now - timedelta(days=100)),
+            )
+        swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    finally:
+        holder.rollback()
+        holder.close()
+
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10, 120]
+    swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10]
+
+
+def test_the_sweeps_connections_time_out_well_inside_the_workers_request(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", DATABASE)
+    real_connect = psycopg2.connect
+    timeouts = []
+
+    def connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT name, setting::int FROM pg_settings "
+                "WHERE name IN ('statement_timeout', 'lock_timeout')"
+            )
+            timeouts.append(dict(cur.fetchall()))
+        conn.rollback()
+        return conn
+
+    monkeypatch.setattr(trace_ttl.psycopg2, "connect", connect)
+
+    trace_ttl.load_project_ttls()
+    sweep_postgres([(f"pnone-{uuid.uuid4().hex[:8]}", 30)], datetime.now(UTC))
+
+    assert len(timeouts) == 2
+    for ms in timeouts:
+        # The detector worker gives up on the sweep's request after 5 minutes.
+        assert 0 < ms["statement_timeout"] < 5 * 60_000
+        assert 0 < ms["lock_timeout"] < ms["statement_timeout"]
+
+
 @pytest.fixture()
 def plans(monkeypatch):
     """One project with a TTL in a Free workspace and one in a Pro workspace."""
