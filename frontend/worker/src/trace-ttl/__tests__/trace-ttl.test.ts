@@ -5,7 +5,8 @@ const bull = vi.hoisted(() => ({
   removeJobScheduler: vi.fn(),
   queueClose: vi.fn(async () => undefined),
   close: vi.fn(async () => undefined),
-  disconnect: vi.fn(),
+  /** The connection each Queue was constructed with, in order. */
+  queueConnections: [] as Array<{ disconnect: ReturnType<typeof vi.fn> }>,
   workers: [] as Array<{
     name: string;
     processor: () => Promise<unknown>;
@@ -14,6 +15,9 @@ const bull = vi.hoisted(() => ({
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
+    constructor(_name: string, opts: { connection: { disconnect: ReturnType<typeof vi.fn> } }) {
+      bull.queueConnections.push(opts.connection);
+    }
     upsertJobScheduler = bull.upsertJobScheduler;
     removeJobScheduler = bull.removeJobScheduler;
     close = bull.queueClose;
@@ -28,8 +32,9 @@ vi.mock("bullmq", () => ({
     close = bull.close;
   },
 }));
+// A separate connection on every call, as the real helper makes.
 vi.mock("../../queues/detector-run-queue.js", () => ({
-  createRedisConnection: () => ({ disconnect: bull.disconnect }),
+  createRedisConnection: () => ({ disconnect: vi.fn() }),
 }));
 
 import {
@@ -52,7 +57,7 @@ beforeEach(() => {
   bull.upsertJobScheduler.mockReset().mockResolvedValue(undefined);
   bull.removeJobScheduler.mockReset().mockResolvedValue(true);
   bull.queueClose.mockClear();
-  bull.disconnect.mockClear();
+  bull.queueConnections.length = 0;
   bull.workers.length = 0;
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -164,10 +169,12 @@ describe("startTraceTtlWorker", () => {
 describe("removeTraceTtlScheduler", () => {
   /** The queue is closed, then the Redis connection it was given, which BullMQ leaves open. */
   function expectQueueAndConnectionClosed() {
+    expect(bull.queueConnections).toHaveLength(1);
+    const [connection] = bull.queueConnections;
     expect(bull.queueClose).toHaveBeenCalledOnce();
-    expect(bull.disconnect).toHaveBeenCalledOnce();
+    expect(connection.disconnect).toHaveBeenCalledOnce();
     expect(bull.queueClose.mock.invocationCallOrder[0]).toBeLessThan(
-      bull.disconnect.mock.invocationCallOrder[0],
+      connection.disconnect.mock.invocationCallOrder[0],
     );
   }
 
