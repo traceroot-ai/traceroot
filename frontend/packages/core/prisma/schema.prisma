@@ -147,6 +147,35 @@ model DeletedUsageHour {
   @@map("deleted_usage_hours")
 }
 
+// A request to delete one user's trace data in one project
+// (backend/rest/services/trace_deletion.py). The user id is kept only until the
+// request's traces are fixed; the hash keeps one open request per user. A
+// partial unique index uq_trace_deletion_open_user on (project_id,
+// user_id_sha256) WHERE status <> 'done' lives in the migration as raw SQL.
+model TraceDeletion {
+  id           String    @id @db.VarChar
+  projectId    String    @map("project_id") @db.VarChar
+  workspaceId  String    @map("workspace_id") @db.VarChar
+  userId       String?   @map("user_id") @db.VarChar
+  userIdSha256 String    @map("user_id_sha256") @db.VarChar
+  status       String    @db.VarChar // "pending" | "deleting" | "done"
+  traceCount   Int?      @map("trace_count") // the user's traces it covers, once fixed
+  traceIds     String[]  @default([]) @map("trace_ids") // the user's traces, then their agent traces too
+  findingIds   String[]  @default([]) @map("finding_ids")
+  sessionIds   String[]  @default([]) @map("session_ids") // the RCA sessions to blank
+  requestedAt  DateTime  @default(now()) @map("requested_at") @db.Timestamp(6)
+  fixedAt      DateTime? @map("fixed_at") @db.Timestamp(6)
+  countedAt    DateTime? @map("counted_at") @db.Timestamp(6)
+  postgresAt   DateTime? @map("postgres_at") @db.Timestamp(6) // RCAs, hits and labels deleted
+  completedAt  DateTime? @map("completed_at") @db.Timestamp(6)
+  updateTime   DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([status, requestedAt], map: "ix_trace_deletion_status_requested")
+  @@map("trace_deletions")
+}
+
 // Per-(workspace, meter) state for free-plan usage-quota emails (80% warn,
 // 100% blocked). One row per meter; periodStart anchors the row to the usage
 // window the worker measured against (all-time epoch for free plans), so
@@ -230,6 +259,7 @@ model Project {
   dashboards            Dashboard[]
   alerts                Alert[]
   datasets              Dataset[]
+  traceDeletions        TraceDeletion[]
   evaluations           Evaluation[]
   labels                ProjectLabel[]
   sdkLabelReceipts      SdkLabelReceipt[]
