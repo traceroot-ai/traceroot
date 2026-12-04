@@ -67,4 +67,7 @@ export interface RegistryEntry {
   /** Required on every non-GET entry (POST, PATCH, DELETE); validated at
    * generation time. */
   policy?: ToolPolicy;
+  /** A POST that only reads (its query travels in the body). Legal only on a
+   * POST whose approvalClass is "none"; validated at generation time. */
+  readOnly?: true;
 }

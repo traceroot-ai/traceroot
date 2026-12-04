@@ -64,19 +64,19 @@ export function isSystemModelId(modelId: string): boolean {
 // These hosted models are absent from the pinned pi-ai registry.
 type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
+// Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
+const anthropicAdaptiveHostedFallback = {
+  contextWindow: 1_000_000,
+  reasoning: false,
+  headers: { "anthropic-beta": "" },
+  compat: { supportsTemperature: false },
+};
 const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-5.6-sol": openAIHostedFallback,
   "gpt-5.6-terra": openAIHostedFallback,
   "gpt-6-sol": openAIHostedFallback,
-  "claude-sonnet-5-5": {
-    contextWindow: 1_000_000,
-    // The Agent SDK sends an unsupported explicit thinking mode for reasoning
-    // models. Omit it so Sonnet uses the provider's adaptive thinking default.
-    reasoning: false,
-    // Both pinned SDKs otherwise opt into the legacy interleaved-thinking beta.
-    headers: { "anthropic-beta": "" },
-    compat: { supportsTemperature: false },
-  },
+  "claude-opus-5-5": anthropicAdaptiveHostedFallback,
+  "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
 };
 
 /**
@@ -231,6 +231,11 @@ export function resolvePiModel(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return getModel("anthropic" as any, "claude-sonnet-4-5" as any) as Model<Api>;
+}
+
+/** The user-facing error for a BYOK provider that fetchProviderConfig cannot resolve. */
+export function byokProviderMissingMessage(providerName: string): string {
+  return `BYOK provider "${providerName}" not found or disabled in workspace settings`;
 }
 
 const configCache = new Map<string, { config: ProviderModelConfig; expiresAt: number }>();
