@@ -219,6 +219,8 @@ When a span with a model name has fields in its reported usage that traceroot di
 | `no_input_count` | The span's attributes have no input count to price these fields against. |
 | `instrumentation_counts_used` | The attribute counts are used, and these fields are not added to them. |
 
+An entry gives one reason. When it lists cache counts, the reason is about them. Any other field it lists would not be used even if the cache counts were: input and output come from the attribute counts, and reasoning counts are not added to them.
+
 These get no entry:
 
 - fields that are 0, or whose values are not usable counts;
