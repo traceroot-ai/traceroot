@@ -166,6 +166,7 @@ def test_free_text_metadata_is_kept_and_the_warning_names_the_span(caplog):
     with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
         record = ingest_one(attrs, {"reasoning_tokens": 10})
     assert record["metadata"] == "free text"
+    assert ignored_usage(record) is None
     assert read_side_matches(record)
     logged = _logged(caplog)
     assert "reasoning_tokens" in logged

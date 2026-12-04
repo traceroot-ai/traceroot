@@ -78,5 +78,8 @@ def read_side_matches(record):
 
 def ignored_usage(record):
     """The span's traceroot.ignored_usage metadata entry, or None."""
-    metadata = json.loads(record.get("metadata") or "{}")
+    try:
+        metadata = json.loads(record.get("metadata") or "{}")
+    except ValueError:  # metadata kept as free text
+        return None
     return metadata.get("traceroot.ignored_usage") if isinstance(metadata, dict) else None

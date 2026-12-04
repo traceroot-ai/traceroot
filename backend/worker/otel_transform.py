@@ -481,9 +481,11 @@ def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None)
     Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case with
     surrounding whitespace (some senders stringify attribute values). Anything
     else logs a warning, with the value cut short, and is not a declaration.
+    Call it only when the span sent the attribute.
 
     Args:
-        value (Any): The raw attribute value, or None when it was not sent.
+        value (Any): The decoded attribute value. None when its OTLP value type
+            could not be decoded.
         trace_id (str | None): The span's trace, named in the warning.
         span_id (str | None): The span, named in the warning.
 
@@ -491,7 +493,7 @@ def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None)
         bool | None: True for input that excludes cache, False for input that
             includes it, None when undeclared or unreadable.
     """
-    if value is None or isinstance(value, bool):
+    if isinstance(value, bool):
         return value
     if isinstance(value, str):
         declared = value.strip().lower()
@@ -1181,8 +1183,12 @@ def transform_otel_to_clickhouse(
 
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
-                    input_is_net = parse_input_is_net(
-                        span_attrs.get(INPUT_IS_NET_ATTRIBUTE), trace_id=trace_id, span_id=span_id
+                    input_is_net = (
+                        parse_input_is_net(
+                            span_attrs[INPUT_IS_NET_ATTRIBUTE], trace_id=trace_id, span_id=span_id
+                        )
+                        if INPUT_IS_NET_ATTRIBUTE in span_attrs
+                        else None
                     )
 
                     # Manual usage reported via the SDKs' update-span API
