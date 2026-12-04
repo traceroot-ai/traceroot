@@ -103,31 +103,29 @@ export type UsageLogCount = {
   spans: number;
 };
 
-/** Of the ids counted for a project, those the log also holds from before the lookback. */
+/**
+ * Per project: of the ids each hour counted, those the log also holds from
+ * before that hour's 24 h lookback, which came back after it and count again.
+ */
 export type UsageLogRepeat = Omit<UsageLogCount, "source">;
 
 /**
  * New traces and spans per project and source in [start, end), read from the
  * append-only usage log. An id counts unless the log already holds it from the
- * 24 hours before `start`. With `repeats`, it also returns how many of those ids
- * the log holds from before the lookback (a heavier read); otherwise `repeats`
- * is null.
+ * 24 hours before `start`.
  */
 export async function getUsageLogCounts(params: {
   start: Date;
   end: Date;
-  repeats?: boolean;
   timeoutMs?: number;
-}): Promise<{ counts: UsageLogCount[]; repeats: UsageLogRepeat[] | null }> {
-  const query: Record<string, string> = {
-    start: params.start.toISOString(),
-    end: params.end.toISOString(),
-  };
-  if (params.repeats) query.repeats = "true";
+}): Promise<{ counts: UsageLogCount[] }> {
   const result = await internalApiRequest<{
     counts: { project_id: string; source: string; traces: number; spans: number }[];
-    repeats: { project_id: string; traces: number; spans: number }[] | null;
-  }>("/api/v1/internal/usage/log", query, params.timeoutMs);
+  }>(
+    "/api/v1/internal/usage/log",
+    { start: params.start.toISOString(), end: params.end.toISOString() },
+    params.timeoutMs,
+  );
 
   return {
     counts: result.counts.map((c) => ({
@@ -136,10 +134,29 @@ export async function getUsageLogCounts(params: {
       traces: c.traces,
       spans: c.spans,
     })),
-    repeats:
-      result.repeats?.map((r) => ({ projectId: r.project_id, traces: r.traces, spans: r.spans })) ??
-      null,
   };
+}
+
+/**
+ * The repeats among what getUsageLogCounts counts hour by hour over [start,
+ * end), summed per project. It reads each id's history as far back as the log
+ * keeps it, a far heavier read than the counts. `start` and `end` must be on
+ * the hour.
+ */
+export async function getUsageLogRepeats(params: {
+  start: Date;
+  end: Date;
+  timeoutMs?: number;
+}): Promise<UsageLogRepeat[]> {
+  const result = await internalApiRequest<{
+    repeats: { project_id: string; traces: number; spans: number }[];
+  }>(
+    "/api/v1/internal/usage/log/repeats",
+    { start: params.start.toISOString(), end: params.end.toISOString() },
+    params.timeoutMs,
+  );
+
+  return result.repeats.map((r) => ({ projectId: r.project_id, traces: r.traces, spans: r.spans }));
 }
 
 /**

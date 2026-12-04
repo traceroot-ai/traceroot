@@ -43,10 +43,10 @@ const mocks = vi.hoisted(() => {
     createMany: vi.fn(async () => ({ count: 0 })),
     groupBy: vi.fn(async () => [] as unknown[]),
     projectFindMany: vi.fn(async () => [] as { id: string; workspaceId: string }[]),
-    logCounts: vi.fn(async (_params: { start: Date; end: Date; repeats?: boolean }) => ({
+    logCounts: vi.fn(async (_params: { start: Date; end: Date }) => ({
       counts: [] as unknown[],
-      repeats: null as unknown,
     })),
+    logRepeats: vi.fn(async (_params: { start: Date; end: Date }) => [] as unknown[]),
     live: vi.fn(),
   };
 });
@@ -73,6 +73,7 @@ vi.mock("@traceroot/core", () => {
 vi.mock("../clickhouse.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../clickhouse.js")>()),
   getUsageLogCounts: mocks.logCounts,
+  getUsageLogRepeats: mocks.logRepeats,
   getWorkspaceUsageDetails: mocks.live,
 }));
 
@@ -109,7 +110,8 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   mocks.cursor.value = null;
-  mocks.logCounts.mockResolvedValue({ counts: [], repeats: null });
+  mocks.logCounts.mockResolvedValue({ counts: [] });
+  mocks.logRepeats.mockResolvedValue([]);
   mocks.projectFindMany.mockResolvedValue([]);
   mocks.groupBy.mockResolvedValue([]);
   mocks.live.mockResolvedValue(live());
@@ -175,11 +177,10 @@ describe("freezeUsageHours", () => {
     expect(mocks.cursor.value?.frozenThrough).toEqual(at("2026-12-03T11:00:00Z"));
   });
 
-  it("reads the hour without repeats, then moves the cursor before writing its rows", async () => {
+  it("reads the hour, then moves the cursor before writing its rows", async () => {
     mocks.cursor.value = cursorAt("2026-12-03T10:00:00Z");
     mocks.logCounts.mockResolvedValueOnce({
       counts: [{ projectId: "p1", source: "user", traces: 1, spans: 3 }],
-      repeats: null,
     });
     mocks.projectFindMany.mockResolvedValueOnce([{ id: "p1", workspaceId: "ws1" }]);
 
@@ -203,6 +204,35 @@ describe("freezeUsageHours", () => {
     });
     expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.createMany.mock.invocationCallOrder[0]!,
+    );
+    expect(mocks.logRepeats).not.toHaveBeenCalled();
+  });
+
+  it("logs, for each hour that left any out, the usage of projects Postgres no longer has", async () => {
+    mocks.cursor.value = cursorAt("2026-12-03T10:00:00Z");
+    mocks.logCounts
+      .mockResolvedValueOnce({
+        counts: [
+          { projectId: "p1", source: "user", traces: 1, spans: 3 },
+          { projectId: "gone1", source: "user", traces: 1, spans: 3 },
+          { projectId: "gone1", source: "agent", traces: 0, spans: 2 },
+          { projectId: "gone2", source: "user", traces: 2, spans: 2 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        counts: [{ projectId: "p1", source: "user", traces: 1, spans: 1 }],
+      });
+    mocks.projectFindMany.mockResolvedValue([{ id: "p1", workspaceId: "ws1" }]);
+
+    expect(await freezeUsageHours(at("2026-12-03T12:30:00Z"), unlimited)).toBe(2);
+
+    // Only p1's rows are written.
+    const p1 = expect.objectContaining({ projectId: "p1" });
+    expect(mocks.createMany).toHaveBeenNthCalledWith(1, { data: [p1, p1], skipDuplicates: true });
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith(
+      "[UsageLedger] froze 2026-12-03T10:00:00.000Z without traces=3 spans=7 " +
+        "of 2 project(s) that Postgres no longer has",
     );
   });
 
@@ -244,7 +274,12 @@ describe("freezeUsageHours", () => {
     mocks.logCounts.mockImplementationOnce(async () => {
       // The other run commits while this one is reading ClickHouse.
       mocks.cursor.value = cursorAt("2026-12-03T11:00:00Z", "2026-12-03T10:00:00Z");
-      return { counts: [{ projectId: "p1", source: "user", traces: 1, spans: 1 }], repeats: null };
+      return {
+        counts: [
+          { projectId: "p1", source: "user", traces: 1, spans: 1 },
+          { projectId: "gone", source: "user", traces: 1, spans: 1 },
+        ],
+      };
     });
     mocks.projectFindMany.mockResolvedValueOnce([{ id: "p1", workspaceId: "ws1" }]);
 
@@ -252,6 +287,8 @@ describe("freezeUsageHours", () => {
 
     expect(frozen).toBe(0);
     expect(mocks.createMany).not.toHaveBeenCalled();
+    // The run that froze the hour logs what it left out; this one does not.
+    expect(console.warn).not.toHaveBeenCalled();
     // It stops rather than racing the other run through the next hours.
     expect(mocks.logCounts).toHaveBeenCalledTimes(1);
     expect(mocks.cursor.value?.frozenThrough).toEqual(at("2026-12-03T11:00:00Z"));
@@ -321,8 +358,10 @@ describe("compareClosedDays", () => {
       .filter((line): line is string => typeof line === "string" && line.startsWith(prefix));
   const dailyLines = () =>
     logged(console.log, "[UsageLedger] daily").filter((line) => line.includes(" workspace="));
+  const doneLines = () =>
+    logged(console.log, "[UsageLedger] daily").filter((line) => line.includes(" done: "));
 
-  it("compares each fully frozen day once, oldest first, claiming it before comparing", async () => {
+  it("compares each fully frozen day once, oldest first, reading it before claiming it", async () => {
     readyThrough("2026-12-04T00:00:00Z");
 
     expect(await compareClosedDays(scopes, unlimited)).toBe(2);
@@ -342,24 +381,19 @@ describe("compareClosedDays", () => {
       [["p1", "p2"], at("2026-12-03"), at("2026-12-04")],
       [["p3"], at("2026-12-03"), at("2026-12-04")],
     ]);
-    expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.live.mock.invocationCallOrder[0]!,
-    );
+    // The day's reads all come before its claim, and its lines after it.
+    const claimedAt = mocks.updateMany.mock.invocationCallOrder[0]!;
+    const firstLineAt = (console.log as unknown as Mock).mock.invocationCallOrder[
+      (console.log as unknown as Mock).mock.calls.findIndex(([line]) => line === dailyLines()[0])
+    ]!;
+    expect(mocks.live.mock.invocationCallOrder[1]).toBeLessThan(claimedAt);
+    expect(claimedAt).toBeLessThan(firstLineAt);
     // The repeats are read once per day, for every project at once.
-    expect(mocks.logCounts.mock.calls.map(([p]) => p)).toEqual([
-      {
-        start: at("2026-12-02"),
-        end: at("2026-12-03"),
-        repeats: true,
-        timeoutMs: expect.any(Number),
-      },
-      {
-        start: at("2026-12-03"),
-        end: at("2026-12-04"),
-        repeats: true,
-        timeoutMs: expect.any(Number),
-      },
+    expect(mocks.logRepeats.mock.calls.map(([p]) => p)).toEqual([
+      { start: at("2026-12-02"), end: at("2026-12-03"), timeoutMs: expect.any(Number) },
+      { start: at("2026-12-03"), end: at("2026-12-04"), timeoutMs: expect.any(Number) },
     ]);
+    expect(mocks.logCounts).not.toHaveBeenCalled();
     expect(dailyLines()).toHaveLength(4);
   });
 
@@ -375,13 +409,10 @@ describe("compareClosedDays", () => {
       { projectId: "p-deleted", meter: "spans", source: "user", _sum: { quantity: 100 } },
     ]);
     mocks.live.mockResolvedValueOnce(live([4, 20], [0, 3])).mockResolvedValueOnce(live([1, 2]));
-    mocks.logCounts.mockResolvedValueOnce({
-      counts: [],
-      repeats: [
-        { projectId: "p1", traces: 1, spans: 2 },
-        { projectId: "p-deleted", traces: 9, spans: 9 },
-      ],
-    });
+    mocks.logRepeats.mockResolvedValueOnce([
+      { projectId: "p1", traces: 1, spans: 2 },
+      { projectId: "p-deleted", traces: 9, spans: 9 },
+    ]);
 
     await compareClosedDays(scopes, unlimited);
 
@@ -400,8 +431,9 @@ describe("compareClosedDays", () => {
         "spans.user=2/2/0 spans.detector=0/0/0 spans.agent=0/0/0 " +
         "repeats=0/0 (ledger/live/diff; repeats traces/spans)",
     ]);
-    expect(logged(console.log, "[UsageLedger] daily day=2026-12-02 done")).toEqual([
-      "[UsageLedger] daily day=2026-12-02 done: 2 workspaces, 1 with a difference",
+    expect(doneLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 done: 2 compared, 0 failed, 1 with a difference " +
+        "(workspaces)",
     ]);
   });
 
@@ -418,7 +450,7 @@ describe("compareClosedDays", () => {
     expect(dailyLines()[0]).toContain(" spans.internal=0/1/-1 ");
   });
 
-  it("never compares a day another run claimed first", async () => {
+  it("never logs a day another run claimed first", async () => {
     readyThrough("2026-12-03T00:00:00Z");
     mocks.findUnique.mockImplementationOnce(async () => {
       const seen = { ...mocks.cursor.value! };
@@ -429,51 +461,95 @@ describe("compareClosedDays", () => {
 
     expect(await compareClosedDays(scopes, unlimited)).toBe(0);
 
-    expect(mocks.live).not.toHaveBeenCalled();
-    expect(mocks.logCounts).not.toHaveBeenCalled();
     expect(dailyLines()).toEqual([]);
-  });
-
-  it("says the repeats are unknown when they cannot be read, and still compares", async () => {
-    readyThrough("2026-12-03T00:00:00Z");
-    mocks.logCounts.mockRejectedValueOnce(new Error("timeout"));
-
-    await compareClosedDays(scopes, unlimited);
-
-    expect(dailyLines()).toHaveLength(2);
-    expect(dailyLines().every((line) => line.includes(" repeats=unknown "))).toBe(true);
-    expect(console.error).toHaveBeenCalledWith(
-      expect.stringContaining("reading repeats failed"),
-      expect.any(Error),
+    expect(doneLines()).toEqual([]);
+    expect(console.log).toHaveBeenCalledWith(
+      "[UsageLedger] another run claimed day 2026-12-02 first",
     );
   });
 
-  it("carries on past a workspace whose comparison fails", async () => {
+  it.each([
+    ["the repeats", () => mocks.logRepeats.mockRejectedValueOnce(new Error("timeout"))],
+    ["the ledger", () => mocks.groupBy.mockRejectedValueOnce(new Error("postgres down"))],
+  ])(
+    "leaves a day unclaimed when reading %s fails, and the next run compares it",
+    async (_, fail) => {
+      readyThrough("2026-12-03T00:00:00Z");
+      fail();
+
+      expect(await compareClosedDays(scopes, unlimited)).toBe(0);
+
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.cursor.value?.comparedThrough).toBeNull();
+      expect(dailyLines()).toEqual([]);
+      expect(console.error).toHaveBeenCalledWith(
+        "[UsageLedger] daily day=2026-12-02 not compared: a shared read failed; " +
+          "the next run reads the day again",
+        expect.any(Error),
+      );
+
+      expect(await compareClosedDays(scopes, unlimited)).toBe(1);
+      expect(mocks.cursor.value?.comparedThrough).toEqual(at("2026-12-03"));
+      expect(dailyLines().map((line) => line.split(" ")[3])).toEqual([
+        "workspace=ws1",
+        "workspace=ws2",
+      ]);
+    },
+  );
+
+  it("carries on past a workspace whose comparison fails, and tallies it as failed", async () => {
     readyThrough("2026-12-03T00:00:00Z");
     mocks.live.mockRejectedValueOnce(new Error("timeout"));
 
-    await compareClosedDays(scopes, unlimited);
+    expect(await compareClosedDays(scopes, unlimited)).toBe(1);
 
     expect(dailyLines().map((line) => line.split(" ")[3])).toEqual(["workspace=ws2"]);
     expect(console.error).toHaveBeenCalledWith(
-      expect.stringContaining("workspace=ws1 comparison failed"),
+      "[UsageLedger] daily day=2026-12-02 workspace=ws1 comparison failed:",
       expect.any(Error),
     );
+    expect(doneLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 done: 1 compared, 1 failed, 0 with a difference " +
+        "(workspaces)",
+    ]);
   });
 
-  it("stops between workspaces when the budget is spent, and says the day is incomplete", async () => {
+  it("never shows a day whose every metering read failed as clean", async () => {
+    readyThrough("2026-12-03T00:00:00Z");
+    mocks.live.mockRejectedValue(new Error("REST down"));
+
+    expect(await compareClosedDays(scopes, unlimited)).toBe(1);
+
+    expect(dailyLines()).toEqual([]);
+    expect(doneLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 done: 0 compared, 2 failed, 0 with a difference " +
+        "(workspaces)",
+    ]);
+  });
+
+  it("leaves a day unclaimed when the budget runs out while reading it, and the next run compares it", async () => {
     readyThrough("2026-12-04T00:00:00Z");
 
-    // One check before claiming the day, one before ws1; the check before ws2 fails.
-    expect(await compareClosedDays(scopes, budgetFor(2))).toBe(1);
+    // One check before reading the day, one before ws1; the check before ws2 fails.
+    expect(await compareClosedDays(scopes, budgetFor(2))).toBe(0);
 
-    expect(dailyLines().map((line) => line.split(" ")[3])).toEqual(["workspace=ws1"]);
+    expect(mocks.live).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.cursor.value?.comparedThrough).toBeNull();
+    expect(dailyLines()).toEqual([]);
     expect(logged(console.warn, "[UsageLedger] daily")).toEqual([
-      "[UsageLedger] daily day=2026-12-02 stopped by the time budget after 1 of 2 workspaces; " +
-        "the rest are not compared for this day",
+      "[UsageLedger] daily day=2026-12-02 not compared: the time budget ran out while " +
+        "reading it; the next run reads the day again",
     ]);
-    // The day stays claimed; the next run starts at the next day.
-    expect(mocks.cursor.value?.comparedThrough).toEqual(at("2026-12-03"));
+
+    expect(await compareClosedDays(scopes, unlimited)).toBe(2);
+    expect(mocks.cursor.value?.comparedThrough).toEqual(at("2026-12-04"));
+    expect(dailyLines().map((line) => line.split(" ").slice(2, 4).join(" "))).toEqual([
+      "day=2026-12-02 workspace=ws1",
+      "day=2026-12-02 workspace=ws2",
+      "day=2026-12-03 workspace=ws1",
+      "day=2026-12-03 workspace=ws2",
+    ]);
   });
 
   it("claims no day once the budget is spent", async () => {
@@ -517,9 +593,11 @@ describe("runUsageLedger", () => {
       frozenThrough: at("2026-12-03T00:00:00Z"),
       comparedThrough: at("2026-12-03T00:00:00Z"),
     });
-    const [freezeRead, repeatsRead] = mocks.logCounts.mock.calls.map(([p]) => p);
-    expect(freezeRead).toMatchObject({ start: at("2026-12-02T23:00:00Z") });
-    expect(repeatsRead).toMatchObject({ start: at("2026-12-02T00:00:00Z"), repeats: true });
+    expect(mocks.logCounts.mock.calls.map(([p]) => p.start)).toEqual([at("2026-12-02T23:00:00Z")]);
+    expect(mocks.logRepeats.mock.calls.map(([p]) => p.start)).toEqual([at("2026-12-02T00:00:00Z")]);
+    expect(mocks.logCounts.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.logRepeats.mock.invocationCallOrder[0]!,
+    );
     expect(console.log).toHaveBeenCalledWith(
       expect.stringMatching(
         /^\[UsageLedger\] phase done in \d+ ms: froze 1 hour\(s\), compared 1 day\(s\)$/,

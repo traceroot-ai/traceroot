@@ -10,6 +10,7 @@ import { prisma } from "@traceroot/core";
 
 const mocks = vi.hoisted(() => ({
   logCounts: vi.fn(),
+  logRepeats: vi.fn(),
   live: vi.fn(),
   afterCursorRead: { hook: null as null | (() => Promise<void>) },
 }));
@@ -36,6 +37,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
 vi.mock("../clickhouse.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../clickhouse.js")>()),
   getUsageLogCounts: mocks.logCounts,
+  getUsageLogRepeats: mocks.logRepeats,
   getWorkspaceUsageDetails: mocks.live,
 }));
 
@@ -113,7 +115,7 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
     mocks.logCounts.mockImplementation(async ({ start }: { start: Date }) => {
       const spans = 100 + ++reads;
       if (start.getTime() === H0.getTime()) await bothRead();
-      return { counts: [{ projectId, source: "user", traces: 1, spans }], repeats: null };
+      return { counts: [{ projectId, source: "user", traces: 1, spans }] };
     });
     const now = new Date(hour(4).getTime() + 30 * 60_000);
 
@@ -156,7 +158,7 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
         quantity: 7,
       },
     });
-    mocks.logCounts.mockResolvedValue({ counts: [], repeats: [] });
+    mocks.logRepeats.mockResolvedValue([]);
     mocks.live.mockResolvedValue({
       traces: 0,
       spans: 7,
@@ -167,7 +169,8 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
         agent: { traces: 0, spans: 0 },
       },
     });
-    // Both runs read the cursor (nothing compared yet) before either claims a day.
+    // Both runs read the cursor (nothing compared yet), then the whole day, before
+    // either claims it.
     const bothRead = barrier(2);
     let reads = 0;
     mocks.afterCursorRead.hook = async () => {
@@ -180,7 +183,8 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
       compareClosedDays(scopes, unlimited),
     ]);
 
-    // One run claimed the 2nd and went on; the other lost the claim and stopped.
+    // One run claimed the 2nd and went on; the other read it too, lost the claim and
+    // stopped without logging it.
     expect(compared.sort((a, b) => a - b)).toEqual([0, 3]);
     const lines = (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls
       .map(([line]) => String(line))
@@ -193,7 +197,7 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
       "day=2026-12-04",
     ]);
     expect(lines[0]).toContain(" spans.user=7/7/0 ");
-    expect(mocks.live).toHaveBeenCalledTimes(3);
+    expect(mocks.live).toHaveBeenCalledTimes(4);
     const cursor = await prisma.usageHoursCursor.findUniqueOrThrow({ where: { id: 1 } });
     expect(cursor.comparedThrough).toEqual(day(4));
   });

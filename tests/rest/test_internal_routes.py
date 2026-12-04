@@ -18,8 +18,10 @@ INTERNAL_PREFIX = "/api/v1/internal/"
 EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/usage/total"),
     ("GET", "/api/v1/internal/usage/details"),
-    # The usage log (append-only): new traces and spans per window, for billing.
+    # The usage log (append-only): new traces and spans per window, for billing,
+    # and how many of them came back after the 24 h lookback.
     ("GET", "/api/v1/internal/usage/log"),
+    ("GET", "/api/v1/internal/usage/log/repeats"),
     ("POST", "/api/v1/internal/detector-runs"),
     ("POST", "/api/v1/internal/detector-findings"),
     ("GET", "/api/v1/internal/detector-runs"),

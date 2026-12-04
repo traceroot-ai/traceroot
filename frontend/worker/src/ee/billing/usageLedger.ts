@@ -16,6 +16,7 @@
 import { prisma } from "@traceroot/core";
 import {
   getUsageLogCounts,
+  getUsageLogRepeats,
   getWorkspaceUsageDetails,
   USAGE_SOURCES,
   type UsageLogCount,
@@ -39,8 +40,9 @@ export const MAX_FREEZE_AGE_MS = 61 * DAY_MS;
 const LEDGER_REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 /**
  * The ledger phase's wall-clock budget, freeze and comparison together. It is
- * checked between units of work (an hour frozen, a workspace compared), so a
- * phase can overrun it by one unit at most, and the next run resumes.
+ * checked between units of work (an hour frozen, a workspace's day read), so a
+ * phase can overrun it by one unit at most. The next run resumes at the next
+ * hour to freeze, or rereads the day it was comparing.
  */
 const LEDGER_BUDGET_MS = 10 * 60 * 1000;
 /**
@@ -82,7 +84,7 @@ type UsageHourRow = {
 /**
  * One row per project, meter and source with a non-zero count. A project
  * Postgres no longer has (its workspace was deleted) has no one to bill and is
- * left out.
+ * left out; the freeze logs what it leaves out (logLeftOut).
  */
 export function toUsageHourRows(
   counts: UsageLogCount[],
@@ -138,6 +140,22 @@ async function readCursor(now: Date) {
 }
 
 /**
+ * Log what an hour's freeze left out: the usage of projects Postgres no longer
+ * has. Nobody is billed for it, but usage attributed to the wrong project id
+ * would look the same, so it is never dropped silently.
+ */
+function logLeftOut(hourStart: Date, counts: UsageLogCount[], workspaceOf: Map<string, string>) {
+  const gone = counts.filter((count) => !workspaceOf.has(count.projectId));
+  if (gone.length === 0) return;
+  const sum = (meter: Meter) => gone.reduce((n, count) => n + count[meter], 0);
+  const projects = new Set(gone.map((count) => count.projectId)).size;
+  console.warn(
+    `[UsageLedger] froze ${hourStart.toISOString()} without traces=${sum("traces")} ` +
+      `spans=${sum("spans")} of ${projects} project(s) that Postgres no longer has`,
+  );
+}
+
+/**
  * Freeze one hour. The counts are read before the transaction, so no
  * ClickHouse call holds a Postgres lock. The transaction then moves the cursor
  * on, only if it still points at this hour, and only then writes the hour's
@@ -150,9 +168,10 @@ async function freezeHour(hourStart: Date, hourEnd: Date): Promise<boolean> {
     end: hourEnd,
     timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
   });
-  const rows = toUsageHourRows(counts, await workspacesOf(counts), hourStart);
+  const workspaceOf = await workspacesOf(counts);
+  const rows = toUsageHourRows(counts, workspaceOf, hourStart);
 
-  return prisma.$transaction(async (tx) => {
+  const frozen = await prisma.$transaction(async (tx) => {
     const moved = await tx.usageHoursCursor.updateMany({
       where: { id: CURSOR_ID, frozenThrough: hourStart },
       data: { frozenThrough: hourEnd },
@@ -163,6 +182,8 @@ async function freezeHour(hourStart: Date, hourEnd: Date): Promise<boolean> {
     }
     return true;
   });
+  if (frozen) logLeftOut(hourStart, counts, workspaceOf);
+  return frozen;
 }
 
 /**
@@ -246,20 +267,14 @@ async function ledgerByProject(day: Date, dayEnd: Date): Promise<Map<string, Met
   return byProject;
 }
 
-/** The day's ids that came back after more than 24 h, per project; null if they could not be read. */
-async function readRepeats(day: Date, dayEnd: Date): Promise<Map<string, UsageLogRepeat> | null> {
-  try {
-    const { repeats } = await getUsageLogCounts({
-      start: day,
-      end: dayEnd,
-      repeats: true,
-      timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
-    });
-    return repeats && new Map(repeats.map((r) => [r.projectId, r]));
-  } catch (error) {
-    console.error(`[UsageLedger] daily day=${dayLabel(day)}: reading repeats failed:`, error);
-    return null;
-  }
+/** Per project, the ids the day's hours counted again after more than 24 h, summed over the hours. */
+async function readRepeats(day: Date, dayEnd: Date): Promise<Map<string, UsageLogRepeat>> {
+  const repeats = await getUsageLogRepeats({
+    start: day,
+    end: dayEnd,
+    timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
+  });
+  return new Map(repeats.map((r) => [r.projectId, r]));
 }
 
 function dayLabel(day: Date): string {
@@ -269,9 +284,10 @@ function dayLabel(day: Date): string {
 /**
  * One workspace's line for one day. Per meter and source: the ledger's Σ of the
  * day's frozen hours, metering's count of stored rows over the same day, and
- * ledger minus metering. Then how many of the ledger's ids came back after more
- * than 24 h. Differences are not categorised here; the runbook's reconciliation
- * query lists the ids behind one.
+ * ledger minus metering. Then the day's repeats: of the ids its hours counted,
+ * those the log also holds from before the hour's 24 h lookback, which the
+ * ledger counted again. Differences are not categorised here; the runbook's
+ * reconciliation query lists the ids behind one.
  */
 function formatDailyLine(params: {
   day: Date;
@@ -279,7 +295,7 @@ function formatDailyLine(params: {
   ledger: MeterCounts;
   /** By source, as /usage/details returns it; it may hold sources beyond the three. */
   live: Record<string, { traces: number; spans: number }>;
-  repeats: { traces: number; spans: number } | null;
+  repeats: { traces: number; spans: number };
 }): { line: string; differs: boolean } {
   const { ledger, live } = params;
   const sources = [
@@ -300,10 +316,11 @@ function formatDailyLine(params: {
       return `${meter}.${source}=${fromLedger}/${fromLive}/${diff > 0 ? "+" : ""}${diff}`;
     }),
   );
-  const repeats = params.repeats ? `${params.repeats.traces}/${params.repeats.spans}` : "unknown";
+  const { repeats } = params;
   const line =
     `[UsageLedger] daily day=${dayLabel(params.day)} workspace=${params.workspaceId} ` +
-    `${fields.join(" ")} repeats=${repeats} (ledger/live/diff; repeats traces/spans)`;
+    `${fields.join(" ")} repeats=${repeats.traces}/${repeats.spans} ` +
+    "(ledger/live/diff; repeats traces/spans)";
   return { line, differs };
 }
 
@@ -311,8 +328,8 @@ function formatDailyLine(params: {
 function sumOverProjects(
   projectIds: string[],
   ledger: Map<string, MeterCounts>,
-  repeats: Map<string, UsageLogRepeat> | null,
-): { ledger: MeterCounts; repeats: { traces: number; spans: number } | null } {
+  repeats: Map<string, UsageLogRepeat>,
+): { ledger: MeterCounts; repeats: { traces: number; spans: number } } {
   const sum = emptyCounts();
   const repeated = { traces: 0, spans: 0 };
   for (const projectId of projectIds) {
@@ -320,36 +337,38 @@ function sumOverProjects(
       for (const [source, n] of Object.entries(ledger.get(projectId)?.[meter] ?? {})) {
         sum[meter][source] = (sum[meter][source] ?? 0) + n;
       }
-      repeated[meter] += repeats?.get(projectId)?.[meter] ?? 0;
+      repeated[meter] += repeats.get(projectId)?.[meter] ?? 0;
     }
   }
-  return { ledger: sum, repeats: repeats && repeated };
+  return { ledger: sum, repeats: repeated };
 }
 
+/** One workspace's comparison for a day: its line, or the error its metering read threw. */
+type WorkspaceResult = { workspaceId: string } & (
+  | { line: string; differs: boolean }
+  | { error: unknown }
+);
+
 /**
- * Compare one claimed day for every workspace with projects. The ledger side
- * and the repeats are read once for all workspaces; metering is asked once per
- * workspace, for the stored-row counts over the day (never billing's totals,
- * which will add deleted usage back). It stops between workspaces when the
- * budget is spent; the day is claimed, so the rest are left out and said so.
+ * Read one day for every workspace with projects, logging none of it yet. The
+ * ledger side and the repeats are read once for all workspaces, and a failure
+ * there throws. Metering is asked once per workspace, for the stored-row counts
+ * over the day (never billing's totals, which will add deleted usage back); a
+ * workspace whose read fails is kept as failed. Returns null when the budget is
+ * spent before every workspace is read.
  */
-async function compareDay(day: Date, scopes: LedgerScope[], budget: Budget): Promise<void> {
+async function readDay(
+  day: Date,
+  scopes: LedgerScope[],
+  budget: Budget,
+): Promise<WorkspaceResult[] | null> {
   const dayEnd = new Date(day.getTime() + DAY_MS);
-  const label = dayLabel(day);
   const repeats = await readRepeats(day, dayEnd);
   const ledger = await ledgerByProject(day, dayEnd);
-  const due = scopes.filter((scope) => scope.projectIds.length > 0);
-
-  let compared = 0;
-  let differing = 0;
-  for (const scope of due) {
-    if (budget.expired()) {
-      console.warn(
-        `[UsageLedger] daily day=${label} stopped by the time budget after ${compared} of ` +
-          `${due.length} workspaces; the rest are not compared for this day`,
-      );
-      return;
-    }
+  const results: WorkspaceResult[] = [];
+  for (const scope of scopes.filter((s) => s.projectIds.length > 0)) {
+    if (budget.expired()) return null;
+    const { workspaceId } = scope;
     try {
       const live = await getWorkspaceUsageDetails({
         projectIds: scope.projectIds,
@@ -357,32 +376,55 @@ async function compareDay(day: Date, scopes: LedgerScope[], budget: Budget): Pro
         end: dayEnd,
         timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
       });
-      const { line, differs } = formatDailyLine({
-        day,
-        workspaceId: scope.workspaceId,
-        ...sumOverProjects(scope.projectIds, ledger, repeats),
-        live: live.bySource,
+      results.push({
+        workspaceId,
+        ...formatDailyLine({
+          day,
+          workspaceId,
+          ...sumOverProjects(scope.projectIds, ledger, repeats),
+          live: live.bySource,
+        }),
       });
-      console.log(line);
-      if (differs) differing++;
     } catch (error) {
-      console.error(
-        `[UsageLedger] daily day=${label} workspace=${scope.workspaceId} comparison failed:`,
-        error,
-      );
+      results.push({ workspaceId, error });
     }
-    compared++;
+  }
+  return results;
+}
+
+/** Log a claimed day: each workspace's line or failure, then the tally. */
+function logDay(day: Date, results: WorkspaceResult[]): void {
+  const label = dayLabel(day);
+  let failed = 0;
+  let differing = 0;
+  for (const result of results) {
+    if ("error" in result) {
+      failed++;
+      console.error(
+        `[UsageLedger] daily day=${label} workspace=${result.workspaceId} comparison failed:`,
+        result.error,
+      );
+    } else {
+      console.log(result.line);
+      if (result.differs) differing++;
+    }
   }
   console.log(
-    `[UsageLedger] daily day=${label} done: ${compared} workspaces, ${differing} with a difference`,
+    `[UsageLedger] daily day=${label} done: ${results.length - failed} compared, ` +
+      `${failed} failed, ${differing} with a difference (workspaces)`,
   );
 }
 
 /**
  * Compare every closed UTC day that is fully frozen and not yet compared,
- * oldest first. Each day is claimed before it is compared, by moving
- * compared_through past it only if no other run has, so two runs never compare
- * the same day. Returns the number of days compared.
+ * oldest first. A day is read in full first, then claimed by moving
+ * compared_through past it only if no other run has, and logged only once
+ * claimed, so two runs never both log a day. If the budget runs out or a shared
+ * read fails before the claim, the day stays unclaimed and the next run reads
+ * it again from the start. So a day that could never be read within the budget
+ * would be retried on every run; with one metering read per workspace that is
+ * unlikely, and every attempt shows in the log. Returns the number of days
+ * compared.
  */
 export async function compareClosedDays(scopes: LedgerScope[], budget: Budget): Promise<number> {
   let compared = 0;
@@ -394,8 +436,27 @@ export async function compareClosedDays(scopes: LedgerScope[], budget: Budget): 
     if (!cursor) return compared;
     const day = nextDayToCompare(cursor);
     if (!day) return compared;
+    const label = dayLabel(day);
     if (budget.expired()) {
-      console.log(`[UsageLedger] time budget spent; comparing resumes at ${dayLabel(day)}`);
+      console.log(`[UsageLedger] time budget spent; comparing resumes at ${label}`);
+      return compared;
+    }
+    let results: WorkspaceResult[] | null;
+    try {
+      results = await readDay(day, scopes, budget);
+    } catch (error) {
+      console.error(
+        `[UsageLedger] daily day=${label} not compared: a shared read failed; ` +
+          "the next run reads the day again",
+        error,
+      );
+      return compared;
+    }
+    if (!results) {
+      console.warn(
+        `[UsageLedger] daily day=${label} not compared: the time budget ran out while ` +
+          "reading it; the next run reads the day again",
+      );
       return compared;
     }
     const claimed = await prisma.usageHoursCursor.updateMany({
@@ -403,10 +464,10 @@ export async function compareClosedDays(scopes: LedgerScope[], budget: Budget): 
       data: { comparedThrough: new Date(day.getTime() + DAY_MS) },
     });
     if (claimed.count === 0) {
-      console.log(`[UsageLedger] another run claimed day ${dayLabel(day)} first`);
+      console.log(`[UsageLedger] another run claimed day ${label} first`);
       return compared;
     }
-    await compareDay(day, scopes, budget);
+    logDay(day, results);
     compared++;
   }
 }

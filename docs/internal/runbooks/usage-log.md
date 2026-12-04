@@ -78,10 +78,34 @@ Postgres `usage_hours` and, once a day, logs one line per workspace for each clo
 
 Each `meter.source` field is the ledger (the day's frozen hours), metering's stored rows
 over the same day (by `ch_create_time`, for the projects billing counts) and their
-difference. `repeats` counts the day's ids that the log also holds from before the 24 h
-lookback: the ledger counts those again. Nothing sorts a difference into a category
-automatically. List the ids behind it, one project and day at a time, as the ClickHouse
-admin:
+difference. `repeats` sums, over the day's hours, the ids an hour counted although the log
+also holds them from before that hour's 24 h lookback: ids that came back after more than
+24 h, which the ledger counts again. It follows the freeze's hourly rule exactly, and looks
+for earlier sightings over the 61 days before the day: the log's 62-day TTL less one day.
+
+The day ends with a tally of its workspaces:
+
+```
+[UsageLedger] daily day=2026-12-02 done: 40 compared, 1 failed, 3 with a difference (workspaces)
+```
+
+Each failed workspace also has a `comparison failed` line and no comparison for that day.
+A day is logged only once all its reads have finished: if the time budget runs out first,
+or the repeats or ledger read fails, the worker logs `not compared` and reads the day again
+on its next run.
+
+The freeze leaves out the usage of projects Postgres no longer has, since nobody is billed
+for it, and logs each hour where it did:
+
+```
+[UsageLedger] froze 2026-12-02T10:00:00.000Z without traces=3 spans=40 of 1 project(s) that Postgres no longer has
+```
+
+A deleted workspace explains it; anything else is usage attributed to the wrong project,
+and a finding.
+
+Nothing sorts a difference into a category automatically. List the ids behind it, one
+project and day at a time, as the ClickHouse admin:
 
 ```sql
 WITH
