@@ -303,20 +303,80 @@ def _pg_cursor(conn):
     return conn.cursor.return_value.__enter__.return_value
 
 
-class TestFix:
-    def test_stores_the_users_traces_less_those_another_open_request_holds(self):
-        ch = FakeClickHouse({"FROM traces": [("t1",), ("t2",), ("t3",)]})
+class TestSnapshotUserTraces:
+    SNAPSHOT_SQL = (
+        "SELECT DISTINCT trace_id FROM traces "
+        "WHERE project_id = {p:String} AND user_id = {u:String}"
+    )
+
+    @staticmethod
+    def _taken_read(conn):
+        [(sql, params)] = [c.args for c in _pg_cursor(conn).execute.call_args_list]
+        return sql, params
+
+    def test_reads_every_stored_version_of_the_users_traces(self):
+        """No time bound: a trace rewritten since the request may keep only newer rows."""
+        ch = FakeClickHouse({"FROM traces": [("t1",), ("t2",)]})
+
+        ids = trace_deletion.snapshot_user_traces(MagicMock(), ch, "p1", "u-1")
+
+        [(sql, parameters)] = ch.queries
+        assert " ".join(sql.split()) == self.SNAPSHOT_SQL
+        assert parameters == {"p": "p1", "u": "u-1"}
+        assert ids == ["t1", "t2"]
+
+    def test_leaves_out_traces_another_open_request_holds(self):
+        ch = FakeClickHouse({"FROM traces": [("t3",), ("t1",), ("t2",)]})
         conn = MagicMock()
         _pg_cursor(conn).fetchall.return_value = [(["t2"],), (None,)]
+
+        ids = trace_deletion.snapshot_user_traces(conn, ch, "p1", "u-1")
+
+        assert ids == ["t1", "t3"]
+        sql, params = self._taken_read(conn)
+        assert "status <> 'done'" in sql and "fixed_at IS NOT NULL" in sql
+        # IS DISTINCT FROM, so no request to leave out still matches every other one.
+        assert "id IS DISTINCT FROM %s" in sql
+        assert params == ("p1", None)
+
+    def test_the_request_being_fixed_does_not_count_as_taken(self):
+        conn = MagicMock()
+
+        trace_deletion.snapshot_user_traces(
+            conn, FakeClickHouse(), "p1", "u-1", exclude_request_id="del-1"
+        )
+
+        assert self._taken_read(conn)[1] == ("p1", "del-1")
+
+
+class TestFix:
+    def test_takes_the_snapshot_of_a_request_made_without_one(self, monkeypatch):
+        calls = []
+
+        def snapshot(conn, ch, project_id, user_id, *, exclude_request_id=None):
+            calls.append((project_id, user_id, exclude_request_id))
+            return ["t1", "t3"]
+
+        monkeypatch.setattr(trace_deletion, "snapshot_user_traces", snapshot)
+        conn = MagicMock()
         r = _request(status="pending", user_id="u-1", trace_ids=[], fixed_at=None)
 
-        trace_deletion._fix(conn, ch, r, NOW)
+        trace_deletion._fix(conn, FakeClickHouse(), r, NOW)
 
-        [(_, parameters)] = ch.queries
-        assert parameters["u"] == "u-1" and parameters["at_64"] == _aware(r.requested_at)
+        assert calls == [("p1", "u-1", "del-1")]
         update = _pg_cursor(conn).execute.call_args_list[-1].args
-        assert "user_id=NULL" in update[0]
+        assert "user_id=NULL" in update[0] and "fixed_at IS NULL" in update[0]
         assert update[1] == (["t1", "t3"], 2, NAIVE_NOW, NAIVE_NOW, "del-1")
+
+    def test_does_not_bound_the_set_by_the_request_time(self):
+        ch = FakeClickHouse({"FROM traces": [("t1",)]})
+        r = _request(status="pending", user_id="u-1", trace_ids=[], fixed_at=None)
+
+        trace_deletion._fix(MagicMock(), ch, r, NOW)
+
+        [(sql, parameters)] = ch.queries
+        assert parameters == {"p": "p1", "u": "u-1"}
+        assert "ch_create_time" not in sql and "HAVING" not in sql
 
     def test_a_request_without_a_user_id_is_fixed_with_no_traces(self, caplog):
         ch = FakeClickHouse()
@@ -570,6 +630,151 @@ class TestDeletePostgres:
         trace_deletion._delete_postgres(conn, _request(), datetime(2099, 1, 1, tzinfo=UTC))
 
         assert self._postgres_at(conn) == datetime(2099, 1, 1)
+
+
+class FakePostgres:
+    """A connection and cursor over the requests in memory, for ``_count``.
+
+    It answers the read of the other counted requests' traces, applies the request
+    update, and keeps the records written; every other read comes back empty.
+    """
+
+    def __init__(self, requests):
+        self.requests = {r.id: r for r in requests}
+        self.records: dict[tuple, int] = {}
+        self._rows: list = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return self
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def execute(self, sql, params=None):
+        self._rows = []
+        if sql.startswith("SELECT trace_ids FROM trace_deletions") and "'deleting'" in sql:
+            project_id, request_id = params
+            self._rows = [
+                (other.trace_ids,)
+                for other in self.requests.values()
+                if other.project_id == project_id
+                and other.id != request_id
+                and other.status == "deleting"
+            ]
+        elif sql.startswith("UPDATE trace_deletions SET trace_ids"):
+            request = self.requests[params[-1]]
+            request.trace_ids, request.status = params[0], "deleting"
+
+    def executemany(self, sql, rows):
+        for request_id, _, _, meter, source, hour, quantity, _ in rows:
+            self.records[(request_id, meter, source, hour)] = quantity
+
+    def fetchall(self):
+        return self._rows
+
+
+class StoredTraces(FakeClickHouse):
+    """ClickHouse holding one row per stored trace, all in one hour, and their runs.
+
+    The shared trace has a detector run, whose self-trace is a trace of its own.
+    """
+
+    def __init__(self):
+        self.stored = {"a1", "b1", "shared", "runofshared"}
+        self.runs = {"shared": "run-of-shared"}
+        super().__init__(
+            {
+                "DISTINCT run_id": lambda p: [
+                    (self.runs[t],) for t in p["ids"] if t in self.runs and t in self.stored
+                ],
+                "FROM traces ": self._traces,
+            }
+        )
+
+    def _traces(self, p):
+        count = sum(1 for t in p["ids"] if t in self.stored)
+        return [("user", HOUR, count)] if count else []
+
+    def delete(self, trace_ids):
+        self.stored -= set(trace_ids)
+
+
+class TestOverlappingRequests:
+    """Two open requests can share a trace: the public API snapshots without the tick lock,
+    and a trace's rows can carry two user ids. Whichever counts first records it."""
+
+    @staticmethod
+    def _requests():
+        earlier = _request(
+            id="del-a",
+            status="pending",
+            counted_at=None,
+            trace_ids=["a1", "shared"],
+            requested_at=COUNTED_AT - timedelta(hours=8),
+        )
+        later = _request(
+            id="del-b",
+            status="pending",
+            counted_at=None,
+            trace_ids=["b1", "shared"],
+            requested_at=COUNTED_AT - timedelta(hours=7),
+        )
+        return earlier, later
+
+    @staticmethod
+    def _recorded(pg):
+        return {key[0]: q for key, q in pg.records.items() if key[1] == "traces"}
+
+    @pytest.mark.parametrize("counted_first", ["earlier", "later"])
+    def test_the_request_counted_first_records_a_shared_trace(self, counted_first):
+        earlier, later = self._requests()
+        first, second = (earlier, later) if counted_first == "earlier" else (later, earlier)
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, first, NOW)
+        trace_deletion._count(pg, ch, second, NOW)
+
+        # The first records its own trace, the shared one and the shared one's run
+        # self-trace; the second only its own.
+        assert self._recorded(pg) == {first.id: 3, second.id: 1}
+        # Both still delete the shared trace and what derives from it.
+        assert {"shared", "runofshared"} <= set(earlier.trace_ids)
+        assert {"shared", "runofshared"} <= set(later.trace_ids)
+
+    @pytest.mark.parametrize("later_status", ["deleting", "done"])
+    def test_a_shared_trace_deleted_by_the_first_count_is_recorded_once(self, later_status):
+        """The later request counts and deletes first, while the earlier one still settles."""
+        earlier, later = self._requests()
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, later, NOW)
+        ch.delete(later.trace_ids)
+        later.status = later_status
+        trace_deletion._count(pg, ch, earlier, NOW)
+
+        assert self._recorded(pg) == {"del-b": 3, "del-a": 1}
+
+    def test_a_row_stored_after_a_done_request_is_recorded_again(self):
+        """Its rows were deleted, so a later row under one of its ids is live usage."""
+        earlier, later = self._requests()
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, later, NOW)
+        ch.delete(later.trace_ids)
+        later.status = "done"
+        ch.stored.add("shared")
+        trace_deletion._count(pg, ch, earlier, NOW)
+
+        assert self._recorded(pg) == {"del-b": 3, "del-a": 2}
 
 
 class TestCount:

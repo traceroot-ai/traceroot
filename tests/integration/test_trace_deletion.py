@@ -4,8 +4,9 @@ Billing recounts usage every hour from the rows still stored, and adds back the
 applied ``deleted_usage_hours`` records whose hour lies wholly inside its window.
 One user's traces, the detector runs and RCAs derived from them, and another
 user's untouched rows are seeded in one project; the deletion job runs to the end;
-then live usage plus the records must equal the usage before for windows of whole
-hours, and never exceed it for windows that cut an hour or a trace's rows.
+then live usage plus the records must equal the usage before for windows that start
+and end on the hour and end no earlier than the end of the hour holding the last write
+to the request's traces, and never exceed it for any other window.
 
 Runs only when ``TRACE_DELETION_TEST_DATABASE_URL`` points at a disposable Postgres
 database that ``prisma migrate deploy`` has set up, and ``SQL_GATEWAY_IT_CLICKHOUSE_HOST``
@@ -77,6 +78,9 @@ T0 = HOUR0 + timedelta(minutes=10)
 # The first user's first trace gets its root row 70 minutes after its placeholder,
 # in the next hour.
 ROOT_AT = T0 + timedelta(minutes=70)
+# The newest seeded row; a window that is exact ends no earlier than the end of its hour.
+LAST_WRITE = ROOT_AT
+LAST_WRITE_HOUR_END = LAST_WRITE.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 # Seven hours after the newest seeded row: past the six hours its traces must settle.
 RUN_AT = ROOT_AT + timedelta(hours=7)
 # For the tests whose rows are all written at T0.
@@ -95,8 +99,17 @@ WINDOWS = {
     # so the (traces, user, H + 1h) record t1 is counted in is left out.
     "ends-mid-hour": (HOUR0 - timedelta(hours=1), ROOT_AT + timedelta(minutes=10)),
 }
+# Exact: they start and end on the hour and end no earlier than the end of the hour
+# holding the last write to the request's traces (H + 2h), so every record's hour lies
+# wholly inside them.
 WHOLE_WINDOWS = ("all-time", "whole-hours")
-CUT_WINDOWS = ("starts-mid-hour", "ends-between-t1-rows", "ends-mid-hour")
+# Never more, though on the hour at both ends: the window ends before t1's last write.
+# Each id is recorded once, in its newest row's hour, so before the delete t1 counts
+# through its placeholder inside the window, and after it t1's record lies outside.
+ENDS_BEFORE_LAST_WRITE = ("ends-between-t1-rows",)
+# Never more: an edge mid-hour leaves that hour's records out. ends-mid-hour ends after
+# the last write but inside its hour, so t1's record at H + 1h is left out.
+CUT_WINDOWS = ("starts-mid-hour", "ends-mid-hour")
 # What billing counts for the seeded rows before the delete, over all time.
 SEEDED_USAGE = {
     "traces": 7,
@@ -226,10 +239,10 @@ def _assignment_row(project, detector, run_id, trace_id, signal):
     }
 
 
-def _seed_user_trace(admin: Client, project: str, trace_id: str, user: str, spans: int = 1):
-    _insert(admin, "traces", [_trace_row(project, trace_id, T0, user=user)])
+def _seed_user_trace(admin: Client, project, trace_id, user, spans: int = 1, at: datetime = T0):
+    _insert(admin, "traces", [_trace_row(project, trace_id, at, user=user)])
     _insert(
-        admin, "spans", [_span_row(project, f"{trace_id}-s{i}", trace_id, T0) for i in range(spans)]
+        admin, "spans", [_span_row(project, f"{trace_id}-s{i}", trace_id, at) for i in range(spans)]
     )
 
 
@@ -856,26 +869,40 @@ def test_billing_counted_every_seeded_row_before_the_delete(deleted):
     assert deleted.before["all-time"] == SEEDED_USAGE
 
 
+def _counted_over_before(deleted: Deleted, window: str) -> dict:
+    """Each meter billing counts more of after the delete than before, with both counts."""
+    billed = _plus(deleted.after[window], deleted.added_back[window])
+    before = deleted.before[window]
+    return {
+        key: (billed.get(key, 0), before.get(key, 0))
+        for key in billed.keys() | before.keys()
+        if billed.get(key, 0) > before.get(key, 0)
+    }
+
+
 @pytest.mark.parametrize("window", WHOLE_WINDOWS)
 def test_billing_counts_the_same_usage_after_the_delete_for_whole_hours(deleted, window):
+    start, end = WINDOWS[window]
+    on_the_hour = [t.minute == t.second == t.microsecond == 0 for t in (start, end)]
+    assert all(on_the_hour) and end >= LAST_WRITE_HOUR_END
+
     billed = _plus(deleted.after[window], deleted.added_back[window])
 
     assert billed == deleted.before[window]
 
 
-@pytest.mark.parametrize("window", CUT_WINDOWS)
-def test_billing_never_counts_more_than_before_for_a_window_that_cuts_an_hour_or_a_trace(
+@pytest.mark.parametrize("window", ENDS_BEFORE_LAST_WRITE)
+def test_billing_never_counts_more_than_before_for_a_window_that_ends_before_the_last_write(
     deleted, window
 ):
-    billed = _plus(deleted.after[window], deleted.added_back[window])
-    before = deleted.before[window]
+    assert WINDOWS[window][1] <= LAST_WRITE
 
-    over = {
-        key: (billed.get(key, 0), before.get(key, 0))
-        for key in billed.keys() | before.keys()
-        if billed.get(key, 0) > before.get(key, 0)
-    }
-    assert over == {}
+    assert _counted_over_before(deleted, window) == {}
+
+
+@pytest.mark.parametrize("window", CUT_WINDOWS)
+def test_billing_never_counts_more_than_before_for_a_window_that_cuts_an_hour(deleted, window):
+    assert _counted_over_before(deleted, window) == {}
 
 
 def test_the_records_hold_what_billing_counted_for_each_hour(deleted):
@@ -1283,3 +1310,34 @@ def test_a_row_written_between_the_count_and_the_postgres_step_is_deleted_unreco
     hour = to_utc_naive(HOUR0)
     assert {k: q for k, q in counted.items() if k[0] == "spans"} == {("spans", "user", hour): 2}
     assert {state for _quantity, state in records.values()} == {"applied"}
+
+
+def test_the_set_is_the_users_traces_stored_when_the_first_tick_fixes_the_request(scene):
+    """Membership has no time bound; only what is stored when the request is fixed counts."""
+    p, written_at = scene.project, T0 + timedelta(minutes=30)
+    inside, outside = f"{p}-inside", f"{p}-outside"
+    request_id = _request(scene.conn, scene.workspace, p, "u-snap", at=T0)
+    # Written after the request was made, before a tick picks it up.
+    _seed_user_trace(scene.admin, p, inside, "u-snap", at=written_at)
+
+    assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "fixed"
+    # Written after the request was fixed: not in the set, so it outlives the request.
+    _seed_user_trace(scene.admin, p, outside, "u-snap", at=written_at)
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    assert _request_row(scene.conn, request_id)["trace_ids"] == [inside]
+    left = {
+        (trace, table): _rows_left(scene.admin, p, table, [trace])
+        for trace in (inside, outside)
+        for table in ("traces", "spans")
+    }
+    assert left == {
+        (inside, "traces"): 0,
+        (inside, "spans"): 0,
+        (outside, "traces"): 1,
+        (outside, "spans"): 1,
+    }
+    recorded: dict[str, int] = defaultdict(int)
+    for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, request_id).items():
+        recorded[meter] += quantity
+    assert dict(recorded) == {"traces": 1, "spans": 1}

@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from db.clickhouse.client import get_clickhouse_client
 from rest.rate_limit import (
     BUCKET_READ,
     BUCKET_WRITE,
@@ -37,10 +38,11 @@ DeletionStatus = Literal["pending", "deleting", "done"]
 DESCRIPTION = """\
 Request the deletion of one user's trace data in this project. Needs an `admin` API key.
 
-The request covers only the user's traces stored when it is made, with their spans, detector
-runs and findings, signal assignments, RCAs, signal hits and labels. It also deletes the
-agent traces of the detectors and RCAs that ran on those traces, and of the follow-up
-turns in those RCAs' chat sessions. The turns themselves stay, with their text blanked.
+The request covers only the user's traces stored when it is made, including any that are
+rewritten later, with their spans, detector runs and findings, signal assignments, RCAs,
+signal hits and labels. It also deletes the agent traces of the detectors and RCAs that
+ran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns
+themselves stay, with their text blanked.
 
 Nothing is deleted until the traces have had nothing written to them for 6 hours and no
 detector or RCA work on them is pending. Usage that was already counted stays counted.
@@ -61,6 +63,8 @@ The request leaves this data in place:
 If a request for the same user is already open, the response is that request. Traces
 sent after a request is made are not covered by it. Once it is done, make a new request
 for them.
+
+Only a hash of the user id is kept, and it is cleared once the request is done.
 
 The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.\
 """
@@ -112,7 +116,7 @@ async def request_trace_deletion(
     _scope: AdminScope,
 ) -> TraceDeletionAccepted:
     view = await asyncio.to_thread(
-        request_deletion, auth.project_id, auth.workspace_id, body.user_id
+        request_deletion, auth.project_id, auth.workspace_id, body.user_id, get_clickhouse_client()
     )
     return TraceDeletionAccepted(id=view.id, status=view.status, requested_at=view.requested_at)
 
