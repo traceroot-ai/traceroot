@@ -315,6 +315,7 @@ model Label {
   // SDK assignments are deduplicated by their project-scoped idempotency key.
   @@index([projectId, value, traceId], map: "ix_label_project_value_trace")
   @@index([projectId, traceId, spanId], map: "ix_label_target")
+  @@index([projectId, createTime], map: "ix_label_project_create_time")
   @@map("labels")
 }
 
@@ -908,7 +909,7 @@ model DetectorRca {
   executions DetectorRcaExecution[]
   signalRcas SignalRca[]
 
-  @@index([projectId], map: "ix_detector_rcas_project_id")
+  @@index([projectId, createTime], map: "ix_detector_rcas_project_create_time")
   @@map("detector_rcas")
 }
 
@@ -1051,6 +1052,7 @@ model SignalHit {
   @@index([signalId, traceStartTime], map: "ix_signal_hit_signal_trace_start")
   @@index([findingId], map: "ix_signal_hit_finding")
   @@index([projectId, traceId], map: "ix_signal_hit_project_trace")
+  @@index([projectId, seenAt], map: "ix_signal_hit_project_seen")
   // The pending-copy partial index is defined in the signals migration.
   @@map("signal_hits")
 }
