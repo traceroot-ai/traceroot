@@ -55,7 +55,7 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
 | `MCP_GOOGLE_CONNECTED_APPS_TOKENS` | unset (404)                | Comma-separated tokens served as `{"verification_tokens": [...]}` at `/.well-known/google-connected-apps`, for Google's domain verification |
 | `TRACEROOT_API_KEY`                | unset (off)                | A TraceRoot project API key; set, each tool call is exported as a span to that project (see below)                                          |
 | `TRACEROOT_HOST_URL`               | `https://app.traceroot.ai` | Where that project's TraceRoot API answers                                                                                                  |
-| `MCP_FEEDBACK_SLACK_WEBHOOK_URL`   | unset (off)                | Slack incoming webhook that receives every `submit_feedback` call, with who sent it                                                         |
+| `MCP_FEEDBACK_SLACK_WEBHOOK_URL`   | unset (off)                | Slack incoming webhook that receives `submit_feedback` from a confirmed caller within the per-sender limit, with who sent it (see Feedback) |
 
 ## What a tool call returns
 
