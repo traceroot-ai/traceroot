@@ -141,7 +141,7 @@ export async function runRcaSession(params: {
     .join("\n\n");
 
   const githubNote = params.hasGitHub
-    ? "When the trace names a git_repo, check access, clone it and read the matching source with line numbers (cat -n) before citing a location. Pass its git_ref to git_clone if supplied. Otherwise omit ref to inspect the default branch."
+    ? "When the trace names a git_repo, check access, clone it and read the matching source with line numbers (cat -n) before citing a location. Pass the requested revision to git_clone, or omit ref to inspect the default branch if no revision was supplied."
     : "";
 
   const prompt = params.sectioned

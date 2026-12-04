@@ -27,9 +27,11 @@ describe("getSystemPrompt", () => {
   it("uses the inspected source as a lead when the trace has no deployment SHA", () => {
     const prompt = getSystemPrompt({ projectId: "proj-123", traceId: "trace-1" });
     expect(prompt).toContain("whenever trace.jsonl names a git_repo");
-    expect(prompt).toContain("If git_ref is missing, null, or blank, omit ref");
-    expect(prompt).toContain("Source citation returned by git_clone for this trace's ref");
-    expect(prompt).toContain("If the trace records a branch or tag, or omits git_ref");
+    expect(prompt).toContain("Otherwise omit ref to clone the default branch");
+    expect(prompt).toContain("Source citation from the current git_clone result");
+    expect(prompt).toContain(
+      "When inspecting a branch or tag, including the default branch fallback",
+    );
     expect(prompt).toContain("the deployed version is unknown");
     expect(prompt).toContain("leads to verify against the deployment");
     expect(prompt).toMatch(
@@ -38,6 +40,17 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain(
       "Only build a regression timeline or create a fix PR when the deployed revision is known",
     );
+  });
+
+  it("rechecks a trace with no ref at the deployment SHA supplied in a follow-up", () => {
+    const prompt = getSystemPrompt({ projectId: "proj-123", traceId: "trace-1" });
+    expect(prompt).toContain(
+      "If git_ref is missing, null, or blank, use the user's deployment commit SHA as ref",
+    );
+    expect(prompt).toContain(
+      "re-read the relevant files from the checkout path returned by that call",
+    );
+    expect(prompt).toContain("identify it as the deployment SHA supplied by the user");
   });
 
   it("describes the detector read tools", () => {

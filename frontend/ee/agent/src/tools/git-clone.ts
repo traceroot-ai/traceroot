@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
@@ -57,7 +58,7 @@ export function createGitCloneTool(
     name: "git_clone",
     label: "Clone repository",
     description:
-      "Clone a GitHub repository into the sandbox. Uses the user's GitHub App installation for authentication. After cloning, use bash/read to explore the code.",
+      "Clone a GitHub repository into the sandbox. Uses the user's GitHub App installation for authentication. Use bash/read at the returned path to explore this checkout.",
     parameters: schema,
     execute: async (_, params): Promise<AgentToolResult<undefined>> => {
       // Validate before touching the network or the sandbox. These values reach
@@ -116,10 +117,10 @@ export function createGitCloneTool(
 
       const { token, github_username } = await tokenRes.json();
 
-      // 2. Prepare clone
+      // Keep earlier checkouts available when a follow-up inspects another revision.
       const workDir = executor.getWorkspacePath();
       const repoPath = params.repo.replaceAll("/", "_");
-      const clonePath = `${workDir}/repos/${repoPath}`;
+      const clonePath = `${workDir}/repos/${repoPath}-${randomUUID()}`;
 
       // 3. Ensure repos dir exists
       await executor.exec(`mkdir -p ${workDir}/repos`);
