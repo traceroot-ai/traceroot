@@ -133,7 +133,7 @@ function ExternalMediaPanel({
       )}
       {isImage && enlarged && (
         <Dialog open onOpenChange={(next) => !next && setEnlarged(false)}>
-          <DialogContent className="max-w-[min(96vw,1400px)]">
+          <DialogContent aria-describedby={undefined} className="max-w-[min(96vw,1400px)]">
             <DialogHeader>
               <DialogTitle className="font-mono text-sm">{label}</DialogTitle>
             </DialogHeader>
