@@ -36,7 +36,10 @@ export const MAX_HOURS_PER_RUN = 24;
  * would freeze too high or as zero. Change the two together.
  */
 export const MAX_FREEZE_AGE_MS = 61 * DAY_MS;
-/** Every ledger request is aborted after this, so one slow read cannot hold up the worker. */
+/**
+ * Every ledger request to the REST API is aborted after this, so one slow
+ * ClickHouse read cannot hold up the worker. The Postgres reads take none.
+ */
 const LEDGER_REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 /**
  * The ledger phase's wall-clock budget, freeze and comparison together. It is

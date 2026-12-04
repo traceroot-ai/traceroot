@@ -103,7 +103,7 @@ for it, and logs each hour where it did:
 ```
 
 A deleted workspace explains it; anything else is usage attributed to the wrong project,
-and a finding.
+and a bug to investigate.
 
 Nothing sorts a difference into a category automatically. List the ids behind it, one
 project and day at a time, as the ClickHouse admin:
@@ -184,5 +184,5 @@ of `spans`. Known categories, and how each shows:
   ORDER BY span_id
   ```
 
-A difference that fits none of these is a finding: record the ids before the log's 62-day
+A difference that fits none of these is a bug: record the ids before the log's 62-day
 TTL drops them.
