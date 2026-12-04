@@ -16,7 +16,7 @@
  */
 import {
   defaultDirection,
-  latestScoreByName,
+  pickScoreByName,
   readScore,
   type ComparisonScore,
   type ComparisonScorerMeta,
@@ -82,12 +82,7 @@ function pickRows(
   scores: readonly ComparisonScore[],
   metaByName: Map<string, ComparisonScorerMeta>,
 ): Map<string, ComparisonScore> {
-  const picked = latestScoreByName(scores);
-  for (const s of scores) {
-    const declared = metaByName.get(s.scorerName)?.version;
-    if (declared && s.scorerVersion === declared) picked.set(s.scorerName, s);
-  }
-  return picked;
+  return pickScoreByName(scores, metaByName);
 }
 
 /** A scorer's running totals: the sum of its usable values, and how many of each kind. */

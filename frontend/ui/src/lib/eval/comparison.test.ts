@@ -721,6 +721,28 @@ describe("duplicate scorer rows for the same scorer name (a version bump or a de
     expect(forward.results[0].scorerCells[0].classification).toBe("unchanged");
     expect(forward.results[0].scorerCells[0].candidateValue).toBe(0.9);
   });
+
+  it("prefers the run's declared scorer version over the string-highest row (v10 over v9)", () => {
+    // Both runs declare acc@v10. The candidate result also carries a stale
+    // acc@v9 row; "v9" > "v10" as strings, so the plain tie-break would read
+    // the stale row and report a version mismatch against the baseline's v10.
+    const out = compareRuns(
+      build({
+        candidate: run({ scorers: [{ name: "acc", version: "v10" }] }),
+        candidateResults: [
+          result("a", { scores: [num("acc", 0.2, "v9"), num("acc", 0.9, "v10")] }),
+        ],
+        baseline: run({ id: "run_base", runNumber: 1, scorers: [{ name: "acc", version: "v10" }] }),
+        baselineResults: [result("a", { scores: [num("acc", 0.9, "v10")] })],
+      }),
+    );
+    const cell = out.results[0].scorerCells[0];
+    expect(cell.scorerVersion).toBe("v10");
+    expect(cell.candidateValue).toBe(0.9);
+    expect(cell.classification).toBe("unchanged");
+    expect(out.comparison.scorers[0].candidateMean).toBe(0.9);
+    expect(out.comparison.scorers[0].pairedCount).toBe(1);
+  });
 });
 
 describe("deriveComparisonState (four-state discriminant)", () => {

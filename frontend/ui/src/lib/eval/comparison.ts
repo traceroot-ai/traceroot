@@ -273,6 +273,28 @@ export function latestScoreByName(
   return m;
 }
 
+/**
+ * The one row a result counts for each scorer, given the versions its run DECLARED.
+ *
+ * The declared version is the one the run actually ran with, so a row carrying it
+ * wins over the `latestScoreByName` tie-break. That tie-break compares versions as
+ * strings, so it would otherwise read a stale `v9` row over the declared `v10` row
+ * (and `9` over `10`). Only when no row carries the declared version does the
+ * tie-break's pick stand. Shared by the comparison engine and the run summary so
+ * the two can never disagree about the same result again.
+ */
+export function pickScoreByName(
+  scores: readonly ComparisonScore[] | undefined,
+  metaByName: Map<string, ComparisonScorerMeta>,
+): Map<string, ComparisonScore> {
+  const picked = latestScoreByName(scores);
+  for (const s of scores ?? []) {
+    const declared = metaByName.get(s.scorerName)?.version;
+    if (declared && s.scorerVersion === declared) picked.set(s.scorerName, s);
+  }
+  return picked;
+}
+
 /** Default direction when the SDK didn't declare one. */
 export function defaultDirection(valueType: ScorerValueType): ScorerDirection {
   return valueType === "categorical" ? "none" : "higher_is_better";
@@ -330,6 +352,9 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
   for (const s of [...(baseline?.scorers ?? []), ...candidate.scorers]) {
     metaByName.set(s.name, s); // candidate last → candidate wins
   }
+  // Per-side declared versions, for picking each result's score rows.
+  const candidateMetaByName = new Map(candidate.scorers.map((s) => [s.name, s]));
+  const baselineMetaByName = new Map((baseline?.scorers ?? []).map((s) => [s.name, s]));
 
   // Index baseline results + scores by test-case and scorer name.
   const baselineByCase = new Map<string, ComparisonResult>();
@@ -372,8 +397,11 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
         : "candidate_only"
       : "baseline_only";
 
-    const candScores = latestScoreByName(cand?.scores);
-    const baseScores = latestScoreByName(base?.scores);
+    // Each side is read at the version ITS run declared, not the merged map's:
+    // the candidate wins the merged map, which would misread the baseline's rows
+    // whenever the two runs declared different versions of the same scorer.
+    const candScores = pickScoreByName(cand?.scores, candidateMetaByName);
+    const baseScores = pickScoreByName(base?.scores, baselineMetaByName);
     const scorerNames = new Set<string>([...candScores.keys(), ...baseScores.keys()]);
 
     const scorerCells: ScorerCellComparison[] = [];
