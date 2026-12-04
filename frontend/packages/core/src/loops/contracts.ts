@@ -125,8 +125,7 @@ export const LOOP_NAME_TAKEN = "A loop with this name already exists";
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";
 export const LOOP_RUN_PAUSED = "Resume this loop to run it.";
-export const LOOP_RUN_PLAN_BLOCKED =
-  "This workspace has used its plan's loop runs. Upgrade to run this loop.";
+export const LOOP_RUN_PLAN_BLOCKED = "This workspace's Free plan loop runs are used up.";
 
 const instructions = z
   .string({
