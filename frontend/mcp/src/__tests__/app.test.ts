@@ -306,7 +306,11 @@ describe("MCP app", () => {
   });
 
   /** A raw tools/call for list_traces, as a client sends it. */
-  const callListTraces = (app: ReturnType<typeof createApp>, key: string) =>
+  const callListTraces = (
+    app: ReturnType<typeof createApp>,
+    key: string,
+    headers: Record<string, string> = {},
+  ) =>
     app.fetch(
       request("http://localhost/mcp", {
         method: "POST",
@@ -315,6 +319,7 @@ describe("MCP app", () => {
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
           "mcp-protocol-version": "2025-06-18",
+          ...headers,
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -363,6 +368,18 @@ describe("MCP app", () => {
     expect(statuses).toContain(401);
   });
 
+  it("answers a 2025-era tool call that finds the key revoked with 401 whatever its Mcp-Method", async () => {
+    const { app, state } = revocable();
+    state.revoked = true;
+    // Before 2026-07-28 the SDK does not check Mcp-Method against the body, so
+    // the header alone must not let a tool call skip the revocation check.
+    const refused = await callListTraces(app, "tr-legacy-listen", {
+      "mcp-method": "subscriptions/listen",
+    });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
+  });
+
   it("keeps a tool call's 401 to its own request", async () => {
     const { app, state } = revocable();
     state.revoked = true;
@@ -408,6 +425,52 @@ describe("MCP app", () => {
     });
     const call = replies.find((reply) => reply.result?.content);
     expect(call.result.resultType).toBe("complete");
+  });
+
+  it("acknowledges a 2026-07-28 subscriptions/listen without waiting for the stream to end", async () => {
+    const { app } = appWith(() => ({ status: 200, body: {} }));
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "test-client", version: "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const closed = new AbortController();
+    const pending = app.fetch(
+      request("http://localhost/mcp", {
+        method: "POST",
+        signal: closed.signal,
+        headers: {
+          authorization: "Bearer tr-listen",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "subscriptions/listen",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "subscriptions/listen",
+          params: { _meta: meta, notifications: { toolsListChanged: true } },
+        }),
+      }),
+    );
+    try {
+      // The stream stays open until the client goes away, so the response has
+      // to arrive while it is still open.
+      const response = await Promise.race([
+        pending,
+        new Promise<"no response">((resolve) => setTimeout(() => resolve("no response"), 2_000)),
+      ]);
+      expect(response).not.toBe("no response");
+      const listen = response as Response;
+      expect(listen.status).toBe(200);
+      const reader = listen.body!.getReader();
+      const { value } = await reader.read();
+      expect(new TextDecoder().decode(value)).toContain("notifications/subscriptions/acknowledged");
+      await reader.cancel();
+    } finally {
+      closed.abort();
+    }
   });
 
   it("tells the model what get_trace withholds", async () => {
