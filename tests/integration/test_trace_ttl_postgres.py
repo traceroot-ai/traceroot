@@ -184,15 +184,32 @@ def test_a_row_another_transaction_holds_is_left_for_the_next_sweep(db):
     assert _ages(conn, "labels", "create_time", project, now) == [10]
 
 
-def test_postgres_takes_the_sweeps_timeouts():
-    conn = psycopg2.connect(DATABASE, **trace_ttl.PG_CONNECT_OPTIONS)
-    try:
+def test_the_sweeps_connections_time_out_well_inside_the_workers_request(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", DATABASE)
+    real_connect = psycopg2.connect
+    timeouts = []
+
+    def connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
         with conn.cursor() as cur:
-            for setting in ("statement_timeout", "lock_timeout"):
-                cur.execute(sql.SQL("SHOW {}").format(sql.Identifier(setting)))
-                assert cur.fetchone()[0] != "0", setting
-    finally:
-        conn.close()
+            cur.execute(
+                "SELECT name, setting::int FROM pg_settings "
+                "WHERE name IN ('statement_timeout', 'lock_timeout')"
+            )
+            timeouts.append(dict(cur.fetchall()))
+        conn.rollback()
+        return conn
+
+    monkeypatch.setattr(trace_ttl.psycopg2, "connect", connect)
+
+    trace_ttl.load_project_ttls()
+    sweep_postgres([(f"pnone-{uuid.uuid4().hex[:8]}", 30)], datetime.now(UTC))
+
+    assert len(timeouts) == 2
+    for ms in timeouts:
+        # The detector worker gives up on the sweep's request after 5 minutes.
+        assert 0 < ms["statement_timeout"] < 5 * 60_000
+        assert 0 < ms["lock_timeout"] < ms["statement_timeout"]
 
 
 @pytest.fixture()

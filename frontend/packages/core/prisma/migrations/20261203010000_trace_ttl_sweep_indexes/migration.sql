@@ -7,8 +7,9 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
 CREATE INDEX "ix_detector_rcas_project_create_time" ON "detector_rcas" ("project_id", "create_time");
-DROP INDEX "ix_detector_rcas_project_id";
 CREATE INDEX "ix_label_project_create_time" ON "labels" ("project_id", "create_time");
 CREATE INDEX "ix_signal_hit_project_seen" ON "signal_hits" ("project_id", "seen_at");
+-- Last: dropping an index locks its table against reads too, until COMMIT.
+DROP INDEX "ix_detector_rcas_project_id";
 
 COMMIT;
