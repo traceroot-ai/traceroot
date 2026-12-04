@@ -48,7 +48,8 @@ is done.
 
 Each tick does a bounded amount of work, under a Postgres advisory lock so ticks from
 several replicas never interleave, and submits at most one ClickHouse mutation per
-table, only while the table has none running.
+table, only while the table has none running. It takes the open requests a tick looked
+at longest ago, so requests that stay open can't hold back newer ones.
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ COUNT_MARGIN = timedelta(minutes=1)
 # URL at about 42 bytes per id and must stay under ClickHouse's 128 KiB default
 # http_max_field_value_size.
 DELETE_CHUNK = 2_000
-# Open requests one tick works on.
+# Open requests one tick works on: those a tick looked at longest ago.
 MAX_REQUESTS_PER_TICK = 50
 # pg_try_advisory_lock key for the tick.
 LOCK_KEY = 7_464_640_012
@@ -162,10 +163,15 @@ _REQUEST_COLUMNS = (
 
 
 def _open_requests(conn) -> list[Request]:
+    """The open requests a tick looked at longest ago, up to ``MAX_REQUESTS_PER_TICK``.
+
+    Each tick stamps every request it works on (``_looked_at``), whatever the outcome,
+    so requests that stay open, settling or failing, take turns with the rest.
+    """
     with conn.cursor() as cur:
         cur.execute(
             f"SELECT {_REQUEST_COLUMNS} FROM trace_deletions WHERE status <> 'done' "
-            "ORDER BY requested_at LIMIT %s",
+            "ORDER BY update_time, requested_at, id LIMIT %s",
             (MAX_REQUESTS_PER_TICK,),
         )
         rows = cur.fetchall()
@@ -173,8 +179,14 @@ def _open_requests(conn) -> list[Request]:
     return [Request(*row) for row in rows]
 
 
+def _looked_at(conn, r: Request, now: datetime) -> None:
+    """Stamp the request with the tick's time, which puts it at the back of the queue."""
+    with conn, conn.cursor() as cur:
+        cur.execute("UPDATE trace_deletions SET update_time=%s WHERE id=%s", (_naive(now), r.id))
+
+
 def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
-    """Move every open request one step forward, unless another tick is running."""
+    """Move the open requests this tick takes one step forward, unless another tick is running."""
     now = _aware(now or datetime.now(UTC))
     conn = psycopg2.connect(settings.database_url)
     try:
@@ -200,6 +212,7 @@ def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
                     )
                     conn.rollback()
                     step = "error"
+                _looked_at(conn, request, now)
                 report.requests.append(RequestStep(request.id, step))
             return report
         finally:
@@ -227,41 +240,24 @@ def _advance(conn, ch, r: Request, now, busy, submitted, warned) -> Step:
     return _delete(conn, ch, r, now, busy, submitted, warned)
 
 
-def snapshot_user_traces(
-    conn,
-    ch: ClickHouseClient,
-    project_id: str,
-    user_id: str,
-    *,
-    exclude_request_id: str | None = None,
-) -> list[str]:
-    """The user's traces now stored in the project, less those another open request holds.
+def snapshot_user_traces(ch: ClickHouseClient, project_id: str, user_id: str) -> list[str]:
+    """Every trace of the user stored in the project when it is called.
 
     Every physical row counts, with no ``FINAL`` and no time bound: a rewrite stamps a
     trace's rows anew, so once merged a trace stored long ago may keep only rows newer
-    than any cutoff, and it is still the user's. Leaving out traces another open request
-    holds is a first pass only: the public API calls this without the tick lock, so two
-    requests made at once can both take a trace. ``_count``, under the lock, is the
-    guarantee: whichever of them counts first records a shared trace.
+    than any cutoff, and it is still the user's. A trace whose rows name another user
+    too is taken all the same: a shared trace stays in every request that covers it,
+    each request deletes it and is done only once its rows are gone, and ``_count``
+    records it once, for whichever request counts first.
 
     Args:
-        conn: A Postgres connection; its read is committed before ClickHouse is queried.
         ch: A ClickHouse client.
         project_id: The project to look in.
         user_id: The user whose traces to take.
-        exclude_request_id: A request whose own traces do not count as held, such as
-            the one this snapshot is for.
 
     Returns:
         list[str]: The trace ids, sorted.
     """
-    with conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT trace_ids FROM trace_deletions WHERE project_id = %s "
-            "AND id IS DISTINCT FROM %s AND status <> 'done' AND fixed_at IS NOT NULL",
-            (project_id, exclude_request_id),
-        )
-        taken = {trace_id for (ids,) in cur.fetchall() for trace_id in ids or ()}
     result = ch.query(
         """
         SELECT DISTINCT trace_id FROM traces
@@ -269,7 +265,7 @@ def snapshot_user_traces(
         """,
         parameters={"p": project_id, "u": user_id},
     )
-    return sorted({row[0] for row in result.result_rows} - taken)
+    return sorted({row[0] for row in result.result_rows})
 
 
 def _fix(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
@@ -283,7 +279,7 @@ def _fix(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
         logger.warning("trace deletion %s has no user id; it covers no traces", r.id)
         ids: list[str] = []
     else:
-        ids = snapshot_user_traces(conn, ch, r.project_id, r.user_id, exclude_request_id=r.id)
+        ids = snapshot_user_traces(ch, r.project_id, r.user_id)
     stamp = _naive(now)
     with conn, conn.cursor() as cur:
         cur.execute(
@@ -464,10 +460,10 @@ def _count(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
     """Add the derived agent traces to the set and record the usage its rows hold."""
     derived, findings, sessions = _derived(conn, ch, r.project_id, r.trace_ids)
     all_ids = sorted(set(r.trace_ids) | derived)
-    # Another open request may share some of these traces (see snapshot_user_traces).
-    # Both delete them, but the one that counts first records them, with their agent
-    # traces: a later count leaves out every trace a counted request holds. A done
-    # request is not left out: its rows are gone, so a row stored since is live usage.
+    # A shared trace stays in every request that covers it, and each of them deletes
+    # it, but only the one that counts first records it, with its agent traces: a later
+    # count leaves out every trace a counted request holds. A done request is not left
+    # out: its rows are gone, so a row stored since is live usage.
     held = _held_by_counted(conn, r)
     records = _event_records(ch, r.project_id, [i for i in all_ids if i not in held])
     # counted_at bounds the rows that must be gone before the records apply. It is read

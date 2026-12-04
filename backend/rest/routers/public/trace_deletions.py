@@ -45,7 +45,9 @@ ran on those traces, and of the follow-up turns in those RCAs' chat sessions. Th
 themselves stay, with their text blanked.
 
 Nothing is deleted until the traces have had nothing written to them for 6 hours and no
-detector or RCA work on them is pending. Usage that was already counted stays counted.
+detector or RCA work on them is pending. Usage that was already counted stays counted by
+the hour: a period that starts and ends on the hour, after the last write to these traces,
+reads the same as before. Any other period can read lower afterwards, never higher.
 
 The request leaves this data in place:
 
@@ -73,7 +75,6 @@ The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` f
 class TraceDeletionRequest(BaseModel):
     user_id: str = Field(
         min_length=1,
-        max_length=1024,
         description="The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.",
     )
 
