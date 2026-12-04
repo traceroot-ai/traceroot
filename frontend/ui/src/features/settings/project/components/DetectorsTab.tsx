@@ -20,6 +20,7 @@ import {
   type AlertWindow,
 } from "@traceroot/core";
 import { updateProject } from "@/lib/api";
+import { ApiError } from "@/lib/api/errors";
 import { useProject } from "@/features/projects/hooks";
 import { useSlackStatus } from "@/features/integrations/hooks/useSlackIntegration";
 import {
@@ -78,7 +79,13 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
       if (!project) throw new Error("Project not found");
       return updateProject(project.workspace_id!, projectId, {
         alert_emails: emails.map((e) => e.trim()).filter((e) => e.length > 0),
+        expected_alert_emails: project.alert_emails ?? [],
       });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
@@ -175,6 +182,11 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
           >
             {emailsMutation.isPending ? "Saving..." : "Save"}
           </Button>
+          {emailsMutation.error && (
+            <p role="alert" className="mt-2 text-[12px] text-destructive">
+              {emailsMutation.error.message}
+            </p>
+          )}
         </div>
 
         {/* Slack subsection — read-only mirror, configured at workspace settings */}

@@ -519,7 +519,6 @@ class SqlResponse(BaseModel):
     row_count: int
     truncated: bool = Field(description="True when more rows matched than were returned")
     elapsed_ms: int
-    statistics: dict[str, Any] = Field(default_factory=dict)
 
 
 class SqlSchemaColumn(BaseModel):
@@ -655,17 +654,49 @@ class PublicAlertListResponse(BaseModel):
 SignalStatus = Literal["open", "resolved", "dismissed"]
 
 
-class SignalSummary(BaseModel):
-    """A signal: a recurring problem that one detector's findings are grouped into.
+class SignalSourceDetector(BaseModel):
+    """A signal raised by a detector, the one ``detector_id`` names."""
 
-    ``reopen_count`` counts the automatic reopens (a new finding after the
-    signal was resolved). ``rca_state`` is the state of the root cause analysis
-    of the current opening, null when none ran for it.
+    kind: Literal["detector"]
+
+
+class SignalSourceLoop(BaseModel):
+    """A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,
+    not one the detector reads return; the Loop's findings open with their trace."""
+
+    kind: Literal["loop"]
+    loop_id: str
+    loop_name: str
+
+
+class SignalSourceDeletedLoop(BaseModel):
+    """A signal raised by a Loop that has since been deleted."""
+
+    kind: Literal["deleted_loop"]
+
+
+# Mirrors SignalSource in frontend/packages/core/src/ee/signals/reads.ts, with
+# the public API's snake_case field names.
+SignalSource = Annotated[
+    SignalSourceDetector | SignalSourceLoop | SignalSourceDeletedLoop,
+    Field(discriminator="kind"),
+]
+
+
+class SignalSummary(BaseModel):
+    """A signal: a recurring problem that one detector's or Loop's findings are grouped into.
+
+    ``source`` names what raised the signal: a detector, a Loop, or a deleted
+    Loop. ``detector_name`` names detectors only and is null for a Loop's
+    signal. ``reopen_count`` counts the automatic reopens (a new finding after
+    the signal was resolved). ``rca_state`` is the state of the root cause
+    analysis of the current opening, null when none ran for it.
     """
 
     signal_id: str
     detector_id: str
     detector_name: str | None
+    source: SignalSource
     title: str
     status: SignalStatus
     hit_count: int
@@ -677,7 +708,13 @@ class SignalSummary(BaseModel):
 
 
 class SignalHit(BaseModel):
-    """One trace a signal hit, with the finding its detector produced on it.
+    """One trace a signal hit.
+
+    On a detector's signal, ``finding_id`` is the finding the detector produced
+    on the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.
+    On a Loop's or a deleted Loop's signal it is null: a Loop's findings are not
+    detector findings, so the hit opens with its trace,
+    ``GET /api/v1/public/traces/{trace_id}``.
 
     ``trace_start_time`` is when the trace started: the time the hits are sorted
     and bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks
@@ -685,7 +722,7 @@ class SignalHit(BaseModel):
     """
 
     trace_id: str
-    finding_id: str
+    finding_id: str | None
     trace_start_time: datetime
 
 
