@@ -225,6 +225,7 @@ describe("issueLink", () => {
     ["markdown", "**[a](b)** `c` # ".repeat(1_200)],
     ["CJK text", "反馈".repeat(4_000)],
     ["emoji", "😀".repeat(4_000)],
+    ["lone surrogates", "\uD800".repeat(4_000)],
   ])("cuts %s too long for the link by its encoded length, and says so", async (_name, details) => {
     const long = { ...FEEDBACK, details };
     const { url, cut } = issueLink(long, SENDER);
@@ -235,6 +236,25 @@ describe("issueLink", () => {
 
     const receipt = await new FeedbackDesk({}).submit({ ...long, github_issue_link: true }, SENDER);
     expect(receipt.message).toContain("tell the user to add the rest");
+  });
+
+  it("still links feedback with a lone surrogate in any text field", async () => {
+    const lone = (value: string) => `${value} \uD83D end`;
+    const feedback: Feedback = {
+      ...FEEDBACK,
+      summary: lone(FEEDBACK.summary),
+      tools_used: [lone("get_trace")],
+      friction_points: lone("friction"),
+      suggested_improvement: lone("improve"),
+      details: lone("details"),
+      github_issue_link: true,
+    };
+    const receipt = await new FeedbackDesk({}).submit(feedback, SENDER);
+    const link = new URL(receipt.github_issue_link!);
+    expect(link.searchParams.get("title")).toContain("� end");
+    for (const value of ["get_trace", "friction", "improve", "details"]) {
+      expect(link.searchParams.get("body")).toContain(`${value} � end`);
+    }
   });
 });
 

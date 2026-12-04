@@ -370,6 +370,10 @@ export function issueBody(feedback: Feedback, sender: Pick<Sender, "client">): s
   return noMentions([facts.join(" · "), ...sections, footer].join("\n\n"));
 }
 
+// A lone surrogate becomes U+FFFD (as String.prototype.toWellFormed does):
+// encodeURIComponent throws on one.
+const wellFormed = (value: string) => value.replace(/\p{Cs}/gu, "�");
+
 /**
  * A link that opens the issue prefilled, for the user to read and submit
  * themselves. A body too long for the link is cut, and says so where it stops.
@@ -378,7 +382,7 @@ export function issueLink(
   feedback: Feedback,
   sender: Pick<Sender, "client">,
 ): { url: string; cut: boolean } {
-  let body = issueBody(feedback, sender);
+  let body = wellFormed(issueBody(feedback, sender));
   const cut = encodeURIComponent(body).length > MAX_ISSUE_LINK_BODY_ENCODED;
   if (cut) {
     const note =
@@ -398,7 +402,7 @@ export function issueLink(
     const end = whole(lo);
     body = `${body.slice(0, end)}${note}`;
   }
-  const query = new URLSearchParams({ title: issueTitle(feedback), body });
+  const query = new URLSearchParams({ title: wellFormed(issueTitle(feedback)), body });
   return { url: `https://github.com/${FEEDBACK_REPO}/issues/new?${query}`, cut };
 }
 
