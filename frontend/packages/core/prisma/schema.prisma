@@ -114,6 +114,7 @@ model Workspace {
   aiMessages          AIMessage[]
   slackIntegration    SlackIntegration?
   usageNotifications  WorkspaceUsageNotification[]
+  deletedUsageHours   DeletedUsageHour[]
 
   // Backs the idempotent create: two concurrent create_workspace calls by the
   // same user with the same name cannot both insert.
@@ -121,6 +122,30 @@ model Workspace {
   @@index([billingCustomerId])
   @@index([billingSubscriptionId])
   @@map("workspaces")
+}
+
+// Usage that a trace deletion removed, per hour, so billing keeps counting it:
+// the hourly billing run recounts usage from the rows still stored. Written by
+// the deletion job (backend/rest/services/trace_deletion.py): `pending` while the
+// rows may still be stored, `applied` once they are gone. Billing adds only
+// applied rows. No project relation, so a deleted project's history stays.
+model DeletedUsageHour {
+  requestId   String    @map("request_id") @db.VarChar
+  workspaceId String    @map("workspace_id") @db.VarChar
+  projectId   String    @map("project_id") @db.VarChar
+  meter       String    @db.VarChar // "traces" | "spans" | "detector_runs" | "rca_runs"
+  source      String    @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime  @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  state       String    @db.VarChar // "pending" | "applied"
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  appliedTime DateTime? @map("applied_time") @db.Timestamp(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([requestId, projectId, meter, source, hourStart])
+  @@index([workspaceId, state, hourStart], map: "ix_deleted_usage_hours_workspace_state_hour")
+  @@map("deleted_usage_hours")
 }
 
 // Per-(workspace, meter) state for free-plan usage-quota emails (80% warn,
