@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 // The route's own checks; the shared impersonation policy has its own tests.
@@ -15,8 +15,12 @@ const m = vi.hoisted(() => ({
   invite: null as Record<string, unknown> | null,
   member: null as Record<string, unknown> | null,
   transaction: vi.fn(),
+  lock: vi.fn(),
   memberCreate: vi.fn((args: unknown) => ({ create: args })),
   inviteDelete: vi.fn((args: unknown) => ({ delete: args })),
+  txMemberCreate: vi.fn(),
+  txInviteDelete: vi.fn(),
+  txInviteDeleteMany: vi.fn(),
   notify: vi.fn(),
 }));
 
@@ -61,13 +65,33 @@ beforeEach(() => {
     email: "kai@acme.test",
     role: "MEMBER",
     workspaceId: "w1",
-    workspace: { id: "w1", name: "Acme", billingPlan: "free", _count: { members: 1 } },
+    workspace: { id: "w1", name: "Acme", billingPlan: "free", _count: { members: 1, invites: 1 } },
   };
   m.member = null;
-  m.transaction.mockReset().mockResolvedValue([]);
+  m.lock.mockReset().mockResolvedValue([]);
+  m.transaction.mockReset().mockImplementation(async (run) =>
+    run({
+      $queryRaw: m.lock,
+      invite: {
+        findUnique: async () => m.invite,
+        delete: m.txInviteDelete,
+        deleteMany: m.txInviteDeleteMany,
+      },
+      workspace: { findUniqueOrThrow: async () => m.invite!.workspace },
+      workspaceMember: { findUnique: async () => m.member, create: m.txMemberCreate },
+    }),
+  );
   m.memberCreate.mockClear();
   m.inviteDelete.mockClear();
+  m.txMemberCreate.mockClear();
+  m.txInviteDelete.mockClear();
+  m.txInviteDeleteMany.mockClear();
   m.notify.mockReset();
+});
+
+afterEach(() => {
+  expect(m.memberCreate).not.toHaveBeenCalled();
+  expect(m.inviteDelete).not.toHaveBeenCalled();
 });
 
 describe("POST /api/invites/[inviteId]/accept", () => {
@@ -76,15 +100,16 @@ describe("POST /api/invites/[inviteId]/accept", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ workspace: { id: "w1" }, role: "MEMBER" });
     expect(m.transaction).toHaveBeenCalledTimes(1);
-    expect(m.memberCreate).toHaveBeenCalledWith({
+    expect(m.txMemberCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ workspaceId: "w1", userId: "u1", role: "MEMBER" }),
     });
     // The invite is used up in the same transaction as the membership.
-    expect(m.inviteDelete).toHaveBeenCalledWith({ where: { id: "inv1" } });
-    expect(m.transaction).toHaveBeenCalledWith([
-      m.memberCreate.mock.results[0].value,
-      m.inviteDelete.mock.results[0].value,
-    ]);
+    expect(m.txInviteDelete).toHaveBeenCalledExactlyOnceWith({ where: { id: "inv1" } });
+    expect(m.txInviteDeleteMany).not.toHaveBeenCalled();
+    expect(m.lock).toHaveBeenCalledExactlyOnceWith(
+      ["SELECT id FROM workspaces WHERE id = ", " FOR UPDATE"],
+      "w1",
+    );
     // Reported once the membership is committed, for that workspace.
     expect(m.notify).toHaveBeenCalledExactlyOnceWith({
       userId: "u1",
@@ -97,7 +122,7 @@ describe("POST /api/invites/[inviteId]/accept", () => {
     m.account = { emailVerified: true, accounts: [{ providerId: "github" }] };
     expect((await accept()).status).toBe(200);
     expect(m.transaction).toHaveBeenCalledTimes(1);
-    expect(m.inviteDelete).toHaveBeenCalledWith({ where: { id: "inv1" } });
+    expect(m.txInviteDelete).toHaveBeenCalledWith({ where: { id: "inv1" } });
   });
 
   it.each([
@@ -108,8 +133,8 @@ describe("POST /api/invites/[inviteId]/accept", () => {
     const response = await accept();
     expect(response.status).toBe(403);
     expect((await response.json()).error).toMatch(/verify your email address/i);
-    expect(m.transaction).not.toHaveBeenCalled();
-    expect(m.inviteDelete).not.toHaveBeenCalled();
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
+    expect(m.txInviteDelete).not.toHaveBeenCalled();
   });
 
   it("refuses an invite sent to another address, before anything else", async () => {
@@ -118,13 +143,13 @@ describe("POST /api/invites/[inviteId]/accept", () => {
     const response = await accept();
     expect(response.status).toBe(403);
     expect((await response.json()).error).toBe("This invite is not for your email address");
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
   });
 
   it("refuses a missing account record", async () => {
     m.account = null;
     expect((await accept()).status).toBe(403);
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
   });
 
   it("asks a visitor to sign in, and says when the invite is gone", async () => {
@@ -133,19 +158,26 @@ describe("POST /api/invites/[inviteId]/accept", () => {
     m.user = { id: "u1", email: "kai@acme.test" };
     m.invite = null;
     expect((await accept()).status).toBe(404);
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
   });
 
   it("keeps the existing member and seat rules", async () => {
     m.member = { userId: "u1" };
     expect((await accept()).status).toBe(409);
+    expect(m.txInviteDeleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: "inv1" } });
+    expect(m.txInviteDelete).not.toHaveBeenCalled();
     m.member = null;
     m.invite = {
       ...m.invite!,
-      workspace: { id: "w1", name: "Acme", billingPlan: "free", _count: { members: 3 } },
+      workspace: {
+        id: "w1",
+        name: "Acme",
+        billingPlan: "free",
+        _count: { members: 3, invites: 1 },
+      },
     };
     expect((await accept()).status).toBe(403);
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
   });
 
   it("reports nothing when the membership is not committed", async () => {
@@ -163,12 +195,58 @@ describe("POST /api/invites/[inviteId]/accept", () => {
       () =>
         (m.invite = {
           ...m.invite!,
-          workspace: { id: "w1", name: "Acme", billingPlan: "free", _count: { members: 3 } },
+          workspace: {
+            id: "w1",
+            name: "Acme",
+            billingPlan: "free",
+            _count: { members: 3, invites: 1 },
+          },
         }),
     ],
   ])("reports nothing for %s", async (_case, arrange) => {
     arrange();
     expect((await accept()).status).toBeGreaterThanOrEqual(400);
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+
+  it("converts an already reserved last seat without double counting", async () => {
+    m.invite = {
+      ...m.invite!,
+      workspace: {
+        id: "w1",
+        name: "Acme",
+        billingPlan: "free",
+        _count: { members: 2, invites: 1 },
+      },
+    };
+    expect((await accept()).status).toBe(200);
+    expect(m.txMemberCreate).toHaveBeenCalledOnce();
+    expect(m.txInviteDelete).toHaveBeenCalledWith({ where: { id: "inv1" } });
+  });
+
+  it("refuses historical overbooking including other pending reservations", async () => {
+    m.invite = {
+      ...m.invite!,
+      workspace: {
+        id: "w1",
+        name: "Acme",
+        billingPlan: "free",
+        _count: { members: 1, invites: 3 },
+      },
+    };
+    expect((await accept()).status).toBe(403);
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
+    expect(m.txInviteDelete).not.toHaveBeenCalled();
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the invitation after waiting for the workspace lock", async () => {
+    m.lock.mockImplementation(async () => {
+      m.invite = null;
+      return [];
+    });
+    expect((await accept()).status).toBe(404);
+    expect(m.txMemberCreate).not.toHaveBeenCalled();
     expect(m.notify).not.toHaveBeenCalled();
   });
 });
