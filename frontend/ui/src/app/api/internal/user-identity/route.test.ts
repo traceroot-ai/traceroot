@@ -57,12 +57,12 @@ describe("POST /api/internal/user-identity", () => {
       projectName: "Checkout agent",
     });
     expect(projectFindUnique).toHaveBeenCalledWith({
-      where: { id: "p1" },
+      where: { id: "p1", deleteTime: null },
       select: { name: true },
     });
   });
 
-  it("answers a null project name for a project that does not exist", async () => {
+  it("answers a null project name for a project that does not exist or was deleted", async () => {
     userFindUnique.mockResolvedValue({ name: "Ada", email: "ada@example.com" });
     projectFindUnique.mockResolvedValue(null);
     const res = await call({ userId: "u1", projectId: "gone" });

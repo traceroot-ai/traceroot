@@ -14,7 +14,8 @@ const bodySchema = z.object({
 // and from which project, so they are looked up here on that one call rather
 // than carried in every access answer. The caller has already checked the
 // user's access to that project. A user who no longer exists is
-// { valid: false } (401); a project that does not is a null projectName.
+// { valid: false } (401); a project that does not, or was deleted, is a null
+// projectName.
 // Never log ids, names or emails.
 export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
@@ -37,7 +38,10 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.json({ valid: false }, { status: 401 });
   const { projectId } = parsed.data;
   const project = projectId
-    ? await prisma.project.findUnique({ where: { id: projectId }, select: { name: true } })
+    ? await prisma.project.findUnique({
+        where: { id: projectId, deleteTime: null },
+        select: { name: true },
+      })
     : null;
   return NextResponse.json({
     valid: true,
