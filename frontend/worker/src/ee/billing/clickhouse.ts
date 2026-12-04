@@ -7,9 +7,14 @@ const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
 /**
- * Make an authenticated request to the internal backend API.
+ * Make an authenticated request to the internal backend API. With `timeoutMs`
+ * the request is aborted after that long; billing's own reads pass none.
  */
-async function internalApiRequest<T>(path: string, params?: Record<string, string>): Promise<T> {
+async function internalApiRequest<T>(
+  path: string,
+  params?: Record<string, string>,
+  timeoutMs?: number,
+): Promise<T> {
   const url = new URL(path, BACKEND_URL);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
@@ -23,6 +28,7 @@ async function internalApiRequest<T>(path: string, params?: Record<string, strin
       "Content-Type": "application/json",
       "X-Internal-Secret": INTERNAL_API_SECRET,
     },
+    signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
@@ -58,6 +64,7 @@ export async function getWorkspaceUsageDetails(params: {
   projectIds: string[];
   start: Date;
   end: Date;
+  timeoutMs?: number;
 }): Promise<{ traces: number; spans: number; detectorRuns: number; bySource: SourceBreakdown }> {
   if (params.projectIds.length === 0) {
     return { traces: 0, spans: 0, detectorRuns: 0, bySource: emptyBreakdown() };
@@ -68,17 +75,72 @@ export async function getWorkspaceUsageDetails(params: {
     spans: number;
     detector_runs: number;
     by_source: SourceBreakdown;
-  }>("/api/v1/internal/usage/details", {
-    project_ids: params.projectIds.join(","),
-    start: params.start.toISOString(),
-    end: params.end.toISOString(),
-  });
+  }>(
+    "/api/v1/internal/usage/details",
+    {
+      project_ids: params.projectIds.join(","),
+      start: params.start.toISOString(),
+      end: params.end.toISOString(),
+    },
+    params.timeoutMs,
+  );
 
   return {
     traces: result.traces,
     spans: result.spans,
     detectorRuns: result.detector_runs ?? 0,
     bySource: result.by_source,
+  };
+}
+
+export type UsageLogCount = {
+  projectId: string;
+  source: string;
+  traces: number;
+  spans: number;
+};
+
+/** Of the ids counted for a project, those the log also holds from before the lookback. */
+export type UsageLogRepeat = {
+  projectId: string;
+  traces: number;
+  spans: number;
+};
+
+/**
+ * New traces and spans per project and source in [start, end), read from the
+ * append-only usage log. An id counts unless the log already holds it from the
+ * 24 hours before `start`. Deletes never touch the log, so a past window's
+ * answer does not shrink. With `repeats`, it also returns how many of those ids
+ * the log holds from before the lookback (a heavier read); otherwise `repeats`
+ * is null.
+ */
+export async function getUsageLogCounts(params: {
+  start: Date;
+  end: Date;
+  repeats?: boolean;
+  timeoutMs?: number;
+}): Promise<{ counts: UsageLogCount[]; repeats: UsageLogRepeat[] | null }> {
+  const query: Record<string, string> = {
+    start: params.start.toISOString(),
+    end: params.end.toISOString(),
+  };
+  if (params.repeats) query.repeats = "true";
+  const result = await internalApiRequest<{
+    counts: { project_id: string; source: string; traces: number; spans: number }[];
+    repeats: { project_id: string; traces: number; spans: number }[] | null;
+  }>("/api/v1/internal/usage/log", query, params.timeoutMs);
+
+  return {
+    counts: result.counts.map((c) => ({
+      projectId: c.project_id,
+      source: c.source,
+      traces: c.traces,
+      spans: c.spans,
+    })),
+    repeats:
+      result.repeats?.map((r) => ({ projectId: r.project_id, traces: r.traces, spans: r.spans })) ??
+      null,
   };
 }
 
