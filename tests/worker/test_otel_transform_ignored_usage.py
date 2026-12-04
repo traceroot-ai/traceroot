@@ -48,7 +48,7 @@ def test_cache_only_in_the_json_is_named_and_not_priced():
     assert read_side_matches(record)
     assert ignored_usage(record) == {
         "fields": ["cache_read_tokens"],
-        "reason": "instrumentation_counts_used",
+        "reason": "input_convention_unknown",
     }
 
 
@@ -58,7 +58,7 @@ def test_attribute_zero_cache_next_to_json_cache_is_named():
     assert read_side_matches(record)
     assert ignored_usage(record) == {
         "fields": ["cache_read_tokens"],
-        "reason": "instrumentation_counts_used",
+        "reason": "instrumentation_cache_present",
     }
 
 
@@ -68,7 +68,7 @@ def test_attribute_cache_that_differs_from_the_json_is_priced_and_named():
     assert read_side_matches(record)
     assert ignored_usage(record) == {
         "fields": ["cache_read_tokens"],
-        "reason": "instrumentation_counts_used",
+        "reason": "instrumentation_cache_present",
     }
 
 
@@ -93,7 +93,7 @@ def test_conflicting_totals_are_named():
     assert read_side_matches(record)
     assert ignored_usage(record) == {
         "fields": ["input_tokens", "output_tokens"],
-        "reason": "instrumentation_counts_used",
+        "reason": "usage_totals_conflict",
     }
 
 

@@ -478,6 +478,9 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
+_MANUAL_CACHE_KEYS = ("cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens")
+
+
 def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None) -> bool | None:
     """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
 
@@ -510,21 +513,71 @@ def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None)
     return None
 
 
-def ignored_manual_usage(
-    manual_usage: dict[str, int], counts: dict[str, Any]
-) -> dict[str, Any] | None:
-    """Describe the manual usage fields a span reported that were not used.
+def manual_cache_supplement(
+    manual_usage: dict[str, int], counts: dict[str, Any], input_is_net: bool | None
+) -> tuple[dict[str, int], str | None]:
+    """Choose the manual dict's cache counts to price next to instrumentor counts.
 
-    A field is listed when it is positive and was not used. When the
-    instrumentor's counts are used, a field it reported with the same count is
-    covered, not ignored, so duplicate representations stay quiet. The reason is
-    ``no_input_count`` when the span has no instrumentor input count, and
-    ``instrumentation_counts_used`` otherwise. No values are kept.
+    The instrumentor's input and output are kept. The dict's cache counts are
+    used only as one group, only when the span reports no cache attribute (an
+    explicit 0 included), and only when the span declares its input convention:
+    gross input must contain the cache, net input has it on top. The counts
+    cannot tell the two apart, so an undeclared span keeps what it reported.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
         counts (dict[str, Any]): The instrumentor's value for each of
             ``_MANUAL_USAGE_KEYS``, None where it reported none.
+        input_is_net (bool | None): The span's declared input convention.
+
+    Returns:
+        tuple[dict[str, int], str | None]: The cache counts to price (empty when
+            none), and why the dict's counts were not used (None when they were,
+            or when nothing in it needs a reason).
+    """
+    cache = {k: manual_usage[k] for k in _MANUAL_CACHE_KEYS if k in manual_usage}
+    totals_conflict = any(
+        k in manual_usage and counts[k] is not None and manual_usage[k] != int_or_zero(counts[k])
+        for k in ("input_tokens", "output_tokens")
+    )
+    if not cache:
+        return {}, "usage_totals_conflict" if totals_conflict else None
+    if counts["input_tokens"] is None:
+        return {}, "no_input_count"
+    if any(counts[k] is not None for k in _MANUAL_CACHE_KEYS):
+        return {}, "instrumentation_cache_present"
+    if totals_conflict:
+        return {}, "usage_totals_conflict"
+    read = cache.get("cache_read_tokens", 0)
+    write = cache.get("cache_write_tokens", 0)
+    if cache.get("cache_write_1h_tokens", 0) > write:
+        return {}, "invalid_cache_group"
+    if input_is_net is None:
+        return {}, "input_convention_unknown"
+    if not input_is_net and read + write > int_or_zero(counts["input_tokens"]):
+        return {}, "cache_exceeds_gross_input"
+    return cache, None
+
+
+def ignored_manual_usage(
+    manual_usage: dict[str, int],
+    counts: dict[str, Any],
+    used: dict[str, int],
+    reason: str | None,
+) -> dict[str, Any] | None:
+    """Describe the manual usage fields a span reported that were not used.
+
+    A field is listed when it is positive and was not used. When the
+    instrumentor's counts are used, a field it reported with the same count is
+    covered, not ignored, so duplicate representations stay quiet. No values
+    are kept.
+
+    Args:
+        manual_usage (dict[str, int]): The parsed manual usage dict.
+        counts (dict[str, Any]): The instrumentor's value for each of
+            ``_MANUAL_USAGE_KEYS``, None where it reported none.
+        used (dict[str, int]): The manual fields that were priced.
+        reason (str | None): Why the dict's cache counts were not used.
 
     Returns:
         dict[str, Any] | None: ``{"fields": [...], "reason": ...}``, or None
@@ -534,11 +587,14 @@ def ignored_manual_usage(
     fields = sorted(
         k
         for k, v in manual_usage.items()
-        if v > 0 and not (instrumented and int_or_zero(counts[k]) == v)
+        if v > 0 and k not in used and not (instrumented and int_or_zero(counts[k]) == v)
     )
     if not fields:
         return None
-    reason = "no_input_count" if counts["input_tokens"] is None else "instrumentation_counts_used"
+    if reason is None:
+        reason = (
+            "no_input_count" if counts["input_tokens"] is None else "instrumentation_counts_used"
+        )
     return {"fields": fields, "reason": reason}
 
 
@@ -1124,12 +1180,11 @@ def transform_otel_to_clickhouse(
                     # provider response (custom clients, gateways, proxies).
                     # With no instrumentor input or output, the dict is used whole,
                     # so the span is priced under the reporter's one convention.
-                    # Otherwise the instrumentor's counts are kept whole: merging
-                    # could pair counts measured under different conventions
-                    # (gross vs net input) and double-price cache. Fields that were
-                    # reported but not used are recorded in the span's metadata.
-                    # Aggregate wrappers never read the dict: manual usage must not
-                    # resurrect counts on a span we suppressed.
+                    # Otherwise the instrumentor's counts are kept, and only the
+                    # dict's cache counts can fill in (manual_cache_supplement).
+                    # Fields that were reported but not used are recorded in the
+                    # span's metadata. Aggregate wrappers never read the dict:
+                    # manual usage must not resurrect counts on a span we suppressed.
                     raw_manual_usage = span_attrs.get("traceroot.llm.usage")
                     if not aggregate_wrapper and raw_manual_usage is not None:
                         instrumented = api_input_tokens is not None or api_output_tokens is not None
@@ -1155,7 +1210,16 @@ def transform_otel_to_clickhouse(
                                 "cache_write_1h_tokens": api_cache_write_1h_tokens,
                                 "reasoning_tokens": api_reasoning_tokens,
                             }
-                            ignored_usage = ignored_manual_usage(manual_usage, counts)
+                            cache, reason = manual_cache_supplement(
+                                manual_usage, counts, input_is_net
+                            )
+                            if cache:
+                                api_cache_read_tokens = cache.get("cache_read_tokens")
+                                api_cache_write_tokens = cache.get("cache_write_tokens")
+                                api_cache_write_1h_tokens = cache.get("cache_write_1h_tokens")
+                            ignored_usage = ignored_manual_usage(
+                                manual_usage, counts, cache, reason
+                            )
                             if ignored_usage:
                                 logger.warning(
                                     "Manual usage fields %s on span %s in trace %s were not used (%s)",
