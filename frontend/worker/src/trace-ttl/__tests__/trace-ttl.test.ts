@@ -5,6 +5,7 @@ const bull = vi.hoisted(() => ({
   removeJobScheduler: vi.fn(),
   queueClose: vi.fn(async () => undefined),
   close: vi.fn(async () => undefined),
+  disconnect: vi.fn(),
   workers: [] as Array<{
     name: string;
     processor: () => Promise<unknown>;
@@ -27,7 +28,9 @@ vi.mock("bullmq", () => ({
     close = bull.close;
   },
 }));
-vi.mock("../../queues/detector-run-queue.js", () => ({ createRedisConnection: () => ({}) }));
+vi.mock("../../queues/detector-run-queue.js", () => ({
+  createRedisConnection: () => ({ disconnect: bull.disconnect }),
+}));
 
 import {
   isTraceTtlSchedulerEnabled,
@@ -49,6 +52,7 @@ beforeEach(() => {
   bull.upsertJobScheduler.mockReset().mockResolvedValue(undefined);
   bull.removeJobScheduler.mockReset().mockResolvedValue(true);
   bull.queueClose.mockClear();
+  bull.disconnect.mockClear();
   bull.workers.length = 0;
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -158,11 +162,20 @@ describe("startTraceTtlWorker", () => {
 });
 
 describe("removeTraceTtlScheduler", () => {
+  /** The queue is closed, then the Redis connection it was given, which BullMQ leaves open. */
+  function expectQueueAndConnectionClosed() {
+    expect(bull.queueClose).toHaveBeenCalledOnce();
+    expect(bull.disconnect).toHaveBeenCalledOnce();
+    expect(bull.queueClose.mock.invocationCallOrder[0]).toBeLessThan(
+      bull.disconnect.mock.invocationCallOrder[0],
+    );
+  }
+
   it("removes the scheduler and closes its connection", async () => {
     await removeTraceTtlScheduler();
 
     expect(bull.removeJobScheduler).toHaveBeenCalledWith("trace-ttl-sweep");
-    expect(bull.queueClose).toHaveBeenCalledOnce();
+    expectQueueAndConnectionClosed();
   });
 
   it("logs a failure instead of throwing, and still closes the connection", async () => {
@@ -172,7 +185,7 @@ describe("removeTraceTtlScheduler", () => {
     await expect(removeTraceTtlScheduler()).resolves.toBeUndefined();
 
     expect(error).toHaveBeenCalled();
-    expect(bull.queueClose).toHaveBeenCalledOnce();
+    expectQueueAndConnectionClosed();
   });
 });
 
