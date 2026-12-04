@@ -20,4 +20,3 @@ CREATE INDEX "ix_deleted_usage_hours_workspace_state_hour" ON "deleted_usage_hou
 
 -- AddForeignKey
 ALTER TABLE "deleted_usage_hours" ADD CONSTRAINT "deleted_usage_hours_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
-
