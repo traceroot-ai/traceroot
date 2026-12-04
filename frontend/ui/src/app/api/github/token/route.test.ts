@@ -144,8 +144,9 @@ describe("GET /api/github/token", () => {
       verifyInternalSecretMock.mockReturnValue(false);
       requireAuthMock.mockResolvedValue({ user: { id: "u_1" } });
       requireMembershipMock.mockResolvedValue({
-        error: { status: 403, json: async () => ({ error: "Requires MEMBER role or higher" }) },
+        membership: { workspaceId: "ws_1", role: "MEMBER" },
       });
+      findManyMock.mockResolvedValue([{ installationId: "1", accountLogin: "acme" }]);
       const res = await GET(
         makeRequest({
           workspaceIdHeader: "ws_1",
@@ -154,8 +155,10 @@ describe("GET /api/github/token", () => {
           readOnlyHeader: "true",
         }),
       );
-      expect(res.status).toBe(403);
-      expect(getInstallationTokenMock).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(requireMembershipMock).toHaveBeenCalledWith("u_1", "ws_1", "MEMBER");
+      expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key");
+      expect(getInstallationTokenMock.mock.calls[0]).toHaveLength(3);
     });
 
     it("falls through to session auth when internal secret is missing/invalid", async () => {

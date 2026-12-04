@@ -71,7 +71,7 @@ describe("SandboxRegistry.acquire", () => {
     expect(() => registry.retain("session-downgrade", { readOnly: true })).toThrow(/write-capable/);
   });
 
-  it("reuses a read-only sandbox for read-only calls and updates mode on escalation", () => {
+  it("reuses a read-only sandbox for read-only calls and refuses silent escalation to write", () => {
     const { registry, created } = makeRegistry();
 
     const first = registry.acquire("session-ro", { readOnly: true });
@@ -79,10 +79,9 @@ describe("SandboxRegistry.acquire", () => {
     expect(registry.acquire("session-ro", { readOnly: true })).toBe(first);
     expect(created).toHaveLength(1);
 
-    // Escalation marks it write-capable so a future downgrade refuses reuse.
-    expect(registry.acquire("session-ro", { readOnly: false })).toBe(first);
-    expect(registry.isReadOnly("session-ro")).toBe(false);
-    expect(() => registry.acquire("session-ro", { readOnly: true })).toThrow(/write-capable/);
+    expect(() => registry.acquire("session-ro", { readOnly: false })).toThrow(/read-only/);
+    expect(() => registry.retain("session-ro", { readOnly: false })).toThrow(/read-only/);
+    expect(registry.isReadOnly("session-ro")).toBe(true);
   });
 });
 

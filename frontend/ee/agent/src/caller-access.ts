@@ -38,8 +38,12 @@ export async function resolveCallerAccess(params: {
         userId: params.userId,
         projectId: params.projectId,
       }),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
+      console.warn(
+        `[caller-access] Failing closed to read-only: validate-project-access returned HTTP ${res.status} (userId=${params.userId}, projectId=${params.projectId})`,
+      );
       return { readOnly: true, role: null, isDemoViewer: false };
     }
     const data = (await res.json()) as {
@@ -48,13 +52,20 @@ export async function resolveCallerAccess(params: {
       isDemoViewer?: unknown;
     };
     if (data.hasAccess !== true) {
+      console.warn(
+        `[caller-access] Failing closed to read-only: hasAccess=${String(data.hasAccess)} (userId=${params.userId}, projectId=${params.projectId})`,
+      );
       return { readOnly: true, role: null, isDemoViewer: false };
     }
     const role = typeof data.role === "string" ? data.role : null;
     const isDemoViewer = data.isDemoViewer === true;
     const canWrite = !isDemoViewer && role !== null && WRITE_ROLES.has(role.toUpperCase());
     return { readOnly: !canWrite, role, isDemoViewer };
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `[caller-access] Failing closed to read-only: validate-project-access error: ${message} (userId=${params.userId}, projectId=${params.projectId})`,
+    );
     return { readOnly: true, role: null, isDemoViewer: false };
   }
 }

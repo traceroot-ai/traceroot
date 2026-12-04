@@ -18,6 +18,7 @@ interface SandboxState {
 
 const state = vi.hoisted(() => ({
   role: "MEMBER" as string,
+  userRoles: new Map<string, string>(),
   isDemoViewer: false,
   sandboxes: [] as SandboxState[],
   tokenCalls: [] as Array<{ url: string; readOnlyHeader: string | null }>,
@@ -44,15 +45,17 @@ vi.mock("../session.js", () => ({
   projectWorkspaceId: vi.fn(),
 }));
 
+const getOrCreateAgentMock = vi.fn(async (cfg: { tools: AgentTool[] }) => {
+  state.lastTools = cfg.tools;
+  return {
+    agent: {},
+    sessionManager: { appendMessage: vi.fn(async () => ({ id: "row-1" })) },
+  };
+});
 const runAgentMock = vi.fn();
 vi.mock("../agent.js", () => ({
-  getOrCreateAgent: vi.fn(async (cfg: { tools: AgentTool[] }) => {
-    state.lastTools = cfg.tools;
-    return {
-      agent: {},
-      sessionManager: { appendMessage: vi.fn(async () => ({ id: "row-1" })) },
-    };
-  }),
+  getOrCreateAgent: (...args: unknown[]) =>
+    getOrCreateAgentMock(...(args as [{ tools: AgentTool[] }])),
   runAgent: (...args: unknown[]) => runAgentMock(...args),
   removeAgent: vi.fn(),
   abortSessionRun: vi.fn(() => {
@@ -116,11 +119,13 @@ function installFetchStub() {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/internal/validate-project-access")) {
+        const body = init?.body ? (JSON.parse(String(init.body)) as { userId?: string }) : {};
+        const role = (body.userId && state.userRoles.get(body.userId)) ?? state.role;
         return new Response(
           JSON.stringify({
             hasAccess: true,
-            userId: "u1",
-            role: state.role,
+            userId: body.userId ?? "u1",
+            role,
             isDemoViewer: state.isDemoViewer,
             workspaceId: "w1",
           }),
@@ -165,6 +170,7 @@ async function postMessage(
 
 beforeEach(() => {
   state.role = "MEMBER";
+  state.userRoles.clear();
   state.isDemoViewer = false;
   state.sandboxes = [];
   state.tokenCalls = [];
@@ -173,6 +179,7 @@ beforeEach(() => {
   vi.stubEnv("TRACEROOT_UI_URL", "http://ui.test");
   vi.stubEnv("AGENT_SELF_TRACE", "0");
   getSessionMock.mockReset();
+  getOrCreateAgentMock.mockClear();
   runAgentMock.mockReset();
   installFetchStub();
 });
@@ -323,52 +330,136 @@ describe("viewer / downgrade GitHub credential isolation", () => {
     expect(state.sandboxes[0].commands).not.toContain("git push origin main");
   });
 
-  it("aborts a parked active write turn and replaces the sandbox when a downgraded VIEWER sends a message", async () => {
+  it("returns 409 without aborting or destroying the write sandbox when a VIEWER posts during an active write turn on a shared session", async () => {
+    // Shared system/RCA session (userId: null) is accessible to every project member.
     getSessionMock.mockResolvedValue({
-      id: "s-parked",
+      id: "s-shared-active",
+      userId: null,
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "RCA",
+    });
+
+    state.userRoles.set("u-member", "MEMBER");
+    state.userRoles.set("u-viewer", "VIEWER");
+
+    let releaseMember!: () => void;
+    const memberGate = new Promise<void>((resolve) => {
+      releaseMember = resolve;
+    });
+    let memberContinuedInWriteSandbox = false;
+
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
+      const { outcome } = pendingDecisions.park({
+        sessionId: "s-shared-active",
+        toolCallId: "tc-park",
+        toolName: "create_detector",
+        args: {},
+      });
+      await memberGate;
+      pendingDecisions.releaseSession("s-shared-active", "test continue");
+      await outcome;
+      // Member turn continues in the same intact write sandbox.
+      await tool("bash").execute("tc-2", { label: "check", command: "gh auth status" });
+      memberContinuedInWriteSandbox =
+        !state.sandboxes[0].destroyed && state.sandboxes[0].ghAuthenticated;
+      h.onDone();
+    });
+
+    const memberTurn = await postMessage("s-shared-active", { "x-user-id": "u-member" });
+    expect(memberTurn.status).toBe(200);
+    await vi.waitFor(() => expect(pendingDecisions.pendingCount("s-shared-active")).toBe(1));
+    const memberBody = memberTurn.text();
+
+    // A VIEWER posts to the same shared session while MEMBER's turn is active.
+    const viewerTurn = await postMessage("s-shared-active", { "x-user-id": "u-viewer" });
+    expect(viewerTurn.status).toBe(409);
+    expect(state.abortCalls).toBe(0);
+    expect(pendingDecisions.pendingCount("s-shared-active")).toBe(1);
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+    expect(state.sandboxes[0].ghAuthenticated).toBe(true);
+
+    // Let MEMBER finish cleanly; write sandbox remained intact and mode unchanged.
+    releaseMember();
+    expect(await memberBody).toContain("event: done");
+    expect(memberContinuedInWriteSandbox).toBe(true);
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+
+    // After MEMBER finishes, a subsequent VIEWER turn replaces the write sandbox with a read-only one.
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("bash").execute("tc-3", { label: "ls", command: "ls /workspace" });
+      h.onDone();
+    });
+    const viewerTurnAfter = await postMessage("s-shared-active", { "x-user-id": "u-viewer" });
+    expect(viewerTurnAfter.status).toBe(200);
+    await viewerTurnAfter.text();
+
+    expect(state.sandboxes).toHaveLength(2);
+    expect(state.sandboxes[0].destroyed).toBe(true);
+    expect(state.sandboxes[1].ghAuthenticated).toBe(false);
+    expect(state.sandboxes[1].commands).toContain("ls /workspace");
+  });
+
+  it("releases the run claim when setup throws between claimRun and streamSSE", async () => {
+    getSessionMock.mockResolvedValue({
+      id: "s-early-fail",
       userId: "u1",
       projectId: "p1",
       workspaceId: "w1",
       title: "t",
     });
 
-    state.role = "MEMBER";
-    let settled = false;
+    getOrCreateAgentMock.mockRejectedValueOnce(new Error("provider lookup failed"));
+    const failedRes = await postMessage("s-early-fail");
+    expect(failedRes.status).toBe(500);
+
     runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
-      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
-      const { outcome } = pendingDecisions.park({
-        sessionId: "s-parked",
-        toolCallId: "tc-park",
-        toolName: "create_detector",
-        args: {},
-      });
-      await outcome;
-      settled = true;
       h.onDone();
     });
+    const retryRes = await postMessage("s-early-fail");
+    expect(retryRes.status).toBe(200);
+    await retryRes.text();
+  });
 
-    const turn1 = await postMessage("s-parked");
-    expect(turn1.status).toBe(200);
-    await vi.waitFor(() => expect(pendingDecisions.pendingCount("s-parked")).toBe(1));
-    const turn1Body = turn1.text();
+  it("destroys and recreates the sandbox with write credentials when a VIEWER session is upgraded to MEMBER", async () => {
+    getSessionMock.mockResolvedValue({
+      id: "s-upgrade",
+      userId: "u1",
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "t",
+    });
 
-    // User is downgraded to VIEWER and sends a new message while Turn 1 is still active
+    // Turn 1: VIEWER clones repo into read-only sandbox #1 (no gh auth).
     state.role = "VIEWER";
     runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
-      await tool("bash").execute("tc-2", { label: "ls", command: "ls /workspace" });
+      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
       h.onDone();
     });
+    const turn1 = await postMessage("s-upgrade");
+    expect(turn1.status).toBe(200);
+    await turn1.text();
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].ghAuthenticated).toBe(false);
+    expect(state.sandboxes[0].destroyed).toBe(false);
 
-    const turn2 = await postMessage("s-parked");
-    await turn1Body;
+    // Upgrade to MEMBER before Turn 2.
+    state.role = "MEMBER";
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("git_clone").execute("tc-2", { label: "clone", repo: "acme/app" });
+      h.onDone();
+    });
+    const turn2 = await postMessage("s-upgrade");
     expect(turn2.status).toBe(200);
     await turn2.text();
 
-    expect(settled).toBe(true);
-    expect(state.abortCalls).toBeGreaterThanOrEqual(1);
     expect(state.sandboxes).toHaveLength(2);
     expect(state.sandboxes[0].destroyed).toBe(true);
-    expect(state.sandboxes[1].ghAuthenticated).toBe(false);
-    expect(state.sandboxes[1].commands).toContain("ls /workspace");
+    expect(state.sandboxes[1].destroyed).toBe(false);
+    expect(state.sandboxes[1].ghAuthenticated).toBe(true);
+    expect(state.tokenCalls[1].url).not.toContain("readOnly");
   });
 });

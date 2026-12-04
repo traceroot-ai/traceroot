@@ -58,7 +58,7 @@ function stubTokenFetch() {
 
 async function run(
   params: { label: string; repo: string; ref?: string },
-  options?: { readOnly?: boolean },
+  options?: { readOnly?: boolean; ensureWriteAccess?: () => Promise<void> },
 ) {
   const { executor, commands, clones } = stubExecutor();
   const fetchMock = vi.fn(
@@ -257,6 +257,57 @@ describe("git_clone tool", () => {
     expect(executor.writeFile).toHaveBeenCalledWith("/tmp/.gh_token", TOKEN);
     expect(commands.some((c) => c.includes("gh auth login"))).toBe(true);
     expect(text).toContain("gh pr list");
+  });
+
+  it("calls ensureWriteAccess before minting token and before gh setup in write mode, and skips it in read-only mode", async () => {
+    const events: string[] = [];
+    const { executor, commands, clones } = stubExecutor();
+    const fetchMock = vi.fn(async () => {
+      events.push("fetch_token");
+      return new Response(JSON.stringify({ token: TOKEN, github_username: "octocat" }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ensureWriteAccess = vi.fn(async () => {
+      events.push("ensure_write_access");
+    });
+    const writeTool = createGitCloneTool("ws_1", "http://ui.test", executor, {
+      readOnly: false,
+      ensureWriteAccess,
+    });
+    await writeTool.execute({} as never, { label: "x", repo: "traceroot-ai/traceroot" } as never);
+
+    expect(ensureWriteAccess).toHaveBeenCalledTimes(2);
+    expect(events).toEqual(["ensure_write_access", "fetch_token", "ensure_write_access"]);
+    expect(clones).toHaveLength(1);
+    expect(commands.some((c) => c.includes("gh auth login"))).toBe(true);
+
+    // Downgrade during executor.init() prevents minting a write token.
+    const fetchAfterDowngrade = vi.fn();
+    vi.stubGlobal("fetch", fetchAfterDowngrade);
+    const { executor: unreadyExecutor } = stubExecutor();
+    unreadyExecutor.isReady = vi.fn(() => false);
+    const downgradedTool = createGitCloneTool("ws_1", "http://ui.test", unreadyExecutor, {
+      readOnly: false,
+      ensureWriteAccess: vi.fn(async () => {
+        throw new Error("downgraded");
+      }),
+    });
+    await expect(
+      downgradedTool.execute({} as never, { label: "x", repo: "traceroot-ai/traceroot" } as never),
+    ).rejects.toThrow("downgraded");
+    expect(unreadyExecutor.init).toHaveBeenCalledOnce();
+    expect(fetchAfterDowngrade).not.toHaveBeenCalled();
+
+    // Read-only mode never invokes ensureWriteAccess.
+    const roGuard = vi.fn();
+    await run(
+      { label: "x", repo: "traceroot-ai/traceroot" },
+      { readOnly: true, ensureWriteAccess: roGuard },
+    );
+    expect(roGuard).not.toHaveBeenCalled();
   });
 });
 

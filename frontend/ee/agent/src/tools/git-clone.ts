@@ -51,8 +51,8 @@ export function isValidRef(ref: string): boolean {
 export interface GitCloneToolOptions {
   /** When true, mint a read-only GitHub token and skip gh CLI authentication. */
   readOnly?: boolean;
-  /** Optional re-check right before authenticating gh CLI in the sandbox. */
-  beforeGhSetup?: () => Promise<void>;
+  /** Optional re-check right before minting a write token or authenticating gh CLI. */
+  ensureWriteAccess?: () => Promise<void>;
 }
 
 export function createGitCloneTool(
@@ -101,6 +101,9 @@ export function createGitCloneTool(
       }
 
       // 1. Get installation token (pass repo to resolve correct installation for org repos)
+      if (!readOnly) {
+        await options?.ensureWriteAccess?.();
+      }
       const query = new URLSearchParams({ repo: params.repo });
       if (readOnly) query.set("readOnly", "true");
       const tokenRes = await fetch(`${uiBaseUrl}/api/github/token?${query.toString()}`, {
@@ -162,7 +165,7 @@ export function createGitCloneTool(
       // 6. Set up gh CLI in sandbox (install + authenticate) for write-capable sessions only.
       // Read-only sessions must not authenticate gh or store any GitHub token in sandbox state.
       if (!readOnly) {
-        await options?.beforeGhSetup?.();
+        await options?.ensureWriteAccess?.();
         try {
           if (executor.hasNativeGit?.()) {
             await setupGhCliDaytona(executor, token, github_username);

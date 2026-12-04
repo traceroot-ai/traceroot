@@ -77,8 +77,18 @@ export function createTools(params: {
   // The models a detector may name (host-side, workspace-scoped). Offered to
   // every session, write tools or not, so a proposal names a real id.
   tools.push(createListDetectorModelsTool(params.workspaceId));
-  tools.push(createDownloadTracesTool(params.projectId, params.userId, params.executor));
-  tools.push(createDownloadSessionTool(params.projectId, params.userId, params.executor));
+  tools.push(
+    withWriteAccessCheck(
+      createDownloadTracesTool(params.projectId, params.userId, params.executor),
+      writeGuard,
+    ),
+  );
+  tools.push(
+    withWriteAccessCheck(
+      createDownloadSessionTool(params.projectId, params.userId, params.executor),
+      writeGuard,
+    ),
+  );
 
   // GitHub tools (host-side, workspace-scoped — installation lives at workspace level)
   tools.push(
@@ -91,7 +101,7 @@ export function createTools(params: {
     withWriteAccessCheck(
       createGitCloneTool(params.workspaceId, internalUiUrl(), params.executor, {
         readOnly,
-        beforeGhSetup: writeGuard,
+        ensureWriteAccess: writeGuard,
       }),
       writeGuard,
     ),

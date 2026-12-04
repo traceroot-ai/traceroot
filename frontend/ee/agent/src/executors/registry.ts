@@ -83,12 +83,12 @@ export class SandboxRegistry {
     const readOnly = options?.readOnly ?? false;
     const existing = this.entries.get(sessionId);
     if (existing) {
-      if (readOnly && !existing.readOnly) {
-        throw new Error("Cannot reuse a write-capable sandbox for a read-only session");
-      }
-      if (!readOnly && existing.readOnly) {
-        // Session escalated to write-capable: mark so a future downgrade tears it down.
-        existing.readOnly = false;
+      if (existing.readOnly !== readOnly) {
+        throw new Error(
+          readOnly
+            ? "Cannot reuse a write-capable sandbox for a read-only session"
+            : "Cannot reuse a read-only sandbox for a write-capable session",
+        );
       }
       existing.lastUsedAt = this.now();
       return existing.executor;
