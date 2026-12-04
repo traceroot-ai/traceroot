@@ -685,6 +685,16 @@ export function TraceViewerPanel({
                           // rather than borrowing a detector run's copy.
                           <p className="text-sm text-destructive">Error loading trace</p>
                         )
+                      ) : isCustomerTraffic(source) &&
+                        error instanceof ApiError &&
+                        error.status === 404 ? (
+                        // Links to a trace outlive it once the project's trace retention
+                        // deletes it (alerts, digests, dataset items), so a missing trace
+                        // is not an error; it may also simply not have arrived yet.
+                        <p className="max-w-[360px] px-6 text-center text-sm text-muted-foreground">
+                          This trace is unavailable. It may have expired under the project&rsquo;s
+                          retention policy or may not have arrived yet.
+                        </p>
                       ) : (
                         <p className="text-sm text-destructive">Error loading trace</p>
                       )}
