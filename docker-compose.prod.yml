@@ -439,6 +439,8 @@ services:
       # --- Ingest limits (worker gets the same values) ---
       INGEST_MAX_REQUEST_BYTES: ${INGEST_MAX_REQUEST_BYTES:-16777216}
       INGEST_MAX_UNZIPPED_BYTES: ${INGEST_MAX_UNZIPPED_BYTES:-33554432}
+      # --- Model prices (worker gets the same value) ---
+      PRICING_LOAD_RETRY_SECONDS: ${PRICING_LOAD_RETRY_SECONDS:-10}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -476,6 +478,8 @@ services:
       S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?required, generate with openssl rand -hex 32}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-traceroot}
       S3_REGION: ${S3_REGION:-us-east-1}
+      # --- Model prices (rest gets the same value) ---
+      PRICING_LOAD_RETRY_SECONDS: ${PRICING_LOAD_RETRY_SECONDS:-10}
       # --- Ingest limits (rest gets the same values) ---
       INGEST_MAX_REQUEST_BYTES: ${INGEST_MAX_REQUEST_BYTES:-16777216}
       INGEST_MAX_UNZIPPED_BYTES: ${INGEST_MAX_UNZIPPED_BYTES:-33554432}

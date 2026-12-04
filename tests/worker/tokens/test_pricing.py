@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from shared.config import Settings
 from worker.tokens.pricing import calculate_cost, get_model_price
 
 MATCHED_MODEL_NAME = "__matched_model_name"
@@ -1834,3 +1835,146 @@ def test_the_price_check_picks_the_row_the_worker_prices_with(real_cache):
 
     assert script == worker
     assert sum(name is not None for name in worker.values()) > len(ids) // 2
+
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def execute(self, query):
+        pass
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConnection:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def cursor(self):
+        return _FakeCursor(self._rows)
+
+    def close(self):
+        pass
+
+
+class TestPriceLoadFailureBackoff:
+    """A failed price load is remembered for a short window instead of retried per span.
+
+    The loader runs once per span on the ingest path, so while PostgreSQL is
+    unreachable an unthrottled retry costs a batch one connect attempt per span.
+    """
+
+    RETRY_SECONDS = 10.0
+    # (model_name, match_pattern, usage_type, price), as the loader's query returns them.
+    ROWS = (
+        ("gpt-4o", "(?i)^(openai\\/)?(gpt-4o)(-[\\d-]+)?$", "input", 0.0000025),
+        ("gpt-4o", "(?i)^(openai\\/)?(gpt-4o)(-[\\d-]+)?$", "output", 0.00001),
+    )
+
+    @pytest.fixture
+    def pricing(self, monkeypatch):
+        """The pricing module with a cold cache, a fake clock and a scripted database."""
+        from types import SimpleNamespace
+
+        import worker.tokens.pricing as pricing
+
+        state = SimpleNamespace(now=1000.0, connects=0, rows=None)
+
+        def connect(dsn, **kwargs):
+            state.connects += 1
+            if state.rows is None:
+                raise RuntimeError("connection timed out")
+            return _FakeConnection(state.rows)
+
+        monkeypatch.setattr(pricing, "_cache", None)
+        monkeypatch.setattr(pricing, "_load_failed_at", None)
+        monkeypatch.setattr(pricing.psycopg2, "connect", connect)
+        # Swap the module's reference rather than time.monotonic itself, which pytest uses.
+        monkeypatch.setattr(pricing, "time", SimpleNamespace(monotonic=lambda: state.now))
+        monkeypatch.setattr(pricing.settings, "pricing_load_retry_seconds", self.RETRY_SECONDS)
+        return SimpleNamespace(module=pricing, state=state)
+
+    def test_lookups_inside_the_window_connect_and_warn_once(self, pricing, caplog):
+        with caplog.at_level("WARNING", logger="worker.tokens.pricing"):
+            results = [get_model_price("gpt-4o") for _ in range(100)]
+
+        assert results == [None] * 100
+        assert pricing.state.connects == 1
+        warnings = [r for r in caplog.records if r.name == "worker.tokens.pricing"]
+        assert len(warnings) == 1
+        assert "Failed to load model prices" in warnings[0].getMessage()
+
+    def test_cost_stays_unset_while_the_database_is_down(self, pricing):
+        for _ in range(3):
+            assert calculate_cost("claude-3-5-sonnet", "a" * 400, "b" * 200)["cost"] is None
+
+        assert pricing.state.connects == 1
+
+    def test_retries_once_the_window_lapses(self, pricing, caplog):
+        with caplog.at_level("WARNING", logger="worker.tokens.pricing"):
+            get_model_price("gpt-4o")
+            pricing.state.now += self.RETRY_SECONDS - 0.001
+            get_model_price("gpt-4o")
+            assert pricing.state.connects == 1
+
+            pricing.state.now += 0.001
+            get_model_price("gpt-4o")
+            assert pricing.state.connects == 2
+
+            # The second failure opens a new window of its own.
+            get_model_price("gpt-4o")
+            assert pricing.state.connects == 2
+
+        assert len([r for r in caplog.records if r.name == "worker.tokens.pricing"]) == 2
+
+    def test_successful_load_after_a_failure_is_cached_for_good(self, pricing):
+        assert get_model_price("gpt-4o") is None
+
+        pricing.state.rows = self.ROWS
+        # Still inside the window: the recovered database is not asked yet.
+        assert get_model_price("gpt-4o") is None
+        assert pricing.state.connects == 1
+
+        pricing.state.now += self.RETRY_SECONDS
+        assert get_model_price("gpt-4o") == {"input": 0.0000025, "output": 0.00001}
+        assert pricing.state.connects == 2
+        assert pricing.module._load_failed_at is None
+
+        # Loaded prices outlive both the window and a later outage.
+        pricing.state.rows = None
+        pricing.state.now += self.RETRY_SECONDS * 100
+        assert get_model_price("openai/gpt-4o") == {"input": 0.0000025, "output": 0.00001}
+        assert pricing.state.connects == 2
+
+    def test_zero_window_retries_on_every_lookup(self, pricing, monkeypatch):
+        monkeypatch.setattr(pricing.module.settings, "pricing_load_retry_seconds", 0.0)
+
+        for _ in range(5):
+            assert get_model_price("gpt-4o") is None
+
+        assert pricing.state.connects == 5
+
+
+class TestPricingLoadRetrySetting:
+    def test_default_is_ten_seconds(self, monkeypatch):
+        monkeypatch.delenv("PRICING_LOAD_RETRY_SECONDS", raising=False)
+        assert Settings().pricing_load_retry_seconds == 10.0
+
+    @pytest.mark.parametrize(("value", "expected"), [("2.5", 2.5), ("0", 0.0)])
+    def test_env_override(self, monkeypatch, value, expected):
+        monkeypatch.setenv("PRICING_LOAD_RETRY_SECONDS", value)
+        assert Settings().pricing_load_retry_seconds == expected
+
+    @pytest.mark.parametrize("value", ["-1", "abc", "inf", "nan"])
+    def test_invalid_values_are_rejected(self, monkeypatch, value):
+        monkeypatch.setenv("PRICING_LOAD_RETRY_SECONDS", value)
+        with pytest.raises(ValueError):
+            Settings()
