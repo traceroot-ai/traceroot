@@ -132,15 +132,27 @@ describe("submit_feedback delivery", () => {
     async (_name, answer) => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       fakeSlack(answer);
+      const feedback: Feedback = {
+        ...FEEDBACK,
+        friction_points: "get_trace needed fields=input",
+        suggested_improvement: "say so in the description",
+      };
       const receipt = await new FeedbackDesk({ slackWebhookUrl: SLACK_URL }).submit(
-        { ...FEEDBACK },
+        feedback,
         SENDER,
       );
       expect(receipt.delivered).toBe(false);
       expect(receipt.message).toContain("could not be delivered");
       const logged = String(warn.mock.calls[0]?.[0]);
       expect(logged).toContain("mcp_feedback_delivery_failed");
-      expect(logged).not.toContain(FEEDBACK.summary);
+      for (const field of [
+        "summary",
+        "friction_points",
+        "suggested_improvement",
+        "details",
+      ] as const) {
+        expect(logged).not.toContain(feedback[field]);
+      }
     },
   );
 
