@@ -26,6 +26,10 @@ vi.mock("@traceroot/core", async () => ({
       groupBy: vi.fn().mockResolvedValue([]),
       findMany: vi.fn().mockResolvedValue([]),
     },
+    deletedUsageHour: {
+      groupBy: vi.fn().mockResolvedValue([]),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
+    },
   },
 }));
 vi.mock("../clickhouse.js", () => ({ getWorkspaceUsageDetails: mocks.query }));
