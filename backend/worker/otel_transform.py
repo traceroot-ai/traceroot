@@ -473,14 +473,17 @@ def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str,
     return usage
 
 
-def parse_input_is_net(value: Any) -> bool | None:
+def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None) -> bool | None:
     """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
 
-    Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case (some
-    senders stringify attribute values). Anything else is not a declaration.
+    Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case with
+    surrounding whitespace (some senders stringify attribute values). Anything
+    else logs a warning, with the value cut short, and is not a declaration.
 
     Args:
         value (Any): The raw attribute value, or None when it was not sent.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
 
     Returns:
         bool | None: True for input that excludes cache, False for input that
@@ -488,9 +491,17 @@ def parse_input_is_net(value: Any) -> bool | None:
     """
     if value is None or isinstance(value, bool):
         return value
-    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
-        return value.strip().lower() == "true"
-    logger.warning("%s is not true or false (%r); ignoring it", INPUT_IS_NET_ATTRIBUTE, value)
+    if isinstance(value, str):
+        declared = value.strip().lower()
+        if declared in ("true", "false"):
+            return declared == "true"
+    logger.warning(
+        "%s on span %s in trace %s is not true or false (%.80r); ignoring it",
+        INPUT_IS_NET_ATTRIBUTE,
+        span_id,
+        trace_id,
+        value,
+    )
     return None
 
 
@@ -1101,7 +1112,9 @@ def transform_otel_to_clickhouse(
 
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
-                    input_is_net = parse_input_is_net(span_attrs.get(INPUT_IS_NET_ATTRIBUTE))
+                    input_is_net = parse_input_is_net(
+                        span_attrs.get(INPUT_IS_NET_ATTRIBUTE), trace_id=trace_id, span_id=span_id
+                    )
 
                     # Manual usage reported via the SDKs' update-span API
                     # (traceroot.llm.usage) — the documented token source for
@@ -1185,12 +1198,12 @@ def transform_otel_to_clickhouse(
                         )
                         # Store a GROSS (cache-inclusive) input reconstructed from the
                         # disjoint buckets, so the input column always reconciles with
-                        # its cache breakdown. Net/exclusive emitters report only the
-                        # non-cached tokens in llm.token_count.prompt with cache as
-                        # separate additive buckets, so the reported input alone
-                        # (e.g. 2) understates the true total; summing the buckets
-                        # recovers it. Gross emitters are unchanged (cache is already
-                        # a subset of the input).
+                        # its cache breakdown. Input declared net (input_is_net) is
+                        # only the non-cached tokens, with cache as separate additive
+                        # buckets, so the reported input alone understates the true
+                        # total; summing the buckets recovers it. Gross input, which is
+                        # how undeclared input is read, is unchanged (cache is already
+                        # a subset of it).
                         gross_input = (
                             buckets.input_uncached + buckets.cache_read + buckets.cache_write
                         )

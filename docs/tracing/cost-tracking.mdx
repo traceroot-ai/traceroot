@@ -173,7 +173,7 @@ Usage is only counted on a span that has a model name. Plain OpenTelemetry spans
 
 ### Input that includes or excludes cache
 
-Providers count prompt tokens in two ways. Gross input includes cached tokens, as OpenAI's `prompt_tokens` does. Net input excludes them, as Anthropic's `input_tokens` does. The same numbers mean different costs, so traceroot can't tell them apart from the counts. Set the span attribute `traceroot.llm.usage.input_is_net` to say which one the span's input count, such as `llm.token_count.prompt`, is:
+Providers count prompt tokens in two ways. Gross input includes cached tokens, as OpenAI's `prompt_tokens` does. Net input excludes them, as Anthropic's `input_tokens` does. The same numbers mean different costs, so traceroot can't tell them apart from the counts alone. Set the span attribute `traceroot.llm.usage.input_is_net` to say which one the span's input count, such as `llm.token_count.prompt`, is:
 
 | Value | Input count | Uncached input that is priced |
 | --- | --- | --- |
@@ -181,12 +181,14 @@ Providers count prompt tokens in two ways. Gross input includes cached tokens, a
 | `true` | Excludes cache | All of the input |
 | Not set | Read as including cache | Input minus cache reads and cache writes |
 
-Stored input tokens always include cache, whichever way the input was reported.
+Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, and the input is read as including cache.
+
+Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
 The attribute is for spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Usage reported with `update_current_span` in Python or `updateCurrentSpan` in TypeScript already counts cache in the input, so leave the attribute unset on those spans: setting it to `true` prices cached tokens twice.
 
 - In Python, `input_tokens` in `update_current_span(usage=...)` must include cached tokens.
-- In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are stored in `traceroot.llm.usage` and are not part of the prompt count.
+- In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are not part of the prompt count.
 
 ### Spans from plain OpenTelemetry
 
@@ -201,7 +203,7 @@ If you emit spans from your own OpenTelemetry tracer, set these attributes along
 | 1-hour cache write, part of cache write | `llm.token_count.prompt_details.cache_write_1h` |
 | Whether input excludes cache | `traceroot.llm.usage.input_is_net` |
 
-`llm.token_count.prompt` is read as the total input, including cached tokens: traceroot subtracts the cache read and cache write counts from it to get the uncached input. If your input count already excludes cached tokens, set `traceroot.llm.usage.input_is_net` to `true`, as described in [Input that includes or excludes cache](#input-that-includes-or-excludes-cache).
+`llm.token_count.prompt` is read as the total input, including cached tokens. If your input count excludes cached tokens, set `traceroot.llm.usage.input_is_net` to `true`, as described in [Input that includes or excludes cache](#input-that-includes-or-excludes-cache).
 
 ## Report cost directly
 

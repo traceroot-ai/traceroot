@@ -12,7 +12,7 @@ import logging
 import pytest
 
 from tests.fixtures.otel_payloads import make_attr, make_span
-from tests.fixtures.priced_spans import ingest, ingest_one, read_side_matches, stored
+from tests.fixtures.priced_spans import ingest, ingest_one, llm_span, read_side_matches, stored
 
 NET = "traceroot.llm.usage.input_is_net"
 ATTRS = {"llm.token_count.prompt": 1000, "llm.token_count.completion": 50}
@@ -20,15 +20,14 @@ READ = "llm.token_count.prompt_details.cache_read"
 
 
 @pytest.mark.parametrize(
-    ("read", "expected"),
+    ("read", "stored_input", "cost"),
     [
-        (300, (1300, 0.00384)),  # 1000 uncached + 300 read + 50 output
-        (1600, (2600, 0.00423)),  # more cache than input is valid for net input
+        (300, 1300, 0.00384),  # 1000 uncached + 300 read + 50 output
+        (1600, 2600, 0.00423),  # more cache than input is valid for net input
     ],
 )
-def test_declared_net_input_with_cache_attributes(read, expected):
+def test_declared_net_input_with_cache_attributes(read, stored_input, cost):
     record = ingest_one({**ATTRS, NET: True, READ: read})
-    stored_input, cost = expected
     assert (record["input_tokens"], stored(record)["cost"]) == (stored_input, cost)
     assert record["total_tokens"] == stored_input + 50
     assert record["usage_details"]["cache_read_tokens"] == read
@@ -65,18 +64,23 @@ def test_declared_net_manual_only_usage():
 
 @pytest.mark.parametrize("flag", [True, "true", "TRUE", " true "])
 def test_net_declaration_forms_are_read(flag):
-    result = stored(ingest_one({**ATTRS, NET: flag, READ: 300}))
-    assert (result["input"], result["cost"]) == (1300, 0.00384)
+    record = ingest_one({**ATTRS, NET: flag, READ: 300})
+    assert (record["input_tokens"], stored(record)["cost"]) == (1300, 0.00384)
+    assert read_side_matches(record)
 
 
 @pytest.mark.parametrize("flag", [False, "false", "False", " FALSE "])
 def test_gross_declaration_prices_like_no_declaration(flag):
     attrs = {**ATTRS, READ: 900}
-    assert stored(ingest_one({**attrs, NET: flag})) == stored(ingest_one(attrs))
+    record = ingest_one({**attrs, NET: flag})
+    assert stored(record) == stored(ingest_one(attrs))
+    assert read_side_matches(record)
 
 
 def test_undeclared_input_still_includes_cache():
-    assert stored(ingest_one({**ATTRS, READ: 900})) == {
+    record = ingest_one({**ATTRS, READ: 900})
+    assert read_side_matches(record)
+    assert stored(record) == {
         "input": 1000,
         "output": 50,
         "total": 1050,
@@ -87,14 +91,29 @@ def test_undeclared_input_still_includes_cache():
     }
 
 
-@pytest.mark.parametrize("flag", ["yes", 1, "1", {"x": 1}])
-def test_unreadable_declaration_is_no_declaration(flag, caplog):
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"stringValue": "yes"},
+        {"stringValue": "1"},
+        {"intValue": "1"},
+        {"kvlistValue": {"values": [make_attr("x", 1)]}},
+        {"stringValue": "x" * 10_000},
+    ],
+    ids=["yes", "string-1", "int-1", "map", "long"],
+)
+def test_unreadable_declaration_is_no_declaration(value, caplog):
     attrs = {**ATTRS, READ: 300}
+    span = llm_span(attrs)
+    span["attributes"].append({"key": NET, "value": value})
     with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
-        record = ingest_one({**attrs, NET: flag})
-    warnings = [r.getMessage() for r in caplog.records if NET in r.getMessage()]
-    assert len(warnings) == 1
+        (record,) = ingest(span)
+    (warning,) = [r.getMessage() for r in caplog.records if NET in r.getMessage()]
+    assert record["span_id"] in warning
+    assert record["trace_id"] in warning
+    assert len(warning) < 300
     assert stored(record) == stored(ingest_one(attrs))
+    assert read_side_matches(record)
 
 
 def test_declaration_is_not_copied_to_metadata():
@@ -102,6 +121,7 @@ def test_declaration_is_not_copied_to_metadata():
     metadata = json.loads(record["metadata"])
     assert metadata["team"] == "search"
     assert NET not in metadata
+    assert read_side_matches(record)
 
 
 def test_reported_cost_still_wins():

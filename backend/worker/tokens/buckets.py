@@ -7,13 +7,12 @@ tokens) or NET (cache-exclusive — an emitter that passes the provider's
 exclusive input count straight through with cache reported as separate additive
 buckets).
 
-A single rule handles both: subtract cache from the input to recover the uncached
-bucket, flooring at zero, and keep the cache buckets UNCAPPED. For gross emitters
-the cache is a subset that subtracts cleanly; for net emitters the cache simply
-exceeds the input, so the uncached bucket floors to zero while the additive cache
-is still priced in full. Each physical token is therefore priced exactly once
-without a per-emitter convention branch. The one exception is a span that
-declares its input net of cache: nothing is subtracted from it.
+The counts alone cannot tell the two apart, so input is read as gross unless the
+span declares it net (``input_is_net``). From gross input the cache is subtracted
+to recover the uncached bucket, flooring at zero; declared net input is all
+uncached. The cache buckets are kept UNCAPPED either way, so cache larger than
+the input is still priced in full. Net input that is not declared loses as many
+uncached tokens as the smaller of the input and the cache.
 
 Cache WRITES can additionally carry a TTL split: Anthropic prices a 1-hour write at
 2.0x base input, versus 1.25x for the default 5-minute write (reads are 0.1x
@@ -136,16 +135,12 @@ def normalize_token_usage(
 ) -> TokenBuckets:
     """Convert an instrumentor's token counts into disjoint priced buckets.
 
-    The uncached bucket is ``max(input - cache_read - cache_write, 0)``; cache is
-    kept uncapped. This is correct for GROSS emitters (cache is a subset of the
-    input, so it subtracts out) and for NET emitters (cache exceeds the input, so
-    the uncached bucket floors to zero while the additive cache is still priced
-    in full). All buckets are clamped non-negative.
-
-    When the span declares its input net of cache (``input_is_net``), the whole
-    input is the uncached bucket and nothing is subtracted. The counts alone
-    cannot tell the two apart: net 1000 input with 300 cached reads looks exactly
-    like gross 1000 input that includes them.
+    The uncached bucket is ``max(input - cache_read - cache_write, 0)`` for GROSS
+    input (cache is a subset of the input, so it subtracts out), and the whole
+    input when the span declares it NET of cache (``input_is_net``). The counts
+    alone cannot tell the two apart: net 1000 input with 300 cached reads looks
+    exactly like gross 1000 input that includes them. Cache is kept uncapped, and
+    all buckets are clamped non-negative.
 
     ``cache_write_1h_tokens`` is an OPTIONAL 1-hour portion of the cache-write total.
     It is reconciled against ``cache_write`` so the sub-partition invariant always
