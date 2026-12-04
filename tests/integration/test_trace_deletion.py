@@ -36,6 +36,7 @@ from psycopg2.extras import Json
 
 import rest.routers.internal.usage as usage
 from db.clickhouse.client import ClickHouseClient
+from rest.services import trace_deletion
 from rest.services.trace_deletion import DELETE_CHUNK, TickReport, tick
 from rest.sql_utils import to_utc_naive
 from shared.config import settings
@@ -1184,7 +1185,9 @@ def test_signal_assignments_and_postgres_rows_wait_for_the_detector_runs_delete(
     first_postgres = next((i for i, (_s, postgres, _a) in enumerate(seen) if postgres), None)
     first_assignments = next((i for i, (_s, _p, assigned) in enumerate(seen) if assigned), None)
     assert first_postgres is not None and first_assignments is not None, seen
-    assert first_postgres <= first_assignments, seen
+    # The tick that deletes the Postgres rows stops there, so the signal_assignments
+    # delete goes out on a later tick.
+    assert first_postgres < first_assignments, seen
     assert all(postgres for _s, postgres, assigned in seen if assigned), seen
     assert _rca_count(scene.conn, finding) == 0
     left = {t: _rows_left(scene.admin, scene.project, t, [trace]) for t in TABLES}
@@ -1214,3 +1217,69 @@ def test_a_set_larger_than_one_batch_is_deleted_over_two_batches_per_table(scene
     for (meter, _source, _hour), (quantity, _state) in records.items():
         recorded[meter] += quantity
     assert dict(recorded) == {"traces": DELETE_CHUNK + 1, "spans": DELETE_CHUNK + 1}
+
+
+def test_a_row_written_between_the_count_and_the_postgres_step_is_deleted_unrecorded(
+    scene, monkeypatch
+):
+    # No margin: counted_at is the wall-clock time of the count.
+    monkeypatch.setattr(trace_deletion, "COUNT_MARGIN", timedelta(0))
+    trace, finding, run = f"{scene.project}-t", str(uuid.uuid4()), str(uuid.uuid4())
+    _seed_user_trace(scene.admin, scene.project, trace, "u-late", spans=2)
+    _insert(
+        scene.admin,
+        "detector_runs",
+        [_run_row(scene.project, run, trace, "det", finding=finding)],
+    )
+    _insert(scene.admin, "detector_findings", [_finding_row(scene.project, finding, trace)])
+    _insert(
+        scene.admin,
+        "signal_assignments",
+        [_assignment_row(scene.project, "det", run, trace, "sig")],
+    )
+    request_id = _request(scene.conn, scene.workspace, scene.project, "u-late")
+    _wait_for(lambda: not _running_mutations(scene.admin), "earlier mutations to finish")
+
+    # With merges stopped, the detector_runs delete holds the request before its
+    # Postgres step.
+    scene.admin.command("SYSTEM STOP MERGES detector_runs")
+    try:
+        steps = [_step(tick(scene.ch, now=SETTLED_AT), request_id) for _ in range(3)]
+        assert steps == ["fixed", "counted", "deleting"]
+        counted = {
+            key: quantity for key, (quantity, _state) in _records(scene.conn, request_id).items()
+        }
+        _wait_for(
+            lambda: not _rows_left(scene.admin, scene.project, "spans", [trace]),
+            "the spans delete",
+        )
+        assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "deleting"
+        row = _request_row(scene.conn, request_id)
+        assert row["postgres_at"] is None
+
+        # A late span of the trace, written after the count.
+        late_at = row["counted_at"].replace(tzinfo=UTC) + timedelta(milliseconds=100)
+        _insert(scene.admin, "spans", [_span_row(scene.project, f"{trace}-late", trace, late_at)])
+        assert _rows_left(scene.admin, scene.project, "spans", [trace]) == 1
+        # Before the Postgres step, spans count as done against counted_at, so the late
+        # span gets no delete yet.
+        spans_deletes = _mutation_ids(scene.admin, "spans")
+        assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "deleting"
+        assert _mutation_ids(scene.admin, "spans") == spans_deletes
+        assert _request_row(scene.conn, request_id)["postgres_at"] is None
+        # So the Postgres step's wall-clock stamp is later than the late span.
+        time.sleep(1)
+    finally:
+        scene.admin.command("SYSTEM START MERGES detector_runs")
+
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    row = _request_row(scene.conn, request_id)
+    assert row["postgres_at"] > row["counted_at"]
+    left = {t: _rows_left(scene.admin, scene.project, t, row["trace_ids"]) for t in TABLES}
+    assert left == dict.fromkeys(TABLES, 0)
+    records = _records(scene.conn, request_id)
+    assert {key: quantity for key, (quantity, _state) in records.items()} == counted
+    hour = to_utc_naive(HOUR0)
+    assert {k: q for k, q in counted.items() if k[0] == "spans"} == {("spans", "user", hour): 2}
+    assert {state for _quantity, state in records.values()} == {"applied"}
