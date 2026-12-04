@@ -61,3 +61,98 @@ bring the view back. Restore it with a new migration that runs the same
 `CREATE MATERIALIZED VIEW IF NOT EXISTS usage_log_mv ...` statement as 019. Spans inserted
 while the view was gone are missing from the log; the usage ledger's daily comparison shows
 those hours as differences.
+
+## Reconcile a day's difference
+
+With `USAGE_LEDGER_ENABLED=true`, the billing worker freezes each closed hour into
+Postgres `usage_hours` and, once a day, logs one line per workspace for each closed UTC day:
+
+```
+[UsageLedger] daily day=2026-12-02 workspace=<id> traces.user=12/11/+1 ... spans.agent=3/3/0 repeats=1/0 (ledger/live/diff; repeats traces/spans)
+```
+
+Each `meter.source` field is the ledger (the day's frozen hours), metering's stored rows
+over the same day (by `ch_create_time`, for the projects billing counts) and their
+difference. `repeats` counts the day's ids that the log also holds from before the 24 h
+lookback: the ledger counts those again. Nothing sorts a difference into a category
+automatically. List the ids behind it, one project and day at a time, as the ClickHouse
+admin:
+
+```sql
+WITH
+    '<project_id>' AS p,
+    toDateTime('<YYYY-MM-DD> 00:00:00', 'UTC') AS d
+SELECT span_id, ledger, live, logged, stored_at
+FROM
+(
+    -- The ledger: was the id new in one of the day's hours (none in the 24 h before it)?
+    SELECT
+        span_id,
+        arraySort(groupArray(recorded_at)) AS logged,
+        arrayExists(
+            h -> h >= d AND NOT arrayExists(t -> t >= h - INTERVAL 24 HOUR AND t < h, logged),
+            arrayMap(t -> toStartOfHour(t), logged)
+        ) AS ledger
+    FROM usage_log
+    WHERE project_id = p
+      AND recorded_at >= d - INTERVAL 1 DAY
+      AND recorded_at < d + INTERVAL 1 DAY
+    GROUP BY span_id
+) AS l
+FULL OUTER JOIN
+(
+    -- Metering: is a stored row stamped in the day, and when was the id last stored?
+    SELECT
+        span_id,
+        countIf(ch_create_time >= d AND ch_create_time < d + INTERVAL 1 DAY) > 0 AS live,
+        max(ch_create_time) AS stored_at
+    FROM spans
+    WHERE project_id = p
+      AND (
+          (ch_create_time >= d AND ch_create_time < d + INTERVAL 1 DAY)
+          OR span_id IN (
+              SELECT span_id FROM usage_log
+              WHERE project_id = p AND recorded_at >= d AND recorded_at < d + INTERVAL 1 DAY
+          )
+      )
+    GROUP BY span_id
+) AS s USING (span_id)
+WHERE coalesce(ledger, 0) != coalesce(live, 0)
+ORDER BY span_id
+SETTINGS join_use_nulls = 1
+```
+
+For a trace difference, write `trace_id` for `span_id` throughout and read `traces` instead
+of `spans`. Known categories, and how each shows:
+
+- **Trace rows with no spans** (traces only): the ledger takes trace ids from spans, so a
+  trace row whose spans never arrived is counted by metering alone: `ledger` is null,
+  `logged` is empty.
+- **Deletes**: the retention sweep, delete-by-user or a project deletion removed the
+  stored rows, and the log still holds them. `ledger = 1` and `stored_at` is null.
+- **A resend across midnight**: a span logged just before midnight and resent just after
+  is counted by the ledger on the first day, while the stored copy that survives carries the
+  second day's `ch_create_time`. The first day shows `ledger = 1` with `stored_at` the next
+  day; the next day shows `ledger = 0, live = 1` with a `logged` time just before midnight.
+  The two cancel.
+- **Repeats after more than 24 h**: the ledger counts an id again when it comes back after
+  a 24 h gap, and so do stored rows that day, since the resent row carries the new
+  `ch_create_time`. So a repeat seldom shows as a difference on its own day. It raises the
+  ledger's period total above metering's, which is what `repeats` on the daily line measures.
+- **Cross-project duplicates**: the ledger counts an id once per project, metering once per
+  workspace. The per-project query above does not show these; list them across the
+  workspace's projects:
+
+  ```sql
+  WITH toDateTime('<YYYY-MM-DD> 00:00:00', 'UTC') AS d
+  SELECT span_id, groupUniqArray(project_id) AS projects
+  FROM usage_log
+  WHERE project_id IN ('<project_id>', '<other_project_id>')
+    AND recorded_at >= d AND recorded_at < d + INTERVAL 1 DAY
+  GROUP BY span_id
+  HAVING length(projects) > 1
+  ORDER BY span_id
+  ```
+
+A difference that fits none of these is a finding: record the ids before the log's 62-day
+TTL drops them.
