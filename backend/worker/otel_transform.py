@@ -515,8 +515,10 @@ def manual_cache_supplement(
     """Choose the manual dict's cache counts to price next to instrumentor counts.
 
     The instrumentor's input and output are kept. The dict's positive cache
-    counts are used as one group, and only when every check below passes. The
-    first check that fails names the reason:
+    counts are used as one group, and only when every check below passes. A
+    count the attributes report with the same value is covered, as in
+    ``ignored_manual_usage``, and is left out of the group. The first check
+    that fails names the reason:
 
     1. ``no_input_count``: the span has no input attribute.
     2. ``instrumentation_cache_present``: the span has a cache attribute, an
@@ -531,8 +533,8 @@ def manual_cache_supplement(
     6. ``cache_exceeds_gross_input``: input declared gross is smaller than the
        cache reads and writes.
 
-    A dict without cache counts gets ``usage_totals_conflict`` when check 3
-    fails, and the fallback reason otherwise.
+    An empty group gets ``usage_totals_conflict`` when check 3 fails, and the
+    fallback reason otherwise.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
@@ -546,7 +548,11 @@ def manual_cache_supplement(
             fails it is the fallback: ``no_input_count`` on a span with no input
             attribute, else ``instrumentation_counts_used``.
     """
-    cache = {k: manual_usage[k] for k in _MANUAL_CACHE_KEYS if manual_usage.get(k)}
+    cache = {
+        k: v
+        for k in _MANUAL_CACHE_KEYS
+        if (v := manual_usage.get(k)) and int_or_zero(counts[k]) != v
+    }
     # A missing input attribute is no_input_count, so the dict's input is
     # compared only with an attribute.
     totals_conflict = any(

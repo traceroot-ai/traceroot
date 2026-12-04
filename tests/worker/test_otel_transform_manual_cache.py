@@ -388,6 +388,56 @@ def test_duplicate_cache_is_not_counted_twice():
     assert ignored_usage(record) is None  # same count in both places: nothing was lost
 
 
+@pytest.mark.parametrize(
+    ("attrs", "usage", "expected"),
+    [
+        # The cache count is covered, and reasoning counts are never added.
+        (
+            {**ATTRS, READ_ATTR: 900},
+            {
+                "input_tokens": 1000,
+                "output_tokens": 50,
+                "cache_read_tokens": 900,
+                "reasoning_tokens": 20,
+            },
+            {"fields": ["reasoning_tokens"], "reason": "instrumentation_counts_used"},
+        ),
+        # The cache count is covered, and the input leaves cache out, unlike the attribute's.
+        (
+            {**ATTRS, READ_ATTR: 900},
+            {"input_tokens": 100, "output_tokens": 50, "cache_read_tokens": 900},
+            {"fields": ["input_tokens"], "reason": "usage_totals_conflict"},
+        ),
+        # The cache count is covered, and the output differs from the attribute's.
+        (
+            {"llm.token_count.completion": 50, READ_ATTR: 900},
+            {"output_tokens": 60, "cache_read_tokens": 900},
+            {"fields": ["output_tokens"], "reason": "usage_totals_conflict"},
+        ),
+    ],
+    ids=["reasoning", "input", "output-without-input-attribute"],
+)
+def test_a_covered_cache_count_does_not_choose_the_reason(attrs, usage, expected):
+    record = ingest_one(attrs, usage)
+    assert stored(record) == stored(ingest_one(attrs))
+    assert ignored_usage(record) == expected
+
+
+@pytest.mark.parametrize(
+    ("usage", "fields"),
+    [
+        ({"cache_read_tokens": 800}, ["cache_read_tokens"]),
+        ({"cache_read_tokens": 900, "cache_write_tokens": 200}, ["cache_write_tokens"]),
+    ],
+    ids=["different-count", "count-left-over"],
+)
+def test_a_cache_count_the_attributes_do_not_cover_is_still_named(usage, fields):
+    attrs = {**ATTRS, READ_ATTR: 900}
+    record = ingest_one(attrs, usage)
+    assert stored(record) == stored(ingest_one(attrs))
+    assert ignored_usage(record) == {"fields": fields, "reason": "instrumentation_cache_present"}
+
+
 def test_partial_cache_attributes_are_not_filled_from_json():
     attrs = {**GROSS, "llm.token_count.prompt_details.cache_read": 300}
     usage = {"cache_write_tokens": 200, "cache_write_1h_tokens": 100}
