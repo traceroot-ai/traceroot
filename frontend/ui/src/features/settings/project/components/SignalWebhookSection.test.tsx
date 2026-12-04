@@ -22,6 +22,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { ApiError } from "@/lib/api";
+import { ImpersonationError } from "@/lib/api/errors";
 import { SignalWebhookSection, describeTestResult } from "./SignalWebhookSection";
 
 let client: QueryClient;
@@ -235,6 +236,15 @@ describe("SignalWebhookSection", () => {
     fireEvent.change(input, { target: { value: "http://127.0.0.1" } });
     fireEvent.click(screen.getByLabelText("Save webhook"));
     expect((await screen.findByRole("alert")).textContent).toContain("public https address");
+  });
+
+  it("shows the impersonation message and no settings while impersonating", async () => {
+    api.getSignalWebhook.mockRejectedValue(
+      new ImpersonationError("Webhook settings cannot be viewed or changed while impersonating."),
+    );
+    renderIt();
+    expect(await screen.findByText(/while impersonating/)).toBeTruthy();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
   });
 
   it("tells non-admins they cannot manage it", async () => {

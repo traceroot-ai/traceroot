@@ -227,7 +227,11 @@ const patchSchema = z.object({
     .optional(),
 });
 
-type ProjectRow = Project & { alertConfig: DetectorAlertConfig | null };
+// Only the alert fields a project record shows. The webhook URL and the secret
+// ciphertext live on the same row and are never loaded with a project.
+const ALERT_SETTINGS_SELECT = { emailAddresses: true, alertWindow: true } as const;
+type AlertSettings = Pick<DetectorAlertConfig, "emailAddresses" | "alertWindow">;
+type ProjectRow = Project & { alertConfig: AlertSettings | null };
 
 function toProjectRecord(row: ProjectRow): ProjectRecord {
   return {
@@ -263,7 +267,7 @@ const PROJECT_NAME_TAKEN = {
 const adminAccess = (workspaceId: string | undefined) => ({
   minRole: Role.ADMIN,
   workspaceId,
-  include: { alertConfig: true } as const,
+  include: { alertConfig: { select: ALERT_SETTINGS_SELECT } } as const,
 });
 
 /**
@@ -345,7 +349,7 @@ export async function updateProject(input: {
           }),
           updateTime: new Date(),
         },
-        include: { alertConfig: true },
+        include: { alertConfig: { select: ALERT_SETTINGS_SELECT } },
       });
       return {
         result: { ok: true, data: toProjectRecord(project), changed },

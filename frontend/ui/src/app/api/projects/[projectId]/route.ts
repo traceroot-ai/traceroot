@@ -30,7 +30,8 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
     },
     include: {
       _count: { select: { accessKeys: true } },
-      alertConfig: true,
+      // Not the whole row: the webhook URL and secret share it.
+      alertConfig: { select: { emailAddresses: true, alertWindow: true } },
     },
   });
 

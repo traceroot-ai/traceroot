@@ -144,6 +144,68 @@ describe("project PATCH alert_window", () => {
   });
 });
 
+// Synthetic placeholders only: stand-ins for a webhook URL carrying a token and
+// for the sealed secret, which share the alert config row with the settings
+// this route shows.
+const WEBHOOK_ROW = {
+  webhookEnabled: true,
+  webhookUrl: "https://hooks.invalid/in?token=PLACEHOLDER_TOKEN",
+  webhookSecretEncrypted: "PLACEHOLDER_CIPHERTEXT",
+  webhookSecretLast4: "0000",
+};
+
+describe("project responses never carry the webhook settings", () => {
+  beforeEach(() => {
+    findFirst.mockReset();
+    update.mockReset();
+    auditCreate.mockReset();
+  });
+
+  it("GET asks only for the alert fields it shows and returns none of the webhook row", async () => {
+    findFirst.mockResolvedValueOnce({
+      id: "p1",
+      name: "Proj",
+      workspaceId: "w1",
+      traceTtlDays: null,
+      rcaModel: null,
+      rcaProvider: null,
+      rcaSource: null,
+      alertConfig: { emailAddresses: [], alertWindow: "30m", ...WEBHOOK_ROW },
+      accessKeys: [],
+      createTime: new Date(),
+      updateTime: new Date(),
+    });
+    const res = await get();
+    const text = JSON.stringify(await res.json());
+    for (const forbidden of ["PLACEHOLDER", "hooks.invalid", "webhook", "0000"]) {
+      expect(text).not.toContain(forbidden);
+    }
+    expect(findFirst.mock.calls[0][0].include.alertConfig).toEqual({
+      select: { emailAddresses: true, alertWindow: true },
+    });
+  });
+
+  it("PATCH loads the alert fields only and returns none of the webhook row", async () => {
+    findFirst.mockResolvedValue({ id: "p1", name: "Proj", workspaceId: "w1", deleteTime: null });
+    update.mockResolvedValue({
+      id: "p1",
+      alertConfig: { emailAddresses: [], alertWindow: "1h", ...WEBHOOK_ROW },
+    });
+    const res = await patch({ alert_window: "1h" });
+    expect(res.status).toBe(200);
+    const text = JSON.stringify(await res.json());
+    for (const forbidden of ["PLACEHOLDER", "hooks.invalid", "webhook", "0000"]) {
+      expect(text).not.toContain(forbidden);
+    }
+    expect(findFirst.mock.calls[0][0].include.alertConfig).toEqual({
+      select: { emailAddresses: true, alertWindow: true },
+    });
+    expect(update.mock.calls[0][0].include.alertConfig).toEqual({
+      select: { emailAddresses: true, alertWindow: true },
+    });
+  });
+});
+
 describe("project PATCH rename collisions", () => {
   beforeEach(() => {
     findFirst

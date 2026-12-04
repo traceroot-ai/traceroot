@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ImpersonationError } from "@/lib/api/errors";
 import {
   ApiError,
   deleteSignalWebhook,
@@ -120,9 +121,11 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
       <div className="border-t border-border px-4 py-3">
         {header}
         <p className="mt-2 text-[12px] text-muted-foreground">
-          {forbidden
-            ? "Only workspace admins can view or change the webhook."
-            : "The webhook settings could not be loaded."}
+          {error instanceof ImpersonationError
+            ? error.message
+            : forbidden
+              ? "Only workspace admins can view or change the webhook."
+              : "The webhook settings could not be loaded."}
         </p>
       </div>
     );
