@@ -90,6 +90,15 @@ export function resolveAlertDeliveryFix(alert: AlertDisplayInput): AlertDelivery
   return DELIVERY_FIXES[code];
 }
 
+function notifyStateCondition(severity: string): string {
+  const display = Object.prototype.hasOwnProperty.call(SEVERITY_DISPLAY, severity)
+    ? SEVERITY_DISPLAY[severity as AlertSeverity]
+    : undefined;
+  return display
+    ? `if the rule's severity is still ${display.label}`
+    : "if the rule is still in the same state";
+}
+
 /**
  * What the badge says about a notification that never reached Slack, and what
  * happens next. Both halves matter: the worker resends some non-deliveries on
@@ -102,14 +111,6 @@ export function resolveAlertDeliveryFix(alert: AlertDisplayInput): AlertDelivery
  * still never heard about the breach — which is why this detail rides along
  * on every badge state below.
  */
-function notifyStateCondition(severity: string): string {
-  const display = Object.prototype.hasOwnProperty.call(SEVERITY_DISPLAY, severity)
-    ? SEVERITY_DISPLAY[severity as AlertSeverity]
-    : undefined;
-  return display
-    ? `if the rule's severity is still ${display.label}`
-    : "if the rule is still in the same state";
-}
 
 function describeUndelivered(alert: AlertDisplayInput): string | undefined {
   const status = alert.lastNotifyStatus;
