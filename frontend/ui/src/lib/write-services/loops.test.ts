@@ -147,16 +147,16 @@ describe("createLoop", () => {
     });
   });
 
-  it("gives a Loop without a template the 7-day default lookback", async () => {
-    expect(LOOP_LIMITS.defaultLookbackHours).toBe(168);
+  it("gives a Loop without a template the 30-day default lookback", async () => {
+    expect(LOOP_LIMITS.defaultLookbackHours).toBe(720);
     await createLoop({ ...base, body: newLoop });
     expect(tx.loop.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ template: null, lookbackHours: 168 }),
+      data: expect.objectContaining({ template: null, lookbackHours: 720 }),
     });
   });
 
   it.each(LOOP_TEMPLATES.map((t) => t.id))(
-    "gives a %s Loop the 7-day default lookback",
+    "gives a %s Loop the 30-day default lookback",
     async (template) => {
       await createLoop({
         ...base,
@@ -171,7 +171,7 @@ describe("createLoop", () => {
         data: expect.objectContaining({
           template,
           instructions: "the template's prompt",
-          lookbackHours: 168,
+          lookbackHours: 720,
         }),
       });
     },

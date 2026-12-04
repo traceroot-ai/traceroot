@@ -77,8 +77,8 @@ describe("createLoopSchema", () => {
 
   it("bounds the lookback window", () => {
     const base = { name: "x", schedule, instructions: "a" };
-    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 169 }).success).toBe(false);
-    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 168 }).success).toBe(true);
+    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 721 }).success).toBe(false);
+    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 720 }).success).toBe(true);
   });
 });
 

@@ -76,7 +76,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     status: "active",
     failureStreak: 0,
     dryRun: false,
-    lookbackHours: 168,
+    lookbackHours: 720,
     model: null,
     provider: null,
     source: null,
@@ -267,6 +267,7 @@ describe("Loop detail", () => {
 
   it.each([
     [168, "Each run looks at traces from the last 7 days."],
+    [720, "Each run looks at traces from the last 30 days."],
     [36, "Each run looks at traces from the last 36 hours."],
   ])("notes a %ih lookback as a muted line", (lookbackHours, text) => {
     mocks.loop = { data: loop({ lookbackHours }), isLoading: false, error: null };

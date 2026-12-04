@@ -113,5 +113,6 @@ describe("formatLookback", () => {
     expect(formatLookback(48)).toBe("2 days");
     expect(formatLookback(167)).toBe("167 hours");
     expect(formatLookback(168)).toBe("7 days");
+    expect(formatLookback(720)).toBe("30 days");
   });
 });
