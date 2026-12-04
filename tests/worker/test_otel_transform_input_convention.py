@@ -99,8 +99,10 @@ def test_undeclared_input_still_includes_cache():
         {"intValue": "1"},
         {"kvlistValue": {"values": [make_attr("x", 1)]}},
         {"stringValue": "x" * 10_000},
+        {"bytesValue": "dHJ1ZQ=="},
+        {},
     ],
-    ids=["yes", "string-1", "int-1", "map", "long"],
+    ids=["yes", "string-1", "int-1", "map", "long", "bytes", "no-value"],
 )
 def test_unreadable_declaration_is_no_declaration(value, caplog):
     attrs = {**ATTRS, READ: 300}
@@ -114,6 +116,12 @@ def test_unreadable_declaration_is_no_declaration(value, caplog):
     assert len(warning) < 300
     assert stored(record) == stored(ingest_one(attrs))
     assert read_side_matches(record)
+
+
+def test_span_without_the_declaration_logs_no_warning(caplog):
+    with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
+        ingest_one({**ATTRS, READ: 300})
+    assert not [r for r in caplog.records if NET in r.getMessage()]
 
 
 def test_declaration_is_not_copied_to_metadata():
