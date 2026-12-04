@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from db.clickhouse.client import ClickHouseClient
+
 from .conftest import Gateway, _insert, _span
 
 pytestmark = pytest.mark.integration
@@ -54,6 +56,25 @@ def test_each_inserted_span_is_logged_with_its_ids(gateway):
         (project, "user", "t1", "s1"),
         (project, "agent", "t1", "s2"),
     ]
+
+
+def test_spans_written_by_the_ingest_client_are_logged(gateway):
+    """Through the client ingest uses, with its insert settings."""
+    project = "it_usage_log_client"
+    ClickHouseClient(gateway.admin).insert_spans_batch(
+        [
+            {
+                "span_id": "s1",
+                "trace_id": "t1",
+                "project_id": project,
+                "span_start_time": _now(),
+                "name": "span",
+                "span_kind": "SPAN",
+            }
+        ]
+    )
+
+    assert _log_rows(gateway, project) == [(project, "user", "t1", "s1")]
 
 
 def test_the_log_is_stamped_with_the_insert_time(gateway):
@@ -121,3 +142,34 @@ def test_the_view_records_no_definer(gateway):
 
     assert "DEFINER" not in statement
     assert "SQL SECURITY" not in statement
+
+
+def test_a_failing_view_does_not_fail_the_insert_with_the_span_setting(gateway):
+    """Span inserts pass materialized_views_ignore_errors so a broken usage_log_mv
+    cannot stop ingest. Shown on a scratch table and view that always fail, never on
+    the real ones, which other tests share."""
+    admin = gateway.admin
+    admin.command("CREATE TABLE it_mv_source (id String) ENGINE = MergeTree ORDER BY id")
+    admin.command("CREATE TABLE it_mv_target (id String) ENGINE = MergeTree ORDER BY id")
+    admin.command(
+        "CREATE MATERIALIZED VIEW it_mv_failing TO it_mv_target AS "
+        "SELECT id FROM it_mv_source WHERE throwIf(1, 'view failed') = 0"
+    )
+    try:
+        with pytest.raises(Exception, match="view failed"):
+            admin.insert("it_mv_source", [["without"]], column_names=["id"])
+
+        admin.insert(
+            "it_mv_source",
+            [["with"]],
+            column_names=["id"],
+            settings={"materialized_views_ignore_errors": 1},
+        )
+
+        stored = admin.query("SELECT id FROM it_mv_source WHERE id = 'with'").result_rows
+        assert stored == [("with",)]
+        assert admin.query("SELECT count() FROM it_mv_target").result_rows[0][0] == 0
+    finally:
+        admin.command("DROP VIEW IF EXISTS it_mv_failing")
+        admin.command("DROP TABLE IF EXISTS it_mv_target")
+        admin.command("DROP TABLE IF EXISTS it_mv_source")
