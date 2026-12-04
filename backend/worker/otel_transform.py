@@ -386,17 +386,14 @@ def str_attr(value: Any) -> str:
     return value if isinstance(value, str) else str(value)
 
 
+# The manual usage dict's cache group. Next to instrumentor counts it is priced
+# whole or not at all (manual_cache_supplement).
+_MANUAL_CACHE_KEYS = ("cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens")
+
 # Fields recognized in the Python SDK's manual usage dict
 # (``update_current_span(usage=...)``), serialized as JSON into the
 # ``traceroot.llm.usage`` span attribute.
-_MANUAL_USAGE_KEYS = (
-    "input_tokens",
-    "output_tokens",
-    "cache_read_tokens",
-    "cache_write_tokens",
-    "cache_write_1h_tokens",
-    "reasoning_tokens",
-)
+_MANUAL_USAGE_KEYS = ("input_tokens", "output_tokens", *_MANUAL_CACHE_KEYS, "reasoning_tokens")
 
 # The TypeScript SDK writes that attribute too, in its own vocabulary, but its
 # usage reaches us through the llm.token_count.* attributes that applyUsage also
@@ -478,9 +475,6 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
-_MANUAL_CACHE_KEYS = ("cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens")
-
-
 def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None) -> bool | None:
     """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
 
@@ -515,14 +509,27 @@ def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None)
 
 def manual_cache_supplement(
     manual_usage: dict[str, int], counts: dict[str, Any], input_is_net: bool | None
-) -> tuple[dict[str, int], str | None]:
+) -> tuple[dict[str, int], str]:
     """Choose the manual dict's cache counts to price next to instrumentor counts.
 
-    The instrumentor's input and output are kept. The dict's cache counts are
-    used only as one group, only when the span reports no cache attribute (an
-    explicit 0 included), and only when the span declares its input convention:
-    gross input must contain the cache, net input has it on top. The counts
-    cannot tell the two apart, so an undeclared span keeps what it reported.
+    The instrumentor's input and output are kept. The dict's positive cache
+    counts are used as one group, and only when every check below passes. The
+    first check that fails names the reason:
+
+    1. ``no_input_count``: the span has no input attribute.
+    2. ``instrumentation_cache_present``: the span has a cache attribute, an
+       explicit 0 included.
+    3. ``usage_totals_conflict``: the dict's input or output differs from the
+       attribute's, so the dict may describe another call.
+    4. ``invalid_cache_group``: the 1-hour write is larger than the write.
+    5. ``input_convention_unknown``: the span does not declare its input
+       convention. Gross input contains the cache and net input has it on top,
+       and the counts cannot tell the two apart.
+    6. ``cache_exceeds_gross_input``: input declared gross is smaller than the
+       cache reads and writes.
+
+    A dict without cache counts gets ``usage_totals_conflict`` when check 3
+    fails, and the fallback reason otherwise.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
@@ -531,19 +538,22 @@ def manual_cache_supplement(
         input_is_net (bool | None): The span's declared input convention.
 
     Returns:
-        tuple[dict[str, int], str | None]: The cache counts to price (empty when
-            none), and why the dict's counts were not used (None when they were,
-            or when nothing in it needs a reason).
+        tuple[dict[str, int], str]: The cache counts to price (empty when none),
+            and the reason for the dict's fields that are not used. When no check
+            fails it is the fallback: ``no_input_count`` on a span with no input
+            attribute, else ``instrumentation_counts_used``.
     """
-    cache = {k: manual_usage[k] for k in _MANUAL_CACHE_KEYS if k in manual_usage}
+    cache = {k: manual_usage[k] for k in _MANUAL_CACHE_KEYS if manual_usage.get(k)}
     totals_conflict = any(
         k in manual_usage and counts[k] is not None and manual_usage[k] != int_or_zero(counts[k])
         for k in ("input_tokens", "output_tokens")
     )
-    if not cache:
-        return {}, "usage_totals_conflict" if totals_conflict else None
+    if not cache and totals_conflict:
+        return {}, "usage_totals_conflict"
     if counts["input_tokens"] is None:
         return {}, "no_input_count"
+    if not cache:
+        return {}, "instrumentation_counts_used"
     if any(counts[k] is not None for k in _MANUAL_CACHE_KEYS):
         return {}, "instrumentation_cache_present"
     if totals_conflict:
@@ -556,14 +566,14 @@ def manual_cache_supplement(
         return {}, "input_convention_unknown"
     if not input_is_net and read + write > int_or_zero(counts["input_tokens"]):
         return {}, "cache_exceeds_gross_input"
-    return cache, None
+    return cache, "instrumentation_counts_used"
 
 
 def ignored_manual_usage(
     manual_usage: dict[str, int],
     counts: dict[str, Any],
     used: dict[str, int],
-    reason: str | None,
+    reason: str,
 ) -> dict[str, Any] | None:
     """Describe the manual usage fields a span reported that were not used.
 
@@ -577,7 +587,8 @@ def ignored_manual_usage(
         counts (dict[str, Any]): The instrumentor's value for each of
             ``_MANUAL_USAGE_KEYS``, None where it reported none.
         used (dict[str, int]): The manual fields that were priced.
-        reason (str | None): Why the dict's cache counts were not used.
+        reason (str): Why the listed fields were not used, from
+            ``manual_cache_supplement``.
 
     Returns:
         dict[str, Any] | None: ``{"fields": [...], "reason": ...}``, or None
@@ -591,10 +602,6 @@ def ignored_manual_usage(
     )
     if not fields:
         return None
-    if reason is None:
-        reason = (
-            "no_input_count" if counts["input_tokens"] is None else "instrumentation_counts_used"
-        )
     return {"fields": fields, "reason": reason}
 
 
