@@ -168,6 +168,8 @@ model TraceDeletion {
   countedAt    DateTime? @map("counted_at") @db.Timestamp(6)
   postgresAt   DateTime? @map("postgres_at") @db.Timestamp(6) // RCAs, hits and labels deleted
   completedAt  DateTime? @map("completed_at") @db.Timestamp(6)
+  /// When the deletion tick last looked at the request; each tick takes the requests it
+  /// looked at longest ago first.
   updateTime   DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
