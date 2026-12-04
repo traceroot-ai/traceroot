@@ -25,7 +25,9 @@ RCA job recreates its RCA, and signal assignment takes a completed detector run 
 no assignment row as new work. So a request waits until its traces have had nothing
 written for ``SETTLE``, no detector run of theirs is waiting for signal assignment, and
 no RCA of theirs is pending or running (one stuck longer than ``SETTLE`` no longer
-counts: deleting it takes its signal links, so nothing restarts it). Then it deletes
+counts: deleting it takes its signal links, so the sweeper can't restart it, and the RCA
+worker skips any job for a finding a deletion request holds, however long it waited in
+the queue). Then it deletes
 in dependency order: the ClickHouse sources; once the detector runs and findings are
 gone, the RCAs, signal hits and labels in one Postgres transaction, with the RCA
 sessions' text blanked (their token and cost columns stay, since billing reads them);
