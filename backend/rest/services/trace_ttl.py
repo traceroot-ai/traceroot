@@ -189,8 +189,8 @@ def load_project_ttls() -> list[tuple[str, int]]:
     return project_ttls
 
 
-def _busy_tables(ch: ClickHouseClient, tables: list[str]) -> dict[str, str]:
-    """Tables that still have a mutation running, from this sweep or anything else.
+def busy_tables(ch: ClickHouseClient, tables: list[str]) -> dict[str, str]:
+    """Tables that still have a mutation running, from any job.
 
     Returns:
         dict[str, str]: Each such table, with the reason its last attempt failed, or an
@@ -228,7 +228,7 @@ def sweep(
     if not groups:
         return report
 
-    busy = {} if dry_run else _busy_tables(ch, list(TTL_TABLES))
+    busy = {} if dry_run else busy_tables(ch, list(TTL_TABLES))
     for table, column in TTL_TABLES.items():
         condition, parameters = expired_rows_filter(column, groups)
         if dry_run:
