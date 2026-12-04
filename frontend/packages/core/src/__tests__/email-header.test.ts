@@ -237,6 +237,19 @@ describe("renderEmailHeaderRow", () => {
     expect(warning).not.toContain("#E5484D");
   });
 
+  it("pairs the desktop crop with a compact mark only on stock Signals headers", () => {
+    const header = L.signals(3, 0);
+    const html = renderEmailHeaderRow(header, EMAIL_STOCK_LOGOS.wordmark);
+    expect(html).toContain(`class="hdr-art-wide" src="${EMAIL_HEADER_IMAGES.artTeal}"`);
+    expect(html).toContain(`class="hdr-art-compact" src="${EMAIL_HEADER_IMAGES.signalMark}"`);
+    expect(renderEmailHeaderRow(header, { url: "https://example.org/logo.png" })).not.toContain(
+      EMAIL_HEADER_IMAGES.signalMark,
+    );
+    expect(renderEmailHeaderRow(L.reset(), EMAIL_STOCK_LOGOS.wordmark)).not.toContain(
+      "hdr-art-wide",
+    );
+  });
+
   it("keeps a deployment's own logo, on white, without the mark", () => {
     const html = renderEmailHeaderRow(L.reset(), { url: "https://cdn.acme.example/logo.png" });
     expect(html).toContain('src="https://cdn.acme.example/logo.png"');
