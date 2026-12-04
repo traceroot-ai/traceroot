@@ -189,10 +189,12 @@ export function formatDate(date: string | Date | null | undefined): string {
  */
 export function formatCost(cost: number | null | undefined): string {
   if (cost === null || cost === undefined || cost === 0) return "-";
-  if (cost < 0.01) {
+  // Pick the tier from the rounded value so a cost just under a boundary can't
+  // round up into it (e.g. "$1.0000" for 0.99996), the same approach as formatDuration.
+  if (Number(cost.toPrecision(2)) < 0.01) {
     // Sub-cent: real digits, so cheap spans and small deltas stay readable.
     return `$${Intl.NumberFormat("en", { maximumSignificantDigits: 2 }).format(cost)}`;
   }
-  if (cost < 1) return `$${cost.toFixed(4)}`;
+  if (Number(cost.toFixed(4)) < 1) return `$${cost.toFixed(4)}`;
   return `$${cost.toFixed(2)}`;
 }

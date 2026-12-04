@@ -111,4 +111,12 @@ describe("formatCost", () => {
     expect(formatCost(0.37)).toBe("$0.3700");
     expect(formatCost(12.5)).toBe("$12.50");
   });
+
+  it("picks the format from the rounded value at tier boundaries", () => {
+    expect(formatCost(0.00999)).toBe("$0.0100");
+    expect(formatCost(0.01)).toBe("$0.0100");
+    expect(formatCost(0.995)).toBe("$0.9950");
+    expect(formatCost(0.99996)).toBe("$1.00");
+    expect(formatCost(1)).toBe("$1.00");
+  });
 });
