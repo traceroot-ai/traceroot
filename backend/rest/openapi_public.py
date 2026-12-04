@@ -405,6 +405,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     },
     "ingest_traces": {"enabled": False},
     "write_label": {"enabled": False},
+    "request_trace_deletion": {"enabled": False},
+    "get_trace_deletion": {"enabled": False},
     "run_sql": {
         "name": "run_sql",
         "description": (
@@ -1279,6 +1281,12 @@ DOCS_SERVERS: list[dict[str, Any]] = [
 
 #: Page summaries used by Mintlify for search snippets, keyed by operation ID.
 _DOCS_DESCRIPTIONS: dict[str, str] = {
+    "request_trace_deletion": (
+        "Request deletion of one user's trace data in a traceroot project with an admin API key. Usage already counted stays counted."
+    ),
+    "get_trace_deletion": (
+        "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
+    ),
     "write_label": (
         "Apply an existing project label to a production trace or span with a project API key. "
         "Use the same idempotency key when retrying the request."
@@ -1515,6 +1523,8 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
 
 #: Caller-facing details that do not fit in the search snippet.
 _DOCS_USAGE_NOTES = {
+    "request_trace_deletion": "Use an admin API key.",
+    "get_trace_deletion": "Use an admin API key.",
     "write_label": "Use a project API key. Create the label in Project Settings before applying it.",
     "list_alerts": "Alerts are ordered oldest first.",
     "create_alert": "Each call creates a new alert, even when its name matches an existing one.",
