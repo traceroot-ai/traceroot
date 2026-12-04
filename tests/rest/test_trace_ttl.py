@@ -194,7 +194,7 @@ class TestLoadProjectTtls:
         cursor.fetchall.return_value = self.ROWS
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cursor
-        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url: conn)
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url, **_opts: conn)
         return SimpleNamespace(cursor=cursor, conn=conn)
 
     def test_reads_every_project_with_a_ttl_including_deleted_ones(self, pg, monkeypatch):
@@ -223,7 +223,7 @@ class FakeCursor:
         self.connection = MagicMock()
         self._last: list = []
 
-    def execute(self, query, params):
+    def execute(self, query, params=()):
         self.executed.append(params)
         if "SELECT" in repr(query).split("WHERE")[0]:
             self._last = self.counts
@@ -245,13 +245,35 @@ def pg(monkeypatch):
     def connect(cursor):
         conn = MagicMock()
         conn.cursor.return_value = cursor
-        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url: conn)
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url, **_opts: conn)
         return conn
 
     return connect
 
 
 class TestSweepPostgres:
+    def test_every_connection_times_out_its_statements_and_lock_waits(self, monkeypatch):
+        """A statement the worker stopped waiting for must not run on into the retry."""
+        opened = []
+
+        def connect(_url, **opts):
+            opened.append(opts)
+            conn = MagicMock()
+            conn.cursor.return_value = FakeCursor()
+            return conn
+
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", connect)
+        monkeypatch.setattr(trace_ttl, "is_billing_enabled", lambda: False)
+
+        trace_ttl.load_project_ttls()
+        trace_ttl.sweep_postgres([("p1", 30)], NOW)
+
+        assert len(opened) == 2
+        for opts in opened:
+            assert opts["connect_timeout"] > 0
+            assert "statement_timeout=" in opts["options"]
+            assert "lock_timeout=" in opts["options"]
+
     def test_does_not_connect_when_no_project_has_a_ttl(self, monkeypatch):
         monkeypatch.setattr(trace_ttl.psycopg2, "connect", MagicMock(side_effect=AssertionError))
 

@@ -309,52 +309,24 @@ class TestSnapshotUserTraces:
         "WHERE project_id = {p:String} AND user_id = {u:String}"
     )
 
-    @staticmethod
-    def _taken_read(conn):
-        [(sql, params)] = [c.args for c in _pg_cursor(conn).execute.call_args_list]
-        return sql, params
-
     def test_reads_every_stored_version_of_the_users_traces(self):
         """No time bound: a trace rewritten since the request may keep only newer rows."""
-        ch = FakeClickHouse({"FROM traces": [("t1",), ("t2",)]})
+        ch = FakeClickHouse({"FROM traces": [("t2",), ("t1",)]})
 
-        ids = trace_deletion.snapshot_user_traces(MagicMock(), ch, "p1", "u-1")
+        ids = trace_deletion.snapshot_user_traces(ch, "p1", "u-1")
 
         [(sql, parameters)] = ch.queries
         assert " ".join(sql.split()) == self.SNAPSHOT_SQL
         assert parameters == {"p": "p1", "u": "u-1"}
         assert ids == ["t1", "t2"]
 
-    def test_leaves_out_traces_another_open_request_holds(self):
-        ch = FakeClickHouse({"FROM traces": [("t3",), ("t1",), ("t2",)]})
-        conn = MagicMock()
-        _pg_cursor(conn).fetchall.return_value = [(["t2"],), (None,)]
-
-        ids = trace_deletion.snapshot_user_traces(conn, ch, "p1", "u-1")
-
-        assert ids == ["t1", "t3"]
-        sql, params = self._taken_read(conn)
-        assert "status <> 'done'" in sql and "fixed_at IS NOT NULL" in sql
-        # IS DISTINCT FROM, so no request to leave out still matches every other one.
-        assert "id IS DISTINCT FROM %s" in sql
-        assert params == ("p1", None)
-
-    def test_the_request_being_fixed_does_not_count_as_taken(self):
-        conn = MagicMock()
-
-        trace_deletion.snapshot_user_traces(
-            conn, FakeClickHouse(), "p1", "u-1", exclude_request_id="del-1"
-        )
-
-        assert self._taken_read(conn)[1] == ("p1", "del-1")
-
 
 class TestFix:
     def test_takes_the_snapshot_of_a_request_made_without_one(self, monkeypatch):
         calls = []
 
-        def snapshot(conn, ch, project_id, user_id, *, exclude_request_id=None):
-            calls.append((project_id, user_id, exclude_request_id))
+        def snapshot(ch, project_id, user_id):
+            calls.append((project_id, user_id))
             return ["t1", "t3"]
 
         monkeypatch.setattr(trace_deletion, "snapshot_user_traces", snapshot)
@@ -363,10 +335,24 @@ class TestFix:
 
         trace_deletion._fix(conn, FakeClickHouse(), r, NOW)
 
-        assert calls == [("p1", "u-1", "del-1")]
+        assert calls == [("p1", "u-1")]
         update = _pg_cursor(conn).execute.call_args_list[-1].args
         assert "user_id=NULL" in update[0] and "fixed_at IS NULL" in update[0]
         assert update[1] == (["t1", "t3"], 2, NAIVE_NOW, NAIVE_NOW, "del-1")
+
+    def test_keeps_a_trace_another_open_request_holds(self):
+        """The other request may never finish, so this one deletes the shared trace too."""
+        ch = FakeClickHouse({"FROM traces": [("shared",), ("b1",)]})
+        conn = MagicMock()
+        # Any read of the open requests finds another one holding the shared trace.
+        _pg_cursor(conn).fetchall.return_value = [(["a1", "shared"],)]
+        r = _request(status="pending", user_id="u-b", trace_ids=[], fixed_at=None)
+
+        trace_deletion._fix(conn, ch, r, NOW)
+
+        update = _pg_cursor(conn).execute.call_args_list[-1].args
+        assert update[0].startswith("UPDATE trace_deletions SET trace_ids")
+        assert update[1][:2] == (["b1", "shared"], 2)
 
     def test_does_not_bound_the_set_by_the_request_time(self):
         ch = FakeClickHouse({"FROM traces": [("t1",)]})
@@ -709,8 +695,8 @@ class StoredTraces(FakeClickHouse):
 
 
 class TestOverlappingRequests:
-    """Two open requests can share a trace: the public API snapshots without the tick lock,
-    and a trace's rows can carry two user ids. Whichever counts first records it."""
+    """Two open requests share a trace whose rows carry both users' ids. It stays in both
+    sets and both delete it, but whichever counts first records it."""
 
     @staticmethod
     def _requests():
@@ -864,6 +850,33 @@ class TestTick:
         assert statements[-1] == "SELECT pg_advisory_unlock(%s)"
         assert pg.rollback.call_count >= 2
         pg.close.assert_called_once()
+
+    def test_every_request_it_works_on_goes_to_the_back_of_the_queue(self, pg, monkeypatch):
+        """Whatever the step, a failure included, so open requests take turns.
+
+        The next tick's read orders by this stamp; selecting by it needs Postgres, so the
+        integration test covers the turns themselves.
+        """
+
+        def advance(conn, ch, r, *_args):
+            if r.id == "broken":
+                raise RuntimeError("ClickHouse is unreachable")
+            return "settling"
+
+        monkeypatch.setattr(trace_deletion, "_advance", advance)
+
+        trace_deletion.tick(FakeClickHouse(), now=NOW)
+
+        stamp = "UPDATE trace_deletions SET update_time=%s WHERE id=%s"
+        # The failed request's rollback comes first, so its stamp is not undone.
+        order = [
+            ("rollback",) if name == "rollback" else args[1]
+            for name, args, _kw in pg.mock_calls
+            if name == "rollback" or (name.endswith(".execute") and args[0] == stamp)
+        ]
+        assert order[:3] == [("rollback",), (NAIVE_NOW, "broken"), (NAIVE_NOW, "fine")]
+        # Each stamp is committed as the request's step ends.
+        assert pg.__exit__.call_count == 2
 
     def test_does_nothing_while_another_tick_holds_the_lock(self, pg, monkeypatch):
         _pg_cursor(pg).fetchone.return_value = (False,)

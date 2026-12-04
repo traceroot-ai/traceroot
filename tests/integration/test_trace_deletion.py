@@ -246,6 +246,12 @@ def _seed_user_trace(admin: Client, project, trace_id, user, spans: int = 1, at:
     )
 
 
+def _write_span(admin: Client, project, trace_id, at: datetime) -> None:
+    """A new span of the trace, written at ``at``."""
+    span_id = f"{trace_id}-{uuid.uuid4().hex[:8]}"
+    _insert(admin, "spans", [_span_row(project, span_id, trace_id, at)])
+
+
 def _pg_insert(cur, table: str, **row) -> None:
     cur.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
@@ -1066,7 +1072,7 @@ def test_a_request_waits_while_an_rca_of_its_findings_is_in_flight(scene, caplog
 
 
 def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
-    """The trace names two users; the request fixed second finds it taken."""
+    """The trace names two users; both requests keep it, and the one counted first records it."""
     trace = f"{scene.project}-shared"
     _insert(
         scene.admin,
@@ -1090,7 +1096,7 @@ def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
     _run_until_done(scene.ch, scene.conn, [first, second], SETTLED_AT)
 
     assert _request_row(scene.conn, first)["trace_ids"] == [trace]
-    assert _request_row(scene.conn, second)["trace_ids"] == []
+    assert _request_row(scene.conn, second)["trace_ids"] == [trace]
     assert _records(scene.conn, second) == {}
     recorded: dict[str, int] = defaultdict(int)
     for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, first).items():
@@ -1098,6 +1104,94 @@ def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
     assert dict(recorded) == {"traces": 1, "spans": 1}
     left = {t: _rows_left(scene.admin, scene.project, t, [trace]) for t in ("traces", "spans")}
     assert left == {"traces": 0, "spans": 0}
+
+
+def test_a_request_is_done_only_once_a_trace_it_shares_with_an_open_request_is_gone(scene):
+    """Users A and B share a trace; A's other trace keeps getting writes, so A stays open.
+
+    B deletes the shared trace itself, so its done means the user's traces are gone.
+    """
+    p = scene.project
+    shared, busy = f"{p}-shared", f"{p}-busy"
+    _insert(
+        scene.admin,
+        "traces",
+        [
+            _trace_row(p, shared, T0, user="u-a"),
+            # Another start date, so no merge collapses the two rows into one.
+            _trace_row(p, shared, T0, user="u-b", started=T0 - timedelta(days=1)),
+        ],
+    )
+    _insert(scene.admin, "spans", [_span_row(p, f"{shared}-s0", shared, T0)])
+    made = datetime.now(UTC)
+    _seed_user_trace(scene.admin, p, busy, "u-a", at=made)
+    # A is fixed first, so it already holds the shared trace when B is fixed.
+    a = _request(scene.conn, scene.workspace, p, "u-a", made - timedelta(seconds=2))
+    b = _request(scene.conn, scene.workspace, p, "u-b", made - timedelta(seconds=1))
+
+    # Ticks at the wall clock, each after a new write to A's other trace.
+    for _ in range(MAX_TICKS):
+        now = datetime.now(UTC)
+        _write_span(scene.admin, p, busy, now)
+        tick(scene.ch, now=now)
+        if _request_row(scene.conn, b)["status"] == "done":
+            break
+        time.sleep(TICK_PAUSE_S)
+    else:
+        pytest.fail(f"request {b} not done after {MAX_TICKS} ticks")
+
+    # Checked as soon as B is done; nothing writes the shared trace again.
+    left = {t: _rows_left(scene.admin, p, t, [shared]) for t in ("traces", "spans")}
+    assert left == {"traces": 0, "spans": 0}
+    assert _request_row(scene.conn, b)["trace_ids"] == [shared]
+    row = _request_row(scene.conn, a)
+    assert (row["status"], row["counted_at"], row["trace_ids"]) == ("pending", None, [busy, shared])
+    # Only B has counted, so the shared trace is recorded once, by B.
+    assert _records(scene.conn, a) == {}
+    recorded: dict[str, int] = defaultdict(int)
+    for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, b).items():
+        recorded[meter] += quantity
+    assert dict(recorded) == {"traces": 1, "spans": 1}
+
+
+def test_requests_that_stay_open_do_not_hold_back_a_newer_one(scene, monkeypatch):
+    """Two older requests fill each tick's limit and keep settling; a newer one still gets
+    its turns, since each tick takes the requests it looked at longest ago."""
+    monkeypatch.setattr(trace_deletion, "MAX_REQUESTS_PER_TICK", 2)
+    p, idle = scene.project, f"{scene.project}-idle"
+    with scene.conn.cursor() as cur:
+        _pg_insert(cur, "projects", id=idle, workspace_id=scene.workspace, name=idle)
+    made = datetime.now(UTC)
+    busy: dict[str, str] = {}
+    for age, user in ((2, "u-busy-1"), (1, "u-busy-2")):
+        trace = f"{p}-{user}"
+        _seed_user_trace(scene.admin, p, trace, user, at=made)
+        busy[_request(scene.conn, scene.workspace, p, user, made - timedelta(seconds=age))] = trace
+    # A user with no traces in another project: nothing to wait for, so four steps take
+    # its request to done.
+    newer = _request(scene.conn, scene.workspace, idle, "u-idle", made)
+
+    # Three requests share two places a tick, so the newer one is taken at least every
+    # other tick: eight ticks at most, with room to spare.
+    steps: list[dict[str, str]] = []
+    for _ in range(12):
+        now = datetime.now(UTC)
+        # A new write to each older request's trace, so it stays settling.
+        for trace in busy.values():
+            _write_span(scene.admin, p, trace, now)
+        report = tick(scene.ch, now=now)
+        assert len(report.requests) <= 2
+        steps.append({r.id: r.step for r in report.requests})
+        if _request_row(scene.conn, newer)["status"] == "done":
+            break
+
+    taken = [s[newer] for s in steps if newer in s]
+    assert taken == ["fixed", "counted", "deleting", "done"], steps
+    for request_id in busy:
+        taken = [s[request_id] for s in steps if request_id in s]
+        assert taken[0] == "fixed" and set(taken[1:]) == {"settling"}, steps
+        row = _request_row(scene.conn, request_id)
+        assert (row["status"], row["counted_at"]) == ("pending", None)
 
 
 def test_a_killed_delete_is_submitted_again_and_its_records_wait_for_the_rows(scene):
