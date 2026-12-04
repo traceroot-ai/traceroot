@@ -2314,7 +2314,7 @@ class TestManualUsageAttribute:
     def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
         """The TypeScript SDK writes a camelCase blob on spans that report usage,
         next to the OpenInference counts it also stamps; that must not warn on
-        every such span, neither with the precedence warning nor with the
+        every such span, neither with the not-used warning nor with the
         unrecognized-fields one."""
         _, manual = self._transform_with_instrumentor_counts(
             {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog

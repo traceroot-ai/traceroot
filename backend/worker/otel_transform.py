@@ -388,10 +388,7 @@ def str_attr(value: Any) -> str:
 
 # Fields recognized in the Python SDK's manual usage dict
 # (``update_current_span(usage=...)``), serialized as JSON into the
-# ``traceroot.llm.usage`` span attribute. The TypeScript SDK writes that blob too
-# but with its own vocabulary (``input``/``output``/``cacheRead``), and its usage
-# reaches us through the OpenInference ``llm.token_count.*`` attributes that
-# ``applyUsage`` also stamps — so it takes the instrumentor path, not this one.
+# ``traceroot.llm.usage`` span attribute.
 _MANUAL_USAGE_KEYS = (
     "input_tokens",
     "output_tokens",
@@ -401,9 +398,10 @@ _MANUAL_USAGE_KEYS = (
     "reasoning_tokens",
 )
 
-# The TypeScript SDK's own usage keys. Its applyUsage writes these counts as
-# llm.token_count.* attributes and also copies the usage object into
-# traceroot.llm.usage, so next to attribute counts they are expected.
+# The TypeScript SDK writes that attribute too, in its own vocabulary, but its
+# usage reaches us through the llm.token_count.* attributes that applyUsage also
+# stamps, so it is priced from those. Next to attribute counts these keys are
+# expected.
 _TS_USAGE_KEYS = frozenset(("input", "output", "cacheRead", "cacheWrite", "total"))
 
 
@@ -423,9 +421,8 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
         raw (Any): The raw attribute value (a JSON string as the SDK writes it,
             or an already-decoded dict).
         expected_keys (frozenset[str]): Unrecognized keys that are expected on
-            this span, so the "fields not recognized" warning leaves them out.
-            Pass ``_TS_USAGE_KEYS`` when the span also carries instrumentor
-            counts: the TypeScript SDK writes a camelCase copy of them.
+            this span, so the "fields not recognized" warning leaves them out:
+            ``_TS_USAGE_KEYS`` when the span also carries instrumentor counts.
 
     Returns:
         dict[str, int]: The recognized usage fields with non-negative int
@@ -518,10 +515,11 @@ def ignored_manual_usage(
 ) -> dict[str, Any] | None:
     """Describe the manual usage fields a span reported that were not used.
 
-    A field is listed when it is positive and the instrumentor did not report
-    the same count. A field the instrumentor reported with the same count is
-    covered, not ignored, so duplicate representations stay quiet. No values
-    are kept.
+    A field is listed when it is positive and was not used. When the
+    instrumentor's counts are used, a field it reported with the same count is
+    covered, not ignored, so duplicate representations stay quiet. The reason is
+    ``no_input_count`` when the span has no instrumentor input count, and
+    ``instrumentation_counts_used`` otherwise. No values are kept.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
@@ -532,15 +530,15 @@ def ignored_manual_usage(
         dict[str, Any] | None: ``{"fields": [...], "reason": ...}``, or None
             when nothing was ignored.
     """
+    instrumented = counts["input_tokens"] is not None or counts["output_tokens"] is not None
     fields = sorted(
         k
         for k, v in manual_usage.items()
-        if v > 0 and (counts[k] is None or int_or_zero(counts[k]) != v)
+        if v > 0 and not (instrumented and int_or_zero(counts[k]) == v)
     )
     if not fields:
         return None
-    instrumented = counts["input_tokens"] is not None or counts["output_tokens"] is not None
-    reason = "instrumentation_counts_used" if instrumented else "no_input_count"
+    reason = "no_input_count" if counts["input_tokens"] is None else "instrumentation_counts_used"
     return {"fields": fields, "reason": reason}
 
 
