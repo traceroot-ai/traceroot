@@ -5,12 +5,12 @@ packages:
   - "worker"
 allowBuilds:
   '@google/genai': false
-  '@prisma/client': false
-  '@prisma/engines': false
+  '@prisma/client': true
+  '@prisma/engines': true
   core-js: false
   esbuild: false
   msgpackr-extract: false
-  prisma: false
+  prisma: true
   protobufjs: false
 
 # Security overrides. pnpm 10 reads overrides from this file, not from package.json.
