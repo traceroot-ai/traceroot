@@ -1,0 +1,10 @@
+09:48:39Z signals.test id=34dfb6dd… part 1/1 signals=1 kinds={'new': 1, 'reopened': 0} body_sha256=e17f3cae23288887…
+    - new hits=1 | Test detector | Test signal from TraceRoot | <tunnel>/projects/<project>/signals
+10:00:33Z signals.digest id=a319bb1a… part 1/1 signals=5 kinds={'new': 5, 'reopened': 0} body_sha256=1f6cd2f7600a2e4e…
+    - new hits=2 | Tool failures | Looks up an order identifier that does not exist | <tunnel>/projects/<project>/signals?signalId=cmx8sz8n5005uurvdn1icbiqc
+    - new hits=2 | Ungrounded policy answers | States facts not established by the available evidence | <tunnel>/projects/<project>/signals?signalId=cmx8sz9qw005zurvdbt10tvrg
+    - new hits=1 | Large refund without supervisor review | Issues a large refund without supervisor review | <tunnel>/projects/<project>/signals?signalId=cmx8szbb8006eurvdj6cjzl2r
+    - new hits=3 | Tool failures | Repeats an identical failed call without progress or termination | <tunnel>/projects/<project>/signals?signalId=cmx8szbeq006survdvj1mk2py
+    - new hits=3 | Tool failures | Sends malformed or invalid parameters to a tool | <tunnel>/projects/<project>/signals?signalId=cmx8szgqx006zurvdcjqb0kan
+10:03:18Z signals.digest id=86861eb0… part 1/1 signals=1 kinds={'new': 1, 'reopened': 0} body_sha256=49e8f4b7f91ead40…
+    - new hits=1 | Agent handoff loop | Repeats agent handoffs without progress or termination | <tunnel>/projects/<project>/signals?signalId=cmx8tefwa008furvdj778bukv

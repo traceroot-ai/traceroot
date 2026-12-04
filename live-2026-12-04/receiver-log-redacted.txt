@@ -1,0 +1,6 @@
+ts=2026-12-04T09:38:29.275501+00:00 outcome=started projects=1 secret_set=False
+ts=2026-12-04T09:46:06.903320+00:00 outcome=started projects=1 secret_set=False
+ts=2026-12-04T09:46:24.625296+00:00 outcome=started projects=1 secret_set=True
+ts=2026-12-04T09:48:39.026762+00:00 outcome=accepted id=34dfb6dd-f643-4b39-8158-8942c8c85823 type=signals.test signals=1
+ts=2026-12-04T10:00:33.084205+00:00 outcome=accepted id=a319bb1a-7234-438c-b0fe-4fc2e5346307 type=signals.digest signals=5
+ts=2026-12-04T10:03:18.347034+00:00 outcome=accepted id=86861eb0-f47c-4968-bbbe-36808e197b5a type=signals.digest signals=1
