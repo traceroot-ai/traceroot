@@ -34,12 +34,12 @@ SETTINGS ttl_only_drop_parts = 1;
 -- materialized_views_ignore_errors, so if this view ever fails, the span still
 -- lands and the failure is logged as a warning (docs/internal/runbooks/usage-log.md).
 --
--- The ch_create_time filter keeps re-inserted history out of the log: a
--- rebuild that copies old rows (as 005 did) keeps their original
--- ch_create_time and is not new usage. Twelve hours sits inside the reader's
--- 24 h lookback, so a recent row copied again is logged twice and counted once,
--- and ordinary clock skew between the API host and ClickHouse cannot drop a
--- new span.
+-- The ch_create_time filter keeps copies of old rows out of the log: a
+-- rebuild that copies them (as 005 did) carries each row's original
+-- ch_create_time, and that span was logged when it first arrived. Twelve
+-- hours sits inside the reader's 24 h lookback, so a recent row copied again
+-- is logged twice and counted once, and ordinary clock skew between the API
+-- host and ClickHouse cannot drop a new span.
 --
 -- No SQL SECURITY clause: by default the server stores none, so no account is
 -- recorded as the view's definer (the integration tests pin this).
