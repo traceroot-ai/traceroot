@@ -141,6 +141,39 @@ model WorkspaceUsageNotification {
   @@map("workspace_usage_notifications")
 }
 
+// Frozen hourly usage, read from the ClickHouse usage log (019_create_usage_log.sql) by
+// the billing worker (worker/src/ee/billing/usageLedger.ts). One row per project, meter,
+// source and closed hour, written once and never recounted, so deleting trace data
+// cannot lower it. No foreign keys on purpose: deleting a project or a workspace must
+// not take its billed history with it.
+model UsageHour {
+  workspaceId String   @map("workspace_id") @db.VarChar
+  projectId   String   @map("project_id") @db.VarChar
+  meter       String   @db.VarChar // "traces" | "spans"
+  source      String   @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  createTime  DateTime @default(now()) @map("create_time") @db.Timestamp(6)
+
+  @@id([projectId, meter, source, hourStart])
+  @@index([workspaceId, hourStart], map: "ix_usage_hours_workspace_hour")
+  @@map("usage_hours")
+}
+
+// The usage ledger's progress, a single row (id 1). Every hour before frozenThrough is in
+// usage_hours; every UTC day before comparedThrough has been compared with metering (null
+// until the first). Both only move forward, by compare-and-set, so two runs never freeze
+// an hour or compare a day twice.
+model UsageHoursCursor {
+  id              Int       @id @default(1)
+  startedAt       DateTime  @map("started_at") @db.Timestamp(6) // the first hour frozen
+  frozenThrough   DateTime  @map("frozen_through") @db.Timestamp(6)
+  comparedThrough DateTime? @map("compared_through") @db.Timestamp(6)
+  updateTime      DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  @@map("usage_hours_cursor")
+}
+
 // One row per (user, campaign) for app email that must not repeat; see src/lib/email/send-record.ts.
 model EmailSend {
   id         String    @id @default(cuid()) @db.VarChar
