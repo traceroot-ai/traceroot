@@ -60,6 +60,7 @@ describe("buildJevState projection", () => {
   it("drops ids, timestamps, cost and token columns and internal flags", () => {
     const [span] = traceOf(buildJevState(jsonl([row()])).state).spans;
     expect(Object.keys(span)).toEqual([
+      "id",
       "name",
       "span_kind",
       "status",
@@ -124,7 +125,65 @@ describe("buildJevState projection", () => {
 
   it("handles a row without trace_id", () => {
     const trace = traceOf(buildJevState("{}").state);
-    expect(trace).toEqual({ trace_id: null, span_count: 1, spans: [{}] });
+    expect(trace).toEqual({ trace_id: null, span_count: 1, spans: [{ id: 1 }] });
+  });
+});
+
+describe("buildJevState bookkeeping metadata", () => {
+  // agent.run > plan > llm. The root's metadata holds only bookkeeping keys;
+  // the llm span's also holds one kept traceroot key and one user key.
+  const rows = [
+    row({
+      metadata: JSON.stringify({
+        "traceroot.span.path": ["agent.run"],
+        "traceroot.span.ids_path": [],
+        "traceroot.sdk.name": "traceroot-py",
+        "traceroot.sdk.version": "0.5.1",
+      }),
+    }),
+    row({ span_id: "span-2", parent_span_id: "span-1", name: "plan" }),
+    row({
+      span_id: "span-3",
+      parent_span_id: "span-2",
+      name: "llm",
+      metadata: JSON.stringify({
+        "traceroot.span.path": ["agent.run", "plan", "llm"],
+        "traceroot.span.ids_path": ["span-1", "span-2"],
+        "traceroot.span.starts_path": ["2026-09-21T20:00:00.000000", "2026-09-21T20:00:00.100000"],
+        "traceroot.sdk.name": "traceroot-py",
+        "traceroot.sdk.version": "0.5.1",
+        "traceroot.ignored_usage": { fields: ["cache_read_tokens"], reason: "no_input_count" },
+        "traceroot.truncated": true,
+        user_id: "u-7",
+      }),
+    }),
+  ];
+
+  it("leaves out the bookkeeping keys and keeps every other key", () => {
+    const { state } = buildJevState(jsonl(rows));
+    const spans = traceOf(state).spans;
+    expect(spans.map((s) => s.metadata)).toEqual([
+      undefined,
+      { user_id: "u-1" },
+      { "traceroot.truncated": true, user_id: "u-7" },
+    ]);
+    expect(JSON.stringify(state)).not.toMatch(/traceroot\.(span|sdk)\.|ignored_usage/);
+  });
+
+  it("shows nesting by span number, before and after metadata is dropped", () => {
+    for (const [budgetChars, droppedMetadata] of [
+      [undefined, 0],
+      [600, 1],
+    ] as const) {
+      const { state, stats } = buildJevState(jsonl(rows), { budgetChars });
+      expect(stats.dropped_metadata).toBe(droppedMetadata);
+      expect(stats.omitted_spans).toBe(0);
+      expect(traceOf(state).spans.map((s) => [s.id, s.parent_id, s.name])).toEqual([
+        [1, undefined, "agent.run"],
+        [2, 1, "plan"],
+        [3, 2, "llm"],
+      ]);
+    }
   });
 });
 
@@ -258,7 +317,7 @@ describe("buildJevState reduction", () => {
     const rows = Array.from({ length: 10 }, (_, i) =>
       row({ span_id: `s${i}`, name: `span-${i}`, output: JSON.stringify("o".repeat(400)) }),
     );
-    // The spans are uniform and cost 3,370 chars together once reduced, so this
+    // The spans are uniform and cost 3,441 chars together once reduced, so this
     // budget leaves room for exactly nine of them.
     const { state, stats } = buildJevState(jsonl(rows), { budgetChars: 3_200 });
     const trace = traceOf(state);
