@@ -184,6 +184,9 @@ describe("submit_feedback delivery", () => {
     expect(asked.github_issue_link).toMatch(
       /^https:\/\/github\.com\/traceroot-ai\/traceroot\/issues\/new\?/,
     );
+    const body = new URL(asked.github_issue_link!).searchParams.get("body")!;
+    expect(body).toContain("showed up in a span");
+    expect(body).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     expect(asked.message).toContain("submit themselves");
     expect(posts).toHaveLength(2);
   });
