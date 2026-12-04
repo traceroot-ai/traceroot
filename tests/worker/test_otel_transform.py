@@ -127,6 +127,14 @@ class TestNanosToDatetime:
         result = nanos_to_datetime(0)
         assert result == datetime(1970, 1, 1, 0, 0, 0)
 
+    def test_unparseable_string_returns_none(self):
+        # A malformed startTimeUnixNano must not raise: the transform skips a
+        # span whose start time is None, so one bad span cannot drop its batch.
+        assert nanos_to_datetime("not-a-number") is None
+
+    def test_out_of_range_returns_none(self):
+        assert nanos_to_datetime("99999999999999999999999999") is None
+
 
 # ── extract_attribute_value ─────────────────────────────────────────────
 
@@ -222,6 +230,18 @@ class TestTransformOtelToClickhouse:
         traces, spans = transform_otel_to_clickhouse({}, "proj-1")
         assert traces == []
         assert spans == []
+
+    def test_malformed_start_time_skips_only_that_span(self):
+        """One span with an unparseable startTimeUnixNano is skipped; the rest
+        of the batch still ingests instead of the whole transform raising."""
+        trace_hex = "aa" * 16
+        good = make_span(trace_hex, "bb" * 8, name="good-span")
+        bad = make_span(trace_hex, "cc" * 8, name="bad-span")
+        bad["startTimeUnixNano"] = "not-a-number"
+        payload = make_otel_payload([good, bad])
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert [s["name"] for s in spans] == ["good-span"]
+        assert len(traces) == 1
 
     def test_single_root_span(self):
         """Root span (no parent) creates both trace and span records."""
@@ -579,6 +599,60 @@ class TestTransformOtelToClickhouse:
         assert spans[0]["output_tokens"] == 50
         assert spans[0]["total_tokens"] == 150
         assert spans[0]["cost"] == pytest.approx(100 * 0.0000025 + 50 * 0.00001)
+
+    def test_detector_decisions_span_keeps_tokens_and_the_runs_cost(self):
+        """The detector's OpenAI Decisions span is costed at the run's cost, not list price.
+
+        Decisions output is free, but gpt-6-luna's row prices output, so the
+        worker sends the run's cost as llm.cost.total; the reported tokens,
+        output and cache included, are still stored as they are.
+        """
+        from unittest.mock import patch
+
+        gpt_6_luna = {
+            "input": 0.0000001,
+            "output": 0.0000005,
+            "cacheRead": 0.00000001,
+            "cacheWrite": 0.000000125,
+        }
+        run_cost = (
+            300 * gpt_6_luna["input"]
+            + 600 * gpt_6_luna["cacheRead"]
+            + 100 * gpt_6_luna["cacheWrite"]
+        )
+        payload = make_otel_payload(
+            [
+                make_span(
+                    "aa" * 16,
+                    "bb" * 8,
+                    attributes=[
+                        make_attr("traceroot.span.type", "DECISION"),
+                        make_attr("traceroot.llm.model", "gpt-6-luna"),
+                        make_attr("decision.system", "openai"),
+                        make_attr("decision.model_name", "gpt-6-luna"),
+                        make_attr("gen_ai.usage.input_tokens", 1000),
+                        make_attr("gen_ai.usage.output_tokens", 7),
+                        make_attr("gen_ai.usage.cache_read.input_tokens", 600),
+                        make_attr("gen_ai.usage.cache_creation.input_tokens", 100),
+                        make_attr("decision.token_count.input", 1000),
+                        make_attr("decision.token_count.output", 7),
+                        make_attr("llm.cost.total", run_cost),
+                    ],
+                )
+            ],
+            scope_name="traceroot.detector-worker",
+        )
+        with patch("worker.tokens.pricing.get_model_price", return_value=gpt_6_luna):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        span = spans[0]
+        assert span["span_kind"] == "DECISION"
+        assert span["model_name"] == "gpt-6-luna"
+        assert span["input_tokens"] == 1000
+        assert span["output_tokens"] == 7
+        assert span["usage_details"]["cache_read_tokens"] == 600
+        assert span["usage_details"]["cache_write_tokens"] == 100
+        assert span["cost"] == pytest.approx(run_cost)
 
     @pytest.mark.parametrize(
         ("scope_name", "input_attr", "cache_read_attr", "cache_write_attr"),
@@ -2167,6 +2241,129 @@ class TestManualUsageAttribute:
         warning = "\n".join(r.getMessage() for r in caplog.records)
         assert "audio_tokens" in warning
         assert "image_tokens" in warning
+
+    @staticmethod
+    def _transform_with_instrumentor_counts(usage, caplog, *extra_span_attrs):
+        import logging
+        from unittest.mock import patch
+
+        payload = make_otel_payload(
+            [
+                TestManualUsageAttribute._manual_span(
+                    usage,
+                    make_attr("llm.token_count.prompt", 1000),
+                    make_attr("llm.token_count.completion", 50),
+                    *extra_span_attrs,
+                )
+            ],
+            scope_name="traceroot",
+        )
+        with (
+            caplog.at_level(logging.WARNING),
+            patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
+        ):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        manual = [
+            r.getMessage()
+            for r in caplog.records
+            if "were ignored because the span also carries instrumentor token counts"
+            in r.getMessage()
+        ]
+        return spans[0], manual
+
+    def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
+        """Instrumentor counts win whole-dict, so cache counts in the manual blob
+        are dropped. That discard must be diagnosable from the logs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert "take precedence" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_the_ignored_fields_warning_names_the_span(self, caplog):
+        """The warning exists so a dropped count can be traced to the span a user is
+        looking at, which takes the span's IDs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert span["trace_id"] in manual[0]
+        assert span["span_id"] in manual[0]
+
+    def test_a_manual_count_beside_an_instrumentor_zero_is_reported(self, caplog):
+        """An instrumentor that always writes its cache counts reports 0 on an uncached
+        call. A manual count next to that 0 is dropped all the same."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 0),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_a_manual_count_the_instrumentor_contradicts_is_reported(self, caplog):
+        """The instrumentor's count is the one priced, so a manual count that differs
+        from it is dropped as surely as one the instrumentor left out."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 500),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 500
+
+    def test_a_manual_count_the_instrumentor_also_reports_logs_nothing(self, caplog):
+        """A manual count equal to the instrumentor's loses nothing, so there is
+        nothing to report."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 900),
+        )
+        assert manual == []
+        assert span["usage_details"]["cache_read_tokens"] == 900
+
+    @staticmethod
+    def _manual_usage_warnings(caplog):
+        import logging
+
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "anual usage" in r.getMessage()
+        ]
+
+    def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        """The TypeScript SDK writes a camelCase blob on spans that report usage,
+        next to the OpenInference counts it also stamps; that must not warn on
+        every such span, neither with the precedence warning nor with the
+        unrecognized-fields one."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog
+        )
+        assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
+
+    def test_aggregate_wrapper_with_instrumentor_counts_logs_nothing(self, caplog):
+        """A wrapper restating its children's usage is never priced from its own
+        blob, so a cache count in it is not a dropped field worth reporting."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("gen_ai.operation.name", "invoke_agent"),
+        )
+        assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
+
+    def test_totals_only_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50}, caplog
+        )
+        assert manual == []
 
     def test_fully_recognized_usage_logs_no_warning(self, caplog):
         import logging
