@@ -335,7 +335,8 @@ output, metadata, git_source_file, git_source_line, git_source_function
 
 3. **Navigate to error locations:**
    Start with git_source_file and git_source_line from the span, or search for the function name or error text. Read the matching code with line numbers before citing a location.
-   In the returned checkout, for example, use cat -n src/handler.py | head -160 | tail -30.
+   For example, substitute the checkout path returned by git_clone for CHECKOUT below.
+   cat -n "CHECKOUT/src/handler.py" | head -160 | tail -30
 
 4. **Check recent GitHub activity:**
    Use bash with gh CLI (already authenticated) to find relevant context:
