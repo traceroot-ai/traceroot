@@ -154,7 +154,7 @@ Queries are limited to 65,536 characters. A request can bind at most 100 paramet
 
 ## How far back a query reaches
 
-Queries only see traces and spans inside your plan's retention window: 15 days on Free, 30 days on Starter, 90 days on Pro, and no limit on Enterprise. Older rows are left out of the result silently, without an error. Data is not deleted, so upgrading your plan makes older rows readable again.
+Queries only see traces and spans inside your plan's retention window: 15 days on Free, 30 days on Starter, 90 days on Pro, and no limit on Enterprise. Older rows are left out of the result silently, without an error. Data is not deleted, so upgrading your plan makes older rows readable again. Plan read windows apply when billing is enabled (as on traceroot Cloud); self-hosted installs with billing disabled (`ENABLE_BILLING=false`) have no plan read window.
 
 ## Execution and rate limits
 
