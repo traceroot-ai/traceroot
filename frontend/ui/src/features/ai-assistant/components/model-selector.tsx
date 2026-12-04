@@ -35,7 +35,6 @@ interface ModelSelectorProps {
   allowDecisionModels?: boolean;
   /** Render the trigger as a full-width form field instead of the inline chip. */
   field?: boolean;
-  disabled?: boolean;
 }
 
 function modelKey(m: { id?: string; model?: string; source: string; provider: string }) {
@@ -50,7 +49,6 @@ export function ModelSelector({
   allowModelOnlyMatch = true,
   allowDecisionModels = false,
   field = false,
-  disabled = false,
 }: ModelSelectorProps) {
   const [open, setOpen] = useState(false);
 
@@ -144,10 +142,9 @@ export function ModelSelector({
 
   return (
     <div className={cn("flex items-center", field && "w-full")}>
-      <Popover open={open && !disabled} onOpenChange={(nextOpen) => setOpen(nextOpen && !disabled)}>
+      <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
-            disabled={disabled}
             variant={field ? "outline" : "ghost"}
             size="sm"
             className={cn(

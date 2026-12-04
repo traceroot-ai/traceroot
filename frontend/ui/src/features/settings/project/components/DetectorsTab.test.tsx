@@ -26,20 +26,17 @@ vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
   useSlackStatus: () => ({ data: undefined }),
 }));
 vi.mock("@/features/ai-assistant/components/model-selector", () => ({
-  // Exercise the parent's selection and disabled props without loading a model catalog.
+  // Exercise the parent's selection props without loading a model catalog.
   ModelSelector: ({
     value,
     onChange,
-    disabled,
   }: {
     value: ModelSelection;
     onChange: (selection: ModelSelection) => void;
-    disabled?: boolean;
   }) => (
     <select
       aria-label="agent model"
       value={value.model}
-      disabled={disabled}
       data-provider={value.provider}
       data-source={value.source}
       data-adapter={value.adapter}
