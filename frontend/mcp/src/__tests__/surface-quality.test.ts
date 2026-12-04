@@ -1,9 +1,10 @@
 import { REGISTRY } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
-import { EXPOSED_TOOLS } from "../exposure.js";
+import { EXPOSED_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
+import { FEEDBACK_TOOL } from "../feedback.js";
 import { SERVER_INSTRUCTIONS } from "../instructions.js";
 import { PARAM_DESCRIPTIONS } from "../param-docs.js";
-import { TOOLS as tools } from "../server.js";
+import { TOOLS } from "../server.js";
 
 // What an assistant reads decides whether it calls a tool well. These checks
 // hold every exposed tool to the same bar, so adding one cannot quietly lower it.
@@ -18,14 +19,17 @@ const MAX_NAME_LENGTH = 50;
 // grows one fails until someone decides it is worth it.
 const ALLOWED_UNIONS = new Set(["list_traces.filters", "run_widget_query.spec"]);
 
+// Every listed tool: the registry's, then the ones this server implements.
+const tools = [...TOOLS, FEEDBACK_TOOL];
+
 type Schema = { description?: string } & Record<string, unknown>;
 const properties = (tool: (typeof tools)[number]) =>
   Object.entries(tool.inputSchema.properties as Record<string, Schema>);
 const hasUnion = (value: unknown): boolean => /"(oneOf|anyOf|allOf)"/.test(JSON.stringify(value));
 
 describe("every exposed tool", () => {
-  it("is the exposure list, in order", () => {
-    expect(tools.map((tool) => tool.name)).toEqual([...EXPOSED_TOOLS]);
+  it("is the exposure list, in order, then submit_feedback", () => {
+    expect(tools.map((tool) => tool.name)).toEqual([...EXPOSED_TOOLS, "submit_feedback"]);
   });
 
   it.each(tools.map((tool) => [tool.name, tool] as const))(
@@ -92,8 +96,8 @@ describe("the parameter docs", () => {
 
 describe("the server instructions", () => {
   it("name only tools that exist here", () => {
-    const names = new Set<string>(EXPOSED_TOOLS);
-    const mentioned = SERVER_INSTRUCTIONS.match(/\b(?:get|list|run)_[a-z_]+/g) ?? [];
+    const names = new Set<string>([...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS]);
+    const mentioned = SERVER_INSTRUCTIONS.match(/\b(?:get|list|run|submit)_[a-z_]+/g) ?? [];
     // list_* in the instructions is a pattern, not a tool name.
     const unknown = mentioned.filter((name) => !names.has(name) && !name.endsWith("_"));
     expect(unknown).toEqual([]);
