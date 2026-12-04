@@ -54,6 +54,11 @@ still holds what was logged, and deleting it would lose that history. Reverting 
 the image tag does not remove the view, because the chart never runs a migration's Down
 section.
 
+Only images that carry migration 019 send `materialized_views_ignore_errors` with their span
+inserts. Older pods still running during the first rollout, and any image rolled back to a
+tag before 019, insert without it, so while they run a failing view fails their span inserts.
+Before rolling the image back past 019, drop the view as above.
+
 ## Restore
 
 After a manual `DROP VIEW`, goose still records 019 as applied, so redeploying does not
