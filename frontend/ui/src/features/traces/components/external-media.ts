@@ -49,7 +49,9 @@ export function classifyExternalMedia(
   let pathname: string;
   try {
     const parsed = new URL(value);
+    // Credentials in a URL are never part of a media link an agent should record.
     if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
     pathname = parsed.pathname;
   } catch {
     return null;

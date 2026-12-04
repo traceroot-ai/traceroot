@@ -39,6 +39,8 @@ describe("classifyExternalMedia", () => {
     expect(classifyExternalMedia("https://m.example/a.png ")).toBeNull();
     expect(classifyExternalMedia("see https://m.example/a.png")).toBeNull();
     expect(classifyExternalMedia("https://m.example/a b.png")).toBeNull();
+    expect(classifyExternalMedia("https://user:pass@m.example/a.png")).toBeNull();
+    expect(classifyExternalMedia("https://user@m.example/a.png")).toBeNull();
   });
 
   it("rejects unsupported formats and malformed input", () => {
