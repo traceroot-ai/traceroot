@@ -4,9 +4,9 @@ packages:
   - "ui"
   - "worker"
 allowBuilds:
-  '@google/genai': false
-  '@prisma/client': true
-  '@prisma/engines': true
+  "@google/genai": false
+  "@prisma/client": true
+  "@prisma/engines": true
   core-js: false
   esbuild: false
   msgpackr-extract: false
