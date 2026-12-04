@@ -25,6 +25,7 @@ describe("webhook columns", () => {
   it("are named only by the webhook write service", () => {
     const files = Object.keys(sources).filter((file) => !/\.test\.(ts|tsx)$/.test(file));
     expect(files.length).toBeGreaterThan(500); // the glob really covered the tree
+    for (const key of ALLOWED) expect(sources[key], `allowed file ${key} not found`).toBeDefined();
     const offenders = files.filter((file) => !ALLOWED.has(file) && COLUMN.test(sources[file]));
     expect(offenders).toEqual([]);
   });
