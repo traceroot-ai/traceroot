@@ -42,10 +42,10 @@ export function scheduleZoneTitle(schedule: LoopSchedule): string | undefined {
   return schedule.kind === "interval" ? undefined : `Runs on ${schedule.timezone} time`;
 }
 
-/** How far off a run is: "in 45m", "in 3h 20m", "in 2d"; "Due now" once its time has passed. */
+/** How far off a run is: "in 45m", "in 3h 20m", "in 2d"; "due now" once its time has passed. */
 export function nextRunLabel(at: Date, now: Date): string {
   const minutes = Math.round((at.getTime() - now.getTime()) / 60_000);
-  if (minutes <= 0) return "Due now";
+  if (minutes <= 0) return "due now";
   if (minutes < 60) return `in ${minutes}m`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
@@ -110,7 +110,7 @@ export const RUN_STATUS_LABEL: Record<LoopRunStatus, string> = {
   pending: "Queued",
   running: "Running",
   succeeded: "Succeeded",
-  quiet: "Quiet",
+  quiet: "Nothing new",
   failed: "Failed",
   timed_out: "Timed out",
   skipped_blocked: "Skipped (plan limit)",

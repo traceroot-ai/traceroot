@@ -43,10 +43,10 @@ interface LoopFormProps {
   loop?: Loop;
   isPending: boolean;
   error: Error | null;
+  /** Clears the save error, so a changed name drops the duplicate-name message. */
+  onErrorReset: () => void;
   onSubmit: (values: LoopFormValues) => void;
   onCancel: () => void;
-  /** Read-only sections between the editable ones and the actions. */
-  children?: React.ReactNode;
 }
 
 const DEFAULT_TEMPLATE = "coding-agents";
@@ -58,9 +58,9 @@ export function LoopForm({
   loop,
   isPending,
   error,
+  onErrorReset,
   onSubmit,
   onCancel,
-  children,
 }: LoopFormProps) {
   const { data: project } = useProject(projectId);
   const editing = loop !== undefined;
@@ -115,6 +115,7 @@ export function LoopForm({
   // and its source tell a pick from the stored or default one.
   const modelChanged =
     selection.model !== initialSelection.model || selection.source !== initialSelection.source;
+  const hint = modelHint({ picked: modelChanged, followsProject, editing });
 
   // Only a new loop picks a template; an edit has no picker.
   const handleTemplateChange = (id: string | null) => {
@@ -171,6 +172,7 @@ export function LoopForm({
             onChange={(e) => {
               setName(e.target.value);
               setNameEdited(true);
+              if (error) onErrorReset();
             }}
             placeholder="e.g. Coding agents"
             className="h-7 text-[13px]"
@@ -193,9 +195,7 @@ export function LoopForm({
             defaultModelId={defaultModelId}
             field
           />
-          <p className="mt-1 text-[12px] text-muted-foreground">
-            {modelHint({ picked: modelChanged, followsProject, editing })}
-          </p>
+          {hint && <p className="mt-1 text-[12px] text-muted-foreground">{hint}</p>}
         </div>
       </SectionBox>
 
@@ -205,6 +205,7 @@ export function LoopForm({
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
             rows={8}
+            maxLength={LOOP_LIMITS.instructionsMaxLength}
             aria-label="Instructions"
             aria-invalid={needsInstructions || undefined}
             aria-describedby={needsInstructions ? "loop-instructions-required" : undefined}
@@ -221,6 +222,7 @@ export function LoopForm({
 
       <ScheduleSection
         value={schedule}
+        paused={editing && loop.status !== "active"}
         onChange={(draft) => {
           setSchedule(draft);
           setScheduleEdited(true);
@@ -238,8 +240,6 @@ export function LoopForm({
           <Switch id="loop-dry-run" checked={dryRun} onCheckedChange={setDryRun} />
         </div>
       </SectionBox>
-
-      {children}
 
       <div className="flex items-center justify-end gap-2 pt-1">
         {error && !isDuplicateName && (
@@ -267,18 +267,29 @@ export function LoopForm({
             (!editing && !modelChanged && defaults.isPending)
           }
         >
-          {isPending ? (editing ? "Saving..." : "Creating...") : editing ? "Save" : "Create loop"}
+          {isPending
+            ? editing
+              ? "Saving..."
+              : "Creating..."
+            : editing
+              ? "Save loop"
+              : "Create loop"}
         </Button>
       </div>
     </form>
   );
 }
 
-function modelHint(state: { picked: boolean; followsProject: boolean; editing: boolean }) {
-  if (state.picked) return "This loop runs on the model picked here.";
+/** A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */
+function modelHint(state: {
+  picked: boolean;
+  followsProject: boolean;
+  editing: boolean;
+}): string | null {
+  if (state.picked) return null;
   if (state.followsProject) {
     return "Follows the project's Agent model. Pick another to give this loop its own.";
   }
-  if (state.editing) return "Pick another model to change what this loop runs on.";
+  if (state.editing) return null;
   return "Starts on the latest default model. Pick another to give this loop its own.";
 }

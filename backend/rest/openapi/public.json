@@ -5317,11 +5317,18 @@
         "type": "object"
       },
       "SignalHit": {
-        "description": "One trace a signal hit, with the finding its detector produced on it.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
+        "description": "One trace a signal hit.\n\nOn a detector's signal, ``finding_id`` is the finding the detector produced\non the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.\nOn a Loop's or a deleted Loop's signal it is null: a Loop's findings are not\ndetector findings, so the hit opens with its trace,\n``GET /api/v1/public/traces/{trace_id}``.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
         "properties": {
           "finding_id": {
-            "title": "Finding Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
           },
           "trace_id": {
             "title": "Trace Id",
@@ -12706,7 +12713,7 @@
           "Sessions"
         ],
         "x-tool": {
-          "description": "Fetch one session with all its traces (ids, names, status, I/O summaries). Use before deep-diving individual traces of a conversation.",
+          "description": "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
           "enabled": true,
           "name": "get_session"
         }
@@ -12865,7 +12872,7 @@
     },
     "/api/v1/public/signals/{signal_id}": {
       "get": {
-        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A merged signal names the signal it moved to.",
+        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A hit of a detector's signal names its\nfinding; a Loop's findings are not detector findings, so their hits carry a\nnull ``finding_id`` and open with their trace. A merged signal names the\nsignal it moved to.",
         "operationId": "get_signal",
         "parameters": [
           {
@@ -12958,7 +12965,7 @@
           "Signals"
         ],
         "x-tool": {
-          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop; a Loop's findings are not detector findings, so open its hits with get_trace. Resolve the signal id by listing signals \u2014 never guess an id.",
+          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals \u2014 never guess an id.",
           "enabled": true,
           "name": "get_signal"
         }
@@ -13228,14 +13235,15 @@
           "SQL"
         ],
         "x-tool": {
-          "description": "Run one read-only SQL query over the project's own spans and traces and return the rows. Use get_sql_schema first to see the columns available; the query may only read the curated spans and traces tables, and results are capped and may be truncated.",
+          "description": "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
           "enabled": true,
           "name": "run_sql",
           "policy": {
             "approvalClass": "none",
             "minRole": "VIEWER",
             "tenancy": "project"
-          }
+          },
+          "readOnly": true
         }
       }
     },
@@ -14792,14 +14800,15 @@
           "Widgets"
         ],
         "x-tool": {
-          "description": "Run a widget query and return its rows \u2014 the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes the same spec shape as create_widget (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, \u2026) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+          "description": "Run a widget query and return its rows \u2014 the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, \u2026) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
           "enabled": true,
           "name": "run_widget_query",
           "policy": {
             "approvalClass": "none",
             "minRole": "VIEWER",
             "tenancy": "project"
-          }
+          },
+          "readOnly": true
         }
       }
     },

@@ -17,23 +17,20 @@ export const DRY_RUN_FINDING_REPLY =
   "Dry run: this finding is not recorded. Mention it in your summary.";
 
 /**
- * The trace ids a get_trace or get_session answer returned: the traces this run
- * read. A finding cites only these, never an id it only saw in a list.
+ * The trace a get_trace answer returned: a trace this run opened. A finding cites
+ * only these, never an id it only saw in a list or a session.
  */
-export function readTraceIds(data: unknown): string[] {
-  const body = (data ?? {}) as { trace_id?: unknown; traces?: unknown };
-  const ids = [body.trace_id];
-  if (Array.isArray(body.traces)) {
-    for (const trace of body.traces) ids.push((trace as { trace_id?: unknown } | null)?.trace_id);
-  }
-  return ids.filter((id): id is string => typeof id === "string" && id !== "");
+export function openedTraceId(data: unknown): string | undefined {
+  const id = ((data ?? {}) as { trace_id?: unknown }).trace_id;
+  return typeof id === "string" && id !== "" ? id : undefined;
 }
 
-/** Note the traces a successful get_trace / get_session call returned, as that call's details. */
-export function noteReadTraces(state: LoopRunState, data: unknown): { readTraceIds: string[] } {
-  const ids = readTraceIds(data);
-  for (const id of ids) state.readTraceIds.add(id);
-  return { readTraceIds: ids };
+/** Note the trace a successful get_trace call returned, as that call's details. */
+export function noteReadTraces(state: LoopRunState, data: unknown): { openedTraceIds: string[] } {
+  const id = openedTraceId(data);
+  if (id === undefined) return { openedTraceIds: [] };
+  state.openedTraceIds.add(id);
+  return { openedTraceIds: [id] };
 }
 
 /** Plain text: no HTML tags, no links (a markdown link keeps its label), trimmed. */
@@ -66,8 +63,17 @@ const recordFindingSchema = Type.Object({
   traceIds: Type.Array(Type.String(), {
     minItems: 1,
     maxItems: LOOP_LIMITS.tracesPerFinding,
-    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem, each one you read this run with get_trace or get_session.`,
+    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem themselves, each one you opened this run with get_trace. These become the signal's examples.`,
   }),
+  comparisonTraceIds: Type.Optional(
+    Type.Array(Type.String(), {
+      maxItems: LOOP_LIMITS.tracesPerFinding,
+      description:
+        "Ids of traces you opened with get_trace and compared against: healthy or baseline traces " +
+        "that do not show the problem. Never put such a trace in traceIds. They support the " +
+        "finding but are not its examples, and never count as affected.",
+    }),
+  ),
 });
 
 export interface RecordFindingParams {
@@ -85,6 +91,12 @@ function text(value: string): AgentToolResult<undefined> {
 
 function notRecorded(reason: string): AgentToolResult<undefined> {
   return text(`Not recorded: ${reason}`);
+}
+
+/** Distinct trimmed non-empty ids, in order; none if `raw` is not a list. */
+function cleanIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((id) => String(id ?? "").trim()))].filter(Boolean);
 }
 
 function boundedText(
@@ -132,23 +144,26 @@ export function createRecordFindingTool(
         fields[name] = checked.value;
       }
 
-      if (!Array.isArray(args.traceIds) || args.traceIds.length === 0) {
-        return notRecorded("traceIds must list at least one trace id.");
-      }
-      const traceIds = [...new Set(args.traceIds.map((id) => String(id ?? "").trim()))].filter(
-        Boolean,
-      );
+      const traceIds = cleanIds(args.traceIds);
       if (traceIds.length === 0) return notRecorded("traceIds must list at least one trace id.");
       if (traceIds.length > LOOP_LIMITS.tracesPerFinding) {
         return notRecorded(
           `traceIds lists ${traceIds.length} traces; at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
         );
       }
-      const unread = traceIds.filter((id) => !state.readTraceIds.has(id));
+      const unread = traceIds.filter((id) => !state.openedTraceIds.has(id));
       if (unread.length > 0) {
         return notRecorded(
           `these traces were not read this run: ${unread.join(", ")}. ` +
-            "Cite only traces you opened with get_trace or get_session.",
+            "Cite only traces you opened with get_trace.",
+        );
+      }
+      const comparisons = cleanIds(args.comparisonTraceIds);
+      const unreadComparisons = comparisons.filter((id) => !state.openedTraceIds.has(id));
+      if (unreadComparisons.length > 0) {
+        return notRecorded(
+          `these comparison traces were not read this run: ${unreadComparisons.join(", ")}. ` +
+            "Compare only against traces you opened with get_trace.",
         );
       }
 
@@ -175,17 +190,40 @@ export function createRecordFindingTool(
             `at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
         );
       }
+      // Across this run's calls for the key: a trace either shows the problem or was
+      // compared against it, never both.
+      const mergedComparisons = [
+        ...new Set([...(state.comparisonTraceIds.get(key) ?? []), ...comparisons]),
+      ];
+      const both = merged.filter((id) => mergedComparisons.includes(id));
+      if (both.length > 0) {
+        return notRecorded(
+          `these traces are listed both as showing the problem and as comparisons: ${both.join(", ")}. ` +
+            "Put a trace in traceIds only if it shows the problem itself; a healthy or baseline trace goes in comparisonTraceIds.",
+        );
+      }
+      if (mergedComparisons.length > LOOP_LIMITS.tracesPerFinding) {
+        return notRecorded(
+          `"${key}" would hold ${mergedComparisons.length} comparison traces; ` +
+            `at most ${LOOP_LIMITS.tracesPerFinding} are allowed.`,
+        );
+      }
       const finding: LoopFinding = { key, ...fields, traceIds: merged };
       // A dry run keeps the finding too, so its later calls meet the same caps;
       // the route answers no findings for it.
       state.findings.set(key, finding);
+      if (mergedComparisons.length > 0) state.comparisonTraceIds.set(key, mergedComparisons);
       if (dryRun) return text(DRY_RUN_FINDING_REPLY);
       const kind = previous
         ? "updated"
         : existingFindingKeys.has(key)
           ? "recorded (existing key)"
           : "recorded (new key)";
-      return text(`Finding "${key}" ${kind} with ${merged.length} traces.`);
+      const compared =
+        mergedComparisons.length > 0
+          ? ` and ${mergedComparisons.length} comparison traces (not examples)`
+          : "";
+      return text(`Finding "${key}" ${kind} with ${merged.length} traces${compared}.`);
     },
   };
 }
