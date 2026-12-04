@@ -9,7 +9,9 @@ from unittest.mock import MagicMock
 
 import pytest
 from clickhouse_connect.driver.binding import bind_query
+from fastapi.testclient import TestClient
 
+from rest.main import app
 from rest.services import trace_deletion
 from rest.services.trace_deletion import (
     DELETE_CHUNK,
@@ -17,6 +19,8 @@ from rest.services.trace_deletion import (
     SOURCE_TABLES,
     WRITE_TIME,
     Request,
+    RequestStep,
+    TickReport,
     _aware,
     _drive,
     _event_records,
@@ -24,6 +28,7 @@ from rest.services.trace_deletion import (
     chunks,
 )
 from rest.services.trace_ttl import TTL_TABLES
+from shared.config import settings
 
 COUNTED_AT = datetime(2026, 12, 1, 3, 0, 0)
 NOW = datetime(2026, 12, 1, 3, 0, 0, tzinfo=UTC)
@@ -526,3 +531,42 @@ class TestTick:
 
         assert report.locked is False and report.requests == []
         pg.close.assert_called_once()
+
+
+TICK_URL = "/api/v1/internal/trace-deletions/tick"
+
+
+@pytest.fixture()
+def secret(monkeypatch):
+    monkeypatch.setattr(settings, "internal_api_secret", "test-secret")
+    return "test-secret"
+
+
+@pytest.fixture()
+def route(monkeypatch):
+    calls = []
+    ch = object()
+    monkeypatch.setattr("rest.routers.internal.trace_deletions.get_clickhouse_client", lambda: ch)
+
+    def fake_tick(client):
+        calls.append(client)
+        return TickReport(requests=[RequestStep("r1", "settling")])
+
+    monkeypatch.setattr("rest.routers.internal.trace_deletions.tick", fake_tick)
+    return SimpleNamespace(calls=calls, ch=ch)
+
+
+class TestTickRoute:
+    def test_ticks_with_the_full_client_and_reports_each_request(self, secret, route):
+        resp = TestClient(app).post(TICK_URL, headers={"X-Internal-Secret": secret})
+
+        assert resp.status_code == 200
+        assert resp.json() == {"locked": True, "requests": [{"id": "r1", "step": "settling"}]}
+        assert route.calls == [route.ch]
+
+    @pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": "wrong"}])
+    def test_rejects_a_caller_without_the_secret(self, secret, route, headers):
+        resp = TestClient(app).post(TICK_URL, headers=headers)
+
+        assert resp.status_code == 403
+        assert route.calls == []
