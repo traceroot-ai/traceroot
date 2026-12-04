@@ -520,7 +520,8 @@ def manual_cache_supplement(
     2. ``instrumentation_cache_present``: the span has a cache attribute, an
        explicit 0 included.
     3. ``usage_totals_conflict``: the dict's input or output differs from the
-       attribute's, so the dict may describe another call.
+       attribute's, so the dict may describe another call. A missing output
+       attribute counts as 0.
     4. ``invalid_cache_group``: the 1-hour write is larger than the write.
     5. ``input_convention_unknown``: the span does not declare its input
        convention. Gross input contains the cache and net input has it on top,
@@ -544,9 +545,12 @@ def manual_cache_supplement(
             attribute, else ``instrumentation_counts_used``.
     """
     cache = {k: manual_usage[k] for k in _MANUAL_CACHE_KEYS if manual_usage.get(k)}
+    # A missing input attribute is no_input_count, so the dict's input is
+    # compared only with an attribute.
     totals_conflict = any(
-        k in manual_usage and counts[k] is not None and manual_usage[k] != int_or_zero(counts[k])
+        k in manual_usage and manual_usage[k] != int_or_zero(counts[k])
         for k in ("input_tokens", "output_tokens")
+        if k == "output_tokens" or counts[k] is not None
     )
     if not cache and totals_conflict:
         return {}, "usage_totals_conflict"

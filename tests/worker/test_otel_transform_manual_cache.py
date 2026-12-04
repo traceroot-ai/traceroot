@@ -258,6 +258,48 @@ def test_conflicting_totals_with_a_zero_cache_key_are_named_as_such():
     }
 
 
+@pytest.mark.parametrize("net", [False, True], ids=["gross", "net"])
+def test_json_output_with_no_output_attribute_blocks_the_cache(net):
+    # A missing output attribute counts as 0, so the JSON's 50 is a different total.
+    record = ingest_one(
+        {"llm.token_count.prompt": 1000, NET: net},
+        {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+    )
+    assert stored(record) == {
+        "input": 1000,
+        "output": 0,
+        "total": 1000,
+        "read": 0,
+        "write": 0,
+        "write_1h": 0,
+        "cost": 0.003,  # 1000 uncached input
+    }
+    assert read_side_matches(record)
+    assert ignored_usage(record) == {
+        "fields": ["cache_read_tokens", "output_tokens"],
+        "reason": "usage_totals_conflict",
+    }
+
+
+def test_zero_json_output_with_no_output_attribute_keeps_the_cache():
+    record = ingest_one(
+        {"llm.token_count.prompt": 1000, NET: False},
+        {"input_tokens": 1000, "output_tokens": 0, "cache_read_tokens": 900},
+    )
+    assert stored(record)["read"] == 900
+    assert stored(record)["cost"] == 0.00057  # 100 uncached, 900 read
+    assert ignored_usage(record) is None
+    assert read_side_matches(record)
+
+
+def test_json_input_with_no_input_attribute_is_no_input_count():
+    # With no input attribute, the JSON's input has nothing to be compared with.
+    record = ingest_one(
+        {"llm.token_count.completion": 50}, {"input_tokens": 1000, "output_tokens": 50}
+    )
+    assert ignored_usage(record) == {"fields": ["input_tokens"], "reason": "no_input_count"}
+
+
 @pytest.mark.parametrize(
     "usage",
     [
