@@ -132,6 +132,14 @@ describe("MCP app", () => {
       });
       expect(tool.annotations?.title).toBeTruthy();
     }
+    // The one tool that posts outside TraceRoot must not claim to be read-only.
+    expect(tools.find((tool) => tool.name === "submit_feedback")?.annotations).toEqual({
+      title: "Submit feedback",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
     for (const tool of tools) {
       expect(Object.keys(tool.inputSchema.properties ?? {})).not.toContain("project_id");
     }
