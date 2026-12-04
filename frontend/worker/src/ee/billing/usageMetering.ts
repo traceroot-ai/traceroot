@@ -51,10 +51,20 @@ function getStripe(): Stripe {
   return stripe;
 }
 
+export interface BillingJobOptions {
+  /**
+   * Read before each workspace. Once true the pass ends there and the next
+   * hourly run picks up the rest. A workspace already started always runs to
+   * its save: its Stripe meter events go out before the baseline that stops
+   * them being sent again is written, so cutting it short bills twice.
+   */
+  readonly shouldStop?: () => boolean;
+}
+
 /**
  * Main billing job - processes all workspaces in a single pass.
  */
-export async function runBillingJob(): Promise<void> {
+export async function runBillingJob({ shouldStop }: BillingJobOptions = {}): Promise<void> {
   console.log("[Billing] Starting billing job...");
 
   try {
@@ -87,7 +97,14 @@ export async function runBillingJob(): Promise<void> {
       console.warn("[Billing] Stripe not configured, skipping Stripe updates");
     }
 
+    let processedCount = 0;
     for (const workspace of workspaces) {
+      if (shouldStop?.()) {
+        console.log(
+          `[Billing] Stop requested after ${processedCount}/${workspaces.length} workspaces, leaving the rest for the next run`,
+        );
+        return;
+      }
       try {
         await processWorkspace(workspace, {
           now,
@@ -97,6 +114,7 @@ export async function runBillingJob(): Promise<void> {
       } catch (error) {
         console.error(`[Billing] Error processing workspace ${workspace.id}:`, error);
       }
+      processedCount += 1;
     }
 
     console.log("[Billing] Job completed successfully");
