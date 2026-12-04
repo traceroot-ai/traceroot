@@ -12,7 +12,8 @@ bucket, flooring at zero, and keep the cache buckets UNCAPPED. For gross emitter
 the cache is a subset that subtracts cleanly; for net emitters the cache simply
 exceeds the input, so the uncached bucket floors to zero while the additive cache
 is still priced in full. Each physical token is therefore priced exactly once
-without a per-emitter convention branch.
+without a per-emitter convention branch. The one exception is a span that
+declares its input net of cache: nothing is subtracted from it.
 
 Cache WRITES can additionally carry a TTL split: Anthropic prices a 1-hour write at
 2.0x base input, versus 1.25x for the default 5-minute write (reads are 0.1x
@@ -131,6 +132,7 @@ def normalize_token_usage(
     cache_read_tokens: int,
     cache_write_tokens: int,
     cache_write_1h_tokens: int = 0,
+    input_is_net: bool = False,
 ) -> TokenBuckets:
     """Convert an instrumentor's token counts into disjoint priced buckets.
 
@@ -139,6 +141,11 @@ def normalize_token_usage(
     input, so it subtracts out) and for NET emitters (cache exceeds the input, so
     the uncached bucket floors to zero while the additive cache is still priced
     in full). All buckets are clamped non-negative.
+
+    When the span declares its input net of cache (``input_is_net``), the whole
+    input is the uncached bucket and nothing is subtracted. The counts alone
+    cannot tell the two apart: net 1000 input with 300 cached reads looks exactly
+    like gross 1000 input that includes them.
 
     ``cache_write_1h_tokens`` is an OPTIONAL 1-hour portion of the cache-write total.
     It is reconciled against ``cache_write`` so the sub-partition invariant always
@@ -151,8 +158,11 @@ def normalize_token_usage(
     cache_read = max(cache_read_tokens, 0)
     cache_write = max(cache_write_tokens, 0)
     cache_write_1h = reconcile_cache_write_1h(cache_write, cache_write_1h_tokens)
+    uncached = max(input_tokens, 0)
+    if not input_is_net:
+        uncached = max(uncached - cache_read - cache_write, 0)
     return TokenBuckets(
-        input_uncached=max(max(input_tokens, 0) - cache_read - cache_write, 0),
+        input_uncached=uncached,
         output=max(output_tokens, 0),
         cache_read=cache_read,
         cache_write=cache_write,

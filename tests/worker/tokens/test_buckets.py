@@ -292,3 +292,24 @@ def test_npm_scoped_traceroot_emitters_are_known_no_warning(caplog):
         )
     assert b == TokenBuckets(input_uncached=0, output=224, cache_read=0, cache_write=3326)
     assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
+
+
+def test_declared_net_input_is_all_uncached():
+    # Net input excludes cache, so none of it is subtracted, even when cache exceeds it.
+    for cache_read in (300, 1000, 1600):
+        b = normalize_token_usage(
+            "traceroot",
+            input_tokens=1000,
+            output_tokens=50,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=0,
+            input_is_net=True,
+        )
+        assert b == TokenBuckets(input_uncached=1000, output=50, cache_read=cache_read)
+
+
+def test_declared_gross_input_matches_the_default():
+    kwargs = {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}
+    assert normalize_token_usage(
+        "traceroot", cache_write_tokens=0, input_is_net=False, **kwargs
+    ) == normalize_token_usage("traceroot", cache_write_tokens=0, **kwargs)
