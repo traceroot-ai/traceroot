@@ -4,6 +4,7 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { UNTRUSTED_TAG } from "../../untrusted.js";
 import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
+import { utcInstant } from "../formatters.js";
 import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
 
@@ -385,20 +386,18 @@ describe("createLoopTools", () => {
 describe("loop_record_finding", () => {
   const READ = Array.from({ length: 25 }, (_, i) => `t${i + 1}`);
 
-  /** A run that has read session s1's traces t1..t25 with get_session. */
+  /** A run that has opened traces t1..t25 with get_trace. */
   async function readRun(overrides: Partial<LoopToolsParams> = {}) {
-    const fetchImpl = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            session_id: "s1",
-            traces: READ.map((trace_id) => ({ trace_id, name: "agent", status: "ok" })),
-          }),
-        ),
-    );
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
+      const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
+      return new Response(JSON.stringify({ trace_id, name: "agent", spans: [] }));
+    });
     vi.stubGlobal("fetch", fetchImpl);
     const built = build(overrides);
-    await built.tool("get_session").execute("tc", { label: "x", session_id: "s1" });
+    for (const trace_id of READ) {
+      await built.tool("get_trace").execute("tc", { label: "x", trace_id });
+    }
     const record = (args: Record<string, unknown>) =>
       built.tool("loop_record_finding").execute("tc", {
         key: "checkout-timeouts",
@@ -411,16 +410,64 @@ describe("loop_record_finding", () => {
     return { ...built, record };
   }
 
-  it("notes the traces get_session and get_trace returned", async () => {
+  it("notes the traces get_trace returned", async () => {
     const { state } = await readRun();
-    expect([...state.readTraceIds].sort()).toEqual([...READ].sort());
-    const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ trace_id: "t99", name: "agent", spans: [] })),
+    expect([...state.openedTraceIds].sort()).toEqual([...READ].sort());
+  });
+
+  // A session read shows each trace as one line, not its spans: it finds candidates,
+  // but a finding cites only traces the run opened, so a healthy neighbour of a
+  // failing trace in the same session is not cited by accident.
+  it("does not make a session's traces citable until each is opened with get_trace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              session_id: "s1",
+              traces: [
+                { trace_id: "failing-1", name: "agent", status: "error" },
+                { trace_id: "healthy-1", name: "agent", status: "ok" },
+              ],
+            }),
+          ),
+      ),
     );
-    vi.stubGlobal("fetch", fetchImpl);
-    const { tool, state: other } = build();
-    await tool("get_trace").execute("tc", { label: "x", trace_id: "t99" });
-    expect([...other.readTraceIds]).toEqual(["t99"]);
+    const { tool, state } = build();
+    const session = textOf(
+      await tool("get_session").execute("tc", { label: "x", session_id: "s1" }),
+    );
+    expect(session).toContain("healthy-1");
+    expect(state.openedTraceIds.size).toBe(0);
+    const finding = {
+      key: "date-format-failures",
+      title: "Order lookup rejects the date",
+      covers: "Lookups that fail on a malformed date.",
+      summary: "1 of 2 traces.",
+    };
+    const refused = await tool("loop_record_finding").execute("tc", {
+      ...finding,
+      traceIds: ["failing-1", "healthy-1"],
+    });
+    expect(textOf(refused)).toContain("were not read this run: failing-1, healthy-1");
+    expect(textOf(refused)).toContain("Cite only traces you opened with get_trace.");
+    expect(state.findings.size).toBe(0);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ trace_id: "failing-1", name: "agent", spans: [] })),
+      ),
+    );
+    await tool("get_trace").execute("tc", { label: "x", trace_id: "failing-1" });
+    const recorded = await tool("loop_record_finding").execute("tc", {
+      ...finding,
+      traceIds: ["failing-1"],
+    });
+    expect(textOf(recorded)).toContain("recorded (new key) with 1 traces");
+    expect(state.findings.get("date-format-failures")?.traceIds).toEqual(["failing-1"]);
   });
 
   it("rejects a trace that was listed but not read", async () => {
@@ -442,7 +489,7 @@ describe("loop_record_finding", () => {
       traceIds: ["listed-1"],
     });
     expect(textOf(result)).toContain("were not read this run: listed-1");
-    expect(state.readTraceIds.size).toBe(0);
+    expect(state.openedTraceIds.size).toBe(0);
     expect(state.findings.size).toBe(0);
   });
 
@@ -454,7 +501,43 @@ describe("loop_record_finding", () => {
     const { tool, state } = build();
     const result = textOf(await tool("get_trace").execute("tc", { label: "x", trace_id: "t1" }));
     expect(result).toContain("Error calling get_trace");
-    expect(state.readTraceIds.size).toBe(0);
+    expect(state.openedTraceIds.size).toBe(0);
+  });
+
+  // A healthy trace a run compared against has its own place, so it never becomes one of the
+  // signal's examples: on staging a run cited a successful trace it had read as a comparison.
+  it("keeps comparison traces apart from the finding's examples", async () => {
+    const { record, state } = await readRun();
+    const result = await record({ traceIds: ["t1", "t2"], comparisonTraceIds: ["t3", "t3"] });
+    expect(textOf(result)).toContain("with 2 traces and 1 comparison traces (not examples)");
+    expect(state.findings.get("checkout-timeouts")!.traceIds).toEqual(["t1", "t2"]);
+    expect(state.findings.get("checkout-timeouts")).not.toHaveProperty("comparisonTraceIds");
+    expect(state.comparisonTraceIds.get("checkout-timeouts")).toEqual(["t3"]);
+  });
+
+  it("refuses a trace listed both as an example and as a comparison, across calls", async () => {
+    const { record, state } = await readRun();
+    const same = await record({ traceIds: ["t1", "t2"], comparisonTraceIds: ["t2"] });
+    expect(textOf(same)).toContain("listed both as showing the problem and as comparisons: t2");
+    expect(state.findings.size).toBe(0);
+    await record({ traceIds: ["t1"], comparisonTraceIds: ["t3"] });
+    const later = await record({ traceIds: ["t3"] });
+    expect(textOf(later)).toContain("listed both as showing the problem and as comparisons: t3");
+    expect(state.findings.get("checkout-timeouts")!.traceIds).toEqual(["t1"]);
+  });
+
+  it("refuses a comparison trace the run did not open", async () => {
+    const { record, state } = await readRun();
+    const result = await record({ comparisonTraceIds: ["unread-1"] });
+    expect(textOf(result)).toContain("comparison traces were not read this run: unread-1");
+    expect(state.findings.size).toBe(0);
+  });
+
+  it("caps a finding's comparison traces across calls", async () => {
+    const { record } = await readRun();
+    await record({ traceIds: ["t1"], comparisonTraceIds: READ.slice(1, 13) });
+    const over = await record({ traceIds: ["t1"], comparisonTraceIds: READ.slice(13, 22) });
+    expect(textOf(over)).toContain("would hold 21 comparison traces; at most 20 are allowed");
   });
 
   it("records a finding with plain text and is not wrapped as untrusted", async () => {
@@ -680,9 +763,6 @@ describe("get_signal", () => {
 
 describe("loop memory notes", () => {
   it("loop_recall shows a note's expiry and leaves out a missing loop", async () => {
-    // Recall hides expired notes by the real clock: pin it to NOW so the note stays live.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(NOW);
     const { tool, db } = build();
     db.loopMemory.findMany.mockResolvedValueOnce([
       {
@@ -698,8 +778,39 @@ describe("loop memory notes", () => {
     ] as never);
     const text = textOf(await tool("loop_recall").execute("tc", {}));
     expect(text).toContain(
-      `## known-issue\n(updated ${NOW.toISOString()}, expires 2026-11-25T12:00:00.000Z)`,
+      `## known-issue\n(updated ${NOW.toISOString()}, less than an hour before this run, ` +
+        "expires 2026-11-25T12:00:00.000Z)",
     );
+  });
+
+  it("loop_recall dates each note and puts this run's reads above it", async () => {
+    const { tool, db } = build();
+    const note = (key: string, updateTime: string) => ({
+      id: key,
+      loopId: "loop-1",
+      loop: { name: "Errors" },
+      key,
+      content: "All recent traces fall before the window; nothing to review.",
+      expiresAt: null,
+      updatedByRunId: "run-0",
+      updateTime: new Date(updateTime),
+    });
+    db.loopMemory.findMany.mockResolvedValueOnce([
+      note("window-check", "2026-11-17T10:00:00.000Z"),
+      note("baseline", "2026-11-13T12:00:00.000Z"),
+    ] as never);
+    const text = textOf(await tool("loop_recall").execute("tc", {}));
+    expect(text).toContain(
+      "## window-check\n(updated 2026-11-17T10:00:00.000Z, 26 hours before this run, by loop Errors)",
+    );
+    expect(text).toContain(
+      "## baseline\n(updated 2026-11-13T12:00:00.000Z, 5 days before this run,",
+    );
+    // The rule sits outside the notes' data block: it is the platform's, not a note's.
+    const rule = text.indexOf("those reads are right and the note is out of date");
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(text.indexOf(`<${UNTRUSTED_TAG}`));
+    expect(text).toContain("never outweighs traces the reads return now");
   });
 
   it("loop_recall says when there are no notes yet", async () => {
@@ -712,5 +823,122 @@ describe("loop memory notes", () => {
     const { tool, db } = build();
     expect(textOf(await tool("loop_remember").execute("tc", {}))).toContain("Not saved");
     expect(db.loopMemory.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("times the Loop agent sees", () => {
+  // A 24-hour window that spans midnight UTC: [2026-11-17T02:00Z, 2026-11-18T02:00Z).
+  const MIDNIGHT_NOW = new Date("2026-11-18T02:00:00.000Z");
+  const answer = (body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })),
+    );
+
+  it("names the run's window as [start, end) UTC on the windowed reads", () => {
+    const { tool } = build();
+    for (const name of ["list_traces", "list_sessions", "get_session"]) {
+      expect(tool(name).description).toContain(
+        "[2026-11-16T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC: every trace it returns started inside it.",
+      );
+    }
+  });
+
+  it("lists trace starts as UTC instants with their date, across midnight", async () => {
+    answer({
+      data: [
+        // The backend's times carry no zone: they are UTC.
+        {
+          trace_id: "late",
+          name: "a",
+          trace_start_time: "2026-11-17T23:10:00.123000",
+          span_count: 1,
+        },
+        { trace_id: "early", name: "b", trace_start_time: "2026-11-18T00:20:00", span_count: 1 },
+        { trace_id: "old", name: "c", trace_start_time: "2026-11-17T01:30:00Z", span_count: 1 },
+      ],
+      meta: { total: 3 },
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW }).tool("list_traces").execute("tc", {}),
+    );
+    expect(text).toContain("- late | a | 2026-11-17T23:10:00.123Z | 0 errors");
+    expect(text).toContain("- early | b | 2026-11-18T00:20:00.000Z | 0 errors");
+    // Same time of day as an in-window trace a day later; only the date puts it outside.
+    expect(text).toContain("- old | c | 2026-11-17T01:30:00.000Z (outside this run's window) |");
+    expect(text).not.toMatch(/late[^\n]*outside|early[^\n]*outside/);
+  });
+
+  it("lists each session's first and last trace start in UTC", async () => {
+    answer({
+      data: [
+        {
+          session_id: "s1",
+          trace_count: 2,
+          user_ids: ["u1"],
+          first_trace_time: "2026-11-17T23:50:00",
+          last_trace_time: "2026-11-18T00:10:00",
+          duration_ms: 1000,
+        },
+      ],
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW }).tool("list_sessions").execute("tc", {}),
+    );
+    expect(text).toContain(
+      "- s1 | 2 traces | 2026-11-17T23:50:00.000Z to 2026-11-18T00:10:00.000Z | 1000ms | users: u1",
+    );
+  });
+
+  it("shows when each of a session's traces started, in UTC", async () => {
+    answer({
+      session_id: "s1",
+      trace_count: 1,
+      traces: [
+        {
+          trace_id: "t1",
+          name: "agent",
+          status: "ok",
+          trace_start_time: "2026-11-17T23:50:00",
+          duration_ms: 5,
+        },
+      ],
+    });
+    const text = textOf(
+      await build({ lookbackHours: 24, now: MIDNIGHT_NOW })
+        .tool("get_session")
+        .execute("tc", { session_id: "s1" }),
+    );
+    expect(text).toContain("#1 t1 — agent | started 2026-11-17T23:50:00.000Z | ok | 5ms");
+  });
+
+  it("says whether a trace read by id started inside the run's window", async () => {
+    const read = async (start: string) => {
+      answer({ trace_id: "t1", name: "agent", trace_start_time: start, spans: [] });
+      return textOf(
+        await build({ lookbackHours: 24, now: MIDNIGHT_NOW })
+          .tool("get_trace")
+          .execute("tc", { trace_id: "t1" }),
+      );
+    };
+    expect(await read("2026-11-17T23:10:00.123000")).toContain(
+      "started 2026-11-17T23:10:00.123Z (inside this run's window)",
+    );
+    expect(await read("2026-11-18T00:20:00")).toContain(
+      "started 2026-11-18T00:20:00.000Z (inside this run's window)",
+    );
+    expect(await read("2026-11-17T01:30:00")).toContain(
+      "started 2026-11-17T01:30:00.000Z (outside this run's window)",
+    );
+  });
+});
+
+describe("utcInstant", () => {
+  it("reads a time without a zone as UTC and keeps an explicit zone", () => {
+    expect(utcInstant("2026-11-17T23:10:00.123456")).toBe("2026-11-17T23:10:00.123Z");
+    expect(utcInstant("2026-11-17 23:10:00")).toBe("2026-11-17T23:10:00.000Z");
+    expect(utcInstant("2026-11-18T01:10:00+02:00")).toBe("2026-11-17T23:10:00.000Z");
+    expect(utcInstant(undefined)).toBe("?");
+    expect(utcInstant("not a time")).toBe("not a time");
   });
 });

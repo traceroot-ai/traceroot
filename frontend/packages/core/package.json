@@ -65,6 +65,10 @@
     "./email": {
       "types": "./src/lib/email/index.ts",
       "default": "./src/lib/email/index.ts"
+    },
+    "./oauth-scopes": {
+      "types": "./src/lib/oauth-scopes.ts",
+      "default": "./src/lib/oauth-scopes.ts"
     }
   },
   "scripts": {

@@ -10,7 +10,7 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { MarkdownView } from "@/components/ui/markdown-view";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TR } from "@/components/ui/table";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { QueryWidgetRenderer } from "@/features/dashboards/components/renderers";
 import { cn, formatCost, formatDate, formatDuration, formatRelativeTime } from "@/lib/utils";
@@ -144,14 +144,27 @@ export function SignalDetailPanel({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* A container, so the header fits the panel's own width: the body never
+          shows the title, so a narrow panel drops the label and the id first
+          and shortens the title; the copy button and actions always stay in view. */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4 @container">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <DOMAIN_ICONS.signal className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 text-[13px] font-medium">Signal</span>
+          <span className="hidden shrink-0 text-[13px] font-medium @[420px]:inline">Signal</span>
           {detail && (
-            <h2 className="truncate text-[13px] text-muted-foreground">{detail.signal.title}</h2>
+            <h2
+              className="min-w-0 truncate text-[13px] text-muted-foreground"
+              title={detail.signal.title}
+            >
+              {detail.signal.title}
+            </h2>
           )}
-          <span className="shrink-0 text-[12px] text-muted-foreground">{signalId}</span>
+          <span
+            className="hidden min-w-0 max-w-[16rem] truncate text-[12px] text-muted-foreground @[640px]:inline"
+            title={signalId}
+          >
+            {signalId}
+          </span>
           <CopyButton
             value={signalId}
             className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
@@ -467,11 +480,13 @@ function HitCount({
     // the problem, so they are never shown as a share of the traces in the window.
     return (
       <>
-        <span className="font-medium text-foreground">{affected}</span> example{" "}
-        {affected === 1 ? "trace" : "traces"}
-        <span className="block pt-0.5 text-[12px]">
-          A loop cites up to {LOOP_LIMITS.tracesPerFinding} example traces per finding.
-        </span>
+        <span
+          className="font-medium text-foreground"
+          title={`A loop cites up to ${LOOP_LIMITS.tracesPerFinding} example traces per finding.`}
+        >
+          {affected}
+        </span>{" "}
+        example {affected === 1 ? "trace" : "traces"}
       </>
     );
   }
