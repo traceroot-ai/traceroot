@@ -155,7 +155,7 @@ describe("create", () => {
         provider: "OpenAI",
         source: "system",
         template: "coding-agents",
-        lookbackHours: 168,
+        lookbackHours: 720,
       }),
     );
   });
@@ -258,7 +258,7 @@ describe("create", () => {
     );
     submit();
     expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "cost-drivers", lookbackHours: 168 }),
+      expect.objectContaining({ template: "cost-drivers", lookbackHours: 720 }),
     );
   });
 
@@ -531,14 +531,14 @@ describe("loopModelDefaults", () => {
 });
 
 describe("lookback", () => {
-  const LOOKBACK_RULE = "Lookback must be a whole number of hours from 1 to 168";
+  const LOOKBACK_RULE = "Lookback must be a whole number of hours from 1 to 720";
   const field = () => screen.getByLabelText("Lookback hours") as HTMLInputElement;
   const type = (value: string) => fireEvent.change(field(), { target: { value } });
 
-  it("starts a new loop on 7 days and says what it reads", () => {
+  it("starts a new loop on 30 days and says what it reads", () => {
     setup();
-    expect(field().value).toBe("168");
-    expect(screen.getByText("How far back each run looks for traces, up to 7 days.")).toBeTruthy();
+    expect(field().value).toBe("720");
+    expect(screen.getByText("How far back each run looks for traces, up to 30 days.")).toBeTruthy();
   });
 
   it("sends the hours typed", () => {
@@ -548,7 +548,7 @@ describe("lookback", () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
   });
 
-  it.each(["0", "169", "1.5"])("refuses %s in the route's words and blocks Save", (value) => {
+  it.each(["0", "721", "1.5"])("refuses %s in the route's words and blocks Save", (value) => {
     const onSubmit = setup({ loop: loop() });
     type(value);
     expect(screen.getByText(LOOKBACK_RULE).className).toContain("text-destructive");
@@ -572,13 +572,13 @@ describe("lookback", () => {
     });
   });
 
-  it("sends the 7-day default for a Custom loop", () => {
+  it("sends the 30-day default for a Custom loop", () => {
     const onSubmit = setup();
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Timeouts" } });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Find timeouts" } });
     submit();
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ template: null, lookbackHours: 168 });
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ template: null, lookbackHours: 720 });
   });
 
   it("starts an edit from the stored lookback and saves a change", () => {
@@ -591,7 +591,7 @@ describe("lookback", () => {
 
   it("points the field at its error", () => {
     setup();
-    type("169");
+    type("721");
     expect(field().getAttribute("aria-invalid")).toBe("true");
     const id = field().getAttribute("aria-describedby");
     expect(document.getElementById(id!)?.textContent).toBe(LOOKBACK_RULE);

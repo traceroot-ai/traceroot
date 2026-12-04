@@ -18,9 +18,9 @@ export const LOOP_LIMITS = {
   failureStreakToPause: 5,
   nameMaxLength: 80,
   instructionsMaxLength: 8_000,
-  maxLookbackHours: 168,
-  /** A new Loop's lookback: traces from the last 7 days are eligible for each run. */
-  defaultLookbackHours: 168,
+  maxLookbackHours: 720,
+  /** A new Loop's lookback: traces from the last 30 days are eligible for each run. */
+  defaultLookbackHours: 720,
 } as const;
 
 /** "paused_by_system": paused after LOOP_LIMITS.failureStreakToPause failed scheduled runs in a row. */
