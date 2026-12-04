@@ -37,7 +37,7 @@ DeletionStatus = Literal["pending", "deleting", "done"]
 DESCRIPTION = """\
 Request the deletion of one user's trace data in this project. Needs an `admin` API key.
 
-The request covers the user's traces stored when it is made, with their spans, detector
+The request covers only the user's traces stored when it is made, with their spans, detector
 runs and findings, signal assignments, RCAs, signal hits and labels. It also deletes the
 agent traces of the detectors and RCAs that ran on those traces, and of the follow-up
 turns in those RCAs' chat sessions. The turns themselves stay, with their text blanked.
@@ -58,8 +58,9 @@ The request leaves this data in place:
 - The digest's agent trace.
 - SDK label receipts.
 
-If a request for the same user is already open, the response is that request. Traces sent
-after a request is done need a new request.
+If a request for the same user is already open, the response is that request. Traces
+sent after a request is made are not covered by it. Once it is done, make a new request
+for them.
 
 The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.\
 """
