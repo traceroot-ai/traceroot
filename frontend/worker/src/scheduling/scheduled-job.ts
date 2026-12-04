@@ -2,7 +2,8 @@
  * The BullMQ plumbing of a job that runs on a fixed cron: one queue, one worker, and
  * one job scheduler with a fixed id that every replica upserts, so each run happens
  * once however many processes there are, at a fixed time that a restart does not move.
- * It is shaped so that other cron jobs can use it too.
+ * The trace TTL sweep and the trace deletion tick both run on it; each supplies its
+ * schedule, retry policy and the function a run calls.
  */
 import { Queue, Worker } from "bullmq";
 import { createRedisConnection } from "../queues/detector-run-queue.js";
