@@ -17,6 +17,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -161,6 +162,7 @@ export function resolvePiModel(
 
   // 1. BYOK
   if (providerConfig) {
+    if (providerConfig.baseUrl) assertPublicProviderUrl(providerConfig.baseUrl);
     // A decision adapter has no chat model; falling through would silently run
     // a system model on the workspace's behalf.
     if (isDecisionAdapter(providerConfig.adapter)) {
@@ -241,7 +243,7 @@ const CONFIG_CACHE_TTL_MS = 60_000;
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
- * Cached for 60s. Returns null when row missing, disabled, its key is blank, or DB error.
+ * Cached for 60s. Unsafe URLs throw; missing, disabled or blank-key rows and DB errors return null.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
@@ -250,6 +252,7 @@ export async function fetchProviderConfig(
   const cacheKey = `${workspaceId}:${providerName}`;
   const cached = configCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    if (cached.config.baseUrl) assertPublicProviderUrl(cached.config.baseUrl);
     return cached.config;
   }
 
@@ -266,6 +269,7 @@ export async function fetchProviderConfig(
     });
 
     if (row?.enabled && row.keyCipher) {
+      if (row.baseUrl) assertPublicProviderUrl(row.baseUrl);
       const key = decryptKey(row.keyCipher);
       // A blank key must never reach pi-ai: it fills a blank key from this
       // process's environment, which holds the platform's own provider keys.
@@ -288,6 +292,7 @@ export async function fetchProviderConfig(
       return providerConfig;
     }
   } catch (err) {
+    if (err instanceof InvalidProviderUrlError) throw err;
     console.error(`[model-resolver] Failed to fetch BYOK config for ${providerName}:`, err);
   }
 
@@ -325,8 +330,12 @@ export async function findByokKeyForPiProvider(
         ? row.adapter === piProvider
         : ADAPTER_TO_PI_AI[row.adapter] === piProvider;
       if (matches) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) return cfg.key;
+        try {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) return cfg.key;
+        } catch (err) {
+          if (!(err instanceof InvalidProviderUrlError)) throw err;
+        }
       }
     }
   } catch (err) {
