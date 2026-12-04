@@ -130,13 +130,16 @@ async function registerScheduler(waitMs = TRACE_TTL_REGISTER_RETRY_MS): Promise<
  */
 export async function removeTraceTtlScheduler(): Promise<void> {
   // Its own short-lived connection: a process with the sweep off keeps none open.
-  const offQueue = new Queue(TRACE_TTL_QUEUE, { connection: createRedisConnection() });
+  // Closing the queue leaves a connection it was given open, so it is dropped here.
+  const connection = createRedisConnection();
+  const offQueue = new Queue(TRACE_TTL_QUEUE, { connection });
   try {
     await offQueue.removeJobScheduler(TRACE_TTL_SCHEDULER_ID);
   } catch (err) {
     console.error("[Trace TTL] failed to remove the sweep's scheduler:", err);
   } finally {
     await offQueue.close().catch(() => undefined);
+    connection.disconnect();
   }
 }
 
