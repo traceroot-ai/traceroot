@@ -1,16 +1,18 @@
 /**
  * Usage ledger, in shadow.
  *
- * Metering counts traces and spans from the rows still stored, so any delete
- * lowers billed usage. The ledger counts them from the ClickHouse usage log
+ * Metering counts traces and spans from the rows still stored, so a delete
+ * lowers billed usage unless it records what it removes, as trace deletion does
+ * (deletedUsage.ts). The ledger counts them from the ClickHouse usage log
  * instead (migration 019), which no delete touches, and freezes each closed
  * hour into Postgres `usage_hours`, written once and never recounted.
  *
  * Nothing here feeds a bill. Once every workspace is billed, the billing job
  * hands the ledger each workspace's project scope; the ledger freezes the hours
  * that have closed, then, once a day, compares each closed UTC day with what
- * metering counts from stored rows over the same day, and logs both. Everything
- * is off unless USAGE_LEDGER_ENABLED is "true".
+ * metering counts over the same day (stored rows plus applied deleted-usage
+ * records) and logs both. So a recorded deletion leaves the day's difference as it was.
+ * Everything is off unless USAGE_LEDGER_ENABLED is "true".
  */
 
 import { prisma } from "@traceroot/core";
@@ -22,6 +24,7 @@ import {
   type UsageLogCount,
   type UsageLogRepeat,
 } from "./clickhouse.js";
+import { addDeletedUsage, getDeletedUsage } from "./deletedUsage.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -286,17 +289,17 @@ function dayLabel(day: Date): string {
 
 /**
  * One workspace's line for one day. Per meter and source: the ledger's Σ of the
- * day's frozen hours, metering's count of stored rows over the same day, and
- * ledger minus metering. Then the day's repeats: of the ids its hours counted,
- * those the log also holds from before the hour's 24 h lookback, which the
- * ledger counted again. Differences are not categorised here; the runbook's
- * reconciliation query lists the ids behind one.
+ * day's frozen hours, metering's count over the same day (stored rows plus
+ * applied deleted-usage records), and ledger minus metering. Then the day's
+ * repeats: of the ids its hours counted, those the log also holds from before
+ * the hour's 24 h lookback, which the ledger counted again. Differences are not
+ * categorised here; the runbook's reconciliation query lists the ids behind one.
  */
 function formatDailyLine(params: {
   day: Date;
   workspaceId: string;
   ledger: MeterCounts;
-  /** By source, as /usage/details returns it; it may hold sources beyond the three. */
+  /** By source, as readLive returns it; it may hold sources beyond the three. */
   live: Record<string, { traces: number; spans: number }>;
   repeats: { traces: number; spans: number };
 }): { line: string; differs: boolean } {
@@ -346,17 +349,45 @@ function sumOverProjects(
   return { ledger: sum, repeats: repeated };
 }
 
-/** One workspace's comparison for a day: its line, or the error its metering read threw. */
+/** One workspace's comparison for a day: its line, or the error one of its reads threw. */
 type WorkspaceResult = { workspaceId: string } & (
   | { line: string; differs: boolean }
   | { error: unknown }
 );
 
 /**
+ * What metering counts for one workspace over the day, by source: the stored
+ * rows, plus the usage trace deletions removed from them, from the deletion
+ * records applied for the day's hours. Billing adds the same records back, but
+ * its totals cover a whole period, so they are never used here.
+ */
+async function readLive(scope: LedgerScope, day: Date, dayEnd: Date) {
+  // The records are read BEFORE the stored rows, as billing reads them. A record
+  // is applied only once its rows are gone, so one applied before this read is
+  // already missing from the stored rows: nothing is counted twice. A deletion
+  // that finishes between the two reads can only make this side lower.
+  const deleted = await getDeletedUsage({
+    workspaceId: scope.workspaceId,
+    projectIds: scope.projectIds,
+    start: day,
+    end: dayEnd,
+    // Required, but only traces and spans are compared.
+    rcaStart: day,
+    rcaEnd: dayEnd,
+  });
+  const stored = await getWorkspaceUsageDetails({
+    projectIds: scope.projectIds,
+    start: day,
+    end: dayEnd,
+    timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
+  });
+  return addDeletedUsage(stored, deleted).bySource;
+}
+
+/**
  * Read one day for every workspace with projects, logging none of it yet. The
  * ledger side and the repeats are read once for all workspaces, and a failure
- * there throws. Metering is asked once per workspace, for the stored-row counts
- * over the day (never billing's totals, which will add deleted usage back); a
+ * there throws. Metering's side is read once per workspace (readLive); a
  * workspace whose read fails is kept as failed. Returns null when the budget is
  * spent before every workspace is read.
  */
@@ -373,19 +404,14 @@ async function readDay(
     if (budget.expired()) return null;
     const { workspaceId } = scope;
     try {
-      const live = await getWorkspaceUsageDetails({
-        projectIds: scope.projectIds,
-        start: day,
-        end: dayEnd,
-        timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
-      });
+      const live = await readLive(scope, day, dayEnd);
       results.push({
         workspaceId,
         ...formatDailyLine({
           day,
           workspaceId,
           ...sumOverProjects(scope.projectIds, ledger, repeats),
-          live: live.bySource,
+          live,
         }),
       });
     } catch (error) {
@@ -425,9 +451,8 @@ function logDay(day: Date, results: WorkspaceResult[]): void {
  * claimed, so two runs never both log a day. If the budget runs out or a shared
  * read fails before the claim, the day stays unclaimed and the next run reads
  * it again from the start. So a day that could never be read within the budget
- * would be retried on every run; with one metering read per workspace that is
- * unlikely, and every attempt shows in the log. Returns the number of days
- * compared.
+ * would be retried on every run; with two reads per workspace that is unlikely,
+ * and every attempt shows in the log. Returns the number of days compared.
  */
 export async function compareClosedDays(scopes: LedgerScope[], budget: Budget): Promise<number> {
   let compared = 0;

@@ -1,8 +1,9 @@
 /**
  * The usage ledger's cursor against a real Postgres with the migrations applied:
  * two runs that overlap freeze each hour once and compare each day once. Only a
- * real row lock shows that; the unit tests mock Prisma. ClickHouse and metering
- * are stubbed. Skipped unless TEST_DATABASE_URL is set:
+ * real row lock shows that; the unit tests mock Prisma. Also, the comparison's
+ * live side adds only the deleted-usage records applied within the day.
+ * ClickHouse and metering are stubbed. Skipped unless TEST_DATABASE_URL is set:
  *   TEST_DATABASE_URL=postgresql://... pnpm --filter traceroot-worker test db.test
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +73,7 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await prisma.usageHoursCursor.deleteMany({});
     await prisma.usageHour.deleteMany({ where: { projectId } });
+    await prisma.deletedUsageHour.deleteMany({ where: { workspaceId } });
     await prisma.workspace.upsert({
       where: { id: workspaceId },
       create: { id: workspaceId, name: workspaceId, billingPlan: "free" },
@@ -200,5 +202,82 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
     expect(mocks.live).toHaveBeenCalledTimes(4);
     const cursor = await prisma.usageHoursCursor.findUniqueOrThrow({ where: { id: 1 } });
     expect(cursor.comparedThrough).toEqual(day(4));
+  });
+
+  it("adds to the live side only the deleted-usage records applied within the day", async () => {
+    // Frozen through the 3rd, started on the 1st: only the 2nd is ready.
+    await prisma.usageHoursCursor.create({
+      data: { id: 1, startedAt: H0, frozenThrough: day(2) },
+    });
+    const usage = (meter: string, source: string, at: Date, quantity: number) => ({
+      workspaceId,
+      projectId,
+      meter,
+      source,
+      hourStart: at,
+      quantity,
+    });
+    await prisma.usageHour.createMany({
+      data: [usage("traces", "user", hour(24 + 3), 4), usage("spans", "agent", hour(24 + 23), 9)],
+    });
+    // The stored rows lack what a deletion removed: 2 of the traces, 5 of the spans.
+    mocks.logRepeats.mockResolvedValue([]);
+    mocks.live.mockResolvedValue({
+      traces: 2,
+      spans: 4,
+      detectorRuns: 0,
+      bySource: {
+        user: { traces: 2, spans: 0 },
+        detector: { traces: 0, spans: 0 },
+        agent: { traces: 0, spans: 4 },
+      },
+    });
+    const record = (
+      requestId: string,
+      state: string,
+      meter: string,
+      source: string,
+      at: Date,
+      quantity: number,
+      project = projectId,
+    ) => ({
+      requestId: `${requestId}_${suffix}`,
+      workspaceId,
+      projectId: project,
+      meter,
+      source,
+      hourStart: at,
+      quantity,
+      state,
+    });
+    await prisma.deletedUsageHour.createMany({
+      data: [
+        // Applied, in the day's first and last hours: added.
+        record("r_in", "applied", "traces", "user", hour(24), 2),
+        record("r_in", "applied", "spans", "agent", hour(24 + 23), 5),
+        // Pending: its rows may still be stored.
+        record("r_pending", "pending", "traces", "user", hour(24 + 5), 100),
+        record("r_pending", "pending", "spans", "agent", hour(24 + 5), 100),
+        // Applied, but in the hour before the day and the hour after it.
+        record("r_out", "applied", "traces", "user", hour(23), 1000),
+        record("r_out", "applied", "spans", "agent", hour(48), 1000),
+        // Applied within the day, for a project billing does not count.
+        record("r_other", "applied", "traces", "user", hour(24 + 3), 10_000, `${projectId}_x`),
+      ],
+    });
+
+    expect(await compareClosedDays([{ workspaceId, projectIds: [projectId] }], unlimited)).toBe(1);
+
+    const lines = (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith("[UsageLedger] daily day=2026-12-02"));
+    expect(lines).toEqual([
+      `[UsageLedger] daily day=2026-12-02 workspace=${workspaceId} ` +
+        "traces.user=4/4/0 traces.detector=0/0/0 traces.agent=0/0/0 " +
+        "spans.user=0/0/0 spans.detector=0/0/0 spans.agent=9/9/0 " +
+        "repeats=0/0 (ledger/live/diff; repeats traces/spans)",
+      "[UsageLedger] daily day=2026-12-02 done: 1 compared, 0 failed, 0 with a difference " +
+        "(workspaces)",
+    ]);
   });
 });

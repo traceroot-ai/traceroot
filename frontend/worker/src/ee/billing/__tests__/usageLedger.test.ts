@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => {
     })),
     logRepeats: vi.fn(async (_params: { start: Date; end: Date }) => [] as unknown[]),
     live: vi.fn(),
+    deleted: vi.fn(),
   };
 });
 
@@ -75,6 +76,10 @@ vi.mock("../clickhouse.js", async (importOriginal) => ({
   getUsageLogCounts: mocks.logCounts,
   getUsageLogRepeats: mocks.logRepeats,
   getWorkspaceUsageDetails: mocks.live,
+}));
+vi.mock("../deletedUsage.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../deletedUsage.js")>()),
+  getDeletedUsage: mocks.deleted,
 }));
 
 import {
@@ -115,6 +120,7 @@ beforeEach(() => {
   mocks.projectFindMany.mockResolvedValue([]);
   mocks.groupBy.mockResolvedValue([]);
   mocks.live.mockResolvedValue(live());
+  mocks.deleted.mockResolvedValue(deleted());
 });
 
 /** Metering's /usage/details answer: stored-row counts per source. */
@@ -129,6 +135,11 @@ function live(user: [number, number] = [0, 0], agent: [number, number] = [0, 0])
       agent: { traces: agent[0], spans: agent[1] },
     },
   };
+}
+
+/** getDeletedUsage's answer: the usage in the applied deleted-usage records, per source. */
+function deleted(user: [number, number] = [0, 0], agent: [number, number] = [0, 0]) {
+  return { ...live(user, agent), rcaRuns: 0 };
 }
 
 describe("floorToHour", () => {
@@ -450,6 +461,75 @@ describe("compareClosedDays", () => {
     expect(dailyLines()[0]).toContain(" spans.internal=0/1/-1 ");
   });
 
+  it("adds the deleted-usage records applied for the day to the live side, per source", async () => {
+    readyThrough("2026-12-03T00:00:00Z");
+    mocks.groupBy.mockResolvedValueOnce([
+      { projectId: "p1", meter: "traces", source: "user", _sum: { quantity: 5 } },
+      { projectId: "p1", meter: "spans", source: "user", _sum: { quantity: 20 } },
+      { projectId: "p2", meter: "spans", source: "agent", _sum: { quantity: 3 } },
+    ]);
+    mocks.live.mockResolvedValueOnce(live([4, 20], [0, 1]));
+    mocks.deleted.mockResolvedValueOnce(deleted([2, 0], [0, 2]));
+
+    await compareClosedDays([{ workspaceId: "ws1", projectIds: ["p1", "p2"] }], unlimited);
+
+    // Stored rows plus records: traces.user 4 + 2, spans.agent 1 + 2.
+    expect(dailyLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 workspace=ws1 " +
+        "traces.user=5/6/-1 traces.detector=0/0/0 traces.agent=0/0/0 " +
+        "spans.user=20/20/0 spans.detector=0/0/0 spans.agent=3/3/0 " +
+        "repeats=0/0 (ledger/live/diff; repeats traces/spans)",
+    ]);
+    // The records of the workspace's billed projects, for the day's hours.
+    expect(mocks.deleted).toHaveBeenCalledWith({
+      workspaceId: "ws1",
+      projectIds: ["p1", "p2"],
+      start: at("2026-12-02"),
+      end: at("2026-12-03"),
+      rcaStart: at("2026-12-02"),
+      rcaEnd: at("2026-12-03"),
+    });
+  });
+
+  it("reads each workspace's deleted-usage records before its stored rows", async () => {
+    readyThrough("2026-12-03T00:00:00Z");
+
+    await compareClosedDays(scopes, unlimited);
+
+    const order = [
+      ...mocks.deleted.mock.invocationCallOrder.map((n) => [n, "deleted"] as const),
+      ...mocks.live.mock.invocationCallOrder.map((n) => [n, "live"] as const),
+    ]
+      .sort(([a], [b]) => a - b)
+      .map(([, read]) => read);
+    expect(order).toEqual(["deleted", "live", "deleted", "live"]);
+  });
+
+  it("shows no difference for a day whose deletion the records cover", async () => {
+    readyThrough("2026-12-03T00:00:00Z");
+    mocks.groupBy.mockResolvedValueOnce([
+      { projectId: "p1", meter: "traces", source: "user", _sum: { quantity: 5 } },
+      { projectId: "p1", meter: "spans", source: "user", _sum: { quantity: 20 } },
+      { projectId: "p3", meter: "traces", source: "agent", _sum: { quantity: 1 } },
+    ]);
+    // ws1 deleted 2 traces and 8 spans of the day; ws2 its one trace.
+    mocks.live.mockResolvedValueOnce(live([3, 12])).mockResolvedValueOnce(live());
+    mocks.deleted
+      .mockResolvedValueOnce(deleted([2, 8]))
+      .mockResolvedValueOnce(deleted([0, 0], [1, 0]));
+
+    await compareClosedDays(scopes, unlimited);
+
+    expect(dailyLines()).toHaveLength(2);
+    expect(dailyLines()[0]).toContain(" traces.user=5/5/0 ");
+    expect(dailyLines()[0]).toContain(" spans.user=20/20/0 ");
+    expect(dailyLines()[1]).toContain(" traces.agent=1/1/0 ");
+    expect(doneLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 done: 2 compared, 0 failed, 0 with a difference " +
+        "(workspaces)",
+    ]);
+  });
+
   it("never logs a day another run claimed first", async () => {
     readyThrough("2026-12-03T00:00:00Z");
     mocks.findUnique.mockImplementationOnce(async () => {
@@ -503,6 +583,26 @@ describe("compareClosedDays", () => {
 
     expect(await compareClosedDays(scopes, unlimited)).toBe(1);
 
+    expect(dailyLines().map((line) => line.split(" ")[3])).toEqual(["workspace=ws2"]);
+    expect(console.error).toHaveBeenCalledWith(
+      "[UsageLedger] daily day=2026-12-02 workspace=ws1 comparison failed:",
+      expect.any(Error),
+    );
+    expect(doneLines()).toEqual([
+      "[UsageLedger] daily day=2026-12-02 done: 1 compared, 1 failed, 0 with a difference " +
+        "(workspaces)",
+    ]);
+  });
+
+  it("tallies a workspace whose deleted-usage records read fails as failed, and still claims the day", async () => {
+    readyThrough("2026-12-03T00:00:00Z");
+    mocks.deleted.mockRejectedValueOnce(new Error("postgres down"));
+
+    expect(await compareClosedDays(scopes, unlimited)).toBe(1);
+
+    expect(mocks.cursor.value?.comparedThrough).toEqual(at("2026-12-03"));
+    // ws1's stored rows are never read, so nothing half-read is compared.
+    expect(mocks.live.mock.calls.map(([p]) => p.projectIds)).toEqual([["p3"]]);
     expect(dailyLines().map((line) => line.split(" ")[3])).toEqual(["workspace=ws2"]);
     expect(console.error).toHaveBeenCalledWith(
       "[UsageLedger] daily day=2026-12-02 workspace=ws1 comparison failed:",

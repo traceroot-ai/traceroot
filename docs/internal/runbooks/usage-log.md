@@ -77,12 +77,15 @@ Postgres `usage_hours` and, once a day, logs one line per workspace for each clo
 [UsageLedger] daily day=2026-12-02 workspace=<id> traces.user=12/11/+1 ... spans.agent=3/3/0 repeats=1/0 (ledger/live/diff; repeats traces/spans)
 ```
 
-Each `meter.source` field is the ledger (the day's frozen hours), metering's stored rows
-over the same day (by `ch_create_time`, for the projects billing counts) and their
-difference. `repeats` sums, over the day's hours, the ids an hour counted although the log
-also holds them from before that hour's 24 h lookback: ids that came back after more than
-24 h, which the ledger counts again. It follows the freeze's hourly rule exactly, and looks
-for earlier sightings over the 61 days before the day: the log's 62-day TTL less one day.
+Each `meter.source` field is the ledger (the day's frozen hours), metering's side over the
+same day and their difference. Metering's side is the stored rows (by `ch_create_time`, for
+the projects billing counts) plus the usage that trace deletions removed from them: the
+`deleted_usage_hours` records applied for the day's hours, which billing adds back too.
+
+`repeats` sums, over the day's hours, the ids an hour counted although the log also holds
+them from before that hour's 24 h lookback: ids that came back after more than 24 h, which
+the ledger counts again. It follows the freeze's hourly rule exactly, and looks for earlier
+sightings over the 61 days before the day: the log's 62-day TTL less one day.
 
 The day ends with a tally of its workspaces:
 
@@ -158,8 +161,23 @@ of `spans`. Known categories, and how each shows:
 - **Trace rows with no spans** (traces only): the ledger takes trace ids from spans, so a
   trace row whose spans never arrived is counted by metering alone: `ledger` is null,
   `logged` is empty.
-- **Deletes**: the retention sweep, delete-by-user or a project deletion removed the
-  stored rows, and the log still holds them. `ledger = 1` and `stored_at` is null.
+- **Deletes**: the retention sweep or a project deletion removed the stored rows, and the
+  log still holds them. `ledger = 1` and `stored_at` is null. A delete-by-user shows the
+  same way in the query, which reads only stored rows, but its applied records count on
+  metering's side, so it adds no difference to the daily line.
+- **Deleted-usage records not applied yet**: a delete-by-user had removed the rows when the day
+  was compared, but its records were still `pending`, so metering's side counted neither.
+  The difference clears once the records are `applied`, but a compared day is never logged
+  again. To check it by hand, run the query above for the project and day: the deleted ids
+  show `ledger = 1` with `stored_at` null. Then, in Postgres, the project's
+  `deleted_usage_hours` records for the day's hours are `applied`, with an `applied_time`
+  after the day's `done` line, and their quantities add up to the difference.
+- **A deletion across midnight**: a deleted-usage record counts each id at the hour of its
+  newest stored row, while the ledger counts it at the hour it was first logged. When the
+  two fall on different days, such as a span resent after midnight or a trace whose spans
+  run past it, metering's side has the id on the later day and the ledger on the earlier
+  one. The two days show opposite differences of one, which cancel, as with a resend across
+  midnight.
 - **A resend across midnight**: a span logged just before midnight and resent just after
   is counted by the ledger on the first day, while the stored copy that survives carries the
   second day's `ch_create_time`. The first day shows `ledger = 1` with `stored_at` the next
