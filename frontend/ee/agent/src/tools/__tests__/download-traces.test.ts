@@ -107,4 +107,23 @@ describe("createDownloadTracesTool", () => {
       .mock.calls.find(([path]) => String(path).endsWith("/spans.jsonl"));
     expect(String(spansWrite?.[1])).toContain(pattern);
   });
+
+  it("reports a trace whose files could not be written as failed, not downloaded", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ name: "demo", spans: [] }) }),
+    );
+    vi.mocked(executor.writeFile).mockRejectedValueOnce(
+      new Error(
+        "Failed to write /workspace/traces/tid-1_demo/trace.jsonl: No space left on device",
+      ),
+    );
+
+    const tool = createDownloadTracesTool("proj-1", "user-1", executor);
+    const result = await tool.execute("call-1", { traceIds: ["tid-1"] });
+    const text = (result.content[0] as { text: string }).text;
+
+    expect(text).toContain("Downloaded 0/1 traces");
+    expect(text).toContain("✗ tid-1 — Error: Failed to write");
+  });
 });
