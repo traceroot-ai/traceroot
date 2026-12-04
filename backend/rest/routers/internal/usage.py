@@ -235,38 +235,45 @@ class UsageLogResponse(BaseModel):
     repeats: list[UsageLogRepeat] | None = None
 
 
+_IN_WINDOW = "recorded_at >= {start:String} AND recorded_at < {end:String}"
+
+
+def _logged(id_column: IdColumn, when: str) -> str:
+    """The (project, id) pairs logged ``when`` that were also logged in the window.
+
+    Cut down to the window's ids, so the set's size follows the window's volume
+    rather than the history's.
+    """
+    return f"""
+        SELECT project_id, {id_column}
+        FROM usage_log
+        WHERE {when}
+          AND (project_id, {id_column}) IN (
+              SELECT project_id, {id_column} FROM usage_log WHERE {_IN_WINDOW}
+          )
+    """
+
+
 def _new_ids(id_column: IdColumn) -> str:
     """The ids logged in [start, end) and not in [lookback, start), per project.
 
-    The exclusion set is cut down to ids that also appear in the window, so its
-    size follows the window's volume rather than the whole lookback's. An id
-    takes the source it was first logged with; every writer stamps one source
-    per id, so this only settles a tie that should not occur.
+    An id takes the source it was first logged with; every writer stamps one
+    source per id, so this only settles a tie that should not occur.
     """
+    in_lookback = "recorded_at >= {lookback:String} AND recorded_at < {start:String}"
     return f"""
         SELECT project_id, id, source
         FROM (
             SELECT project_id, {id_column} AS id, argMin(source, recorded_at) AS source
             FROM usage_log
-            WHERE recorded_at >= {{start:String}} AND recorded_at < {{end:String}}
+            WHERE {_IN_WINDOW}
             GROUP BY project_id, id
         )
-        WHERE (project_id, id) NOT IN (
-            SELECT project_id, {id_column}
-            FROM usage_log
-            WHERE recorded_at >= {{lookback:String}} AND recorded_at < {{start:String}}
-              AND (project_id, {id_column}) IN (
-                  SELECT project_id, {id_column}
-                  FROM usage_log
-                  WHERE recorded_at >= {{start:String}} AND recorded_at < {{end:String}}
-              )
-        )
+        WHERE (project_id, id) NOT IN ({_logged(id_column, in_lookback)})
     """
 
 
-def _first_seen_counts(
-    ch, id_column: IdColumn, window: dict[str, Any]
-) -> dict[tuple[str, str], int]:
+def _new_id_counts(ch, id_column: IdColumn, window: dict[str, Any]) -> dict[tuple[str, str], int]:
     """How many of ``_new_ids`` each project and source has."""
     result = ch.query(
         f"""
@@ -283,23 +290,14 @@ def _repeat_counts(ch, id_column: IdColumn, window: dict[str, Any]) -> dict[str,
     """How many of ``_new_ids`` each project's log also holds from before the lookback.
 
     It reads the log back as far as its TTL keeps it, which costs far more than
-    the window alone, so it runs only on request. The set it builds is again cut
-    down to the window's ids.
+    the window alone, so it runs only on request.
     """
+    before_lookback = "recorded_at < {lookback:String}"
     result = ch.query(
         f"""
         SELECT project_id, count() AS n
         FROM ({_new_ids(id_column)})
-        WHERE (project_id, id) IN (
-            SELECT project_id, {id_column}
-            FROM usage_log
-            WHERE recorded_at < {{lookback:String}}
-              AND (project_id, {id_column}) IN (
-                  SELECT project_id, {id_column}
-                  FROM usage_log
-                  WHERE recorded_at >= {{start:String}} AND recorded_at < {{end:String}}
-              )
-        )
+        WHERE (project_id, id) IN ({_logged(id_column, before_lookback)})
         GROUP BY project_id
         """,
         parameters=window,
@@ -339,8 +337,8 @@ async def get_usage_log_counts(
         "end": end_utc.strftime(fmt),
         "lookback": (start_utc - USAGE_LOG_LOOKBACK).strftime(fmt),
     }
-    traces = _first_seen_counts(ch, "trace_id", window)
-    spans = _first_seen_counts(ch, "span_id", window)
+    traces = _new_id_counts(ch, "trace_id", window)
+    spans = _new_id_counts(ch, "span_id", window)
     response = UsageLogResponse(
         counts=[
             UsageLogCount(

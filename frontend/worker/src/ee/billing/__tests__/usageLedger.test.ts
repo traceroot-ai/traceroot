@@ -70,7 +70,8 @@ vi.mock("@traceroot/core", () => {
     },
   };
 });
-vi.mock("../clickhouse.js", () => ({
+vi.mock("../clickhouse.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../clickhouse.js")>()),
   getUsageLogCounts: mocks.logCounts,
   getWorkspaceUsageDetails: mocks.live,
 }));

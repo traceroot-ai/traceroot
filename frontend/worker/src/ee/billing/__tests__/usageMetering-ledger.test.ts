@@ -30,8 +30,8 @@ vi.mock("@traceroot/core", async () => ({
 }));
 vi.mock("../clickhouse.js", () => ({ getWorkspaceUsageDetails: mocks.query }));
 vi.mock("../usageNotifications.js", () => ({ runUsageQuotaNotifications: mocks.notify }));
-vi.mock("../usageLedger.js", () => ({
-  isUsageLedgerEnabled: () => process.env.USAGE_LEDGER_ENABLED === "true",
+vi.mock("../usageLedger.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../usageLedger.js")>()),
   runUsageLedger: mocks.runLedger,
 }));
 

@@ -157,6 +157,7 @@ model UsageHour {
 
   @@id([projectId, meter, source, hourStart])
   @@index([workspaceId, hourStart], map: "ix_usage_hours_workspace_hour")
+  @@index([hourStart], map: "ix_usage_hours_hour") // the daily comparison reads every project's day
   @@map("usage_hours")
 }
 

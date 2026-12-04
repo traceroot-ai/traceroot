@@ -17,6 +17,7 @@ import { prisma } from "@traceroot/core";
 import {
   getUsageLogCounts,
   getWorkspaceUsageDetails,
+  USAGE_SOURCES,
   type UsageLogCount,
   type UsageLogRepeat,
 } from "./clickhouse.js";
@@ -24,7 +25,7 @@ import {
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 /** How long after an hour ends before it is frozen, for inserts still in flight. */
-export const SETTLE_MS = 10 * 60 * 1000;
+const SETTLE_MS = 10 * 60 * 1000;
 /** Hours frozen per run at most, oldest first, so a long outage catches up over several runs. */
 export const MAX_HOURS_PER_RUN = 24;
 /**
@@ -35,22 +36,23 @@ export const MAX_HOURS_PER_RUN = 24;
  */
 export const MAX_FREEZE_AGE_MS = 61 * DAY_MS;
 /** Every ledger request is aborted after this, so one slow read cannot hold up the worker. */
-export const LEDGER_REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
+const LEDGER_REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 /**
  * The ledger phase's wall-clock budget, freeze and comparison together. It is
  * checked between units of work (an hour frozen, a workspace compared), so a
  * phase can overrun it by one unit at most, and the next run resumes.
  */
-export const LEDGER_BUDGET_MS = 10 * 60 * 1000;
+const LEDGER_BUDGET_MS = 10 * 60 * 1000;
 /**
  * The reader looks 24 hours back for ids it has already seen, so the log needs
  * a full day of history before a day's counts mean what metering's do. Only days
  * that start at least this long after the freeze started are compared.
  */
-export const COMPARE_AFTER_START_MS = DAY_MS;
+const COMPARE_AFTER_START_MS = DAY_MS;
 const CURSOR_ID = 1;
-const SOURCES = ["user", "detector", "agent"] as const;
+const CURSOR_FIELDS = { startedAt: true, frozenThrough: true, comparedThrough: true } as const;
 const METERS = ["traces", "spans"] as const;
+type Meter = (typeof METERS)[number];
 
 export function isUsageLedgerEnabled(): boolean {
   return process.env.USAGE_LEDGER_ENABLED === "true";
@@ -71,7 +73,7 @@ export function floorToHour(date: Date): Date {
 type UsageHourRow = {
   workspaceId: string;
   projectId: string;
-  meter: "traces" | "spans";
+  meter: Meter;
   source: string;
   hourStart: Date;
   quantity: number;
@@ -91,7 +93,7 @@ export function toUsageHourRows(
   for (const count of counts) {
     const workspaceId = workspaceOf.get(count.projectId);
     if (!workspaceId) continue;
-    for (const meter of ["traces", "spans"] as const) {
+    for (const meter of METERS) {
       const quantity = count[meter];
       if (quantity > 0) {
         rows.push({
@@ -131,7 +133,7 @@ async function readCursor(now: Date) {
   });
   return prisma.usageHoursCursor.findUniqueOrThrow({
     where: { id: CURSOR_ID },
-    select: { startedAt: true, frozenThrough: true, comparedThrough: true },
+    select: CURSOR_FIELDS,
   });
 }
 
@@ -217,7 +219,11 @@ export function nextDayToCompare(cursor: Cursor): Date | null {
   return dayMs + DAY_MS <= cursor.frozenThrough.getTime() ? new Date(dayMs) : null;
 }
 
-type MeterCounts = Record<(typeof METERS)[number], Record<string, number>>;
+type MeterCounts = Record<Meter, Record<string, number>>;
+
+function isMeter(meter: string): meter is Meter {
+  return (METERS as readonly string[]).includes(meter);
+}
 
 function emptyCounts(): MeterCounts {
   return { traces: {}, spans: {} };
@@ -232,9 +238,9 @@ async function ledgerByProject(day: Date, dayEnd: Date): Promise<Map<string, Met
   });
   const byProject = new Map<string, MeterCounts>();
   for (const row of rows) {
-    if (row.meter !== "traces" && row.meter !== "spans") continue;
+    if (!isMeter(row.meter)) continue;
     const counts = byProject.get(row.projectId) ?? emptyCounts();
-    counts[row.meter][row.source] = (counts[row.meter][row.source] ?? 0) + (row._sum.quantity ?? 0);
+    counts[row.meter][row.source] = row._sum.quantity ?? 0;
     byProject.set(row.projectId, counts);
   }
   return byProject;
@@ -267,7 +273,7 @@ function dayLabel(day: Date): string {
  * than 24 h. Differences are not categorised here; the runbook's reconciliation
  * query lists the ids behind one.
  */
-export function formatDailyLine(params: {
+function formatDailyLine(params: {
   day: Date;
   workspaceId: string;
   ledger: MeterCounts;
@@ -278,7 +284,7 @@ export function formatDailyLine(params: {
   const { ledger, live } = params;
   const sources = [
     ...new Set([
-      ...SOURCES,
+      ...USAGE_SOURCES,
       ...Object.keys(ledger.traces),
       ...Object.keys(ledger.spans),
       ...Object.keys(live),
@@ -383,10 +389,11 @@ export async function compareClosedDays(scopes: LedgerScope[], budget: Budget): 
   for (;;) {
     const cursor = await prisma.usageHoursCursor.findUnique({
       where: { id: CURSOR_ID },
-      select: { startedAt: true, frozenThrough: true, comparedThrough: true },
+      select: CURSOR_FIELDS,
     });
-    const day = cursor && nextDayToCompare(cursor);
-    if (!cursor || !day) return compared;
+    if (!cursor) return compared;
+    const day = nextDayToCompare(cursor);
+    if (!day) return compared;
     if (budget.expired()) {
       console.log(`[UsageLedger] time budget spent; comparing resumes at ${dayLabel(day)}`);
       return compared;
@@ -427,18 +434,14 @@ export async function runUsageLedger(
   phaseRunning = true;
   const startedMs = Date.now();
   try {
-    let frozen = 0;
-    let compared = 0;
-    try {
-      frozen = await freezeUsageHours(now, budget);
-    } catch (error) {
+    const frozen = await freezeUsageHours(now, budget).catch((error) => {
       console.error("[UsageLedger] freeze failed:", error);
-    }
-    try {
-      compared = await compareClosedDays(scopes, budget);
-    } catch (error) {
+      return 0;
+    });
+    const compared = await compareClosedDays(scopes, budget).catch((error) => {
       console.error("[UsageLedger] daily comparison failed:", error);
-    }
+      return 0;
+    });
     console.log(
       `[UsageLedger] phase done in ${Date.now() - startedMs} ms: ` +
         `froze ${frozen} hour(s), compared ${compared} day(s)`,

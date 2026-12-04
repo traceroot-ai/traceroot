@@ -35,7 +35,7 @@ import {
 import { getWorkspaceUsageDetails } from "./clickhouse.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
-import { isUsageLedgerEnabled, runUsageLedger, type LedgerScope } from "./usageLedger.js";
+import { isUsageLedgerEnabled, runUsageLedger } from "./usageLedger.js";
 
 const FAR_FUTURE_END = new Date("2100-01-01T00:00:00Z");
 
@@ -88,18 +88,12 @@ export async function runBillingJob(): Promise<void> {
       console.warn("[Billing] Stripe not configured, skipping Stripe updates");
     }
 
-    // Usage ledger, in shadow: each workspace's project scope is collected while
-    // it is billed, and the ledger runs once every workspace has been, so it can
-    // neither delay nor change a bill.
-    const ledgerScopes: LedgerScope[] | undefined = isUsageLedgerEnabled() ? [] : undefined;
-
     for (const workspace of workspaces) {
       try {
         await processWorkspace(workspace, {
           now,
           allTimeStart,
           stripeClient,
-          ledgerScopes,
         });
       } catch (error) {
         console.error(`[Billing] Error processing workspace ${workspace.id}:`, error);
@@ -108,15 +102,31 @@ export async function runBillingJob(): Promise<void> {
 
     console.log("[Billing] Job completed successfully");
 
-    // After billing's own log line, so billing's duration excludes the ledger
-    // phase, which logs its own. It never throws.
-    if (ledgerScopes) {
-      await runUsageLedger(now, ledgerScopes);
+    // Usage ledger, in shadow: once every workspace is billed, so it can neither
+    // delay nor change a bill, and after billing's log line, so billing's
+    // duration excludes it. It reads the same projects billing did.
+    if (isUsageLedgerEnabled()) {
+      await runUsageLedger(
+        now,
+        workspaces.map((w) => ({ workspaceId: w.id, projectIds: billedProjectIds(w) })),
+      );
     }
   } catch (error) {
     console.error("[Billing] Job failed:", error);
     throw error;
   }
+}
+
+/** The projects whose usage a workspace is billed for. */
+function billedProjectIds(workspace: {
+  billingPlan: string;
+  projects: { id: string; deleteTime: Date | null; freeQuotaEligible: boolean }[];
+}): string[] {
+  const isFreePlan = workspace.billingPlan === PlanType.FREE;
+  // Eligible projects remain in free-plan accounting after soft deletion.
+  return workspace.projects
+    .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
+    .map((p) => p.id);
 }
 
 async function processWorkspace(
@@ -140,16 +150,11 @@ async function processWorkspace(
     now: Date;
     allTimeStart: Date;
     stripeClient: Stripe | null;
-    ledgerScopes?: LedgerScope[];
   },
 ): Promise<void> {
   const plan = workspace.billingPlan as PlanType;
   const isFreePlan = plan === PlanType.FREE;
-  // Eligible projects remain in free-plan accounting after soft deletion.
-  const projectIds = workspace.projects
-    .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
-    .map((p) => p.id);
-  ctx.ledgerScopes?.push({ workspaceId: workspace.id, projectIds });
+  const projectIds = billedProjectIds(workspace);
 
   // =========================================================================
   // 1. Query event usage (traces + spans + detector runs) from ClickHouse

@@ -29,3 +29,6 @@ CREATE TABLE "usage_hours_cursor" (
 
 -- CreateIndex
 CREATE INDEX "ix_usage_hours_workspace_hour" ON "usage_hours"("workspace_id", "hour_start");
+
+-- CreateIndex
+CREATE INDEX "ix_usage_hours_hour" ON "usage_hours"("hour_start");

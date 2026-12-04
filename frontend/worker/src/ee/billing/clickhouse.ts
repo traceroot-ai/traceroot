@@ -39,8 +39,11 @@ async function internalApiRequest<T>(
   return response.json() as Promise<T>;
 }
 
+/** The writers a span or trace is billed under, in the order usage is shown. */
+export const USAGE_SOURCES = ["user", "detector", "agent"] as const;
+
 export type SourceBreakdown = Record<
-  "user" | "detector" | "agent",
+  (typeof USAGE_SOURCES)[number],
   { traces: number; spans: number }
 >;
 
@@ -101,17 +104,12 @@ export type UsageLogCount = {
 };
 
 /** Of the ids counted for a project, those the log also holds from before the lookback. */
-export type UsageLogRepeat = {
-  projectId: string;
-  traces: number;
-  spans: number;
-};
+export type UsageLogRepeat = Omit<UsageLogCount, "source">;
 
 /**
  * New traces and spans per project and source in [start, end), read from the
  * append-only usage log. An id counts unless the log already holds it from the
- * 24 hours before `start`. Deletes never touch the log, so a past window's
- * answer does not shrink. With `repeats`, it also returns how many of those ids
+ * 24 hours before `start`. With `repeats`, it also returns how many of those ids
  * the log holds from before the lookback (a heavier read); otherwise `repeats`
  * is null.
  */
