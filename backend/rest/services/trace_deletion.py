@@ -23,7 +23,11 @@ counts: deleting it takes its signal links, so nothing restarts it). Then it del
 in dependency order: the ClickHouse sources; once the detector runs and findings are
 gone, the RCAs, signal hits and labels in one Postgres transaction, with the RCA
 sessions' text blanked (their token and cost columns stay, since billing reads them);
-and ``signal_assignments`` last.
+and ``signal_assignments`` last. Until the Postgres step, a table is done once the rows
+the count saw are gone; from then on, every row of the set written up to that step must
+be gone too, so a row outlives the request only if it is written after the Postgres
+step. A row written between the count and that step is deleted without being recorded,
+which can only lower billed usage.
 
 Each tick does a bounded amount of work, under a Postgres advisory lock so ticks from
 several replicas never interleave, and submits at most one ClickHouse mutation per
@@ -471,9 +475,9 @@ def _event_records(
     return dict(records)
 
 
-def _remaining(ch: ClickHouseClient, r: Request, table: str) -> list[str]:
-    """Up to ``DELETE_CHUNK`` of the set's traces that still have rows written by the count."""
-    at = _aware(r.counted_at)
+def _remaining(ch: ClickHouseClient, r: Request, table: str, cutoff: datetime) -> list[str]:
+    """Up to ``DELETE_CHUNK`` of the set's traces that still have rows written by ``cutoff``."""
+    at = _aware(cutoff)
     for ids in chunks(r.trace_ids):
         result = ch.query(
             f"SELECT DISTINCT trace_id FROM {table} WHERE {_IN_CHUNK} "
@@ -489,17 +493,20 @@ def _drive(
     ch: ClickHouseClient,
     r: Request,
     table: str,
+    cutoff: datetime,
     busy: dict[str, str],
     submitted: set[str],
     warned: set[str],
 ) -> bool:
-    """Whether the set's rows in ``table`` are gone; if not, submit a delete when allowed.
+    """Whether the set's rows in ``table`` written by ``cutoff`` are gone.
 
-    A table with a mutation still running, or one already submitted this tick, gets
-    nothing new; its rows are deleted on a later tick. A busy table is logged once per
-    tick, through ``warned``, however many requests wait on it.
+    If not, it submits a delete when allowed; the delete has no time bound, so it takes
+    later rows of those traces too. A table with a mutation still running, or one
+    already submitted this tick, gets nothing new; its rows are deleted on a later tick.
+    A busy table is logged once per tick, through ``warned``, however many requests
+    wait on it.
     """
-    remaining = _remaining(ch, r, table)
+    remaining = _remaining(ch, r, table, cutoff)
     if not remaining:
         return True
     if table in busy:
@@ -539,15 +546,26 @@ def _apply(conn, r: Request, meter: str, now: datetime) -> None:
 
 
 def _delete(conn, ch: ClickHouseClient, r: Request, now: datetime, busy, submitted, warned) -> Step:
-    done = {table: _drive(ch, r, table, busy, submitted, warned) for table in SOURCE_TABLES}
+    counted = _aware(r.counted_at)
+    # Until the Postgres step, a table is done once the rows the count saw are gone.
+    # From then on, every row written up to that step must be gone too: a row written
+    # after the count, by a retried ingest say, would otherwise outlive the request.
+    cutoff = counted if r.postgres_at is None else max(counted, _aware(r.postgres_at))
+    done = {t: _drive(ch, r, t, cutoff, busy, submitted, warned) for t in SOURCE_TABLES}
     for table, meter in METER_OF.items():
-        if done[table]:
+        # A meter's records cover its rows up to counted_at, so they apply once those
+        # are gone, whatever later rows the delete still waits on. A row resent under
+        # an id already counted is counted again until that later delete removes it.
+        if done[table] or (cutoff > counted and not _remaining(ch, r, table, counted)):
             _apply(conn, r, meter, now)
     if not (done["detector_runs"] and done["detector_findings"]):
         return "deleting"
-    if r.postgres_at is None and not _delete_postgres(conn, r, now):
-        return "deferred"
-    if not _drive(ch, r, LAST_TABLE, busy, submitted, warned) or not all(done.values()):
+    if r.postgres_at is None:
+        if not _delete_postgres(conn, r, now):
+            return "deferred"
+        # Every table is checked again from the next tick, against the new cutoff.
+        return "deleting"
+    if not _drive(ch, r, LAST_TABLE, cutoff, busy, submitted, warned) or not all(done.values()):
         return "deleting"
     _finish(conn, r, now)
     return "done"
@@ -621,12 +639,15 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
         )
         labels = cur.rowcount
 
+        # Read from the wall clock just before the step commits, like counted_at: every
+        # row of the set written up to this time must be gone before the request is done.
+        postgres_at = _naive(max(now, datetime.now(UTC)))
         cur.execute(
             "UPDATE trace_deletions SET postgres_at=%s, finding_ids=%s, session_ids=%s, "
             "update_time=%s WHERE id=%s",
-            (stamp, finding_ids, sessions, stamp, r.id),
+            (postgres_at, finding_ids, sessions, postgres_at, r.id),
         )
-    r.postgres_at, r.finding_ids, r.session_ids = stamp, finding_ids, sessions
+    r.postgres_at, r.finding_ids, r.session_ids = postgres_at, finding_ids, sessions
     logger.info(
         "trace deletion %s deleted %d RCAs, %d signal hits and %d labels, "
         "and blanked %d RCA sessions",

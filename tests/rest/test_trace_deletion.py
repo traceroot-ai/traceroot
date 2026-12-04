@@ -139,7 +139,7 @@ class TestDrive:
         ch = FakeClickHouse()
         submitted: set[str] = set()
 
-        assert _drive(ch, _request(), "spans", {}, submitted, set()) is True
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, submitted, set()) is True
 
         assert ch.commands == [] and submitted == set()
         [(sql, parameters)] = ch.queries
@@ -156,7 +156,7 @@ class TestDrive:
         ch = FakeClickHouse()
         counted_at = COUNTED_AT.replace(microsecond=123456)
 
-        _drive(ch, _request(counted_at=counted_at), "spans", {}, set(), set())
+        _drive(ch, _request(counted_at=counted_at), "spans", counted_at, {}, set(), set())
 
         [(sql, parameters)] = ch.queries
         _, bound = bind_query(sql, parameters, UTC)
@@ -165,7 +165,7 @@ class TestDrive:
     def test_reads_the_detector_tables_by_their_timestamp(self):
         ch = FakeClickHouse()
 
-        _drive(ch, _request(), "detector_runs", {}, set(), set())
+        _drive(ch, _request(), "detector_runs", COUNTED_AT, {}, set(), set())
 
         assert "timestamp <= {at:DateTime64(6)}" in ch.queries[0][0]
 
@@ -173,7 +173,7 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
         submitted: set[str] = set()
 
-        assert _drive(ch, _request(), "spans", {}, submitted, set()) is False
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, submitted, set()) is False
 
         assert ch.commands == [(DELETE_SPANS, {"p": "p1", "ids": ["t2"]})]
         assert submitted == {"spans"}
@@ -183,7 +183,7 @@ class TestDrive:
         last = ids[-1]
         ch = FakeClickHouse({"FROM spans": lambda p: [(last,)] if last in p["ids"] else []})
 
-        assert _drive(ch, _request(trace_ids=ids), "spans", {}, set(), set()) is False
+        assert _drive(ch, _request(trace_ids=ids), "spans", COUNTED_AT, {}, set(), set()) is False
 
         assert [len(p["ids"]) for _, p in ch.queries] == [DELETE_CHUNK, 1]
         assert ch.commands == [(DELETE_SPANS, {"p": "p1", "ids": [last]})]
@@ -192,7 +192,7 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
         with caplog.at_level("WARNING", logger="rest.services.trace_deletion"):
-            done = _drive(ch, _request(), "spans", {"spans": ""}, set(), set())
+            done = _drive(ch, _request(), "spans", COUNTED_AT, {"spans": ""}, set(), set())
 
         assert done is False and ch.commands == []
         assert "spans" in caplog.text
@@ -201,7 +201,15 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
         with caplog.at_level("ERROR", logger="rest.services.trace_deletion"):
-            done = _drive(ch, _request(), "spans", {"spans": "Memory limit exceeded"}, set(), set())
+            done = _drive(
+                ch,
+                _request(),
+                "spans",
+                COUNTED_AT,
+                {"spans": "Memory limit exceeded"},
+                set(),
+                set(),
+            )
 
         assert done is False and ch.commands == []
         assert [r.levelname for r in caplog.records] == ["ERROR"]
@@ -213,7 +221,7 @@ class TestDrive:
 
         with caplog.at_level("WARNING", logger="rest.services.trace_deletion"):
             for request_id in ("del-1", "del-2", "del-3"):
-                _drive(ch, _request(id=request_id), "spans", busy, set(), warned)
+                _drive(ch, _request(id=request_id), "spans", COUNTED_AT, busy, set(), warned)
 
         assert len(caplog.records) == 1
         assert warned == {"spans"}
@@ -221,7 +229,7 @@ class TestDrive:
     def test_submits_at_most_one_delete_per_table_in_a_tick(self):
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
-        assert _drive(ch, _request(), "spans", {}, {"spans"}, set()) is False
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, {"spans"}, set()) is False
 
         assert ch.commands == []
 
@@ -377,6 +385,17 @@ class TestSettled:
         assert "detector_rcas" in rca_sql and rca_params[1] == ["f1"]
 
 
+# When the Postgres step ran, and rows written either side of it, around the count.
+POSTGRES_AT = COUNTED_AT + timedelta(minutes=10)
+SINCE_COUNT = COUNTED_AT + timedelta(minutes=5)
+SINCE_POSTGRES = POSTGRES_AT + timedelta(minutes=5)
+
+
+def _row_written_at(written):
+    """A ClickHouse table holding one row of ``t1``, written at ``written``."""
+    return lambda p: [("t1",)] if p["at_64"] >= _aware(written) else []
+
+
 class TestDelete:
     """The order a deleting request moves through its tables and its Postgres rows."""
 
@@ -429,10 +448,17 @@ class TestDelete:
         assert step == "deferred"
         assert not self._read(ch, "signal_assignments") and steps.finished == []
 
-    def test_drives_signal_assignments_once_the_postgres_rows_are_gone(self, steps):
-        step, ch = self._run("signal_assignments")
+    def test_the_tick_that_deletes_the_postgres_rows_ends_there(self, steps):
+        """Every table is checked again from the next tick, against the new cutoff."""
+        step, ch = self._run()
 
         assert steps.postgres == ["del-1"]
+        assert step == "deleting" and steps.finished == []
+        assert not self._read(ch, "signal_assignments")
+
+    def test_drives_signal_assignments_once_the_postgres_rows_are_gone(self, steps):
+        step, ch = self._run("signal_assignments", postgres_at=POSTGRES_AT)
+
         assert step == "deleting"
         assert [sql.split(" WHERE ")[0] for sql, _ in ch.commands] == [
             "ALTER TABLE signal_assignments DELETE"
@@ -446,16 +472,104 @@ class TestDelete:
 
     @pytest.mark.parametrize("table", ["traces", "spans", "signal_assignments"])
     def test_is_not_done_while_any_table_has_rows(self, steps, table):
-        step, _ = self._run(table)
+        step, _ = self._run(table, postgres_at=POSTGRES_AT)
 
         assert step == "deleting" and steps.finished == []
+        # The row is one the count saw, so its meter's records stay pending.
+        assert table not in steps.applied
 
     def test_is_done_once_every_table_is_done(self, steps):
-        step, _ = self._run()
+        step, _ = self._run(postgres_at=POSTGRES_AT)
 
         assert step == "done"
         assert steps.applied == ["traces", "spans", "detector_runs"]
         assert steps.finished == ["del-1"]
+
+    @staticmethod
+    def _cutoffs(ch, table):
+        return [p["at_64"] for sql, p in ch.queries if f"FROM {table} " in sql]
+
+    def test_before_the_postgres_step_the_cutoff_is_the_count(self, steps):
+        ch = FakeClickHouse({"FROM detector_runs ": _row_written_at(SINCE_COUNT)})
+
+        step = trace_deletion._delete(MagicMock(), ch, _request(), NOW, {}, set(), set())
+
+        assert {p["at_64"] for _, p in ch.queries} == {_aware(COUNTED_AT)}
+        assert ch.commands == []
+        assert steps.postgres == ["del-1"] and step == "deleting"
+
+    def test_after_the_postgres_step_a_row_written_since_the_count_must_go(self, steps):
+        ch = FakeClickHouse({"FROM traces ": _row_written_at(SINCE_COUNT)})
+        r = _request(postgres_at=POSTGRES_AT)
+
+        step = trace_deletion._delete(MagicMock(), ch, r, NOW, {}, set(), set())
+
+        assert step == "deleting" and steps.finished == []
+        assert ch.commands == [
+            (
+                "ALTER TABLE traces DELETE WHERE project_id = {p:String} "
+                "AND trace_id IN {ids:Array(String)}",
+                {"p": "p1", "ids": ["t1"]},
+            )
+        ]
+        # The rows the count recorded are gone, so the traces records still apply.
+        assert self._cutoffs(ch, "traces") == [_aware(POSTGRES_AT), _aware(COUNTED_AT)]
+        assert steps.applied == ["traces", "spans", "detector_runs"]
+
+    def test_a_row_written_after_the_postgres_step_does_not_hold_the_request(self, steps):
+        ch = FakeClickHouse({"FROM traces ": _row_written_at(SINCE_POSTGRES)})
+
+        step = trace_deletion._delete(
+            MagicMock(), ch, _request(postgres_at=POSTGRES_AT), NOW, {}, set(), set()
+        )
+
+        assert step == "done" and steps.finished == ["del-1"]
+        assert ch.commands == []
+
+    def test_the_cutoff_never_moves_before_the_count(self, steps):
+        """A Postgres step within the count's clock margin keeps the count's cutoff."""
+        ch = FakeClickHouse()
+        r = _request(postgres_at=COUNTED_AT - timedelta(seconds=30))
+
+        trace_deletion._delete(MagicMock(), ch, r, NOW, {}, set(), set())
+
+        assert {p["at_64"] for _, p in ch.queries} == {_aware(COUNTED_AT)}
+
+
+class TestDeletePostgres:
+    @staticmethod
+    def _conn():
+        conn = MagicMock()
+        _pg_cursor(conn).fetchone.return_value = None  # no RCA in flight
+        _pg_cursor(conn).rowcount = 0
+        return conn
+
+    @staticmethod
+    def _postgres_at(conn):
+        [update] = [
+            c.args
+            for c in _pg_cursor(conn).execute.call_args_list
+            if c.args[0].startswith("UPDATE trace_deletions")
+        ]
+        return update[1][0]
+
+    def test_stamps_the_step_from_the_wall_clock_as_it_commits(self):
+        conn = self._conn()
+        r = _request()
+        before = datetime.now(UTC).replace(tzinfo=None)
+
+        assert trace_deletion._delete_postgres(conn, r, datetime(2026, 1, 1, tzinfo=UTC))
+
+        postgres_at = self._postgres_at(conn)
+        assert postgres_at >= before and postgres_at.tzinfo is None
+        assert r.postgres_at == postgres_at
+
+    def test_keeps_a_tick_time_later_than_the_clock(self):
+        conn = self._conn()
+
+        trace_deletion._delete_postgres(conn, _request(), datetime(2099, 1, 1, tzinfo=UTC))
+
+        assert self._postgres_at(conn) == datetime(2099, 1, 1)
 
 
 class TestCount:
