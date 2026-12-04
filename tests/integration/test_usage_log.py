@@ -122,7 +122,7 @@ def test_deleting_spans_leaves_the_log_unchanged(gateway):
 
 
 def test_re_inserted_history_is_not_logged(gateway):
-    """A rebuild copies rows with their original ch_create_time; that is not new usage."""
+    """A rebuild keeps each row's original ch_create_time; it was logged when it first arrived."""
     project = "it_usage_log_history"
     old = _span(project, "old", "t-old", _now() - timedelta(days=40))
     old["ch_create_time"] = _now() - timedelta(days=2)

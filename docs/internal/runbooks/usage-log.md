@@ -3,17 +3,18 @@
 ClickHouse migration `019_create_usage_log.sql` adds `usage_log`, an append-only record of
 every span's ids, and `usage_log_mv`, the materialized view that fills it on every insert
 into `spans`. Nothing reads the log until the billing worker's usage ledger is turned on,
-but the view runs on the ingest path from the first deploy that carries 019: every image
-shares one tag and the ClickHouse migration job runs on every deploy, so 019 reaches an
-environment with its next routine deploy, whatever any flag says.
+but the view runs on the ingest path from the first deploy that carries 019: the chart's
+ClickHouse migration job runs on every deploy and no flag gates it, so 019 is applied with
+the next deploy of a release that contains it.
 
 Deploy 019 to any environment only from `main`, and never renumber it once an environment
 has applied it: goose would then refuse or skip a migration on the next deploy.
 
 ## Watch the first deploy that carries 019
 
-Hold production image bumps past the merge of 019 until staging has had 24 hours of
-healthy ingest with it. On the production deploy itself, watch for the first hours:
+Roll 019 out to a lower-traffic deployment first, and give it 24 hours of healthy ingest
+there before any other deployment takes it. On each deployment's first deploy that carries
+it, watch for the first hours:
 
 1. The ingest error rate and span insert latency: unchanged from the hours before.
 2. Parts in the log: a steady count, not a climb toward the "too many parts" limit.
@@ -43,7 +44,7 @@ behind `stored` is the sign of that, and calls for the steps below.
 
 ## Disable
 
-Run as the ClickHouse admin account, with the on-call engineer's approval in production:
+Run as the ClickHouse admin account, with the deployment owner's approval:
 
 ```sql
 DROP VIEW IF EXISTS usage_log_mv
