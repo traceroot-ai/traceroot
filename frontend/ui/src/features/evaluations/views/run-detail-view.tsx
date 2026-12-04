@@ -3,7 +3,7 @@
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import * as React from "react";
 import Link from "next/link";
-import { Plus, RefreshCw, Search } from "lucide-react";
+import { Loader2, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
@@ -15,7 +15,6 @@ import { useTrace } from "@/features/traces/hooks";
 import type { Span, TraceDetail } from "@/types/api";
 import type { SpanKind, SpanStatus } from "@traceroot/core";
 import { ApiError } from "@/lib/api/errors";
-import { cn } from "@/lib/utils";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { useEvaluationRun } from "../hooks";
 import { SaveTestCaseDrawer } from "../components/trace-integration";
@@ -206,8 +205,22 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   // the same failed query and shows its own error. While the trace is merely loading,
   // the real panel stays mounted with its own loading state, so navigating between
   // results updates in place instead of re-animating the slide-in.
-  const traceMissing =
+  const notFound =
     !!realTraceId && realTrace.error instanceof ApiError && realTrace.error.status === 404;
+  // Fetching a trace that never loaded again (Try again, stepping back to its result,
+  // refocusing the window) clears its 404 and leaves it loading until the answer
+  // arrives. A trace already found missing keeps its saved result and the button
+  // through that check, instead of dropping to the panel's loading state.
+  const [missingTraceIds, setMissingTraceIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  React.useEffect(() => {
+    if (notFound && realTraceId && !missingTraceIds.has(realTraceId)) {
+      setMissingTraceIds((ids) => new Set(ids).add(realTraceId));
+    }
+  }, [notFound, realTraceId, missingTraceIds]);
+  const traceMissing =
+    notFound || (!!realTraceId && missingTraceIds.has(realTraceId) && realTrace.isLoading);
   const useRealTrace = !!realTraceId && !traceMissing;
 
   // Reconstructed eval-shaped trace — the labeled fallback.
@@ -332,11 +345,10 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
                       disabled={realTrace.isFetching}
                       onClick={() => void realTrace.refetch()}
                     >
-                      <RefreshCw
-                        className={cn("h-3.5 w-3.5", realTrace.isFetching && "animate-spin")}
-                        aria-hidden
-                      />
-                      Retry
+                      {realTrace.isFetching && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      )}
+                      Try again
                     </Button>
                   )
                 : undefined
@@ -345,7 +357,7 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
             useRealTrace ? null : (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1 text-xs text-warning">
                 {traceMissing
-                  ? "Reconstructed — this result's trace is unavailable. It may have expired under the project's retention policy or may not have arrived yet."
+                  ? "Reconstructed — this result's trace has expired or isn't ingested yet"
                   : "Reconstructed — no telemetry was emitted for this result"}
               </span>
             )

@@ -9,7 +9,7 @@
  *
  * TraceViewerPanel is stubbed to a prop recorder (it's a heavy component) and the
  * real-trace probe (useTrace) is controllable per trace id, so we assert the branch,
- * not the panel. One test runs the real probe against a stubbed backend instead.
+ * not the panel. The last group runs the real probe against a stubbed backend instead.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -70,6 +70,8 @@ vi.mock("@/features/traces/hooks", async (importOriginal) => {
 
 // Record TraceViewerPanel props instead of mounting the real (heavy) panel.
 let lastPanel: { traceId?: string; override?: boolean; headerId?: string } = {};
+/** Every trace id the panel was rendered with, in order. */
+let panelIds: string[] = [];
 vi.mock("@/features/traces/components", () => ({
   TraceViewerPanel: (props: {
     traceId: string;
@@ -82,6 +84,7 @@ vi.mock("@/features/traces/components", () => ({
     spanHeaderAction?: (selection: { type: "trace" }) => React.ReactNode;
     spanExtraTags?: (selection: { type: "trace" }) => React.ReactNode;
   }) => {
+    panelIds.push(props.traceId);
     lastPanel = {
       traceId: props.traceId,
       override: !!props.traceOverride,
@@ -184,12 +187,28 @@ function makeResult(
 
 /** The trace endpoint's answer for each trace id; one with none is not found. */
 let traceResponses: Record<string, { status: number; body: unknown }> = {};
+/** While set, trace requests wait for it before answering. */
+let traceGate: Promise<void> | null = null;
+/** Trace requests made, per trace id. */
+let traceRequests: Record<string, number> = {};
+
+/** Holds every trace request open until the returned function is called. */
+function holdTraceRequests() {
+  let release!: () => void;
+  traceGate = new Promise((resolve) => (release = resolve));
+  return () => {
+    traceGate = null;
+    release();
+  };
+}
 
 function stubFetch(...results: ReturnType<typeof makeResult>[]) {
   global.fetch = vi.fn(async (url: RequestInfo | URL) => {
     const u = String(url);
     const traceMatch = u.match(/\/traces\/([^/?]+)$/);
     if (traceMatch) {
+      traceRequests[traceMatch[1]] = (traceRequests[traceMatch[1]] ?? 0) + 1;
+      if (traceGate) await traceGate;
       const answer = traceResponses[traceMatch[1]] ?? {
         status: 404,
         body: { detail: "Trace not found" },
@@ -224,13 +243,16 @@ async function openResult(text: RegExp = /charged twice/) {
   fireEvent.click(cell);
 }
 
-const UNAVAILABLE = /this result's trace is unavailable/i;
+const UNAVAILABLE = /this result's trace has expired or isn't ingested yet/i;
 
 beforeEach(() => {
   lastPanel = {};
   probe.byId = {};
   probe.real = false;
   traceResponses = {};
+  traceGate = null;
+  traceRequests = {};
+  panelIds = [];
 });
 afterEach(() => cleanup());
 
@@ -260,31 +282,20 @@ describe("result → real trace", () => {
     expect(lastPanel.override).toBe(true);
     // The header still names the trace the result reported, not the synthetic id.
     expect(lastPanel.headerId).toBe("tr_1");
-    const label = screen.getByText(UNAVAILABLE);
-    expect(label.textContent).toMatch(/may have expired under the project's retention policy/i);
-    expect(label.textContent).toMatch(/may not have arrived yet/i);
+    expect(screen.getByText(UNAVAILABLE).textContent).toMatch(/^Reconstructed/);
     // Settled: no ingestion promise, no "no telemetry" claim, nothing to save from.
     expect(screen.queryByText(/still being ingested/i)).toBeNull();
     expect(screen.queryByText(/no telemetry was emitted/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /add to datasets/i })).toBeNull();
   });
 
-  it("checks for the missing trace again on Retry", async () => {
+  it("checks for the missing trace again on Try again", async () => {
     probe.byId.tr_1 = failed(new ApiError(404, "Trace not found"));
     stubFetch(makeResult("tr_1"));
     mount();
     await openResult();
-    fireEvent.click(await screen.findByRole("button", { name: /retry/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(probe.byId.tr_1.refetch).toHaveBeenCalledOnce();
-  });
-
-  it("disables Retry while a check is in flight", async () => {
-    probe.byId.tr_1 = { ...failed(new ApiError(404, "Trace not found")), isFetching: true };
-    stubFetch(makeResult("tr_1"));
-    mount();
-    await openResult();
-    const retry = await screen.findByRole("button", { name: /retry/i });
-    expect((retry as HTMLButtonElement).disabled).toBe(true);
   });
 
   it.each([
@@ -353,7 +364,7 @@ describe("result → real trace", () => {
 });
 
 describe("result → real trace, against the trace endpoint", () => {
-  it("labels a 404 from the backend as unavailable, and shows the trace once Retry finds it", async () => {
+  it("labels a 404 from the backend as unavailable, and shows the trace once Try again finds it", async () => {
     probe.real = true;
     stubFetch(makeResult("tr_1")); // the trace endpoint answers 404 at first
     mount();
@@ -363,7 +374,80 @@ describe("result → real trace, against the trace endpoint", () => {
 
     // The telemetry lands; checking again opens the real trace in place.
     traceResponses.tr_1 = { status: 200, body: { trace_id: "tr_1", spans: [] } };
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(lastPanel.traceId).toBe("tr_1"));
+    expect(lastPanel.override).toBe(false);
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  it("keeps the saved result, with Try again disabled, while a check is in flight", async () => {
+    probe.real = true;
+    stubFetch(makeResult("tr_1"));
+    mount();
+    await openResult();
+    expect(await screen.findByText(UNAVAILABLE)).toBeDefined();
+    const tryAgain = () => screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
+    expect(tryAgain().disabled).toBe(false);
+
+    const release = holdTraceRequests();
+    const settledAt = panelIds.length;
+    fireEvent.click(tryAgain());
+    await waitFor(() => expect(tryAgain().disabled).toBe(true));
+    expect(screen.getByText(UNAVAILABLE)).toBeDefined();
+
+    // Still not found: back to the same state, ready to check again.
+    release();
+    await waitFor(() => expect(tryAgain().disabled).toBe(false));
+    expect(screen.getByText(UNAVAILABLE)).toBeDefined();
+    // At no point did the panel drop to the real trace's loading state.
+    expect(new Set(panelIds.slice(settledAt))).toEqual(new Set(["eval-res1"]));
+  });
+
+  it("keeps the saved result while stepping back to a result whose trace is missing", async () => {
+    probe.real = true;
+    stubFetch(makeResult("tr_1"), makeResult("tr_2", "res2", "Refund my second order"));
+    mount();
+    await openResult();
+    expect(await screen.findByText(UNAVAILABLE)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Next result" }));
+    await waitFor(() => expect(lastPanel.traceId).toBe("eval-res2"));
+
+    // Stepping back fetches the first trace again; hold that request open.
+    const release = holdTraceRequests();
+    const requestsBefore = traceRequests.tr_1;
+    const steppedAt = panelIds.length;
+    fireEvent.click(screen.getByRole("button", { name: "Previous result" }));
+    await waitFor(() => expect(traceRequests.tr_1).toBe(requestsBefore + 1));
+    expect(screen.getByText(UNAVAILABLE)).toBeDefined();
+    expect((screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    release();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(new Set(panelIds.slice(steppedAt))).toEqual(new Set(["eval-res1"]));
+  });
+
+  it("leaves a server error from a check to the trace panel", async () => {
+    probe.real = true;
+    stubFetch(makeResult("tr_1"));
+    const qc = mount();
+    await openResult();
+    expect(await screen.findByText(UNAVAILABLE)).toBeDefined();
+
+    traceResponses.tr_1 = { status: 500, body: { detail: "Internal Server Error" } };
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(
+        (
+          qc.getQueryCache().find({ queryKey: traceQueryKey("p1", "tr_1") })?.state
+            .error as ApiError
+        )?.status,
+      ).toBe(500),
+    );
     await waitFor(() => expect(lastPanel.traceId).toBe("tr_1"));
     expect(lastPanel.override).toBe(false);
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();

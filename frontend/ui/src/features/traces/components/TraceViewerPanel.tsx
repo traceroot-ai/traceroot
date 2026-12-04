@@ -117,9 +117,9 @@ interface TraceViewerPanelProps {
    */
   onSelectionChange?: (selection: TraceSelection) => void;
   /**
-   * Replaces the main header's "Trace" label + trace id (offline-eval), so an
-   * evaluation trace leads with its test case (e.g. label "Test case", value the
-   * test-case id). Unset in production, where the header shows "Trace" + traceId.
+   * Replaces the main header's "Trace" label + id. The evaluation run page sets it
+   * on a reconstructed result, so the header names the trace the result reported
+   * rather than the reconstruction's own id. Unset, the header shows "Trace" + traceId.
    */
   headerIdentity?: { label: string; value: string };
   /**
@@ -433,8 +433,7 @@ export function TraceViewerPanel({
               {headerIdentity?.value ?? traceId}
             </span>
             {/* Copy affordance for the header id. Only offered when an identity is
-                supplied (offline-eval's test case); the standard trace header is
-                unchanged. */}
+                supplied; the standard trace header is unchanged. */}
             {headerIdentity && (
               <CopyButton
                 value={headerIdentity.value}
@@ -691,9 +690,8 @@ export function TraceViewerPanel({
                         // Links to a trace outlive it once the project's trace retention
                         // deletes it (alerts, digests, dataset items), so a missing trace
                         // is not an error; it may also simply not have arrived yet.
-                        <p className="max-w-[360px] px-6 text-center text-sm text-muted-foreground">
-                          This trace is unavailable. It may have expired under the project&rsquo;s
-                          retention policy or may not have arrived yet.
+                        <p className="text-sm text-muted-foreground">
+                          This trace has expired or isn&rsquo;t ingested yet.
                         </p>
                       ) : (
                         <p className="text-sm text-destructive">Error loading trace</p>

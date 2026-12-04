@@ -271,13 +271,11 @@ describe("detector self-trace not-yet-ingested state", () => {
     expect(screen.queryByText(/still being recorded/i)).toBeNull();
   });
 
-  it("says a customer trace that can't be found (404) is unavailable, not an error", () => {
+  it("says a customer trace that can't be found (404) has expired or isn't ingested yet, not an error", () => {
     mocks.trace = null;
     mocks.traceError = new ApiError(404, "Trace not found");
     renderPanel();
-    const message = screen.getByText(/this trace is unavailable/i);
-    expect(message.textContent).toMatch(/may have expired under the project.s retention policy/i);
-    expect(message.textContent).toMatch(/may not have arrived yet/i);
+    expect(screen.getByText("This trace has expired or isn’t ingested yet.")).toBeTruthy();
     expect(screen.queryByText("Error loading trace")).toBeNull();
   });
 
@@ -286,7 +284,7 @@ describe("detector self-trace not-yet-ingested state", () => {
     mocks.traceError = new ApiError(500, "backend exploded");
     renderPanel({ source: "user" });
     expect(screen.getByText("Error loading trace")).toBeTruthy();
-    expect(screen.queryByText(/this trace is unavailable/i)).toBeNull();
+    expect(screen.queryByText(/this trace has expired/i)).toBeNull();
   });
 
   it("shows the normal error for a missing user trace", () => {
