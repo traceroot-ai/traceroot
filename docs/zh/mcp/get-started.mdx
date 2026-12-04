@@ -1,0 +1,151 @@
+---
+title: MCP server
+description: 向 Claude、ChatGPT、Cursor 或 Gemini 询问你的 trace、finding、告警和数据集
+---
+
+traceroot MCP server 让 AI 助手在你和它对话时读取你项目里的数据，比如“今天最慢的 trace 是哪些？”、“这周 hallucination detector 标记了什么？”、“我有哪些数据集，最新版本改了什么？”。它用的数据和给出的答案都和 [CLI](/zh/cli/get-started) 一样，只是放在你已经在用的助手里。
+
+它是**只读**的，每个连接只能读取**一个项目**。项目在连接时选择，你也可以随时在 **Account settings → Connected assistants** 里断开连接。
+
+## 能做什么
+
+它提供 24 个工具：列出和读取 trace、会话、finding、detector、告警、仪表盘（及其组件）、数据集及其版本和评测运行，并对项目数据执行只读 SQL。trace 的输入和输出这类大字段，只有在助手明确请求时才会返回。
+
+## 连接
+
+traceroot Cloud 的 MCP server 地址是：
+
+```
+https://mcp.traceroot.ai/mcp
+```
+
+下面的步骤都使用这个地址。如果你自托管，请改用你设置的 `MCP_RESOURCE_URL`，见[自托管](#自托管)。
+
+连接时需要登录 traceroot，选择助手可以读取的项目，然后批准。不需要 API key。
+
+<Tabs>
+  <Tab title="Claude">
+    **网页版 Claude 和 Claude Desktop**
+
+    1. 打开 **Settings → Connectors**，选择 **Add custom connector**。
+    2. 输入 `https://mcp.traceroot.ai/mcp` 并添加。
+    3. 点击连接，然后登录 traceroot，选择一个项目并批准。
+
+    Claude 从 Anthropic 的云端连接你的 server，所以这个地址必须能从公网访问。Claude Desktop 的配置文件不接受远程 server，请在 Connectors 里添加。Team 和 Enterprise 组织由所有者添加一次 connector，成员之后再自己连接。
+
+    **Claude Code**
+
+    ```bash
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
+    ```
+
+    然后在 Claude Code 里运行 `/mcp`，按提示在浏览器里登录。在终端里运行 `claude mcp login traceroot` 效果相同。
+  </Tab>
+  <Tab title="ChatGPT">
+    ChatGPT 通过网页版连接自定义 MCP server。Business 和 Enterprise/Edu 工作空间可以使用完整的 MCP，由管理员和所有者添加 server（Enterprise 和 Edu 的管理员也可以允许指定成员添加）。Pro 用户可以连接带读取/获取权限的自定义 MCP server。OpenAI 经常调整这些菜单，如果名称对不上，请以 ChatGPT 自己的帮助文档为准。
+
+    1. 打开 **Plugins**，点击加号按钮，然后选择 **Add custom MCP server**。
+    2. 输入名称，并在 **Connection** 下填入 `https://mcp.traceroot.ai/mcp`。
+    3. 认证方式选择 OAuth，接受关于自定义 server 的提示，然后选择 **Create as a plugin**。
+    4. 登录 traceroot，选择一个项目并批准。
+
+    OpenAI 仍保留一条旧路径：管理员和所有者从 **Workspace settings → Apps → Create** 开始，其他用户从个人设置的 **Apps → Create** 开始。
+
+    和网页版 Claude 一样，ChatGPT 通过互联网访问你的 server，所以地址必须是公开的。
+  </Tab>
+  <Tab title="Cursor">
+    把 server 加到 `~/.cursor/mcp.json`，或项目里的 `.cursor/mcp.json`：
+
+    ```json
+    {
+      "mcpServers": {
+        "traceroot": {
+          "url": "https://mcp.traceroot.ai/mcp"
+        }
+      }
+    }
+    ```
+
+    server 要求登录时，Cursor 会开始登录流程：登录 traceroot，选择一个项目并批准。
+
+    如果登录没有完成，请检查 8787 端口是否被其他程序占用：桌面应用在 `http://localhost:8787/callback` 接收登录结果。
+  </Tab>
+  <Tab title="Gemini">
+    在 Gemini CLI 里：
+
+    ```bash
+    gemini mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
+    ```
+
+    然后运行 `/mcp auth traceroot`，按提示在浏览器里登录。登录需要同一台机器上的浏览器，所以在普通 SSH 会话或容器里无法完成。
+
+    Google 已经把个人和免费 Gemini 账户从 Gemini CLI 迁到了 Antigravity；Gemini Code Assist Standard 和 Enterprise，以及使用 Gemini API key 时，CLI 仍然可用。
+  </Tab>
+</Tabs>
+
+## 改用 API key
+
+在无法登录的地方（脚本、CI，或没有浏览器的服务器），可以把项目 API key 作为 bearer token 发送。key 和它的项目绑定，所以不需要选择项目。
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp \
+      --header "Authorization: Bearer $TRACEROOT_API_KEY"
+    ```
+
+    设置了 key header 后，Claude Code 不会再改用登录；如果想用登录，请删除这个 header。
+  </Tab>
+  <Tab title="Cursor">
+    ```json
+    {
+      "mcpServers": {
+        "traceroot": {
+          "url": "https://mcp.traceroot.ai/mcp",
+          "headers": { "Authorization": "Bearer ${env:TRACEROOT_API_KEY}" }
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Gemini CLI">
+    ```bash
+    gemini mcp add --transport http --header "Authorization: Bearer $TRACEROOT_API_KEY" traceroot https://mcp.traceroot.ai/mcp
+    ```
+  </Tab>
+</Tabs>
+
+在项目的 **Settings → API Keys** 里创建 key。
+
+## 试一试
+
+可以这样问助手：
+
+- “过去一小时里最慢的 trace 是哪些？”
+- “列出最近一天的 finding，以及触发它们的原因。”
+- “我有哪些告警规则，阈值分别是多少？”
+- “我可以用 SQL 查询哪些表？然后统计这周每个模型的错误数。”
+
+## 断开连接
+
+**Account settings → Connected assistants** 会列出你连接过的所有助手，以及每个助手可以读取的项目。选择 **Disconnect** 后，它在下一次请求时就会失去访问权限。把某人移出工作空间，也会终止其助手对这个工作空间里项目的访问。
+
+## 自托管
+
+MCP server 是生产环境 compose 文件里的另一个容器。要开启登录：
+
+| 位置 | 设置 |
+| --- | --- |
+| `web` | `MCP_RESOURCE_URL`：MCP server 的公网地址 |
+| `mcp` | `MCP_RESOURCE_URL`（同上）；issuer 从 `web` 读取 |
+| `rest` | `TRACEROOT_OAUTH_ISSUER`（你的 `BETTER_AUTH_URL` 加上 `/api/auth`）和 `TRACEROOT_OAUTH_AUDIENCES`（MCP server 的公网地址） |
+
+`MCP_RESOURCE_URL` 留空，就只能用 key 连接。要在 ChatGPT 的应用目录里列出这个 server，请在 `mcp` 上把 `MCP_OPENAI_APPS_CHALLENGE` 设为 OpenAI 给你的域名验证 token，server 会在 `/.well-known/openai-apps-challenge` 提供它。对于 Gemini 的 connected apps，把 `MCP_GOOGLE_CONNECTED_APPS_TOKENS` 设为 Google Connected Console 里的 token，它会在 `/.well-known/google-connected-apps` 提供。MCP server 的地址必须能被连接方访问：网页版 Claude 和 ChatGPT 需要从公网访问，Claude Code、Cursor 和 Gemini CLI 只需要你自己的机器能访问。
+
+如果前面有代理或负载均衡，还要在 `web` 上把 `AUTH_TRUSTED_PROXY_CIDRS` 设为代理的地址范围。助手连接时会自己注册，注册按调用方限流；没有这项设置时，调用方地址取自调用方自己可以写的 `X-Forwarded-For` header，限流就无法区分不同的调用方。
+
+`web` 容器还需要能访问外网 HTTPS。Claude、Claude Code 和 ChatGPT 用一份小型公开文档的 URL 来表明身份，文档里写着它们的名字和登录回调地址，`web` 会在它们连接时获取这份文档。如果 `web` 访问不到，连接会以 `invalid_client` 失败。
+
+<Note>
+  MCP server 从不保存你的数据，也没有自己的登录。它把助手的凭证转发给 traceroot API，API 在每次请求时都会检查 token、token 授权的项目，以及这个连接是否仍被允许。
+</Note>

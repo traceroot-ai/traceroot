@@ -1,0 +1,87 @@
+---
+title: Docker
+description: 在你自己的 Docker 主机上，以容器方式运行 traceroot Agent 的沙箱
+---
+
+在运行 traceroot 的 Docker 主机上，以容器方式运行 traceroot Agent 的沙箱。agent 会把你的仓库克隆到沙箱里，读取出错 span 背后的代码，并在里面运行命令。`docker` 是 `SANDBOX_PROVIDER` 的默认值，所以自托管的 traceroot 不需要额外的账户或 API key 就会使用它。
+
+<Note>
+  本页适用于从仓库运行的自托管 traceroot。请先参照[自托管](/zh/developer/self-hosting)把 traceroot 运行起来。
+</Note>
+
+## 前提条件
+
+- 用 `make dev` 或 Docker Compose 部署（`make prod`）从仓库运行的 traceroot，以及给 agent 用的模型提供商 key。
+- 一个正在运行的 Docker daemon。在 `make dev` 下，agent 调用你电脑上的 `docker` CLI。在 Docker Compose 部署里，agent 容器装有 CLI，并通过 `/var/run/docker.sock` 连接主机的 daemon。
+- 容器可以访问外网，这样沙箱才能安装工具并克隆你的仓库。
+
+## 设置
+
+`SANDBOX_PROVIDER` 未设置时就会使用 Docker。如果想在仓库根目录的 `.env` 里明确写出来：
+
+```bash
+SANDBOX_PROVIDER=docker
+```
+
+另有两个可选设置控制清理：
+
+```bash
+# 沙箱闲置多少分钟后由 agent 删除。设为 0 表示关闭。
+SANDBOX_IDLE_TTL_MINUTES=30
+
+# 启动时删除之前的 agent 进程留下的沙箱。
+SANDBOX_RECLAIM_ON_START=true
+```
+
+agent 在启动时读取这些设置。启动 traceroot；如果它已经在运行，请重启。
+
+## 验证
+
+1. **在 traceroot 界面中**：打开 agent，让它在沙箱里运行 `cat /etc/os-release`。返回的结果是 Ubuntu 24.04。
+2. **在 Docker 主机上**：列出沙箱容器。每个容器的名字都是 `traceroot-sandbox-` 加一个时间戳。
+
+   ```bash
+   docker ps --filter "label=traceroot.sandbox=1"
+   ```
+
+3. **在 agent 的日志里**：容器准备好后，日志会打印 `[DockerExecutor] Container ready:`，后面是容器 ID 的前 12 个字符。
+
+## agent 会创建什么
+
+会话第一次需要沙箱时，agent 会创建容器。
+
+| 设置 | 值 |
+|---------|-------|
+| 基础镜像 | `ubuntu:24.04` |
+| 安装的工具 | Git、jq 和 curl，尽力安装：安装失败不会报告 |
+| 工作目录 | `/workspace`，包含 `traces` 和 `notes` 文件夹 |
+| 网络 | Docker 的默认网络，这样 agent 可以克隆你的仓库 |
+| 标签 | `traceroot.sandbox`、`traceroot.session` 和 `traceroot.owner` |
+| 闲置删除 | 30 分钟没有请求后删除，除非 `SANDBOX_IDLE_TTL_MINUTES` 另有设置 |
+
+仓库凭证通过环境变量传给 `git`，不会出现在命令行里。正在处理请求的沙箱不会因为闲置被删除。agent 关闭时也会删除它的容器，Docker Compose 部署会给它 60 秒完成清理。
+
+## 限制
+
+- 沙箱和主机共用内核。需要独立内核的沙箱，见 [smol machines](/zh/integrations/smol-machines)。
+- 在 Docker Compose 部署里，agent 通过挂载的 socket 控制主机的 Docker daemon。
+- `SANDBOX_RECLAIM_ON_START` 会删除所有不是由当前启动的 agent 创建的 `traceroot-sandbox-` 容器。多个 agent 共用一台 Docker 主机时，请把它设为 `false`。
+- agent 运行的命令如果没有自己的超时设置，30 秒后结束。
+- 单条命令的输出超过 10 MB 的部分会被截断。
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card title="根因分析" icon="magnifying-glass" href="/zh/ai-agent/root-cause-analysis">
+    trace 出错时，agent 在沙箱里做什么。
+  </Card>
+  <Card title="GitHub 集成" icon="github" href="/zh/ai-agent/github-integration">
+    连接仓库，让 agent 能把它克隆到沙箱里。
+  </Card>
+  <Card title="自托管" icon="server" href="/zh/developer/self-hosting">
+    从仓库运行 traceroot。
+  </Card>
+  <Card title="安装 Docker" icon="docker" href="https://docs.docker.com/get-started/get-docker/">
+    Docker 官方的 Docker Desktop 和 Docker Engine 安装指南。
+  </Card>
+</CardGroup>

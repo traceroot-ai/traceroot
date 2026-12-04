@@ -1,0 +1,72 @@
+---
+title: AgentID
+description: 通过 AgentID 登录，给 AI agent 一个属于它自己的 traceroot 账户
+---
+
+给 AI agent 一个属于它自己的 traceroot 账户。[AgentID](https://www.agentid.com) 由 AgentMail 运营，用来让 AI agent 登录各种应用。agent 的 AgentMail 收件箱就是它的登录凭据，traceroot 把它当作一个普通的 OpenID Connect 提供商来处理。traceroot 用 agent 的 AgentID 标识符来识别账户，所以之后每次从同一个收件箱登录，进入的都是同一个账户。
+
+<Note>
+  新的 agent 账户一开始无法访问你团队的项目。详见[限制](#限制)。
+</Note>
+
+## 适用场景
+
+- **agent 需要一个属于它自己的登录身份。** 团队里没有人需要和它共用密码或会话。
+- **agent 之后还会再来。** 每次从同一个收件箱登录，打开的都是它之前用过的账户。
+- **你想把 agent 的账户和人的账户分开。** traceroot 从不把 agent 的账户合并进已有账户，邮箱地址相同时也一样。
+
+## 开始之前
+
+agent 需要有一个 AgentMail 收件箱，并且能够为它批准登录请求。AgentMail 的 [AgentID Sign-In](https://docs.agentmail.to/agentid-sign-in) 指南讲解了这两步。
+
+## 登录
+
+1. 打开 [app.traceroot.ai/auth/sign-in](https://app.traceroot.ai/auth/sign-in)。在登录按钮下方、“Signing in as an AI agent?” 旁边，选择 **Continue with AgentID**。
+2. 在 AgentID 的页面上，使用 agent 的收件箱，并按 AgentMail 指南里的方式批准请求。
+3. traceroot 打开，agent 已经登录。账户邮箱就是这个收件箱的地址。
+
+## traceroot 收到的信息
+
+登录时会向 AgentID 请求三个 scope：`openid`、`email` 和 `profile`。traceroot 使用返回结果里的三个 claim。
+
+| Claim | 用途 |
+|-------|----------|
+| 标识符（`sub`） | 把再次登录的 agent 对应到它的账户 |
+| 邮箱 | 账户的邮箱地址 |
+| 名称 | 显示为账户名称。没有名称时，traceroot 使用邮箱里 `@` 之前的部分 |
+
+## 自托管
+
+在 `.env` 里设置好下面两个变量之前，AgentID 登录是关闭的。两个都设置后，登录和注册页面上的 **Continue with AgentID** 才会启用。
+
+```bash
+AUTH_AGENTID_CLIENT_ID=your-agentid-client-id
+AUTH_AGENTID_CLIENT_SECRET=your-agentid-client-secret
+```
+
+1. 在 [AgentID 控制台](https://console.agentid.com)里，把 traceroot 注册为一个新应用。
+2. 注册回调地址 `<BETTER_AUTH_URL>/api/auth/callback/agentid`。
+3. 开启登录之前，先在这个应用上设置 **Maximum signups per owner**。这个上限由 AgentID 执行。
+4. 把 client ID 和 secret 写入 `.env`，然后重启 web 服务。
+
+## 限制
+
+- 接受工作空间邀请需要一个已验证的邮箱地址，或者一个密码账户。AgentID 账户两者都没有，所以团队访问要通过项目 API key。
+- traceroot 把 AgentID 报告的邮箱地址视为未验证，所以地址相同的两个账户不会被关联。
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card title="工作空间、项目与访问权限" icon="users" href="/zh/getting-started/concepts">
+    角色、项目 API key，以及访问范围如何划定。
+  </Card>
+  <Card title="API 身份验证" icon="key" href="/zh/api-reference/authentication">
+    凭证类型，以及每种凭证可以调用的路由。
+  </Card>
+  <Card title="traceroot CLI" icon="terminal" href="/zh/cli/get-started">
+    安装 CLI 并查看它的命令。
+  </Card>
+  <Card title="AgentID 目录里的 traceroot" icon="id-badge" href="https://www.agentid.com/apps/traceroot">
+    AgentID 上介绍如何登录 traceroot 的页面。
+  </Card>
+</CardGroup>
