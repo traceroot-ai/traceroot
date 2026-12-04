@@ -22,6 +22,12 @@ interface Entry {
    * idle, whatever the clock says.
    */
   leases: number;
+  /**
+   * Whether the sandbox was provisioned for a read-only session. A write-capable
+   * sandbox (`readOnly: false`) may hold authenticated git/gh credentials and must
+   * never be reused by a read-only session.
+   */
+  readOnly: boolean;
 }
 
 /**
@@ -56,21 +62,39 @@ export class SandboxRegistry {
     return this.entries.size;
   }
 
+  /** Return the existing executor without creating or mutating it, if present. */
+  peek(sessionId: string): Executor | undefined {
+    return this.entries.get(sessionId)?.executor;
+  }
+
+  /** Whether the session's cached sandbox is read-only (`undefined` when none exists). */
+  isReadOnly(sessionId: string): boolean | undefined {
+    return this.entries.get(sessionId)?.readOnly;
+  }
+
   /** The session's executor, created on first use. Marks the session as active. */
-  acquire(sessionId: string): Executor {
+  acquire(sessionId: string, options?: { readOnly?: boolean }): Executor {
     // Admission closes before teardown starts. Without this, a request arriving
     // during shutdown could create a container after destroyAll() had taken its
     // snapshot, and nothing would ever destroy it.
     if (this.closed) {
       throw new Error("Sandbox registry is shutting down");
     }
+    const readOnly = options?.readOnly ?? false;
     const existing = this.entries.get(sessionId);
     if (existing) {
+      if (readOnly && !existing.readOnly) {
+        throw new Error("Cannot reuse a write-capable sandbox for a read-only session");
+      }
+      if (!readOnly && existing.readOnly) {
+        // Session escalated to write-capable: mark so a future downgrade tears it down.
+        existing.readOnly = false;
+      }
       existing.lastUsedAt = this.now();
       return existing.executor;
     }
     const executor = this.create(sessionId);
-    this.entries.set(sessionId, { executor, lastUsedAt: this.now(), leases: 0 });
+    this.entries.set(sessionId, { executor, lastUsedAt: this.now(), leases: 0, readOnly });
     return executor;
   }
 
@@ -83,8 +107,8 @@ export class SandboxRegistry {
    * started. The returned function is idempotent, so a `finally` that runs twice
    * on an aborted stream cannot decrement another request's hold.
    */
-  retain(sessionId: string): () => void {
-    this.acquire(sessionId);
+  retain(sessionId: string, options?: { readOnly?: boolean }): () => void {
+    this.acquire(sessionId, options);
     const entry = this.entries.get(sessionId)!;
     entry.leases += 1;
     let released = false;

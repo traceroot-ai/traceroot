@@ -27,7 +27,13 @@ import {
   requireInternalSecret,
 } from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
-import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
+import {
+  claimRun,
+  hasActiveRun,
+  releaseRun,
+  runAgentStream,
+  waitForRunToSettle,
+} from "./run-stream.js";
 import {
   isAgentTraceEnabled,
   turnTraceId,
@@ -49,7 +55,9 @@ import {
   clearSessionDeleted,
   fenceExecutorToSession,
   markSessionDeleted,
+  revokeExecutor,
 } from "./executors/deleted-session-fence.js";
+import { resolveCallerAccess } from "./caller-access.js";
 import { createTools } from "./tools/index.js";
 import {
   closePreviousListener,
@@ -229,6 +237,28 @@ app.route("/", decisionsRoute);
 // One Loop run's agent turn, called by the worker that owns the run
 app.route("/", loopRunRoute);
 
+const DOWNGRADED_SANDBOX_REASON =
+  "Workspace permissions changed to read-only; stopping active turn and releasing write sandbox.";
+
+async function revokeWriteSessionSandbox(
+  sessionId: string,
+  options: { waitForSettle: boolean },
+): Promise<void> {
+  const existing = sessionExecutors.peek(sessionId);
+  if (existing) {
+    revokeExecutor(existing);
+  }
+  if (hasActiveRun(sessionId)) {
+    abortSessionRun(sessionId);
+    pendingDecisions.releaseSession(sessionId, DOWNGRADED_SANDBOX_REASON);
+    if (options.waitForSettle) {
+      await waitForRunToSettle(sessionId);
+    }
+  }
+  await sessionExecutors.release(sessionId);
+  removeAgent(sessionId);
+}
+
 // Message route — SSE streaming via agent runner
 app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
   const projectId = c.req.param("projectId");
@@ -272,6 +302,19 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
+  const access = await resolveCallerAccess({
+    userId,
+    projectId: ownedSession.projectId,
+  });
+
+  // If the session holds a write-capable sandbox (possibly with an active turn
+  // or cached gh credentials) and the caller is now read-only (VIEWER, demo
+  // viewer, or unknown role), stop any active turn and destroy the old sandbox
+  // before recreating a fresh read-only one.
+  if (access.readOnly && sessionExecutors.isReadOnly(sessionId) === false) {
+    await revokeWriteSessionSandbox(sessionId, { waitForSettle: true });
+  }
+
   const systemPrompt = getSystemPrompt({
     projectId: ownedSession.projectId,
     traceId: body.traceId,
@@ -283,7 +326,23 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
   // Get or create executor for this session (lazy — not initialized until tool
   // use). This also marks the session as active for the idle sweep.
-  const executor = sessionExecutors.acquire(sessionId);
+  const executor = sessionExecutors.acquire(sessionId, { readOnly: access.readOnly });
+
+  // Active write turns re-verify role before sandbox/GitHub tools so a mid-turn
+  // downgrade to VIEWER aborts the run and releases the write sandbox at once.
+  const ensureWriteAccess =
+    userId && !access.readOnly
+      ? async () => {
+          const current = await resolveCallerAccess({
+            userId,
+            projectId: ownedSession.projectId,
+          });
+          if (current.readOnly) {
+            await revokeWriteSessionSandbox(sessionId, { waitForSettle: false });
+            throw new Error(DOWNGRADED_SANDBOX_REASON);
+          }
+        }
+      : undefined;
 
   // Both tenancy ids come from the ONE session row authorized above — never
   // the raw header or the raw path value — so tools can't be coerced into
@@ -297,6 +356,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     agentSessionId: sessionId,
     executor,
     window,
+    readOnly: access.readOnly,
+    ensureWriteAccess,
   });
 
   console.log(
@@ -394,7 +455,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   return streamSSE(c, async (stream) => {
     // Held for the whole turn: a tool loop can outlast the idle TTL, and without
     // this the sweeper would tear the sandbox down mid-request.
-    const releaseSandbox = sessionExecutors.retain(sessionId);
+    const releaseSandbox = sessionExecutors.retain(sessionId, { readOnly: access.readOnly });
     // .finally, not a trailing call: an aborted or failed turn must give the
     // sandbox back too, or that session is never swept again.
     await runAgentStream(stream, {

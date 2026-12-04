@@ -56,13 +56,22 @@ function stubTokenFetch() {
   );
 }
 
-async function run(params: { label: string; repo: string; ref?: string }) {
+async function run(
+  params: { label: string; repo: string; ref?: string },
+  options?: { readOnly?: boolean },
+) {
   const { executor, commands, clones } = stubExecutor();
-  stubTokenFetch();
-  const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ token: TOKEN, github_username: "octocat" }), {
+        status: 200,
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const tool = createGitCloneTool("ws_1", "http://ui.test", executor, options);
   const result = await tool.execute({} as never, params as never);
   const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
-  return { text, commands, clones };
+  return { text, commands, clones, executor, fetchMock };
 }
 
 describe("ref validation", () => {
@@ -210,6 +219,44 @@ describe("git_clone tool", () => {
     for (const command of commands) {
       expect(command).not.toContain(TOKEN);
     }
+  });
+
+  it("requests a read-only token and skips gh CLI login when readOnly is true", async () => {
+    const { text, commands, clones, executor, fetchMock } = await run(
+      { label: "x", repo: "traceroot-ai/traceroot", ref: "main" },
+      { readOnly: true },
+    );
+
+    expect(clones).toHaveLength(1);
+    const [fetchUrl, fetchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(fetchUrl);
+    expect(parsed.searchParams.get("repo")).toBe("traceroot-ai/traceroot");
+    expect(parsed.searchParams.get("readOnly")).toBe("true");
+    expect((fetchInit.headers as Record<string, string>)["x-read-only"]).toBe("true");
+
+    expect(executor.writeFile).not.toHaveBeenCalledWith("/tmp/.gh_token", expect.anything());
+    for (const command of commands) {
+      expect(command).not.toContain("gh auth login");
+      expect(command).not.toContain("git config --global");
+      expect(command).not.toContain(TOKEN);
+    }
+    expect(text).not.toContain("gh pr list");
+  });
+
+  it("sets up gh CLI and omits readOnly flag when readOnly is false", async () => {
+    const { text, commands, executor, fetchMock } = await run(
+      { label: "x", repo: "traceroot-ai/traceroot", ref: "main" },
+      { readOnly: false },
+    );
+
+    const [fetchUrl, fetchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(fetchUrl);
+    expect(parsed.searchParams.get("readOnly")).toBeNull();
+    expect((fetchInit.headers as Record<string, string>)["x-read-only"]).toBeUndefined();
+
+    expect(executor.writeFile).toHaveBeenCalledWith("/tmp/.gh_token", TOKEN);
+    expect(commands.some((c) => c.includes("gh auth login"))).toBe(true);
+    expect(text).toContain("gh pr list");
   });
 });
 
