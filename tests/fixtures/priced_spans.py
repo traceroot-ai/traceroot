@@ -74,3 +74,9 @@ def read_side_matches(record):
             record["cost"],
         )
     return bool(details) and sum(details.values()) == pytest.approx(record["cost"])
+
+
+def ignored_usage(record):
+    """The span's traceroot.ignored_usage metadata entry, or None."""
+    metadata = json.loads(record.get("metadata") or "{}")
+    return metadata.get("traceroot.ignored_usage") if isinstance(metadata, dict) else None

@@ -2243,12 +2243,7 @@ class TestManualUsageAttribute:
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
-        manual = [
-            r.getMessage()
-            for r in caplog.records
-            if "were ignored because the span also carries instrumentor token counts"
-            in r.getMessage()
-        ]
+        manual = [r.getMessage() for r in caplog.records if "were not used" in r.getMessage()]
         return spans[0], manual
 
     def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
@@ -2258,8 +2253,7 @@ class TestManualUsageAttribute:
             {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
         )
         assert len(manual) == 1
-        assert "cache_read_tokens" in manual[0]
-        assert "take precedence" in manual[0]
+        assert "['cache_read_tokens']" in manual[0]
         assert span["usage_details"]["cache_read_tokens"] == 0
 
     def test_the_ignored_fields_warning_names_the_span(self, caplog):
@@ -2356,8 +2350,9 @@ class TestManualUsageAttribute:
 
     def test_usage_without_priceable_totals_is_reported(self, caplog):
         """A dict of only cache or reasoning counts parses cleanly but cannot be
-        priced, so the adoption guard drops it. Say so, rather than repeating the
-        silent discard the field-level warnings exist to prevent."""
+        priced, so the adoption guard drops it. Say so, naming the span and its
+        trace, rather than repeating the silent discard the field-level warnings
+        exist to prevent."""
         import logging
         from unittest.mock import patch
 
@@ -2369,10 +2364,11 @@ class TestManualUsageAttribute:
             caplog.at_level(logging.WARNING),
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
-            transform_otel_to_clickhouse(payload, "proj-1")
-        logged = "\n".join(r.getMessage() for r in caplog.records)
-        assert "cache_read_tokens" in logged
-        assert "no input_tokens or output_tokens" in logged
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        (warning,) = [r.getMessage() for r in caplog.records if "no_input_count" in r.getMessage()]
+        assert "cache_read_tokens" in warning
+        assert spans[0]["trace_id"] in warning
+        assert spans[0]["span_id"] in warning
 
     def test_model_parameters_and_prompt_flow_to_metadata(self):
         import json
