@@ -56,6 +56,9 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
     queryFn: () => getSignalWebhook(workspaceId!, projectId),
     enabled: !!workspaceId,
     retry: false,
+    // The saved URL can carry a token: do not keep it in the shared query cache
+    // once this block unmounts, so a different account on the same client never sees it.
+    gcTime: 0,
   });
 
   const [enabled, setEnabled] = useState(false);

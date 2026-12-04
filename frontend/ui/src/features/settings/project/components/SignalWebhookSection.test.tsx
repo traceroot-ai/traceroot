@@ -227,6 +227,20 @@ describe("SignalWebhookSection", () => {
     expect(screen.getByText(/I've copied the secret/)).toBeTruthy();
   });
 
+  it("does not keep the saved url in the query cache after the block unmounts", async () => {
+    api.getSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://hooks.invalid/in?token=PLACEHOLDER_TOKEN",
+      secret_last4: "beef",
+    });
+    const view = renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toContain("PLACEHOLDER_TOKEN"));
+    expect(client.getQueryData(["signal-webhook", "p1"])).toBeTruthy();
+    view.unmount();
+    await waitFor(() => expect(client.getQueryData(["signal-webhook", "p1"])).toBeUndefined());
+  });
+
   it("shows a server refusal of the url", async () => {
     api.saveSignalWebhook.mockRejectedValue(
       new ApiError(400, "The URL must be a public https address without a username or password."),

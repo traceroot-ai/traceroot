@@ -10,7 +10,7 @@ import path from "node:path";
 
 const SRC = path.resolve(__dirname, "../..");
 const COLUMN =
-  /webhookUrl|webhookSecretEncrypted|webhookSecretLast4|webhookEnabled|webhook_secret_encrypted|webhook_secret_last4/;
+  /webhookUrl|webhookSecretEncrypted|webhookSecretLast4|webhookEnabled|webhook_url|webhook_enabled|webhook_secret_encrypted|webhook_secret_last4/;
 const ALLOWED = new Set([
   "lib/write-services/signal-webhook.ts",
   // An unrelated local variable named webhookUrl: the sign-up Slack hook from the environment.
