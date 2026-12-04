@@ -162,7 +162,7 @@ For custom or unsupported providers, report token usage manually:
 
 In Python, `update_current_span(usage=...)` is stored apart from the counts an instrumentation library writes. traceroot reads a span's token counts in this order:
 
-- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for the whole span and the usage you report is ignored, cache counts included.
+- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for the whole span and the usage you report is ignored, cache counts included. The span's metadata names the fields that were not used, as described in [Reported usage that was not used](#reported-usage-that-was-not-used).
 - Otherwise, the usage you report is used, as long as it includes input or output tokens. Usage with only cache or reasoning counts is ignored.
 
 Report all of a span's counts through one channel, either your instrumentation library or `update_current_span`, never split between the two.
@@ -204,6 +204,17 @@ If you emit spans from your own OpenTelemetry tracer, set these attributes along
 | Whether input excludes cache | `traceroot.llm.usage.input_is_net` |
 
 `llm.token_count.prompt` is read as the total input, including cached tokens. If your input count excludes cached tokens, set `traceroot.llm.usage.input_is_net` to `true`, as described in [Input that includes or excludes cache](#input-that-includes-or-excludes-cache).
+
+### Reported usage that was not used
+
+When a span with a model name has fields in its reported usage that traceroot did not use, its metadata gets a `traceroot.ignored_usage` entry with the field names and one of these reasons. Counts are not copied into it. Fields whose values are not usable counts, fields the attributes report with the same count, and spans that only restate their child spans' usage get no entry.
+
+| Reason | Meaning |
+| --- | --- |
+| `no_input_count` | The span's attributes have no input count to price these fields against. |
+| `instrumentation_counts_used` | The attribute counts are used, and these fields are not added to them. |
+
+If the span's own metadata is not a JSON object, the entry is not added. The worker also logs a warning that names the fields, the span and its trace.
 
 ## Report cost directly
 
