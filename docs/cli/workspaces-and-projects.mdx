@@ -41,11 +41,11 @@ traceroot projects update <project-id> --trace-ttl-days 30
 
 With `--trace-ttl-days` set, a project deletes its traces once they are older than that many days. The value is from 1 to 365. `projects create` accepts it too, and changing it on an existing project takes ADMIN.
 
-- Once a day, the project's traces, spans, detector runs and findings, signal hits, RCAs, and labels older than the setting are deleted. Each goes by its own time (a trace or span by when it started, the rest by when they were made), so a label added to an old trace stays until it is that old too. Deleted data can't be recovered.
+- Once a day, the project's traces, spans, detector runs and findings, signal hits, RCAs, and labels older than the setting are deleted, including the traces and spans of evaluation runs. Each goes by its own time (a trace or span by when it started, the rest by when they were made), so a label added to an old trace stays until it is that old too. Deleted data can't be recovered.
 - Deletion starts at 30 days: a smaller value is accepted and deletes at 30.
 - On traceroot Cloud, a project in a Free workspace keeps its traces whatever the setting, because Free usage counts every trace the workspace has stored. Deletion starts once the workspace is on a paid plan.
 - A signal stays, with its title, criteria and the text of its first hit. Its hit count and first and last seen times still include the deleted hits, until the signal is merged or one of its hits is moved, which recounts them from the hits that are left.
-- Kept: datasets and evaluation results made from a trace, AI assistant conversations (including one an RCA opened), and images attached to spans, which are stored once per project and shared between traces.
+- Kept, even once their trace is deleted: datasets and evaluation results made from a trace (with their scores), AI assistant conversations (including one an RCA opened), the record of each label your SDK added (its trace and span ids, label and author, kept so a retried request doesn't add it twice), and images attached to spans, which are stored once per project and shared between traces.
 - The requests your SDK sends are stored only for processing and expire on their own after 7 days, or 30 if processing failed. Requests stored by releases before v1.3.7 are kept under `events/otel/` and don't expire, and this setting doesn't delete them.
 - To stop deleting, send `{ "trace_ttl_days": null }` with `--from-file`.
 
