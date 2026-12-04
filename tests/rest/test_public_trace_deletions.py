@@ -67,6 +67,19 @@ class TestRoutes:
         }
         m.assert_called_once_with("proj-A", "ws-1", "u1", ch)
 
+    def test_post_accepts_a_user_id_of_any_length(self, client):
+        view = DeletionView("tdel_1", "pending", REQUESTED, None, None)
+        user_id = "u" * 1025
+        with (
+            patch("rest.routers.public.trace_deletions.request_deletion", return_value=view) as m,
+            patch(
+                "rest.routers.public.trace_deletions.get_clickhouse_client", return_value=object()
+            ),
+        ):
+            response = client.post(PATH, json={"user_id": user_id}, headers=HEADERS)
+        assert response.status_code == 202
+        assert m.call_args.args[2] == user_id
+
     def test_post_with_an_ingest_key_is_forbidden(self, ingest_client):
         with patch("rest.routers.public.trace_deletions.request_deletion") as m:
             response = ingest_client.post(PATH, json={"user_id": "u1"}, headers=HEADERS)
@@ -158,7 +171,7 @@ class TestService:
             patch(SNAPSHOT, return_value=["t1", "t2"]) as snapshot,
         ):
             view = request_deletion("proj-A", "ws-1", "u1", CH)
-        snapshot.assert_called_once_with(conn, CH, "proj-A", "u1")
+        snapshot.assert_called_once_with(CH, "proj-A", "u1")
         kinds = [sql.split()[0] for sql, _ in conn.statements]
         assert kinds == ["SELECT", "INSERT"]
         sql, params = conn.statements[1]

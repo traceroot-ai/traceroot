@@ -78,7 +78,7 @@ def request_deletion(
             conn.commit()
             if row is not None:
                 return _view(row)
-            trace_ids = snapshot_user_traces(conn, ch, project_id, user_id)
+            trace_ids = snapshot_user_traces(ch, project_id, user_id)
             now = datetime.now(UTC).replace(tzinfo=None)
             with conn.cursor() as cur:
                 cur.execute(

@@ -131,6 +131,16 @@ def test_a_user_with_no_traces_opens_a_request_covering_none(db, ch):
     assert _request_row(conn, view.id)["trace_ids"] == []
 
 
+def test_a_user_id_longer_than_1024_characters_is_captured(db, ch, clickhouse):  # noqa: F811
+    conn, workspace, (project, _) = db
+    trace = f"{project}-long"
+    user = "u" * 1025
+    _seed_user_trace(clickhouse, project, trace, user)
+    view = request_deletion(project, workspace, user, ch)
+    assert view.traces == 1
+    assert _request_row(conn, view.id)["trace_ids"] == [trace]
+
+
 def test_a_trace_rewritten_after_the_request_is_still_deleted(db, ch, clickhouse):  # noqa: F811
     conn, workspace, (project, _) = db
     trace = f"{project}-t1"
