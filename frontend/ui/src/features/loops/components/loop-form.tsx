@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { SectionBox } from "@/features/dashboards/components/SectionBox";
+import { FieldLabel, SectionBox } from "@/features/dashboards/components/SectionBox";
 import {
   ModelSelector,
   type ModelSelection,
@@ -15,12 +15,14 @@ import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
+  createLoopSchema,
   getLoopTemplate,
   templateLoopInput,
   type CreateLoopInput,
 } from "@traceroot/core/loops/pure";
 import { loopModelFields, useLoopModelDefaults, type Loop } from "../hooks/use-loops";
 import { useBrowserTimezone } from "../hooks/use-now";
+import { formatLookback } from "../loop-display";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
@@ -33,9 +35,12 @@ import { TemplateChips } from "./template-chips";
 
 /** What the form hands up: a create body (a patch for an edit is the same fields). */
 export type LoopFormValues = Required<
-  Pick<CreateLoopInput, "name" | "template" | "instructions" | "schedule" | "dryRun">
+  Pick<
+    CreateLoopInput,
+    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours"
+  >
 > &
-  Pick<CreateLoopInput, "model" | "provider" | "source" | "lookbackHours">;
+  Pick<CreateLoopInput, "model" | "provider" | "source">;
 
 interface LoopFormProps {
   projectId: string;
@@ -89,6 +94,10 @@ export function LoopForm({
     setSchedule((draft) => ({ ...draft, timezone: browserZone }));
   }, [editing, browserZone]);
   const [dryRun, setDryRun] = useState(loop?.dryRun ?? false);
+  // The typed string, so a cleared field stays cleared; templates carry no lookback.
+  const [lookbackDraft, setLookbackDraft] = useState(
+    String(loop?.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours),
+  );
 
   // A new loop starts on the current default model rather than the project's
   // Agent model, which may be a legacy one, but only when the workspace offers
@@ -131,6 +140,7 @@ export function LoopForm({
   };
 
   const scheduleError = scheduleProblem(schedule);
+  const lookbackError = lookbackProblem(lookbackDraft);
   const needsInstructions = instructions.trim().length === 0;
   // A 409 is also the loop limit; only the name collision belongs under the field.
   const isDuplicateName = error instanceof ApiError && error.message === LOOP_NAME_TAKEN;
@@ -149,8 +159,7 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
-      // A template sets a new loop's lookback; an edit leaves it as stored.
-      ...(!editing && template ? { lookbackHours: getLoopTemplate(template)?.lookbackHours } : {}),
+      lookbackHours: Number(lookbackDraft),
       ...model,
     });
   };
@@ -229,6 +238,36 @@ export function LoopForm({
         }}
       />
 
+      <SectionBox label="Lookback">
+        <div className="p-4">
+          <FieldLabel>Look back (hours)</FieldLabel>
+          <Input
+            type="number"
+            value={lookbackDraft}
+            onChange={(e) => setLookbackDraft(e.target.value)}
+            aria-label="Lookback hours"
+            aria-invalid={lookbackError !== null || undefined}
+            aria-describedby={lookbackError ? "loop-lookback-error" : undefined}
+            min={1}
+            max={LOOP_LIMITS.maxLookbackHours}
+            step="1"
+            className="h-7 text-[13px]"
+          />
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            {lookbackError ? (
+              <span id="loop-lookback-error" className="text-destructive">
+                {lookbackError}
+              </span>
+            ) : (
+              <>
+                How far back each run looks for traces, up to{" "}
+                {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
+              </>
+            )}
+          </p>
+        </div>
+      </SectionBox>
+
       <SectionBox label="Findings">
         <div className="flex items-center justify-between gap-4 p-4">
           <label htmlFor="loop-dry-run" className="cursor-pointer">
@@ -263,6 +302,7 @@ export function LoopForm({
             !name.trim() ||
             needsInstructions ||
             scheduleError !== null ||
+            lookbackError !== null ||
             // A create needs to know whether the default model is on offer.
             (!editing && !modelChanged && defaults.isPending)
           }
@@ -278,6 +318,12 @@ export function LoopForm({
       </div>
     </form>
   );
+}
+
+/** Why the typed lookback can't be saved, in the route's own words; null when it can. */
+function lookbackProblem(draft: string): string | null {
+  const parsed = createLoopSchema.shape.lookbackHours.unwrap().safeParse(Number(draft));
+  return parsed.success ? null : parsed.error.issues[0].message;
 }
 
 /** A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */

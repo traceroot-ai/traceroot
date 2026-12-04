@@ -161,11 +161,11 @@ describe("createLoopTools", () => {
     expect(text.match(/<\/untrusted_data>/g)).toHaveLength(1);
   });
 
-  it("keeps the model's own bounds and caps the lookback at 168 hours", async () => {
+  it("keeps the model's own bounds and caps the lookback at 720 hours", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
     vi.stubGlobal("fetch", fetchImpl);
     const { tool } = build({ lookbackHours: 10_000 });
-    expect(tool("list_traces").description).toContain("2026-11-11T12:00:00.000Z");
+    expect(tool("list_traces").description).toContain("2026-10-19T12:00:00.000Z");
     await tool("list_sessions").execute("tc", { label: "x", start_after: "2026-11-18T00:00:00Z" });
     const url = new URL(String((fetchImpl.mock.calls[0] as unknown[])[0]));
     expect(url.searchParams.get("start_after")).toBe("2026-11-18T00:00:00Z");

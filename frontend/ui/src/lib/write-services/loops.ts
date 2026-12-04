@@ -26,7 +26,6 @@ import {
   createLoopWithDetector,
   createRun,
   deleteLoopKeepingDetector,
-  getLoopTemplate,
   hasActiveRun,
   lockLoop,
   loopToDto,
@@ -96,16 +95,15 @@ export async function createLoop(input: {
         };
       }
 
-      const template = getLoopTemplate(v.template);
       const loop = await createLoopWithDetector(tx, {
         projectId: input.projectId,
         createdBy: input.actorUserId,
         name: v.name,
-        template: template?.id ?? null,
+        template: v.template ?? null,
         instructions: v.instructions,
         schedule: v.schedule,
         dryRun: v.dryRun ?? false,
-        lookbackHours: v.lookbackHours ?? template?.lookbackHours ?? 24,
+        lookbackHours: v.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours,
         model: v.model || null,
         provider: v.provider || null,
         source: v.source ?? null,
