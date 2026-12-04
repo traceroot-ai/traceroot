@@ -134,7 +134,7 @@ describe("traceNarrowing", () => {
       );
       expect(advice).toContain("A lighter fields value cannot shorten the span list");
       expect(advice).toContain(
-        "FROM spans WHERE trace_id = '4bf92f35' ORDER BY span_start_time DESC (latest spans " +
+        "FROM spans WHERE trace_id = '4bf92f35' ORDER BY span_start_time DESC` (latest spans " +
           `first; max_rows is ${SQL_DEFAULT_ROWS} unless raised). For earlier spans, add AND ` +
           "span_start_time < the earliest time already read, before ORDER BY.",
       );
@@ -147,9 +147,9 @@ describe("traceNarrowing", () => {
     expect(advice).toMatch(/did not all fit/);
     expect(
       advice.endsWith(
-        " To find the failing spans, add AND status = 'ERROR': SELECT span_id, parent_span_id, " +
+        " To find the failing spans, add AND status = 'ERROR': `SELECT span_id, parent_span_id, " +
           "name, span_kind, status, status_message, error_type, span_start_time, duration_ms " +
-          "FROM spans WHERE trace_id = 't1' AND status = 'ERROR' ORDER BY span_start_time DESC",
+          "FROM spans WHERE trace_id = 't1' AND status = 'ERROR' ORDER BY span_start_time DESC`",
       ),
       advice,
     ).toBe(true);
@@ -188,7 +188,7 @@ describe("traceNarrowing", () => {
   it("gives only the run_sql query when nothing of the trace could be returned", () => {
     for (const cut of [nothingDropped, spansDropped, errorsDropped]) {
       const advice = traceNarrowing({ trace_id: "t1" }, { ...cut, returned: false });
-      expect(advice).toMatch(/^Read the trace's spans with run_sql: SELECT .* FROM spans WHERE/);
+      expect(advice).toMatch(/^Read the trace's spans with run_sql: `SELECT .* FROM spans WHERE/);
       expect(advice).not.toMatch(/kept|dropped|did not fit|fields/);
     }
   });
@@ -199,13 +199,14 @@ describe("traceNarrowing", () => {
       { ...nothingDropped, returned: false },
     );
     expect(advice).toMatch(
-      /^Ask for a lighter fields value, or read the trace's spans with run_sql: SELECT .* FROM spans WHERE/,
+      /^Ask for a lighter fields value, or read the trace's spans with run_sql: `SELECT .* FROM spans WHERE/,
     );
     expect(advice).not.toMatch(/kept|dropped|did not fit/);
   });
 
-  it("never glues a period or semicolon to a query a model would copy out of the hint", () => {
-    // From SELECT to the sort key, plus whatever is stuck to it: what a model copies.
+  it("sets each query a model would copy out of the hint apart from the prose", () => {
+    // The backend parser refuses anything stuck to the SQL, so each query sits in
+    // backticks, and no SELECT appears outside them.
     let statements = 0;
     for (const fields of [undefined, "full"]) {
       for (const cut of [spansDropped, errorsDropped, nothingDropped]) {
@@ -214,11 +215,14 @@ describe("traceNarrowing", () => {
             { trace_id: "t1", ...(fields ? { fields } : {}) },
             { ...cut, returned },
           );
-          for (const [statement] of advice.matchAll(/SELECT .*?ORDER BY \w+(?: DESC| ASC)?\S*/g)) {
+          const quoted = [...advice.matchAll(/`([^`]*)`/g)].map((match) => match[1]!);
+          for (const statement of quoted) {
             statements++;
-            expect(statement, advice).not.toMatch(/[.;]$/);
-            expect(statement).toMatch(/ORDER BY span_start_time DESC$/);
+            expect(statement, advice).toMatch(/^SELECT .* ORDER BY span_start_time DESC$/);
+            expect(statement, advice).not.toMatch(/;|--/);
           }
+          const prose = advice.replace(/`[^`]*`/g, "");
+          expect(prose, advice).not.toMatch(/SELECT|`/);
         }
       }
     }

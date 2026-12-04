@@ -80,11 +80,12 @@ export function traceNarrowing(args: Readonly<Record<string, unknown>>, cut: Cut
   const id = String(args.trace_id ?? "");
   const literal = /^[\w-]+$/.test(id) ? id : "<trace_id>";
   // Latest first: the spans a cut result lacks are the latest, and run_sql
-  // returns the first max_rows rows. No period follows the SQL: a model copies
-  // it whole, and the backend's parser refuses "DESC.".
+  // returns the first max_rows rows. Backticks mark where the SQL ends: a model
+  // copies the query whole, and the backend's parser refuses any prose stuck to
+  // it, even a period ("DESC.").
   const select = (where: string) =>
-    "SELECT span_id, parent_span_id, name, span_kind, status, status_message, error_type, " +
-    `span_start_time, duration_ms FROM spans WHERE ${where} ORDER BY span_start_time DESC`;
+    "`SELECT span_id, parent_span_id, name, span_kind, status, status_message, error_type, " +
+    `span_start_time, duration_ms FROM spans WHERE ${where} ORDER BY span_start_time DESC\``;
   const query =
     `${select(`trace_id = '${literal}'`)} ` +
     // 100 is SQL_DEFAULT_ROWS in server.ts, which imports this module.
