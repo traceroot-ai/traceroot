@@ -57,8 +57,10 @@ WAITING_LOOKBACK = timedelta(days=7)
 STUCK_AFTER = timedelta(hours=48)
 # Added to the time a request is counted, since hosts' clocks can disagree.
 COUNT_MARGIN = timedelta(minutes=1)
-# Ids per ClickHouse statement.
-DELETE_CHUNK = 10_000
+# Ids per ClickHouse statement. They go in one bound parameter, which travels in the
+# URL at about 42 bytes per id and must stay under ClickHouse's 128 KiB default
+# http_max_field_value_size.
+DELETE_CHUNK = 2_000
 # Open requests one tick works on.
 MAX_REQUESTS_PER_TICK = 50
 # pg_try_advisory_lock key for the tick.
@@ -638,10 +640,16 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
 
 
 def _finish(conn, r: Request, now: datetime) -> None:
+    """Mark the request done and clear its user id hash.
+
+    Only open requests need the hash, for the one open request per user; it is an
+    unsalted hash of the user id, so a done request keeps nothing that identifies them.
+    """
     stamp = _naive(now)
     with conn, conn.cursor() as cur:
         cur.execute(
-            "UPDATE trace_deletions SET status='done', completed_at=%s, update_time=%s WHERE id=%s",
+            "UPDATE trace_deletions SET status='done', user_id_sha256='', completed_at=%s, "
+            "update_time=%s WHERE id=%s",
             (stamp, stamp, r.id),
         )
     logger.info(

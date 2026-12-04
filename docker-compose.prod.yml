@@ -599,9 +599,8 @@ services:
       TRACE_TTL_SCHEDULER_ENABLED: ${TRACE_TTL_SCHEDULER_ENABLED:-false}
       # --- Trace deletion config ---
       # Every five minutes, moves requests to delete one user's trace data
-      # (POST /api/v1/public/trace-deletions) forward. Requests are accepted
-      # while this is off and wait. Off unless "true"; deleted data cannot be
-      # recovered.
+      # forward. Requests are accepted while this is off and wait. Off unless
+      # "true"; deleted data cannot be recovered.
       TRACE_DELETION_SCHEDULER_ENABLED: ${TRACE_DELETION_SCHEDULER_ENABLED:-false}
     depends_on:
       preflight:

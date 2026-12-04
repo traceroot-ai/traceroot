@@ -5,6 +5,8 @@ const bull = vi.hoisted(() => ({
   removeJobScheduler: vi.fn(),
   queueClose: vi.fn(async () => undefined),
   close: vi.fn(async () => undefined),
+  /** The connection each Queue was constructed with, in order. */
+  queueConnections: [] as Array<{ disconnect: ReturnType<typeof vi.fn> }>,
   workers: [] as Array<{
     name: string;
     processor: () => Promise<unknown>;
@@ -13,6 +15,9 @@ const bull = vi.hoisted(() => ({
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
+    constructor(_name: string, opts: { connection: { disconnect: ReturnType<typeof vi.fn> } }) {
+      bull.queueConnections.push(opts.connection);
+    }
     upsertJobScheduler = bull.upsertJobScheduler;
     removeJobScheduler = bull.removeJobScheduler;
     close = bull.queueClose;
@@ -27,7 +32,10 @@ vi.mock("bullmq", () => ({
     close = bull.close;
   },
 }));
-vi.mock("../../queues/detector-run-queue.js", () => ({ createRedisConnection: () => ({}) }));
+// A separate connection on every call, as the real helper makes.
+vi.mock("../../queues/detector-run-queue.js", () => ({
+  createRedisConnection: () => ({ disconnect: vi.fn() }),
+}));
 
 import {
   isTraceDeletionSchedulerEnabled,
@@ -49,6 +57,7 @@ beforeEach(() => {
   bull.upsertJobScheduler.mockReset().mockResolvedValue(undefined);
   bull.removeJobScheduler.mockReset().mockResolvedValue(true);
   bull.queueClose.mockClear();
+  bull.queueConnections.length = 0;
   bull.workers.length = 0;
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -122,11 +131,13 @@ describe("startTraceDeletionWorker", () => {
     expect(bull.upsertJobScheduler).toHaveBeenCalledWith(
       "trace-deletions-tick",
       { pattern: "*/5 * * * *", tz: "UTC" },
-      expect.objectContaining({
+      {
         name: "tick",
-        opts: expect.objectContaining({ attempts: 1, removeOnComplete: true, removeOnFail: true }),
-      }),
+        data: {},
+        opts: { attempts: 1, removeOnComplete: true, removeOnFail: true },
+      },
     );
+    expect(bull.upsertJobScheduler.mock.calls[0][2].opts).not.toHaveProperty("backoff");
   });
 
   it("runs one tick at a time, holding the job longer than the request may take", () => {
@@ -148,10 +159,31 @@ describe("startTraceDeletionWorker", () => {
 });
 
 describe("removeTraceDeletionScheduler", () => {
+  /** The queue is closed, then the Redis connection it was given, which BullMQ leaves open. */
+  function expectQueueAndConnectionClosed() {
+    expect(bull.queueConnections).toHaveLength(1);
+    const [connection] = bull.queueConnections;
+    expect(bull.queueClose).toHaveBeenCalledOnce();
+    expect(connection.disconnect).toHaveBeenCalledOnce();
+    expect(bull.queueClose.mock.invocationCallOrder[0]).toBeLessThan(
+      connection.disconnect.mock.invocationCallOrder[0],
+    );
+  }
+
   it("removes the scheduler and closes its connection", async () => {
     await removeTraceDeletionScheduler();
 
     expect(bull.removeJobScheduler).toHaveBeenCalledWith("trace-deletions-tick");
-    expect(bull.queueClose).toHaveBeenCalledOnce();
+    expectQueueAndConnectionClosed();
+  });
+
+  it("logs a failure instead of throwing, and still closes the queue and its connection", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    bull.removeJobScheduler.mockRejectedValue(new Error("Redis is not ready"));
+
+    await expect(removeTraceDeletionScheduler()).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalled();
+    expectQueueAndConnectionClosed();
   });
 });

@@ -45,7 +45,6 @@ const job = createScheduledJob({
   // Held past the request timeout, so a slow tick is not handed to a second worker.
   lockDuration: TRACE_DELETION_TIMEOUT_MS * 2,
   attempts: TRACE_DELETION_ATTEMPTS,
-  backoffMs: 60_000,
   run: () => runTraceDeletionTick(),
 });
 
@@ -64,10 +63,7 @@ export async function runTraceDeletionTick(): Promise<void> {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Internal-Secret": secret },
     body: "{}",
-    signal: AbortSignal.any([
-      AbortSignal.timeout(TRACE_DELETION_TIMEOUT_MS),
-      job.shuttingDown.signal,
-    ]),
+    signal: AbortSignal.any([AbortSignal.timeout(TRACE_DELETION_TIMEOUT_MS), job.signal]),
   });
   if (!response.ok) {
     throw new Error(`trace deletion tick answered ${response.status}`);

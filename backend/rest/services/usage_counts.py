@@ -4,9 +4,9 @@ A detector run counts toward usage when its latest version completed OR recorded
 inference usage (``used_inference``). A ``failed`` status alone does not prove the
 model was never called. The worker's sandbox eval can burn up to two billed calls
 and still fail: the model never calls ``submit_result``, or a provider bills a 200
-whose answers are rejected (TypeSafe is one such provider). The worker stamps
-``used_inference`` from the token counts the provider reported, so those runs still
-consume quota and stay in the paid overage denominator. Only failures before any
+whose answers are rejected. The worker stamps ``used_inference`` from the token
+counts the provider reported, so those runs still consume quota and stay in the
+paid overage denominator. Only failures before any
 model call (missing provider key, unknown model, span download failure) are written
 without inference usage, and they are excluded.
 

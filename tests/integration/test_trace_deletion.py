@@ -36,7 +36,7 @@ from psycopg2.extras import Json
 
 import rest.routers.internal.usage as usage
 from db.clickhouse.client import ClickHouseClient
-from rest.services.trace_deletion import TickReport, tick
+from rest.services.trace_deletion import DELETE_CHUNK, TickReport, tick
 from rest.sql_utils import to_utc_naive
 from shared.config import settings
 
@@ -289,7 +289,8 @@ def _request(conn, workspace: str, project: str, user: str, at: datetime | None 
 def _request_row(conn, request_id: str) -> dict:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT status, trace_ids, finding_ids, session_ids, counted_at, postgres_at "
+            "SELECT status, user_id, user_id_sha256, trace_ids, finding_ids, session_ids, "
+            "counted_at, postgres_at "
             "FROM trace_deletions WHERE id = %s",
             (request_id,),
         )
@@ -301,15 +302,17 @@ def _step(report: TickReport, request_id: str) -> str | None:
     return next((r.step for r in report.requests if r.id == request_id), None)
 
 
-def _run_until_done(ch, conn, request_ids: list[str], now: datetime) -> list[list]:
+def _run_until_done(
+    ch, conn, request_ids: list[str], now: datetime, max_ticks: int = MAX_TICKS
+) -> list[list]:
     steps: list[list] = []
-    for _ in range(MAX_TICKS):
+    for _ in range(max_ticks):
         report = tick(ch, now=now)
         steps.append([_step(report, request_id) for request_id in request_ids])
         if all(_request_row(conn, r)["status"] == "done" for r in request_ids):
             return steps
         time.sleep(TICK_PAUSE_S)
-    pytest.fail(f"requests {request_ids} not done after {MAX_TICKS} ticks; last steps {steps[-5:]}")
+    pytest.fail(f"requests {request_ids} not done after {max_ticks} ticks; last steps {steps[-5:]}")
 
 
 def _records(conn, request_id: str) -> dict[tuple[str, str, datetime], tuple[int, str]]:
@@ -355,6 +358,13 @@ def _running_mutations(admin: Client) -> list[tuple[str, str]]:
 
 def _running_spans_deletes(admin: Client) -> list[str]:
     return [mutation for table, mutation in _running_mutations(admin) if table == "spans"]
+
+
+def _project_rows(admin: Client, project: str, table: str) -> int:
+    result = admin.query(
+        f"SELECT count() FROM {table} WHERE project_id = {{p:String}}", parameters={"p": project}
+    )
+    return int(result.result_rows[0][0])
 
 
 def _mutation_ids(admin: Client, table: str) -> set[str]:
@@ -907,6 +917,11 @@ def test_the_request_covers_the_users_traces_and_the_agent_traces_derived_from_t
     assert deleted.request["session_ids"] == sorted(ids.sessions)
 
 
+def test_a_done_request_keeps_nothing_that_identifies_the_user(deleted):
+    assert deleted.request["status"] == "done"
+    assert (deleted.request["user_id"], deleted.request["user_id_sha256"]) == (None, "")
+
+
 def test_none_of_the_users_rows_is_left(deleted):
     ids, trace_ids = deleted.ids, deleted.request["trace_ids"]
 
@@ -1174,3 +1189,28 @@ def test_signal_assignments_and_postgres_rows_wait_for_the_detector_runs_delete(
     assert _rca_count(scene.conn, finding) == 0
     left = {t: _rows_left(scene.admin, scene.project, t, [trace]) for t in TABLES}
     assert left == dict.fromkeys(TABLES, 0)
+
+
+def test_a_set_larger_than_one_batch_is_deleted_over_two_batches_per_table(scene):
+    """One more trace than a delete takes at once: each table gets a second delete."""
+    traces = [uuid.uuid4().hex for _ in range(DELETE_CHUNK + 1)]
+    _insert(
+        scene.admin, "traces", [_trace_row(scene.project, t, T0, user="u-many") for t in traces]
+    )
+    _insert(scene.admin, "spans", [_span_row(scene.project, f"{t}-s0", t, T0) for t in traces])
+    request_id = _request(scene.conn, scene.workspace, scene.project, "u-many")
+    deletes_before = {t: _mutation_ids(scene.admin, t) for t in ("traces", "spans")}
+
+    # Two batches per table, each waiting for the previous delete to finish.
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT, max_ticks=2 * MAX_TICKS)
+
+    left = {t: _project_rows(scene.admin, scene.project, t) for t in ("traces", "spans")}
+    assert left == {"traces": 0, "spans": 0}
+    deletes = {t: len(_mutation_ids(scene.admin, t) - ids) for t, ids in deletes_before.items()}
+    assert deletes == {"traces": 2, "spans": 2}
+    records = _records(scene.conn, request_id)
+    assert {state for _quantity, state in records.values()} == {"applied"}
+    recorded: dict[str, int] = defaultdict(int)
+    for (meter, _source, _hour), (quantity, _state) in records.items():
+        recorded[meter] += quantity
+    assert dict(recorded) == {"traces": DELETE_CHUNK + 1, "spans": DELETE_CHUNK + 1}

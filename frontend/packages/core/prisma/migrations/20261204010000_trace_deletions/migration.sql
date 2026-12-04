@@ -26,7 +26,6 @@ CREATE INDEX "ix_trace_deletion_status_requested" ON "trace_deletions"("status",
 -- AddForeignKey
 ALTER TABLE "trace_deletions" ADD CONSTRAINT "trace_deletions_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
 
-
 -- One open request per user and project; a done request releases the user.
 CREATE UNIQUE INDEX "uq_trace_deletion_open_user"
     ON "trace_deletions" ("project_id", "user_id_sha256")

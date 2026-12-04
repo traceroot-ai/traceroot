@@ -6,6 +6,7 @@ The whole flow, with Postgres and ClickHouse, is covered by the integration test
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from urllib.parse import urlencode
 
 import pytest
 from clickhouse_connect.driver.binding import bind_query
@@ -95,6 +96,16 @@ class TestTables:
 class TestHelpers:
     def test_chunks_split_ids_into_lists_of_at_most_the_size(self):
         assert chunks(["a", "b", "c"], 2) == [["a", "b"], ["c"]]
+
+    def test_a_chunk_of_ids_fits_in_one_clickhouse_parameter(self):
+        """Bound parameters travel in the URL, and ClickHouse refuses a field over 128 KiB."""
+        ids = [f"{i:032x}" for i in range(DELETE_CHUNK)]
+
+        # How clickhouse-connect's HTTP client sends them: bind, then URL-encode.
+        _, bound = bind_query(f"SELECT 1 WHERE {trace_deletion._IN_CHUNK}", {"ids": ids}, UTC)
+        encoded = urlencode({"param_ids": bound["param_ids"]})
+
+        assert len(encoded) < 128 * 1024
 
     def test_no_ids_means_no_chunks(self):
         assert chunks([], 2) == []
@@ -485,6 +496,18 @@ class TestCount:
 
     def test_the_margin_is_one_minute(self):
         assert timedelta(minutes=1) == trace_deletion.COUNT_MARGIN
+
+
+class TestFinish:
+    def test_marks_the_request_done_and_clears_the_user_id_hash(self):
+        """Only open requests need the hash, for the one-open-request-per-user index."""
+        conn = MagicMock()
+
+        trace_deletion._finish(conn, _request(), NOW)
+
+        [(sql, params)] = [c.args for c in _pg_cursor(conn).execute.call_args_list]
+        assert "status='done'" in sql and "user_id_sha256=''" in sql
+        assert params == (NAIVE_NOW, NAIVE_NOW, "del-1")
 
 
 class TestTick:

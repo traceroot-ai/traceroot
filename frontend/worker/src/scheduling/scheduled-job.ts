@@ -2,6 +2,7 @@
  * The BullMQ plumbing of a job that runs on a fixed cron: one queue, one worker, and
  * one job scheduler with a fixed id that every replica upserts, so each run happens
  * once however many processes there are, at a fixed time that a restart does not move.
+ * It is shaped so that other cron jobs can use it too.
  */
 import { Queue, Worker } from "bullmq";
 import { createRedisConnection } from "../queues/detector-run-queue.js";
@@ -16,20 +17,21 @@ export interface ScheduledJobOptions {
   /** The name of each job the scheduler adds. */
   jobName: string;
   pattern: string;
-  /** Prefix of every log line, e.g. "[Trace TTL]". */
+  /** Prefix of every log line, e.g. "[Trace deletions]". */
   logPrefix: string;
   /** What a run is called in log lines, e.g. "sweep". */
   label: string;
   /** Held past the request timeout, so a slow run is not handed to a second worker. */
   lockDuration: number;
   attempts: number;
-  backoffMs: number;
+  /** Delay of the first retry, doubling after; only used when `attempts` is above 1. */
+  backoffMs?: number;
   run: () => Promise<void>;
 }
 
 export interface ScheduledJob {
   /** Aborted on shutdown, cancelling the request of a run in progress. */
-  shuttingDown: AbortController;
+  signal: AbortSignal;
   start: () => Worker;
   remove: () => Promise<void>;
   close: (worker: Worker) => Promise<void>;
@@ -64,7 +66,9 @@ export function createScheduledJob(options: ScheduledJobOptions): ScheduledJob {
           data: {},
           opts: {
             attempts: options.attempts,
-            backoff: { type: "exponential", delay: options.backoffMs },
+            ...(options.attempts > 1 && {
+              backoff: { type: "exponential", delay: options.backoffMs },
+            }),
             removeOnComplete: true,
             removeOnFail: true,
           },
@@ -84,7 +88,7 @@ export function createScheduledJob(options: ScheduledJobOptions): ScheduledJob {
   }
 
   return {
-    shuttingDown,
+    signal: shuttingDown.signal,
 
     start() {
       const worker = new Worker(queueName, () => options.run(), {
@@ -105,13 +109,16 @@ export function createScheduledJob(options: ScheduledJobOptions): ScheduledJob {
      */
     async remove() {
       // Its own short-lived connection: a process with the job off keeps none open.
-      const offQueue = new Queue(queueName, { connection: createRedisConnection() });
+      // Closing the queue leaves a connection it was given open, so it is dropped here.
+      const connection = createRedisConnection();
+      const offQueue = new Queue(queueName, { connection });
       try {
         await offQueue.removeJobScheduler(schedulerId);
       } catch (err) {
         console.error(`${logPrefix} failed to remove the ${label}'s scheduler:`, err);
       } finally {
         await offQueue.close().catch(() => undefined);
+        connection.disconnect();
       }
     },
 
