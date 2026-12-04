@@ -116,7 +116,6 @@ function notifyStateCondition(severity: string): string {
  * still never heard about the breach — which is why this detail rides along
  * on every badge state below.
  */
-
 function describeUndelivered(alert: AlertDisplayInput): string | undefined {
   const status = alert.lastNotifyStatus;
   if (!status) return undefined;
