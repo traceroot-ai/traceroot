@@ -1,26 +1,44 @@
 /**
  * The usage ledger's cursor against a real Postgres with the migrations applied:
- * two runs that overlap freeze each hour once. Only a real row lock shows that;
- * the unit tests mock Prisma. ClickHouse is stubbed, and each run reads a
- * different count, so a second write of an hour would show. Skipped unless
- * TEST_DATABASE_URL is set:
+ * two runs that overlap freeze each hour once and compare each day once. Only a
+ * real row lock shows that; the unit tests mock Prisma. ClickHouse and metering
+ * are stubbed. Skipped unless TEST_DATABASE_URL is set:
  *   TEST_DATABASE_URL=postgresql://... pnpm --filter traceroot-worker test db.test
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@traceroot/core";
 
-const mocks = vi.hoisted(() => ({ logCounts: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  logCounts: vi.fn(),
+  live: vi.fn(),
+  afterCursorRead: { hook: null as null | (() => Promise<void>) },
+}));
 
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
   const url = process.env.TEST_DATABASE_URL;
-  return url
-    ? { ...actual, prisma: new actual.PrismaClient({ datasources: { db: { url } } }) }
-    : actual;
+  if (!url) return actual;
+  // A real client with one seam: a test can hold a run just after it reads the
+  // cursor, to line two runs up on the same day before either claims it.
+  const prisma = new actual.PrismaClient({ datasources: { db: { url } } }).$extends({
+    query: {
+      usageHoursCursor: {
+        async findUnique({ args, query }) {
+          const cursor = await query(args);
+          await mocks.afterCursorRead.hook?.();
+          return cursor;
+        },
+      },
+    },
+  });
+  return { ...actual, prisma };
 });
-vi.mock("../clickhouse.js", () => ({ getUsageLogCounts: mocks.logCounts }));
+vi.mock("../clickhouse.js", () => ({
+  getUsageLogCounts: mocks.logCounts,
+  getWorkspaceUsageDetails: mocks.live,
+}));
 
-import { freezeUsageHours } from "../usageLedger.js";
+import { compareClosedDays, freezeUsageHours } from "../usageLedger.js";
 
 const url = process.env.TEST_DATABASE_URL;
 const suffix = Math.random().toString(36).slice(2, 8);
@@ -30,6 +48,7 @@ const projectId = `p_ledger_${suffix}`;
 const HOUR_MS = 3_600_000;
 const H0 = new Date("2026-12-01T00:00:00Z");
 const hour = (n: number) => new Date(H0.getTime() + n * HOUR_MS);
+const day = (n: number) => hour(24 * n);
 const unlimited = { expired: () => false };
 
 /** Resolves once `n` callers have arrived, so they all pass this point together. */
@@ -46,6 +65,7 @@ function barrier(n: number) {
 describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.afterCursorRead.hook = null;
     vi.spyOn(console, "log").mockImplementation(() => {});
     await prisma.usageHoursCursor.deleteMany({});
     await prisma.usageHour.deleteMany({ where: { projectId } });
@@ -118,5 +138,62 @@ describe.skipIf(!url)("usage ledger cursor on Postgres", () => {
     expect([101, 102]).toContain(rows[0]?.quantity);
     const cursor = await prisma.usageHoursCursor.findUniqueOrThrow({ where: { id: 1 } });
     expect(cursor.frozenThrough).toEqual(hour(4));
+  });
+
+  it("compares each day once when two runs overlap", async () => {
+    // Frozen through the 5th, started on the 1st: the 2nd, 3rd and 4th are ready.
+    await prisma.usageHoursCursor.create({
+      data: { id: 1, startedAt: H0, frozenThrough: day(4) },
+    });
+    await prisma.usageHour.create({
+      data: {
+        workspaceId,
+        projectId,
+        meter: "spans",
+        source: "user",
+        hourStart: hour(24 + 5),
+        quantity: 7,
+      },
+    });
+    mocks.logCounts.mockResolvedValue({ counts: [], repeats: [] });
+    mocks.live.mockResolvedValue({
+      traces: 0,
+      spans: 7,
+      detectorRuns: 0,
+      bySource: {
+        user: { traces: 0, spans: 7 },
+        detector: { traces: 0, spans: 0 },
+        agent: { traces: 0, spans: 0 },
+      },
+    });
+    // Both runs read the cursor (nothing compared yet) before either claims a day.
+    const bothRead = barrier(2);
+    let reads = 0;
+    mocks.afterCursorRead.hook = async () => {
+      if (++reads <= 2) await bothRead();
+    };
+    const scopes = [{ workspaceId, projectIds: [projectId] }];
+
+    const compared = await Promise.all([
+      compareClosedDays(scopes, unlimited),
+      compareClosedDays(scopes, unlimited),
+    ]);
+
+    // One run claimed the 2nd and went on; the other lost the claim and stopped.
+    expect(compared.sort((a, b) => a - b)).toEqual([0, 3]);
+    const lines = (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map(([line]) => String(line))
+      .filter(
+        (line) => line.startsWith("[UsageLedger] daily day=") && line.includes(" workspace="),
+      );
+    expect(lines.map((line) => line.split(" ")[2])).toEqual([
+      "day=2026-12-02",
+      "day=2026-12-03",
+      "day=2026-12-04",
+    ]);
+    expect(lines[0]).toContain(" spans.user=7/7/0 ");
+    expect(mocks.live).toHaveBeenCalledTimes(3);
+    const cursor = await prisma.usageHoursCursor.findUniqueOrThrow({ where: { id: 1 } });
+    expect(cursor.comparedThrough).toEqual(day(4));
   });
 });

@@ -35,6 +35,7 @@ import {
 import { getWorkspaceUsageDetails } from "./clickhouse.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
+import { isUsageLedgerEnabled, runUsageLedger, type LedgerScope } from "./usageLedger.js";
 
 const FAR_FUTURE_END = new Date("2100-01-01T00:00:00Z");
 
@@ -87,12 +88,18 @@ export async function runBillingJob(): Promise<void> {
       console.warn("[Billing] Stripe not configured, skipping Stripe updates");
     }
 
+    // Usage ledger, in shadow: each workspace's project scope is collected while
+    // it is billed, and the ledger runs once every workspace has been, so it can
+    // neither delay nor change a bill.
+    const ledgerScopes: LedgerScope[] | undefined = isUsageLedgerEnabled() ? [] : undefined;
+
     for (const workspace of workspaces) {
       try {
         await processWorkspace(workspace, {
           now,
           allTimeStart,
           stripeClient,
+          ledgerScopes,
         });
       } catch (error) {
         console.error(`[Billing] Error processing workspace ${workspace.id}:`, error);
@@ -100,6 +107,12 @@ export async function runBillingJob(): Promise<void> {
     }
 
     console.log("[Billing] Job completed successfully");
+
+    // After billing's own log line, so billing's duration excludes the ledger
+    // phase, which logs its own. It never throws.
+    if (ledgerScopes) {
+      await runUsageLedger(now, ledgerScopes);
+    }
   } catch (error) {
     console.error("[Billing] Job failed:", error);
     throw error;
@@ -127,6 +140,7 @@ async function processWorkspace(
     now: Date;
     allTimeStart: Date;
     stripeClient: Stripe | null;
+    ledgerScopes?: LedgerScope[];
   },
 ): Promise<void> {
   const plan = workspace.billingPlan as PlanType;
@@ -135,6 +149,7 @@ async function processWorkspace(
   const projectIds = workspace.projects
     .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
     .map((p) => p.id);
+  ctx.ledgerScopes?.push({ workspaceId: workspace.id, projectIds });
 
   // =========================================================================
   // 1. Query event usage (traces + spans + detector runs) from ClickHouse
