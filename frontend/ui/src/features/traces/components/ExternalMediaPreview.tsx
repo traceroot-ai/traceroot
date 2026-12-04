@@ -71,9 +71,9 @@ function ExternalMediaPanel({
 
   return (
     <div className="my-1.5 block overflow-hidden rounded-md border border-border bg-background font-sans">
-      <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border bg-muted/40 px-2.5 py-1.5 text-xs">
         <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 flex-1 truncate font-mono font-semibold" title={label}>
+        <span className="min-w-0 flex-1 basis-24 break-all font-mono font-semibold" title={label}>
           {label || "(value)"}
         </span>
         <span className="shrink-0 text-muted-foreground">
