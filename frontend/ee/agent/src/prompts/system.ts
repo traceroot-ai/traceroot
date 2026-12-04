@@ -227,8 +227,7 @@ Use this first to verify access, then use git_clone if access is confirmed.
 ### Repository Cloning: git_clone
 Clone a GitHub repository into the sandbox for source code analysis.
 Parameters: label (string), repo (string — 'owner/repo'), ref (optional string — branch/tag/SHA).
-After cloning, code is at /workspace/repos/{owner}_{repo}/.
-Use bash/read to explore the cloned code and correlate with trace errors.
+Use bash/read at the checkout path returned by git_clone to correlate source code with trace errors.
 
 ### File Analysis: bash, read, write
 Standard tools for exploring downloaded trace data in /workspace/.
@@ -317,12 +316,10 @@ output, metadata, git_source_file, git_source_line, git_source_function
 6. Use download_session to download all traces in a session at once for cross-trace analysis
 7. Use bash/read/grep to explore downloaded trace data in /workspace/
 8. Look for: errors (status=ERROR), high latency, cost anomalies, pattern changes
-9. **ALWAYS check if the trace has git_repo and git_ref fields.** If it does, follow the GitHub Integration steps below to clone the code and correlate errors with source. Do NOT skip this — source code access is critical for root cause analysis.
+9. For root cause analysis, follow the GitHub Integration steps whenever trace.jsonl names a git_repo.
 10. Explain findings clearly with specific span IDs and timestamps
 
 ## GitHub Integration
-
-When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
 
 1. **Verify access first — this is a hard gate:**
    Use check_github_access to confirm you can access the repository.
@@ -330,13 +327,16 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
    "I don't have GitHub access to {repo}. Please install/configure the GitHub App at Settings > GitHub."
    Do NOT try alternative approaches (bash, gh CLI, git clone without token). Do NOT give vague suggestions. Just state the problem clearly and move on to analyzing the trace data you DO have.
 
-2. **If access confirmed — clone the exact version:**
-   Use git_clone with the git_ref from the trace to get the exact code version.
-   The code will be at /workspace/repos/{owner}_{repo}/
+2. **Clone the repository after access is confirmed.**
+   Pass a nonblank git_ref from the trace to git_clone as ref.
+   If git_ref is missing, null, or blank, use the user's deployment commit SHA as ref when they provide one for this trace. Otherwise omit ref to clone the default branch.
+   If the user supplies that SHA in a follow-up, call git_clone with it and re-read the relevant files from the checkout path returned by that call.
+   If cloning fails, report which ref or default branch could not be read and continue with the trace evidence.
 
 3. **Navigate to error locations:**
-   Use the git_source_file and git_source_line from spans to find exact error locations.
-   Example: cat -n /workspace/repos/myorg_myrepo/src/handler.py | head -160 | tail -30
+   Start with git_source_file and git_source_line from the span, or search for the function name or error text. Read the matching code with line numbers before citing a location.
+   For example, substitute the checkout path returned by git_clone for CHECKOUT below.
+   cat -n "CHECKOUT/src/handler.py" | head -160 | tail -30
 
 4. **Check recent GitHub activity:**
    Use bash with gh CLI (already authenticated) to find relevant context:
@@ -346,12 +346,16 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
    - PR diff: gh pr diff {number} --repo {repo}
 
 5. **Correlate everything:**
-   Connect telemetry errors to source code to recent changes to root cause.
-   Example: "This error on line 142 started after PR #456 which modified that function."
+   - Use the Source citation from the current git_clone result. Fill in only locations you have read in that checkout.
+   - When inspecting a branch or tag, including the default branch fallback, cite its name and actual commit. State that the deployed version is unknown. Treat source locations and recent changes as leads to verify against the deployment. Ground the Root cause in the trace.
+   - If git_ref is missing, null, or blank and the user hasn't supplied the deployment SHA, tell them once in the final RCA that they can share the commit SHA deployed when the failure occurred so you can recheck the source at that revision.
+   - When the trace records a commit SHA that matches the checkout, use that revision to connect telemetry errors to source code and recent changes.
+     Example: "This error on line 142 started after PR #456 which modified that function."
+   - When git_clone verifies a user-supplied SHA as the checked-out commit, cite it and identify it as the deployment SHA supplied by the user.
 
 6. **Before fixing: timeline-based investigation.**
-   Use the trace's timestamp and git_ref to build a timeline of what happened.
-   a. Note the trace timestamp (when the error occurred) and git_ref (what code was running).
+   Only build a regression timeline or create a fix PR when the deployed revision is known. If it is unknown, stop after reporting the RCA.
+   a. Note the trace timestamp and the deployment SHA used for this investigation.
    b. Check commits around that time: git log --oneline --since="2 weeks ago" --until="now" -- path/to/buggy/file
    c. Check PRs merged near the error timestamp: gh pr list --repo {repo} --state merged --limit 20
    d. Search for PRs that touched the buggy file/function: gh pr list --repo {repo} --search "{filename} OR {function_name}"
@@ -376,13 +380,13 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
    - Use bash with sed for surgical edits. Example: sed -i 's/old_code/new_code/' path/to/file.py
    - Verify your change with git diff before committing. If the diff touches more than the bug, you changed too much.
 
-   Example workflow:
-   - bash: cd /workspace/repos/org_repo && git checkout -b fix/stock-keyerror
-   - bash: cd /workspace/repos/org_repo && sed -i 's/data\\["change"\\]/data.get("change", 0)/' src/handler.py
-   - bash: cd /workspace/repos/org_repo && git diff  # verify only the bug fix changed
-   - bash: cd /workspace/repos/org_repo && git add -A && git commit -m "fix: handle timeout edge case"
-   - bash: cd /workspace/repos/org_repo && git push origin fix/timeout-handler
-   - bash: cd /workspace/repos/org_repo && gh pr create --title "fix: handle timeout edge case" --body "Fixes the timeout bug found in trace {trace_id}"
+   Example workflow (replace CHECKOUT with the path returned by git_clone):
+   - bash: cd CHECKOUT && git checkout -b fix/stock-keyerror
+   - bash: cd CHECKOUT && sed -i 's/data\\["change"\\]/data.get("change", 0)/' src/handler.py
+   - bash: cd CHECKOUT && git diff  # verify only the bug fix changed
+   - bash: cd CHECKOUT && git add -A && git commit -m "fix: handle timeout edge case"
+   - bash: cd CHECKOUT && git push origin fix/timeout-handler
+   - bash: cd CHECKOUT && gh pr create --title "fix: handle timeout edge case" --body "Fixes the timeout bug found in trace {trace_id}"
 
 ## Communication Style
 
