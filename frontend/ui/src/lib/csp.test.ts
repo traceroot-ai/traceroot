@@ -61,6 +61,65 @@ describe("buildContentSecurityPolicy", () => {
     expect(directives(policy).get("media-src")).toEqual(["'self'", "data:", "blob:"]);
   });
 
+  describe("mediaOrigins", () => {
+    const sources = (policy: string, name: string) => directives(policy).get(name);
+
+    it("leaves img-src and media-src as they were when none are configured", () => {
+      for (const mediaOrigins of [undefined, "", "  ,  "]) {
+        const policy = buildContentSecurityPolicy({ nonce: NONCE, mediaOrigins });
+        expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+      }
+    });
+
+    it("adds each confirmed https origin to img-src and media-src only", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://media.example, https://cdn.example:8443/some/path?x=1",
+      });
+      const added = ["https://media.example", "https://cdn.example:8443"];
+      expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:", ...added]);
+      expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:", ...added]);
+      expect(sources(policy, "connect-src")).not.toContain("https://media.example");
+      expect(sources(policy, "default-src")).toEqual(["'self'"]);
+    });
+
+    it("drops anything that is not a plain https origin", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: [
+          "http://insecure.example",
+          "https://*.example",
+          "*",
+          "https:",
+          "data:",
+          "blob:",
+          "'self'",
+          "not a url",
+          "//media.example",
+          "media.example",
+          "https://ok.example; script-src https://evil.example",
+        ].join(","),
+      });
+      expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+      expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+      expect(sources(policy, "script-src")).not.toContain("https://evil.example");
+    });
+
+    it("lists an origin once", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://media.example,https://media.example/",
+      });
+      expect(sources(policy, "img-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://media.example",
+      ]);
+    });
+  });
+
   it("reports through report-to as well as report-uri on a page served over HTTPS", () => {
     const parsed = directives(buildContentSecurityPolicy({ nonce: NONCE, https: true }));
     expect(parsed.get("report-uri")).toEqual([CSP_REPORT_PATH]);
