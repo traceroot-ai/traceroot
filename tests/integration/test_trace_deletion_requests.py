@@ -84,7 +84,8 @@ def test_the_first_request_opens_one_pending_row(db, ch):
     assert [(r[0], r[1]) for r in rows] == [(view.id, "pending")]
     assert rows[0][2] is not None
     assert view.status == "pending"
-    assert view.completed_at is None and view.traces is None
+    # The set is taken when the request is made; this user has no traces.
+    assert view.completed_at is None and view.traces == 0
 
 
 def test_a_second_request_for_the_same_user_returns_the_open_one(db, ch):
