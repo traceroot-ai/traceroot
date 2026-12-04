@@ -64,6 +64,24 @@ const CHATGPT = {
   token_endpoint_auth_signing_alg: "RS256",
   jwks_uri: "https://chatgpt.com/oauth/jwks.json",
 };
+// Its homepage is on another origin than the document.
+const PARADEV = {
+  client_id: "https://api.paradev.com/api/connectors/traceroot_mcp/client-metadata",
+  client_name: "Paradev",
+  client_uri: "https://paradev.com",
+  redirect_uris: ["https://api.paradev.com/api/connectors/callback/traceroot_mcp"],
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+  application_type: "web",
+};
+// post_logout_redirect_uris stays bound to the document's origin.
+const FOREIGN_LOGOUT_URL = "https://api.paradev.com/foreign-logout.json";
+const FOREIGN_LOGOUT = {
+  ...PARADEV,
+  client_id: FOREIGN_LOGOUT_URL,
+  post_logout_redirect_uris: ["https://evil.example/logout"],
+};
 // ChatGPT authenticates at the token endpoint with a key from its jwks_uri.
 const chatgptKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const CHATGPT_JWKS = {
@@ -82,6 +100,8 @@ const documents: Record<string, object> = {
   [CHATGPT.client_id]: CHATGPT,
   [CHATGPT.jwks_uri]: CHATGPT_JWKS,
   [IMPOSTOR_URL]: IMPOSTOR,
+  [PARADEV.client_id]: PARADEV,
+  [FOREIGN_LOGOUT_URL]: FOREIGN_LOGOUT,
 };
 
 // Stands in for the network transport; the plugin's own checks run unchanged.
@@ -263,6 +283,7 @@ describe("client ID metadata documents", () => {
     ["Claude Code", CLAUDE_CODE.client_id, "http://localhost:53123/callback"],
     ["Claude Code on 127.0.0.1", CLAUDE_CODE.client_id, "http://127.0.0.1:61000/callback"],
     ["ChatGPT", CHATGPT.client_id, CHATGPT.redirect_uris[0]],
+    ["Paradev", PARADEV.client_id, PARADEV.redirect_uris[0]],
   ])("let %s start an authorization that reaches the project picker", async (_, id, redirect) => {
     const target = location(await authorize(id, redirect));
 
@@ -309,6 +330,14 @@ describe("client ID metadata documents", () => {
     expect(fetchDocument).toHaveBeenCalledWith(IMPOSTOR_URL, expect.anything());
     expect(await clientError(response)).toBe("invalid_client");
     expect(await storedClient(IMPOSTOR_URL)).toBeNull();
+  });
+
+  it("refuse a document whose post-logout redirect is on another origin", async () => {
+    const response = await authorize(FOREIGN_LOGOUT_URL, FOREIGN_LOGOUT.redirect_uris[0]);
+
+    expect(fetchDocument).toHaveBeenCalledWith(FOREIGN_LOGOUT_URL, expect.anything());
+    expect(await clientError(response)).toBe("invalid_client");
+    expect(await storedClient(FOREIGN_LOGOUT_URL)).toBeNull();
   });
 
   it.each([
