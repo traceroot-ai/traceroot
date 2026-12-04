@@ -149,11 +149,15 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
 }
 
 
+# The sender's statement of whether the span's input count excludes cache tokens.
+INPUT_IS_NET_ATTRIBUTE = "traceroot.llm.usage.input_is_net"
+
 # Extracted attributes matched by EXACT name — a prefix entry would also swallow
 # siblings that are NOT extracted (e.g. "traceroot.llm.model" prefix-matches
 # traceroot.llm.model_parameters, which must flow to metadata instead).
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
+        INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -467,6 +471,27 @@ def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str,
             continue
         usage[key] = parsed
     return usage
+
+
+def parse_input_is_net(value: Any) -> bool | None:
+    """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
+
+    Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case (some
+    senders stringify attribute values). Anything else is not a declaration.
+
+    Args:
+        value (Any): The raw attribute value, or None when it was not sent.
+
+    Returns:
+        bool | None: True for input that excludes cache, False for input that
+            includes it, None when undeclared or unreadable.
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    logger.warning("%s is not true or false (%r); ignoring it", INPUT_IS_NET_ATTRIBUTE, value)
+    return None
 
 
 def _warn_if_manual_usage_dropped(
@@ -1074,6 +1099,10 @@ def transform_otel_to_clickhouse(
                         ],
                     )
 
+                    # The sender's declaration of whether the input count excludes
+                    # cache. It applies to whichever input count is used below.
+                    input_is_net = parse_input_is_net(span_attrs.get(INPUT_IS_NET_ATTRIBUTE))
+
                     # Manual usage reported via the SDKs' update-span API
                     # (traceroot.llm.usage) — the documented token source for
                     # self-instrumented spans, where no instrumentor maps the
@@ -1152,6 +1181,7 @@ def transform_otel_to_clickhouse(
                             cache_read_tokens=int_or_zero(api_cache_read_tokens),
                             cache_write_tokens=int_or_zero(api_cache_write_tokens),
                             cache_write_1h_tokens=int_or_zero(api_cache_write_1h_tokens),
+                            input_is_net=bool(input_is_net),
                         )
                         # Store a GROSS (cache-inclusive) input reconstructed from the
                         # disjoint buckets, so the input column always reconciles with
