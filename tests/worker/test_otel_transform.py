@@ -2482,10 +2482,10 @@ class TestPiExtensionCacheWrite:
         ]
         return make_span("aa" * 16, "bb" * 8, name="openai/gpt-5.6-luna", attributes=attrs)
 
-    def _transform(self, span):
+    def _transform(self, span, scope=None):
         from unittest.mock import patch
 
-        payload = make_otel_payload([span], scope_name=self.SCOPE)
+        payload = make_otel_payload([span], scope_name=scope or self.SCOPE)
         with patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES):
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         return spans[0]
@@ -2539,6 +2539,170 @@ class TestPiExtensionCacheWrite:
         span["attributes"].append(make_attr("gen_ai.usage.cache_creation_input_tokens", 555))
         s = self._transform(span)
         assert s["usage_details"]["cache_write_tokens"] == 555
+
+
+class TestReasoningOutsideCompletion:
+    """Reasoning reported outside the completion count. xAI's chat completions report
+    ``reasoning_tokens`` outside ``completion_tokens`` and add both into ``total_tokens``;
+    OpenAI folds reasoning into the completion count. OpenAI instrumentors pass all three
+    through, so an xAI span carries ``total = prompt + completion + reasoning``. Reasoning
+    is billed at the output rate, so it has to be added to output, or the span is priced
+    as if the model never thought.
+    """
+
+    SCOPE = "openinference.instrumentation.openai"
+    PRICES: ClassVar[dict[str, float]] = {
+        "input": 0.00000125,
+        "output": 0.0000025,
+        "cacheRead": 0.0000002,
+    }
+
+    def _span(self, *, prompt, completion, reasoning, total, cached=None):
+        attrs = [
+            make_attr("openinference.span.kind", "LLM"),
+            make_attr("llm.model_name", "grok-4.20-0309-reasoning"),
+            make_attr("llm.token_count.prompt", prompt),
+            make_attr("llm.token_count.completion", completion),
+            make_attr("llm.token_count.completion_details.reasoning", reasoning),
+            make_attr("llm.token_count.total", total),
+        ]
+        if cached is not None:
+            attrs.append(make_attr("llm.token_count.prompt_details.cache_read", cached))
+        return make_span("aa" * 16, "bb" * 8, name="ChatCompletion", attributes=attrs)
+
+    def _transform(self, span, scope=None):
+        from unittest.mock import patch
+
+        payload = make_otel_payload([span], scope_name=scope or self.SCOPE)
+        with patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        return spans[0]
+
+    def test_reasoning_outside_completion_is_priced_as_output(self):
+        s = self._transform(self._span(prompt=25, completion=12, reasoning=300, total=337))
+        assert s["output_tokens"] == 312
+        assert s["total_tokens"] == 337
+        assert s["usage_details"]["reasoning_tokens"] == 300
+        expected = 25 * self.PRICES["input"] + 312 * self.PRICES["output"]
+        assert s["cost"] == pytest.approx(expected)
+
+    def test_cached_prompt_still_reconciles_with_total(self):
+        # xAI's cached_tokens are a subset of prompt_tokens, as with OpenAI.
+        s = self._transform(
+            self._span(prompt=4000, completion=50, reasoning=700, total=4750, cached=3500)
+        )
+        assert s["input_tokens"] == 4000
+        assert s["output_tokens"] == 750
+        assert s["total_tokens"] == 4750
+        expected = (
+            500 * self.PRICES["input"]
+            + 3500 * self.PRICES["cacheRead"]
+            + 750 * self.PRICES["output"]
+        )
+        assert s["cost"] == pytest.approx(expected)
+
+    def test_reasoning_inside_completion_is_not_added_again(self):
+        # OpenAI shape: total = prompt + completion, reasoning already in completion.
+        s = self._transform(self._span(prompt=25, completion=312, reasoning=300, total=337))
+        assert s["output_tokens"] == 312
+        assert s["total_tokens"] == 337
+        expected = 25 * self.PRICES["input"] + 312 * self.PRICES["output"]
+        assert s["cost"] == pytest.approx(expected)
+
+    def test_total_matching_neither_shape_leaves_output_alone(self):
+        s = self._transform(self._span(prompt=25, completion=12, reasoning=300, total=999))
+        assert s["output_tokens"] == 12
+        assert s["usage_details"]["reasoning_tokens"] == 12
+
+    def test_without_a_total_output_is_unchanged(self):
+        span = self._span(prompt=25, completion=12, reasoning=300, total=337)
+        span["attributes"] = [a for a in span["attributes"] if a["key"] != "llm.token_count.total"]
+        s = self._transform(span)
+        assert s["output_tokens"] == 12
+
+    def test_xai_reference_example(self):
+        # The usage block from xAI's chat completions API reference:
+        # prompt 32, completion 9, reasoning 94, total 135 (= 32 + 9 + 94).
+        s = self._transform(self._span(prompt=32, completion=9, reasoning=94, total=135))
+        assert s["output_tokens"] == 103
+        assert s["total_tokens"] == 135
+        assert s["usage_details"]["reasoning_tokens"] == 94
+
+    # OpenLLMetry (opentelemetry-instrumentation-openai) passes the same response
+    # usage through under gen_ai.usage.*; older OpenLLMetry releases sent the total as
+    # llm.usage.total_tokens, newer ones as gen_ai.usage.total_tokens.
+    OPENLLMETRY_SCOPE = "opentelemetry.instrumentation.openai"
+
+    def _openllmetry_span(self, total_key, *, prompt, completion, reasoning, total):
+        attrs = [
+            make_attr("gen_ai.request.model", "grok-4.20-0309-reasoning"),
+            make_attr("gen_ai.usage.prompt_tokens", prompt),
+            make_attr("gen_ai.usage.completion_tokens", completion),
+            make_attr("gen_ai.usage.reasoning_tokens", reasoning),
+            make_attr(total_key, total),
+        ]
+        return make_span("aa" * 16, "bb" * 8, name="openai.chat", attributes=attrs)
+
+    @pytest.mark.parametrize("total_key", ["gen_ai.usage.total_tokens", "llm.usage.total_tokens"])
+    def test_openllmetry_total_keys(self, total_key):
+        span = self._openllmetry_span(total_key, prompt=32, completion=9, reasoning=94, total=135)
+        s = self._transform(span, scope=self.OPENLLMETRY_SCOPE)
+        assert s["output_tokens"] == 103
+        assert s["total_tokens"] == 135
+        expected = 32 * self.PRICES["input"] + 103 * self.PRICES["output"]
+        assert s["cost"] == pytest.approx(expected)
+
+    @pytest.mark.parametrize("total_key", ["gen_ai.usage.total_tokens", "llm.usage.total_tokens"])
+    def test_openllmetry_openai_shape_is_not_added_again(self, total_key):
+        span = self._openllmetry_span(
+            total_key, prompt=25, completion=312, reasoning=300, total=337
+        )
+        s = self._transform(span, scope=self.OPENLLMETRY_SCOPE)
+        assert s["output_tokens"] == 312
+
+    def test_vercel_xai_output_already_includes_reasoning(self):
+        # @ai-sdk/xai folds reasoning into outputTokens itself, and the SDK computes
+        # ai.usage.totalTokens as input + output, so there is nothing to add.
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="ai.generateText.doGenerate",
+            attributes=[
+                make_attr("gen_ai.request.model", "grok-4.20-0309-reasoning"),
+                make_attr("gen_ai.usage.input_tokens", 32),
+                make_attr("gen_ai.usage.output_tokens", 103),
+                make_attr("ai.usage.outputTokenDetails.textTokens", 9),
+                make_attr("ai.usage.outputTokenDetails.reasoningTokens", 94),
+                make_attr("ai.usage.reasoningTokens", 94),
+                make_attr("ai.usage.totalTokens", 135),
+            ],
+        )
+        s = self._transform(span, scope="ai")
+        assert s["output_tokens"] == 103
+        assert s["total_tokens"] == 135
+
+    def test_manual_usage_ignores_a_stray_total(self):
+        # traceroot.llm.usage carries no total, so a stray llm.token_count.total on the
+        # same span must not be read against the manual counts.
+        import json
+
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="custom_llm_call",
+            attributes=[
+                make_attr("traceroot.llm.model", "grok-4.20-0309-reasoning"),
+                make_attr(
+                    "traceroot.llm.usage",
+                    json.dumps({"input_tokens": 32, "output_tokens": 9, "reasoning_tokens": 94}),
+                ),
+                make_attr("llm.token_count.total", 135),
+            ],
+        )
+        s = self._transform(span, scope="traceroot")
+        assert s["output_tokens"] == 9
+        expected = 32 * self.PRICES["input"] + 9 * self.PRICES["output"]
+        assert s["cost"] == pytest.approx(expected)
 
 
 class TestErrorType:
