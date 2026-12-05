@@ -47,6 +47,14 @@ export interface Executor {
   /** Check if the executor has been initialized. */
   isReady(): boolean;
 
+  /**
+   * Forget a sandbox the provider has already removed, so the next tool call
+   * initializes a fresh one. Resolves true from then until that new sandbox is
+   * created, so the files of earlier turns are known to be gone. Only providers
+   * whose sandboxes can disappear while the executor still holds them implement it.
+   */
+  dropIfGone?(): Promise<boolean>;
+
   /** Tear down the sandbox/container. */
   destroy(): Promise<void>;
 
