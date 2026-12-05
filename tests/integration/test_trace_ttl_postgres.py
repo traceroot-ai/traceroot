@@ -70,6 +70,17 @@ def _seed(cur, workspace: str, project: str, now: datetime) -> None:
             "INSERT INTO signal_rcas (signal_id, reopen_seq, finding_id) VALUES (%s, %s, %s)",
             (f"{project}-sig", age, finding),
         )
+        # Kept on purpose: the conversation an RCA opened, and the SDK's label receipt.
+        cur.execute(
+            "INSERT INTO ai_sessions (id, project_id, workspace_id, execution_id) "
+            "VALUES (%s, %s, %s, %s)",
+            (f"{trace}-session", project, workspace, f"{trace}-exec"),
+        )
+        cur.execute(
+            "INSERT INTO sdk_label_receipts (project_id, idempotency_key, label_id, trace_id, "
+            "span_id, value) VALUES (%s, %s, %s, %s, '', 'bad')",
+            (project, f"{trace}-key", f"{trace}-l", trace),
+        )
 
 
 @pytest.fixture()
@@ -146,6 +157,21 @@ def test_an_rca_takes_its_executions_and_signal_links_with_it(db):
         # The signal itself stays.
         cur.execute("SELECT count(*) FROM signals WHERE project_id = %s", (projects["ttl30"],))
         assert cur.fetchone()[0] == 1
+        # So does every RCA's conversation, unlinked from the deleted execution, and every
+        # SDK label receipt.
+        cur.execute(
+            "SELECT id, execution_id FROM ai_sessions WHERE project_id = %s ORDER BY id",
+            (projects["ttl30"],),
+        )
+        assert cur.fetchall() == [
+            (f"{projects['ttl30']}-10d-session", f"{projects['ttl30']}-10d-exec"),
+            (f"{projects['ttl30']}-120d-session", None),
+            (f"{projects['ttl30']}-45d-session", None),
+        ]
+        cur.execute(
+            "SELECT count(*) FROM sdk_label_receipts WHERE project_id = %s", (projects["ttl30"],)
+        )
+        assert cur.fetchone()[0] == len(AGES)
 
 
 def test_a_backlog_is_worked_off_in_bounded_batches(db, monkeypatch):
