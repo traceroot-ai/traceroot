@@ -1,7 +1,11 @@
 """Unit tests for token counting."""
 
+import time
+from unittest.mock import MagicMock
+
 import tiktoken
 
+from worker.tokens import usage
 from worker.tokens.usage import CLAUDE_CHARS_PER_TOKEN, FALLBACK_CHARS_PER_TOKEN, count_tokens
 
 
@@ -13,6 +17,13 @@ def _unreachable(*args, **kwargs):
 def _unknown_model(*args, **kwargs):
     """Stand in for tiktoken.encoding_for_model on a model it has no mapping for."""
     raise KeyError("no encoding for this model")
+
+
+class _CharEncoding:
+    """Stand in for a loaded encoding: one token per character."""
+
+    def encode(self, text: str) -> list[str]:
+        return list(text)
 
 
 class TestCountTokens:
@@ -55,3 +66,27 @@ class TestEncodingUnavailable:
         monkeypatch.setattr(tiktoken, "get_encoding", _unreachable)
         text = "a" * 100
         assert count_tokens(text, "some-unknown-model") == 100 // FALLBACK_CHARS_PER_TOKEN
+
+    def test_failed_load_is_not_retried_inside_the_window(self, monkeypatch):
+        """tiktoken's download has no timeout, so a second attempt on the next span
+        could block ingestion for as long as the first one did."""
+        loader = MagicMock(side_effect=ConnectionError("tokenizer host unreachable"))
+        monkeypatch.setattr(tiktoken, "encoding_for_model", loader)
+
+        count_tokens("a" * 100, "gpt-4o")
+        count_tokens("a" * 100, "gpt-4o")
+
+        assert loader.call_count == 1
+
+    def test_load_is_retried_once_the_window_has_passed(self, monkeypatch):
+        """The fallback is temporary: exact counts come back with the network."""
+        text = "a" * 100
+        monkeypatch.setattr(tiktoken, "encoding_for_model", _unreachable)
+        assert count_tokens(text, "gpt-4o") == 100 // FALLBACK_CHARS_PER_TOKEN
+        assert usage._encoding_retry_at > time.monotonic()
+
+        # Move the deadline into the past instead of sleeping through the window.
+        monkeypatch.setattr(usage, "_encoding_retry_at", time.monotonic() - 1)
+        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda model: _CharEncoding())
+
+        assert count_tokens(text, "gpt-4o") == 100

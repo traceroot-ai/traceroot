@@ -36,6 +36,7 @@ def _reset_singletons(monkeypatch):
     import rest.services.s3 as s3_mod
     import rest.services.trace_discovery as td_mod
     import rest.services.trace_reader as tr_mod
+    import worker.tokens.usage as usage_mod
 
     monkeypatch.setattr(ch_mod, "_client", None)
     monkeypatch.setattr(ch_mod, "_ro_client", None)
@@ -44,3 +45,6 @@ def _reset_singletons(monkeypatch):
     # Discovery holds a client AND a short-lived answer cache, so a leaked instance
     # can serve one test's rows to the next.
     monkeypatch.setattr(td_mod, "_service", None)
+    # A failed tiktoken load opens a retry window, so a leaked deadline would make
+    # the next test estimate from text length instead of calling tiktoken.
+    monkeypatch.setattr(usage_mod, "_encoding_retry_at", None)
