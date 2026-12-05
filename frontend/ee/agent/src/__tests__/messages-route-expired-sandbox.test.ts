@@ -158,7 +158,7 @@ describe("POST messages after the provider deleted the session's sandbox", () =>
     expect(promptContexts()[0]?.workspaceReset).toBeFalsy();
     expect(promptContexts()[1]?.workspaceReset).toBe(true);
 
-    // The note is for the turn that found the workspace gone, not every one after.
+    // Once the new sandbox exists, the note stops.
     await turn("expired-1");
     expect(outputs[2]).toBe("ran ls in sbx-2");
     expect(promptContexts()[2]?.workspaceReset).toBeFalsy();
