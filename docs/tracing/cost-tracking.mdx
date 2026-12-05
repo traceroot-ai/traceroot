@@ -219,7 +219,7 @@ When a span with a model name has fields in its reported usage that traceroot di
 | `cache_exceeds_gross_input` | The input is declared to include cache but is smaller than the cache reads and cache writes together. |
 | `instrumentation_counts_used` | The attribute counts are used, and these fields are not added to them. |
 
-An entry gives one reason, the first in the table that applies. The cache reasons, `instrumentation_cache_present`, `invalid_cache_group`, `input_convention_unknown` and `cache_exceeds_gross_input`, apply only when the entry lists cache counts. When it lists none, an input or output that differs from the attribute counts gives `usage_totals_conflict`, even on a span with no input count. Any field listed next to cache counts would not be used even if the cache counts were: input and output come from the attribute counts, and reasoning counts are not added to them.
+An entry gives one reason, the first in the table that applies. The cache reasons, `instrumentation_cache_present`, `invalid_cache_group`, `input_convention_unknown` and `cache_exceeds_gross_input`, apply only when the entry lists cache counts. When it lists none, an input or output that differs from the attribute counts gives `usage_totals_conflict`. On a span with no input count, only the output is compared, and an output that differs still gives `usage_totals_conflict` rather than `no_input_count`. Any field listed next to cache counts would not be used even if the cache counts were: input and output come from the attribute counts, and reasoning counts are not added to them.
 
 These get no entry:
 
