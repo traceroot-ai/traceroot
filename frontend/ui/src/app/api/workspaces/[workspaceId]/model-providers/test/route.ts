@@ -105,7 +105,7 @@ function adapterBaseUrl(adapter: string, baseUrl?: string): string {
   return (baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]).replace(/\/$/, "");
 }
 
-// Mirrors pi-ai's azure-openai-responses base URL normalization used at runtime.
+// Same Azure base URL rewrite pi-ai applies at runtime.
 function azureBaseUrl(baseUrl: string): string {
   const base = adapterBaseUrl(LLMAdapter.AZURE, baseUrl);
   let url: URL;
