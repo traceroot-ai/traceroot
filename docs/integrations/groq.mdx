@@ -1,0 +1,96 @@
+---
+title: Groq
+description: Auto-instrument Groq API calls
+---
+
+Automatically capture all Groq chat completion calls, including tool/function calls.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot groq
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.GROQ])
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Once initialized, all Groq calls are captured automatically:
+
+```python
+import os
+from groq import Groq
+
+import traceroot
+from traceroot import Integration
+
+traceroot.initialize(integrations=[Integration.GROQ])
+
+client = Groq(api_key=os.environ["GROQ_API_KEY"])
+
+# This call is automatically traced
+response = client.chat.completions.create(
+    model="llama-3.3-70b-versatile",
+    messages=[
+        {"role": "user", "content": "What is the capital of France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace containing an LLM span for the Groq chat completion call.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | `llama-3.3-70b-versatile`, etc. |
+| Messages | Input messages array |
+| Response | Completion content |
+| Tool calls | Function calls emitted by the model |
+| Tokens | Input and output tokens |
+| Cost | Not currently calculated for Groq model IDs; token usage is still captured |
+| Latency | Request duration |
+
+## Limitations
+
+None known.
+
+## Run the example
+
+Clone the repo and run a complete agent end-to-end.
+
+<Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/groq-tool-agent">
+  Run the Python example
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>
