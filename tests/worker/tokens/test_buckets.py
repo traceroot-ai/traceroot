@@ -1,4 +1,4 @@
-"""Unit tests for the scope-keyed token normalization layer."""
+"""Unit tests for the token normalization layer."""
 
 import logging
 

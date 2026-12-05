@@ -185,7 +185,7 @@ Set it on the span, not as a key in the `usage` object. When the span has instru
 
 Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
-The attribute is for spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Usage reported with `update_current_span` in Python or `updateCurrentSpan` in TypeScript already counts cache in the input, so leave the attribute unset on those spans: setting it to `true` prices cached tokens twice.
+The attribute is for spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so leave the attribute unset on those spans: setting it to `true` prices cached tokens twice.
 
 - In Python, `input_tokens` in `update_current_span(usage=...)` must include cached tokens.
 - In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are not part of the prompt count.
