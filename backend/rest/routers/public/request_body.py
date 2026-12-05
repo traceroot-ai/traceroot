@@ -11,9 +11,14 @@ from starlette.requests import ClientDisconnect
 #: route class says otherwise. The models' own limits are enforced by pydantic,
 #: which runs only after the whole body has been read and parsed, and before
 #: any dependency, auth included. So these limits bound what reaches a handler,
-#: not what reaches this process. This bounds the body itself, sized well above
-#: every field these routes bound on their own. A detector prompt is the one
-#: field with no limit of its own.
+#: not what reaches this process. This bounds the body itself.
+#:
+#: The fields these routes do bound fit far inside it: a JSON payload field is
+#: at most 32 KiB, a signal note 4000 characters. Many have no bound of their
+#: own: detector prompts, names, descriptions and ids, and a widget query's
+#: filters and the strings in an ``in`` filter. For those this is a new upper
+#: limit, chosen well above what the routes' own clients (the CLI, the
+#: dashboard, the agent's tools) were found to send.
 MAX_JSON_BODY_BYTES = 1024 * 1024
 
 
