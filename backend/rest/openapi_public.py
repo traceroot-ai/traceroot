@@ -836,8 +836,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "update_project",
         "description": (
             "Edit a project's name (or, via the API, its trace retention). "
-            "Fields left out are untouched; a null trace_ttl_days returns "
-            "retention to the plan default. Requires ADMIN in the workspace. "
+            "Fields left out are untouched; a null trace_ttl_days stops "
+            "deleting old traces. Requires ADMIN in the workspace. "
             "The response lists the fields that actually changed."
         ),
         "enabled": True,
@@ -949,9 +949,9 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "delete_project",
         "description": (
             "Delete a project: it drops out of every list and read and its API "
-            "keys stop authenticating (its data stays for the retention window). "
-            "Requires ADMIN in the workspace and a reason (3-500 characters) "
-            "that is recorded on the audit row."
+            "keys stop authenticating (its data stays, apart from what "
+            "trace_ttl_days deletes). Requires ADMIN in the workspace and a "
+            "reason (3-500 characters) that is recorded on the audit row."
         ),
         "enabled": True,
         "policy": {"approvalClass": "approval", "minRole": "ADMIN", "tenancy": "workspace"},
@@ -1504,12 +1504,12 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "idempotent on the project name within the workspace."
     ),
     "update_project": (
-        "Edit a traceroot project's name or trace retention period. Setting the "
-        "retention to null returns it to the default for your plan."
+        "Edit a traceroot project's name, or how many days its traces are kept "
+        "before they are deleted. Setting that to null stops deleting old traces."
     ),
     "delete_project": (
         "Delete a traceroot project. It disappears from lists and reads and its "
-        "access keys stop working, while its data stays for the retention window."
+        "access keys stop working. Its data stays, apart from what trace_ttl_days deletes."
     ),
 }
 
