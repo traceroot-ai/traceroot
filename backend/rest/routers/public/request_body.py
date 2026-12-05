@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
+from starlette.requests import ClientDisconnect
 
 #: The largest JSON body a route that declares a body model reads, unless its
 #: route class says otherwise. The models' own limits are enforced by pydantic,
@@ -35,18 +36,26 @@ async def read_capped_body(
         bytes: The body as sent.
 
     Raises:
-        HTTPException: The one ``too_large`` builds, if the body exceeds ``max_bytes``.
+        HTTPException: The one ``too_large`` builds, if the body exceeds ``max_bytes``;
+            400 if the client disconnects before the body is complete.
     """
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > max_bytes:
         raise too_large()
     chunks: list[bytes] = []
     total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > max_bytes:
-            raise too_large()
-        chunks.append(chunk)
+    try:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > max_bytes:
+                raise too_large()
+            chunks.append(chunk)
+    except ClientDisconnect as e:
+        # Nobody is left to read the answer. Refuse it the way FastAPI's own body
+        # read does, rather than letting it surface as a server error.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="There was an error parsing the body"
+        ) from e
     return b"".join(chunks)
 
 

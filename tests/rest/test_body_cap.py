@@ -9,11 +9,13 @@ must refuse an oversized body before the parser sees it.
 import re
 
 import pytest
+from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from rest.main import app
+from rest.routers.public.request_body import read_capped_body
 
 MIB = 1024 * 1024
 # Above every route's cap, the largest being the eval routes' 8 MiB.
@@ -135,3 +137,71 @@ def test_every_body_route_uses_the_capped_route_class() -> None:
 
     uncapped = [route.path for route in _body_routes() if not isinstance(route, CappedBodyRoute)]
     assert uncapped == []
+
+
+async def _post_then_disconnect(path: str) -> list[dict]:
+    """Drive the app directly: declare 1000 bytes, send 10, then hang up."""
+    sent: list[dict] = []
+    messages = [
+        {"type": "http.request", "body": b'{"a": "xxx', "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> dict:
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json"), (b"content-length", b"1000")],
+        "client": ("127.0.0.1", 1234),
+        "server": ("testserver", 80),
+    }
+    await app(scope, receive, send)
+    return sent
+
+
+async def test_a_client_that_hangs_up_mid_body_is_not_a_server_error(parses: list[int]) -> None:
+    # The caller is gone, so nobody reads the answer: it must not surface as an
+    # unhandled exception and a 500, which FastAPI's own body read never did.
+    sent = await _post_then_disconnect("/api/v1/public/labels")
+    assert sent[0]["status"] == 400
+    assert parses == []
+
+
+def _request(headers: list[tuple[bytes, bytes]], messages: list[dict]) -> Request:
+    pending = list(messages)
+
+    async def receive() -> dict:
+        return pending.pop(0) if pending else {"type": "http.disconnect"}
+
+    return Request({"type": "http", "method": "POST", "headers": headers}, receive)
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(status_code=413, detail="Request body too large")
+
+
+async def test_a_disconnect_while_reading_is_a_client_error() -> None:
+    # The reader is shared, so trace ingest answers a hang-up the same way as the
+    # routes that declare a body model.
+    request = _request(
+        [],
+        [
+            {"type": "http.request", "body": b"partial", "more_body": True},
+            {"type": "http.disconnect"},
+        ],
+    )
+    with pytest.raises(HTTPException) as excinfo:
+        await read_capped_body(request, MIB, _too_large)
+    assert excinfo.value.status_code == 400
