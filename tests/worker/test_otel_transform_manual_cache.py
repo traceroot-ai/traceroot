@@ -28,6 +28,7 @@ NET = "traceroot.llm.usage.input_is_net"
 ATTRS = {"llm.token_count.prompt": 1000, "llm.token_count.completion": 50}
 GROSS = {**ATTRS, NET: False}
 NET_ATTRS = {**ATTRS, NET: True}
+READ = "llm.token_count.prompt_details.cache_read"
 # What the attribute counts alone price at: 1000 uncached input + 50 output.
 UNCHANGED = {
     "input": 1000,
@@ -62,7 +63,7 @@ def test_json_cache_prices_like_the_same_cache_attributes():
     from_json = ingest_one(GROSS, {"cache_read_tokens": 900, "cache_write_tokens": 50})
     attrs = {
         **ATTRS,
-        "llm.token_count.prompt_details.cache_read": 900,
+        READ: 900,
         "llm.token_count.prompt_details.cache_write": 50,
     }
     from_attributes = ingest_one(attrs)
@@ -74,20 +75,19 @@ def test_json_cache_prices_like_the_same_cache_attributes():
 
 
 @pytest.mark.parametrize(
-    ("cache", "expected"),
+    ("read", "stored_input", "cost"),
     [
         # Net input: the cache is on top of it, so nothing is subtracted.
-        ({"cache_read_tokens": 300}, (1300, 300, 0.00384)),
+        (300, 1300, 0.00384),
         # Net input with more cache than input is valid, not a reason to reject.
-        ({"cache_read_tokens": 1600}, (2600, 1600, 0.00423)),
+        (1600, 2600, 0.00423),
     ],
 )
-def test_declared_net_input_adds_json_cache(cache, expected):
-    gross, read, cost = expected
-    record = ingest_one(NET_ATTRS, cache)
+def test_declared_net_input_adds_json_cache(read, stored_input, cost):
+    record = ingest_one(NET_ATTRS, {"cache_read_tokens": read})
     result = stored(record)
-    assert (result["input"], result["read"], result["cost"]) == (gross, read, cost)
-    assert result["total"] == gross + 50
+    assert (result["input"], result["read"], result["cost"]) == (stored_input, read, cost)
+    assert result["total"] == stored_input + 50
     assert read_side_matches(record)
 
 
@@ -328,16 +328,13 @@ def test_output_only_attributes_do_not_price_json_cache():
     }
 
 
-READ_ATTR = "llm.token_count.prompt_details.cache_read"
-
-
 @pytest.mark.parametrize(
     ("attrs", "usage", "reason"),
     [
         # Each span fails two checks; the earlier check names the reason.
         # 1 before 2: no attribute input, and a cache attribute.
         (
-            {"llm.token_count.completion": 50, READ_ATTR: 0, NET: False},
+            {"llm.token_count.completion": 50, READ: 0, NET: False},
             {"cache_read_tokens": 900},
             "no_input_count",
         ),
@@ -349,7 +346,7 @@ READ_ATTR = "llm.token_count.prompt_details.cache_read"
         ),
         # 2 before 3: a cache attribute, and the JSON totals conflict.
         (
-            {**GROSS, READ_ATTR: 0},
+            {**GROSS, READ: 0},
             {"input_tokens": 2000, "cache_read_tokens": 900},
             "instrumentation_cache_present",
         ),
@@ -368,7 +365,7 @@ def test_the_first_failing_check_names_the_reason(attrs, usage, reason):
 
 
 def test_attribute_zero_cache_beats_declared_json_cache():
-    attrs = {**GROSS, "llm.token_count.prompt_details.cache_read": 0}
+    attrs = {**GROSS, READ: 0}
     record = ingest_one(attrs, {"cache_read_tokens": 900})
     assert stored(record) == UNCHANGED
     assert read_side_matches(record)
@@ -380,7 +377,7 @@ def test_attribute_zero_cache_beats_declared_json_cache():
 
 
 def test_duplicate_cache_is_not_counted_twice():
-    attrs = {**GROSS, "llm.token_count.prompt_details.cache_read": 900}
+    attrs = {**GROSS, READ: 900}
     record = ingest_one(attrs, {"cache_read_tokens": 900})
     assert stored(record)["read"] == 900
     assert stored(record)["cost"] == 0.00132
@@ -393,7 +390,7 @@ def test_duplicate_cache_is_not_counted_twice():
     [
         # The cache count is covered, and reasoning counts are never added.
         (
-            {**ATTRS, READ_ATTR: 900},
+            {**ATTRS, READ: 900},
             {
                 "input_tokens": 1000,
                 "output_tokens": 50,
@@ -404,13 +401,13 @@ def test_duplicate_cache_is_not_counted_twice():
         ),
         # The cache count is covered, and the input leaves cache out, unlike the attribute's.
         (
-            {**ATTRS, READ_ATTR: 900},
+            {**ATTRS, READ: 900},
             {"input_tokens": 100, "output_tokens": 50, "cache_read_tokens": 900},
             {"fields": ["input_tokens"], "reason": "usage_totals_conflict"},
         ),
         # The cache count is covered, and the output differs from the attribute's.
         (
-            {"llm.token_count.completion": 50, READ_ATTR: 900},
+            {"llm.token_count.completion": 50, READ: 900},
             {"output_tokens": 60, "cache_read_tokens": 900},
             {"fields": ["output_tokens"], "reason": "usage_totals_conflict"},
         ),
@@ -432,7 +429,7 @@ def test_a_covered_cache_count_does_not_choose_the_reason(attrs, usage, expected
     ids=["different-count", "count-left-over"],
 )
 def test_a_cache_count_the_attributes_do_not_cover_is_still_named(usage, fields):
-    attrs = {**ATTRS, READ_ATTR: 900}
+    attrs = {**ATTRS, READ: 900}
     record = ingest_one(attrs, usage)
     assert stored(record) == stored(ingest_one(attrs))
     assert ignored_usage(record) == {"fields": fields, "reason": "instrumentation_cache_present"}
@@ -442,12 +439,12 @@ def test_a_cache_count_the_attributes_do_not_cover_is_still_named(usage, fields)
     ("attrs", "usage", "expected"),
     [
         (
-            {**ATTRS, READ_ATTR: 900},
+            {**ATTRS, READ: 900},
             {"cache_read_tokens": 0, "reasoning_tokens": 10},
             {"fields": ["reasoning_tokens"], "reason": "instrumentation_counts_used"},
         ),
         (
-            {"llm.token_count.completion": 50, READ_ATTR: 900},
+            {"llm.token_count.completion": 50, READ: 900},
             {"output_tokens": 60, "cache_read_tokens": 0, "reasoning_tokens": 10},
             {"fields": ["output_tokens", "reasoning_tokens"], "reason": "usage_totals_conflict"},
         ),
@@ -463,7 +460,7 @@ def test_a_zero_cache_key_next_to_a_cache_attribute_does_not_choose_the_reason(
 
 
 def test_partial_cache_attributes_are_not_filled_from_json():
-    attrs = {**GROSS, "llm.token_count.prompt_details.cache_read": 300}
+    attrs = {**GROSS, READ: 300}
     usage = {"cache_write_tokens": 200, "cache_write_1h_tokens": 100}
     record = ingest_one(attrs, usage)
     result = stored(record)

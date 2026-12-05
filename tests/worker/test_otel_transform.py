@@ -2144,8 +2144,8 @@ class TestManualUsageAttribute:
         from unittest.mock import patch
 
         # Even a single instrumentor total (only output here) means the span IS
-        # instrumented, so the manual dict must be suppressed whole — not used
-        # to fill the missing input or merge in cache fields.
+        # instrumented, so the manual dict must not fill the missing input. With
+        # no input attribute, its cache fields are not added either.
         payload = make_otel_payload(
             [
                 self._manual_span(
