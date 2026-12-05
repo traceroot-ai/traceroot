@@ -239,6 +239,8 @@ app.route("/", loopRunRoute);
 
 const DOWNGRADED_SANDBOX_REASON =
   "Workspace permissions changed to read-only; stopping active turn and releasing write sandbox.";
+const UNCONFIRMED_ACCESS_REASON =
+  "Could not verify your workspace permissions right now; this action was blocked. The sandbox and your work are kept. Please retry.";
 
 async function revokeWriteSessionSandbox(
   sessionId: string,
@@ -325,11 +327,25 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
       projectId: ownedSession.projectId,
     });
 
+    // Preserve an existing write-capable sandbox when access cannot be confirmed
+    // (transient UI/network failure): do not destroy unpushed work or hand out
+    // write tools, and release the claim so the caller can retry safely.
+    const existingMode = sessionExecutors.isReadOnly(sessionId);
+    if (existingMode === false && !access.confirmed) {
+      releaseRun(sessionId);
+      return c.json(
+        {
+          error:
+            "Could not verify your workspace permissions right now; your sandbox and work are kept. Please retry.",
+        },
+        503,
+      );
+    }
+
     // Mode change (read-only <-> write) must recreate the sandbox so a
     // downgraded session loses write-capable gh credentials and an upgraded
     // session gets a fresh write-capable sandbox. Because the run claim is held,
     // no active turn is running for this session.
-    const existingMode = sessionExecutors.isReadOnly(sessionId);
     if (existingMode !== undefined && existingMode !== access.readOnly) {
       await sessionExecutors.release(sessionId);
       removeAgent(sessionId);
@@ -348,8 +364,9 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     // use). This also marks the session as active for the idle sweep.
     const executor = sessionExecutors.acquire(sessionId, { readOnly: access.readOnly });
 
-    // Active write turns re-verify role before sandbox/GitHub tools so a mid-turn
-    // downgrade to VIEWER aborts the run and releases the write sandbox at once.
+    // Active write turns re-verify role before sandbox/GitHub tools: confirmed
+    // downgrades abort and release the write sandbox, while unconfirmed checks
+    // block only the current tool call so transient failures keep the sandbox.
     const ensureWriteAccess =
       userId && !access.readOnly
         ? async () => {
@@ -357,6 +374,9 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
               userId,
               projectId: ownedSession.projectId,
             });
+            if (!current.confirmed) {
+              throw new Error(UNCONFIRMED_ACCESS_REASON);
+            }
             if (current.readOnly) {
               await revokeWriteSessionSandbox(sessionId, { waitForSettle: false });
               throw new Error(DOWNGRADED_SANDBOX_REASON);

@@ -8,14 +8,18 @@ export interface CallerAccess {
   readOnly: boolean;
   role: string | null;
   isDemoViewer: boolean;
+  /** True when access was definitively resolved; false on transient check failures. */
+  confirmed: boolean;
 }
 
 /**
  * Resolve whether an attended caller is restricted to read-only GitHub access.
  *
- * System/RCA calls (`userId === ""`) keep current behavior (`readOnly: false`).
+ * System/RCA calls (`userId === ""`) keep current behavior (`readOnly: false`, `confirmed: true`).
  * Any attended caller whose role is VIEWER, demo viewer, unknown, or whose
  * access check fails/rejects fails closed to `readOnly: true`.
+ * `confirmed` distinguishes a definitive UI response (`hasAccess: false`, or
+ * `hasAccess: true` with a role string) from transient/unparseable check failures.
  */
 export async function resolveCallerAccess(params: {
   userId: string;
@@ -23,7 +27,7 @@ export async function resolveCallerAccess(params: {
   uiBaseUrl?: string;
 }): Promise<CallerAccess> {
   if (!params.userId) {
-    return { readOnly: false, role: null, isDemoViewer: false };
+    return { readOnly: false, role: null, isDemoViewer: false, confirmed: true };
   }
 
   const baseUrl = (params.uiBaseUrl ?? internalUiUrl()).replace(/\/+$/, "");
@@ -44,28 +48,47 @@ export async function resolveCallerAccess(params: {
       console.warn(
         `[caller-access] Failing closed to read-only: validate-project-access returned HTTP ${res.status} (userId=${params.userId}, projectId=${params.projectId})`,
       );
-      return { readOnly: true, role: null, isDemoViewer: false };
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
     }
-    const data = (await res.json()) as {
+    const raw = (await res.json()) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      console.warn(
+        `[caller-access] Failing closed to read-only: malformed validate-project-access body (userId=${params.userId}, projectId=${params.projectId})`,
+      );
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
+    }
+    const data = raw as {
       hasAccess?: unknown;
       role?: unknown;
       isDemoViewer?: unknown;
     };
-    if (data.hasAccess !== true) {
+    if (typeof data.hasAccess !== "boolean") {
       console.warn(
-        `[caller-access] Failing closed to read-only: hasAccess=${String(data.hasAccess)} (userId=${params.userId}, projectId=${params.projectId})`,
+        `[caller-access] Failing closed to read-only: invalid hasAccess=${String(data.hasAccess)} (userId=${params.userId}, projectId=${params.projectId})`,
       );
-      return { readOnly: true, role: null, isDemoViewer: false };
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
     }
-    const role = typeof data.role === "string" ? data.role : null;
+    if (data.hasAccess === false) {
+      console.warn(
+        `[caller-access] Failing closed to read-only: hasAccess=false (userId=${params.userId}, projectId=${params.projectId})`,
+      );
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: true };
+    }
+    if (typeof data.role !== "string" || data.role.trim() === "") {
+      console.warn(
+        `[caller-access] Failing closed to read-only: missing or invalid role (userId=${params.userId}, projectId=${params.projectId})`,
+      );
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
+    }
+    const role = data.role;
     const isDemoViewer = data.isDemoViewer === true;
-    const canWrite = !isDemoViewer && role !== null && WRITE_ROLES.has(role.toUpperCase());
-    return { readOnly: !canWrite, role, isDemoViewer };
+    const canWrite = !isDemoViewer && WRITE_ROLES.has(role.toUpperCase());
+    return { readOnly: !canWrite, role, isDemoViewer, confirmed: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(
       `[caller-access] Failing closed to read-only: validate-project-access error: ${message} (userId=${params.userId}, projectId=${params.projectId})`,
     );
-    return { readOnly: true, role: null, isDemoViewer: false };
+    return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
   }
 }

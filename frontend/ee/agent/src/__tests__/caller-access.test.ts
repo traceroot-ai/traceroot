@@ -18,7 +18,12 @@ describe("resolveCallerAccess", () => {
       uiBaseUrl: "http://ui.test",
     });
 
-    expect(access).toEqual({ readOnly: false, role: null, isDemoViewer: false });
+    expect(access).toEqual({
+      readOnly: false,
+      role: null,
+      isDemoViewer: false,
+      confirmed: true,
+    });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -38,7 +43,12 @@ describe("resolveCallerAccess", () => {
       uiBaseUrl: "http://ui.test",
     });
 
-    expect(access).toEqual({ readOnly: false, role, isDemoViewer: false });
+    expect(access).toEqual({
+      readOnly: false,
+      role,
+      isDemoViewer: false,
+      confirmed: true,
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://ui.test/api/internal/validate-project-access",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -63,7 +73,12 @@ describe("resolveCallerAccess", () => {
       uiBaseUrl: "http://ui.test",
     });
 
-    expect(access).toEqual({ readOnly: true, role: "VIEWER", isDemoViewer: false });
+    expect(access).toEqual({
+      readOnly: true,
+      role: "VIEWER",
+      isDemoViewer: false,
+      confirmed: true,
+    });
   });
 
   it("forces read-only for demo viewers even when role is MEMBER", async () => {
@@ -84,7 +99,12 @@ describe("resolveCallerAccess", () => {
       uiBaseUrl: "http://ui.test",
     });
 
-    expect(access).toEqual({ readOnly: true, role: "MEMBER", isDemoViewer: true });
+    expect(access).toEqual({
+      readOnly: true,
+      role: "MEMBER",
+      isDemoViewer: true,
+      confirmed: true,
+    });
   });
 
   it.each([
@@ -92,42 +112,72 @@ describe("resolveCallerAccess", () => {
       "unknown role",
       new Response(JSON.stringify({ hasAccess: true, role: "GUEST" }), { status: 200 }),
       false,
+      true,
     ],
-    ["missing role", new Response(JSON.stringify({ hasAccess: true }), { status: 200 }), false],
-    ["hasAccess false", new Response(JSON.stringify({ hasAccess: false }), { status: 200 }), true],
-    ["non-ok response", new Response("error", { status: 500 }), true],
-  ])("fails closed to read-only on %s", async (_label, response, expectsWarn) => {
-    vi.stubEnv("INTERNAL_API_SECRET", "super-secret-value");
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => response),
-    );
+    [
+      "hasAccess false",
+      new Response(JSON.stringify({ hasAccess: false }), { status: 200 }),
+      true,
+      true,
+    ],
+    [
+      "missing role",
+      new Response(JSON.stringify({ hasAccess: true }), { status: 200 }),
+      true,
+      false,
+    ],
+    ["non-ok response", new Response("error", { status: 500 }), true, false],
+    ["unparseable JSON body", new Response("not-json{{{", { status: 200 }), true, false],
+    ["malformed null body", new Response("null", { status: 200 }), true, false],
+    [
+      "malformed non-boolean hasAccess",
+      new Response(JSON.stringify({ hasAccess: "yes", role: "MEMBER" }), { status: 200 }),
+      true,
+      false,
+    ],
+  ])(
+    "fails closed to read-only on %s (confirmed=%s)",
+    async (_label, response, expectsWarn, expectedConfirmed) => {
+      vi.stubEnv("INTERNAL_API_SECRET", "super-secret-value");
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => response),
+      );
 
-    const access = await resolveCallerAccess({
-      userId: "u1",
-      projectId: "p1",
-      uiBaseUrl: "http://ui.test",
-    });
+      const access = await resolveCallerAccess({
+        userId: "u1",
+        projectId: "p1",
+        uiBaseUrl: "http://ui.test",
+      });
 
-    expect(access.readOnly).toBe(true);
-    if (expectsWarn) {
-      expect(warnSpy).toHaveBeenCalledOnce();
-      const warning = warnSpy.mock.calls[0].join(" ");
-      expect(warning).toContain("u1");
-      expect(warning).toContain("p1");
-      expect(warning).not.toContain("super-secret-value");
-      if (response.status !== 200) expect(warning).toContain(String(response.status));
-    }
-  });
+      expect(access.readOnly).toBe(true);
+      expect(access.confirmed).toBe(expectedConfirmed);
+      if (expectsWarn) {
+        expect(warnSpy).toHaveBeenCalledOnce();
+        const warning = warnSpy.mock.calls[0].join(" ");
+        expect(warning).toContain("u1");
+        expect(warning).toContain("p1");
+        expect(warning).not.toContain("super-secret-value");
+        if (response.status !== 200) expect(warning).toContain(String(response.status));
+      }
+    },
+  );
 
-  it("fails closed to read-only when fetch rejects", async () => {
+  it.each([
+    ["fetch rejects", new Error("network down"), "network down"],
+    [
+      "fetch times out",
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+      "aborted due to timeout",
+    ],
+  ])("fails closed with confirmed=false when %s", async (_label, thrown, expectedMsg) => {
     vi.stubEnv("INTERNAL_API_SECRET", "super-secret-value");
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
-        throw new Error("network down");
+        throw thrown;
       }),
     );
 
@@ -137,10 +187,15 @@ describe("resolveCallerAccess", () => {
       uiBaseUrl: "http://ui.test",
     });
 
-    expect(access.readOnly).toBe(true);
+    expect(access).toEqual({
+      readOnly: true,
+      role: null,
+      isDemoViewer: false,
+      confirmed: false,
+    });
     expect(warnSpy).toHaveBeenCalledOnce();
     const warning = warnSpy.mock.calls[0].join(" ");
-    expect(warning).toContain("network down");
+    expect(warning).toContain(expectedMsg);
     expect(warning).toContain("u1");
     expect(warning).toContain("p1");
     expect(warning).not.toContain("super-secret-value");

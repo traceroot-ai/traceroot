@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   role: "MEMBER" as string,
   userRoles: new Map<string, string>(),
   isDemoViewer: false,
+  validateAccessFailure: null as null | { status: number } | { throwError: Error },
   sandboxes: [] as SandboxState[],
   tokenCalls: [] as Array<{ url: string; readOnlyHeader: string | null }>,
   lastTools: [] as AgentTool[],
@@ -119,6 +120,12 @@ function installFetchStub() {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/internal/validate-project-access")) {
+        if (state.validateAccessFailure) {
+          if ("throwError" in state.validateAccessFailure) {
+            throw state.validateAccessFailure.throwError;
+          }
+          return new Response("error", { status: state.validateAccessFailure.status });
+        }
         const body = init?.body ? (JSON.parse(String(init.body)) as { userId?: string }) : {};
         const role = (body.userId && state.userRoles.get(body.userId)) ?? state.role;
         return new Response(
@@ -172,6 +179,7 @@ beforeEach(() => {
   state.role = "MEMBER";
   state.userRoles.clear();
   state.isDemoViewer = false;
+  state.validateAccessFailure = null;
   state.sandboxes = [];
   state.tokenCalls = [];
   state.lastTools = [];
@@ -461,5 +469,125 @@ describe("viewer / downgrade GitHub credential isolation", () => {
     expect(state.sandboxes[1].destroyed).toBe(false);
     expect(state.sandboxes[1].ghAuthenticated).toBe(true);
     expect(state.tokenCalls[1].url).not.toContain("readOnly");
+  });
+
+  it("blocks only the failing tool call without destroying or aborting when mid-turn access check is unconfirmed, then recovers", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    getSessionMock.mockResolvedValue({
+      id: "s-mid-transient",
+      userId: "u1",
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "t",
+    });
+
+    state.role = "MEMBER";
+    let blockedErr: unknown = null;
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
+      await tool("bash").execute("tc-2", { label: "step1", command: "echo step1" });
+
+      // Transient 500 during active turn -> next tool call must fail closed, keeping sandbox & run intact.
+      state.validateAccessFailure = { status: 500 };
+      try {
+        await tool("bash").execute("tc-3", { label: "blocked", command: "echo blocked" });
+      } catch (err) {
+        blockedErr = err;
+      }
+
+      // Check recovers -> subsequent tool call runs normally in the same write sandbox.
+      state.validateAccessFailure = null;
+      await tool("bash").execute("tc-4", { label: "step2", command: "echo step2" });
+      h.onDone();
+    });
+
+    const res = await postMessage("s-mid-transient");
+    expect(res.status).toBe(200);
+    await res.text();
+
+    expect(blockedErr).toBeInstanceOf(Error);
+    expect((blockedErr as Error).message).toContain("Could not verify your workspace permissions");
+    expect(state.abortCalls).toBe(0);
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+    expect(state.sandboxes[0].ghAuthenticated).toBe(true);
+    expect(state.sandboxes[0].commands).toContain("echo step1");
+    expect(state.sandboxes[0].commands).not.toContain("echo blocked");
+    expect(state.sandboxes[0].commands).toContain("echo step2");
+  });
+
+  it("returns 503 without destroying the existing write sandbox or leaking run claims when turn start check is unconfirmed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    getSessionMock.mockResolvedValue({
+      id: "s-start-transient",
+      userId: "u1",
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "t",
+    });
+
+    // Turn 1: establish write sandbox.
+    state.role = "MEMBER";
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
+      h.onDone();
+    });
+    const turn1 = await postMessage("s-start-transient");
+    expect(turn1.status).toBe(200);
+    await turn1.text();
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+
+    // Turn 2: validate-project-access returns 500 -> 503, sandbox kept, no side effects, claim released.
+    state.validateAccessFailure = { status: 500 };
+    const agentCallsBefore = getOrCreateAgentMock.mock.calls.length;
+    const turn2 = await postMessage("s-start-transient");
+    expect(turn2.status).toBe(503);
+    const body2 = (await turn2.json()) as { error: string };
+    expect(body2.error).toContain("Could not verify your workspace permissions");
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+    expect(state.sandboxes[0].ghAuthenticated).toBe(true);
+    expect(getOrCreateAgentMock.mock.calls.length).toBe(agentCallsBefore);
+    expect(runAgentMock).toHaveBeenCalledTimes(1);
+
+    // Turn 3 after recovery: claim was released and same write sandbox is reused.
+    state.validateAccessFailure = null;
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("bash").execute("tc-2", { label: "step2", command: "echo recovered" });
+      h.onDone();
+    });
+    const turn3 = await postMessage("s-start-transient");
+    expect(turn3.status).toBe(200);
+    await turn3.text();
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.sandboxes[0].destroyed).toBe(false);
+    expect(state.sandboxes[0].commands).toContain("echo recovered");
+  });
+
+  it("starts a new session read-only when turn start check is unconfirmed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    getSessionMock.mockResolvedValue({
+      id: "s-new-transient",
+      userId: "u1",
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "t",
+    });
+
+    state.validateAccessFailure = { status: 500 };
+    runAgentMock.mockImplementationOnce(async (_a: unknown, _m: unknown, h: AgentEventHandler) => {
+      await tool("git_clone").execute("tc-1", { label: "clone", repo: "acme/app" });
+      h.onDone();
+    });
+
+    const res = await postMessage("s-new-transient");
+    expect(res.status).toBe(200);
+    await res.text();
+
+    expect(state.sandboxes).toHaveLength(1);
+    expect(state.tokenCalls).toHaveLength(1);
+    expect(state.tokenCalls[0].url).toContain("readOnly=true");
+    expect(state.sandboxes[0].ghAuthenticated).toBe(false);
   });
 });
