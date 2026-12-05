@@ -80,8 +80,14 @@ export async function resolveCallerAccess(params: {
       );
       return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
     }
+    if (typeof data.isDemoViewer !== "boolean") {
+      console.warn(
+        `[caller-access] Failing closed to read-only: missing or invalid isDemoViewer (userId=${params.userId}, projectId=${params.projectId})`,
+      );
+      return { readOnly: true, role: null, isDemoViewer: false, confirmed: false };
+    }
     const role = data.role;
-    const isDemoViewer = data.isDemoViewer === true;
+    const isDemoViewer = data.isDemoViewer;
     const canWrite = !isDemoViewer && WRITE_ROLES.has(role.toUpperCase());
     return { readOnly: !canWrite, role, isDemoViewer, confirmed: true };
   } catch (error) {

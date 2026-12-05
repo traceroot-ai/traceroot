@@ -110,7 +110,9 @@ describe("resolveCallerAccess", () => {
   it.each([
     [
       "unknown role",
-      new Response(JSON.stringify({ hasAccess: true, role: "GUEST" }), { status: 200 }),
+      new Response(JSON.stringify({ hasAccess: true, role: "GUEST", isDemoViewer: false }), {
+        status: 200,
+      }),
       false,
       true,
     ],
@@ -122,7 +124,37 @@ describe("resolveCallerAccess", () => {
     ],
     [
       "missing role",
-      new Response(JSON.stringify({ hasAccess: true }), { status: 200 }),
+      new Response(JSON.stringify({ hasAccess: true, isDemoViewer: false }), { status: 200 }),
+      true,
+      false,
+    ],
+    [
+      "missing isDemoViewer with MEMBER role",
+      new Response(JSON.stringify({ hasAccess: true, role: "MEMBER" }), { status: 200 }),
+      true,
+      false,
+    ],
+    [
+      "null isDemoViewer with ADMIN role",
+      new Response(JSON.stringify({ hasAccess: true, role: "ADMIN", isDemoViewer: null }), {
+        status: 200,
+      }),
+      true,
+      false,
+    ],
+    [
+      "string isDemoViewer with MEMBER role",
+      new Response(JSON.stringify({ hasAccess: true, role: "MEMBER", isDemoViewer: "false" }), {
+        status: 200,
+      }),
+      true,
+      false,
+    ],
+    [
+      "numeric isDemoViewer with ADMIN role",
+      new Response(JSON.stringify({ hasAccess: true, role: "ADMIN", isDemoViewer: 0 }), {
+        status: 200,
+      }),
       true,
       false,
     ],
