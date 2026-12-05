@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import psycopg2
 import pytest
 from clickhouse_connect.driver.binding import format_bind_value
 from fastapi.testclient import TestClient
@@ -194,7 +195,7 @@ class TestLoadProjectTtls:
         cursor.fetchall.return_value = self.ROWS
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cursor
-        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url: conn)
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url, **_opts: conn)
         return SimpleNamespace(cursor=cursor, conn=conn)
 
     def test_reads_every_project_with_a_ttl_including_deleted_ones(self, pg, monkeypatch):
@@ -204,6 +205,7 @@ class TestLoadProjectTtls:
 
         sql = pg.cursor.execute.call_args.args[0]
         assert "trace_ttl_days IS NOT NULL" in sql
+        assert "trace_ttl_days > 0" in sql
         assert "delete_time" not in sql
         pg.conn.close.assert_called_once()
 
@@ -223,12 +225,12 @@ class FakeCursor:
         self.connection = MagicMock()
         self._last: list = []
 
-    def execute(self, query, params):
+    def execute(self, query, params=()):
         self.executed.append(params)
-        if "SELECT" in repr(query).split("WHERE")[0]:
-            self._last = self.counts
-        else:
+        if "DELETE" in repr(query):
             self._last = [(p,) for p in (self.batches.pop(0) if self.batches else [])]
+        else:
+            self._last = self.counts
 
     def fetchall(self):
         return self._last
@@ -241,29 +243,54 @@ class FakeCursor:
 
 
 @pytest.fixture()
-def pg(monkeypatch):
+def fake_pg(monkeypatch):
     def connect(cursor):
         conn = MagicMock()
         conn.cursor.return_value = cursor
-        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url: conn)
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", lambda _url, **_opts: conn)
         return conn
 
     return connect
 
 
 class TestSweepPostgres:
+    def test_every_connection_times_out_its_statements_and_lock_waits(self, monkeypatch):
+        """A statement the worker stopped waiting for must not run on into the retry."""
+        opened = []
+
+        def connect(_url, **opts):
+            opened.append(opts)
+            conn = MagicMock()
+            conn.cursor.return_value = FakeCursor()
+            return conn
+
+        monkeypatch.setattr(trace_ttl.psycopg2, "connect", connect)
+        monkeypatch.setattr(trace_ttl, "is_billing_enabled", lambda: False)
+
+        trace_ttl.load_project_ttls()
+        trace_ttl.sweep_postgres([("p1", 30)], NOW)
+
+        assert len(opened) == 2
+        for opts in opened:
+            assert opts["connect_timeout"] > 0
+            assert "statement_timeout=" in opts["options"]
+            assert "lock_timeout=" in opts["options"]
+
     def test_does_not_connect_when_no_project_has_a_ttl(self, monkeypatch):
         monkeypatch.setattr(trace_ttl.psycopg2, "connect", MagicMock(side_effect=AssertionError))
 
         assert trace_ttl.sweep_postgres([], NOW) == []
 
-    def test_deletes_in_batches_until_one_comes_back_short(self, pg, monkeypatch):
+    def test_deletes_in_batches_until_one_comes_back_short(self, fake_pg, monkeypatch, caplog):
         monkeypatch.setattr(trace_ttl, "PG_DELETE_BATCH", 2)
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"labels": "create_time"})
         cursor = FakeCursor(batches=[["p1", "p2"], ["p1"]])
-        conn = pg(cursor)
+        conn = fake_pg(cursor)
 
-        [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 30)], NOW)
+        with caplog.at_level("INFO", logger="rest.services.trace_ttl"):
+            [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 30)], NOW)
+
+        assert "trace TTL Postgres sweep: 2 projects, labels=deleted 3" in caplog.text
 
         assert (result.table, result.status, result.rows) == (
             "labels",
@@ -275,22 +302,24 @@ class TestSweepPostgres:
         assert cursor.connection.commit.call_count == 2
         conn.close.assert_called_once()
 
-    def test_stops_after_the_batch_cap_and_leaves_the_rest_for_next_time(self, pg, monkeypatch):
+    def test_stops_after_the_batch_cap_and_leaves_the_rest_for_next_time(
+        self, fake_pg, monkeypatch
+    ):
         monkeypatch.setattr(trace_ttl, "PG_DELETE_BATCH", 1)
         monkeypatch.setattr(trace_ttl, "PG_MAX_BATCHES", 3)
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"signal_hits": "seen_at"})
         cursor = FakeCursor(batches=[["p1"]] * 10)
-        pg(cursor)
+        fake_pg(cursor)
 
         [result] = trace_ttl.sweep_postgres([("p1", 30)], NOW)
 
         assert result.rows == {"p1": 3}
         assert len(cursor.executed) == 3
 
-    def test_runs_each_expiry_group_with_its_own_cutoff(self, pg, monkeypatch):
+    def test_runs_each_expiry_group_with_its_own_cutoff(self, fake_pg, monkeypatch):
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"labels": "create_time"})
         cursor = FakeCursor(batches=[["p1"], ["p2"]])
-        pg(cursor)
+        fake_pg(cursor)
 
         [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 90)], NOW)
 
@@ -300,9 +329,9 @@ class TestSweepPostgres:
         ]
         assert result.rows == {"p1": 1, "p2": 1}
 
-    def test_a_dry_run_counts_per_table_and_commits_nothing(self, pg):
+    def test_a_dry_run_counts_per_table_and_commits_nothing(self, fake_pg):
         cursor = FakeCursor(counts=[("p1", 4)])
-        conn = pg(cursor)
+        conn = fake_pg(cursor)
 
         results = trace_ttl.sweep_postgres([("p1", 30)], NOW, dry_run=True)
 
@@ -310,7 +339,19 @@ class TestSweepPostgres:
             (table, "counted", {"p1": 4}) for table in trace_ttl.PG_TTL_TABLES
         ]
         cursor.connection.commit.assert_not_called()
-        conn.rollback.assert_called_once()
+        conn.close.assert_called_once()
+
+    def test_a_failed_batch_raises_its_own_error_and_still_closes(self, fake_pg):
+        cursor = FakeCursor()
+        cursor.execute = MagicMock(side_effect=psycopg2.OperationalError("lock timeout"))
+        conn = fake_pg(cursor)
+        # A broken connection can't roll back; the sweep must not try to first.
+        conn.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
+
+        with pytest.raises(psycopg2.OperationalError, match="lock timeout"):
+            trace_ttl.sweep_postgres([("p1", 30)], NOW)
+
+        conn.close.assert_called_once()
 
 
 URL = "/api/v1/internal/trace-ttl/sweep"
@@ -350,7 +391,9 @@ def route(monkeypatch):
 
 class TestSweepRoute:
     def test_sweeps_with_the_full_client_and_reports_each_table(self, secret, route):
-        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret})
+        resp = TestClient(app).post(
+            URL, headers={"X-Internal-Secret": secret}, json={"dry_run": False}
+        )
 
         assert resp.status_code == 200
         assert resp.json() == {
@@ -375,6 +418,19 @@ class TestSweepRoute:
         assert resp.status_code == 200
         assert route.calls[0][3] is True
         assert route.pg_calls[0][2] is True
+
+    @pytest.mark.parametrize("body", [{}, {"dryRun": True}, {"dry-run": True}])
+    def test_refuses_a_body_that_does_not_say_whether_to_delete(self, secret, route, body):
+        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret}, json=body)
+
+        assert resp.status_code == 422
+        assert route.calls == []
+
+    def test_refuses_a_missing_body_instead_of_sweeping(self, secret, route):
+        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret})
+
+        assert resp.status_code == 422
+        assert route.calls == []
 
     @pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": "wrong"}])
     def test_rejects_a_caller_without_the_secret(self, secret, route, headers):

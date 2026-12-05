@@ -70,6 +70,17 @@ def _seed(cur, workspace: str, project: str, now: datetime) -> None:
             "INSERT INTO signal_rcas (signal_id, reopen_seq, finding_id) VALUES (%s, %s, %s)",
             (f"{project}-sig", age, finding),
         )
+        # Kept on purpose: the conversation an RCA opened, and the SDK's label receipt.
+        cur.execute(
+            "INSERT INTO ai_sessions (id, project_id, workspace_id, execution_id) "
+            "VALUES (%s, %s, %s, %s)",
+            (f"{trace}-session", project, workspace, f"{trace}-exec"),
+        )
+        cur.execute(
+            "INSERT INTO sdk_label_receipts (project_id, idempotency_key, label_id, trace_id, "
+            "span_id, value) VALUES (%s, %s, %s, %s, '', 'bad')",
+            (project, f"{trace}-key", f"{trace}-l", trace),
+        )
 
 
 @pytest.fixture()
@@ -146,6 +157,21 @@ def test_an_rca_takes_its_executions_and_signal_links_with_it(db):
         # The signal itself stays.
         cur.execute("SELECT count(*) FROM signals WHERE project_id = %s", (projects["ttl30"],))
         assert cur.fetchone()[0] == 1
+        # So does every RCA's conversation, unlinked from the deleted execution, and every
+        # SDK label receipt.
+        cur.execute(
+            "SELECT id, execution_id FROM ai_sessions WHERE project_id = %s ORDER BY id",
+            (projects["ttl30"],),
+        )
+        assert cur.fetchall() == [
+            (f"{projects['ttl30']}-10d-session", f"{projects['ttl30']}-10d-exec"),
+            (f"{projects['ttl30']}-120d-session", None),
+            (f"{projects['ttl30']}-45d-session", None),
+        ]
+        cur.execute(
+            "SELECT count(*) FROM sdk_label_receipts WHERE project_id = %s", (projects["ttl30"],)
+        )
+        assert cur.fetchone()[0] == len(AGES)
 
 
 def test_a_backlog_is_worked_off_in_bounded_batches(db, monkeypatch):
@@ -160,6 +186,56 @@ def test_a_backlog_is_worked_off_in_bounded_batches(db, monkeypatch):
     assert [t.rows for t in second] == [{projects["ttl30"]: 1}] * len(PG_TTL_TABLES)
     for table, column in PG_TTL_TABLES.items():
         assert _ages(conn, table, column, projects["ttl30"], now) == [10], table
+
+
+def test_a_row_another_transaction_holds_is_left_for_the_next_sweep(db):
+    conn, projects, now = db
+    project = projects["ttl30"]
+    holder = psycopg2.connect(DATABASE)
+    try:
+        with holder.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM labels WHERE project_id = %s AND create_time < %s FOR UPDATE",
+                (project, now - timedelta(days=100)),
+            )
+        swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    finally:
+        holder.rollback()
+        holder.close()
+
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10, 120]
+    swept = {t.table: t.rows for t in sweep_postgres([(project, 30)], now)}
+    assert swept["labels"] == {project: 1}
+    assert _ages(conn, "labels", "create_time", project, now) == [10]
+
+
+def test_the_sweeps_connections_time_out_well_inside_the_workers_request(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", DATABASE)
+    real_connect = psycopg2.connect
+    timeouts = []
+
+    def connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT name, setting::int FROM pg_settings "
+                "WHERE name IN ('statement_timeout', 'lock_timeout')"
+            )
+            timeouts.append(dict(cur.fetchall()))
+        conn.rollback()
+        return conn
+
+    monkeypatch.setattr(trace_ttl.psycopg2, "connect", connect)
+
+    trace_ttl.load_project_ttls()
+    sweep_postgres([(f"pnone-{uuid.uuid4().hex[:8]}", 30)], datetime.now(UTC))
+
+    assert len(timeouts) == 2
+    for ms in timeouts:
+        # The detector worker gives up on the sweep's request after 5 minutes.
+        assert 0 < ms["statement_timeout"] < 5 * 60_000
+        assert 0 < ms["lock_timeout"] < ms["statement_timeout"]
 
 
 @pytest.fixture()

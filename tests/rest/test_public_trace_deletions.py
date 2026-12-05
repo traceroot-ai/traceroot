@@ -53,7 +53,11 @@ def ingest_client():
 class TestRoutes:
     def test_post_accepts_and_passes_the_key_project(self, client):
         view = DeletionView("tdel_1", "pending", REQUESTED, None, None)
-        with patch("rest.routers.public.trace_deletions.request_deletion", return_value=view) as m:
+        ch = object()
+        with (
+            patch("rest.routers.public.trace_deletions.request_deletion", return_value=view) as m,
+            patch("rest.routers.public.trace_deletions.get_clickhouse_client", return_value=ch),
+        ):
             response = client.post(PATH, json={"user_id": "u1"}, headers=HEADERS)
         assert response.status_code == 202
         assert response.json() == {
@@ -61,7 +65,20 @@ class TestRoutes:
             "status": "pending",
             "requested_at": "2026-12-01T09:30:00Z",
         }
-        m.assert_called_once_with("proj-A", "ws-1", "u1")
+        m.assert_called_once_with("proj-A", "ws-1", "u1", ch)
+
+    def test_post_accepts_a_user_id_of_any_length(self, client):
+        view = DeletionView("tdel_1", "pending", REQUESTED, None, None)
+        user_id = "u" * 1025
+        with (
+            patch("rest.routers.public.trace_deletions.request_deletion", return_value=view) as m,
+            patch(
+                "rest.routers.public.trace_deletions.get_clickhouse_client", return_value=object()
+            ),
+        ):
+            response = client.post(PATH, json={"user_id": user_id}, headers=HEADERS)
+        assert response.status_code == 202
+        assert m.call_args.args[2] == user_id
 
     def test_post_with_an_ingest_key_is_forbidden(self, ingest_client):
         with patch("rest.routers.public.trace_deletions.request_deletion") as m:
@@ -141,51 +158,66 @@ def naive(dt):
     return dt.replace(tzinfo=None)
 
 
+SNAPSHOT = "rest.services.trace_deletion_requests.snapshot_user_traces"
+CH = object()
+
+
 class TestService:
-    def test_inserts_with_on_conflict_do_nothing(self):
-        row = ("tdel_1", "pending", naive(REQUESTED), None, None)
-        conn = FakeConn([row])
-        with patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn):
-            view = request_deletion("proj-A", "ws-1", "u1")
-        assert len(conn.statements) == 1
-        sql, params = conn.statements[0]
-        assert sql.startswith("INSERT INTO trace_deletions")
+    def test_opens_a_request_holding_the_snapshot_and_no_user_id(self):
+        row = ("tdel_1", "pending", naive(REQUESTED), None, 2)
+        conn = FakeConn([None, row])
+        with (
+            patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn),
+            patch(SNAPSHOT, return_value=["t1", "t2"]) as snapshot,
+        ):
+            view = request_deletion("proj-A", "ws-1", "u1", CH)
+        snapshot.assert_called_once_with(CH, "proj-A", "u1")
+        kinds = [sql.split()[0] for sql, _ in conn.statements]
+        assert kinds == ["SELECT", "INSERT"]
+        sql, params = conn.statements[1]
+        assert "VALUES (%s, %s, %s, NULL, %s, 'pending', %s, %s, %s, %s, %s)" in sql
         assert "ON CONFLICT (project_id, user_id_sha256) WHERE status <> 'done' DO NOTHING" in sql
         assert "RETURNING id, status, requested_at, completed_at, trace_count" in sql
-        assert params[1:4] == ("proj-A", "ws-1", "u1")
-        assert len(params[4]) == 64
-        assert view == DeletionView("tdel_1", "pending", REQUESTED, None, None)
+        _id, project, workspace, digest, ids, count, requested, fixed, updated = params
+        assert (project, workspace, ids, count) == ("proj-A", "ws-1", ["t1", "t2"], 2)
+        assert len(digest) == 64 and "u1" not in params
+        assert requested == fixed == updated
+        assert view == DeletionView("tdel_1", "pending", REQUESTED, None, 2)
         assert conn.committed and conn.closed
 
-    def test_returns_the_open_request_when_the_insert_conflicts(self):
+    def test_an_open_request_is_returned_without_taking_a_snapshot(self):
         row = ("tdel_0", "deleting", naive(REQUESTED), None, 3)
-        conn = FakeConn([None, row])
-        with patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn):
-            view = request_deletion("proj-A", "ws-1", "u1")
-        assert len(conn.statements) == 2
-        select_sql, select_params = conn.statements[1]
-        assert select_sql.startswith("SELECT id, status")
-        assert "status <> 'done'" in select_sql
-        assert select_params == ("proj-A", conn.statements[0][1][4])
+        conn = FakeConn([row])
+        with (
+            patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn),
+            patch(SNAPSHOT) as snapshot,
+        ):
+            view = request_deletion("proj-A", "ws-1", "u1", CH)
+        snapshot.assert_not_called()
+        assert [sql.split()[0] for sql, _ in conn.statements] == ["SELECT"]
+        assert "status <> 'done'" in conn.statements[0][0]
         assert view.id == "tdel_0" and view.traces == 3
 
-    def test_retries_the_insert_when_the_open_request_finished_in_between(self):
-        row = ("tdel_2", "pending", naive(REQUESTED), None, None)
+    def test_a_conflicting_insert_returns_the_request_that_won(self):
+        row = ("tdel_0", "pending", naive(REQUESTED), None, 1)
         conn = FakeConn([None, None, row])
-        with patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn):
-            view = request_deletion("proj-A", "ws-1", "u1")
-        kinds = [sql.split()[0] for sql, _ in conn.statements]
-        assert kinds == ["INSERT", "SELECT", "INSERT"]
-        assert view.id == "tdel_2"
+        with (
+            patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn),
+            patch(SNAPSHOT, return_value=["t1"]),
+        ):
+            view = request_deletion("proj-A", "ws-1", "u1", CH)
+        assert [sql.split()[0] for sql, _ in conn.statements] == ["SELECT", "INSERT", "SELECT"]
+        assert view.id == "tdel_0"
 
     def test_raises_when_nothing_can_be_opened_or_found(self):
         conn = FakeConn([None, None, None, None])
         with (
             patch.object(trace_deletion_requests.psycopg2, "connect", return_value=conn),
+            patch(SNAPSHOT, return_value=[]),
             pytest.raises(RuntimeError, match="trace deletion request"),
         ):
-            request_deletion("proj-A", "ws-1", "u1")
-        assert conn.closed and not conn.committed
+            request_deletion("proj-A", "ws-1", "u1", CH)
+        assert conn.closed
 
     def test_get_is_scoped_to_the_project(self):
         conn = FakeConn([("tdel_1", "done", naive(REQUESTED), naive(DONE), 5)])

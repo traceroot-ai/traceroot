@@ -1,33 +1,55 @@
 """Delete one user's trace data in one project, keeping the usage it removes counted.
 
 A request names a project and a user id. Its set is the user's traces stored when it
-was made, plus the agent traces derived from them: each detector run's (its run id
-without dashes), each RCA's (``detector_rca_executions.trace_id``, or the finding id
-without dashes for an RCA that has none), and each turn in those RCA sessions
+is made, which the public API snapshots then (``snapshot_user_traces``); a request
+inserted without a snapshot takes it when a tick first picks it up. To that the job
+adds the agent traces derived from them: each detector run's (its run id without
+dashes), each RCA's (``detector_rca_executions.trace_id``, or the finding id without
+dashes for an RCA that has none), and each turn in those RCA sessions
 (``ai_messages.metadata.traceId``).
 
 Billing recounts usage every hour from the rows still stored, so before anything is
 deleted the job records what billing would have counted for the rows it removes, per
 project, meter, source and hour, in ``deleted_usage_hours``. A meter's records are
 applied only once a count shows its rows are gone; billing adds applied records back
-(``frontend/worker/src/ee/billing/deletedUsage.ts``). A delete that ClickHouse
-abandons, a ``KILL MUTATION`` say, leaves rows behind, so the job submits it again
-instead of counting it done.
+(``frontend/worker/src/ee/billing/deletedUsage.ts``). Billed usage then stays exact for
+a window that starts and ends on the hour and ends no earlier than the end of the hour
+holding the last write to any of the request's traces. Billing's current period ends
+that way, though a period that starts mid-hour leaves out the deleted usage of its
+first hour. For any other window it is never more, apart from the bounds below. A
+delete that ClickHouse abandons, a ``KILL MUTATION`` say, leaves rows behind, so the job
+submits it again instead of counting it done.
 
 The platform's own jobs write some of these rows again under the same ids: a queued
 RCA job recreates its RCA, and signal assignment takes a completed detector run with
 no assignment row as new work. So a request waits until its traces have had nothing
 written for ``SETTLE``, no detector run of theirs is waiting for signal assignment, and
 no RCA of theirs is pending or running (one stuck longer than ``SETTLE`` no longer
-counts: deleting it takes its signal links, so nothing restarts it). Then it deletes
+counts: deleting it takes its signal links, so the sweeper can't restart it, and the RCA
+worker skips any job for a finding a deletion request holds, however long it waited in
+the queue). Then it deletes
 in dependency order: the ClickHouse sources; once the detector runs and findings are
 gone, the RCAs, signal hits and labels in one Postgres transaction, with the RCA
 sessions' text blanked (their token and cost columns stay, since billing reads them);
-and ``signal_assignments`` last.
+and ``signal_assignments`` last. Until the Postgres step, a table is done once the rows
+the count saw are gone; from then on, every row of the set written up to that step must
+be gone too, so a row outlives the request only if it is written after the Postgres
+step. A row written between the count and that step is deleted without being recorded,
+which can only lower billed usage. For a trace two requests share, that window runs
+from the first request's count to the later Postgres step of the two, since only the
+first to count records the trace.
+
+Two bounds go the other way. Live usage counts an id once across a workspace's
+projects, but records are per project, so deleting a trace whose id another billed
+project also stores adds it back once too many. And a row resent after the count under
+an id it recorded counts again, on top of its record: until the delete removes it, or
+for good once the Postgres step has passed, just like a row written after the request
+is done.
 
 Each tick does a bounded amount of work, under a Postgres advisory lock so ticks from
 several replicas never interleave, and submits at most one ClickHouse mutation per
-table, only while the table has none running.
+table, only while the table has none running. It takes the open requests a tick looked
+at longest ago, so requests that stay open can't hold back newer ones.
 """
 
 from __future__ import annotations
@@ -61,7 +83,7 @@ COUNT_MARGIN = timedelta(minutes=1)
 # URL at about 42 bytes per id and must stay under ClickHouse's 128 KiB default
 # http_max_field_value_size.
 DELETE_CHUNK = 2_000
-# Open requests one tick works on.
+# Open requests one tick works on: those a tick looked at longest ago.
 MAX_REQUESTS_PER_TICK = 50
 # pg_try_advisory_lock key for the tick.
 LOCK_KEY = 7_464_640_012
@@ -141,10 +163,15 @@ _REQUEST_COLUMNS = (
 
 
 def _open_requests(conn) -> list[Request]:
+    """The open requests a tick looked at longest ago, up to ``MAX_REQUESTS_PER_TICK``.
+
+    Each tick stamps every request it works on (``_looked_at``), whatever the outcome,
+    so requests that stay open, settling or failing, take turns with the rest.
+    """
     with conn.cursor() as cur:
         cur.execute(
             f"SELECT {_REQUEST_COLUMNS} FROM trace_deletions WHERE status <> 'done' "
-            "ORDER BY requested_at LIMIT %s",
+            "ORDER BY update_time, requested_at, id LIMIT %s",
             (MAX_REQUESTS_PER_TICK,),
         )
         rows = cur.fetchall()
@@ -152,8 +179,14 @@ def _open_requests(conn) -> list[Request]:
     return [Request(*row) for row in rows]
 
 
+def _looked_at(conn, r: Request, now: datetime) -> None:
+    """Stamp the request with the tick's time, which puts it at the back of the queue."""
+    with conn, conn.cursor() as cur:
+        cur.execute("UPDATE trace_deletions SET update_time=%s WHERE id=%s", (_naive(now), r.id))
+
+
 def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
-    """Move every open request one step forward, unless another tick is running."""
+    """Move the open requests this tick takes one step forward, unless another tick is running."""
     now = _aware(now or datetime.now(UTC))
     conn = psycopg2.connect(settings.database_url)
     try:
@@ -179,6 +212,7 @@ def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
                     )
                     conn.rollback()
                     step = "error"
+                _looked_at(conn, request, now)
                 report.requests.append(RequestStep(request.id, step))
             return report
         finally:
@@ -206,17 +240,46 @@ def _advance(conn, ch, r: Request, now, busy, submitted, warned) -> Step:
     return _delete(conn, ch, r, now, busy, submitted, warned)
 
 
-def _fix(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
-    """Store the user's traces as the request's set and clear the user id.
+def snapshot_user_traces(ch: ClickHouseClient, project_id: str, user_id: str) -> list[str]:
+    """Every trace of the user stored in the project when it is called.
 
-    A request without a user id has nothing to find, so it is fixed with no traces
+    Every physical row counts, with no ``FINAL`` and no time bound: a rewrite stamps a
+    trace's rows anew, so once merged a trace stored long ago may keep only rows newer
+    than any cutoff, and it is still the user's. A trace whose rows name another user
+    too is taken all the same: a shared trace stays in every request that covers it,
+    each request deletes it and is done only once its rows are gone, and ``_count``
+    records it once, for whichever request counts first.
+
+    Args:
+        ch: A ClickHouse client.
+        project_id: The project to look in.
+        user_id: The user whose traces to take.
+
+    Returns:
+        list[str]: The trace ids, sorted.
+    """
+    result = ch.query(
+        """
+        SELECT DISTINCT trace_id FROM traces
+        WHERE project_id = {p:String} AND user_id = {u:String}
+        """,
+        parameters={"p": project_id, "u": user_id},
+    )
+    return sorted({row[0] for row in result.result_rows})
+
+
+def _fix(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
+    """Take the set of a request made without a snapshot, and clear the user id.
+
+    The set is the user's traces stored when a tick first picks the request up. A
+    request without a user id has nothing to find, so it is fixed with no traces
     rather than failing on every tick.
     """
     if r.user_id is None:
         logger.warning("trace deletion %s has no user id; it covers no traces", r.id)
         ids: list[str] = []
     else:
-        ids = _user_traces(conn, ch, r)
+        ids = snapshot_user_traces(ch, r.project_id, r.user_id)
     stamp = _naive(now)
     with conn, conn.cursor() as cur:
         cur.execute(
@@ -225,30 +288,6 @@ def _fix(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
             (ids, len(ids), stamp, stamp, r.id),
         )
     logger.info("trace deletion %s fixed with %d traces", r.id, len(ids))
-
-
-def _user_traces(conn, ch: ClickHouseClient, r: Request) -> list[str]:
-    """The user's traces stored before the request, less those another open request holds.
-
-    Leaving those out means no row is recorded twice.
-    """
-    with conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT trace_ids FROM trace_deletions WHERE project_id = %s AND id <> %s "
-            "AND status <> 'done' AND fixed_at IS NOT NULL",
-            (r.project_id, r.id),
-        )
-        taken = {trace_id for (ids,) in cur.fetchall() for trace_id in ids or ()}
-    result = ch.query(
-        """
-        SELECT trace_id FROM traces
-        WHERE project_id = {p:String} AND user_id = {u:String}
-        GROUP BY trace_id
-        HAVING min(ch_create_time) < {at:DateTime64(3)}
-        """,
-        parameters={"p": r.project_id, "u": r.user_id, "at_64": _aware(r.requested_at)},
-    )
-    return sorted({row[0] for row in result.result_rows} - taken)
 
 
 _NEWEST_WRITE = f"""
@@ -359,12 +398,19 @@ def _rca_sessions(cur, project_id: str, finding_ids: list[str]) -> list[str]:
     return sorted(row[0] for row in cur.fetchall())
 
 
-def _count(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
-    """Add the derived agent traces to the set and record the usage its rows hold."""
+def _derived(
+    conn, ch: ClickHouseClient, project_id: str, trace_ids: Sequence[str]
+) -> tuple[set[str], list[str], list[str]]:
+    """The agent traces derived from these traces, with their findings and RCA sessions.
+
+    Returns:
+        tuple[set[str], list[str], list[str]]: The derived trace ids (each detector run's
+        and RCA's own trace, and each follow-up turn's), the findings and the sessions.
+    """
     finding_ids: set[str] = set()
     run_traces: set[str] = set()
-    for ids in chunks(r.trace_ids):
-        params = {"p": r.project_id, "ids": ids}
+    for ids in chunks(trace_ids):
+        params = {"p": project_id, "ids": ids}
         result = ch.query(
             f"SELECT finding_id FROM detector_runs WHERE {_IN_CHUNK} AND finding_id IS NOT NULL "
             f"UNION DISTINCT SELECT finding_id FROM detector_findings WHERE {_IN_CHUNK}",
@@ -381,24 +427,45 @@ def _count(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
         cur.execute(
             "SELECT trace_id FROM detector_rca_executions "
             "WHERE project_id = %s AND finding_id = ANY(%s)",
-            (r.project_id, findings),
+            (project_id, findings),
         )
         rca_traces = {row[0] for row in cur.fetchall()}
         cur.execute(
             "SELECT finding_id FROM detector_rcas WHERE project_id = %s AND finding_id = ANY(%s)",
-            (r.project_id, findings),
+            (project_id, findings),
         )
         rca_traces.update(row[0].replace("-", "") for row in cur.fetchall())
-        sessions = _rca_sessions(cur, r.project_id, findings)
+        sessions = _rca_sessions(cur, project_id, findings)
         cur.execute(
             "SELECT DISTINCT metadata->>'traceId' FROM ai_messages "
             "WHERE session_id = ANY(%s) AND metadata ? 'traceId'",
             (sessions,),
         )
         follow_ups = {row[0] for row in cur.fetchall() if row[0]}
+    return run_traces | rca_traces | follow_ups, findings, sessions
 
-    all_ids = sorted(set(r.trace_ids) | run_traces | rca_traces | follow_ups)
-    records = _event_records(ch, r.project_id, all_ids)
+
+def _held_by_counted(conn, r: Request) -> set[str]:
+    """The traces, agent traces included, that the project's other counted requests hold."""
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT trace_ids FROM trace_deletions WHERE project_id = %s AND id <> %s "
+            "AND status = 'deleting'",
+            (r.project_id, r.id),
+        )
+        return {trace_id for (ids,) in cur.fetchall() for trace_id in ids or ()}
+
+
+def _count(conn, ch: ClickHouseClient, r: Request, now: datetime) -> None:
+    """Add the derived agent traces to the set and record the usage its rows hold."""
+    derived, findings, sessions = _derived(conn, ch, r.project_id, r.trace_ids)
+    all_ids = sorted(set(r.trace_ids) | derived)
+    # A shared trace stays in every request that covers it, and each of them deletes
+    # it, but only the one that counts first records it, with its agent traces: a later
+    # count leaves out every trace a counted request holds. A done request is not left
+    # out: its rows are gone, so a row stored since is live usage.
+    held = _held_by_counted(conn, r)
+    records = _event_records(ch, r.project_id, [i for i in all_ids if i not in held])
     # counted_at bounds the rows that must be gone before the records apply. It is read
     # after the count, so every row the count saw keeps its table from being done while
     # it is stored, plus COUNT_MARGIN: without it, a row the count saw, stamped by a
@@ -471,9 +538,9 @@ def _event_records(
     return dict(records)
 
 
-def _remaining(ch: ClickHouseClient, r: Request, table: str) -> list[str]:
-    """Up to ``DELETE_CHUNK`` of the set's traces that still have rows written by the count."""
-    at = _aware(r.counted_at)
+def _remaining(ch: ClickHouseClient, r: Request, table: str, cutoff: datetime) -> list[str]:
+    """Up to ``DELETE_CHUNK`` of the set's traces that still have rows written by ``cutoff``."""
+    at = _aware(cutoff)
     for ids in chunks(r.trace_ids):
         result = ch.query(
             f"SELECT DISTINCT trace_id FROM {table} WHERE {_IN_CHUNK} "
@@ -489,17 +556,20 @@ def _drive(
     ch: ClickHouseClient,
     r: Request,
     table: str,
+    cutoff: datetime,
     busy: dict[str, str],
     submitted: set[str],
     warned: set[str],
 ) -> bool:
-    """Whether the set's rows in ``table`` are gone; if not, submit a delete when allowed.
+    """Whether the set's rows in ``table`` written by ``cutoff`` are gone.
 
-    A table with a mutation still running, or one already submitted this tick, gets
-    nothing new; its rows are deleted on a later tick. A busy table is logged once per
-    tick, through ``warned``, however many requests wait on it.
+    If not, it submits a delete when allowed; the delete has no time bound, so it takes
+    later rows of those traces too. A table with a mutation still running, or one
+    already submitted this tick, gets nothing new; its rows are deleted on a later tick.
+    A busy table is logged once per tick, through ``warned``, however many requests
+    wait on it.
     """
-    remaining = _remaining(ch, r, table)
+    remaining = _remaining(ch, r, table, cutoff)
     if not remaining:
         return True
     if table in busy:
@@ -539,15 +609,26 @@ def _apply(conn, r: Request, meter: str, now: datetime) -> None:
 
 
 def _delete(conn, ch: ClickHouseClient, r: Request, now: datetime, busy, submitted, warned) -> Step:
-    done = {table: _drive(ch, r, table, busy, submitted, warned) for table in SOURCE_TABLES}
+    counted = _aware(r.counted_at)
+    # Until the Postgres step, a table is done once the rows the count saw are gone.
+    # From then on, every row written up to that step must be gone too: a row written
+    # after the count, by a retried ingest say, would otherwise outlive the request.
+    cutoff = counted if r.postgres_at is None else max(counted, _aware(r.postgres_at))
+    done = {t: _drive(ch, r, t, cutoff, busy, submitted, warned) for t in SOURCE_TABLES}
     for table, meter in METER_OF.items():
-        if done[table]:
+        # A meter's records cover its rows up to counted_at, so they apply once those
+        # are gone, whatever later rows the delete still waits on. A row resent under
+        # an id already counted is counted again until that later delete removes it.
+        if done[table] or (cutoff > counted and not _remaining(ch, r, table, counted)):
             _apply(conn, r, meter, now)
     if not (done["detector_runs"] and done["detector_findings"]):
         return "deleting"
-    if r.postgres_at is None and not _delete_postgres(conn, r, now):
-        return "deferred"
-    if not _drive(ch, r, LAST_TABLE, busy, submitted, warned) or not all(done.values()):
+    if r.postgres_at is None:
+        if not _delete_postgres(conn, r, now):
+            return "deferred"
+        # Every table is checked again from the next tick, against the new cutoff.
+        return "deleting"
+    if not _drive(ch, r, LAST_TABLE, cutoff, busy, submitted, warned) or not all(done.values()):
         return "deleting"
     _finish(conn, r, now)
     return "done"
@@ -621,12 +702,15 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
         )
         labels = cur.rowcount
 
+        # Read from the wall clock just before the step commits, like counted_at: every
+        # row of the set written up to this time must be gone before the request is done.
+        postgres_at = _naive(max(now, datetime.now(UTC)))
         cur.execute(
             "UPDATE trace_deletions SET postgres_at=%s, finding_ids=%s, session_ids=%s, "
             "update_time=%s WHERE id=%s",
-            (stamp, finding_ids, sessions, stamp, r.id),
+            (postgres_at, finding_ids, sessions, postgres_at, r.id),
         )
-    r.postgres_at, r.finding_ids, r.session_ids = stamp, finding_ids, sessions
+    r.postgres_at, r.finding_ids, r.session_ids = postgres_at, finding_ids, sessions
     logger.info(
         "trace deletion %s deleted %d RCAs, %d signal hits and %d labels, "
         "and blanked %d RCA sessions",

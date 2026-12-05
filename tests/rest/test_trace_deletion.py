@@ -139,7 +139,7 @@ class TestDrive:
         ch = FakeClickHouse()
         submitted: set[str] = set()
 
-        assert _drive(ch, _request(), "spans", {}, submitted, set()) is True
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, submitted, set()) is True
 
         assert ch.commands == [] and submitted == set()
         [(sql, parameters)] = ch.queries
@@ -156,7 +156,7 @@ class TestDrive:
         ch = FakeClickHouse()
         counted_at = COUNTED_AT.replace(microsecond=123456)
 
-        _drive(ch, _request(counted_at=counted_at), "spans", {}, set(), set())
+        _drive(ch, _request(counted_at=counted_at), "spans", counted_at, {}, set(), set())
 
         [(sql, parameters)] = ch.queries
         _, bound = bind_query(sql, parameters, UTC)
@@ -165,7 +165,7 @@ class TestDrive:
     def test_reads_the_detector_tables_by_their_timestamp(self):
         ch = FakeClickHouse()
 
-        _drive(ch, _request(), "detector_runs", {}, set(), set())
+        _drive(ch, _request(), "detector_runs", COUNTED_AT, {}, set(), set())
 
         assert "timestamp <= {at:DateTime64(6)}" in ch.queries[0][0]
 
@@ -173,7 +173,7 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
         submitted: set[str] = set()
 
-        assert _drive(ch, _request(), "spans", {}, submitted, set()) is False
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, submitted, set()) is False
 
         assert ch.commands == [(DELETE_SPANS, {"p": "p1", "ids": ["t2"]})]
         assert submitted == {"spans"}
@@ -183,7 +183,7 @@ class TestDrive:
         last = ids[-1]
         ch = FakeClickHouse({"FROM spans": lambda p: [(last,)] if last in p["ids"] else []})
 
-        assert _drive(ch, _request(trace_ids=ids), "spans", {}, set(), set()) is False
+        assert _drive(ch, _request(trace_ids=ids), "spans", COUNTED_AT, {}, set(), set()) is False
 
         assert [len(p["ids"]) for _, p in ch.queries] == [DELETE_CHUNK, 1]
         assert ch.commands == [(DELETE_SPANS, {"p": "p1", "ids": [last]})]
@@ -192,7 +192,7 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
         with caplog.at_level("WARNING", logger="rest.services.trace_deletion"):
-            done = _drive(ch, _request(), "spans", {"spans": ""}, set(), set())
+            done = _drive(ch, _request(), "spans", COUNTED_AT, {"spans": ""}, set(), set())
 
         assert done is False and ch.commands == []
         assert "spans" in caplog.text
@@ -201,7 +201,15 @@ class TestDrive:
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
         with caplog.at_level("ERROR", logger="rest.services.trace_deletion"):
-            done = _drive(ch, _request(), "spans", {"spans": "Memory limit exceeded"}, set(), set())
+            done = _drive(
+                ch,
+                _request(),
+                "spans",
+                COUNTED_AT,
+                {"spans": "Memory limit exceeded"},
+                set(),
+                set(),
+            )
 
         assert done is False and ch.commands == []
         assert [r.levelname for r in caplog.records] == ["ERROR"]
@@ -213,7 +221,7 @@ class TestDrive:
 
         with caplog.at_level("WARNING", logger="rest.services.trace_deletion"):
             for request_id in ("del-1", "del-2", "del-3"):
-                _drive(ch, _request(id=request_id), "spans", busy, set(), warned)
+                _drive(ch, _request(id=request_id), "spans", COUNTED_AT, busy, set(), warned)
 
         assert len(caplog.records) == 1
         assert warned == {"spans"}
@@ -221,7 +229,7 @@ class TestDrive:
     def test_submits_at_most_one_delete_per_table_in_a_tick(self):
         ch = FakeClickHouse({"FROM spans": [("t2",)]})
 
-        assert _drive(ch, _request(), "spans", {}, {"spans"}, set()) is False
+        assert _drive(ch, _request(), "spans", COUNTED_AT, {}, {"spans"}, set()) is False
 
         assert ch.commands == []
 
@@ -295,20 +303,66 @@ def _pg_cursor(conn):
     return conn.cursor.return_value.__enter__.return_value
 
 
+class TestSnapshotUserTraces:
+    SNAPSHOT_SQL = (
+        "SELECT DISTINCT trace_id FROM traces "
+        "WHERE project_id = {p:String} AND user_id = {u:String}"
+    )
+
+    def test_reads_every_stored_version_of_the_users_traces(self):
+        """No time bound: a trace rewritten since the request may keep only newer rows."""
+        ch = FakeClickHouse({"FROM traces": [("t2",), ("t1",)]})
+
+        ids = trace_deletion.snapshot_user_traces(ch, "p1", "u-1")
+
+        [(sql, parameters)] = ch.queries
+        assert " ".join(sql.split()) == self.SNAPSHOT_SQL
+        assert parameters == {"p": "p1", "u": "u-1"}
+        assert ids == ["t1", "t2"]
+
+
 class TestFix:
-    def test_stores_the_users_traces_less_those_another_open_request_holds(self):
-        ch = FakeClickHouse({"FROM traces": [("t1",), ("t2",), ("t3",)]})
+    def test_takes_the_snapshot_of_a_request_made_without_one(self, monkeypatch):
+        calls = []
+
+        def snapshot(ch, project_id, user_id):
+            calls.append((project_id, user_id))
+            return ["t1", "t3"]
+
+        monkeypatch.setattr(trace_deletion, "snapshot_user_traces", snapshot)
         conn = MagicMock()
-        _pg_cursor(conn).fetchall.return_value = [(["t2"],), (None,)]
         r = _request(status="pending", user_id="u-1", trace_ids=[], fixed_at=None)
+
+        trace_deletion._fix(conn, FakeClickHouse(), r, NOW)
+
+        assert calls == [("p1", "u-1")]
+        update = _pg_cursor(conn).execute.call_args_list[-1].args
+        assert "user_id=NULL" in update[0] and "fixed_at IS NULL" in update[0]
+        assert update[1] == (["t1", "t3"], 2, NAIVE_NOW, NAIVE_NOW, "del-1")
+
+    def test_keeps_a_trace_another_open_request_holds(self):
+        """The other request may never finish, so this one deletes the shared trace too."""
+        ch = FakeClickHouse({"FROM traces": [("shared",), ("b1",)]})
+        conn = MagicMock()
+        # Any read of the open requests finds another one holding the shared trace.
+        _pg_cursor(conn).fetchall.return_value = [(["a1", "shared"],)]
+        r = _request(status="pending", user_id="u-b", trace_ids=[], fixed_at=None)
 
         trace_deletion._fix(conn, ch, r, NOW)
 
-        [(_, parameters)] = ch.queries
-        assert parameters["u"] == "u-1" and parameters["at_64"] == _aware(r.requested_at)
         update = _pg_cursor(conn).execute.call_args_list[-1].args
-        assert "user_id=NULL" in update[0]
-        assert update[1] == (["t1", "t3"], 2, NAIVE_NOW, NAIVE_NOW, "del-1")
+        assert update[0].startswith("UPDATE trace_deletions SET trace_ids")
+        assert update[1][:2] == (["b1", "shared"], 2)
+
+    def test_does_not_bound_the_set_by_the_request_time(self):
+        ch = FakeClickHouse({"FROM traces": [("t1",)]})
+        r = _request(status="pending", user_id="u-1", trace_ids=[], fixed_at=None)
+
+        trace_deletion._fix(MagicMock(), ch, r, NOW)
+
+        [(sql, parameters)] = ch.queries
+        assert parameters == {"p": "p1", "u": "u-1"}
+        assert "ch_create_time" not in sql and "HAVING" not in sql
 
     def test_a_request_without_a_user_id_is_fixed_with_no_traces(self, caplog):
         ch = FakeClickHouse()
@@ -377,6 +431,17 @@ class TestSettled:
         assert "detector_rcas" in rca_sql and rca_params[1] == ["f1"]
 
 
+# When the Postgres step ran, and rows written either side of it, around the count.
+POSTGRES_AT = COUNTED_AT + timedelta(minutes=10)
+SINCE_COUNT = COUNTED_AT + timedelta(minutes=5)
+SINCE_POSTGRES = POSTGRES_AT + timedelta(minutes=5)
+
+
+def _row_written_at(written):
+    """A ClickHouse table holding one row of ``t1``, written at ``written``."""
+    return lambda p: [("t1",)] if p["at_64"] >= _aware(written) else []
+
+
 class TestDelete:
     """The order a deleting request moves through its tables and its Postgres rows."""
 
@@ -429,10 +494,17 @@ class TestDelete:
         assert step == "deferred"
         assert not self._read(ch, "signal_assignments") and steps.finished == []
 
-    def test_drives_signal_assignments_once_the_postgres_rows_are_gone(self, steps):
-        step, ch = self._run("signal_assignments")
+    def test_the_tick_that_deletes_the_postgres_rows_ends_there(self, steps):
+        """Every table is checked again from the next tick, against the new cutoff."""
+        step, ch = self._run()
 
         assert steps.postgres == ["del-1"]
+        assert step == "deleting" and steps.finished == []
+        assert not self._read(ch, "signal_assignments")
+
+    def test_drives_signal_assignments_once_the_postgres_rows_are_gone(self, steps):
+        step, ch = self._run("signal_assignments", postgres_at=POSTGRES_AT)
+
         assert step == "deleting"
         assert [sql.split(" WHERE ")[0] for sql, _ in ch.commands] == [
             "ALTER TABLE signal_assignments DELETE"
@@ -446,16 +518,249 @@ class TestDelete:
 
     @pytest.mark.parametrize("table", ["traces", "spans", "signal_assignments"])
     def test_is_not_done_while_any_table_has_rows(self, steps, table):
-        step, _ = self._run(table)
+        step, _ = self._run(table, postgres_at=POSTGRES_AT)
 
         assert step == "deleting" and steps.finished == []
+        # The row is one the count saw, so its meter's records stay pending.
+        assert table not in steps.applied
 
     def test_is_done_once_every_table_is_done(self, steps):
-        step, _ = self._run()
+        step, _ = self._run(postgres_at=POSTGRES_AT)
 
         assert step == "done"
         assert steps.applied == ["traces", "spans", "detector_runs"]
         assert steps.finished == ["del-1"]
+
+    @staticmethod
+    def _cutoffs(ch, table):
+        return [p["at_64"] for sql, p in ch.queries if f"FROM {table} " in sql]
+
+    def test_before_the_postgres_step_the_cutoff_is_the_count(self, steps):
+        ch = FakeClickHouse({"FROM detector_runs ": _row_written_at(SINCE_COUNT)})
+
+        step = trace_deletion._delete(MagicMock(), ch, _request(), NOW, {}, set(), set())
+
+        assert {p["at_64"] for _, p in ch.queries} == {_aware(COUNTED_AT)}
+        assert ch.commands == []
+        assert steps.postgres == ["del-1"] and step == "deleting"
+
+    def test_after_the_postgres_step_a_row_written_since_the_count_must_go(self, steps):
+        ch = FakeClickHouse({"FROM traces ": _row_written_at(SINCE_COUNT)})
+        r = _request(postgres_at=POSTGRES_AT)
+
+        step = trace_deletion._delete(MagicMock(), ch, r, NOW, {}, set(), set())
+
+        assert step == "deleting" and steps.finished == []
+        assert ch.commands == [
+            (
+                "ALTER TABLE traces DELETE WHERE project_id = {p:String} "
+                "AND trace_id IN {ids:Array(String)}",
+                {"p": "p1", "ids": ["t1"]},
+            )
+        ]
+        # The rows the count recorded are gone, so the traces records still apply.
+        assert self._cutoffs(ch, "traces") == [_aware(POSTGRES_AT), _aware(COUNTED_AT)]
+        assert steps.applied == ["traces", "spans", "detector_runs"]
+
+    def test_a_row_written_after_the_postgres_step_does_not_hold_the_request(self, steps):
+        ch = FakeClickHouse({"FROM traces ": _row_written_at(SINCE_POSTGRES)})
+
+        step = trace_deletion._delete(
+            MagicMock(), ch, _request(postgres_at=POSTGRES_AT), NOW, {}, set(), set()
+        )
+
+        assert step == "done" and steps.finished == ["del-1"]
+        assert ch.commands == []
+
+    def test_the_cutoff_never_moves_before_the_count(self, steps):
+        """A Postgres step within the count's clock margin keeps the count's cutoff."""
+        ch = FakeClickHouse()
+        r = _request(postgres_at=COUNTED_AT - timedelta(seconds=30))
+
+        trace_deletion._delete(MagicMock(), ch, r, NOW, {}, set(), set())
+
+        assert {p["at_64"] for _, p in ch.queries} == {_aware(COUNTED_AT)}
+
+
+class TestDeletePostgres:
+    @staticmethod
+    def _conn():
+        conn = MagicMock()
+        _pg_cursor(conn).fetchone.return_value = None  # no RCA in flight
+        _pg_cursor(conn).rowcount = 0
+        return conn
+
+    @staticmethod
+    def _postgres_at(conn):
+        [update] = [
+            c.args
+            for c in _pg_cursor(conn).execute.call_args_list
+            if c.args[0].startswith("UPDATE trace_deletions")
+        ]
+        return update[1][0]
+
+    def test_stamps_the_step_from_the_wall_clock_as_it_commits(self):
+        conn = self._conn()
+        r = _request()
+        before = datetime.now(UTC).replace(tzinfo=None)
+
+        assert trace_deletion._delete_postgres(conn, r, datetime(2026, 1, 1, tzinfo=UTC))
+
+        postgres_at = self._postgres_at(conn)
+        assert postgres_at >= before and postgres_at.tzinfo is None
+        assert r.postgres_at == postgres_at
+
+    def test_keeps_a_tick_time_later_than_the_clock(self):
+        conn = self._conn()
+
+        trace_deletion._delete_postgres(conn, _request(), datetime(2099, 1, 1, tzinfo=UTC))
+
+        assert self._postgres_at(conn) == datetime(2099, 1, 1)
+
+
+class FakePostgres:
+    """A connection and cursor over the requests in memory, for ``_count``.
+
+    It answers the read of the other counted requests' traces, applies the request
+    update, and keeps the records written; every other read comes back empty.
+    """
+
+    def __init__(self, requests):
+        self.requests = {r.id: r for r in requests}
+        self.records: dict[tuple, int] = {}
+        self._rows: list = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return self
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def execute(self, sql, params=None):
+        self._rows = []
+        if sql.startswith("SELECT trace_ids FROM trace_deletions") and "'deleting'" in sql:
+            project_id, request_id = params
+            self._rows = [
+                (other.trace_ids,)
+                for other in self.requests.values()
+                if other.project_id == project_id
+                and other.id != request_id
+                and other.status == "deleting"
+            ]
+        elif sql.startswith("UPDATE trace_deletions SET trace_ids"):
+            request = self.requests[params[-1]]
+            request.trace_ids, request.status = params[0], "deleting"
+
+    def executemany(self, sql, rows):
+        for request_id, _, _, meter, source, hour, quantity, _ in rows:
+            self.records[(request_id, meter, source, hour)] = quantity
+
+    def fetchall(self):
+        return self._rows
+
+
+class StoredTraces(FakeClickHouse):
+    """ClickHouse holding one row per stored trace, all in one hour, and their runs.
+
+    The shared trace has a detector run, whose self-trace is a trace of its own.
+    """
+
+    def __init__(self):
+        self.stored = {"a1", "b1", "shared", "runofshared"}
+        self.runs = {"shared": "run-of-shared"}
+        super().__init__(
+            {
+                "DISTINCT run_id": lambda p: [
+                    (self.runs[t],) for t in p["ids"] if t in self.runs and t in self.stored
+                ],
+                "FROM traces ": self._traces,
+            }
+        )
+
+    def _traces(self, p):
+        count = sum(1 for t in p["ids"] if t in self.stored)
+        return [("user", HOUR, count)] if count else []
+
+    def delete(self, trace_ids):
+        self.stored -= set(trace_ids)
+
+
+class TestOverlappingRequests:
+    """Two open requests share a trace whose rows carry both users' ids. It stays in both
+    sets and both delete it, but whichever counts first records it."""
+
+    @staticmethod
+    def _requests():
+        earlier = _request(
+            id="del-a",
+            status="pending",
+            counted_at=None,
+            trace_ids=["a1", "shared"],
+            requested_at=COUNTED_AT - timedelta(hours=8),
+        )
+        later = _request(
+            id="del-b",
+            status="pending",
+            counted_at=None,
+            trace_ids=["b1", "shared"],
+            requested_at=COUNTED_AT - timedelta(hours=7),
+        )
+        return earlier, later
+
+    @staticmethod
+    def _recorded(pg):
+        return {key[0]: q for key, q in pg.records.items() if key[1] == "traces"}
+
+    @pytest.mark.parametrize("counted_first", ["earlier", "later"])
+    def test_the_request_counted_first_records_a_shared_trace(self, counted_first):
+        earlier, later = self._requests()
+        first, second = (earlier, later) if counted_first == "earlier" else (later, earlier)
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, first, NOW)
+        trace_deletion._count(pg, ch, second, NOW)
+
+        # The first records its own trace, the shared one and the shared one's run
+        # self-trace; the second only its own.
+        assert self._recorded(pg) == {first.id: 3, second.id: 1}
+        # Both still delete the shared trace and what derives from it.
+        assert {"shared", "runofshared"} <= set(earlier.trace_ids)
+        assert {"shared", "runofshared"} <= set(later.trace_ids)
+
+    @pytest.mark.parametrize("later_status", ["deleting", "done"])
+    def test_a_shared_trace_deleted_by_the_first_count_is_recorded_once(self, later_status):
+        """The later request counts and deletes first, while the earlier one still settles."""
+        earlier, later = self._requests()
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, later, NOW)
+        ch.delete(later.trace_ids)
+        later.status = later_status
+        trace_deletion._count(pg, ch, earlier, NOW)
+
+        assert self._recorded(pg) == {"del-b": 3, "del-a": 1}
+
+    def test_a_row_stored_after_a_done_request_is_recorded_again(self):
+        """Its rows were deleted, so a later row under one of its ids is live usage."""
+        earlier, later = self._requests()
+        pg, ch = FakePostgres([earlier, later]), StoredTraces()
+
+        trace_deletion._count(pg, ch, later, NOW)
+        ch.delete(later.trace_ids)
+        later.status = "done"
+        ch.stored.add("shared")
+        trace_deletion._count(pg, ch, earlier, NOW)
+
+        assert self._recorded(pg) == {"del-b": 3, "del-a": 2}
 
 
 class TestCount:
@@ -545,6 +850,33 @@ class TestTick:
         assert statements[-1] == "SELECT pg_advisory_unlock(%s)"
         assert pg.rollback.call_count >= 2
         pg.close.assert_called_once()
+
+    def test_every_request_it_works_on_goes_to_the_back_of_the_queue(self, pg, monkeypatch):
+        """Whatever the step, a failure included, so open requests take turns.
+
+        The next tick's read orders by this stamp; selecting by it needs Postgres, so the
+        integration test covers the turns themselves.
+        """
+
+        def advance(conn, ch, r, *_args):
+            if r.id == "broken":
+                raise RuntimeError("ClickHouse is unreachable")
+            return "settling"
+
+        monkeypatch.setattr(trace_deletion, "_advance", advance)
+
+        trace_deletion.tick(FakeClickHouse(), now=NOW)
+
+        stamp = "UPDATE trace_deletions SET update_time=%s WHERE id=%s"
+        # The failed request's rollback comes first, so its stamp is not undone.
+        order = [
+            ("rollback",) if name == "rollback" else args[1]
+            for name, args, _kw in pg.mock_calls
+            if name == "rollback" or (name.endswith(".execute") and args[0] == stamp)
+        ]
+        assert order[:3] == [("rollback",), (NAIVE_NOW, "broken"), (NAIVE_NOW, "fine")]
+        # Each stamp is committed as the request's step ends.
+        assert pg.__exit__.call_count == 2
 
     def test_does_nothing_while_another_tick_holds_the_lock(self, pg, monkeypatch):
         _pg_cursor(pg).fetchone.return_value = (False,)

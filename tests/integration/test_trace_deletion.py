@@ -4,8 +4,9 @@ Billing recounts usage every hour from the rows still stored, and adds back the
 applied ``deleted_usage_hours`` records whose hour lies wholly inside its window.
 One user's traces, the detector runs and RCAs derived from them, and another
 user's untouched rows are seeded in one project; the deletion job runs to the end;
-then live usage plus the records must equal the usage before for windows of whole
-hours, and never exceed it for windows that cut an hour or a trace's rows.
+then live usage plus the records must equal the usage before for windows that start
+and end on the hour and end no earlier than the end of the hour holding the last write
+to the request's traces, and never exceed it for any other window.
 
 Runs only when ``TRACE_DELETION_TEST_DATABASE_URL`` points at a disposable Postgres
 database that ``prisma migrate deploy`` has set up, and ``SQL_GATEWAY_IT_CLICKHOUSE_HOST``
@@ -36,6 +37,7 @@ from psycopg2.extras import Json
 
 import rest.routers.internal.usage as usage
 from db.clickhouse.client import ClickHouseClient
+from rest.services import trace_deletion
 from rest.services.trace_deletion import DELETE_CHUNK, TickReport, tick
 from rest.sql_utils import to_utc_naive
 from shared.config import settings
@@ -76,6 +78,9 @@ T0 = HOUR0 + timedelta(minutes=10)
 # The first user's first trace gets its root row 70 minutes after its placeholder,
 # in the next hour.
 ROOT_AT = T0 + timedelta(minutes=70)
+# The newest seeded row; a window that is exact ends no earlier than the end of its hour.
+LAST_WRITE = ROOT_AT
+LAST_WRITE_HOUR_END = LAST_WRITE.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 # Seven hours after the newest seeded row: past the six hours its traces must settle.
 RUN_AT = ROOT_AT + timedelta(hours=7)
 # For the tests whose rows are all written at T0.
@@ -94,8 +99,17 @@ WINDOWS = {
     # so the (traces, user, H + 1h) record t1 is counted in is left out.
     "ends-mid-hour": (HOUR0 - timedelta(hours=1), ROOT_AT + timedelta(minutes=10)),
 }
+# Exact: they start and end on the hour and end no earlier than the end of the hour
+# holding the last write to the request's traces (H + 2h), so every record's hour lies
+# wholly inside them.
 WHOLE_WINDOWS = ("all-time", "whole-hours")
-CUT_WINDOWS = ("starts-mid-hour", "ends-between-t1-rows", "ends-mid-hour")
+# Never more, though on the hour at both ends: the window ends before t1's last write.
+# Each id is recorded once, in its newest row's hour, so before the delete t1 counts
+# through its placeholder inside the window, and after it t1's record lies outside.
+ENDS_BEFORE_LAST_WRITE = ("ends-between-t1-rows",)
+# Never more: an edge mid-hour leaves that hour's records out. ends-mid-hour ends after
+# the last write but inside its hour, so t1's record at H + 1h is left out.
+CUT_WINDOWS = ("starts-mid-hour", "ends-mid-hour")
 # What billing counts for the seeded rows before the delete, over all time.
 SEEDED_USAGE = {
     "traces": 7,
@@ -225,11 +239,17 @@ def _assignment_row(project, detector, run_id, trace_id, signal):
     }
 
 
-def _seed_user_trace(admin: Client, project: str, trace_id: str, user: str, spans: int = 1):
-    _insert(admin, "traces", [_trace_row(project, trace_id, T0, user=user)])
+def _seed_user_trace(admin: Client, project, trace_id, user, spans: int = 1, at: datetime = T0):
+    _insert(admin, "traces", [_trace_row(project, trace_id, at, user=user)])
     _insert(
-        admin, "spans", [_span_row(project, f"{trace_id}-s{i}", trace_id, T0) for i in range(spans)]
+        admin, "spans", [_span_row(project, f"{trace_id}-s{i}", trace_id, at) for i in range(spans)]
     )
+
+
+def _write_span(admin: Client, project, trace_id, at: datetime) -> None:
+    """A new span of the trace, written at ``at``."""
+    span_id = f"{trace_id}-{uuid.uuid4().hex[:8]}"
+    _insert(admin, "spans", [_span_row(project, span_id, trace_id, at)])
 
 
 def _pg_insert(cur, table: str, **row) -> None:
@@ -855,26 +875,40 @@ def test_billing_counted_every_seeded_row_before_the_delete(deleted):
     assert deleted.before["all-time"] == SEEDED_USAGE
 
 
+def _counted_over_before(deleted: Deleted, window: str) -> dict:
+    """Each meter billing counts more of after the delete than before, with both counts."""
+    billed = _plus(deleted.after[window], deleted.added_back[window])
+    before = deleted.before[window]
+    return {
+        key: (billed.get(key, 0), before.get(key, 0))
+        for key in billed.keys() | before.keys()
+        if billed.get(key, 0) > before.get(key, 0)
+    }
+
+
 @pytest.mark.parametrize("window", WHOLE_WINDOWS)
 def test_billing_counts_the_same_usage_after_the_delete_for_whole_hours(deleted, window):
+    start, end = WINDOWS[window]
+    on_the_hour = [t.minute == t.second == t.microsecond == 0 for t in (start, end)]
+    assert all(on_the_hour) and end >= LAST_WRITE_HOUR_END
+
     billed = _plus(deleted.after[window], deleted.added_back[window])
 
     assert billed == deleted.before[window]
 
 
-@pytest.mark.parametrize("window", CUT_WINDOWS)
-def test_billing_never_counts_more_than_before_for_a_window_that_cuts_an_hour_or_a_trace(
+@pytest.mark.parametrize("window", ENDS_BEFORE_LAST_WRITE)
+def test_billing_never_counts_more_than_before_for_a_window_that_ends_before_the_last_write(
     deleted, window
 ):
-    billed = _plus(deleted.after[window], deleted.added_back[window])
-    before = deleted.before[window]
+    assert WINDOWS[window][1] <= LAST_WRITE
 
-    over = {
-        key: (billed.get(key, 0), before.get(key, 0))
-        for key in billed.keys() | before.keys()
-        if billed.get(key, 0) > before.get(key, 0)
-    }
-    assert over == {}
+    assert _counted_over_before(deleted, window) == {}
+
+
+@pytest.mark.parametrize("window", CUT_WINDOWS)
+def test_billing_never_counts_more_than_before_for_a_window_that_cuts_an_hour(deleted, window):
+    assert _counted_over_before(deleted, window) == {}
 
 
 def test_the_records_hold_what_billing_counted_for_each_hour(deleted):
@@ -1038,7 +1072,7 @@ def test_a_request_waits_while_an_rca_of_its_findings_is_in_flight(scene, caplog
 
 
 def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
-    """The trace names two users; the request fixed second finds it taken."""
+    """The trace names two users; both requests keep it, and the one counted first records it."""
     trace = f"{scene.project}-shared"
     _insert(
         scene.admin,
@@ -1062,7 +1096,7 @@ def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
     _run_until_done(scene.ch, scene.conn, [first, second], SETTLED_AT)
 
     assert _request_row(scene.conn, first)["trace_ids"] == [trace]
-    assert _request_row(scene.conn, second)["trace_ids"] == []
+    assert _request_row(scene.conn, second)["trace_ids"] == [trace]
     assert _records(scene.conn, second) == {}
     recorded: dict[str, int] = defaultdict(int)
     for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, first).items():
@@ -1070,6 +1104,94 @@ def test_two_requests_over_the_same_trace_record_its_rows_once(scene):
     assert dict(recorded) == {"traces": 1, "spans": 1}
     left = {t: _rows_left(scene.admin, scene.project, t, [trace]) for t in ("traces", "spans")}
     assert left == {"traces": 0, "spans": 0}
+
+
+def test_a_request_is_done_only_once_a_trace_it_shares_with_an_open_request_is_gone(scene):
+    """Users A and B share a trace; A's other trace keeps getting writes, so A stays open.
+
+    B deletes the shared trace itself, so its done means the user's traces are gone.
+    """
+    p = scene.project
+    shared, busy = f"{p}-shared", f"{p}-busy"
+    _insert(
+        scene.admin,
+        "traces",
+        [
+            _trace_row(p, shared, T0, user="u-a"),
+            # Another start date, so no merge collapses the two rows into one.
+            _trace_row(p, shared, T0, user="u-b", started=T0 - timedelta(days=1)),
+        ],
+    )
+    _insert(scene.admin, "spans", [_span_row(p, f"{shared}-s0", shared, T0)])
+    made = datetime.now(UTC)
+    _seed_user_trace(scene.admin, p, busy, "u-a", at=made)
+    # A is fixed first, so it already holds the shared trace when B is fixed.
+    a = _request(scene.conn, scene.workspace, p, "u-a", made - timedelta(seconds=2))
+    b = _request(scene.conn, scene.workspace, p, "u-b", made - timedelta(seconds=1))
+
+    # Ticks at the wall clock, each after a new write to A's other trace.
+    for _ in range(MAX_TICKS):
+        now = datetime.now(UTC)
+        _write_span(scene.admin, p, busy, now)
+        tick(scene.ch, now=now)
+        if _request_row(scene.conn, b)["status"] == "done":
+            break
+        time.sleep(TICK_PAUSE_S)
+    else:
+        pytest.fail(f"request {b} not done after {MAX_TICKS} ticks")
+
+    # Checked as soon as B is done; nothing writes the shared trace again.
+    left = {t: _rows_left(scene.admin, p, t, [shared]) for t in ("traces", "spans")}
+    assert left == {"traces": 0, "spans": 0}
+    assert _request_row(scene.conn, b)["trace_ids"] == [shared]
+    row = _request_row(scene.conn, a)
+    assert (row["status"], row["counted_at"], row["trace_ids"]) == ("pending", None, [busy, shared])
+    # Only B has counted, so the shared trace is recorded once, by B.
+    assert _records(scene.conn, a) == {}
+    recorded: dict[str, int] = defaultdict(int)
+    for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, b).items():
+        recorded[meter] += quantity
+    assert dict(recorded) == {"traces": 1, "spans": 1}
+
+
+def test_requests_that_stay_open_do_not_hold_back_a_newer_one(scene, monkeypatch):
+    """Two older requests fill each tick's limit and keep settling; a newer one still gets
+    its turns, since each tick takes the requests it looked at longest ago."""
+    monkeypatch.setattr(trace_deletion, "MAX_REQUESTS_PER_TICK", 2)
+    p, idle = scene.project, f"{scene.project}-idle"
+    with scene.conn.cursor() as cur:
+        _pg_insert(cur, "projects", id=idle, workspace_id=scene.workspace, name=idle)
+    made = datetime.now(UTC)
+    busy: dict[str, str] = {}
+    for age, user in ((2, "u-busy-1"), (1, "u-busy-2")):
+        trace = f"{p}-{user}"
+        _seed_user_trace(scene.admin, p, trace, user, at=made)
+        busy[_request(scene.conn, scene.workspace, p, user, made - timedelta(seconds=age))] = trace
+    # A user with no traces in another project: nothing to wait for, so four steps take
+    # its request to done.
+    newer = _request(scene.conn, scene.workspace, idle, "u-idle", made)
+
+    # Three requests share two places a tick, so the newer one is taken at least every
+    # other tick: eight ticks at most, with room to spare.
+    steps: list[dict[str, str]] = []
+    for _ in range(12):
+        now = datetime.now(UTC)
+        # A new write to each older request's trace, so it stays settling.
+        for trace in busy.values():
+            _write_span(scene.admin, p, trace, now)
+        report = tick(scene.ch, now=now)
+        assert len(report.requests) <= 2
+        steps.append({r.id: r.step for r in report.requests})
+        if _request_row(scene.conn, newer)["status"] == "done":
+            break
+
+    taken = [s[newer] for s in steps if newer in s]
+    assert taken == ["fixed", "counted", "deleting", "done"], steps
+    for request_id in busy:
+        taken = [s[request_id] for s in steps if request_id in s]
+        assert taken[0] == "fixed" and set(taken[1:]) == {"settling"}, steps
+        row = _request_row(scene.conn, request_id)
+        assert (row["status"], row["counted_at"]) == ("pending", None)
 
 
 def test_a_killed_delete_is_submitted_again_and_its_records_wait_for_the_rows(scene):
@@ -1184,7 +1306,9 @@ def test_signal_assignments_and_postgres_rows_wait_for_the_detector_runs_delete(
     first_postgres = next((i for i, (_s, postgres, _a) in enumerate(seen) if postgres), None)
     first_assignments = next((i for i, (_s, _p, assigned) in enumerate(seen) if assigned), None)
     assert first_postgres is not None and first_assignments is not None, seen
-    assert first_postgres <= first_assignments, seen
+    # The tick that deletes the Postgres rows stops there, so the signal_assignments
+    # delete goes out on a later tick.
+    assert first_postgres < first_assignments, seen
     assert all(postgres for _s, postgres, assigned in seen if assigned), seen
     assert _rca_count(scene.conn, finding) == 0
     left = {t: _rows_left(scene.admin, scene.project, t, [trace]) for t in TABLES}
@@ -1214,3 +1338,100 @@ def test_a_set_larger_than_one_batch_is_deleted_over_two_batches_per_table(scene
     for (meter, _source, _hour), (quantity, _state) in records.items():
         recorded[meter] += quantity
     assert dict(recorded) == {"traces": DELETE_CHUNK + 1, "spans": DELETE_CHUNK + 1}
+
+
+def test_a_row_written_between_the_count_and_the_postgres_step_is_deleted_unrecorded(
+    scene, monkeypatch
+):
+    # No margin: counted_at is the wall-clock time of the count.
+    monkeypatch.setattr(trace_deletion, "COUNT_MARGIN", timedelta(0))
+    trace, finding, run = f"{scene.project}-t", str(uuid.uuid4()), str(uuid.uuid4())
+    _seed_user_trace(scene.admin, scene.project, trace, "u-late", spans=2)
+    _insert(
+        scene.admin,
+        "detector_runs",
+        [_run_row(scene.project, run, trace, "det", finding=finding)],
+    )
+    _insert(scene.admin, "detector_findings", [_finding_row(scene.project, finding, trace)])
+    _insert(
+        scene.admin,
+        "signal_assignments",
+        [_assignment_row(scene.project, "det", run, trace, "sig")],
+    )
+    request_id = _request(scene.conn, scene.workspace, scene.project, "u-late")
+    _wait_for(lambda: not _running_mutations(scene.admin), "earlier mutations to finish")
+
+    # With merges stopped, the detector_runs delete holds the request before its
+    # Postgres step.
+    scene.admin.command("SYSTEM STOP MERGES detector_runs")
+    try:
+        steps = [_step(tick(scene.ch, now=SETTLED_AT), request_id) for _ in range(3)]
+        assert steps == ["fixed", "counted", "deleting"]
+        counted = {
+            key: quantity for key, (quantity, _state) in _records(scene.conn, request_id).items()
+        }
+        _wait_for(
+            lambda: not _rows_left(scene.admin, scene.project, "spans", [trace]),
+            "the spans delete",
+        )
+        assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "deleting"
+        row = _request_row(scene.conn, request_id)
+        assert row["postgres_at"] is None
+
+        # A late span of the trace, written after the count.
+        late_at = row["counted_at"].replace(tzinfo=UTC) + timedelta(milliseconds=100)
+        _insert(scene.admin, "spans", [_span_row(scene.project, f"{trace}-late", trace, late_at)])
+        assert _rows_left(scene.admin, scene.project, "spans", [trace]) == 1
+        # Before the Postgres step, spans count as done against counted_at, so the late
+        # span gets no delete yet.
+        spans_deletes = _mutation_ids(scene.admin, "spans")
+        assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "deleting"
+        assert _mutation_ids(scene.admin, "spans") == spans_deletes
+        assert _request_row(scene.conn, request_id)["postgres_at"] is None
+        # So the Postgres step's wall-clock stamp is later than the late span.
+        time.sleep(1)
+    finally:
+        scene.admin.command("SYSTEM START MERGES detector_runs")
+
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    row = _request_row(scene.conn, request_id)
+    assert row["postgres_at"] > row["counted_at"]
+    left = {t: _rows_left(scene.admin, scene.project, t, row["trace_ids"]) for t in TABLES}
+    assert left == dict.fromkeys(TABLES, 0)
+    records = _records(scene.conn, request_id)
+    assert {key: quantity for key, (quantity, _state) in records.items()} == counted
+    hour = to_utc_naive(HOUR0)
+    assert {k: q for k, q in counted.items() if k[0] == "spans"} == {("spans", "user", hour): 2}
+    assert {state for _quantity, state in records.values()} == {"applied"}
+
+
+def test_the_set_is_the_users_traces_stored_when_the_first_tick_fixes_the_request(scene):
+    """Membership has no time bound; only what is stored when the request is fixed counts."""
+    p, written_at = scene.project, T0 + timedelta(minutes=30)
+    inside, outside = f"{p}-inside", f"{p}-outside"
+    request_id = _request(scene.conn, scene.workspace, p, "u-snap", at=T0)
+    # Written after the request was made, before a tick picks it up.
+    _seed_user_trace(scene.admin, p, inside, "u-snap", at=written_at)
+
+    assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "fixed"
+    # Written after the request was fixed: not in the set, so it outlives the request.
+    _seed_user_trace(scene.admin, p, outside, "u-snap", at=written_at)
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    assert _request_row(scene.conn, request_id)["trace_ids"] == [inside]
+    left = {
+        (trace, table): _rows_left(scene.admin, p, table, [trace])
+        for trace in (inside, outside)
+        for table in ("traces", "spans")
+    }
+    assert left == {
+        (inside, "traces"): 0,
+        (inside, "spans"): 0,
+        (outside, "traces"): 1,
+        (outside, "spans"): 1,
+    }
+    recorded: dict[str, int] = defaultdict(int)
+    for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, request_id).items():
+        recorded[meter] += quantity
+    assert dict(recorded) == {"traces": 1, "spans": 1}
