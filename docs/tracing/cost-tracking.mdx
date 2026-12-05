@@ -213,7 +213,7 @@ When a span with a model name has fields in its reported usage that traceroot di
 | --- | --- |
 | `no_input_count` | The span's attributes have no input count to price these fields against. |
 | `instrumentation_cache_present` | The span already has cache attributes, and those are used, even where the reported usage has a different count. |
-| `usage_totals_conflict` | The reported input or output differs from the attribute counts, so the usage may describe a different call. A missing output attribute counts as `0`. |
+| `usage_totals_conflict` | The reported input or output differs from the attribute counts, so the usage may describe a different call. A reported input is compared only when the span has an input attribute. A missing output attribute counts as `0`. |
 | `invalid_cache_group` | The 1-hour cache write count is larger than the cache write count. |
 | `input_convention_unknown` | Cache counts were reported next to attribute input, but the span doesn't set `traceroot.llm.usage.input_is_net`. |
 | `cache_exceeds_gross_input` | The input is declared to include cache but is smaller than the cache reads and cache writes together. |
