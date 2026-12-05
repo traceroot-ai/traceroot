@@ -1129,7 +1129,7 @@ def transform_otel_to_clickhouse(
                     # (traceroot.llm.usage) — the documented token source for
                     # self-instrumented spans, where no instrumentor maps the
                     # provider response (custom clients, gateways, proxies).
-                    # With no instrumentor input or output, the dict is used whole,
+                    # With no instrumentor input or output, a dict with either is used whole,
                     # so the span is priced under the reporter's one convention.
                     # Otherwise the instrumentor's counts are kept whole: merging
                     # could pair counts measured under different conventions
