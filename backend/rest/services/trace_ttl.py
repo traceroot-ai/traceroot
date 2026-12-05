@@ -10,8 +10,9 @@ project at once, so the number of mutations stays flat however many projects hav
 the setting. A mutation rewrites the parts that hold matching rows, so the data is
 physically gone once it finishes, rather than hidden until a later merge. The sweep
 does not wait for that: ClickHouse runs the mutation in the background, and a table
-whose earlier mutation is still running is skipped until the next sweep, so
-mutations never queue up behind one another. A table whose mutation keeps failing is
+whose earlier mutation is still running is skipped until the next sweep. A retry that
+overlaps a slow sweep can still submit a second mutation, which deletes only the rows
+between the two cutoffs. A table whose mutation keeps failing is
 reported as ``failing``, with ClickHouse's reason in the log, rather than waited on in
 silence.
 
@@ -32,13 +33,14 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import psycopg2
 
 from db.clickhouse.client import ClickHouseClient
 from ee.license import is_billing_enabled
+from rest.services.date_presets import as_utc
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
@@ -107,7 +109,7 @@ def expiry_groups(project_ttls: Iterable[tuple[str, int]], now: datetime) -> lis
     by_days: dict[int, list[str]] = defaultdict(list)
     for project_id, ttl_days in project_ttls:
         by_days[max(ttl_days, MIN_TTL_DAYS)].append(project_id)
-    now = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    now = as_utc(now)
     return [
         ExpiryGroup(days=days, cutoff=now - timedelta(days=days), project_ids=tuple(ids))
         for days, ids in sorted(by_days.items())
@@ -157,7 +159,7 @@ def load_project_ttls() -> list[tuple[str, int]]:
         conn.close()
     skip_free = is_billing_enabled()
     project_ttls = [
-        (project_id, int(ttl_days))
+        (project_id, ttl_days)
         for project_id, ttl_days, plan in rows
         if not (skip_free and plan == FREE_PLAN)
     ]
