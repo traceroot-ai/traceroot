@@ -28,6 +28,9 @@ import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 
+const RCA_CODE_LOCATION =
+  '- Code location: [fill in the Source citation returned by git_clone for this trace using the source you read. If you could not verify a location, write "not identified".]';
+
 /**
  * The prompt for an RCA started by signals: each listed hit started or reopened
  * a tracked signal, and hits on one trace can have unrelated causes, so the
@@ -65,8 +68,8 @@ ${githubNote}
 
 Output one section per hit, in the order above:
 ### <number>. <detector name>
-- Root cause: [one sentence, or "Insufficient evidence"]
-- Code location: [file:line if found, else "not identified"]
+- Root cause: [one sentence supported by the trace, or "Insufficient evidence". Put hypotheses about unverified source in Code location.]
+${RCA_CODE_LOCATION}
 - Recent changes: [relevant commits/PRs if found, else "not checked"]
 - Recommendation: [one actionable sentence]`;
 }
@@ -138,7 +141,7 @@ export async function runRcaSession(params: {
     .join("\n\n");
 
   const githubNote = params.hasGitHub
-    ? "If any spans contain git_source_file and git_source_line, read that source code and check recent commits/PRs touching that file."
+    ? "When the trace names a git_repo, check access, clone it and read the matching source with line numbers (cat -n) before citing a location. Pass the requested revision to git_clone, or omit ref to inspect the default branch if no revision was supplied."
     : "";
 
   const prompt = params.sectioned
@@ -153,8 +156,8 @@ Download and analyze this trace. Identify the root cause${params.findings.length
 ${githubNote}
 
 Output your findings in this format:
-- Root cause: [one sentence]
-- Code location: [file:line if found, else "not identified"]
+- Root cause: [one sentence supported by the trace. Put hypotheses about unverified source in Code location.]
+${RCA_CODE_LOCATION}
 - Recent changes: [relevant commits/PRs if found, else "not checked"]
 - Recommendation: [one actionable sentence]`;
 
