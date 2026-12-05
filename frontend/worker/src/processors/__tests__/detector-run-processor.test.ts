@@ -177,6 +177,86 @@ describe("handleDetectorRunJob — quiescence gate", () => {
   });
 });
 
+// Python enqueues each scan with 5 attempts and exponential backoff. A failed
+// span download is transient (backend 5xx, ClickHouse blip, timeout), so it has
+// to reach BullMQ as a throw; only the last attempt records the failed runs.
+describe("handleDetectorRunJob — span download failure", () => {
+  /** A job on its `attempt`-th try of `attempts`; BullMQ counts finished tries in attemptsMade. */
+  function jobOnAttempt(attempt: number, attempts: number) {
+    return makeJob({
+      data: { ...BASE_JOB, detectorIds: ["d1", "d2"] },
+      attemptsMade: attempt - 1,
+      opts: { attempts },
+    } as Partial<Job<DetectorRunJob>>);
+  }
+
+  beforeEach(() => {
+    mockFetches(60_000);
+    mockDownloadSpans.mockRejectedValue(new Error("HTTP 503"));
+  });
+
+  it("throws for a BullMQ retry and writes no run before the last attempt", async () => {
+    await expect(handleDetectorRunJob(jobOnAttempt(1, 5))).rejects.toThrow("HTTP 503");
+    expect(mockWriteRun).not.toHaveBeenCalled();
+  });
+
+  it("still throws on the second-to-last attempt", async () => {
+    await expect(handleDetectorRunJob(jobOnAttempt(4, 5))).rejects.toThrow("HTTP 503");
+    expect(mockWriteRun).not.toHaveBeenCalled();
+  });
+
+  it("records a failed, unbilled run per detector on the last attempt and completes", async () => {
+    await expect(handleDetectorRunJob(jobOnAttempt(5, 5))).resolves.toBeUndefined();
+    expect(mockWriteRun).toHaveBeenCalledTimes(2);
+    for (const detectorId of ["d1", "d2"]) {
+      expect(mockWriteRun).toHaveBeenCalledWith(
+        expect.objectContaining({ detectorId, status: "failed", usedInference: false }),
+      );
+    }
+    expect(mockRunDetection).not.toHaveBeenCalled();
+  });
+
+  it("keeps the run ids a retry would write, so the last attempt adds no duplicate rows", async () => {
+    await handleDetectorRunJob(jobOnAttempt(5, 5));
+    const firstIds = mockWriteRun.mock.calls.map(([run]) => run.runId);
+    mockWriteRun.mockClear();
+    await handleDetectorRunJob(jobOnAttempt(5, 5));
+    expect(mockWriteRun.mock.calls.map(([run]) => run.runId)).toEqual(firstIds);
+  });
+
+  it("treats a job enqueued without retries as its last attempt", async () => {
+    await expect(handleDetectorRunJob(makeJob())).resolves.toBeUndefined();
+    expect(mockWriteRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("evaluates as before when the download succeeds on a retry", async () => {
+    mockDownloadSpans.mockResolvedValue("");
+    await expect(handleDetectorRunJob(jobOnAttempt(2, 5))).resolves.toBeUndefined();
+    expect(mockDownloadSpans).toHaveBeenCalledWith("p1", "t1");
+    expect(mockWriteRun).not.toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+  });
+});
+
+describe("processTrace — span download failure", () => {
+  beforeEach(() => {
+    mockDownloadSpans.mockRejectedValue(new Error("HTTP 503"));
+  });
+
+  it("rethrows when a retry is still to come", async () => {
+    await expect(
+      processTrace("t1", "p1", ["d1"], undefined, { isFinalAttempt: false }),
+    ).rejects.toThrow("HTTP 503");
+    expect(mockWriteRun).not.toHaveBeenCalled();
+  });
+
+  it("records the failed runs when called without attempt information", async () => {
+    await expect(processTrace("t1", "p1", ["d1"])).resolves.toBeUndefined();
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", usedInference: false }),
+    );
+  });
+});
+
 describe("handleDetectorRunJob — result persistence", () => {
   beforeEach(() => {
     mockFetches(60_000, '{"span":1}\n');
