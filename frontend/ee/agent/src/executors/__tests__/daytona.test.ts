@@ -363,6 +363,19 @@ describe("DaytonaExecutor", () => {
       expect(mockDaytona.create).toHaveBeenCalledTimes(2);
     });
 
+    it("keeps reporting the loss until a new sandbox is created", async () => {
+      await executor.init();
+      mockSandbox.refreshData.mockRejectedValueOnce(new MockNotFoundError("Sandbox not found"));
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+
+      // A turn that dropped it may fail before the model ever hears about it.
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+      expect(mockSandbox.refreshData).toHaveBeenCalledTimes(1);
+
+      await executor.init();
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+    });
+
     it.each(["stopping", "stopped", "destroying", "destroyed"])(
       "forgets a sandbox Daytona reports as %s",
       async (state) => {

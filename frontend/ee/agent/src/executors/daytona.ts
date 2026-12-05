@@ -18,6 +18,10 @@ export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
   private sandbox: Sandbox | null = null;
   private workDir = "";
+  // The sandbox was dropped as gone and no new one has been created yet. It
+  // outlives the call that dropped it, since that turn may fail before the
+  // model is told.
+  private lost = false;
 
   async init(): Promise<void> {
     console.log("[DaytonaExecutor] Creating sandbox...");
@@ -40,6 +44,7 @@ export class DaytonaExecutor implements Executor {
       },
       { timeout: 60 },
     );
+    this.lost = false;
 
     // Use /workspace consistently with DockerExecutor regardless of what Daytona reports
     this.workDir = "/workspace";
@@ -103,7 +108,7 @@ export class DaytonaExecutor implements Executor {
    */
   async dropIfGone(): Promise<boolean> {
     const sandbox = this.sandbox;
-    if (!sandbox) return false;
+    if (!sandbox) return this.lost;
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
@@ -124,6 +129,7 @@ export class DaytonaExecutor implements Executor {
       `[DaytonaExecutor] Sandbox ${sandbox.id} is gone; the next tool call creates a new one`,
     );
     this.sandbox = null;
+    this.lost = true;
     return true;
   }
 
