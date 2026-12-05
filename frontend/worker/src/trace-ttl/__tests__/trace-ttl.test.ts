@@ -79,7 +79,7 @@ describe("isTraceTtlSchedulerEnabled", () => {
   });
 
   it("is off when unset", () => {
-    vi.stubEnv("TRACE_TTL_SCHEDULER_ENABLED", "");
+    vi.stubEnv("TRACE_TTL_SCHEDULER_ENABLED", undefined);
 
     expect(isTraceTtlSchedulerEnabled()).toBe(false);
   });
@@ -103,7 +103,7 @@ describe("runTraceTtlSweep", () => {
       "Content-Type": "application/json",
       "X-Internal-Secret": "sweep-secret",
     });
-    expect(init.body).toBe("{}");
+    expect(init.body).toBe('{"dry_run":false}');
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 

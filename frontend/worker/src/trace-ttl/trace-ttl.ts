@@ -72,7 +72,8 @@ export async function runTraceTtlSweep(): Promise<void> {
   const response = await fetch(`${backendUrl}${TRACE_TTL_PATH}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Internal-Secret": secret },
-    body: "{}",
+    // The route refuses a body that doesn't say whether to delete.
+    body: JSON.stringify({ dry_run: false }),
     signal: AbortSignal.any([AbortSignal.timeout(TRACE_TTL_TIMEOUT_MS), job.signal]),
   });
   if (!response.ok) {

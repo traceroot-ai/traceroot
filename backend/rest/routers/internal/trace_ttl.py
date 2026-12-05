@@ -9,7 +9,7 @@ ClickHouse table whose previous mutation is still running is skipped.
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
@@ -19,8 +19,11 @@ router = APIRouter()
 
 
 class TraceTtlSweepRequest(BaseModel):
-    # Count what would be deleted, per table and project, and delete nothing.
-    dry_run: bool = False
+    # Deleted rows cannot be recovered, so a caller must say which it wants: a missing
+    # body, a missing dry_run or a misspelled key is refused instead of deleting.
+    model_config = ConfigDict(extra="forbid")
+    # True counts what would be deleted, per table and project, and deletes nothing.
+    dry_run: bool
 
 
 class TraceTtlTable(BaseModel):
@@ -44,13 +47,12 @@ class TraceTtlSweepResponse(BaseModel):
     response_model=TraceTtlSweepResponse,
     dependencies=[Depends(verify_internal_secret)],
 )
-def sweep_trace_ttl(body: TraceTtlSweepRequest | None = None) -> TraceTtlSweepResponse:
+def sweep_trace_ttl(body: TraceTtlSweepRequest) -> TraceTtlSweepResponse:
     """Delete, or count, every project's trace data older than its ``trace_ttl_days``."""
-    dry_run = body.dry_run if body else False
     project_ttls = load_project_ttls()
     now = datetime.now(UTC)
-    report = sweep(get_clickhouse_client(), project_ttls, now, dry_run=dry_run)
-    report.tables += sweep_postgres(project_ttls, now, dry_run=dry_run)
+    report = sweep(get_clickhouse_client(), project_ttls, now, dry_run=body.dry_run)
+    report.tables += sweep_postgres(project_ttls, now, dry_run=body.dry_run)
     return TraceTtlSweepResponse(
         projects=report.projects,
         dry_run=report.dry_run,
