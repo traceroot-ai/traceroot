@@ -1282,7 +1282,7 @@ DOCS_SERVERS: list[dict[str, Any]] = [
 #: Page summaries used by Mintlify for search snippets, keyed by operation ID.
 _DOCS_DESCRIPTIONS: dict[str, str] = {
     "request_trace_deletion": (
-        "Request deletion of one user's trace data in a traceroot project with an admin API key. Deletion starts once the traces have had no writes for 6 hours."
+        "Request deletion of one user's traces in a traceroot project with an admin API key. It starts after 6 hours with no writes or pending detector or RCA work."
     ),
     "get_trace_deletion": (
         "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
