@@ -161,6 +161,28 @@ def test_note_sits_next_to_other_span_attributes():
     assert read_side_matches(record)
 
 
+SENT_NOTE = {"fields": ["reasoning_tokens"], "reason": "instrumentation_counts_used"}
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {**ATTRS, "traceroot.ignored_usage": json.dumps(SENT_NOTE)},
+        {
+            **ATTRS,
+            "traceroot.span.metadata": json.dumps(
+                {"team": "search", "traceroot.ignored_usage": SENT_NOTE}
+            ),
+        },
+    ],
+    ids=["span-attribute", "explicit-metadata"],
+)
+def test_a_note_the_span_sends_itself_is_not_stored(attrs):
+    record = ingest_one(attrs)
+    assert ignored_usage(record) is None
+    assert stored(record) == UNCHANGED
+
+
 def test_free_text_metadata_is_kept_and_the_warning_names_the_span(caplog):
     attrs = {**ATTRS, "traceroot.span.metadata": "free text"}
     with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):

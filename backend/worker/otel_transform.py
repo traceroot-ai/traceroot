@@ -160,6 +160,7 @@ IGNORED_USAGE_METADATA_KEY = "traceroot.ignored_usage"
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
+        IGNORED_USAGE_METADATA_KEY,  # written only by ingest (ignored_manual_usage)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -1333,6 +1334,12 @@ def transform_otel_to_clickhouse(
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
+                        # The note is ingest's own: a copy the span sends is dropped.
+                        parsed_explicit = {
+                            k: v
+                            for k, v in parsed_explicit.items()
+                            if k != IGNORED_USAGE_METADATA_KEY
+                        }
                         span_record["metadata"] = json.dumps(
                             {**parsed_explicit, **span_path_attrs, **usage_note}
                         )
