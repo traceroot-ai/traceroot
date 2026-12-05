@@ -299,7 +299,7 @@ jobs:
           SQL_GATEWAY_IT_CLICKHOUSE_HOST: localhost
           SQL_GATEWAY_IT_CLICKHOUSE_USER: clickhouse
           SQL_GATEWAY_IT_CLICKHOUSE_PASSWORD: clickhouse
-        run: uv run pytest tests/integration/test_trace_deletion.py -v
+        run: uv run pytest tests/integration/test_trace_deletion.py tests/integration/test_trace_deletion_requests.py -v
 
       - name: Start the key-resolution stub and REST
         run: |
