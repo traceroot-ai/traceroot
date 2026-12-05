@@ -120,6 +120,25 @@ describe("DetectorsTab alert window", () => {
     ).toBeTruthy();
   });
 
+  it("saves against the displayed recipient list and surfaces a stale edit", async () => {
+    const creator = "creator@example.com";
+    mocks.project.alert_emails = [creator];
+    mocks.updateProject.mockRejectedValueOnce(new ApiError(409, "Email recipients changed."));
+    const { queryClient } = renderTab();
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    fireEvent.click(screen.getByRole("button", { name: "Remove recipient" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[1]);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Failed to save email recipients: Email recipients changed.",
+    );
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["project", "p1"] });
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["workspace", "w1"] });
+    expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
+      alert_emails: [],
+      expected_alert_emails: [creator],
+    });
+  });
+
   it("hydrates the saved window from the project", () => {
     mocks.project.alert_window = "1h";
     renderTab();
@@ -399,6 +418,7 @@ describe("DetectorsTab email permissions", () => {
     await waitFor(() => {
       expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
         alert_emails: ["new@example.com"],
+        expected_alert_emails: ["existing@example.com"],
       });
     });
   });
@@ -429,6 +449,7 @@ describe("DetectorsTab email permissions", () => {
     );
     expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
       alert_emails: ["updated@example.com"],
+      expected_alert_emails: ["existing@example.com"],
     });
     expect((input as HTMLInputElement).value).toBe("existing@example.com");
     expect(save.matches(":disabled")).toBe(true);

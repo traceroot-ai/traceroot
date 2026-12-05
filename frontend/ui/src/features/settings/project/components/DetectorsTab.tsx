@@ -96,12 +96,15 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
       if (!project) throw new Error("Project not found");
       return updateProject(project.workspace_id!, projectId, {
         alert_emails: emails.map((e) => e.trim()).filter((e) => e.length > 0),
+        expected_alert_emails: project.alert_emails ?? [],
       });
     },
     onError: (error) => {
       if (isRoleDenied(error)) {
         setEmailAddresses(project?.alert_emails ?? []);
         queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
+      } else if (error instanceof ApiError && error.status === 409) {
+        queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       }
     },
     onSuccess: () => {

@@ -8,6 +8,7 @@ RUN apk add --no-cache openssl && \
 FROM base AS deps
 WORKDIR /app
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+COPY frontend/patches ./patches
 COPY frontend/ui/package.json ./ui/package.json
 COPY frontend/packages/core/package.json ./packages/core/package.json
 COPY frontend/packages/github/package.json ./packages/github/package.json

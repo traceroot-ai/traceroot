@@ -517,6 +517,7 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/sessions": {"get": "list_sessions"},
     "/api/v1/public/sessions/{session_id}": {"get": "get_session"},
     "/api/v1/public/traces": {"get": "list_traces", "post": "ingest_traces"},
+    "/api/v1/public/labels": {"post": "write_label"},
     "/api/v1/public/traces/filter-values/{field}": {"get": "list_trace_filter_values"},
     "/api/v1/public/traces/{trace_id}": {"get": "get_trace"},
     "/api/v1/public/traces/{trace_id}/export": {"get": "export_trace"},
@@ -581,6 +582,7 @@ def test_x_tool_enabled_set_and_shape():
                 disabled.add(op["operationId"])
     assert disabled == {
         "ingest_traces",
+        "write_label",
         "register_run",
         "upsert_result",
         "complete_run",
@@ -894,6 +896,49 @@ def test_get_entry_carrying_policy_fails_build(monkeypatch):
         },
     )
     with pytest.raises(ValueError, match=r"whoami.*policy"):
+        build_public_schema(app)
+
+
+# --- Read-only POSTs ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("op_id", ["run_sql", "run_widget_query"])
+def test_query_posts_are_marked_read_only(op_id):
+    ops = [
+        op
+        for item in _schema()["paths"].values()
+        for op in item.values()
+        if op.get("operationId") == op_id
+    ]
+    assert [op["x-tool"]["readOnly"] for op in ops] == [True]
+
+
+def test_read_only_is_set_on_nothing_else():
+    flagged = {
+        op["operationId"]
+        for item in _schema()["paths"].values()
+        for op in item.values()
+        if "readOnly" in op.get("x-tool", {})
+    }
+    assert flagged == {"run_sql", "run_widget_query"}
+
+
+@pytest.mark.parametrize(
+    ("op_id", "extra"),
+    [
+        ("whoami", {"readOnly": True}),  # a GET
+        (
+            "create_project",
+            {"policy": {**_VALID_WRITE_POLICY, "approvalClass": "confirm"}, "readOnly": True},
+        ),
+        ("run_sql", {"readOnly": False}),
+        ("run_sql", {"policy": {**_VALID_WRITE_POLICY, "approvalClass": "confirm"}}),
+    ],
+)
+def test_misplaced_read_only_fails_build(monkeypatch, op_id, extra):
+    entry = {**openapi_public._TOOL_CURATION[op_id], **extra}
+    monkeypatch.setitem(openapi_public._TOOL_CURATION, op_id, entry)
+    with pytest.raises(ValueError, match=rf"{op_id}.*readOnly"):
         build_public_schema(app)
 
 
@@ -1312,8 +1357,8 @@ def test_create_widget_spec_keeps_widget_spec_component_for_parity():
 # --- API reference (docs copy + grouping) -----------------------------------
 
 
-def test_docs_copy_adds_servers_and_sdk_notes_only():
-    """The docs copy is the public document plus `servers` and the SDK notes;
+def test_docs_copy_only_adds_servers_and_page_metadata_or_content():
+    """The docs copy is the public document plus `servers` and Mintlify extensions;
     nothing else differs, and the public document itself gains neither."""
     public = _schema()
     docs = build_docs_schema(public)
@@ -1329,20 +1374,49 @@ def test_docs_copy_adds_servers_and_sdk_notes_only():
     assert stripped == public
 
 
+def test_reference_pages_have_short_summaries_and_keep_usage_notes():
+    docs = build_docs_schema(_schema())
+    operations = {op["operationId"]: op for op in _public_operations(docs)}
+    for op in operations.values():
+        page = op["x-mint"]
+        assert 120 <= len(page["metadata"]["description"]) <= 155, op["operationId"]
+        role = op["x-tool"].get("policy", {}).get("minRole")
+        if role in {"MEMBER", "ADMIN"}:
+            assert role in page["content"], op["operationId"]
+    for op_id, note in openapi_public._DOCS_USAGE_NOTES.items():
+        assert note in operations[op_id]["x-mint"]["content"], op_id
+
+    # Pin the distinctions that were lost when the summaries were first shortened.
+    summaries = {op_id: op["x-mint"]["metadata"]["description"] for op_id, op in operations.items()}
+    assert "started after resolution" in summaries["set_signal_status"]
+    assert "built-in instructions" in summaries["create_detector"]
+    assert "evaluated fields" in summaries["update_alert"]
+    assert "pass rates" in summaries["read_run"]
+    delete_note = operations["delete_workspace"]["x-mint"]["content"]
+    assert "current name" in delete_note
+    assert "only workspace" in delete_note
+
+
 def test_docs_copy_labels_the_sdk_driven_operations():
-    """Every operation hidden from the tool registry is one the SDKs call, and
-    its reference page says so; the ingest page also names its content type."""
+    """Only operations called by the SDKs receive the SDK note."""
     docs = build_docs_schema(_schema())
     labelled = {
         op["operationId"]: op["x-mint"]["content"]
         for item in docs["paths"].values()
         for op in item.values()
-        if "x-mint" in op
+        if "SDKs call this endpoint" in op["x-mint"].get("content", "")
     }
     assert set(labelled) == {"ingest_traces", "register_run", "upsert_result", "complete_run"}
-    for content in labelled.values():
-        assert "SDKs call this endpoint" in content
     assert "application/x-protobuf" in labelled["ingest_traces"]
+
+
+def test_label_write_documents_validation_and_rate_limit_errors():
+    responses = _schema()["paths"][f"{PUBLIC_PREFIX}labels"]["post"]["responses"]
+    for code in ("422", "429", "500"):
+        assert responses[code]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+    assert responses["429"]["headers"]["Retry-After"]["schema"] == {"type": "integer"}
 
 
 def test_each_resource_has_one_tag():
@@ -1366,6 +1440,7 @@ def test_each_resource_has_one_tag():
         "Alerts",
         "Dashboards",
         "Detectors",
+        "Labels",
         "Offline Eval",
         "Sessions",
         "Signals",
@@ -1374,3 +1449,20 @@ def test_each_resource_has_one_tag():
         "Whoami",
         "Widgets",
     }
+
+
+def test_signal_reads_publish_the_source_as_a_closed_union():
+    """The CLI and tools re-vendor this document: a Loop's signal must say so."""
+    schemas = _schema()["components"]["schemas"]
+    for model in ("SignalSummary", "SignalDetail"):
+        assert "source" in schemas[model]["required"], model
+    kinds = {
+        name: schemas[name]["properties"]["kind"]["const"]
+        for name in ("SignalSourceDetector", "SignalSourceLoop", "SignalSourceDeletedLoop")
+    }
+    assert kinds == {
+        "SignalSourceDetector": "detector",
+        "SignalSourceLoop": "loop",
+        "SignalSourceDeletedLoop": "deleted_loop",
+    }
+    assert set(schemas["SignalSourceLoop"]["required"]) == {"kind", "loop_id", "loop_name"}

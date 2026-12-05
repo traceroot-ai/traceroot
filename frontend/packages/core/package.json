@@ -18,9 +18,21 @@
       "types": "./src/lib/capture-policy.ts",
       "default": "./src/lib/capture-policy.ts"
     },
+    "./detectors": {
+      "types": "./src/lib/detectors.ts",
+      "default": "./src/lib/detectors.ts"
+    },
+    "./detector-output-schema": {
+      "types": "./src/lib/detector-output-schema.ts",
+      "default": "./src/lib/detector-output-schema.ts"
+    },
     "./capture-note": {
       "types": "./src/lib/capture-note.ts",
       "default": "./src/lib/capture-note.ts"
+    },
+    "./agent-service": {
+      "types": "./src/lib/agent-service.ts",
+      "default": "./src/lib/agent-service.ts"
     },
     "./public-error": {
       "types": "./src/lib/public-error.ts",
@@ -34,6 +46,18 @@
       "types": "./src/model-resolver.ts",
       "default": "./src/model-resolver.ts"
     },
+    "./timezone": {
+      "types": "./src/lib/timezone.ts",
+      "default": "./src/lib/timezone.ts"
+    },
+    "./loops": {
+      "types": "./src/loops/index.ts",
+      "default": "./src/loops/index.ts"
+    },
+    "./loops/pure": {
+      "types": "./src/loops/pure.ts",
+      "default": "./src/loops/pure.ts"
+    },
     "./signals": {
       "types": "./src/ee/signals/index.ts",
       "default": "./src/ee/signals/index.ts"
@@ -41,6 +65,10 @@
     "./email": {
       "types": "./src/lib/email/index.ts",
       "default": "./src/lib/email/index.ts"
+    },
+    "./oauth-scopes": {
+      "types": "./src/lib/oauth-scopes.ts",
+      "default": "./src/lib/oauth-scopes.ts"
     }
   },
   "scripts": {
@@ -49,6 +77,7 @@
     "db:push": "dotenv -e ../../../.env -- prisma db push",
     "build": "dotenv -e ../../../.env -- prisma generate && tsc",
     "clean": "rm -rf dist",
+    "loops:seed": "dotenv -e ../../../.env -- tsx scripts/seed-loops.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest"
