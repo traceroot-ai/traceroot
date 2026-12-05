@@ -10,8 +10,9 @@ project at once, so the number of mutations stays flat however many projects hav
 the setting. A mutation rewrites the parts that hold matching rows, so the data is
 physically gone once it finishes, rather than hidden until a later merge. The sweep
 does not wait for that: ClickHouse runs the mutation in the background, and a table
-whose earlier mutation is still running is skipped until the next sweep, so
-mutations never queue up behind one another. A table whose mutation keeps failing is
+whose earlier mutation is still running is skipped until the next sweep. A retry that
+overlaps a slow sweep can still submit a second mutation, which deletes only the rows
+between the two cutoffs. A table whose mutation keeps failing is
 reported as ``failing``, with ClickHouse's reason in the log, rather than waited on in
 silence.
 
@@ -37,7 +38,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import psycopg2
@@ -45,6 +46,7 @@ from psycopg2 import sql
 
 from db.clickhouse.client import ClickHouseClient
 from ee.license import is_billing_enabled
+from rest.services.date_presets import as_utc
 from rest.sql_utils import to_utc_naive
 from shared.config import settings
 
@@ -84,8 +86,9 @@ PG_DELETE_BATCH = 5_000
 # At most this many batches per table and expiry group in one sweep, so a large backlog
 # is worked off over several days instead of in one long request.
 PG_MAX_BATCHES = 20
-# Each statement gives up well inside the detector worker's 5-minute request timeout,
-# so a query the worker has stopped waiting for doesn't keep running into its retry.
+# Each statement gives up after 60 seconds, well inside the detector worker's 5-minute
+# request timeout. A sweep that outlasts the request keeps going while the worker
+# retries; SKIP LOCKED keeps the two on different rows.
 PG_CONNECT_OPTIONS: dict[str, Any] = {
     "connect_timeout": 5,
     "options": "-c statement_timeout=60s -c lock_timeout=5s",
@@ -136,7 +139,7 @@ def expiry_groups(project_ttls: Iterable[tuple[str, int]], now: datetime) -> lis
     by_days: dict[int, list[str]] = defaultdict(list)
     for project_id, ttl_days in project_ttls:
         by_days[max(ttl_days, MIN_TTL_DAYS)].append(project_id)
-    now = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    now = as_utc(now)
     return [
         ExpiryGroup(days=days, cutoff=now - timedelta(days=days), project_ids=tuple(ids))
         for days, ids in sorted(by_days.items())
@@ -169,7 +172,7 @@ def expired_rows_filter(column: str, groups: list[ExpiryGroup]) -> tuple[str, di
 def load_project_ttls() -> list[tuple[str, int]]:
     """Read every project to sweep: those with ``trace_ttl_days`` set, deleted ones included.
 
-    A deleted project's rows stay in ClickHouse, so they expire like any other. While
+    A deleted project's rows stay, so they expire like any other. While
     billing is on, projects in Free-plan workspaces are left out (see the module
     docstring).
     """
@@ -186,7 +189,7 @@ def load_project_ttls() -> list[tuple[str, int]]:
         conn.close()
     skip_free = is_billing_enabled()
     project_ttls = [
-        (project_id, int(ttl_days))
+        (project_id, ttl_days)
         for project_id, ttl_days, plan in rows
         if not (skip_free and plan == FREE_PLAN)
     ]
@@ -217,7 +220,7 @@ def sweep(
     now: datetime,
     dry_run: bool = False,
 ) -> SweepReport:
-    """Delete, or with ``dry_run`` count, every row older than its project's TTL.
+    """Delete, or with ``dry_run`` count, every ClickHouse row older than its project's TTL.
 
     Args:
         ch: A ClickHouse client allowed to run ``ALTER TABLE ... DELETE``.
@@ -271,29 +274,29 @@ def sweep(
     return report
 
 
-def _pg_table_sweep(cur, table: str, column: str, groups: list[ExpiryGroup], dry_run: bool):
+def _pg_table_sweep(
+    cur, table: str, column: str, groups: list[ExpiryGroup], dry_run: bool
+) -> TableSweep:
+    where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
+    count_by_project = sql.SQL(
+        "SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id"
+    ).format(sql.Identifier(table), where)
+    # A row another transaction holds (a signal write, say) is left for the next sweep
+    # instead of waited on.
+    delete = sql.SQL(
+        "DELETE FROM {table} WHERE ctid IN "
+        "(SELECT ctid FROM {table} WHERE {where} LIMIT %s FOR UPDATE SKIP LOCKED) "
+        "RETURNING project_id"
+    ).format(table=sql.Identifier(table), where=where)
     rows: dict[str, int] = defaultdict(int)
     for group in groups:
-        where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
         # These columns are timestamps without a time zone, holding UTC.
         params = (list(group.project_ids), to_utc_naive(group.cutoff))
         if dry_run:
-            cur.execute(
-                sql.SQL("SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id").format(
-                    sql.Identifier(table), where
-                ),
-                params,
-            )
+            cur.execute(count_by_project, params)
             for project_id, count in cur.fetchall():
                 rows[project_id] += int(count)
             continue
-        # A row another transaction holds (a signal write, say) is left for the next
-        # sweep instead of waited on.
-        delete = sql.SQL(
-            "DELETE FROM {table} WHERE ctid IN "
-            "(SELECT ctid FROM {table} WHERE {where} LIMIT %s FOR UPDATE SKIP LOCKED) "
-            "RETURNING project_id"
-        ).format(table=sql.Identifier(table), where=where)
         for _ in range(PG_MAX_BATCHES):
             cur.execute(delete, (*params, PG_DELETE_BATCH))
             deleted = cur.fetchall()
@@ -325,10 +328,17 @@ def sweep_postgres(
     conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
-            return [
+            tables = [
                 _pg_table_sweep(cur, table, column, groups, dry_run)
                 for table, column in PG_TTL_TABLES.items()
             ]
     finally:
-        conn.rollback()
+        # Closing discards whatever a failed batch left open. A rollback first would
+        # raise on a broken connection, hiding the real error and skipping the close.
         conn.close()
+    logger.info(
+        "trace TTL Postgres sweep: %d projects, %s",
+        len(project_ttls),
+        ", ".join(f"{t.table}={t.status} {sum(t.rows.values())}" for t in tables),
+    )
+    return tables
