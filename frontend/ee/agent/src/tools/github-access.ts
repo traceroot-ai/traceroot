@@ -9,7 +9,9 @@ const schema = Type.Object({
 export function createCheckGitHubAccessTool(
   workspaceId: string,
   uiBaseUrl: string,
+  options?: { readOnly?: boolean },
 ): AgentTool<typeof schema> {
+  const readOnly = options?.readOnly ?? false;
   return {
     name: "check_github_access",
     label: "Check GitHub access",
@@ -18,15 +20,15 @@ export function createCheckGitHubAccessTool(
     parameters: schema,
     execute: async (_, params): Promise<AgentToolResult<undefined>> => {
       // 1. Get installation token from UI service (pass repo to resolve correct installation)
-      const tokenRes = await fetch(
-        `${uiBaseUrl}/api/github/token?repo=${encodeURIComponent(params.repo)}`,
-        {
-          headers: {
-            "x-workspace-id": workspaceId,
-            "X-Internal-Secret": agentInternalSecret(),
-          },
+      const query = new URLSearchParams({ repo: params.repo });
+      if (readOnly) query.set("readOnly", "true");
+      const tokenRes = await fetch(`${uiBaseUrl}/api/github/token?${query.toString()}`, {
+        headers: {
+          "x-workspace-id": workspaceId,
+          "X-Internal-Secret": agentInternalSecret(),
+          ...(readOnly ? { "x-read-only": "true" } : {}),
         },
-      );
+      });
 
       if (!tokenRes.ok) {
         return {

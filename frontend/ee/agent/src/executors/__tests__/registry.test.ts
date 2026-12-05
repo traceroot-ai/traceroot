@@ -58,6 +58,31 @@ describe("SandboxRegistry.acquire", () => {
     expect(created).toHaveLength(1);
     expect(created[0].sessionId).toBe("session-a");
   });
+
+  it("refuses to reuse a write-capable sandbox for a read-only session", () => {
+    const { registry } = makeRegistry();
+
+    registry.acquire("session-downgrade", { readOnly: false });
+    expect(registry.isReadOnly("session-downgrade")).toBe(false);
+
+    expect(() => registry.acquire("session-downgrade", { readOnly: true })).toThrow(
+      /write-capable/,
+    );
+    expect(() => registry.retain("session-downgrade", { readOnly: true })).toThrow(/write-capable/);
+  });
+
+  it("reuses a read-only sandbox for read-only calls and refuses silent escalation to write", () => {
+    const { registry, created } = makeRegistry();
+
+    const first = registry.acquire("session-ro", { readOnly: true });
+    expect(registry.isReadOnly("session-ro")).toBe(true);
+    expect(registry.acquire("session-ro", { readOnly: true })).toBe(first);
+    expect(created).toHaveLength(1);
+
+    expect(() => registry.acquire("session-ro", { readOnly: false })).toThrow(/read-only/);
+    expect(() => registry.retain("session-ro", { readOnly: false })).toThrow(/read-only/);
+    expect(registry.isReadOnly("session-ro")).toBe(true);
+  });
 });
 
 describe("SandboxRegistry.sweepIdle", () => {
