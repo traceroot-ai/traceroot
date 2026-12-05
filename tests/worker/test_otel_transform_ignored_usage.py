@@ -250,6 +250,15 @@ def test_unknown_json_fields_next_to_attribute_counts_are_logged(caplog):
     assert read_side_matches(record)
 
 
+def test_unknown_json_keys_are_logged_cut_short(caplog):
+    long_key = "k" * 100_000
+    with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
+        ingest_one(ATTRS, {long_key: 1})
+    logged = _logged(caplog)
+    assert f"['{'k' * 64}'] are not recognized" in logged
+    assert len(logged) < 1_000
+
+
 def test_typescript_keys_without_attribute_counts_are_logged(caplog):
     # The TypeScript keys are only expected next to the attribute counts they copy.
     with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
