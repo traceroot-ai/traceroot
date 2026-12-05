@@ -205,3 +205,14 @@ async def test_a_disconnect_while_reading_is_a_client_error() -> None:
     with pytest.raises(HTTPException) as excinfo:
         await read_capped_body(request, MIB, _too_large)
     assert excinfo.value.status_code == 400
+
+
+@pytest.mark.parametrize("declared", ["\N{SUPERSCRIPT TWO}", "1\N{SUPERSCRIPT THREE}"])
+async def test_a_non_ascii_digit_content_length_is_not_trusted(declared: str) -> None:
+    # str.isdigit() accepts superscripts that int() refuses. uvicorn rejects such
+    # a header before the app, so this is only reachable in process.
+    request = _request(
+        [(b"content-length", declared.encode("latin-1"))],
+        [{"type": "http.request", "body": b"{}"}],
+    )
+    assert await read_capped_body(request, MIB, _too_large) == b"{}"

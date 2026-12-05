@@ -40,7 +40,13 @@ async def read_capped_body(
             400 if the client disconnects before the body is complete.
     """
     declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > max_bytes:
+    # isdigit() alone also accepts digits int() refuses, such as superscripts.
+    if (
+        declared is not None
+        and declared.isascii()
+        and declared.isdigit()
+        and int(declared) > max_bytes
+    ):
         raise too_large()
     chunks: list[bytes] = []
     total = 0
