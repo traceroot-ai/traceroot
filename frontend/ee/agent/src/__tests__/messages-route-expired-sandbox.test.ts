@@ -86,7 +86,7 @@ vi.mock("../prompts/system.js", () => ({
 
 const { app } = await import("../index.js");
 const { getSession } = await import("../session.js");
-const { runAgent } = await import("../agent.js");
+const { runAgent, getOrCreateAgent } = await import("../agent.js");
 const { createTools } = await import("../tools/index.js");
 const { getSystemPrompt } = await import("../prompts/system.js");
 
@@ -122,6 +122,14 @@ async function turn(sessionId: string): Promise<void> {
 }
 
 const promptContexts = () => vi.mocked(getSystemPrompt).mock.calls.map(([ctx]) => ctx);
+
+function post(sessionId: string) {
+  return app.request(`/api/v1/projects/p1/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: { ...AUTH, "content-type": "application/json", "x-user-id": "u1" },
+    body: JSON.stringify({ message: "what failed?" }),
+  });
+}
 
 beforeEach(() => {
   vi.stubEnv("SANDBOX_PROVIDER", "daytona");
@@ -166,5 +174,44 @@ describe("POST messages after the provider deleted the session's sandbox", () =>
     expect(outputs).toEqual(["ran ls in sbx-1", "ran ls in sbx-1"]);
     expect(mockDaytona.create).toHaveBeenCalledTimes(1);
     expect(promptContexts()[1]?.workspaceReset).toBeFalsy();
+  });
+
+  it("still tells the model when the turn that replaced the sandbox failed before the model ran", async () => {
+    await turn("expired-3");
+    remoteGone.add("sbx-1");
+
+    vi.mocked(getOrCreateAgent).mockRejectedValueOnce(new Error("provider not found"));
+    const failed = await post("expired-3");
+    await failed.text();
+    expect(failed.status).toBe(500);
+
+    await turn("expired-3");
+    expect(outputs.at(-1)).toBe("ran ls in sbx-2");
+    expect(promptContexts().at(-1)?.workspaceReset).toBe(true);
+  });
+
+  it("leaves the check to the turn that runs, not to a message refused while a run is in flight", async () => {
+    await turn("expired-4");
+
+    // A run starts on the live sandbox and waits, as one parked on a confirmation does.
+    let resume!: () => void;
+    const parked = new Promise<void>((resolve) => (resume = resolve));
+    vi.mocked(runAgent).mockImplementationOnce(async (_agent, _msg, handler) => {
+      await parked;
+      handler.onDone();
+    });
+    const running = post("expired-4");
+    await vi.waitFor(() => expect(vi.mocked(runAgent)).toHaveBeenCalledTimes(2));
+    remoteGone.add("sbx-1");
+
+    const refused = await post("expired-4");
+    await refused.text();
+    expect(refused.status).toBe(409);
+    resume();
+    await (await running).text();
+
+    await turn("expired-4");
+    expect(outputs.at(-1)).toBe("ran ls in sbx-2");
+    expect(promptContexts().at(-1)?.workspaceReset).toBe(true);
   });
 });
