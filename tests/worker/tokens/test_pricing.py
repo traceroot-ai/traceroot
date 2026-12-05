@@ -1234,7 +1234,7 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic.claude-3-opus-20240229-v1:0", "claude-3-opus"),
     ("anthropic.claude-3-sonnet-20240229-v1:0", "claude-3-sonnet"),
     ("anthropic.claude-3-haiku-20240307-v1:0", "claude-3-haiku"),
-    # Vertex AI — 4.x families support both number-first and Anthropic-order @date IDs
+    # Vertex AI — 4.5 families and Sonnet 4 support both number-first and Anthropic-order @date IDs
     ("claude-4-5-haiku@20251001", "claude-haiku-4-5"),
     ("claude-4-5-sonnet@20250929", "claude-sonnet-4-5"),
     ("claude-4-5-opus@20251101", "claude-opus-4-5"),
