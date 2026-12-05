@@ -1896,7 +1896,8 @@ class TestManualUsageAttribute:
     — the documented token source for self-instrumented spans (custom clients,
     gateways, proxies), where no instrumentor maps the provider response. These
     tests pin that the dict feeds the same bucket/pricing pipeline as instrumentor
-    attributes, loses to them whole-dict, and degrades safely when malformed."""
+    attributes, loses input and output to them, and degrades safely when malformed.
+    When its cache counts can fill in: test_otel_transform_manual_cache.py."""
 
     @staticmethod
     def _manual_span(usage, *extra):
@@ -2120,7 +2121,7 @@ class TestManualUsageAttribute:
 
         # A span carrying both instrumentor totals and a conflicting manual dict
         # must be priced from the instrumentor values only — including the cache
-        # fields, which must NOT be merged in from the manual dict.
+        # fields: totals that disagree mean the dict describes another call.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2143,8 +2144,8 @@ class TestManualUsageAttribute:
         from unittest.mock import patch
 
         # Even a single instrumentor total (only output here) means the span IS
-        # instrumented, so the manual dict must be suppressed whole — not used
-        # to fill the missing input or merge in cache fields.
+        # instrumented, so the manual dict must not fill the missing input. With
+        # no input attribute, its cache fields are not added either.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2247,8 +2248,9 @@ class TestManualUsageAttribute:
         return spans[0], manual
 
     def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
-        """Instrumentor counts win whole-dict, so cache counts in the manual blob
-        are dropped. That discard must be diagnosable from the logs."""
+        """Without a declared input convention, instrumentor counts win, so cache
+        counts in the manual blob are dropped. That discard must be diagnosable
+        from the logs."""
         span, manual = self._transform_with_instrumentor_counts(
             {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
         )
