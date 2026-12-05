@@ -149,11 +149,15 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
 }
 
 
+# The sender's statement of whether the span's input count excludes cache tokens.
+INPUT_IS_NET_ATTRIBUTE = "traceroot.llm.usage.input_is_net"
+
 # Extracted attributes matched by EXACT name — a prefix entry would also swallow
 # siblings that are NOT extracted (e.g. "traceroot.llm.model" prefix-matches
 # traceroot.llm.model_parameters, which must flow to metadata instead).
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
+        INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -467,6 +471,44 @@ def parse_manual_usage(raw: Any, *, warn_unrecognized: bool = True) -> dict[str,
             continue
         usage[key] = parsed
     return usage
+
+
+def parse_input_is_net(
+    attrs: dict[str, Any], *, trace_id: str | None, span_id: str | None
+) -> bool | None:
+    """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
+
+    Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case with
+    surrounding whitespace (some senders stringify attribute values). Any other
+    value the span sent, including one whose OTLP type could not be decoded,
+    logs a warning, with the value cut short, and is not a declaration.
+
+    Args:
+        attrs (dict[str, Any]): Span attributes.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
+
+    Returns:
+        bool | None: True for input that excludes cache, False for input that
+            includes it, None when not sent or unreadable.
+    """
+    if INPUT_IS_NET_ATTRIBUTE not in attrs:
+        return None
+    value = attrs[INPUT_IS_NET_ATTRIBUTE]
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        declared = value.strip().lower()
+        if declared in ("true", "false"):
+            return declared == "true"
+    logger.warning(
+        "%s on span %s in trace %s is not true or false (%.80r); ignoring it",
+        INPUT_IS_NET_ATTRIBUTE,
+        span_id,
+        trace_id,
+        value,
+    )
+    return None
 
 
 def _warn_if_manual_usage_dropped(
@@ -1074,6 +1116,15 @@ def transform_otel_to_clickhouse(
                         ],
                     )
 
+                    # The sender's declaration of whether the input count excludes
+                    # cache. It applies to whichever input count is used below.
+                    # Aggregate wrappers take no counts, so theirs is not read.
+                    input_is_net = (
+                        None
+                        if aggregate_wrapper
+                        else parse_input_is_net(span_attrs, trace_id=trace_id, span_id=span_id)
+                    )
+
                     # Manual usage reported via the SDKs' update-span API
                     # (traceroot.llm.usage) — the documented token source for
                     # self-instrumented spans, where no instrumentor maps the
@@ -1135,10 +1186,11 @@ def transform_otel_to_clickhouse(
                         output_tokens = int_or_zero(api_output_tokens)
                         span_record["output_tokens"] = output_tokens
 
-                        # Normalize counts into disjoint buckets keyed on the
-                        # instrumentation scope. The SAME buckets feed both the
-                        # stored breakdown columns and the cost, so the displayed
-                        # split always reconciles and matches what was priced (#958).
+                        # Normalize counts into disjoint buckets, reading the input
+                        # as gross unless the span declared it net. The SAME buckets
+                        # feed both the stored breakdown columns and the cost, so the
+                        # displayed split always reconciles and matches what was
+                        # priced (#958).
                         from worker.tokens.buckets import normalize_token_usage
                         from worker.tokens.pricing import (
                             cost_from_buckets,
@@ -1152,15 +1204,12 @@ def transform_otel_to_clickhouse(
                             cache_read_tokens=int_or_zero(api_cache_read_tokens),
                             cache_write_tokens=int_or_zero(api_cache_write_tokens),
                             cache_write_1h_tokens=int_or_zero(api_cache_write_1h_tokens),
+                            input_is_net=bool(input_is_net),
                         )
                         # Store a GROSS (cache-inclusive) input reconstructed from the
                         # disjoint buckets, so the input column always reconciles with
-                        # its cache breakdown. Net/exclusive emitters report only the
-                        # non-cached tokens in llm.token_count.prompt with cache as
-                        # separate additive buckets, so the reported input alone
-                        # (e.g. 2) understates the true total; summing the buckets
-                        # recovers it. Gross emitters are unchanged (cache is already
-                        # a subset of the input).
+                        # its cache breakdown: declared-net input gains its cache, and
+                        # gross input whose cache fits inside it is unchanged.
                         gross_input = (
                             buckets.input_uncached + buckets.cache_read + buckets.cache_write
                         )
