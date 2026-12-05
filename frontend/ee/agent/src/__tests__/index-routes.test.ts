@@ -34,6 +34,7 @@ vi.mock("../agent.js", () => ({
   runAgent: vi.fn(),
   removeAgent: vi.fn(),
   abortSessionRun: vi.fn(),
+  markAgentIdle: vi.fn(),
   invalidateProviderCache: vi.fn(),
 }));
 vi.mock("../executors/index.js", () => ({

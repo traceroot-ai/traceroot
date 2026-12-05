@@ -20,6 +20,7 @@ import {
 } from "@traceroot/core/model-resolver";
 import { REGISTRY } from "@traceroot-ai/tools";
 import { SessionManager } from "./session.js";
+import { isRunActive } from "./run-stream.js";
 import { createWritePolicyHook } from "./tools/write-policy.js";
 import { captureLlmContent, TRUNCATED_ATTRIBUTE } from "./llm-content.js";
 import { agentCaptureInput } from "./capture-input.js";
@@ -101,10 +102,43 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
   return envKey;
 }
 
-// Agent cache: one Agent per conversation session
-const sessionAgents = new Map<string, Agent>();
-const sessionManagers = new Map<string, SessionManager>();
-const sessionModels = new Map<string, string>();
+// Idle history is rebuilt from storage. Renew BYOK agents between turns so
+// missed invalidations cannot keep credentials alive indefinitely.
+const SESSION_IDLE_TTL_MS = 30 * 60_000;
+const BYOK_AGENT_TTL_MS = 60_000;
+const CACHE_SWEEP_MS = 60_000;
+interface CachedSessionAgent {
+  agent: Agent;
+  sessionManager: SessionManager;
+  modelKey: string;
+  workspaceId: string;
+  providerName?: string;
+  createdAt: number;
+  lastUsedAt: number;
+  invalidated: boolean;
+}
+const sessionAgents = new Map<string, CachedSessionAgent>();
+let cacheSweep: ReturnType<typeof setInterval> | undefined;
+
+function startCacheSweep(): void {
+  if (cacheSweep) return;
+  cacheSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [sessionId, entry] of sessionAgents) {
+      if (isRunActive(sessionId) || entry.agent.state.isStreaming) continue;
+      if (entry.invalidated || now - entry.lastUsedAt >= SESSION_IDLE_TTL_MS) {
+        removeAgent(sessionId);
+      }
+    }
+  }, CACHE_SWEEP_MS);
+  cacheSweep.unref();
+}
+
+/** Start the idle clock when the whole turn, including persistence, settles. */
+export function markAgentIdle(sessionId: string): void {
+  const entry = sessionAgents.get(sessionId);
+  if (entry) entry.lastUsedAt = Date.now();
+}
 
 export interface AgentRunnerConfig {
   sessionId: string;
@@ -133,9 +167,13 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
 }> {
   const requestedModel = config.model || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
-  const cachedModel = sessionModels.get(config.sessionId);
-  const existingAgent = sessionAgents.get(config.sessionId);
-  const existingManager = sessionManagers.get(config.sessionId);
+  const cached = sessionAgents.get(config.sessionId);
+  const now = Date.now();
+  const expired =
+    cached &&
+    (cached.invalidated ||
+      now - cached.lastUsedAt >= SESSION_IDLE_TTL_MS ||
+      (config.source === ModelSource.BYOK && now - cached.createdAt >= BYOK_AGENT_TTL_MS));
 
   // Return cached agent if model hasn't changed. Tools close over
   // per-request context (projectId from the URL, the current executor), and
@@ -145,16 +183,18 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // trace/session/project) and pi-agent-core reads state.systemPrompt at
   // prompt time, so refresh it the same way — a stale prompt would have the
   // model reason about one context while its tools bind to another.
-  if (existingAgent && existingManager && cachedModel === cacheKeyModel) {
-    existingAgent.state.tools = config.tools;
-    existingAgent.state.systemPrompt = config.systemPrompt;
-    return { agent: existingAgent, sessionManager: existingManager };
+  if (cached?.agent.state.isStreaming) {
+    throw new Error("Session already has an active agent run");
+  }
+  if (cached && cached.modelKey === cacheKeyModel && !expired) {
+    cached.lastUsedAt = now;
+    cached.agent.state.tools = config.tools;
+    cached.agent.state.systemPrompt = config.systemPrompt;
+    return { agent: cached.agent, sessionManager: cached.sessionManager };
   }
 
-  // Model changed mid-session — discard old agent
-  if (existingAgent) {
-    sessionAgents.delete(config.sessionId);
-  }
+  // A changed model or expired provider closure needs a fresh history too.
+  removeAgent(config.sessionId);
 
   // Fetch BYOK provider config if this is a BYOK model
   let providerConfig: ProviderModelConfig | null = null;
@@ -213,12 +253,18 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     agent.state.messages = agentMessages;
   }
 
-  sessionAgents.set(config.sessionId, agent);
-  sessionModels.set(config.sessionId, cacheKeyModel);
-  if (!existingManager) {
-    sessionManagers.set(config.sessionId, sessionManager);
-  }
-  return { agent, sessionManager: existingManager || sessionManager };
+  sessionAgents.set(config.sessionId, {
+    agent,
+    sessionManager,
+    modelKey: cacheKeyModel,
+    workspaceId: config.workspaceId,
+    providerName: config.providerName,
+    createdAt: now,
+    lastUsedAt: Date.now(),
+    invalidated: false,
+  });
+  startCacheSweep();
+  return { agent, sessionManager };
 }
 
 /**
@@ -253,7 +299,7 @@ export async function runAgent(
  * would still run writes into a session row that no longer exists.
  */
 export function abortSessionRun(sessionId: string): void {
-  sessionAgents.get(sessionId)?.abort();
+  sessionAgents.get(sessionId)?.agent.abort();
 }
 
 /**
@@ -261,8 +307,10 @@ export function abortSessionRun(sessionId: string): void {
  */
 export function removeAgent(sessionId: string): void {
   sessionAgents.delete(sessionId);
-  sessionManagers.delete(sessionId);
-  sessionModels.delete(sessionId);
+  if (sessionAgents.size === 0 && cacheSweep) {
+    clearInterval(cacheSweep);
+    cacheSweep = undefined;
+  }
 }
 
 /**
@@ -272,10 +320,13 @@ export function removeAgent(sessionId: string): void {
 export function invalidateProviderCache(workspaceId: string, providerName: string): void {
   invalidateProviderConfigCache(workspaceId, providerName);
   // Evict session agents that may hold a stale key in their closure
-  for (const [sessionId, modelKey] of sessionModels) {
-    if (modelKey.includes(providerName)) {
-      sessionAgents.delete(sessionId);
-      sessionModels.delete(sessionId);
+  for (const [sessionId, entry] of sessionAgents) {
+    if (entry.workspaceId !== workspaceId || entry.providerName !== providerName) continue;
+    if (isRunActive(sessionId) || entry.agent.state.isStreaming) {
+      // Keep the active abort handle until the run ends; renew before its next turn.
+      entry.invalidated = true;
+    } else {
+      removeAgent(sessionId);
     }
   }
 }
