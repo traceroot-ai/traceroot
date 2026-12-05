@@ -154,7 +154,7 @@ Queries are limited to 65,536 characters. A request can bind at most 100 paramet
 
 ## How far back a query reaches
 
-Queries only see traces and spans inside your plan's retention window: 15 days on Free, 30 days on Starter, 90 days on Pro, and no limit on Enterprise. Older rows are left out of the result silently, without an error. The plan doesn't delete data, so upgrading it makes older rows readable again, unless the project [deletes old traces](/cli/workspaces-and-projects#delete-old-traces-automatically) and those rows are older than its `trace_ttl_days` setting.
+Queries only see traces and spans inside your plan's retention window: 15 days on Free, 30 days on Starter, 90 days on Pro, and no limit on Enterprise. Older rows are left out of the result silently, without an error. The plan doesn't delete data, so upgrading it makes older rows readable again, unless the project [deletes old traces](/cli/workspaces-and-projects#delete-old-traces-automatically) and those rows are older than its `trace_ttl_days` setting (30 days at least).
 
 ## Execution and rate limits
 
