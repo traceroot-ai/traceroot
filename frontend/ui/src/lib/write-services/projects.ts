@@ -10,7 +10,8 @@
  * full body with the create schema and call the same diff-and-write core;
  * the core is shared on purpose.
  */
-import type { DetectorAlertConfig, Project } from "@prisma/client";
+import type { DetectorAlertConfig, Prisma, Project } from "@prisma/client";
+import { digestEmails, updateDigestEmails } from "@traceroot/core/detectors";
 import {
   DEFAULT_ALERT_WINDOW,
   isAlertWindow,
@@ -23,11 +24,17 @@ import {
 } from "@traceroot/core";
 import { z } from "zod";
 import { isPrismaKnownError, prismaErrorTarget } from "@/lib/eval/prisma-errors";
-import { seedDefaultDashboard } from "@/lib/dashboard-seed";
+import { createProjectWithDefaults } from "@/lib/create-project-with-defaults";
 import { writeAudit } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult } from "./types";
-import { NO_FIELDS_MESSAGE, definedKeys, diffPatch, validateDeleteReason } from "./update-support";
+import {
+  NO_FIELDS_MESSAGE,
+  definedKeys,
+  diffPatch,
+  jsonEqual,
+  validateDeleteReason,
+} from "./update-support";
 
 export interface ProjectCreated {
   id: string;
@@ -103,18 +110,10 @@ export async function createProject(input: {
         return { ok: true as const, created: false, data: existing };
       }
 
-      const project = await tx.project.create({
-        data: {
-          id: crypto.randomUUID(),
-          workspaceId: input.workspaceId,
-          name,
-          traceTtlDays,
-        },
-      });
-      // Only a genuinely new project seeds — the idempotent hit above returned
-      // already, so a retried create can't touch an existing Default dashboard.
-      await seedDefaultDashboard(tx, {
-        projectId: project.id,
+      const project = await createProjectWithDefaults(tx, {
+        workspaceId: input.workspaceId,
+        name,
+        traceTtlDays,
         actorUserId: input.actorUserId,
       });
       return {
@@ -238,7 +237,7 @@ function toProjectRecord(row: ProjectRow): ProjectRecord {
     rcaModel: row.rcaModel,
     rcaProvider: row.rcaProvider,
     rcaSource: row.rcaSource,
-    alertEmails: row.alertConfig?.emailAddresses ?? [],
+    alertEmails: digestEmails(row.alertConfig),
     alertWindow: row.alertConfig?.alertWindow ?? DEFAULT_ALERT_WINDOW,
     createTime: row.createTime,
     updateTime: row.updateTime,
@@ -246,6 +245,11 @@ function toProjectRecord(row: ProjectRow): ProjectRecord {
 }
 
 const PROJECT_NOT_FOUND = { ok: false, status: 404, error: "Project not found" } as const;
+const RECIPIENTS_CHANGED = {
+  ok: false,
+  status: 409,
+  error: "Email recipients changed. Review the current list and try again.",
+} as const;
 // The partial unique index over (workspaceId, name) where deleteTime is null.
 // Raw SQL in the migration rather than a schema-level unique, so Prisma
 // reports a collision on it by this name rather than by field list.
@@ -277,11 +281,15 @@ export async function updateProject(input: {
   /** When given, the project must belong to this workspace (the cookie route's path). */
   workspaceId?: string;
   patch: ProjectPatch;
+  /** The list the settings form was editing, when supplied by the caller. */
+  expectedAlertEmails?: unknown;
   provenance: Provenance;
 }): Promise<UpdateResult<ProjectRecord>> {
   let outcome: Awaited<EditOutcome<UpdateResult<ProjectRecord>>>;
+  const checkRecipients =
+    input.patch.alertEmails !== undefined && input.expectedAlertEmails !== undefined;
   try {
-    outcome = await prisma.$transaction(async (tx): EditOutcome<UpdateResult<ProjectRecord>> => {
+    const edit = async (tx: Prisma.TransactionClient): EditOutcome<UpdateResult<ProjectRecord>> => {
       const access = await requireProjectMember(
         tx,
         input.projectId,
@@ -325,12 +333,15 @@ export async function updateProject(input: {
       }
 
       const current = toProjectRecord(existing);
+      if (checkRecipients && !jsonEqual(input.expectedAlertEmails, current.alertEmails)) {
+        return { result: RECIPIENTS_CHANGED };
+      }
       const { changed, data } = diffPatch(patch, current);
       if (changed.length === 0) return { result: { ok: true, data: current, changed } };
 
       const { alertEmails, alertWindow, ...columns } = data;
       const alertSettings = {
-        ...(alertEmails !== undefined && { emailAddresses: alertEmails }),
+        ...(alertEmails !== undefined && updateDigestEmails(existing.alertConfig, alertEmails)),
         ...(alertWindow !== undefined && { alertWindow }),
       };
       const project = await tx.project.update({
@@ -361,8 +372,21 @@ export async function updateProject(input: {
           agentSessionId: input.provenance.agentSessionId ?? null,
         },
       };
-    });
+    };
+    // Two settings forms can both match the same list before either write commits.
+    outcome = await prisma.$transaction(
+      edit,
+      checkRecipients ? { isolationLevel: "Serializable" } : undefined,
+    );
   } catch (e) {
+    if (checkRecipients && isPrismaKnownError(e, "P2034")) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          "Project settings changed concurrently. Review the current recipients and try again.",
+      };
+    }
     // Deleted or soft-deleted concurrently between the scoped read and the write.
     if (isPrismaKnownError(e, "P2025")) return PROJECT_NOT_FOUND;
     // Only a rename can hit the live-name index. The alertConfig upsert can
