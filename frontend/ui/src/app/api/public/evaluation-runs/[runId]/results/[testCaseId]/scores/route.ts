@@ -55,10 +55,10 @@ export async function POST(request: Request, { params }: RouteParams) {
   // One row per scorer per result, enforced by uq_score_result_scorer — the merge
   // is a real upsert on that key, so a retried report updates the row it already
   // wrote instead of inserting a second one that nothing would ever reconcile.
-  // A score written to a finished run changes its counts, so they are recounted in the same
+  // A score written to a finished run changes its counts, so they change with it in the same
   // transaction: a failed count rolls the score back and this call fails with it.
   const upsertScore = () =>
-    writeRunResult(runId, projectId, run.status, (tx) =>
+    writeRunResult(runId, projectId, testCaseId, run.status, (tx) =>
       tx.score.upsert({
         where: {
           resultId_scorerName_scorerVersion: {

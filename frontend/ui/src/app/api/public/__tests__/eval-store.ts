@@ -9,7 +9,8 @@
  * (including Prisma's compound-unique `{ a_b: { a, b } }` form, `{ not: value }`,
  * and a filter through a relation: `{ scores: { some: {...} } }` on a result,
  * `{ result: {...} }` on a score; any other relation operator throws), `create`,
- * `createMany`, `update`, `updateMany`, `upsert`, `deleteMany`, `count`,
+ * `createMany`, `update` (where `{ increment: n }` adds to the stored number), `updateMany`,
+ * `upsert`, `deleteMany`, `count`,
  * `findFirst/findMany`, and an interactive `$transaction` on the same store that, if
  * `fn` rejects, puts every row back as it was when the transaction began (so drive one
  * transaction at a time). A `null` in `where` matches an absent column, as SQL NULL
@@ -64,6 +65,17 @@ function matches(row: Row, where: Row = {}, relations: Record<string, Related> =
   });
 }
 
+/** An update's columns as they are stored: `{ increment: n }` adds n to the stored number. */
+const resolveUpdate = (row: Row, data: Row): Row =>
+  Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [
+      key,
+      isObject(value) && "increment" in value
+        ? Number(row[key] ?? 0) + Number(value.increment)
+        : value,
+    ]),
+  );
+
 class Table {
   rows: Row[] = [];
   /** Relations a `where` can filter through, keyed by the relation's field name. */
@@ -114,7 +126,7 @@ class Table {
     this.throwIfArmed();
     const row = this.rows.find((candidate) => this.matches(candidate, args.where));
     if (!row) throw new Error(`${this.prefix}: no row matches ${JSON.stringify(args.where)}`);
-    Object.assign(row, args.data);
+    Object.assign(row, resolveUpdate(row, args.data));
     return row;
   };
 

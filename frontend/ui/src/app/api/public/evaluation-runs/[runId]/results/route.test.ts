@@ -289,6 +289,119 @@ describe("POST … /results — the run's counts", () => {
     });
   });
 
+  it("changes a finished run's counts by what a new or replaced result changed", async () => {
+    // Counts that include results this test doesn't store: a late write adds only its own
+    // change to them, without counting the run again.
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 7,
+      taskErrorCount: 2,
+      scorerErrorCount: 3,
+    });
+
+    await POST(makeRequest(firstReport()), params);
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 8,
+      taskErrorCount: 2,
+      scorerErrorCount: 3,
+    });
+
+    // The same case reported again with a task error: no longer scored, now a task error.
+    await POST(
+      makeRequest({
+        ...firstReport(),
+        status: "errored",
+        candidate_output: null,
+        task_error: "TimeoutError: lookup_invoice timed out",
+      }),
+      params,
+    );
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 7,
+      taskErrorCount: 3,
+      scorerErrorCount: 3,
+    });
+  });
+
+  it("leaves a finished run's counts alone when a result is reported again unchanged", async () => {
+    store.evaluationResult.rows.push({
+      id: "result-1",
+      runId: "run-1",
+      projectId: "proj-1",
+      testCaseId: "case-1",
+      taskError: null,
+    });
+    store.score.rows.push({
+      resultId: "result-1",
+      projectId: "proj-1",
+      scorerName: "exact_match",
+      scorerVersion: "1",
+      error: null,
+    });
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    const update = vi.spyOn(store.evaluationRun, "update");
+
+    const res = await POST(makeRequest(firstReport()), params);
+
+    expect(res.status).toBe(200);
+    expect(update).not.toHaveBeenCalled();
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+  });
+
+  it("counts the whole run again when a late result would take a count below zero", async () => {
+    // Counts no full count has set, as a run that finished before its counts came from its
+    // stored results can have them: they leave out case-1, which is stored and scored.
+    store.evaluationResult.rows.push({
+      id: "result-1",
+      runId: "run-1",
+      projectId: "proj-1",
+      testCaseId: "case-1",
+      taskError: null,
+    });
+    store.score.rows.push({
+      resultId: "result-1",
+      projectId: "proj-1",
+      scorerName: "exact_match",
+      scorerVersion: "1",
+      error: null,
+    });
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+
+    // case-1's task now fails: taking it off the scored count would leave -1.
+    const res = await POST(
+      makeRequest({
+        ...firstReport(),
+        status: "errored",
+        candidate_output: null,
+        task_error: "TimeoutError: lookup_invoice timed out",
+      }),
+      params,
+    );
+
+    expect(res.status).toBe(200);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 0,
+      taskErrorCount: 1,
+      scorerErrorCount: 0,
+    });
+  });
+
   it("leaves a running run's counts to its completion", async () => {
     Object.assign(store.evaluationRun.rows[0], { scoredCount: 0 });
     const locks = recordLocks();
@@ -340,7 +453,7 @@ describe("POST … /results — the run's counts", () => {
       taskErrorCount: 0,
       scorerErrorCount: 0,
     });
-    // The run's only write in this request is the recount's update of its counts.
+    // The run's only write in this request is the update of its counts.
     store.evaluationRun.failNextWrite(new Error("lock timeout"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
 

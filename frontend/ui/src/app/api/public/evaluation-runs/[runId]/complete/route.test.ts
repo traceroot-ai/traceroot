@@ -223,14 +223,70 @@ describe("POST /api/public/evaluation-runs/[runId]/complete", () => {
   });
 
   it("leaves the case count untouched when the caller omits it", async () => {
-    await POST(makeRequest(FINISHED), params);
-
     await POST(makeRequest({ status: "completed_with_errors" }), params);
 
     expect(storedRun()).toMatchObject({
       status: "completed_with_errors",
       caseCount: 10,
       completedAt: new Date("2026-07-31T12:00:00.000Z"),
+    });
+  });
+
+  it("keeps how a finished run ended when another completion arrives later", async () => {
+    storeResult("case-1", { scores: [valued("accuracy")] });
+    await POST(makeRequest({ status: "incomplete", case_count: 5 }), params);
+
+    vi.setSystemTime(new Date("2026-07-31T12:05:00.000Z"));
+    const res = await POST(makeRequest({ status: "completed", case_count: 1 }), params);
+
+    // A replay: it answers with the status the first completion stored and changes nothing.
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ evaluation_run_id: "run-1", status: "incomplete" });
+    expect(storedRun()).toMatchObject({
+      status: "incomplete",
+      caseCount: 5,
+      completedAt: new Date("2026-07-31T12:00:00.000Z"),
+      scoredCount: 1,
+    });
+  });
+
+  it("keeps an incomplete run incomplete when it is uploaded again", async () => {
+    storeResult("case-1", { scores: [valued("accuracy")] });
+    storeResult("case-2", { scores: [valued("accuracy")] });
+    await POST(
+      makeRequest({
+        status: "incomplete",
+        case_count: 5,
+        scored_count: 2,
+        task_error_count: 0,
+        scorer_error_count: 0,
+      }),
+      params,
+    );
+    // A run stored after an interruption, then uploaded again: the SDK resends its results,
+    // and its completion carries the status it derives when none is given, with no case count.
+    storeResult("case-3", { taskError: "TimeoutError: lookup_invoice timed out" });
+
+    const res = await POST(
+      makeRequest({
+        status: "completed_with_errors",
+        scored_count: 2,
+        task_error_count: 1,
+        scorer_error_count: 0,
+      }),
+      params,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ evaluation_run_id: "run-1", status: "incomplete" });
+    // Still incomplete, with the case count it closed with, and counted again from what is
+    // stored now.
+    expect(storedRun()).toMatchObject({
+      status: "incomplete",
+      caseCount: 5,
+      scoredCount: 2,
+      taskErrorCount: 1,
+      scorerErrorCount: 0,
     });
   });
 

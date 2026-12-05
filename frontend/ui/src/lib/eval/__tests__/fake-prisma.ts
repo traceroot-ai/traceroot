@@ -10,7 +10,8 @@ import { Prisma } from "@prisma/client";
  * `{ runId_testCaseId: { runId, testCaseId } }`, `{ in: [...] }`, `{ not: value }`,
  * and a filter through a declared relation, e.g. `{ scores: { some: {...} } }`),
  * where `null` matches a column the row never set, single-key `orderBy`, `create`,
- * `createMany`, `update`, `updateMany` (a real compare-and-swap: it re-checks
+ * `createMany`, `update` (where `{ increment: n }` adds to the stored number), `updateMany`
+ * (a real compare-and-swap: it re-checks
  * `where` per matched row), `upsert`, `delete` (cascading through declared
  * `hasMany` relations, e.g. deleting a `dataset` takes its `datasetVersion`s and
  * their `testCase`s with it — the fake's analogue of the schema's `onDelete:
@@ -70,6 +71,18 @@ type UndoEntry =
   | { kind: "insert"; model: Model; id: unknown }
   | { kind: "mutate"; model: Model; id: unknown; prev: Row }
   | { kind: "delete"; model: Model; rows: Row[] };
+
+/** An update's columns as they are stored: `{ increment: n }` adds n to the stored number. */
+function resolveUpdate(row: Row, data: Row): Row {
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [
+      key,
+      value && typeof value === "object" && "increment" in value
+        ? Number(row[key] ?? 0) + Number((value as { increment: unknown }).increment)
+        : value,
+    ]),
+  );
+}
 
 function throwUniqueViolation(name: string): never {
   throw new Prisma.PrismaClientKnownRequestError(
@@ -275,10 +288,11 @@ class Model {
   async update(args: { where: Row; data: Row }, log?: UndoEntry[]) {
     const row = this.rows.find((r) => this.matches(r, args.where));
     if (!row) throw new Error(`${this.name}.update: not found`);
-    const next = { ...row, ...args.data, ...(this.hasUpdatedAt ? { updateTime: new Date() } : {}) };
+    const data = resolveUpdate(row, args.data);
+    const next = { ...row, ...data, ...(this.hasUpdatedAt ? { updateTime: new Date() } : {}) };
     this.checkUnique(next, row.id);
     const prev = { ...row };
-    Object.assign(row, args.data, this.hasUpdatedAt ? { updateTime: new Date() } : {});
+    Object.assign(row, data, this.hasUpdatedAt ? { updateTime: new Date() } : {});
     log?.push({ kind: "mutate", model: this, id: row.id, prev });
     return row;
   }

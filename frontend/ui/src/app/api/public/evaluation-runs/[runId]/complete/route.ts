@@ -17,8 +17,9 @@ type RouteParams = { params: Promise<{ runId: string }> };
 // scorer-error counts come from its stored results, not from the counts sent here (see
 // `syncFinishedRunCounts`).
 //
-// Completion is one-way and idempotent: a replay keeps the completion timestamp the first
-// call stamped, and a finished run cannot be moved back to running.
+// Completion is one-way and idempotent: a completion of a run that has already finished is a
+// replay, which keeps the status, case count and timestamp the first completion stored, and a
+// finished run cannot be moved back to running.
 export async function POST(request: Request, { params }: RouteParams) {
   const auth = await requireEvalApiKeyProject(request);
   if (auth.error) return auth.error;
@@ -27,7 +28,7 @@ export async function POST(request: Request, { params }: RouteParams) {
 
   const run = await prisma.evaluationRun.findFirst({
     where: { id: runId, projectId },
-    select: { id: true, status: true, completedAt: true, scorers: true },
+    select: { id: true, status: true, scorers: true },
   });
   if (!run) return NextResponse.json({ error: "Evaluation run not found" }, { status: 404 });
 
@@ -64,29 +65,20 @@ export async function POST(request: Request, { params }: RouteParams) {
     );
   if (!terminal && run.status !== "running") return refuseReopen(run.status);
 
-  // The counts sent here are kept until the run's stored results are counted: while it is
-  // still running, and on the call that finishes it, so a count that fails below leaves
-  // these rather than zeros. A run that had already finished keeps the counts its stored
-  // results gave.
-  const sentCounts =
-    run.status === "running"
-      ? {
-          ...(c.scored_count != null ? { scoredCount: c.scored_count } : {}),
-          ...(c.task_error_count != null ? { taskErrorCount: c.task_error_count } : {}),
-          ...(c.scorer_error_count != null ? { scorerErrorCount: c.scorer_error_count } : {}),
-        }
-      : {};
-
+  // Every write below is made only while the run is running. The counts sent here are kept
+  // until the run's stored results are counted: while it is still running, and on the call
+  // that finishes it, so a count that fails below leaves these rather than zeros.
   const data = {
     status: c.status,
     ...(scorersChanged ? { scorers: mergedScorers as unknown as Prisma.InputJsonValue } : {}),
     ...(c.case_count != null ? { caseCount: c.case_count } : {}),
-    ...sentCounts,
+    ...(c.scored_count != null ? { scoredCount: c.scored_count } : {}),
+    ...(c.task_error_count != null ? { taskErrorCount: c.task_error_count } : {}),
+    ...(c.scorer_error_count != null ? { scorerErrorCount: c.scorer_error_count } : {}),
   };
 
   if (!terminal) {
-    // Written only while the row is still running, so a completion that finished the run
-    // since the read above keeps its status and counts.
+    // A completion that finished the run since the read above keeps its status and counts.
     const { count } = await prisma.evaluationRun.updateMany({
       where: { id: runId, status: "running" },
       data,
@@ -95,18 +87,13 @@ export async function POST(request: Request, { params }: RouteParams) {
     return NextResponse.json({ evaluation_run_id: runId, status: c.status });
   }
 
-  // The call that finishes the run writes only while the row is still running. If another
-  // completion finished it since the read above, this call is a replay of that one: it
-  // writes nothing, so the first completion's status, timestamp and counts stay, and it
-  // still counts again below.
+  // A completion of a run that has finished, before the read above or since, is a replay of
+  // the one that finished it: it writes nothing, so that completion's status, case count,
+  // timestamp and counts stay, and it still counts again below. A retried or re-uploaded run
+  // can't rewrite how the run ended, or move its finish time and with it its duration.
   const { count } = await prisma.evaluationRun.updateMany({
-    where: { id: runId, ...(run.status === "running" ? { status: "running" } : {}) },
-    data: {
-      ...data,
-      // Keep the first completion's timestamp: a retried /complete must not move
-      // the run's recorded finish time (and with it its reported duration).
-      completedAt: run.completedAt ?? new Date(),
-    },
+    where: { id: runId, status: "running" },
+    data: { ...data, completedAt: new Date() },
   });
   const stored =
     count > 0

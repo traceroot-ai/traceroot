@@ -93,10 +93,10 @@ export async function POST(request: Request, { params }: RouteParams) {
     error: s.error ?? null,
   }));
 
-  // A result written to a finished run changes its counts, so they are recounted in the same
+  // A result written to a finished run changes its counts, so they change with it in the same
   // transaction: a failed count rolls the result back and this call fails with it.
   const upsertResult = () =>
-    writeRunResult(runId, projectId, run.status, async (tx) => {
+    writeRunResult(runId, projectId, r.test_case_id, run.status, async (tx) => {
       const result = await tx.evaluationResult.upsert({
         where: { runId_testCaseId: { runId, testCaseId: r.test_case_id } },
         create: {
