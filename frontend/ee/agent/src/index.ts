@@ -272,6 +272,14 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
+  // Get or create executor for this session (lazy — not initialized until tool
+  // use). This also marks the session as active for the idle sweep.
+  const executor = sessionExecutors.acquire(sessionId);
+  // The provider may have deleted the sandbox while the session sat idle. Drop
+  // it so the first tool call creates a fresh one, and tell the model that the
+  // files from earlier turns are gone.
+  const workspaceReset = (await executor.dropIfGone?.()) ?? false;
+
   const systemPrompt = getSystemPrompt({
     projectId: ownedSession.projectId,
     traceId: body.traceId,
@@ -279,11 +287,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     // The same window the read tools default to, stated in the prompt so the
     // model can tell whether omitting it actually answers the question.
     window,
+    workspaceReset,
   });
-
-  // Get or create executor for this session (lazy — not initialized until tool
-  // use). This also marks the session as active for the idle sweep.
-  const executor = sessionExecutors.acquire(sessionId);
 
   // Both tenancy ids come from the ONE session row authorized above — never
   // the raw header or the raw path value — so tools can't be coerced into

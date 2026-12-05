@@ -43,6 +43,7 @@ export function fenceExecutorToSession(executor: Executor, sessionId: string): E
     writeFile: (path: string, content: string) => executor.writeFile(path, content),
     readFile: (path: string) => executor.readFile(path),
     isReady: () => executor.isReady(),
+    ...(executor.dropIfGone ? { dropIfGone: () => executor.dropIfGone!() } : {}),
     destroy: () => executor.destroy(),
     cloneRepo: (url, path, options) => executor.cloneRepo(url, path, options),
     ...(executor.hasNativeGit ? { hasNativeGit: () => executor.hasNativeGit!() } : {}),

@@ -344,4 +344,15 @@ describe("getSystemPrompt", () => {
     const prompt = getSystemPrompt({ projectId: "proj-123" });
     expect(prompt).toContain(`- Current date: ${today} (UTC)`);
   });
+  it("tells the model its earlier workspace is gone only on the turn that replaced it", () => {
+    const reset = getSystemPrompt({ projectId: "proj-123", workspaceReset: true });
+    expect(reset).toContain("## Workspace Reset");
+    expect(reset).toContain("download_traces");
+    expect(reset).toContain("git_clone");
+
+    expect(getSystemPrompt({ projectId: "proj-123" })).not.toContain("Workspace Reset");
+    expect(getSystemPrompt({ projectId: "proj-123", workspaceReset: false })).not.toContain(
+      "Workspace Reset",
+    );
+  });
 });

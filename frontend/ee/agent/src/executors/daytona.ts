@@ -1,6 +1,18 @@
-import { Daytona } from "@daytonaio/sdk";
+import { Daytona, DaytonaNotFoundError } from "@daytonaio/sdk";
 import type { Sandbox } from "@daytonaio/sdk";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+
+// An ephemeral sandbox is deleted as soon as it stops, so these states mean it
+// is on its way out or already gone.
+const GONE_STATES: ReadonlySet<string> = new Set([
+  "stopping",
+  "stopped",
+  "destroying",
+  "destroyed",
+]);
+
+// The SDK's own request timeout is a day; a lookup this slow must not hold up a turn.
+const LOOKUP_TIMEOUT_MS = 5_000;
 
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
@@ -81,6 +93,38 @@ export class DaytonaExecutor implements Executor {
 
   isReady(): boolean {
     return this.sandbox !== null;
+  }
+
+  /**
+   * The sandbox auto-stops after `autoStopInterval` idle minutes, and an
+   * ephemeral one is then deleted, so a session that sits idle that long holds a
+   * handle to nothing. Only "not found" or a stopped state proves it is gone:
+   * any other failure keeps the handle, and the tool call reports what is wrong.
+   */
+  async dropIfGone(): Promise<boolean> {
+    const sandbox = this.sandbox;
+    if (!sandbox) return false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        sandbox.refreshData(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
+        }),
+      ]);
+      if (!GONE_STATES.has(sandbox.state ?? "")) return false;
+    } catch (error) {
+      if (!(error instanceof DaytonaNotFoundError)) return false;
+    } finally {
+      clearTimeout(timer);
+    }
+    // Another turn may have found it gone first and created a new one meanwhile.
+    if (this.sandbox !== sandbox) return false;
+    console.log(
+      `[DaytonaExecutor] Sandbox ${sandbox.id} is gone; the next tool call creates a new one`,
+    );
+    this.sandbox = null;
+    return true;
   }
 
   async destroy(): Promise<void> {
