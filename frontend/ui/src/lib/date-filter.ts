@@ -110,6 +110,20 @@ export function findDateFilterOption(optionId: string): DateFilterOption {
 }
 
 /**
+ * Parses an ISO date string; null when absent, not a date, or not a real
+ * calendar day. `new Date` rolls an impossible day forward (2025-02-30 becomes
+ * March 2), which would quietly query a window the link never named.
+ */
+export function parseUrlDate(raw: string | null | undefined): Date | null {
+  if (!raw) return null;
+  const date = new Date(raw);
+  if (isNaN(date.getTime())) return null;
+  const day = /^\s*(\d{4}-\d{2}-\d{2})/.exec(raw)?.[1];
+  if (day && new Date(`${day}T00:00:00.000Z`).toISOString().slice(0, 10) !== day) return null;
+  return date;
+}
+
+/**
  * Format a date for display in the filter button (yyyy/mm/dd hh:mm).
  */
 export function formatFilterDate(date: Date): string {

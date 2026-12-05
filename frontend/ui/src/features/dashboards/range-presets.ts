@@ -3,6 +3,7 @@ import {
   DATE_FILTER_OPTIONS,
   DEFAULT_DATE_FILTER,
   findDateFilterOption,
+  parseUrlDate,
   type DateFilterOption,
 } from "@/lib/date-filter";
 import { readStoredDateFilter, type StoredDateFilter } from "@/lib/date-filter-storage";
@@ -136,12 +137,12 @@ function expiredBounds(bounds: SiteWindow, retentionDays: number | null | undefi
 
 function validBounds(pair: { start?: string; end?: string } | null): SiteWindow | null {
   if (!pair?.start || !pair.end) return null;
-  const start = Date.parse(pair.start);
-  const end = Date.parse(pair.end);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  const start = parseUrlDate(pair.start);
+  const end = parseUrlDate(pair.end);
+  if (!start || !end || end.getTime() <= start.getTime()) return null;
   // Normalized: the picker writes toISOString, but a hand-edited URL can carry
   // any form Date.parse accepts, and the server takes only ISO instants.
-  return { start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString() };
+  return { start_time: start.toISOString(), end_time: end.toISOString() };
 }
 
 /**

@@ -227,6 +227,39 @@ describe("resolveSiteWindow", () => {
     expect(resolveSiteRange(undefined)).toEqual(DEFAULT_DATE_FILTER);
     expect(resolveSiteRange(null)).toEqual(DEFAULT_DATE_FILTER);
   });
+
+  it("rejects an impossible calendar date in URL start rather than rolling forward", () => {
+    stub("?date_filter=custom&start=2026-11-31T09:00:00Z&end=2026-12-04T17:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("rejects an impossible calendar date in URL end rather than rolling forward", () => {
+    stub("?date_filter=custom&start=2026-02-27T00:00:00Z&end=2026-02-29T00:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("keeps a valid custom calendar range in the URL", () => {
+    stub("?date_filter=custom&start=2026-11-30T09:00:00Z&end=2026-12-04T17:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({
+      start_time: "2026-11-30T09:00:00.000Z",
+      end_time: "2026-12-04T17:00:00.000Z",
+    });
+  });
+
+  it("rejects an impossible calendar date in stored custom bounds", () => {
+    stub("", {
+      id: "custom",
+      start: "2026-11-31T09:00:00Z",
+      end: "2026-12-04T17:00:00Z",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
 });
 
 describe("RANGE_PRESETS", () => {
