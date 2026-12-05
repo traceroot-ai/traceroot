@@ -86,8 +86,9 @@ PG_DELETE_BATCH = 5_000
 # At most this many batches per table and expiry group in one sweep, so a large backlog
 # is worked off over several days instead of in one long request.
 PG_MAX_BATCHES = 20
-# Each statement gives up well inside the detector worker's 5-minute request timeout,
-# so a query the worker has stopped waiting for doesn't keep running into its retry.
+# Each statement gives up after 60 seconds, well inside the detector worker's 5-minute
+# request timeout. A sweep that outlasts the request keeps going while the worker
+# retries; SKIP LOCKED keeps the two on different rows.
 PG_CONNECT_OPTIONS: dict[str, Any] = {
     "connect_timeout": 5,
     "options": "-c statement_timeout=60s -c lock_timeout=5s",
@@ -171,7 +172,7 @@ def expired_rows_filter(column: str, groups: list[ExpiryGroup]) -> tuple[str, di
 def load_project_ttls() -> list[tuple[str, int]]:
     """Read every project to sweep: those with ``trace_ttl_days`` set, deleted ones included.
 
-    A deleted project's rows stay in ClickHouse, so they expire like any other. While
+    A deleted project's rows stay, so they expire like any other. While
     billing is on, projects in Free-plan workspaces are left out (see the module
     docstring).
     """
@@ -219,7 +220,7 @@ def sweep(
     now: datetime,
     dry_run: bool = False,
 ) -> SweepReport:
-    """Delete, or with ``dry_run`` count, every row older than its project's TTL.
+    """Delete, or with ``dry_run`` count, every ClickHouse row older than its project's TTL.
 
     Args:
         ch: A ClickHouse client allowed to run ``ALTER TABLE ... DELETE``.
@@ -273,29 +274,29 @@ def sweep(
     return report
 
 
-def _pg_table_sweep(cur, table: str, column: str, groups: list[ExpiryGroup], dry_run: bool):
+def _pg_table_sweep(
+    cur, table: str, column: str, groups: list[ExpiryGroup], dry_run: bool
+) -> TableSweep:
+    where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
+    count_by_project = sql.SQL(
+        "SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id"
+    ).format(sql.Identifier(table), where)
+    # A row another transaction holds (a signal write, say) is left for the next sweep
+    # instead of waited on.
+    delete = sql.SQL(
+        "DELETE FROM {table} WHERE ctid IN "
+        "(SELECT ctid FROM {table} WHERE {where} LIMIT %s FOR UPDATE SKIP LOCKED) "
+        "RETURNING project_id"
+    ).format(table=sql.Identifier(table), where=where)
     rows: dict[str, int] = defaultdict(int)
     for group in groups:
-        where = sql.SQL("project_id = ANY(%s) AND {} < %s").format(sql.Identifier(column))
         # These columns are timestamps without a time zone, holding UTC.
         params = (list(group.project_ids), to_utc_naive(group.cutoff))
         if dry_run:
-            cur.execute(
-                sql.SQL("SELECT project_id, count(*) FROM {} WHERE {} GROUP BY project_id").format(
-                    sql.Identifier(table), where
-                ),
-                params,
-            )
+            cur.execute(count_by_project, params)
             for project_id, count in cur.fetchall():
                 rows[project_id] += int(count)
             continue
-        # A row another transaction holds (a signal write, say) is left for the next
-        # sweep instead of waited on.
-        delete = sql.SQL(
-            "DELETE FROM {table} WHERE ctid IN "
-            "(SELECT ctid FROM {table} WHERE {where} LIMIT %s FOR UPDATE SKIP LOCKED) "
-            "RETURNING project_id"
-        ).format(table=sql.Identifier(table), where=where)
         for _ in range(PG_MAX_BATCHES):
             cur.execute(delete, (*params, PG_DELETE_BATCH))
             deleted = cur.fetchall()
@@ -327,10 +328,16 @@ def sweep_postgres(
     conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
-            return [
+            tables = [
                 _pg_table_sweep(cur, table, column, groups, dry_run)
                 for table, column in PG_TTL_TABLES.items()
             ]
     finally:
         conn.rollback()
         conn.close()
+    logger.info(
+        "trace TTL Postgres sweep: %d projects, %s",
+        len(project_ttls),
+        ", ".join(f"{t.table}={t.status} {sum(t.rows.values())}" for t in tables),
+    )
+    return tables

@@ -226,10 +226,10 @@ class FakeCursor:
 
     def execute(self, query, params=()):
         self.executed.append(params)
-        if "SELECT" in repr(query).split("WHERE")[0]:
-            self._last = self.counts
-        else:
+        if "DELETE" in repr(query):
             self._last = [(p,) for p in (self.batches.pop(0) if self.batches else [])]
+        else:
+            self._last = self.counts
 
     def fetchall(self):
         return self._last
@@ -242,7 +242,7 @@ class FakeCursor:
 
 
 @pytest.fixture()
-def pg(monkeypatch):
+def fake_pg(monkeypatch):
     def connect(cursor):
         conn = MagicMock()
         conn.cursor.return_value = cursor
@@ -280,13 +280,16 @@ class TestSweepPostgres:
 
         assert trace_ttl.sweep_postgres([], NOW) == []
 
-    def test_deletes_in_batches_until_one_comes_back_short(self, pg, monkeypatch):
+    def test_deletes_in_batches_until_one_comes_back_short(self, fake_pg, monkeypatch, caplog):
         monkeypatch.setattr(trace_ttl, "PG_DELETE_BATCH", 2)
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"labels": "create_time"})
         cursor = FakeCursor(batches=[["p1", "p2"], ["p1"]])
-        conn = pg(cursor)
+        conn = fake_pg(cursor)
 
-        [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 30)], NOW)
+        with caplog.at_level("INFO", logger="rest.services.trace_ttl"):
+            [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 30)], NOW)
+
+        assert "trace TTL Postgres sweep: 2 projects, labels=deleted 3" in caplog.text
 
         assert (result.table, result.status, result.rows) == (
             "labels",
@@ -298,22 +301,24 @@ class TestSweepPostgres:
         assert cursor.connection.commit.call_count == 2
         conn.close.assert_called_once()
 
-    def test_stops_after_the_batch_cap_and_leaves_the_rest_for_next_time(self, pg, monkeypatch):
+    def test_stops_after_the_batch_cap_and_leaves_the_rest_for_next_time(
+        self, fake_pg, monkeypatch
+    ):
         monkeypatch.setattr(trace_ttl, "PG_DELETE_BATCH", 1)
         monkeypatch.setattr(trace_ttl, "PG_MAX_BATCHES", 3)
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"signal_hits": "seen_at"})
         cursor = FakeCursor(batches=[["p1"]] * 10)
-        pg(cursor)
+        fake_pg(cursor)
 
         [result] = trace_ttl.sweep_postgres([("p1", 30)], NOW)
 
         assert result.rows == {"p1": 3}
         assert len(cursor.executed) == 3
 
-    def test_runs_each_expiry_group_with_its_own_cutoff(self, pg, monkeypatch):
+    def test_runs_each_expiry_group_with_its_own_cutoff(self, fake_pg, monkeypatch):
         monkeypatch.setattr(trace_ttl, "PG_TTL_TABLES", {"labels": "create_time"})
         cursor = FakeCursor(batches=[["p1"], ["p2"]])
-        pg(cursor)
+        fake_pg(cursor)
 
         [result] = trace_ttl.sweep_postgres([("p1", 30), ("p2", 90)], NOW)
 
@@ -323,9 +328,9 @@ class TestSweepPostgres:
         ]
         assert result.rows == {"p1": 1, "p2": 1}
 
-    def test_a_dry_run_counts_per_table_and_commits_nothing(self, pg):
+    def test_a_dry_run_counts_per_table_and_commits_nothing(self, fake_pg):
         cursor = FakeCursor(counts=[("p1", 4)])
-        conn = pg(cursor)
+        conn = fake_pg(cursor)
 
         results = trace_ttl.sweep_postgres([("p1", 30)], NOW, dry_run=True)
 
