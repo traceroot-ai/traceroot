@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
+from rest.services.detector_reader import DETECTOR_ROWS
 from rest.sql_utils import to_utc_naive
 
 router = APIRouter()
@@ -164,25 +165,30 @@ async def get_usage_details(
     # merge. Filtering raw rows first would count that stale row. The inner
     # query resolves each run to its latest version (argMax over
     # (timestamp, status); a same-millisecond tie resolves to 'failed' so an
-    # ambiguous run never consumes quota, and the same tie resolves
-    # used_inference to true so a billed call is never forgotten), the outer
+    # ambiguous run never consumes quota, and used_inference is collapsed over
+    # (timestamp, used_inference, status) so the same tie resolves it to true
+    # whenever any tied row recorded a billed call; a later merge keeps one
+    # tied row, as ReplacingMergeTree does for any version tie), the outer
     # query windows on that collapsed timestamp — latest row wins, then filter
     # — and counts each qualifying run exactly once. Same construct as the
-    # digest window-summary.
+    # digest window-summary. Only detectors' runs count: a Loop's findings are
+    # written as runs of its hidden detector (source 'loop') so signals group
+    # them, and Loops are metered by their loop runs.
     detector_runs_result = ch.query(
-        """
+        f"""
         SELECT count() as total
         FROM (
             SELECT
                 argMax(status, (timestamp, status)) AS latest_status,
-                argMax(used_inference, (timestamp, status, used_inference)) AS latest_used_inference,
+                argMax(used_inference, (timestamp, used_inference, status)) AS latest_used_inference,
                 max(timestamp) AS ts
             FROM detector_runs
-            WHERE project_id IN {project_ids:Array(String)}
+            WHERE project_id IN {{project_ids:Array(String)}}
+              AND {DETECTOR_ROWS}
             GROUP BY project_id, detector_id, run_id
         )
-        WHERE ts >= {start:String}
-          AND ts < {end:String}
+        WHERE ts >= {{start:String}}
+          AND ts < {{end:String}}
           AND (latest_status = 'completed' OR latest_used_inference)
         """,
         parameters={

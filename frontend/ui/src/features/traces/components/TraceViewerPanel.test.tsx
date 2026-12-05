@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // Layout context: AI panel state only; fullscreen sizing comes from CSS variables.
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: mocks.aiPanelOpen,
     setAiPanelOpen: vi.fn(),

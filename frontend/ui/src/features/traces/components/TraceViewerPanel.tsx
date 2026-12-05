@@ -26,7 +26,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
 import { SpanTreeView, type SpanTreeViewHandle } from "./SpanTreeView";
 import { SpanInfoPanel } from "./SpanInfoPanel";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
 import { traceQueryKey } from "../hooks";
@@ -108,6 +108,8 @@ interface TraceViewerPanelProps {
    * — e.g. offline-eval's "Dataset:" chip. Unset in production.
    */
   spanExtraTags?: (selection: TraceSelection) => ReactNode;
+  /** Saved labels for the current trace or span selection. */
+  spanLabels?: (selection: TraceSelection) => ReactNode;
   /**
    * Notified whenever the selected span (or the trace root) changes, so an open
    * side panel can follow the tree — e.g. offline-eval's "Save as test case"
@@ -197,6 +199,7 @@ export function TraceViewerPanel({
   spanActions,
   spanHeaderAction,
   spanExtraTags,
+  spanLabels,
   onSelectionChange,
   headerIdentity,
   headerStatus,
@@ -698,6 +701,7 @@ export function TraceViewerPanel({
                       spanActions={spanActions?.(selection)}
                       headerAction={spanHeaderAction?.(selection)}
                       extraTags={spanExtraTags?.(selection)}
+                      labels={spanLabels?.(selection)}
                       isEvalShaped={!!traceOverride}
                     />
                   ) : (
