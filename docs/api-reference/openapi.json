@@ -6033,6 +6033,110 @@
         "title": "SqlSchemaTable",
         "type": "object"
       },
+      "TraceDeletion": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the deletion finished, in UTC; null until then.",
+            "title": "Completed At"
+          },
+          "id": {
+            "description": "The request id. Use it to read the request's progress.",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "When the request was made, in UTC.",
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.",
+            "enum": [
+              "pending",
+              "deleting",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "traces": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many of the user's traces the request covers; null until they are found.",
+            "title": "Traces"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_at"
+        ],
+        "title": "TraceDeletion",
+        "type": "object"
+      },
+      "TraceDeletionAccepted": {
+        "properties": {
+          "id": {
+            "description": "The request id. Use it to read the request's progress.",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "When the request was made, in UTC.",
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.",
+            "enum": [
+              "pending",
+              "deleting",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_at"
+        ],
+        "title": "TraceDeletionAccepted",
+        "type": "object"
+      },
+      "TraceDeletionRequest": {
+        "properties": {
+          "user_id": {
+            "description": "The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.",
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "TraceDeletionRequest",
+        "type": "object"
+      },
       "TraceFeedInPredicate": {
         "additionalProperties": false,
         "description": "Membership predicate: the field's value is one of the listed strings.",
@@ -13589,6 +13693,189 @@
           "description": "List the tables and columns available to run_sql, with their types. Read this before writing a query: it is the whole surface a query may reference.",
           "enabled": true,
           "name": "get_sql_schema"
+        }
+      }
+    },
+    "/api/v1/public/trace-deletions": {
+      "post": {
+        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
+        "operationId": "request_trace_deletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceDeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceDeletionAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key is not admin-scoped"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Request deletion of a user's traces",
+        "tags": [
+          "Traces"
+        ],
+        "x-mint": {
+          "content": "Use an admin API key.",
+          "metadata": {
+            "description": "Request deletion of one user's traces in a traceroot project with an admin API key. It starts after 6 hours with no writes or pending detector or RCA work."
+          }
+        },
+        "x-tool": {
+          "enabled": false
+        }
+      }
+    },
+    "/api/v1/public/trace-deletions/{deletion_id}": {
+      "get": {
+        "description": "Report a deletion request's status and how many traces it covers. Needs an `admin` API key.",
+        "operationId": "get_trace_deletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deletion_id",
+            "required": true,
+            "schema": {
+              "title": "Deletion Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceDeletion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key is not admin-scoped"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such deletion in this project"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get the progress of a trace deletion",
+        "tags": [
+          "Traces"
+        ],
+        "x-mint": {
+          "content": "Use an admin API key.",
+          "metadata": {
+            "description": "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
+          }
+        },
+        "x-tool": {
+          "enabled": false
         }
       }
     },
