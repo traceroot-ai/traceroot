@@ -25,6 +25,12 @@ import {
   removeTraceTtlScheduler,
   startTraceTtlWorker,
 } from "./trace-ttl/trace-ttl.js";
+import {
+  closeTraceDeletionWorker,
+  isTraceDeletionSchedulerEnabled,
+  removeTraceDeletionScheduler,
+  startTraceDeletionWorker,
+} from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
@@ -40,6 +46,7 @@ let alertNotificationWorker: ReturnType<typeof startAlertNotificationWorker> | u
 let alertScheduler: ReturnType<typeof startAlertScheduler> | undefined;
 let webTickWorker: ReturnType<typeof startWebTickWorker> | undefined;
 let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
+let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
 
@@ -63,6 +70,9 @@ async function shutdown(signal: string): Promise<void> {
     }
     if (traceTtlWorker) {
       await closeTraceTtlWorker(traceTtlWorker);
+    }
+    if (traceDeletionWorker) {
+      await closeTraceDeletionWorker(traceDeletionWorker);
     }
     await closeLoopRunQueue();
     if (loopRunWorker) {
@@ -142,6 +152,19 @@ async function main(): Promise<void> {
     void removeTraceTtlScheduler();
     console.log(
       '[Detector Worker] Trace TTL sweep off (set TRACE_TTL_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
+
+  // Every five minutes, asks the backend to move trace deletion requests forward.
+  // Off unless TRACE_DELETION_SCHEDULER_ENABLED is set; while off, requests are
+  // accepted and wait, and a schedule left in Redis by an earlier start is removed.
+  if (isTraceDeletionSchedulerEnabled()) {
+    traceDeletionWorker = startTraceDeletionWorker();
+    console.log("[Detector Worker] Trace deletion tick scheduled");
+  } else {
+    void removeTraceDeletionScheduler();
+    console.log(
+      '[Detector Worker] Trace deletion tick off (set TRACE_DELETION_SCHEDULER_ENABLED="true" to run it)',
     );
   }
 
