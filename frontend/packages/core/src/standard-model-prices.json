@@ -1593,7 +1593,7 @@
   {
     "id": "tr-kimi-k2-6",
     "modelName": "kimi-k2.6",
-    "matchPattern": "(?i)^(moonshot\\/)?kimi-k2\\.6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.6(-[\\d-]+)?$",
     "provider": "moonshot",
     "prices": {
       "input": 0.00000095,
