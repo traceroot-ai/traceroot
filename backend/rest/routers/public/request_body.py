@@ -87,6 +87,23 @@ class CappedBodyRoute(APIRoute):
 
     max_body_bytes: int = MAX_JSON_BODY_BYTES
 
+    def __init__(self, path: str, endpoint: Callable[..., Any], **kwargs: Any) -> None:
+        super().__init__(path, endpoint, **kwargs)
+        if self.body_field is not None:
+            # Every route the cap applies to can answer 413, so each one says so,
+            # in the same error envelope the public schema's other errors use.
+            self.responses.setdefault(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                {
+                    "description": "Request body too large",
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                        }
+                    },
+                },
+            )
+
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
         if self.body_field is None:

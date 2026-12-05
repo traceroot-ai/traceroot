@@ -216,3 +216,29 @@ async def test_a_non_ascii_digit_content_length_is_not_trusted(declared: str) ->
         [{"type": "http.request", "body": b"{}"}],
     )
     assert await read_capped_body(request, MIB, _too_large) == b"{}"
+
+
+def test_every_capped_operation_documents_the_413() -> None:
+    from rest.openapi_public import build_public_schema
+
+    paths = build_public_schema(app)["paths"]
+    missing = [
+        f"{method} {route.path}"
+        for route in _body_routes()
+        if route.path.startswith("/api/v1/public/")
+        for method in route.methods
+        if "413" not in paths[route.path][method.lower()]["responses"]
+    ]
+    assert missing == []
+
+
+def test_operations_without_a_body_do_not_gain_a_413() -> None:
+    from rest.openapi_public import build_public_schema
+
+    paths = build_public_schema(app)["paths"]
+    for method, path in [
+        ("get", "/api/v1/public/detectors"),
+        ("delete", "/api/v1/public/detectors/{detector_id}"),
+        ("get", "/api/v1/public/widgets/{widget_id}"),
+    ]:
+        assert "413" not in paths[path][method]["responses"], f"{method} {path}"
