@@ -223,7 +223,7 @@ These get no entry:
 
 If the span's own metadata is not a JSON object, the entry is not added. Either way, the worker logs a warning that names the fields, the span and its trace.
 
-Only traceroot writes this entry. A `traceroot.ignored_usage` key that the span sends itself, as an attribute or in its metadata, is not stored.
+Only traceroot writes this entry. A `traceroot.ignored_usage` attribute that the span sends, or that key at the top level of the span's own metadata, is not stored.
 
 ## Report cost directly
 
