@@ -302,11 +302,21 @@ async function runSingleDetector(params: {
   };
 }
 
+export interface ProcessTraceOptions {
+  /**
+   * False while BullMQ still has an attempt left. A failed span download then
+   * throws so the job is retried with backoff, instead of recording failed
+   * runs. Defaults to true: a caller without a retry behind it records them.
+   */
+  readonly isFinalAttempt?: boolean;
+}
+
 export async function processTrace(
   traceId: string,
   projectId: string,
   detectorIds: string[],
   saveResult?: (result: DetectorRunResult) => Promise<void>,
+  { isFinalAttempt = true }: ProcessTraceOptions = {},
 ): Promise<void> {
   console.log(`[Detector] Processing trace ${traceId} with ${detectorIds.length} detector(s)`);
 
@@ -314,6 +324,13 @@ export async function processTrace(
   try {
     spansJsonl = await downloadSpansJsonl(projectId, traceId);
   } catch (e) {
+    // A backend 5xx, a ClickHouse blip or a timeout clears up on its own. No
+    // detector has run and no model has been called yet, so a retry costs no
+    // inference and writes nothing twice.
+    if (!isFinalAttempt) {
+      console.warn(`[Detector] Failed to download spans for trace ${traceId}; retrying:`, e);
+      throw e;
+    }
     console.error(`[Detector] Failed to download spans for trace ${traceId}:`, e);
     await Promise.allSettled(
       detectorIds.map((detectorId) =>
@@ -563,8 +580,15 @@ export async function handleDetectorRunJob(
   const timeSinceLastSpanMs = await fetchTimeSinceLastSpanMs(projectId, traceId);
 
   if (timeSinceLastSpanMs >= EVALUATOR_DELAY) {
-    await processTrace(traceId, projectId, detectorIds, (result) =>
-      job.updateData({ ...job.data, result }),
+    // attemptsMade counts the attempts already finished, so this one is
+    // attemptsMade + 1. A re-delay above does not consume an attempt.
+    const isFinalAttempt = (job.attemptsMade ?? 0) + 1 >= (job.opts?.attempts ?? 1);
+    await processTrace(
+      traceId,
+      projectId,
+      detectorIds,
+      (result) => job.updateData({ ...job.data, result }),
+      { isFinalAttempt },
     );
     return;
   }
