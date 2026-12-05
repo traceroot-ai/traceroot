@@ -441,12 +441,12 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     # Fields outside the recognized set are never examined below, so without this
     # they vanish without any signal at all — a provider token type we don't model
     # yet (audio, image, a new cache variant) reads as if it was never reported.
-    # Bounded because the payload is client-controlled.
+    # Bounded, in key count and key length, because the payload is client-controlled.
     unrecognized = sorted(k for k in raw if k not in _MANUAL_USAGE_KEYS and k not in expected_keys)
     if unrecognized:
         logger.warning(
             "Manual usage fields %s are not recognized and were ignored; recognized fields are %s",
-            unrecognized[:10],
+            [k[:64] for k in unrecognized[:10]],
             list(_MANUAL_USAGE_KEYS),
         )
     usage: dict[str, int] = {}
