@@ -9,8 +9,9 @@
  * Off unless TRACE_TTL_SCHEDULER_ENABLED is set. One job scheduler with a fixed id,
  * upserted by every replica, so each day's sweep runs once however many detector
  * processes there are, at a fixed time that a restart does not move. A failed sweep
- * is retried with backoff; running it twice is harmless, since the backend skips a
- * table whose earlier delete is still running.
+ * is retried with backoff. Running it twice is harmless: the backend skips a table
+ * whose earlier delete is still running, and a second delete that slips past that
+ * check removes only the rows between the two cutoffs.
  */
 import { Queue, Worker } from "bullmq";
 import { createRedisConnection } from "../queues/detector-run-queue.js";
