@@ -52,12 +52,7 @@ export function fenceExecutorToSession(executor: Executor, sessionId: string): E
     // Providers publish their handles before workspace setup finishes. A later
     // tool must join init rather than use that partially initialized sandbox.
     isReady: () => initializing === null && executor.isReady(),
-    destroy: async () => {
-      // A create still in flight has no handle to destroy yet. Drain it first
-      // so a late create cannot leave an untracked sandbox after teardown.
-      await initializing?.catch(() => {});
-      await executor.destroy();
-    },
+    destroy: () => executor.destroy(),
     cloneRepo: (url, path, options) => executor.cloneRepo(url, path, options),
     ...(executor.hasNativeGit ? { hasNativeGit: () => executor.hasNativeGit!() } : {}),
   };

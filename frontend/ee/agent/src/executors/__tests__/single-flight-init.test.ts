@@ -158,19 +158,6 @@ describe("initialization lifecycle", () => {
     expect(raw.init).toHaveBeenCalledTimes(2);
   });
 
-  it("waits for pending initialization before destroying its sandbox", async () => {
-    const create = deferred();
-    const raw = stubExecutor(() => create.promise);
-    const executor = fenceExecutorToSession(raw, sessionId);
-    const initializing = executor.init();
-    const destroying = executor.destroy();
-    const destroysBeforeCreate = vi.mocked(raw.destroy).mock.calls.length;
-    create.resolve();
-    await Promise.all([initializing, destroying]);
-    expect(destroysBeforeCreate).toBe(0);
-    expect(raw.destroy).toHaveBeenCalledTimes(1);
-  });
-
   it("preserves the deletion fence for concurrent initialization", async () => {
     const raw = stubExecutor(async () => {});
     const executor = fenceExecutorToSession(raw, sessionId);
