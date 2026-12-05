@@ -55,7 +55,19 @@ A rule has a single threshold, between `-1e34` and `1e34`. For two levels, such 
 
 The window is how far back each evaluation looks: **1m**, **5m**, **10m**, **30m**, **1h** or **2h**. The default is **10m**.
 
-The window sets how much recent data each check reads, not how often you are notified. A rule with a `1m` window is checked every minute; every other rule is checked every 5 minutes. Each window ends 30 seconds ago, so spans that arrive late still count.
+The window sets how much recent data each check reads, not how often you are notified. A rule with a `1m` window is checked every minute; every other rule is checked every 5 minutes.
+
+### Which spans a window counts
+
+A completed span belongs to the window in which it **ended**: the window is `[start, end)`, so a span ending exactly at `start` is included and one ending exactly at `end` is excluded. A span that started before the window but finished inside it is counted. This applies to every span measure, including latency, cost, counts, error filters and root-span filters, and to the distinct user/session measures (a trace is counted when one of its spans completes in the window).
+
+Spans are stored only after they end, so a span that runs longer than the window would otherwise never be counted by any evaluation. The 30-second offset between a window's end and the minute boundary is an **ingestion grace**: it gives an export that finishes near the boundary time to be stored before that window is judged. A span stored after its window has been evaluated is not revisited, so arbitrary late arrivals are not supported.
+
+### Maximum span duration
+
+An alert only counts spans that started no more than **1 hour** before the window's start. That bound keeps the ClickHouse scan pruned to a known set of monthly partitions; the query reads the window plus that one-hour lookback (61 minutes for a `1m` rule, 3 hours for a `2h` rule). A span that started earlier than this — even one that ends inside the window — is not counted. Use a wider rule window if you need to observe longer-running work, and note that a `2h` window still cannot count a span that started more than an hour before it began.
+
+The live preview and the Slack **View traces** link use the same end-time window and one-hour lookback as evaluation, so the number that fires is the population you can inspect.
 
 ## Filters
 

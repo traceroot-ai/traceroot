@@ -13,6 +13,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Literal
 
+from rest.services.alert_window import alert_span_time_predicate
 from rest.services.trace_reader import customer_traffic_only, windowed_evaluation_exclusion
 
 FILTER_OPS_STRING = ("=", "contains", "in")
@@ -187,6 +188,112 @@ _TRACES_BASE = f"""
     ) AS sa ON sa.trace_id = t.trace_id
 """
 
+# --- Alert windows -----------------------------------------------------------
+#
+# Alert queries answer a DIFFERENT question from a dashboard tile: which
+# completed spans fall in the window by their END time, subject to an explicit
+# start-time lookback that keeps ClickHouse's partitions and granules prunable.
+# The predicate is shared with the trace-list path so the Slack link shows the
+# population the evaluator measured. Deduplication happens over the whole
+# start-time scan BEFORE the end-time filter: a newer version that moved a
+# span's end out of the window must suppress its older version.
+_ALERT_SPAN_TIME = alert_span_time_predicate()
+
+_ALERT_SPANS_BASE = f"""
+    SELECT
+        name, span_kind, status, error_type, model_name, environment, trace_id,
+        parent_span_id, {_IS_ROOT_EXPR} AS is_root,
+        span_end_time AS event_time,
+        dateDiff('millisecond', span_start_time, span_end_time) AS duration_ms,
+        cost, input_tokens, output_tokens, total_tokens,
+        if(duration_ms > 0, total_tokens * 1000 / duration_ms, NULL) AS tokens_per_second,
+        {_CACHE_READ_TOKENS_EXPR} AS cache_read_tokens,
+        {_CACHE_WRITE_TOKENS_EXPR} AS cache_write_tokens
+        {KEYED_COLUMN_SLOT}
+    FROM (
+        SELECT
+            span_id, trace_id, parent_span_id, name, span_kind, status, error_type, model_name,
+            environment, span_start_time, span_end_time, cost, input_tokens, output_tokens,
+            total_tokens, usage_details
+            {KEYED_COLUMN_SLOT}
+        FROM spans
+        WHERE project_id = {{project_id:String}}
+          AND {customer_traffic_only()}
+          AND {_NOT_EVALUATION}
+          AND span_start_time >= {{scan_start_time:DateTime64(3)}}
+          AND span_start_time < {{end_time:DateTime64(3)}}
+        ORDER BY ch_update_time DESC
+        LIMIT 1 BY project_id, trace_id, span_id
+    )
+    WHERE {_ALERT_SPAN_TIME}
+"""
+
+# The trace-level distinct-count measures are trace-grain, but they still have
+# to count traces whose *spans completed* in the window. Traces are bounded by
+# the same lookback on trace_start_time (their partition key), and the INNER
+# JOIN keeps only traces with a matching span; every joined measure is computed
+# over exactly those spans, bucketed by their end time.
+_ALERT_TRACES_BASE = f"""
+    SELECT
+        t.name AS name, t.user_id AS user_id,
+        t.session_id AS session_id, t.environment AS environment,
+        sa.event_time AS event_time,
+        sa.duration_ms AS duration_ms,
+        sa.error_count AS error_count,
+        sa.total_cost AS cost,
+        sa.input_tokens AS input_tokens,
+        sa.output_tokens AS output_tokens,
+        sa.total_tokens AS total_tokens,
+        sa.cache_read_tokens AS cache_read_tokens,
+        sa.cache_write_tokens AS cache_write_tokens
+    FROM (
+        SELECT
+            trace_id, name, user_id, session_id, environment, trace_start_time
+        FROM traces
+        WHERE project_id = {{project_id:String}}
+          AND {customer_traffic_only()}
+          AND {_NOT_EVALUATION}
+          AND trace_start_time >= {{scan_start_time:DateTime64(3)}}
+          AND trace_start_time < {{end_time:DateTime64(3)}}
+        ORDER BY ch_update_time DESC
+        LIMIT 1 BY project_id, trace_id
+    ) AS t
+    INNER JOIN (
+        SELECT
+            trace_id,
+            max(span_end_time) AS event_time,
+            if(
+                min(span_start_time) IS NOT NULL AND max(span_end_time) IS NOT NULL,
+                dateDiff('millisecond', min(span_start_time), max(span_end_time)),
+                NULL
+            ) AS duration_ms,
+            countIf(status = 'ERROR') AS error_count,
+            sum(cost) AS total_cost,
+            sum(input_tokens) AS input_tokens,
+            sum(output_tokens) AS output_tokens,
+            sum(total_tokens) AS total_tokens,
+            sum(cache_read_tokens) AS cache_read_tokens,
+            sum(cache_write_tokens) AS cache_write_tokens
+        FROM (
+            SELECT
+                trace_id, span_id, status, span_start_time, span_end_time, cost,
+                input_tokens, output_tokens, total_tokens,
+                {_CACHE_READ_TOKENS_EXPR} AS cache_read_tokens,
+                {_CACHE_WRITE_TOKENS_EXPR} AS cache_write_tokens
+            FROM spans
+            WHERE project_id = {{project_id:String}}
+              AND {customer_traffic_only()}
+              AND {_NOT_EVALUATION}
+              AND span_start_time >= {{scan_start_time:DateTime64(3)}}
+              AND span_start_time < {{end_time:DateTime64(3)}}
+            ORDER BY ch_update_time DESC
+            LIMIT 1 BY project_id, trace_id, span_id
+        )
+        WHERE {_ALERT_SPAN_TIME}
+        GROUP BY trace_id
+    ) AS sa ON sa.trace_id = t.trace_id
+"""
+
 
 def _string_dim(expr: str, label: str) -> FieldDef:
     return FieldDef(
@@ -325,6 +432,15 @@ REGISTRY: dict[str, ViewDef] = {
             "error_count": _number_measure("error_count", "Errors"),
         },
     ),
+}
+
+# Same field registry, alert time semantics. Only the base relations differ, so
+# a field or aggregation accepted by the builder is accepted by an alert and
+# compiles to the identical expression. Kept out of ``registry_schema()``: the
+# builder's published schema still describes dashboard widgets only.
+ALERT_REGISTRY: dict[str, ViewDef] = {
+    "spans": ViewDef(base_sql=_ALERT_SPANS_BASE, fields=REGISTRY["spans"].fields),
+    "traces": ViewDef(base_sql=_ALERT_TRACES_BASE, fields=REGISTRY["traces"].fields),
 }
 
 

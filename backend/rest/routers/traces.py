@@ -112,6 +112,13 @@ async def list_traces(
         description="Include traces produced by offline-evaluation runs, "
         "which are excluded by default.",
     ),
+    span_time_basis: Literal["span_start", "span_end"] = Query(
+        "span_start",
+        description="How start_after/end_before select traces. 'span_start' (default) "
+        "selects traces by trace start time. 'span_end' selects traces with a "
+        "completed span in the window, as alert evaluation does; both bounds "
+        "are then required.",
+    ),
 ):
     """List traces for a project with pagination and filtering.
 
@@ -125,6 +132,11 @@ async def list_traces(
     """
     # Parse + validate filters before the DB try-block so a bad predicate surfaces as a
     # 422 rather than being swallowed by the broad 500 handler below.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     try:
         parsed_filters = parse_filters_param(filters, allow_label=True)
@@ -162,6 +174,8 @@ async def list_traces(
         "filters": parsed_filters,
         "include_evaluations": include_evaluations,
     }
+    if span_time_basis != "span_start":
+        scope["span_time_basis"] = span_time_basis
     try:
         service = get_trace_reader_service()
         if label is not None:

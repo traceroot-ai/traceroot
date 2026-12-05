@@ -4,9 +4,15 @@ import math
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+from rest.services.alert_window import (
+    ALERT_SPAN_WINDOW,
+    MAX_ALERT_SPAN_LOOKBACK,
+    alert_span_time_predicate,
+)
 from rest.services.filters.translate import Predicate, build_conditions
 from rest.sql_utils import escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
@@ -674,8 +680,16 @@ class TraceReaderService:
         filters: list[Predicate] | None,
         include_evaluations: bool,
         source_predicate: str,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
     ) -> tuple[str, dict]:
-        """Build the shared scope for trace rows, totals, and labeled candidate IDs."""
+        """Build the shared scope for trace rows, totals, and labeled candidate IDs.
+
+        ``span_time_basis="span_end"`` is used only by the Slack alert trace
+        link: ``start_after``/``end_before`` then describe the evaluated window
+        in terms of when spans COMPLETED, and the trace-row semi-join plus every
+        filter semi-join project onto that one population. It is appended to the
+        shared conditions, so page and count stay consistent.
+        """
         # Build WHERE conditions
         conditions = ["t.project_id = {project_id:String}"]
         # Detector self-traces are internal telemetry; the customer trace list
@@ -696,14 +710,36 @@ class TraceReaderService:
             params["trace_ids"] = list(trace_ids)
 
         # Date range filtering (convert to UTC naive datetime for ClickHouse)
-        if start_after is not None:
-            conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
-            params["start_after"] = to_utc_naive(start_after)
-
+        normalized_start = to_utc_naive(start_after) if start_after is not None else None
         normalized_end = to_utc_naive(end_before) if end_before is not None else None
-        if normalized_end is not None:
-            conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
+        if span_time_basis == "span_end":
+            if normalized_start is None or normalized_end is None:
+                raise ValueError("span_end time basis requires both start_after and end_before")
+            # The window bounds a span's END, not the trace's start. The router
+            # requires both edges for this mode. Trace rows qualify through a
+            # deduped span semi-join; its start-time bounds keep monthly
+            # partitions prunable, and the shared predicate selects the end.
+            params[ALERT_SPAN_WINDOW] = "span_end"
+            params["start_after"] = normalized_start
             params["end_before"] = normalized_end
+            params["scan_start_time"] = normalized_start - MAX_ALERT_SPAN_LOOKBACK
+            conditions.append(
+                "t.trace_id IN (SELECT trace_id FROM ("
+                "SELECT trace_id, span_start_time, span_end_time FROM spans "
+                f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only()} "
+                "AND span_start_time >= {scan_start_time:DateTime64(3)} "
+                "AND span_start_time < {end_before:DateTime64(3)} "
+                "ORDER BY ch_update_time DESC "
+                "LIMIT 1 BY project_id, trace_id, span_id"
+                f") WHERE {alert_span_time_predicate(start_param='start_after', end_param='end_before')})"
+            )
+        else:
+            if normalized_start is not None:
+                conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
+                params["start_after"] = normalized_start
+            if normalized_end is not None:
+                conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
+                params["end_before"] = normalized_end
 
         # Multi-field keyword search (trace_id, name, session_id, user_id)
         if search_query:
@@ -750,6 +786,7 @@ class TraceReaderService:
         search_query: str | None,
         filters: list[Predicate],
         include_evaluations: bool,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
     ) -> list[str]:
         """Apply the list scope to a bounded candidate batch without loading trace contents."""
         where_clause, params = self._trace_list_where(
@@ -763,6 +800,7 @@ class TraceReaderService:
             filters,
             include_evaluations,
             customer_traffic_only("t"),
+            span_time_basis,
         )
         rows = self._client.query(
             f"SELECT DISTINCT t.trace_id FROM traces AS t WHERE {where_clause}",
@@ -784,6 +822,7 @@ class TraceReaderService:
         search_query: str | None = None,
         filters: list[Predicate] | None = None,
         include_evaluations: bool = False,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
     ) -> dict:
         """List traces with aggregated metrics from spans.
 
@@ -811,6 +850,7 @@ class TraceReaderService:
             filters,
             include_evaluations,
             customer_traffic_only("t"),
+            span_time_basis,
         )
         params.update(limit=limit, offset=offset)
 

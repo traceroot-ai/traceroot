@@ -23,6 +23,10 @@ from typing import Any, NoReturn
 
 from pydantic import BaseModel, ValidationError
 
+from rest.services.alert_window import (
+    ALERT_SPAN_WINDOW,
+    alert_span_time_predicate,
+)
 from rest.services.filters.columns import (
     LABEL_FILTER_COLUMN,
     FilterColumn,
@@ -277,6 +281,16 @@ def _span_time_bound(params: dict) -> str:
     isn't dropped, which would false-negative an otherwise-matching in-window trace. Still
     prunes monthly partitions. Emitted only when the caller has bound ``start_after``.
     """
+    if params.get(ALERT_SPAN_WINDOW) == "span_end":
+        # Inside the pre-dedup scan we bound only span_start_time so partitions
+        # and the start-time projection prune while every version of each span
+        # still reaches LIMIT 1 BY. The span_end_time window check runs in
+        # _span_semijoin AFTER deduplication so a replacement moving a span out
+        # of the window suppresses its stale in-window version.
+        return (
+            " AND span_start_time >= {scan_start_time:DateTime64(3)}"
+            " AND span_start_time < {end_before:DateTime64(3)}"
+        )
     if "start_after" in params:
         return (
             " AND span_start_time >= "
@@ -310,7 +324,9 @@ def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str
     """
     # dict.fromkeys dedups with stable order: a caller's value column may repeat the
     # structural keys or another predicate's column.
-    projection = dict.fromkeys(("project_id", "trace_id", "span_id", *value_columns))
+    end_window = params.get(ALERT_SPAN_WINDOW) == "span_end"
+    window_cols = ("span_start_time", "span_end_time") if end_window else ()
+    projection = dict.fromkeys(("project_id", "trace_id", "span_id", *window_cols, *value_columns))
     inner = (
         f"SELECT {', '.join(projection)} "
         "FROM spans "
@@ -318,7 +334,13 @@ def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str
         "ORDER BY ch_update_time DESC "
         "LIMIT 1 BY project_id, trace_id, span_id"
     )
-    return f"t.trace_id IN (SELECT trace_id FROM ({inner}) {tail})"
+    relation = (
+        f"SELECT * FROM ({inner}) "
+        f"WHERE {alert_span_time_predicate(start_param='start_after', end_param='end_before')}"
+        if end_window
+        else inner
+    )
+    return f"t.trace_id IN (SELECT trace_id FROM ({relation}) {tail})"
 
 
 def _membership_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:

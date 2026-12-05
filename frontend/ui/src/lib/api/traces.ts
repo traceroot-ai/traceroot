@@ -28,6 +28,7 @@ export async function getTraces(
   if (options.end_before) params.set("end_before", options.end_before);
   if (options.search_query) params.set("search_query", options.search_query);
   if (options.include_evaluations) params.set("include_evaluations", "true");
+  if (options.span_time_basis) params.set("span_time_basis", options.span_time_basis);
   const filtersParam = serializeFiltersParam(options.filters);
   if (filtersParam) params.set("filters", filtersParam);
 

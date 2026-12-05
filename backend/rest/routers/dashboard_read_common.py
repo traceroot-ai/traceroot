@@ -322,6 +322,7 @@ async def run_widget_query_page(
             start_time=start,
             end_time=end,
             bucket_seconds=body.bucket_seconds,
+            time_basis=body.time_basis,
         )
     except WidgetSpecError as e:
         raise HTTPException(

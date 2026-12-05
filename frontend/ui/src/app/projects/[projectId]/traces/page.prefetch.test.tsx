@@ -98,7 +98,21 @@ describe("TracesPage prefetch wiring", () => {
     render(<TracesPage />, { wrapper: Wrapper });
     fireEvent.mouseEnter(screen.getByRole("button", { name: /next page/i }));
     expect(prefetch).toHaveBeenCalledWith(
-      expect.objectContaining({ page: 4, limit: 50, start_after: "S" }),
+      expect.objectContaining({ page: 4, limit: 50, start_after: "S", span_time_basis: undefined }),
+    );
+  });
+
+  it("threads span_time_basis=span_end into prefetch when opened from an alert link", () => {
+    searchParamsValue = "span_time_basis=end";
+    render(<TracesPage />, { wrapper: Wrapper });
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /next page/i }));
+    expect(prefetch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 4,
+        limit: 50,
+        start_after: "S",
+        span_time_basis: "span_end",
+      }),
     );
   });
 

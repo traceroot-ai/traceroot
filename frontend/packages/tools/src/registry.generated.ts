@@ -2242,11 +2242,18 @@ export const REGISTRY: readonly RegistryEntry[] = [
           format: "date-time",
           type: "string",
         },
+        time_basis: {
+          default: "span_start",
+          description:
+            "span_start (default) buckets spans by their start time, as dashboards do. span_end buckets by end time with a bounded start-time scan lookback, matching alert evaluation and its live preview.",
+          enum: ["span_start", "span_end"],
+          type: "string",
+        },
       },
       required: ["spec"],
       additionalProperties: false,
     },
-    bodyParams: ["bucket_seconds", "end_time", "range", "spec", "start_time"],
+    bodyParams: ["bucket_seconds", "end_time", "range", "spec", "start_time", "time_basis"],
     policy: {
       approvalClass: "none",
       minRole: "VIEWER",

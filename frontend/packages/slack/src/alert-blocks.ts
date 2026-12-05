@@ -74,7 +74,11 @@ export function alertTracesUrl(
   let query =
     `date_filter=custom` +
     `&start=${encodeURIComponent(windowStart.toISOString())}` +
-    `&end=${encodeURIComponent(windowEnd.toISOString())}`;
+    `&end=${encodeURIComponent(windowEnd.toISOString())}` +
+    // Without this the trace list would select by trace START time and show
+    // traces the alert never measured (or miss ones whose span ended in the
+    // window but started before it).
+    `&span_time_basis=end`;
   const predicates = alertFiltersToTracePredicates(filters);
   if (predicates.length > 0) {
     query += `&filters=${encodeURIComponent(JSON.stringify(predicates))}`;
