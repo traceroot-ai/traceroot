@@ -1435,3 +1435,206 @@ def test_the_set_is_the_users_traces_stored_when_the_first_tick_fixes_the_reques
     for (meter, _source, _hour), (quantity, _state) in _records(scene.conn, request_id).items():
         recorded[meter] += quantity
     assert dict(recorded) == {"traces": 1, "spans": 1}
+
+
+# ---------------------------------------------------------------------------
+# Agent traces first stored after the count
+# ---------------------------------------------------------------------------
+
+
+def _attempt_trace(finding: str, attempt: int) -> str:
+    """An RCA attempt's trace id (executionTraceId in frontend/packages/core/src/rca-executions.ts)."""
+    if attempt == 1:
+        return finding.replace("-", "")
+    return hashlib.sha256(f"{finding}:{attempt}".encode()).hexdigest()[:32]
+
+
+def _store_agent_trace(scene: Scene, trace_id: str, at: datetime | None = None) -> None:
+    """An agent trace with one span, exported to the project at ``at`` (default: now)."""
+    at = at or datetime.now(UTC)
+    _insert(scene.admin, "traces", [_trace_row(scene.project, trace_id, at, source="agent")])
+    _insert(
+        scene.admin,
+        "spans",
+        [_span_row(scene.project, f"{trace_id}-s0", trace_id, at, source="agent")],
+    )
+
+
+def _seed_rca_run_once(scene: Scene, trace: str, finding: str, status: str) -> str:
+    """The user's trace, a finding on it, and the finding's RCA, run once long ago with its
+    agent trace and its session. Returns the session id."""
+    p, first, session = scene.project, _attempt_trace(finding, 1), f"s1-{finding}"
+    _seed_user_trace(scene.admin, p, trace, "u-agent")
+    _insert(
+        scene.admin,
+        "detector_runs",
+        [_run_row(p, str(uuid.uuid4()), trace, "det", finding=finding)],
+    )
+    _insert(scene.admin, "detector_findings", [_finding_row(p, finding, trace)])
+    _store_agent_trace(scene, first, T0)
+    with scene.conn.cursor() as cur:
+        _pg_insert(
+            cur,
+            "detector_rcas",
+            id=f"rca-{finding}",
+            finding_id=finding,
+            project_id=p,
+            status=status,
+            create_time=to_utc_naive(T0),
+        )
+        _pg_insert(
+            cur,
+            "detector_rca_executions",
+            id=f"exec1-{finding}",
+            finding_id=finding,
+            project_id=p,
+            attempt=1,
+            trace_id=first,
+            trace_status="available",
+            started_at=to_utc_naive(T0),
+        )
+        _pg_insert(
+            cur,
+            "ai_sessions",
+            id=session,
+            project_id=p,
+            workspace_id=scene.workspace,
+            execution_id=f"exec1-{finding}",
+        )
+    return session
+
+
+def _assert_records_hold_only_the_count(conn, request_id: str, counted: dict) -> None:
+    """The traces added after the count were never recorded: the records are what the count
+    saw, plus the RCA runs the Postgres step records, and every one is applied."""
+    records = _records(conn, request_id)
+    assert {k: q for k, (q, _s) in records.items() if k[0] != "rca_runs"} == {
+        k: q for k, (q, _s) in counted.items()
+    }
+    assert {s for _q, s in records.values()} == {"applied"}
+
+
+def test_an_rca_attempt_started_during_the_count_goes_with_its_agent_trace(scene, monkeypatch):
+    """The RCA worker checks for a deletion request holding the finding, then allocates an
+    attempt. A job whose check runs before the count commits, and whose attempt is allocated
+    after the count read the attempts, is neither skipped nor in the counted set."""
+    p, trace, finding = scene.project, f"{scene.project}-t", str(uuid.uuid4())
+    first, second = _attempt_trace(finding, 1), _attempt_trace(finding, 2)
+    _seed_rca_run_once(scene, trace, finding, status="failed")
+    request_id = _request(scene.conn, scene.workspace, p, "u-agent")
+    assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "fixed"
+
+    # The worker, on its own connection, between the count's read of the attempts and its
+    # commit (the count runs _event_records in between): isFindingDeleted, then
+    # allocateExecution and markFindingRunningIfLatest.
+    job = psycopg2.connect(DATABASE_URL)
+    held: list = []
+    count_records = trace_deletion._event_records
+
+    def rca_job_starts(ch, project_id, ids):
+        with job, job.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM trace_deletions WHERE project_id = %s AND %s = ANY(finding_ids)",
+                (p, finding),
+            )
+            held.extend(cur.fetchall())
+            cur.execute("SELECT id FROM detector_rcas WHERE finding_id = %s FOR UPDATE", (finding,))
+            _pg_insert(
+                cur,
+                "detector_rca_executions",
+                id=f"exec2-{finding}",
+                finding_id=finding,
+                project_id=p,
+                attempt=2,
+                trace_id=second,
+                trace_status="pending",
+            )
+            cur.execute(
+                "UPDATE detector_rcas SET status = 'running' WHERE finding_id = %s", (finding,)
+            )
+        return count_records(ch, project_id, ids)
+
+    try:
+        monkeypatch.setattr(trace_deletion, "_event_records", rca_job_starts)
+        assert _step(tick(scene.ch, now=SETTLED_AT), request_id) == "counted"
+        monkeypatch.setattr(trace_deletion, "_event_records", count_records)
+        assert held == []
+        assert second not in _request_row(scene.conn, request_id)["trace_ids"]
+        counted = _records(scene.conn, request_id)
+
+        # Attempt 2 runs and exports its agent trace; the Postgres step waits for it.
+        _store_agent_trace(scene, second)
+        steps = []
+        for _ in range(MAX_TICKS):
+            steps.append(_step(tick(scene.ch, now=SETTLED_AT), request_id))
+            if steps[-1] == "deferred":
+                break
+            time.sleep(TICK_PAUSE_S)
+        assert steps[-1] == "deferred", steps
+        with job, job.cursor() as cur:
+            cur.execute(
+                "UPDATE detector_rca_executions SET trace_status = 'available', "
+                "finished_at = now() WHERE id = %s",
+                (f"exec2-{finding}",),
+            )
+            cur.execute(
+                "UPDATE detector_rcas SET status = 'done', completed_at = now() "
+                "WHERE finding_id = %s",
+                (finding,),
+            )
+    finally:
+        job.close()
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    assert second in _request_row(scene.conn, request_id)["trace_ids"]
+    assert _rca_count(scene.conn, finding) == 0
+    _assert_records_hold_only_the_count(scene.conn, request_id, counted)
+    left = {
+        (t, table): _rows_left(scene.admin, p, table, [t])
+        for t in (trace, first, second)
+        for table in ("traces", "spans")
+    }
+    assert left == dict.fromkeys(left, 0)
+
+
+def test_a_follow_up_turn_written_after_the_count_goes_with_its_agent_trace(scene):
+    """The Postgres step reads the turn's trace id before it blanks the session's messages."""
+    p, trace, finding = scene.project, f"{scene.project}-t", str(uuid.uuid4())
+    first, follow_up = _attempt_trace(finding, 1), uuid.uuid4().hex
+    session = _seed_rca_run_once(scene, trace, finding, status="done")
+    request_id = _request(scene.conn, scene.workspace, p, "u-agent")
+    steps = [_step(tick(scene.ch, now=SETTLED_AT), request_id) for _ in range(2)]
+    assert steps == ["fixed", "counted"]
+    counted = _records(scene.conn, request_id)
+
+    # A follow-up turn in the RCA's session: its answer, then its agent trace.
+    with scene.conn.cursor() as cur:
+        _pg_insert(
+            cur,
+            "ai_messages",
+            id=f"m-{follow_up}",
+            workspace_id=scene.workspace,
+            session_id=session,
+            kind="rca",
+            turn_kind="rca_followup",
+            role="assistant",
+            content="The upstream service was slow.",
+            metadata=Json({"traceId": follow_up}),
+            model="test-model",
+            provider="test-provider",
+            is_byok=False,
+        )
+    _store_agent_trace(scene, follow_up)
+    _run_until_done(scene.ch, scene.conn, [request_id], SETTLED_AT)
+
+    assert follow_up in _request_row(scene.conn, request_id)["trace_ids"]
+    _assert_records_hold_only_the_count(scene.conn, request_id, counted)
+    with scene.conn.cursor() as cur:
+        cur.execute("SELECT content, metadata FROM ai_messages WHERE session_id = %s", (session,))
+        assert cur.fetchall() == [("", None)]
+    left = {
+        (t, table): _rows_left(scene.admin, p, table, [t])
+        for t in (trace, first, follow_up)
+        for table in ("traces", "spans")
+    }
+    assert left == dict.fromkeys(left, 0)

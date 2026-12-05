@@ -6,7 +6,9 @@ inserted without a snapshot takes it when a tick first picks it up. To that the 
 adds the agent traces derived from them: each detector run's (its run id without
 dashes), each RCA's (``detector_rca_executions.trace_id``, or the finding id without
 dashes for an RCA that has none), and each turn in those RCA sessions
-(``ai_messages.metadata.traceId``).
+(``ai_messages.metadata.traceId``). It reads the RCAs' when it counts and again at the
+Postgres step, which adds those first stored in between: an RCA attempt that started
+while the count ran, or a turn since.
 
 Billing recounts usage every hour from the rows still stored, so before anything is
 deleted the job records what billing would have counted for the rows it removes, per
@@ -35,7 +37,8 @@ and ``signal_assignments`` last. Until the Postgres step, a table is done once t
 the count saw are gone; from then on, every row of the set written up to that step must
 be gone too, so a row outlives the request only if it is written after the Postgres
 step. A row written between the count and that step is deleted without being recorded,
-which can only lower billed usage. For a trace two requests share, that window runs
+which can only lower billed usage, and so is an RCA agent trace the Postgres step adds.
+For a trace two requests share, that window runs
 from the first request's count to the later Postgres step of the two, since only the
 first to count records the trace.
 
@@ -424,25 +427,39 @@ def _derived(
     findings = sorted(finding_ids)
 
     with conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT trace_id FROM detector_rca_executions "
-            "WHERE project_id = %s AND finding_id = ANY(%s)",
-            (project_id, findings),
-        )
-        rca_traces = {row[0] for row in cur.fetchall()}
-        cur.execute(
-            "SELECT finding_id FROM detector_rcas WHERE project_id = %s AND finding_id = ANY(%s)",
-            (project_id, findings),
-        )
-        rca_traces.update(row[0].replace("-", "") for row in cur.fetchall())
-        sessions = _rca_sessions(cur, project_id, findings)
-        cur.execute(
-            "SELECT DISTINCT metadata->>'traceId' FROM ai_messages "
-            "WHERE session_id = ANY(%s) AND metadata ? 'traceId'",
-            (sessions,),
-        )
-        follow_ups = {row[0] for row in cur.fetchall() if row[0]}
-    return run_traces | rca_traces | follow_ups, findings, sessions
+        rca_traces, sessions = _rca_traces(cur, project_id, findings)
+    return run_traces | rca_traces, findings, sessions
+
+
+def _rca_traces(cur, project_id: str, finding_ids: list[str]) -> tuple[set[str], list[str]]:
+    """The agent traces of these findings' RCAs, with the RCA sessions.
+
+    Each attempt's trace (``detector_rca_executions.trace_id``, or the finding id without
+    dashes for an RCA that has none) and each turn in those sessions
+    (``ai_messages.metadata.traceId``). Read the turns before the sessions are blanked.
+
+    Returns:
+        tuple[set[str], list[str]]: The trace ids and the session ids.
+    """
+    cur.execute(
+        "SELECT trace_id FROM detector_rca_executions "
+        "WHERE project_id = %s AND finding_id = ANY(%s)",
+        (project_id, finding_ids),
+    )
+    traces = {row[0] for row in cur.fetchall()}
+    cur.execute(
+        "SELECT finding_id FROM detector_rcas WHERE project_id = %s AND finding_id = ANY(%s)",
+        (project_id, finding_ids),
+    )
+    traces.update(row[0].replace("-", "") for row in cur.fetchall())
+    sessions = _rca_sessions(cur, project_id, finding_ids)
+    cur.execute(
+        "SELECT DISTINCT metadata->>'traceId' FROM ai_messages "
+        "WHERE session_id = ANY(%s) AND metadata ? 'traceId'",
+        (sessions,),
+    )
+    traces.update(row[0] for row in cur.fetchall() if row[0])
+    return traces, sessions
 
 
 def _held_by_counted(conn, r: Request) -> set[str]:
@@ -637,6 +654,10 @@ def _delete(conn, ch: ClickHouseClient, r: Request, now: datetime, busy, submitt
 def _delete_postgres(conn, r: Request, now: datetime) -> bool:
     """Delete the set's RCAs, signal hits and labels, and blank its RCA sessions.
 
+    It also adds to the set the agent traces of those RCAs first stored since the count:
+    an attempt that started while the count ran, and turns in their sessions. From the
+    next tick they are deleted like the rest, unrecorded, which can only lower billed usage.
+
     Returns:
         bool: False, with nothing changed, while an RCA of the set may still be written.
     """
@@ -657,7 +678,11 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
             conn.rollback()
             logger.info("trace deletion %s waits for an RCA of its traces to finish", r.id)
             return False
-        sessions = sorted(set(r.session_ids) | set(_rca_sessions(cur, r.project_id, finding_ids)))
+        # With the RCA rows locked, none of them can allocate an attempt until this commits;
+        # the turns' trace ids are read here, before their messages are blanked below.
+        rca_traces, rca_sessions = _rca_traces(cur, r.project_id, finding_ids)
+        trace_ids = sorted(set(r.trace_ids) | rca_traces)
+        sessions = sorted(set(r.session_ids) | set(rca_sessions))
 
         cur.execute(
             "SELECT date_trunc('hour', create_time), count(*) FROM detector_rcas "
@@ -706,11 +731,12 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
         # row of the set written up to this time must be gone before the request is done.
         postgres_at = _naive(max(now, datetime.now(UTC)))
         cur.execute(
-            "UPDATE trace_deletions SET postgres_at=%s, finding_ids=%s, session_ids=%s, "
-            "update_time=%s WHERE id=%s",
-            (postgres_at, finding_ids, sessions, postgres_at, r.id),
+            "UPDATE trace_deletions SET postgres_at=%s, trace_ids=%s, finding_ids=%s, "
+            "session_ids=%s, update_time=%s WHERE id=%s",
+            (postgres_at, trace_ids, finding_ids, sessions, postgres_at, r.id),
         )
-    r.postgres_at, r.finding_ids, r.session_ids = postgres_at, finding_ids, sessions
+    r.postgres_at, r.trace_ids = postgres_at, trace_ids
+    r.finding_ids, r.session_ids = finding_ids, sessions
     logger.info(
         "trace deletion %s deleted %d RCAs, %d signal hits and %d labels, "
         "and blanked %d RCA sessions",
