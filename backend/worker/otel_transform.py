@@ -514,16 +514,37 @@ def parse_input_is_net(
     return None
 
 
+def uncovered_manual_usage(manual_usage: dict[str, int], counts: dict[str, Any]) -> dict[str, int]:
+    """The manual dict's positive fields that the instrumentor's counts don't cover.
+
+    When the instrumentor's counts are used, a field it reported with the same
+    count is covered, not ignored, so duplicate representations stay quiet.
+
+    Args:
+        manual_usage (dict[str, int]): The parsed manual usage dict.
+        counts (dict[str, Any]): The instrumentor's value for each of
+            ``_MANUAL_USAGE_KEYS``, None where it reported none.
+
+    Returns:
+        dict[str, int]: The positive fields that are not covered.
+    """
+    instrumented = counts["input_tokens"] is not None or counts["output_tokens"] is not None
+    return {
+        k: v
+        for k, v in manual_usage.items()
+        if v > 0 and not (instrumented and int_or_zero(counts[k]) == v)
+    }
+
+
 def manual_cache_supplement(
     manual_usage: dict[str, int], counts: dict[str, Any], input_is_net: bool | None
 ) -> tuple[dict[str, int], str]:
     """Choose the manual dict's cache counts to price next to instrumentor counts.
 
     The instrumentor's input and output are kept. The dict's positive cache
-    counts are used as one group, and only when every check below passes. A
-    count the attributes report with the same value is covered, as in
-    ``ignored_manual_usage``, and is left out of the group. The first check
-    that fails names the reason:
+    counts that are not covered (``uncovered_manual_usage``) are used as one
+    group, and only when every check below passes. The first check that fails
+    names the reason:
 
     1. ``no_input_count``: the span has no input attribute.
     2. ``instrumentation_cache_present``: the span has a cache attribute, an
@@ -538,8 +559,7 @@ def manual_cache_supplement(
     6. ``cache_exceeds_gross_input``: input declared gross is smaller than the
        cache reads and writes.
 
-    An empty group gets ``usage_totals_conflict`` when check 3 fails, and the
-    fallback reason otherwise.
+    An empty group gets only checks 3 and 1, in that order.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
@@ -549,15 +569,11 @@ def manual_cache_supplement(
 
     Returns:
         tuple[dict[str, int], str]: The cache counts to price (empty when none),
-            and the reason for the dict's fields that are not used. When no check
-            fails it is the fallback: ``no_input_count`` on a span with no input
-            attribute, else ``instrumentation_counts_used``.
+            and the reason for the dict's fields that are not used: the first
+            failing check's, else ``instrumentation_counts_used``.
     """
-    cache = {
-        k: v
-        for k in _MANUAL_CACHE_KEYS
-        if (v := manual_usage.get(k)) and int_or_zero(counts[k]) != v
-    }
+    uncovered = uncovered_manual_usage(manual_usage, counts)
+    cache = {k: v for k, v in uncovered.items() if k in _MANUAL_CACHE_KEYS}
     # A missing input attribute is no_input_count, so the dict's input is
     # compared only with an attribute.
     totals_conflict = any(
@@ -594,10 +610,8 @@ def ignored_manual_usage(
 ) -> dict[str, Any] | None:
     """Describe the manual usage fields a span reported that were not used.
 
-    A field is listed when it is positive and was not used. When the
-    instrumentor's counts are used, a field it reported with the same count is
-    covered, not ignored, so duplicate representations stay quiet. No values
-    are kept.
+    A field is listed when it is positive, not covered
+    (``uncovered_manual_usage``) and not used. No values are kept.
 
     Args:
         manual_usage (dict[str, int]): The parsed manual usage dict.
@@ -611,12 +625,7 @@ def ignored_manual_usage(
         dict[str, Any] | None: ``{"fields": [...], "reason": ...}``, or None
             when nothing was ignored.
     """
-    instrumented = counts["input_tokens"] is not None or counts["output_tokens"] is not None
-    fields = sorted(
-        k
-        for k, v in manual_usage.items()
-        if v > 0 and k not in used and not (instrumented and int_or_zero(counts[k]) == v)
-    )
+    fields = sorted(k for k in uncovered_manual_usage(manual_usage, counts) if k not in used)
     if not fields:
         return None
     return {"fields": fields, "reason": reason}
