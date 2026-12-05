@@ -48,6 +48,14 @@ vi.mock("../executors/index.js", () => ({
 }));
 vi.mock("../tools/index.js", () => ({ createTools: () => [] }));
 vi.mock("../prompts/system.js", () => ({ getSystemPrompt: () => "" }));
+vi.mock("../caller-access.js", () => ({
+  resolveCallerAccess: async () => ({
+    readOnly: false,
+    role: "MEMBER",
+    isDemoViewer: false,
+    confirmed: true,
+  }),
+}));
 
 import { app } from "../index.js";
 

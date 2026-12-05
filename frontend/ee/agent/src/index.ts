@@ -27,7 +27,13 @@ import {
   requireInternalSecret,
 } from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
-import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
+import {
+  claimRun,
+  hasActiveRun,
+  releaseRun,
+  runAgentStream,
+  waitForRunToSettle,
+} from "./run-stream.js";
 import {
   isAgentTraceEnabled,
   turnTraceId,
@@ -49,7 +55,9 @@ import {
   clearSessionDeleted,
   fenceExecutorToSession,
   markSessionDeleted,
+  revokeExecutor,
 } from "./executors/deleted-session-fence.js";
+import { resolveCallerAccess } from "./caller-access.js";
 import { createTools } from "./tools/index.js";
 import {
   closePreviousListener,
@@ -229,6 +237,30 @@ app.route("/", decisionsRoute);
 // One Loop run's agent turn, called by the worker that owns the run
 app.route("/", loopRunRoute);
 
+const DOWNGRADED_SANDBOX_REASON =
+  "Workspace permissions changed to read-only; stopping active turn and releasing write sandbox.";
+const UNCONFIRMED_ACCESS_REASON =
+  "Could not verify your workspace permissions right now; this action was blocked. The sandbox and your work are kept. Please retry.";
+
+async function revokeWriteSessionSandbox(
+  sessionId: string,
+  options: { waitForSettle: boolean },
+): Promise<void> {
+  const existing = sessionExecutors.peek(sessionId);
+  if (existing) {
+    revokeExecutor(existing);
+  }
+  if (hasActiveRun(sessionId)) {
+    abortSessionRun(sessionId);
+    pendingDecisions.releaseSession(sessionId, DOWNGRADED_SANDBOX_REASON);
+    if (options.waitForSettle) {
+      await waitForRunToSettle(sessionId);
+    }
+  }
+  await sessionExecutors.release(sessionId);
+  removeAgent(sessionId);
+}
+
 // Message route — SSE streaming via agent runner
 app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
   const projectId = c.req.param("projectId");
@@ -272,58 +304,114 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
-  const systemPrompt = getSystemPrompt({
-    projectId: ownedSession.projectId,
-    traceId: body.traceId,
-    traceSessionId: body.traceSessionId,
-    // The same window the read tools default to, stated in the prompt so the
-    // model can tell whether omitting it actually answers the question.
-    window,
-  });
-
-  // Get or create executor for this session (lazy — not initialized until tool
-  // use). This also marks the session as active for the idle sweep.
-  const executor = sessionExecutors.acquire(sessionId);
-
-  // Both tenancy ids come from the ONE session row authorized above — never
-  // the raw header or the raw path value — so tools can't be coerced into
-  // another workspace, and projectId/workspaceId can't name two unrelated
-  // tenancies. (getSession already guarantees session.projectId matches the
-  // path; deriving from the row makes that structural.)
-  const tools = createTools({
-    projectId: ownedSession.projectId,
-    userId,
-    workspaceId: ownedSession.workspaceId,
-    agentSessionId: sessionId,
-    executor,
-    window,
-  });
-
-  console.log(
-    `[Agent] POST message: session=${sessionId}, model=${body.model}, provider=${body.providerName}, source=${body.source}`,
-  );
-
-  // One run per session at a time. Claimed before the user row lands and
-  // before the cached agent's tools/prompt are refreshed under a live run;
-  // runAgentStream releases the claim when the run settles.
+  // One run per session at a time. Claimed before resolving caller access,
+  // releasing/acquiring sandboxes, persisting the user row, or refreshing the
+  // cached agent under a live run; runAgentStream releases the claim when the
+  // run settles.
   if (!claimRun(sessionId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
 
-  // Attribution is computed once per turn and applied to every row it
-  // produces (the user message, and every assistant/tool_step row the
-  // persister writes below) so a turn reads as one attributed unit.
-  // A follow-up's author is recorded (the RCA session has no user of its
-  // own); a chat turn's author is the session's user, so nothing is repeated.
-  // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
-  const attribution = messageTurnAttribution(ownedSession, userId);
-
+  let systemPrompt: string;
+  let access: Awaited<ReturnType<typeof resolveCallerAccess>>;
+  let attribution: ReturnType<typeof messageTurnAttribution>;
   let agent: Agent;
   let sessionManager: SessionManager;
   // The user row's id is this turn's messageId, used below to derive a
   // deterministic trace id for follow-up and chat turns.
   let userRow: Awaited<ReturnType<SessionManager["appendMessage"]>>;
+  let traceMeta: AgentTraceMeta;
   try {
+    access = await resolveCallerAccess({
+      userId,
+      projectId: ownedSession.projectId,
+    });
+
+    // Preserve an existing write-capable sandbox when access cannot be confirmed
+    // (transient UI/network failure): do not destroy unpushed work or hand out
+    // write tools, and release the claim so the caller can retry safely.
+    const existingMode = sessionExecutors.isReadOnly(sessionId);
+    if (existingMode === false && !access.confirmed) {
+      releaseRun(sessionId);
+      return c.json(
+        {
+          error:
+            "Could not verify your workspace permissions right now; your sandbox and work are kept. Please retry.",
+        },
+        503,
+      );
+    }
+
+    // Mode change (read-only <-> write) must recreate the sandbox so a
+    // downgraded session loses write-capable gh credentials and an upgraded
+    // session gets a fresh write-capable sandbox. Because the run claim is held,
+    // no active turn is running for this session.
+    if (existingMode !== undefined && existingMode !== access.readOnly) {
+      await sessionExecutors.release(sessionId);
+      removeAgent(sessionId);
+    }
+
+    systemPrompt = getSystemPrompt({
+      projectId: ownedSession.projectId,
+      traceId: body.traceId,
+      traceSessionId: body.traceSessionId,
+      // The same window the read tools default to, stated in the prompt so the
+      // model can tell whether omitting it actually answers the question.
+      window,
+    });
+
+    // Get or create executor for this session (lazy — not initialized until tool
+    // use). This also marks the session as active for the idle sweep.
+    const executor = sessionExecutors.acquire(sessionId, { readOnly: access.readOnly });
+
+    // Active write turns re-verify role before sandbox/GitHub tools: confirmed
+    // downgrades abort and release the write sandbox, while unconfirmed checks
+    // block only the current tool call so transient failures keep the sandbox.
+    const ensureWriteAccess =
+      userId && !access.readOnly
+        ? async () => {
+            const current = await resolveCallerAccess({
+              userId,
+              projectId: ownedSession.projectId,
+            });
+            if (!current.confirmed) {
+              throw new Error(UNCONFIRMED_ACCESS_REASON);
+            }
+            if (current.readOnly) {
+              await revokeWriteSessionSandbox(sessionId, { waitForSettle: false });
+              throw new Error(DOWNGRADED_SANDBOX_REASON);
+            }
+          }
+        : undefined;
+
+    // Both tenancy ids come from the ONE session row authorized above — never
+    // the raw header or the raw path value — so tools can't be coerced into
+    // another workspace, and projectId/workspaceId can't name two unrelated
+    // tenancies. (getSession already guarantees session.projectId matches the
+    // path; deriving from the row makes that structural.)
+    const tools = createTools({
+      projectId: ownedSession.projectId,
+      userId,
+      workspaceId: ownedSession.workspaceId,
+      agentSessionId: sessionId,
+      executor,
+      window,
+      readOnly: access.readOnly,
+      ensureWriteAccess,
+    });
+
+    console.log(
+      `[Agent] POST message: session=${sessionId}, model=${body.model}, provider=${body.providerName}, source=${body.source}`,
+    );
+
+    // Attribution is computed once per turn and applied to every row it
+    // produces (the user message, and every assistant/tool_step row the
+    // persister writes below) so a turn reads as one attributed unit.
+    // A follow-up's author is recorded (the RCA session has no user of its
+    // own); a chat turn's author is the session's user, so nothing is repeated.
+    // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
+    attribution = messageTurnAttribution(ownedSession, userId);
+
     ({ agent, sessionManager } = await getOrCreateAgent({
       sessionId,
       projectId: ownedSession.projectId,
@@ -347,70 +435,76 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
       const title = body.message.slice(0, 80) + (body.message.length > 80 ? "..." : "");
       await updateSessionTitle(sessionId, title);
     }
+
+    // The trace kind is the attribution's turn kind under another name — one
+    // source of truth for what this turn is. The worker's agentTrace (forced
+    // trace id + finding metadata) is only honoured on an execution turn.
+    const kind = TRACE_KIND[attribution.turnKind];
+    const rcaTrace = kind === "rca" ? body.agentTrace : undefined;
+
+    // A follow-up on a system (RCA) session is a child of the execution that
+    // opened the session — carry its trace/finding ids into the follow-up's own
+    // trace metadata so the two are linkable in the UI. A tracing-only read: it
+    // is skipped when the follow-up will not be traced and can never fail the
+    // turn.
+    let parent: { traceId: string; findingId: string } | null = null;
+    if (kind === "followup" && ownedSession.executionId && isAgentTraceEnabled(kind)) {
+      try {
+        parent = await prisma.detectorRcaExecution.findUnique({
+          where: { id: ownedSession.executionId },
+          select: { traceId: true, findingId: true },
+        });
+      } catch (err) {
+        console.error(`[AgentTrace] parent execution lookup failed for session ${sessionId}:`, err);
+      }
+    }
+
+    traceMeta = {
+      traceId: rcaTrace?.traceId ?? turnTraceId(sessionId, userRow.id),
+      projectId,
+      kind,
+      name: ROOT_SPAN_NAME,
+      input: body.message,
+      systemPrompt,
+      metadata: {
+        ...rcaTrace?.metadata,
+        session_id: sessionId,
+        ...(ownedSession.executionId ? { execution_id: ownedSession.executionId } : {}),
+        ...(parent ? { finding_id: parent.findingId, parent_trace_id: parent.traceId } : {}),
+      },
+    };
   } catch (error) {
     // The run never started, so nothing else will release the claim.
     releaseRun(sessionId);
     throw error;
   }
 
-  // The trace kind is the attribution's turn kind under another name — one
-  // source of truth for what this turn is. The worker's agentTrace (forced
-  // trace id + finding metadata) is only honoured on an execution turn.
-  const kind = TRACE_KIND[attribution.turnKind];
-  const rcaTrace = kind === "rca" ? body.agentTrace : undefined;
-
-  // A follow-up on a system (RCA) session is a child of the execution that
-  // opened the session — carry its trace/finding ids into the follow-up's own
-  // trace metadata so the two are linkable in the UI. A tracing-only read: it
-  // is skipped when the follow-up will not be traced and can never fail the
-  // turn.
-  let parent: { traceId: string; findingId: string } | null = null;
-  if (kind === "followup" && ownedSession.executionId && isAgentTraceEnabled(kind)) {
-    try {
-      parent = await prisma.detectorRcaExecution.findUnique({
-        where: { id: ownedSession.executionId },
-        select: { traceId: true, findingId: true },
-      });
-    } catch (err) {
-      console.error(`[AgentTrace] parent execution lookup failed for session ${sessionId}:`, err);
-    }
-  }
-
-  const traceMeta: AgentTraceMeta = {
-    traceId: rcaTrace?.traceId ?? turnTraceId(sessionId, userRow.id),
-    projectId,
-    kind,
-    name: ROOT_SPAN_NAME,
-    input: body.message,
-    systemPrompt,
-    metadata: {
-      ...rcaTrace?.metadata,
-      session_id: sessionId,
-      ...(ownedSession.executionId ? { execution_id: ownedSession.executionId } : {}),
-      ...(parent ? { finding_id: parent.findingId, parent_trace_id: parent.traceId } : {}),
-    },
-  };
-
   return streamSSE(c, async (stream) => {
     // Held for the whole turn: a tool loop can outlast the idle TTL, and without
     // this the sweeper would tear the sandbox down mid-request.
-    const releaseSandbox = sessionExecutors.retain(sessionId);
-    // .finally, not a trailing call: an aborted or failed turn must give the
-    // sandbox back too, or that session is never swept again.
-    await runAgentStream(stream, {
-      agent,
-      message: body.message,
-      sessionId,
-      // Attended means THIS request comes from a user who can answer
-      // confirmation cards — independent of who owns the session row, since
-      // a signed-in user may continue a system/RCA session (owner null).
-      // Only a user-less caller is unattended.
-      channelUserId: userId,
-      isByok: body.source === ModelSource.BYOK,
-      sessionManager,
-      attribution,
-      trace: traceMeta,
-    }).finally(releaseSandbox);
+    let releaseSandbox: (() => void) | undefined;
+    try {
+      releaseSandbox = sessionExecutors.retain(sessionId, { readOnly: access.readOnly });
+      // .finally, not a trailing call: an aborted or failed turn must give the
+      // sandbox back too, or that session is never swept again.
+      await runAgentStream(stream, {
+        agent,
+        message: body.message,
+        sessionId,
+        // Attended means THIS request comes from a user who can answer
+        // confirmation cards — independent of who owns the session row, since
+        // a signed-in user may continue a system/RCA session (owner null).
+        // Only a user-less caller is unattended.
+        channelUserId: userId,
+        isByok: body.source === ModelSource.BYOK,
+        sessionManager,
+        attribution,
+        trace: traceMeta,
+      });
+    } finally {
+      releaseSandbox?.();
+      if (!releaseSandbox) releaseRun(sessionId);
+    }
   });
 });
 

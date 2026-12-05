@@ -919,6 +919,50 @@ describe("createTools", () => {
     });
     expect(tools.map((t) => t.name)).toEqual([...READ_TOOL_NAMES, ...OTHER_TOOL_NAMES]);
   });
+
+  it("guards download_traces, download_session, and all other executor-backed tools with ensureWriteAccess", async () => {
+    const executor = {
+      isReady: vi.fn(() => true),
+      init: vi.fn(),
+      exec: vi.fn(),
+      writeFile: vi.fn(),
+      readFile: vi.fn(),
+      cloneRepo: vi.fn(),
+      getWorkspacePath: () => "/workspace",
+      destroy: vi.fn(),
+    } as unknown as Executor;
+    const ensureWriteAccess = vi.fn(async () => {
+      throw new Error("downgraded to read-only");
+    });
+
+    const tools = createTools({
+      projectId: "p1",
+      userId: "u1",
+      workspaceId: "w1",
+      agentSessionId: "s1",
+      executor,
+      readOnly: false,
+      ensureWriteAccess,
+    });
+
+    for (const toolName of [
+      "download_traces",
+      "download_session",
+      "check_github_access",
+      "git_clone",
+      "bash",
+      "read",
+      "write",
+    ]) {
+      const t = tools.find((item) => item.name === toolName);
+      expect(t).toBeDefined();
+      await expect(t!.execute("tc-1", {} as never)).rejects.toThrow("downgraded to read-only");
+    }
+    expect(ensureWriteAccess).toHaveBeenCalledTimes(7);
+    expect(executor.init).not.toHaveBeenCalled();
+    expect(executor.exec).not.toHaveBeenCalled();
+    expect(executor.writeFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("formatters", () => {
