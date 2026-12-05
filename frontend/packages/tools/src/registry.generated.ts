@@ -240,7 +240,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         trace_ttl_days: {
           type: "integer",
           description:
-            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud",
+            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED",
         },
         workspace_id: {
           type: "string",
@@ -2572,7 +2572,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         trace_ttl_days: {
           type: ["integer", "null"],
           description:
-            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud; null stops deleting",
+            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED; null stops deleting",
         },
       },
       required: ["project_id"],

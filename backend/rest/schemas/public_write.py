@@ -124,7 +124,8 @@ class CreateWorkspaceResponse(WorkspaceRow):
 _TTL_DESCRIPTION = (
     "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a "
     "smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, "
-    "as on traceroot Cloud"
+    "as on traceroot Cloud. Self-hosted deployments delete only with "
+    "TRACE_TTL_SCHEDULER_ENABLED"
 )
 
 
