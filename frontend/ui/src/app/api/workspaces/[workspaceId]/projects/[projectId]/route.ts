@@ -1,4 +1,5 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
+import { digestEmails } from "@traceroot/core/detectors";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, Role, DEFAULT_ALERT_WINDOW } from "@traceroot/core";
 import {
@@ -42,7 +43,14 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
         orderBy: { createTime: "desc" },
       },
       // Not the whole row: the webhook URL and secret share it.
-      alertConfig: { select: { emailAddresses: true, alertWindow: true } },
+      alertConfig: {
+        select: {
+          emailAddresses: true,
+          alertWindow: true,
+          autoRecipientMemberId: true,
+          autoRecipientEmail: true,
+        },
+      },
     },
   });
 
@@ -57,7 +65,7 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
     rca_model: project.rcaModel,
     rca_provider: project.rcaProvider,
     rca_source: project.rcaSource,
-    alert_emails: project.alertConfig?.emailAddresses ?? [],
+    alert_emails: digestEmails(project.alertConfig),
     alert_window: project.alertConfig?.alertWindow ?? DEFAULT_ALERT_WINDOW,
     access_keys: project.accessKeys.map((k) => ({
       id: k.id,
@@ -101,6 +109,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     actorUserId: user.id,
     projectId,
     workspaceId,
+    expectedAlertEmails: fields.expected_alert_emails,
     patch: {
       name: fields.name,
       traceTtlDays: fields.trace_ttl_days,

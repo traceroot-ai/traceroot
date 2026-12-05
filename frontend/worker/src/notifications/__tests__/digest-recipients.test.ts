@@ -61,6 +61,35 @@ describe("resolveRecipients webhook", () => {
     expect(await resolveRecipients("p1")).toBeNull();
   });
 
+  it("keeps the project's automatic recipient next to the webhook", async () => {
+    findFirst.mockResolvedValue(
+      project({
+        alertConfig: {
+          emailAddresses: [],
+          slackChannelId: null,
+          autoRecipientMemberId: "m1",
+          autoRecipientEmail: "creator@example.test",
+          ...hook,
+        },
+      }),
+    );
+    const r = await resolveRecipients("p1");
+    expect(r?.emailAddresses).toEqual(["creator@example.test"]);
+    expect(r?.webhook).toEqual({ url: hook.webhookUrl, encryptedSecret: "enc-secret" });
+  });
+
+  it("asks for the automatic recipient fields and the webhook fields together", async () => {
+    findFirst.mockResolvedValue(null);
+    await resolveRecipients("p1");
+    expect(findFirst.mock.calls[0][0].select.alertConfig.select).toMatchObject({
+      autoRecipientMemberId: true,
+      autoRecipientEmail: true,
+      webhookEnabled: true,
+      webhookUrl: true,
+      webhookSecretEncrypted: true,
+    });
+  });
+
   it("keeps email and Slack as they were, with no webhook", async () => {
     findFirst.mockResolvedValue(
       project({

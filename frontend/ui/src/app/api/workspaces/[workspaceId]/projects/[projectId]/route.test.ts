@@ -181,7 +181,12 @@ describe("project responses never carry the webhook settings", () => {
       expect(text).not.toContain(forbidden);
     }
     expect(findFirst.mock.calls[0][0].include.alertConfig).toEqual({
-      select: { emailAddresses: true, alertWindow: true },
+      select: {
+        emailAddresses: true,
+        alertWindow: true,
+        autoRecipientMemberId: true,
+        autoRecipientEmail: true,
+      },
     });
   });
 
@@ -198,10 +203,20 @@ describe("project responses never carry the webhook settings", () => {
       expect(text).not.toContain(forbidden);
     }
     expect(findFirst.mock.calls[0][0].include.alertConfig).toEqual({
-      select: { emailAddresses: true, alertWindow: true },
+      select: {
+        emailAddresses: true,
+        alertWindow: true,
+        autoRecipientMemberId: true,
+        autoRecipientEmail: true,
+      },
     });
     expect(update.mock.calls[0][0].include.alertConfig).toEqual({
-      select: { emailAddresses: true, alertWindow: true },
+      select: {
+        emailAddresses: true,
+        alertWindow: true,
+        autoRecipientMemberId: true,
+        autoRecipientEmail: true,
+      },
     });
   });
 });

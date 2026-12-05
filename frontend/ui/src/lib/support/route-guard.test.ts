@@ -104,6 +104,11 @@ describe("support policy", () => {
       ["/api/workspaces/w/projects/p/signal-webhook", "PUT"],
       ["/api/workspaces/w/projects/p/signal-webhook", "DELETE"],
       ["/api/workspaces/w/projects/p/signal-webhook/test", "POST"],
+      // Connecting an assistant hands a project's data to another system.
+      ["/api/oauth/select-project", "POST"],
+      ["/api/oauth/select-project", "GET"],
+      ["/api/oauth/connections", "GET"],
+      ["/api/oauth/connections/c1", "DELETE"],
     ])
       expect(impersonationDenial(path, method, role)).toBeTruthy();
   });
