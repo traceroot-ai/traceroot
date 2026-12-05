@@ -272,8 +272,11 @@ describe("recordDigest", () => {
       [1, true, new Date(T0), "a"],
       [0, false, new Date(T0), "b"],
     ]);
+    // Counted down from hit_count, so hits deleted since don't leave it behind.
     expect(raws.at(-1)).toEqual({
-      sql: expect.stringContaining("h.reported_at IS NOT NULL"),
+      sql: expect.stringMatching(
+        /notified_hit_count = signals\.hit_count - \([\s\S]*h\.reported_at IS NULL/,
+      ),
       values: [["a", "b", "moved-target"]],
     });
   });

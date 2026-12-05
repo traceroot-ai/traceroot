@@ -261,6 +261,7 @@ model Label {
   // SDK assignments are deduplicated by their project-scoped idempotency key.
   @@index([projectId, value, traceId], map: "ix_label_project_value_trace")
   @@index([projectId, traceId, spanId], map: "ix_label_target")
+  @@index([projectId, createTime], map: "ix_label_project_create_time")
   @@map("labels")
 }
 
@@ -860,7 +861,7 @@ model DetectorRca {
   executions DetectorRcaExecution[]
   signalRcas SignalRca[]
 
-  @@index([projectId], map: "ix_detector_rcas_project_id")
+  @@index([projectId, createTime], map: "ix_detector_rcas_project_create_time")
   @@map("detector_rcas")
 }
 
@@ -943,8 +944,10 @@ model Signal {
   firstSeenAt       DateTime  @map("first_seen_at") @db.Timestamp(6)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamp(6)
   // Digest state. notifiedReopenSeq: the opening last announced (null = never);
-  // notifiedHitCount: number of hits with reportedAt; notifiedAt: last digest that
-  // included this signal (rate-limits ongoing-only digests).
+  // notifiedHitCount: hitCount minus the hits without reportedAt, so hits that
+  // trace_ttl_days deleted stay in both until a merge or move recounts them;
+  // notifiedAt: last digest that included this signal (rate-limits ongoing-only
+  // digests).
   notifiedReopenSeq Int?      @map("notified_reopen_seq")
   notifiedHitCount  Int       @default(0) @map("notified_hit_count")
   notifiedAt        DateTime? @map("notified_at") @db.Timestamp(6)
@@ -1001,6 +1004,7 @@ model SignalHit {
   @@index([signalId, traceStartTime], map: "ix_signal_hit_signal_trace_start")
   @@index([findingId], map: "ix_signal_hit_finding")
   @@index([projectId, traceId], map: "ix_signal_hit_project_trace")
+  @@index([projectId, seenAt], map: "ix_signal_hit_project_seen")
   // The pending-copy partial index is defined in the signals migration.
   @@map("signal_hits")
 }
