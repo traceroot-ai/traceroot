@@ -343,7 +343,7 @@ describe("result → real trace", () => {
     expect(lastPanel.override).toBe(true); // synthetic override
     expect(screen.getByText(/Reconstructed — no telemetry was emitted/)).toBeDefined();
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
-    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("steps between results and closes from a result whose trace is missing", async () => {
