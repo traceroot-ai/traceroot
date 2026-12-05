@@ -119,8 +119,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/tools
       '@traceroot-ai/traceroot':
-        specifier: ^0.4.0
-        version: 0.4.0(@anthropic-ai/sdk@0.91.1(zod@4.6.7))(@aws-sdk/client-bedrock-runtime@3.1048.0)(@langchain/core@1.2.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))
+        specifier: ^0.8.2
+        version: 0.8.2(@anthropic-ai/sdk@0.91.1(zod@4.6.7))(@aws-sdk/client-bedrock-runtime@3.1048.0)(@langchain/core@1.2.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@typesafe-ai/sdk@0.7.0)(openai@6.26.0(ws@8.23.1)(zod@4.6.7))
       '@traceroot/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -558,6 +558,12 @@ packages:
   '@arizeai/openinference-core@2.4.0':
     resolution: {integrity: sha512-F4FgdLj9dCp/f2C0GZ6w3qpd4rsNC8/Rr4ikOvQcIBsn0hjn1jyWA2/9x3TF4Xf8H53ckoGoQv4uhexgwbtCNw==}
 
+  '@arizeai/openinference-core@2.8.1':
+    resolution: {integrity: sha512-BdHwv5yAkvH4ZAbVMl+s4SjAS9QBaeYaMVXE3OqsbxzrGed6eKhhOXp+p3Yj/+0cIfvjMubEviH1/hObZ/wUJg==}
+
+  '@arizeai/openinference-core@2.9.2':
+    resolution: {integrity: sha512-113yMDZPLmE6KQshBk9zLMCGdlOvk1THYcvJzImym0UdpvgtoAR7deOq92ZTb9L05q9QK4HmA1EcgL0X0viJrw==}
+
   '@arizeai/openinference-genai@0.2.0':
     resolution: {integrity: sha512-WHAT0aLZ1VTosbZIK10geKp39sm4Ml7Awiv1xFS2uJIw+8EB163plGq74LEHP5h/yjBprewELwjBuvDB+wtTqQ==}
     peerDependencies:
@@ -566,6 +572,9 @@ packages:
 
   '@arizeai/openinference-instrumentation-anthropic@0.1.16':
     resolution: {integrity: sha512-FNSjisqS2ADf6BtDXj7iLpoFA2jvHCabN11L3Ny8tjSRKwmJnXMWSGf2JA9ozFyGW6g/4ZHXcdjkK+v1wq8YVw==}
+
+  '@arizeai/openinference-instrumentation-anthropic@1.0.1':
+    resolution: {integrity: sha512-mE9vrv4BRHyN9OajAYgojyzugBtnHws4rtCLe/4syFn1ZSJY8bk+gQ40FK3R/11tRW8fFATMggKDmLMUcjzACQ==}
 
   '@arizeai/openinference-instrumentation-bedrock@0.4.18':
     resolution: {integrity: sha512-GuAIZVVLESwLNN0fhAjQX/sGxEUMY4ZzG/WHGyfmZVi62A5fxJLlJC7fUj7cIfX/B1jDnXXt8FXn0phfhSFWrA==}
@@ -582,6 +591,18 @@ packages:
 
   '@arizeai/openinference-instrumentation-openai@4.1.5':
     resolution: {integrity: sha512-6HVRkk9pmme80grsW53ju/o/m9ymOZFQWroyfdDyKZzEL4oD4GRf+Z/DqdWPCjSkCANBDBWrrNn1bPscGm5viw==}
+
+  '@arizeai/openinference-instrumentation-typesafe@0.4.10':
+    resolution: {integrity: sha512-tYl2Rrz1mdk9GqqOp0o9MGAjruiKHcwUQw8jhnNFXi8XG5uUUbnL8UXQkQZt9gBzJqV9xGYAzApLJxIgtHaWdA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@typesafe-ai/sdk': '>=0.6.0'
+
+  '@arizeai/openinference-semantic-conventions@2.15.0':
+    resolution: {integrity: sha512-apIjbl1CqPEXPfvft5rNn7VpxjbktkvAwOJMhhrl6OMsSBwiOK7uf5qFFz0RI3IePa3xldn7TmiAkJMiRN2hug==}
+
+  '@arizeai/openinference-semantic-conventions@2.18.1':
+    resolution: {integrity: sha512-9c1G5JaRlOtniXxNvibDYBwmPqcGzNlagMi/cc5xBLYGSbigzVddU7tG9iIM+5mvVI6BuH6M18Wepp25HJuciA==}
 
   '@arizeai/openinference-semantic-conventions@2.5.0':
     resolution: {integrity: sha512-4ZeSwiFX3YxB0WSE6x568wM4PVHiYmz3yiOxic6WGKVrE/KIGggMFP/eqUNQhikBKP68IDV0qiILlZAIYnheAQ==}
@@ -2873,6 +2894,21 @@ packages:
       openai:
         optional: true
 
+  '@traceroot-ai/traceroot@0.8.2':
+    resolution: {integrity: sha512-A3pOqplsHxeHMeBNM6HRVp2oHlioIxZgyvpKTYuRgHumavArKZH6uooxICgR5FudAfEX8WEAkYxjR3ULYYG3Ow==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@anthropic-ai/sdk': '>=0.20.0'
+      '@openai/agents': '>=0.0.1'
+      openai: '>=6.0.0'
+    peerDependenciesMeta:
+      '@anthropic-ai/sdk':
+        optional: true
+      '@openai/agents':
+        optional: true
+      openai:
+        optional: true
+
   '@types/aria-query@5.0.4':
     resolution: {integrity: sha512-rfT93uj5s0PRL7EzccGMs3brplhcrghnDoV26NqKhCAS1hVo+WdNsPvE/yb6ilfr5hi2MEk6d5EWJTKdxg8jVw==}
 
@@ -2982,6 +3018,10 @@ packages:
 
   '@types/whatwg-url@13.0.0':
     resolution: {integrity: sha512-N8WXpbE6Wgri7KUSvrmQcqrMllKZ9uxkYWMt+mCSGwNc0Hsw9VQTW7ApqI4XNrx6/SaM2QQJCzMPDEXE058s+Q==}
+
+  '@typesafe-ai/sdk@0.7.0':
+    resolution: {integrity: sha512-Yg3OZArCQMJx98ut8QVkhx3rFo9ON7pz8Hjzv8c3FGz69Sk8jYftLOlz+Wf6kq6jol/1m08aBnjRAzJr2x3GoQ==}
+    engines: {node: '>=22'}
 
   '@typescript-eslint/eslint-plugin@8.57.0':
     resolution: {integrity: sha512-qeu4rTHR3/IaFORbD16gmjq9+rEs9fGKdX0kF6BKSfi+gCuG3RCKLlSBYzn/bGsY9Tj7KE/DAQStbp8AHJGHEQ==}
@@ -5831,6 +5871,18 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.1)
 
+  '@arizeai/openinference-core@2.8.1':
+    dependencies:
+      '@arizeai/openinference-semantic-conventions': 2.15.0
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.11.0(@opentelemetry/api@1.9.1)
+
+  '@arizeai/openinference-core@2.9.2':
+    dependencies:
+      '@arizeai/openinference-semantic-conventions': 2.18.1
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.11.0(@opentelemetry/api@1.9.1)
+
   '@arizeai/openinference-genai@0.2.0(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.41.1)':
     dependencies:
       '@arizeai/openinference-semantic-conventions': 2.5.0
@@ -5843,10 +5895,26 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/semantic-conventions': 1.43.0
 
+  '@arizeai/openinference-genai@0.2.0(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.45.0)':
+    dependencies:
+      '@arizeai/openinference-semantic-conventions': 2.5.0
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/semantic-conventions': 1.45.0
+
   '@arizeai/openinference-instrumentation-anthropic@0.1.16':
     dependencies:
       '@arizeai/openinference-core': 2.4.0
       '@arizeai/openinference-semantic-conventions': 2.5.0
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.11.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/instrumentation': 0.46.0(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - supports-color
+
+  '@arizeai/openinference-instrumentation-anthropic@1.0.1':
+    dependencies:
+      '@arizeai/openinference-core': 2.8.1
+      '@arizeai/openinference-semantic-conventions': 2.15.0
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.11.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/instrumentation': 0.46.0(@opentelemetry/api@1.9.1)
@@ -5895,6 +5963,22 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@arizeai/openinference-instrumentation-typesafe@0.4.10(@typesafe-ai/sdk@0.7.0)':
+    dependencies:
+      '@arizeai/openinference-core': 2.9.2
+      '@arizeai/openinference-semantic-conventions': 2.18.1
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.11.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/instrumentation': 0.46.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/semantic-conventions': 1.45.0
+      '@typesafe-ai/sdk': 0.7.0
+    transitivePeerDependencies:
+      - supports-color
+
+  '@arizeai/openinference-semantic-conventions@2.15.0': {}
+
+  '@arizeai/openinference-semantic-conventions@2.18.1': {}
+
   '@arizeai/openinference-semantic-conventions@2.5.0': {}
 
   '@arizeai/openinference-vercel@2.8.1(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.41.1)':
@@ -5911,6 +5995,16 @@ snapshots:
     dependencies:
       '@arizeai/openinference-core': 2.3.0
       '@arizeai/openinference-genai': 0.2.0(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.43.0)
+      '@arizeai/openinference-semantic-conventions': 2.5.0
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.1)
+    transitivePeerDependencies:
+      - '@opentelemetry/semantic-conventions'
+
+  '@arizeai/openinference-vercel@2.8.1(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.45.0)':
+    dependencies:
+      '@arizeai/openinference-core': 2.3.0
+      '@arizeai/openinference-genai': 0.2.0(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.45.0)
       '@arizeai/openinference-semantic-conventions': 2.5.0
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.1)
@@ -7666,8 +7760,7 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.43.0': {}
 
-  '@opentelemetry/semantic-conventions@1.45.0':
-    optional: true
+  '@opentelemetry/semantic-conventions@1.45.0': {}
 
   '@oxc-project/types@0.155.0': {}
 
@@ -8606,6 +8699,34 @@ snapshots:
       - '@langchain/core'
       - supports-color
 
+  '@traceroot-ai/traceroot@0.8.2(@anthropic-ai/sdk@0.91.1(zod@4.6.7))(@aws-sdk/client-bedrock-runtime@3.1048.0)(@langchain/core@1.2.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@typesafe-ai/sdk@0.7.0)(openai@6.26.0(ws@8.23.1)(zod@4.6.7))':
+    dependencies:
+      '@arizeai/openinference-core': 2.9.2
+      '@arizeai/openinference-instrumentation-anthropic': 1.0.1
+      '@arizeai/openinference-instrumentation-bedrock': 0.4.18(@aws-sdk/client-bedrock-runtime@3.1048.0)
+      '@arizeai/openinference-instrumentation-claude-agent-sdk': 0.2.9
+      '@arizeai/openinference-instrumentation-langchain': 4.0.14(@langchain/core@1.2.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))
+      '@arizeai/openinference-instrumentation-openai': 4.1.5
+      '@arizeai/openinference-instrumentation-typesafe': 0.4.10(@typesafe-ai/sdk@0.7.0)
+      '@arizeai/openinference-semantic-conventions': 2.18.1
+      '@arizeai/openinference-vercel': 2.8.1(@opentelemetry/api@1.9.1)(@opentelemetry/semantic-conventions@1.45.0)
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/exporter-trace-otlp-proto': 0.57.2(@opentelemetry/api@1.9.1)
+      '@opentelemetry/instrumentation': 0.46.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources': 1.30.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-base': 1.30.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-node': 1.30.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/semantic-conventions': 1.45.0
+    optionalDependencies:
+      '@anthropic-ai/sdk': 0.91.1(zod@4.6.7)
+      openai: 6.26.0(ws@8.23.1)(zod@4.6.7)
+    transitivePeerDependencies:
+      - '@aws-sdk/client-bedrock-runtime'
+      - '@langchain/core'
+      - '@typesafe-ai/sdk'
+      - supports-color
+
   '@types/aria-query@5.0.4': {}
 
   '@types/bcryptjs@3.0.0':
@@ -8719,6 +8840,8 @@ snapshots:
     dependencies:
       '@types/webidl-conversions': 7.0.3
     optional: true
+
+  '@typesafe-ai/sdk@0.7.0': {}
 
   '@typescript-eslint/eslint-plugin@8.57.0(@typescript-eslint/parser@8.57.0(eslint@9.39.4(jiti@2.6.1))(typescript@5.9.3))(eslint@9.39.4(jiti@2.6.1))(typescript@5.9.3)':
     dependencies:
