@@ -6,6 +6,7 @@ import {
   type UpsertResultResponse,
 } from "@traceroot/core";
 import { requireEvalApiKeyProject } from "@/lib/eval/auth";
+import { writeRunResult } from "@/lib/eval/run-counts";
 
 type RouteParams = { params: Promise<{ runId: string }> };
 
@@ -34,7 +35,7 @@ export async function POST(request: Request, { params }: RouteParams) {
 
   const run = await prisma.evaluationRun.findFirst({
     where: { id: runId, projectId },
-    select: { id: true, evaluationId: true },
+    select: { id: true, evaluationId: true, status: true },
   });
   if (!run) return NextResponse.json({ error: "Evaluation run not found" }, { status: 404 });
 
@@ -92,8 +93,10 @@ export async function POST(request: Request, { params }: RouteParams) {
     error: s.error ?? null,
   }));
 
+  // A result written to a finished run changes its counts, so they are recounted in the same
+  // transaction: a failed count rolls the result back and this call fails with it.
   const upsertResult = () =>
-    prisma.$transaction(async (tx) => {
+    writeRunResult(runId, projectId, run.status, async (tx) => {
       const result = await tx.evaluationResult.upsert({
         where: { runId_testCaseId: { runId, testCaseId: r.test_case_id } },
         create: {
@@ -135,6 +138,14 @@ export async function POST(request: Request, { params }: RouteParams) {
       return result.id;
     });
 
+  const failedToRecord = (err: unknown) => {
+    console.error(
+      `Failed to record a result of evaluation run ${runId} (project ${projectId})`,
+      err,
+    );
+    return NextResponse.json({ error: "Failed to record result" }, { status: 500 });
+  };
+
   let resultId: string;
   try {
     resultId = await upsertResult();
@@ -142,13 +153,11 @@ export async function POST(request: Request, { params }: RouteParams) {
     // Two in-flight reports of the same test case (the SDK retries a request it
     // never saw the response to): the loser lost the insert race, and on a second
     // pass the row exists and it takes the update path.
-    if (!isUniqueViolation(e)) {
-      return NextResponse.json({ error: "Failed to record result" }, { status: 500 });
-    }
+    if (!isUniqueViolation(e)) return failedToRecord(e);
     try {
       resultId = await upsertResult();
-    } catch {
-      return NextResponse.json({ error: "Failed to record result" }, { status: 500 });
+    } catch (retryError) {
+      return failedToRecord(retryError);
     }
   }
 

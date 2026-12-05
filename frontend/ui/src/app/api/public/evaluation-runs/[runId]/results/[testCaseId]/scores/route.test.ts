@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   makeEvalStore,
   prismaFacade,
@@ -33,8 +33,13 @@ const judgeScore = {
   explanation: "close enough",
 };
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
   store = makeEvalStore();
+  store.evaluationRun.rows.push({ id: "run-1", projectId: "proj-1", status: "running" });
   store.evaluationResult.rows.push({
     id: "result-1",
     runId: "run-1",
@@ -107,6 +112,7 @@ describe("POST … /results/[testCaseId]/scores", () => {
 
   it("returns a JSON 500 rather than leaking a database error", async () => {
     store.score.failNextWrite(new Error("connection terminated unexpectedly"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(judgeScore), params);
 
@@ -121,5 +127,55 @@ describe("POST … /results/[testCaseId]/scores", () => {
 
     expect(res.status).toBe(404);
     expect(store.score.rows).toHaveLength(0);
+  });
+
+  it("counts a score that arrives after the run completed", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+
+    await POST(makeRequest(judgeScore), params);
+    await POST(
+      makeRequest({ scorer_name: "tone", scorer_version: "1", error: "judge timed out" }),
+      params,
+    );
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 1,
+    });
+  });
+
+  it("rolls the score back when the count's final write fails", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    // The run's only write in this request is the recount's update of its counts.
+    store.evaluationRun.failNextWrite(new Error("lock timeout"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(makeRequest(judgeScore), params);
+
+    // The caller is told the score failed, and it is not stored.
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to record score" });
+    expect(store.score.rows).toHaveLength(0);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    expect(log).toHaveBeenCalledWith(
+      "Failed to record a score of evaluation run run-1 (project proj-1)",
+      expect.objectContaining({ message: "lock timeout" }),
+    );
   });
 });
