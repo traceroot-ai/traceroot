@@ -20,6 +20,7 @@ from rest.rate_limit import (
 from rest.retention import clamp_retention_window
 from rest.routers.dashboard_read_common import run_widget_query_page
 from rest.routers.deps import RateLimitedProjectAccess
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.dashboards import WidgetQueryRequest, WidgetQueryResponse
 from rest.schemas.traces import FilterValuesResponse
 from rest.services.trace_discovery import get_trace_discovery_service
@@ -27,7 +28,9 @@ from rest.services.widget_registry import REGISTRY, registry_schema
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/projects/{project_id}/widgets", tags=["Dashboards"])
+router = APIRouter(
+    prefix="/projects/{project_id}/widgets", tags=["Dashboards"], route_class=CappedBodyRoute
+)
 
 
 @router.get("/field-values/{view}/{field}", response_model=FilterValuesResponse)

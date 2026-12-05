@@ -1,8 +1,18 @@
 """Read a public API request body under a byte cap."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response, status
+from fastapi.routing import APIRoute
+
+#: The largest JSON body a route that declares a body model reads, unless its
+#: route class says otherwise. The models' own limits are enforced by pydantic,
+#: which runs only after the whole body has been read and parsed, and before
+#: any dependency, auth included. So these limits bound what reaches a handler,
+#: not what reaches this process. This bounds the body itself, sized well above
+#: any valid request to these routes.
+MAX_JSON_BODY_BYTES = 1024 * 1024
 
 
 async def read_capped_body(
@@ -37,3 +47,35 @@ async def read_capped_body(
             raise too_large()
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _body_too_large() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Request body too large"
+    )
+
+
+class CappedBodyRoute(APIRoute):
+    """A route that reads a declared body under ``max_body_bytes`` before FastAPI parses it.
+
+    FastAPI reads and parses a route's body model before it resolves the route's
+    dependencies, so without this an unauthenticated caller decides how much the
+    process reads and parses. Routes without a body model are left as they are.
+    Set it as a router's ``route_class``; subclass it to change the cap.
+    """
+
+    max_body_bytes: int = MAX_JSON_BODY_BYTES
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+        if self.body_field is None:
+            return handler
+        max_bytes = self.max_body_bytes
+
+        async def capped_handler(request: Request) -> Response:
+            # Starlette keeps the body it read on the request, so FastAPI's own
+            # read, and any later one in the handler, gets these same bytes.
+            request._body = await read_capped_body(request, max_bytes, _body_too_large)
+            return await handler(request)
+
+        return capped_handler

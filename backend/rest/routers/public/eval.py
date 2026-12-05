@@ -67,6 +67,7 @@ from rest.routers.evaluation_read_common import (
     read_run_summary,
 )
 from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import (
     CompleteRunRequest,
     CompleteRunResponse,
@@ -87,8 +88,6 @@ from rest.schemas.eval import (
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
-
-router = APIRouter(prefix="/public", tags=["Offline Eval"])
 
 # One path segment: an opaque cuid/slug. Deliberately narrow — no `/`, `%`, `\`,
 # `:` or whitespace can pass, so percent-encoded traversal (`..%2F`, which uvicorn
@@ -140,6 +139,15 @@ _FORWARD_REQUEST_HEADERS = frozenset(
 # carries four 1 MB text fields plus its scores) with headroom, and far below
 # anything that would pressure the process.
 _MAX_FORWARD_BODY_BYTES = 8 * 1024 * 1024
+
+
+class _ForwardBodyRoute(CappedBodyRoute):
+    """Reads a typed route's body under the cap ``_forward`` holds it to anyway."""
+
+    max_body_bytes = _MAX_FORWARD_BODY_BYTES
+
+
+router = APIRouter(prefix="/public", tags=["Offline Eval"], route_class=_ForwardBodyRoute)
 
 # Shown when an upstream failure carries no usable message (non-JSON body, HTML
 # error page, unexpected structure). Deliberately generic so nothing internal leaks.
