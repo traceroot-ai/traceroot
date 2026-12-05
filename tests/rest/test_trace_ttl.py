@@ -242,7 +242,9 @@ def route(monkeypatch):
 
 class TestSweepRoute:
     def test_sweeps_with_the_full_client_and_reports_each_table(self, secret, route):
-        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret})
+        resp = TestClient(app).post(
+            URL, headers={"X-Internal-Secret": secret}, json={"dry_run": False}
+        )
 
         assert resp.status_code == 200
         assert resp.json() == {
@@ -262,9 +264,15 @@ class TestSweepRoute:
         assert resp.status_code == 200
         assert route.calls[0][3] is True
 
-    @pytest.mark.parametrize("body", [{"dryRun": True}, {"dry-run": True}])
-    def test_refuses_a_misspelled_dry_run_instead_of_sweeping(self, secret, route, body):
+    @pytest.mark.parametrize("body", [{}, {"dryRun": True}, {"dry-run": True}])
+    def test_refuses_a_body_that_does_not_say_whether_to_delete(self, secret, route, body):
         resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret}, json=body)
+
+        assert resp.status_code == 422
+        assert route.calls == []
+
+    def test_refuses_a_missing_body_instead_of_sweeping(self, secret, route):
+        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret})
 
         assert resp.status_code == 422
         assert route.calls == []

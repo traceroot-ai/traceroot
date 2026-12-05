@@ -18,11 +18,11 @@ router = APIRouter()
 
 
 class TraceTtlSweepRequest(BaseModel):
-    # Unknown keys are refused, not ignored: a misspelled dry_run would otherwise run a
-    # real sweep, and deleted rows cannot be recovered.
+    # Deleted rows cannot be recovered, so a caller must say which it wants: a missing
+    # body, a missing dry_run or a misspelled key is refused instead of deleting.
     model_config = ConfigDict(extra="forbid")
-    # Count what would be deleted, per table and project, and delete nothing.
-    dry_run: bool = False
+    # True counts what would be deleted, per table and project, and deletes nothing.
+    dry_run: bool
 
 
 class TraceTtlTable(BaseModel):
@@ -46,10 +46,11 @@ class TraceTtlSweepResponse(BaseModel):
     response_model=TraceTtlSweepResponse,
     dependencies=[Depends(verify_internal_secret)],
 )
-def sweep_trace_ttl(body: TraceTtlSweepRequest | None = None) -> TraceTtlSweepResponse:
+def sweep_trace_ttl(body: TraceTtlSweepRequest) -> TraceTtlSweepResponse:
     """Delete, or count, every project's trace data older than its ``trace_ttl_days``."""
-    dry_run = body.dry_run if body else False
-    report = sweep(get_clickhouse_client(), load_project_ttls(), datetime.now(UTC), dry_run=dry_run)
+    report = sweep(
+        get_clickhouse_client(), load_project_ttls(), datetime.now(UTC), dry_run=body.dry_run
+    )
     return TraceTtlSweepResponse(
         projects=report.projects,
         dry_run=report.dry_run,
