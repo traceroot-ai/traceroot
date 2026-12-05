@@ -26,7 +26,7 @@ const NOW = new Date("2000-03-01T10:00:00Z");
 const DAY = 24 * 60 * 60_000;
 const DETECTOR = "det_digest";
 
-let hitCount = 0;
+let seq = 0;
 
 /** A signal whose hits, seen this many days before NOW, have all been reported. */
 async function signalWithReportedHits(name: string, ages: number[]): Promise<string> {
@@ -56,14 +56,14 @@ async function signalWithReportedHits(name: string, ages: number[]): Promise<str
 }
 
 function hit(signalId: string, seenAt: Date, reportedAt: Date | null) {
-  hitCount += 1;
+  seq += 1;
   return {
-    runId: `run_${hitCount}_${suffix}`,
+    runId: `run_${seq}_${suffix}`,
     signalId,
     projectId: ids.project,
     detectorId: DETECTOR,
-    traceId: `trace_${hitCount}`,
-    findingId: `finding_${hitCount}`,
+    traceId: `trace_${seq}`,
+    findingId: `finding_${seq}`,
     seenAt,
     reportedAt,
   };
