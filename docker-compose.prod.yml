@@ -504,6 +504,10 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.billing
+    # The hourly job sends overage to Stripe and then saves what it sent. The 10s
+    # default can SIGKILL it between the two, and the next run bills those units
+    # again. The worker drains for up to 50s (BILLING_DRAIN_TIMEOUT_MS).
+    stop_grace_period: 60s
     environment:
       # --- Internal Docker networking (fixed) ---
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
