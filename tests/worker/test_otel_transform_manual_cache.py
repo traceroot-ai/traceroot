@@ -438,6 +438,30 @@ def test_a_cache_count_the_attributes_do_not_cover_is_still_named(usage, fields)
     assert ignored_usage(record) == {"fields": fields, "reason": "instrumentation_cache_present"}
 
 
+@pytest.mark.parametrize(
+    ("attrs", "usage", "expected"),
+    [
+        (
+            {**ATTRS, READ_ATTR: 900},
+            {"cache_read_tokens": 0, "reasoning_tokens": 10},
+            {"fields": ["reasoning_tokens"], "reason": "instrumentation_counts_used"},
+        ),
+        (
+            {"llm.token_count.completion": 50, READ_ATTR: 900},
+            {"output_tokens": 60, "cache_read_tokens": 0, "reasoning_tokens": 10},
+            {"fields": ["output_tokens", "reasoning_tokens"], "reason": "usage_totals_conflict"},
+        ),
+    ],
+    ids=["other-field", "differing-totals"],
+)
+def test_a_zero_cache_key_next_to_a_cache_attribute_does_not_choose_the_reason(
+    attrs, usage, expected
+):
+    record = ingest_one(attrs, usage)
+    assert read_side_matches(record)
+    assert ignored_usage(record) == expected
+
+
 def test_partial_cache_attributes_are_not_filled_from_json():
     attrs = {**GROSS, "llm.token_count.prompt_details.cache_read": 300}
     usage = {"cache_write_tokens": 200, "cache_write_1h_tokens": 100}
