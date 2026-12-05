@@ -278,6 +278,15 @@ describe("resolveSiteWindow", () => {
       end_time: "2026-09-04T12:00:00.000Z",
     });
   });
+
+  it("falls back safely when stored custom bounds contain non-string values", () => {
+    stub("", {
+      id: "custom",
+      start: 123,
+      end: "2026-12-04T17:00:00Z",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
 });
 
 describe("RANGE_PRESETS", () => {

@@ -118,7 +118,7 @@ const ISO_DATE_RE =
  * March 2), which would quietly query a window the link never named.
  */
 export function parseUrlDate(raw: string | null | undefined): Date | null {
-  const trimmed = raw?.trim();
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
   if (!trimmed) return null;
   const day = ISO_DATE_RE.exec(trimmed)?.[1];
   if (!day) return null;
