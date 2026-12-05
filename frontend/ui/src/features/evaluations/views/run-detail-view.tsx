@@ -191,8 +191,8 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
 
   const openResult = openResultId ? (results.find((r) => r.id === openResultId) ?? null) : null;
 
-  // Prefer the result's REAL ingested trace. Probe it — this shares TraceViewerPanel's
-  // ["trace", projectId, traceId] cache key, so opening the real panel does not refetch.
+  // Prefer the result's REAL ingested trace. Probe it with TraceViewerPanel's own query
+  // key, so a trace the probe loaded opens in the real panel from the cache.
   // A result trace id means telemetry was emitted: show the real trace when it's
   // available. When no trace id was emitted (fully-local run), fall back to a
   // clearly-labeled reconstructed trace.
@@ -201,24 +201,35 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   // A reported trace the backend can't find (404) either expired under the project's
   // trace retention or hasn't arrived yet, and nothing here can tell which. Show the
   // saved result, reconstructed, and say both. Every other failure (server, network,
-  // access, the plan's retention gate) stays with the real trace panel, which reads
-  // the same failed query and shows its own error. While the trace is merely loading,
-  // the real panel stays mounted with its own loading state, so navigating between
-  // results updates in place instead of re-animating the slide-in.
+  // access, the plan's retention gate) goes to the real trace panel: a failed query
+  // has no data, so the panel's own query fetches it again, then shows its own error.
+  // While the trace is merely loading, the real panel stays mounted with its own
+  // loading state, so navigating between results updates in place instead of
+  // re-animating the slide-in.
   const notFound =
     !!realTraceId && realTrace.error instanceof ApiError && realTrace.error.status === 404;
   // Fetching a trace that never loaded again (Try again, stepping back to its result,
   // refocusing the window) clears its 404 and leaves it loading until the answer
   // arrives. A trace already found missing keeps its saved result and the button
-  // through that check, instead of dropping to the panel's loading state.
+  // through that check, instead of dropping to the panel's loading state. Any other
+  // answer (the trace, or another failure) forgets it, so the real panel takes over
+  // for good: the panel's refetch of a failed trace must not bring the saved result back.
   const [missingTraceIds, setMissingTraceIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
   React.useEffect(() => {
-    if (notFound && realTraceId && !missingTraceIds.has(realTraceId)) {
+    if (!realTraceId || realTrace.isPending) return;
+    const known = missingTraceIds.has(realTraceId);
+    if (notFound && !known) {
       setMissingTraceIds((ids) => new Set(ids).add(realTraceId));
+    } else if (!notFound && known) {
+      setMissingTraceIds((ids) => {
+        const next = new Set(ids);
+        next.delete(realTraceId);
+        return next;
+      });
     }
-  }, [notFound, realTraceId, missingTraceIds]);
+  }, [notFound, realTraceId, missingTraceIds, realTrace.isPending]);
   const traceMissing =
     notFound || (!!realTraceId && missingTraceIds.has(realTraceId) && realTrace.isLoading);
   const useRealTrace = !!realTraceId && !traceMissing;
@@ -228,13 +239,10 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
     () => (run && openResult && !useRealTrace ? buildEvalTrace(openResult, run) : undefined),
     [run, openResult, useRealTrace],
   );
-  // Span I/O is seeded for every result before any is opened, not just those with no
-  // trace id: a reported trace only turns out to be missing once the result is open.
-  const fallbackTraces = React.useMemo(
-    () => (run ? results.map((r) => buildEvalTrace(r, run)) : []),
-    [results, run],
-  );
-  useSeedTraceIO(projectId, fallbackTraces);
+  // Seed its span I/O when it opens, for the span panel to read from the cache: a
+  // span is only selected by a click, after this runs.
+  const seededTraces = React.useMemo(() => (fallbackTrace ? [fallbackTrace] : []), [fallbackTrace]);
+  useSeedTraceIO(projectId, seededTraces);
 
   const panelTraceId = useRealTrace ? realTraceId : fallbackTrace?.trace_id;
   const panelOverride = useRealTrace ? undefined : fallbackTrace;
@@ -316,8 +324,8 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
           }}
           // The same "+ Add to datasets" affordance as a normal trace detail: save the
           // selected span (or the trace root) of this result's trace as a test case.
-          // Only for a REAL ingested trace — a reconstructed result has no telemetry
-          // trace id, and SaveTestCaseDrawer refuses to render without one, so the
+          // Only for a REAL ingested trace — a reconstructed result has no trace to save
+          // from, so SaveTestCaseDrawer gets no trace id and refuses to render, and the
           // button would be a no-op. Omit it there rather than show a dead control.
           // A result whose trace is missing gets a way to check for it again instead.
           spanHeaderAction={

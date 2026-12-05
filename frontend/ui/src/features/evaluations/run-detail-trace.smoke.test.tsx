@@ -34,7 +34,8 @@ vi.mock("@/lib/auth-client", async (importOriginal) => ({
 type ProbeState = {
   data: unknown;
   error: unknown;
-  isError: boolean;
+  isLoading: boolean;
+  isPending: boolean;
   isFetching: boolean;
   refetch: () => void;
 };
@@ -42,19 +43,23 @@ const probe: { byId: Record<string, ProbeState>; real: boolean } = { byId: {}, r
 const loading = (): ProbeState => ({
   data: undefined,
   error: null,
-  isError: false,
+  isLoading: true,
+  isPending: true,
   isFetching: true,
   refetch: vi.fn(),
 });
 const available = (traceId: string): ProbeState => ({
   ...loading(),
   data: { trace_id: traceId, spans: [] },
+  isLoading: false,
+  isPending: false,
   isFetching: false,
 });
 const failed = (error: unknown): ProbeState => ({
   ...loading(),
   error,
-  isError: true,
+  isLoading: false,
+  isPending: false,
   isFetching: false,
 });
 vi.mock("@/features/traces/hooks", async (importOriginal) => {
@@ -244,6 +249,7 @@ async function openResult(text: RegExp = /charged twice/) {
 }
 
 const UNAVAILABLE = /this result's trace has expired or isn't ingested yet/i;
+const tryAgain = () => screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
 
 beforeEach(() => {
   lastPanel = {};
@@ -386,7 +392,6 @@ describe("result → real trace, against the trace endpoint", () => {
     mount();
     await openResult();
     expect(await screen.findByText(UNAVAILABLE)).toBeDefined();
-    const tryAgain = () => screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
     expect(tryAgain().disabled).toBe(false);
 
     const release = holdTraceRequests();
@@ -419,15 +424,9 @@ describe("result → real trace, against the trace endpoint", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous result" }));
     await waitFor(() => expect(traceRequests.tr_1).toBe(requestsBefore + 1));
     expect(screen.getByText(UNAVAILABLE)).toBeDefined();
-    expect((screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(tryAgain().disabled).toBe(true);
     release();
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled,
-      ).toBe(false),
-    );
+    await waitFor(() => expect(tryAgain().disabled).toBe(false));
     expect(new Set(panelIds.slice(steppedAt))).toEqual(new Set(["eval-res1"]));
   });
 
