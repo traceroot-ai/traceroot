@@ -162,7 +162,7 @@ For custom or unsupported providers, report token usage manually:
 
 In Python, `update_current_span(usage=...)` is stored apart from the counts an instrumentation library writes. traceroot reads a span's token counts in this order:
 
-- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for input and output. Cache counts from the usage you report are added only when the span has an input count in its attributes and no cache attribute, any input or output count in the usage you report matches the attribute's (a missing output attribute counts as `0`), the 1-hour cache write is no larger than the cache write, and the span sets [`traceroot.llm.usage.input_is_net`](#input-that-includes-or-excludes-cache). With input declared to include cache, the cache reads and cache writes must also add up to no more than the input. A cache attribute set to `0` counts as present. Reasoning counts in the usage you report are not added. The span's metadata names the fields that were not used, as described in [Reported usage that was not used](#reported-usage-that-was-not-used).
+- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for input and output. Cache counts from the usage you report are added only when the span has an input count in its attributes and no cache attribute (not even one set to `0`), any input or output count in the usage you report matches the attribute's (a missing output attribute counts as `0`), the 1-hour cache write is no larger than the cache write, and the span sets [`traceroot.llm.usage.input_is_net`](#input-that-includes-or-excludes-cache). With input declared to include cache, the cache reads and cache writes must also add up to no more than the input. Reasoning counts in the usage you report are not added. The span's metadata names the fields that were not used, as described in [Reported usage that was not used](#reported-usage-that-was-not-used).
 - Otherwise, the usage you report is used, as long as it includes input or output tokens. Usage with only cache or reasoning counts is ignored, and the span's metadata names those fields.
 
 Where you can, report all of a span's counts through one channel, either your instrumentation library or `update_current_span`.
@@ -177,13 +177,13 @@ Providers count prompt tokens in two ways. Gross input includes cached tokens, a
 
 | Value | Input count | Uncached input that is priced |
 | --- | --- | --- |
-| `false` | Includes cache | Input minus cache reads and cache writes |
+| `false` | Includes cache | Input minus cache reads and cache writes; cache counts that are only in `traceroot.llm.usage` are not added if their reads and writes add up to more than the input |
 | `true` | Excludes cache | All of the input |
 | Not set | Read as including cache | Input minus cache reads and cache writes; cache counts that are only in `traceroot.llm.usage` are not added |
 
 Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, and the input is read as including cache.
 
-With input declared to include cache, cache reads and cache writes from `traceroot.llm.usage` that add up to more than the input are not added. Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
+Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
 Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
 
