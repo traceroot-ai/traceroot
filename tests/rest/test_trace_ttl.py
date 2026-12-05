@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import psycopg2
 import pytest
 from clickhouse_connect.driver.binding import format_bind_value
 from fastapi.testclient import TestClient
@@ -338,7 +339,19 @@ class TestSweepPostgres:
             (table, "counted", {"p1": 4}) for table in trace_ttl.PG_TTL_TABLES
         ]
         cursor.connection.commit.assert_not_called()
-        conn.rollback.assert_called_once()
+        conn.close.assert_called_once()
+
+    def test_a_failed_batch_raises_its_own_error_and_still_closes(self, fake_pg):
+        cursor = FakeCursor()
+        cursor.execute = MagicMock(side_effect=psycopg2.OperationalError("lock timeout"))
+        conn = fake_pg(cursor)
+        # A broken connection can't roll back; the sweep must not try to first.
+        conn.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
+
+        with pytest.raises(psycopg2.OperationalError, match="lock timeout"):
+            trace_ttl.sweep_postgres([("p1", 30)], NOW)
+
+        conn.close.assert_called_once()
 
 
 URL = "/api/v1/internal/trace-ttl/sweep"

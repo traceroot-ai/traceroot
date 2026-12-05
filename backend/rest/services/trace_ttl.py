@@ -333,7 +333,8 @@ def sweep_postgres(
                 for table, column in PG_TTL_TABLES.items()
             ]
     finally:
-        conn.rollback()
+        # Closing discards whatever a failed batch left open. A rollback first would
+        # raise on a broken connection, hiding the real error and skipping the close.
         conn.close()
     logger.info(
         "trace TTL Postgres sweep: %d projects, %s",
