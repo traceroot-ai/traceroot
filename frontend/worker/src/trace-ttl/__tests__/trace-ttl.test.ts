@@ -103,7 +103,7 @@ describe("runTraceTtlSweep", () => {
       "Content-Type": "application/json",
       "X-Internal-Secret": "sweep-secret",
     });
-    expect(init.body).toBe("{}");
+    expect(init.body).toBe('{"dry_run":false}');
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
