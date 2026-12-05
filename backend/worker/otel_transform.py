@@ -1118,8 +1118,11 @@ def transform_otel_to_clickhouse(
 
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
-                    input_is_net = parse_input_is_net(
-                        span_attrs, trace_id=trace_id, span_id=span_id
+                    # Aggregate wrappers take no counts, so theirs is not read.
+                    input_is_net = (
+                        None
+                        if aggregate_wrapper
+                        else parse_input_is_net(span_attrs, trace_id=trace_id, span_id=span_id)
                     )
 
                     # Manual usage reported via the SDKs' update-span API

@@ -143,6 +143,14 @@ def test_aggregate_wrapper_takes_no_counts():
     assert "usage_details" not in ingest_one(attrs)
 
 
+def test_aggregate_wrapper_does_not_read_the_declaration(caplog):
+    attrs = {**ATTRS, READ: 300, "gen_ai.operation.name": "invoke_agent"}
+    with caplog.at_level(logging.WARNING, logger="worker.otel_transform"):
+        record = ingest_one({**attrs, NET: "yes"})
+    assert not [r for r in caplog.records if NET in r.getMessage()]
+    assert record == ingest_one(attrs)
+
+
 def test_span_without_a_model_takes_no_counts():
     attrs = {**ATTRS, NET: True, READ: 300}
     span = make_span("aa" * 16, "bb" * 8, attributes=[make_attr(k, v) for k, v in attrs.items()])
