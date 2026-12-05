@@ -125,6 +125,11 @@ def test_reasoning_alone_is_named(attrs, reason):
     assert ignored_usage(record) == {"fields": ["reasoning_tokens"], "reason": reason}
 
 
+def test_fields_sent_as_zero_are_not_named():
+    record = ingest_one({}, {"cache_write_1h_tokens": 0, "reasoning_tokens": 7})
+    assert ignored_usage(record) == {"fields": ["reasoning_tokens"], "reason": "no_input_count"}
+
+
 def test_cache_only_json_without_any_counts_is_named():
     record = ingest_one({}, {"cache_read_tokens": 900, "reasoning_tokens": 10})
     assert ignored_usage(record) == {
