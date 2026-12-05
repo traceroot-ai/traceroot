@@ -141,7 +141,7 @@ function validBounds(pair: { start?: string; end?: string } | null): SiteWindow 
   const end = parseUrlDate(pair.end);
   if (!start || !end || end.getTime() <= start.getTime()) return null;
   // Normalized: the picker writes toISOString, but a hand-edited URL can carry
-  // any form Date.parse accepts, and the server takes only ISO instants.
+  // date-only or offset ISO forms, and the server takes only ISO instants.
   return { start_time: start.toISOString(), end_time: end.toISOString() };
 }
 

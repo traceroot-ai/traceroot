@@ -260,6 +260,24 @@ describe("resolveSiteWindow", () => {
     });
     expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
   });
+
+  it("rejects non-ISO impossible dates such as slash or month-name strings", () => {
+    stub("?date_filter=custom&start=2026/11/31&end=2026-12-04T17:00:00Z", { id: "7d" });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+
+    stub("?date_filter=custom&start=Feb%2030,%202026&end=2026-12-04T17:00:00Z", { id: "7d" });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("normalizes ISO dates with timezone offsets to UTC ISO instants", () => {
+    stub("?date_filter=custom&start=2026-09-03T10:00:00%2B02:00&end=2026-09-04T12:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({
+      start_time: "2026-09-03T08:00:00.000Z",
+      end_time: "2026-09-04T12:00:00.000Z",
+    });
+  });
 });
 
 describe("RANGE_PRESETS", () => {
