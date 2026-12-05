@@ -227,6 +227,66 @@ describe("resolveSiteWindow", () => {
     expect(resolveSiteRange(undefined)).toEqual(DEFAULT_DATE_FILTER);
     expect(resolveSiteRange(null)).toEqual(DEFAULT_DATE_FILTER);
   });
+
+  it("rejects an impossible calendar date in URL start rather than rolling forward", () => {
+    stub("?date_filter=custom&start=2026-11-31T09:00:00Z&end=2026-12-04T17:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("rejects an impossible calendar date in URL end rather than rolling forward", () => {
+    stub("?date_filter=custom&start=2026-02-27T00:00:00Z&end=2026-02-29T00:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("keeps a valid custom calendar range in the URL", () => {
+    stub("?date_filter=custom&start=2026-11-30T09:00:00Z&end=2026-12-04T17:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({
+      start_time: "2026-11-30T09:00:00.000Z",
+      end_time: "2026-12-04T17:00:00.000Z",
+    });
+  });
+
+  it("rejects an impossible calendar date in stored custom bounds", () => {
+    stub("", {
+      id: "custom",
+      start: "2026-11-31T09:00:00Z",
+      end: "2026-12-04T17:00:00Z",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("rejects non-ISO impossible dates such as slash or month-name strings", () => {
+    stub("?date_filter=custom&start=2026/11/31&end=2026-12-04T17:00:00Z", { id: "7d" });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+
+    stub("?date_filter=custom&start=Feb%2030,%202026&end=2026-12-04T17:00:00Z", { id: "7d" });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
+
+  it("normalizes ISO dates with timezone offsets to UTC ISO instants", () => {
+    stub("?date_filter=custom&start=2026-09-03T10:00:00%2B02:00&end=2026-09-04T12:00:00Z", {
+      id: "7d",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({
+      start_time: "2026-09-03T08:00:00.000Z",
+      end_time: "2026-09-04T12:00:00.000Z",
+    });
+  });
+
+  it("falls back safely when stored custom bounds contain non-string values", () => {
+    stub("", {
+      id: "custom",
+      start: 123,
+      end: "2026-12-04T17:00:00Z",
+    });
+    expect(resolveSiteWindow("p1")).toEqual({ range: DEFAULT_RANGE_ID });
+  });
 });
 
 describe("RANGE_PRESETS", () => {
