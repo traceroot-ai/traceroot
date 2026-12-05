@@ -160,6 +160,7 @@ IGNORED_USAGE_METADATA_KEY = "traceroot.ignored_usage"
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
+        IGNORED_USAGE_METADATA_KEY,  # written only by ingest (ignored_manual_usage)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -475,24 +476,28 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
-def parse_input_is_net(value: Any, *, trace_id: str | None, span_id: str | None) -> bool | None:
+def parse_input_is_net(
+    attrs: dict[str, Any], *, trace_id: str | None, span_id: str | None
+) -> bool | None:
     """Parse the span's ``traceroot.llm.usage.input_is_net`` declaration.
 
     Untrusted wire input. A bool, or ``"true"``/``"false"`` in any case with
-    surrounding whitespace (some senders stringify attribute values). Anything
-    else logs a warning, with the value cut short, and is not a declaration.
-    Call it only when the span sent the attribute.
+    surrounding whitespace (some senders stringify attribute values). Any other
+    value the span sent, including one whose OTLP type could not be decoded,
+    logs a warning, with the value cut short, and is not a declaration.
 
     Args:
-        value (Any): The decoded attribute value. None when its OTLP value type
-            could not be decoded.
+        attrs (dict[str, Any]): Span attributes.
         trace_id (str | None): The span's trace, named in the warning.
         span_id (str | None): The span, named in the warning.
 
     Returns:
         bool | None: True for input that excludes cache, False for input that
-            includes it, None when undeclared or unreadable.
+            includes it, None when not sent or unreadable.
     """
+    if INPUT_IS_NET_ATTRIBUTE not in attrs:
+        return None
+    value = attrs[INPUT_IS_NET_ATTRIBUTE]
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -1189,19 +1194,15 @@ def transform_otel_to_clickhouse(
 
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
-                    input_is_net = (
-                        parse_input_is_net(
-                            span_attrs[INPUT_IS_NET_ATTRIBUTE], trace_id=trace_id, span_id=span_id
-                        )
-                        if INPUT_IS_NET_ATTRIBUTE in span_attrs
-                        else None
+                    input_is_net = parse_input_is_net(
+                        span_attrs, trace_id=trace_id, span_id=span_id
                     )
 
                     # Manual usage reported via the SDKs' update-span API
                     # (traceroot.llm.usage) — the documented token source for
                     # self-instrumented spans, where no instrumentor maps the
                     # provider response (custom clients, gateways, proxies).
-                    # With no instrumentor input or output, the dict is used whole,
+                    # With no instrumentor input or output, a dict with either is used whole,
                     # so the span is priced under the reporter's one convention.
                     # Otherwise the instrumentor's counts are kept, and only the
                     # dict's cache counts can fill in (manual_cache_supplement).
@@ -1260,10 +1261,11 @@ def transform_otel_to_clickhouse(
                         output_tokens = int_or_zero(api_output_tokens)
                         span_record["output_tokens"] = output_tokens
 
-                        # Normalize counts into disjoint buckets keyed on the
-                        # instrumentation scope. The SAME buckets feed both the
-                        # stored breakdown columns and the cost, so the displayed
-                        # split always reconciles and matches what was priced (#958).
+                        # Normalize counts into disjoint buckets, reading the input
+                        # as gross unless the span declared it net. The SAME buckets
+                        # feed both the stored breakdown columns and the cost, so the
+                        # displayed split always reconciles and matches what was
+                        # priced (#958).
                         from worker.tokens.buckets import normalize_token_usage
                         from worker.tokens.pricing import (
                             cost_from_buckets,
@@ -1281,12 +1283,8 @@ def transform_otel_to_clickhouse(
                         )
                         # Store a GROSS (cache-inclusive) input reconstructed from the
                         # disjoint buckets, so the input column always reconciles with
-                        # its cache breakdown. Input declared net (input_is_net) is
-                        # only the non-cached tokens, with cache as separate additive
-                        # buckets, so the reported input alone understates the true
-                        # total; summing the buckets recovers it. Gross input, which is
-                        # how undeclared input is read, is unchanged (cache is already
-                        # a subset of it).
+                        # its cache breakdown: declared-net input gains its cache, and
+                        # gross input whose cache fits inside it is unchanged.
                         gross_input = (
                             buckets.input_uncached + buckets.cache_read + buckets.cache_write
                         )
@@ -1417,6 +1415,12 @@ def transform_otel_to_clickhouse(
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
+                        # The note is ingest's own: a copy the span sends is dropped.
+                        parsed_explicit = {
+                            k: v
+                            for k, v in parsed_explicit.items()
+                            if k != IGNORED_USAGE_METADATA_KEY
+                        }
                         span_record["metadata"] = json.dumps(
                             {**parsed_explicit, **span_path_attrs, **usage_note}
                         )

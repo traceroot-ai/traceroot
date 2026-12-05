@@ -185,7 +185,7 @@ Set it on the span, not as a key in the `usage` object. When the span has instru
 
 With input declared to include cache, cache reads and cache writes from `traceroot.llm.usage` that add up to more than the input are not added. Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
-Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python or `updateCurrentSpan` in TypeScript already counts cache in the input, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
+Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
 
 - In Python, when `update_current_span(usage=...)` is the span's only source of token counts, `input_tokens` must include cached tokens. When the span also has attribute counts, those are used for input and output, and an `input_tokens` you report is only compared with the attribute's count as sent, so report the same count or leave it out.
 - In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are not part of the prompt count.
@@ -229,6 +229,8 @@ These get no entry:
 - spans that only restate their child spans' usage.
 
 If the span's own metadata is not a JSON object, the entry is not added. Either way, the worker logs a warning that names the fields, the span and its trace.
+
+Only traceroot writes this entry. A `traceroot.ignored_usage` key that the span sends itself, as an attribute or in its metadata, is not stored.
 
 ## Report cost directly
 

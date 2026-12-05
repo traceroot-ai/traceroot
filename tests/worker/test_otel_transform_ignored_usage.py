@@ -125,6 +125,11 @@ def test_reasoning_alone_is_named(attrs, reason):
     assert ignored_usage(record) == {"fields": ["reasoning_tokens"], "reason": reason}
 
 
+def test_fields_sent_as_zero_are_not_named():
+    record = ingest_one({}, {"cache_write_1h_tokens": 0, "reasoning_tokens": 7})
+    assert ignored_usage(record) == {"fields": ["reasoning_tokens"], "reason": "no_input_count"}
+
+
 def test_cache_only_json_without_any_counts_is_named():
     record = ingest_one({}, {"cache_read_tokens": 900, "reasoning_tokens": 10})
     assert ignored_usage(record) == {
@@ -159,6 +164,28 @@ def test_note_sits_next_to_other_span_attributes():
     assert json.loads(record["metadata"])["team"] == "search"
     assert ignored_usage(record)["fields"] == ["reasoning_tokens"]
     assert read_side_matches(record)
+
+
+SENT_NOTE = {"fields": ["reasoning_tokens"], "reason": "instrumentation_counts_used"}
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {**ATTRS, "traceroot.ignored_usage": json.dumps(SENT_NOTE)},
+        {
+            **ATTRS,
+            "traceroot.span.metadata": json.dumps(
+                {"team": "search", "traceroot.ignored_usage": SENT_NOTE}
+            ),
+        },
+    ],
+    ids=["span-attribute", "explicit-metadata"],
+)
+def test_a_note_the_span_sends_itself_is_not_stored(attrs):
+    record = ingest_one(attrs)
+    assert ignored_usage(record) is None
+    assert stored(record) == UNCHANGED
 
 
 def test_free_text_metadata_is_kept_and_the_warning_names_the_span(caplog):
