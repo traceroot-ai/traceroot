@@ -1,0 +1,90 @@
+---
+title: smol machines
+description: 在 smol machine 里运行 traceroot Agent 的沙箱，这是一种拥有独立内核的 microVM
+---
+
+在 [smol machine](https://smolmachines.com) 里运行 traceroot Agent 的沙箱。smol machine 是一种拥有独立 Linux 内核的 microVM。agent 会把你的仓库克隆到沙箱里，读取出错 span 背后的代码，并在里面运行命令。设置 `SANDBOX_PROVIDER=smol` 后，每个会话的沙箱就是一台 machine，运行在 smol cloud 或你自己的电脑上。
+
+<Note>
+  本页适用于从仓库运行的自托管 traceroot。默认的沙箱提供方仍然是 `docker`，在你设置 `SANDBOX_PROVIDER` 之前什么都不会变。请先参照[自托管](/zh/developer/self-hosting)把 traceroot 运行起来。
+</Note>
+
+## 前提条件
+
+- 用 `make dev` 或 Docker Compose 部署（`make prod`）从仓库运行的 traceroot，以及给 agent 用的模型提供商 key。
+- 使用 smol cloud：一个 smol cloud API key。创建方法见 smol machines 文档里的 [Cloud Quick Start](https://smolmachines.com/docs/cloud)。
+- 使用本地 machine：在 Apple Silicon 的 macOS 上，或带 KVM 的 Linux 上运行 `make dev`。本地引擎属于 `smolmachines` 包，会和 traceroot 的依赖一起安装。
+
+## 设置
+
+traceroot 从仓库根目录的 `.env` 读取设置。选择 machine 运行的位置：
+
+<Tabs>
+  <Tab title="smol cloud">
+    ```bash
+    SANDBOX_PROVIDER=smol
+    SMOL_CLOUD_TOKEN=your-api-key
+    ```
+
+    smol cloud 是默认目标，在 `make dev` 和 Docker Compose 部署下都可以使用。
+  </Tab>
+  <Tab title="本地 machine">
+    ```bash
+    SANDBOX_PROVIDER=smol
+    SMOL_TARGET=local
+    ```
+
+    machine 在你的电脑上启动，不需要 smol cloud 账户。请在 `make dev` 下使用。
+  </Tab>
+</Tabs>
+
+agent 在启动时读取这些设置。启动 traceroot；如果它已经在运行，请重启。
+
+## 验证
+
+1. **在 traceroot 界面中**：打开 agent，让它在沙箱里运行 `uname -a`。返回的结果来自 machine 自己的内核。
+2. **在 agent 的日志里**：machine 准备好后，日志会打印 `[SmolExecutor] Machine ready:`，后面是 machine 的名字。使用 Docker Compose 时，用下面的命令查看：
+
+   ```bash
+   docker compose -f docker-compose.prod.yml logs -f agent
+   ```
+
+## agent 会创建什么
+
+会话第一次需要沙箱时，agent 会创建 machine。
+
+| 设置 | 值 |
+|---------|-------|
+| 基础镜像 | `ubuntu:24.04` |
+| 安装的工具 | Git、jq、curl 和 CA 证书 |
+| 工作目录 | `/workspace`，包含 `repos`、`traces` 和 `notes` 文件夹 |
+| 网络 | 开启外网访问，这样 agent 可以克隆你的仓库 |
+| 闲置停止（smol cloud） | 15 分钟没有命令后停止 |
+| 删除（smol cloud） | machine 创建 24 小时后删除 |
+
+仓库凭证通过环境变量传给 `git`，不会出现在命令行里。会话的沙箱被拆除或 agent 关闭时，agent 会删除这台 machine。
+
+## 限制
+
+- Docker Compose 部署在 smol cloud 上运行 machine。`SMOL_TARGET=local` 只用于 `make dev`。
+- 云端 machine 在创建 24 小时后会被删除，即使会话仍在使用它。新开一个会话就会得到一台新的 machine。
+- `SANDBOX_IDLE_TTL_MINUTES` 和 `SANDBOX_RECLAIM_ON_START` 只对 `docker` 提供方生效。smol machine 按上表的闲置停止和删除时间处理。
+- 在 smol cloud 上，agent 运行的命令如果没有自己的超时设置，600 秒后结束。
+- 如果某个设置步骤失败，agent 会删除这台 machine，并报告出错的命令和输出。会话下一次调用沙箱时会创建新的 machine。
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card title="根因分析" icon="magnifying-glass" href="/zh/ai-agent/root-cause-analysis">
+    trace 出错时，agent 在沙箱里做什么。
+  </Card>
+  <Card title="GitHub 集成" icon="github" href="/zh/ai-agent/github-integration">
+    连接仓库，让 agent 能把它克隆到沙箱里。
+  </Card>
+  <Card title="自托管" icon="server" href="/zh/developer/self-hosting">
+    从仓库运行 traceroot。
+  </Card>
+  <Card title="smol machines 集成" icon="microchip" href="https://smolmachines.com/docs/integrations">
+    smol machines 的文档：smol cloud 上的 machine 规格、计费和清理。
+  </Card>
+</CardGroup>
