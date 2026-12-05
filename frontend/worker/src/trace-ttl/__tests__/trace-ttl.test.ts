@@ -79,7 +79,7 @@ describe("isTraceTtlSchedulerEnabled", () => {
   });
 
   it("is off when unset", () => {
-    vi.stubEnv("TRACE_TTL_SCHEDULER_ENABLED", "");
+    vi.stubEnv("TRACE_TTL_SCHEDULER_ENABLED", undefined);
 
     expect(isTraceTtlSchedulerEnabled()).toBe(false);
   });

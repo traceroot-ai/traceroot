@@ -204,6 +204,7 @@ class TestLoadProjectTtls:
 
         sql = pg.cursor.execute.call_args.args[0]
         assert "trace_ttl_days IS NOT NULL" in sql
+        assert "trace_ttl_days > 0" in sql
         assert "delete_time" not in sql
         pg.conn.close.assert_called_once()
 
@@ -397,6 +398,13 @@ class TestSweepRoute:
         assert resp.status_code == 200
         assert route.calls[0][3] is True
         assert route.pg_calls[0][2] is True
+
+    @pytest.mark.parametrize("body", [{"dryRun": True}, {"dry-run": True}])
+    def test_refuses_a_misspelled_dry_run_instead_of_sweeping(self, secret, route, body):
+        resp = TestClient(app).post(URL, headers={"X-Internal-Secret": secret}, json=body)
+
+        assert resp.status_code == 422
+        assert route.calls == []
 
     @pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": "wrong"}])
     def test_rejects_a_caller_without_the_secret(self, secret, route, headers):

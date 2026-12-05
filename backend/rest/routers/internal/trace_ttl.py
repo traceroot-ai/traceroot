@@ -9,7 +9,7 @@ ClickHouse table whose previous mutation is still running is skipped.
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
@@ -19,6 +19,9 @@ router = APIRouter()
 
 
 class TraceTtlSweepRequest(BaseModel):
+    # Unknown keys are refused, not ignored: a misspelled dry_run would otherwise run a
+    # real sweep, and deleted rows cannot be recovered.
+    model_config = ConfigDict(extra="forbid")
     # Count what would be deleted, per table and project, and delete nothing.
     dry_run: bool = False
 
