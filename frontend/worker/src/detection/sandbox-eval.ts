@@ -63,6 +63,51 @@ export interface EvalResult {
 }
 
 const MAX_ATTEMPTS = 2;
+const MIN_RETRY_BUDGET_CHARS = 3_000;
+const RESERVE_PROMPT_AND_TOOL_TOKENS = 1_200;
+
+/**
+ * Resolve the effective char budget for the trace body: honors an explicit
+ * DETECTOR_JUDGE_BUDGET_CHARS override (up to SAFETY_TRUNCATE_CHARS) and shrinks
+ * cleanly for models with a smaller contextWindow.
+ */
+export function resolveJudgeBudgetChars(
+  contextWindow?: number,
+  envBudgetRaw: string | undefined = process.env.DETECTOR_JUDGE_BUDGET_CHARS,
+): number {
+  let budget = SAFETY_TRUNCATE_CHARS;
+  const envBudget = Number(envBudgetRaw);
+  if (Number.isFinite(envBudget) && envBudget > 0) {
+    budget = Math.min(budget, Math.floor(envBudget));
+  }
+  if (typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0) {
+    const reserve = Math.min(3_000, Math.floor(contextWindow * 0.25));
+    const windowCap = Math.max(MIN_RETRY_BUDGET_CHARS, Math.floor((contextWindow - reserve) * 3.2));
+    budget = Math.min(budget, windowCap);
+  }
+  return budget;
+}
+
+function isRequestTooLargeError(message: string): boolean {
+  return /\b413\b|request too large|payload too large|tokens per minute|token limit|context[_ ]length[_ ]exceeded|maximum context length/i.test(
+    message,
+  );
+}
+
+function computeRetryBudgetChars(errorMessage: string, currentLength: number): number {
+  const limitMatch = /\bLimit\s+(\d+)\b/i.exec(errorMessage);
+  if (limitMatch) {
+    const limitTokens = Number(limitMatch[1]);
+    if (Number.isFinite(limitTokens) && limitTokens > RESERVE_PROMPT_AND_TOOL_TOKENS) {
+      const tokenBasedChars = Math.floor((limitTokens - RESERVE_PROMPT_AND_TOOL_TOKENS) * 2.5);
+      return Math.max(
+        MIN_RETRY_BUDGET_CHARS,
+        Math.min(tokenBasedChars, Math.floor(currentLength * 0.75)),
+      );
+    }
+  }
+  return Math.max(MIN_RETRY_BUDGET_CHARS, Math.floor(currentLength * 0.45));
+}
 /**
  * Hard character cap on per-trace context sent to the judge, kept as a last
  * guard behind buildJudgeInput's own budget of the same size.
@@ -281,14 +326,18 @@ RULES:
 
 ${JUDGE_INPUT_FORMAT_NOTE}`;
 
-  const judgeInput =
+  const initialBudgetChars = resolveJudgeBudgetChars(model.contextWindow);
+  let judgeInput =
     params.getJudgeInput?.() ??
-    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
+    buildJudgeInput(traceId, spansJsonl, { budgetChars: initialBudgetChars });
+  if (judgeInput.text.length > initialBudgetChars) {
+    judgeInput = buildJudgeInput(traceId, spansJsonl, { budgetChars: initialBudgetChars });
+  }
   console.log(
     `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,
   );
 
-  const userText = `DETECTOR: ${detector.name}
+  const buildUserText = (input: JudgeInput): string => `DETECTOR: ${detector.name}
 
 WHAT TO DETECT:
 ${detector.prompt}
@@ -296,22 +345,26 @@ ${detector.prompt}
 TRACE ID: ${traceId}
 
 TRACE:
-${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
+${input.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
 
-  // 5. Single-shot complete() with retry-once-on-text-response
-  const messages: Message[] = [{ role: "user", content: userText, timestamp: Date.now() }];
+  // 5. Single-shot complete() with retry-once-on-text-response and 1-time 413 shrink-and-retry
+  let messages: Message[] = [
+    { role: "user", content: buildUserText(judgeInput), timestamp: Date.now() },
+  ];
   let lastError: string | undefined;
   let inferenceCost = 0;
   let inferenceInputTokens = 0;
   let inferenceOutputTokens = 0;
   let inferenceModel: string | null = null;
   let inferenceProvider: string | null = null;
+  let retriedWithSmallerBudget = false;
+  let textOnlyAttempts = 0;
 
   // Per-attempt cap, read at call time so the deployed value is honored.
   const timeoutMs = parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS);
   const timeoutMessage = `detector eval timed out after ${timeoutMs}ms (model=${model.id}, api=${model.api})`;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  while (textOnlyAttempts < MAX_ATTEMPTS) {
     // Fresh controller per attempt. The signal is what cancels the underlying
     // provider fetch (pi-ai forwards it); a timer alone can't. Declared outside the
     // try so the catch can tell a timeout (signal.aborted) from a real error. A
@@ -363,23 +416,46 @@ ${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
       }
 
       // pi-ai swallows API failures into the assistant message with
-      // stopReason="error" + an errorMessage field. Treat that as a hard
-      // failure — retrying won't help, and we want the upstream error
-      // surfaced clearly (e.g. provider rejected toolChoice="required",
-      // 401 from a bad key, etc.).
+      // stopReason="error" + an errorMessage field. If the failure is 413 /
+      // request-too-large and the trace can still be compacted further, rebuild
+      // judgeInput at a tighter budget and retry once; otherwise fail immediately.
       if (response.stopReason === "error") {
         lastError = response.errorMessage || `provider error (model=${model.id}, api=${model.api})`;
+        if (
+          !retriedWithSmallerBudget &&
+          isRequestTooLargeError(lastError) &&
+          judgeInput.text.length > MIN_RETRY_BUDGET_CHARS
+        ) {
+          const nextBudget = computeRetryBudgetChars(lastError, judgeInput.text.length);
+          if (nextBudget < judgeInput.text.length) {
+            retriedWithSmallerBudget = true;
+            judgeInput = buildJudgeInput(traceId, spansJsonl, { budgetChars: nextBudget });
+            messages = [
+              {
+                role: "user",
+                content: buildUserText(judgeInput),
+                timestamp: Date.now(),
+              },
+            ];
+            console.warn(
+              `[sandbox-eval] Request too large for trace ${traceId}; shrinking judge input budget to ${nextBudget} chars (${JSON.stringify(judgeInput.stats)}) and retrying`,
+            );
+            continue;
+          }
+        }
         console.warn(
-          `[sandbox-eval] Provider error on attempt ${attempt} (model=${model.id}, api=${model.api}): ${lastError}`,
+          `[sandbox-eval] Provider error on attempt ${textOnlyAttempts + 1} (model=${model.id}, api=${model.api}): ${lastError}`,
         );
         break;
       }
 
       // Plain text — log enough to diagnose provider tool-calling compliance,
       // then append the full assistant turn + a stricter reminder; retry once.
+      textOnlyAttempts++;
       console.warn(
-        `[sandbox-eval] No submit_result on attempt ${attempt} (model=${model.id}, api=${model.api}, stopReason=${response.stopReason}). content=${JSON.stringify(response.content).slice(0, 600)}`,
+        `[sandbox-eval] No submit_result on attempt ${textOnlyAttempts} (model=${model.id}, api=${model.api}, stopReason=${response.stopReason}). content=${JSON.stringify(response.content).slice(0, 600)}`,
       );
+      if (textOnlyAttempts >= MAX_ATTEMPTS) break;
       messages.push(response);
       messages.push({
         role: "user",

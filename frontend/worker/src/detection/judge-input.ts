@@ -48,11 +48,13 @@ const INPUT_COPY_PREFERENCE = ["ai.prompt.messages", "ai.toolCall.args", "ai.pro
 const PROMPT_KEYS = ["system", "prompt", "messages"];
 /** A parent's text and its child's count as the same when the shorter is this share of the longer. */
 const SAME_TEXT_MIN_RATIO = 0.9;
+/** Minimum total normalized characters an earlier span's input message prefix must have to collapse. */
+const MIN_PREFIX_REPEAT_CHARS = 120;
 
 /** Explains the text format and its markers; appended to the judge's system prompt. */
 export const JUDGE_INPUT_FORMAT_NOTE = `TRACE FORMAT:
 - Each span starts with "[n]", its number in start order; "parent [m]" names the span that contains it.
-- "(same as input of [n])" (or output) means this span's input is the same text as span [n]'s, shown there once; any text after "plus:" is what this span has that [n] lacks.
+- "(same as input of [n])" (or output), and "(same first k input messages as [n])", mean that text or message prefix appeared verbatim in span [n] earlier in the trace; any text after "plus:" is what this span adds.
 - To fit the trace into your context, the monitoring system may shorten long texts. "... (N chars truncated) ..." marks text the monitoring system removed, not the agent. A "[SAMPLED VIEW ...]" line means only some lines are shown; gaps in the line numbers are omitted lines.
 - Never report removed or omitted text as a problem in the trace. Judge only what is shown.`;
 
@@ -169,6 +171,22 @@ function valueFields(label: string, value: JsonValue, llmOutput: boolean): Field
       text: messageText(m),
       llmOutput,
     }));
+  }
+  // OpenAI / OpenInference / Vercel SDK spans frequently wrap the list in `{ system?, messages: [...] }`.
+  if (
+    isObject(value) &&
+    Array.isArray(value.messages) &&
+    value.messages.length > 0 &&
+    value.messages.every(isMessage)
+  ) {
+    const out: Field[] = [];
+    if (value.system !== undefined && value.system !== null && value.system !== "") {
+      out.push({ label: `${label} system`, text: compact(value.system), llmOutput });
+    }
+    for (const m of value.messages as Record<string, JsonValue>[]) {
+      out.push({ label: `${label} ${compact(m.role)}`, text: messageText(m), llmOutput });
+    }
+    return out;
   }
   if (isMessage(value))
     return [{ label: `${label} ${value.role}`, text: messageText(value), llmOutput }];
@@ -352,6 +370,109 @@ function collapseRepeats(blocks: SpanBlock[], texts: SideTexts[]): number {
   return collapsed;
 }
 
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isAncestorBlock(
+  blocks: SpanBlock[],
+  maybeAncestorIdx: number,
+  descendantIdx: number,
+): boolean {
+  let parentNum = blocks[descendantIdx]?.parent;
+  const targetNum = maybeAncestorIdx + 1;
+  while (parentNum !== undefined) {
+    if (parentNum === targetNum) return true;
+    parentNum = blocks[parentNum - 1]?.parent;
+  }
+  return false;
+}
+
+/**
+ * Multi-turn agents repeat the system prompt and prior conversation turns across
+ * sequential sibling LLM spans. Collapse matching leading `input` message prefixes
+ * when neither span is an ancestor of the other so parent/child/grandchild nesting
+ * remains unchanged while repeated multi-turn history is emitted once.
+ */
+function collapsePrefixRepeats(blocks: SpanBlock[]): number {
+  const inputMsgSnapshots = blocks.map((block) =>
+    block.fields
+      .filter((f) => f.of === "input")
+      .map((f) => ({ label: f.label, norm: normalizeWhitespace(f.text), chars: f.text.length })),
+  );
+
+  let collapsed = 0;
+  for (let curIdx = 1; curIdx < blocks.length; curIdx++) {
+    const curMsgs = inputMsgSnapshots[curIdx];
+    if (curMsgs.length === 0) continue;
+
+    let bestPrevIdx = -1;
+    let bestPrefixCount = 0;
+    let bestSavedChars = 0;
+
+    for (let prevIdx = 0; prevIdx < curIdx; prevIdx++) {
+      const prevMsgs = inputMsgSnapshots[prevIdx];
+      if (prevMsgs.length === 0) continue;
+      if (
+        isAncestorBlock(blocks, prevIdx, curIdx) ||
+        isAncestorBlock(blocks, curIdx, prevIdx)
+      ) {
+        continue;
+      }
+
+      const maxShared = Math.min(prevMsgs.length, curMsgs.length);
+      let shared = 0;
+      let sharedChars = 0;
+      while (
+        shared < maxShared &&
+        prevMsgs[shared].label === curMsgs[shared].label &&
+        prevMsgs[shared].norm === curMsgs[shared].norm
+      ) {
+        sharedChars += curMsgs[shared].chars;
+        shared++;
+      }
+
+      if (
+        shared >= 1 &&
+        sharedChars >= MIN_PREFIX_REPEAT_CHARS &&
+        (shared > bestPrefixCount ||
+          (shared === bestPrefixCount && sharedChars >= bestSavedChars))
+      ) {
+        bestPrevIdx = prevIdx;
+        bestPrefixCount = shared;
+        bestSavedChars = sharedChars;
+      }
+    }
+
+    if (bestPrevIdx < 0 || bestPrefixCount === 0) continue;
+
+    const marker =
+      bestPrefixCount === 1
+        ? `(same first input message as [${bestPrevIdx + 1}])`
+        : `(same first ${bestPrefixCount} input messages as [${bestPrevIdx + 1}])`;
+    if (marker.length + 40 >= bestSavedChars) continue;
+
+    const block = blocks[curIdx];
+    let remainingToDrop = bestPrefixCount;
+    let insertedMarker = false;
+    const nextFields: Field[] = [];
+    for (const field of block.fields) {
+      if (field.of === "input" && remainingToDrop > 0) {
+        remainingToDrop--;
+        if (!insertedMarker) {
+          nextFields.push({ label: "input prefix", text: marker });
+          insertedMarker = true;
+        }
+        continue;
+      }
+      nextFields.push(field);
+    }
+    block.fields = nextFields;
+    collapsed += bestPrefixCount;
+  }
+  return collapsed;
+}
+
 /**
  * Builds every span's block and collapses repeats. Each parsed row is emptied
  * once its block is built, and the comparison texts are freed on return.
@@ -372,7 +493,9 @@ function buildBlocks(
     texts.push(built.texts);
     rows[i] = {};
   }
-  return { blocks, collapsedFields: collapseRepeats(blocks, texts) };
+  const directCollapsed = collapseRepeats(blocks, texts);
+  const prefixCollapsed = collapsePrefixRepeats(blocks);
+  return { blocks, collapsedFields: directCollapsed + prefixCollapsed };
 }
 
 /**

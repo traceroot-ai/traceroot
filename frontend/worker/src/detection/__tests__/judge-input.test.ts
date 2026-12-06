@@ -420,6 +420,113 @@ describe("buildJudgeInput", () => {
     });
   });
 
+  describe("multi-turn sibling prefix deduplication", () => {
+    it("collapses repeated system prompt and prior turns across sequential sibling LLM spans", () => {
+      const system =
+        "You are an e-commerce operations copilot. Follow RBAC policies and never expose credentials.";
+      const u1 = "Check inventory for product SKU-404 across all warehouses.";
+      const a1 = { role: "assistant", content: null, tool_calls: [{ function: { name: "check_stock", arguments: '{"sku":"SKU-404"}' } }] };
+      const t1 = { role: "tool", content: '{"sku":"SKU-404","qty":0}' };
+      const u2 = "Now alert the warehouse team on Slack.";
+
+      const jsonl = [
+        row({ span_id: "root", name: "POST /chat", span_kind: "AGENT", input: '"start"' }),
+        row({
+          span_id: "llm-1",
+          parent_span_id: "root",
+          name: "chat",
+          span_kind: "LLM",
+          input: JSON.stringify([
+            { role: "system", content: system },
+            { role: "user", content: u1 },
+          ]),
+          output: JSON.stringify(a1),
+        }),
+        row({
+          span_id: "llm-2",
+          parent_span_id: "root",
+          name: "chat",
+          span_kind: "LLM",
+          input: JSON.stringify([
+            { role: "system", content: system },
+            { role: "user", content: u1 },
+            a1,
+            t1,
+          ]),
+          output: '"Out of stock."',
+        }),
+        row({
+          span_id: "llm-3",
+          parent_span_id: "root",
+          name: "chat",
+          span_kind: "LLM",
+          input: JSON.stringify([
+            { role: "system", content: system },
+            { role: "user", content: u1 },
+            a1,
+            t1,
+            { role: "assistant", content: "Out of stock." },
+            { role: "user", content: u2 },
+          ]),
+          output: '"Alert sent."',
+        }),
+      ].join("\n");
+
+      const { text, stats } = buildJudgeInput("t-multi", jsonl);
+
+      expect(stats.collapsed_fields).toBe(6);
+      expect(text).toContain("input prefix: (same first 2 input messages as [2])");
+      expect(text).toContain("input prefix: (same first 4 input messages as [3])");
+      expect(text.match(/Follow RBAC policies/g)).toHaveLength(1);
+      expect(text).toContain("Out of stock.");
+      expect(text).toContain(u2);
+    });
+
+    it("unwraps { messages: [...] } objects (OpenAI/OpenInference) and deduplicates sibling prefixes", () => {
+      const system =
+        "You are an operations copilot. Only query permitted tools for the current store and follow workspace RBAC policies.";
+      const u1 = "Check low-stock items for the current store across all active warehouses.";
+      const jsonl = [
+        row({ span_id: "root", name: "POST /chat", span_kind: "AGENT", input: '"start"' }),
+        row({
+          span_id: "llm-1",
+          parent_span_id: "root",
+          name: "AsyncCompletions",
+          span_kind: "LLM",
+          input: JSON.stringify({
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: u1 },
+            ],
+          }),
+          output: '"calling tool"',
+        }),
+        row({
+          span_id: "llm-2",
+          parent_span_id: "root",
+          name: "AsyncCompletions",
+          span_kind: "LLM",
+          input: JSON.stringify({
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: u1 },
+              { role: "assistant", content: "calling tool" },
+              { role: "tool", content: '{"error":"upstream timeout"}' },
+            ],
+          }),
+          output: '"Tool timed out."',
+        }),
+      ].join("\n");
+
+      const { text, stats } = buildJudgeInput("t-oi", jsonl);
+
+      expect(stats.collapsed_fields).toBe(2);
+      expect(text).toContain("input prefix: (same first 2 input messages as [2])");
+      expect(text.match(/Only query permitted tools/g)).toHaveLength(1);
+      expect(text).toContain("upstream timeout");
+    });
+  });
+
   it("skips lines that are not JSON objects", () => {
     const { stats } = buildJudgeInput(
       "t1",

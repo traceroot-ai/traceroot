@@ -53,8 +53,10 @@ vi.mock("@traceroot/core/model-resolver", async (importOriginal) => ({
 import {
   runDetectionForTrace,
   parseDetectorEvalTimeoutMs,
+  resolveJudgeBudgetChars,
   DEFAULT_DETECTOR_EVAL_TIMEOUT_MS,
   MAX_DETECTOR_EVAL_TIMEOUT_MS,
+  SAFETY_TRUNCATE_CHARS,
 } from "../sandbox-eval.js";
 import {
   DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
@@ -1005,6 +1007,59 @@ describe("runDetectionForTrace", () => {
 
       expect(result.inferenceSource).toBe("system");
       expect(result.inferenceCost).toBeCloseTo(0.002, 6);
+    });
+
+    it("shrinks judge input and retries once on 413 TPM/ITPM request-too-large errors", async () => {
+      mockResolvePiModel.mockReturnValue({
+        ...ANTHROPIC_MODEL,
+        id: "qwen/qwen3.8-27b",
+        provider: "openrouter",
+        api: "openai-completions",
+      });
+      const bigOutput = JSON.stringify("X".repeat(25_000));
+      const spansJsonl = JSON.stringify({ span_id: "s1", span_kind: "TOOL", output: bigOutput });
+
+      mockComplete
+        .mockResolvedValueOnce({
+          content: [],
+          usage: ZERO_USAGE,
+          stopReason: "error",
+          errorMessage: "413 Request too large for model `qwen/qwen3.8-27b`: Limit 7000, Requested 21105",
+        })
+        .mockResolvedValueOnce({
+          content: [
+            {
+              type: "toolCall",
+              name: "submit_result",
+              arguments: { identified: true, summary: "Detected issue", data: { category: "tool_error" } },
+            },
+          ],
+          usage: ZERO_USAGE,
+          stopReason: "toolUse",
+        });
+
+      const result = await runDetectionForTrace({
+        traceId: "trace-413",
+        spansJsonl,
+        detector: { ...DETECTOR, detectionSource: "system", detectionModel: "claude-haiku-4-5" },
+        workspaceId: "ws-1",
+      });
+
+      expect(result.error).toBeUndefined();
+      expect(result.identified).toBe(true);
+      expect(mockComplete).toHaveBeenCalledTimes(2);
+      const firstPromptLen = String(mockComplete.mock.calls[0][1].messages[0].content).length;
+      const secondPromptLen = String(mockComplete.mock.calls[1][1].messages[0].content).length;
+      expect(secondPromptLen).toBeLessThan(firstPromptLen);
+      expect(secondPromptLen).toBeLessThanOrEqual(16_000);
+    });
+  });
+
+  describe("resolveJudgeBudgetChars", () => {
+    it("caps budget for small contextWindow models and honors env override", () => {
+      expect(resolveJudgeBudgetChars(200_000, undefined)).toBe(SAFETY_TRUNCATE_CHARS);
+      expect(resolveJudgeBudgetChars(8_192, undefined)).toBeLessThan(25_000);
+      expect(resolveJudgeBudgetChars(200_000, "18000")).toBe(18_000);
     });
   });
 });
