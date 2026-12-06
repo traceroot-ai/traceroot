@@ -4,11 +4,10 @@ import { prisma } from "@traceroot/core";
 import { LOOP_LIMITS, getLoopSummary, listLoops, loopToPublic } from "@traceroot/core/loops";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
+import { MAX_PAGE } from "@/lib/route-helpers";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
-// `skip` is a 32-bit int in Prisma: an unclamped page reaches it out of range.
-const MAX_PAGE = 10_000;
 
 const projectLoopsSchema = z.object({
   projectId: z.string("projectId is required").min(1, "projectId is required"),

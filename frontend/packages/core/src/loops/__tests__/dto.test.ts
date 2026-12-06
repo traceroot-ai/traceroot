@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Loop, LoopRun } from "@prisma/client";
 import { Prisma } from "@prisma/client";
-import { isExpired, loopToDto, runToDto } from "../queries.ts";
+import { isExpired, loopToDto, loopToPublic, runToDto, runToPublic } from "../queries.ts";
 
 const at = new Date("2026-11-11T10:00:00Z");
 
@@ -100,6 +100,50 @@ describe("a run's JSON shape", () => {
       metadata: { tracesInWindow: 3 },
       costUsd: 0.25,
     });
+  });
+});
+
+describe("the public API's shapes", () => {
+  const meta = {
+    pendingFindings: [{ key: "k" }],
+    toolCalls: 4,
+    agentStatus: "done",
+    model: "m1",
+    provider: "openai",
+    source: "byok",
+  };
+
+  it("drops a run's session id and raw metadata, and lifts its tool calls and model", () => {
+    const shaped = runToPublic(runToDto(run({ sessionId: "s1", metadata: meta })));
+    expect(shaped).not.toHaveProperty("sessionId");
+    expect(shaped).not.toHaveProperty("metadata");
+    expect(shaped).toMatchObject({
+      toolCalls: 4,
+      agentStatus: "done",
+      modelUsed: { model: "m1", provider: "openai", source: "byok" },
+    });
+  });
+
+  it("leaves tool calls, status and model null when the metadata has none", () => {
+    expect(runToPublic(runToDto(run()))).toMatchObject({
+      toolCalls: null,
+      agentStatus: null,
+      modelUsed: null,
+    });
+    expect(runToPublic(runToDto(run({ metadata: { model: "m1" } }))).modelUsed).toEqual({
+      model: "m1",
+      provider: null,
+      source: null,
+    });
+  });
+
+  it("drops a Loop's creator and shapes its last run", () => {
+    const summary = { runCount: 1, avgCostUsd: null, signalCount: 0 };
+    const lastRun = runToDto(run({ sessionId: "s1", metadata: meta }));
+    const shaped = loopToPublic({ ...loopToDto(loop()), ...summary, lastRun });
+    expect(shaped).not.toHaveProperty("createdBy");
+    expect(shaped.lastRun).toEqual(runToPublic(lastRun));
+    expect(loopToPublic({ ...loopToDto(loop()), ...summary, lastRun: null }).lastRun).toBeNull();
   });
 });
 

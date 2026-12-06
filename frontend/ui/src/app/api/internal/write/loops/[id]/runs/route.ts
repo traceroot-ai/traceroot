@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { runToPublic } from "@traceroot/core/loops";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
 import {
   parseInternalWrite,
   projectEnvelopeShape,
@@ -18,12 +17,9 @@ const bodySchema = z.object(projectEnvelopeShape);
 // POST /api/internal/write/loops/[id]/runs — trusted-caller "Run now".
 export async function POST(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  if (!verifyInternalSecret(request)) {
-    return serviceErrorResponse({ status: 401, error: "Unauthorized" });
-  }
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const parsed = await parseInternalWrite(request, bodySchema);
   if (!parsed.ok) return parsed.response;
+  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   const result = await requestLoopRun({
     actorUserId,

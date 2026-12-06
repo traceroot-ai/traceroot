@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@traceroot/core";
 import { getLoopSummary, loopToPublic } from "@traceroot/core/loops";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
 import {
   parseInternalWrite,
   projectEnvelopeShape,
@@ -15,18 +14,8 @@ import { deleteLoop, updateLoop } from "@/lib/write-services/loops";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
-// Shape only; updateLoop validates the fields. Status has its own route.
-const patchSchema = z.object({
-  ...projectEnvelopeShape,
-  name: z.unknown().optional(),
-  instructions: z.unknown().optional(),
-  schedule: z.unknown().optional(),
-  dryRun: z.unknown().optional(),
-  lookbackHours: z.unknown().optional(),
-  model: z.unknown().optional(),
-  provider: z.unknown().optional(),
-  source: z.unknown().optional(),
-});
+// Envelope only; updateLoop validates the fields. Status has its own route.
+const patchSchema = z.object(projectEnvelopeShape);
 
 // The internal DELETE carries its envelope and reason as a JSON body.
 const deleteSchema = z.object({ ...projectEnvelopeShape, reason: requiredId("reason") });
@@ -34,18 +23,15 @@ const deleteSchema = z.object({ ...projectEnvelopeShape, reason: requiredId("rea
 // PATCH /api/internal/write/loops/[id] — trusted-caller partial update.
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  if (!verifyInternalSecret(request)) {
-    return serviceErrorResponse({ status: 401, error: "Unauthorized" });
-  }
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const parsed = await parseInternalWrite(request, patchSchema);
   if (!parsed.ok) return parsed.response;
-  const { actorUserId, projectId, transport, agentSessionId, ...patch } = parsed.data;
+  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
+  const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   const result = await updateLoop({
     actorUserId,
     projectId,
     loopId: id,
-    patch,
+    patch: parsed.raw,
     provenance: provenanceOf({ transport, agentSessionId }),
   });
   if (!result.ok) return serviceErrorResponse(result);
@@ -57,12 +43,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/internal/write/loops/[id] — trusted-caller delete.
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  if (!verifyInternalSecret(request)) {
-    return serviceErrorResponse({ status: 401, error: "Unauthorized" });
-  }
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const parsed = await parseInternalWrite(request, deleteSchema);
   if (!parsed.ok) return parsed.response;
+  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId, reason } = parsed.data;
   const result = await deleteLoop({
     actorUserId,

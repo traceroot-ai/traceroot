@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@traceroot/core";
 import { getLoopSummary, loopToPublic } from "@traceroot/core/loops";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
 import {
   parseInternalWrite,
   projectEnvelopeShape,
@@ -20,12 +19,9 @@ const bodySchema = z.object({ ...projectEnvelopeShape, status: requiredId("statu
 // PATCH /api/internal/write/loops/[id]/status — trusted-caller pause or resume.
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  if (!verifyInternalSecret(request)) {
-    return serviceErrorResponse({ status: 401, error: "Unauthorized" });
-  }
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const parsed = await parseInternalWrite(request, bodySchema);
   if (!parsed.ok) return parsed.response;
+  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId, status } = parsed.data;
   // "paused_by_system" is the scheduler's verdict, not something a caller sets.
   const action = status === "active" ? "resume" : status === "paused" ? "pause" : null;

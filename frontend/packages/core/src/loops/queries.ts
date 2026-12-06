@@ -301,7 +301,7 @@ export async function listMemory(
     },
     include: { loop: { select: { name: true } } },
     orderBy: { updateTime: "desc" },
-    ...(input.limit === undefined ? {} : { take: input.limit }),
+    take: input.limit,
   });
   return rows.map((row) => ({
     id: row.id,

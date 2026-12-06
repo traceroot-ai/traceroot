@@ -2,17 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@traceroot/core";
 import { getLoopRun, listLoopRuns, runToPublic } from "@traceroot/core/loops";
-import { LOOP_RUN_STATUSES, type LoopRunStatus } from "@traceroot/core/loops/pure";
+import { LOOP_RUN_STATUSES } from "@traceroot/core/loops/pure";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
+import { MAX_PAGE } from "@/lib/route-helpers";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
-// `skip` is a 32-bit int in Prisma: an unclamped page reaches it out of range.
-const MAX_PAGE = 10_000;
-
-const isRunStatus = (value: string): value is LoopRunStatus =>
-  (LOOP_RUN_STATUSES as readonly string[]).includes(value);
 
 const projectLoopRunsSchema = z.object({
   projectId: z.string("projectId is required").min(1, "projectId is required"),
@@ -20,7 +16,9 @@ const projectLoopRunsSchema = z.object({
   runId: z.string("runId must be a string").min(1, "runId must be a string").optional(),
   limit: z.number().int().optional(),
   page: z.number().int().optional(),
-  status: z.string().optional(),
+  status: z
+    .enum(LOOP_RUN_STATUSES, `status must be one of: ${LOOP_RUN_STATUSES.join(", ")}`)
+    .optional(),
   signalId: z.string().optional(),
 });
 
@@ -61,13 +59,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Run not found" }, { status: 404 });
     }
     return NextResponse.json({ run: runToPublic(run) });
-  }
-
-  if (status !== undefined && !isRunStatus(status)) {
-    return NextResponse.json(
-      { error: `status must be one of: ${LOOP_RUN_STATUSES.join(", ")}` },
-      { status: 400 },
-    );
   }
 
   const limit = Math.min(Math.max(result.data.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);

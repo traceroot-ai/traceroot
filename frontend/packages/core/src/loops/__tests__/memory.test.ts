@@ -107,4 +107,10 @@ describe("listMemory", () => {
       expect.objectContaining({ include: { loop: { select: { name: true } } } }),
     );
   });
+
+  it("caps the read at the limit when one is given", async () => {
+    const { db, findMany } = fakeDb();
+    await listMemory(db, { projectId: "p1", now, limit: 5 });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 5 }));
+  });
 });

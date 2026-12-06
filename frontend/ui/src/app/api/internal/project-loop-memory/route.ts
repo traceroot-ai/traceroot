@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   const notes = await listMemory(prisma, {
     projectId: result.data.projectId,
     now: new Date(),
-    includeExpired: result.data.includeExpired ?? false,
+    includeExpired: result.data.includeExpired,
     limit: Math.min(Math.max(result.data.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
   });
   return NextResponse.json({ notes });
