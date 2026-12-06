@@ -396,7 +396,7 @@ def test_R6_missing_trajectory_and_subagents(ev: dict) -> None:
         assert r["trace_id"] == H.expected_trace_id(r["candidate"]["trial_uuid"])
         # No model name on the trial: ingest keeps no token columns for such a span, so the
         # recorded usage must still be on the result (documented limit).
-        assert r["candidate"]["tokens"]["input"] == 3000 + truth["i"]
+        assert r["candidate"]["tokens"]["input"] == 3 * (1000 + truth["i"])
     fs = F.j6s()
     p2 = H.new_project("r6b")
     import_ok(p2, fs.job_dir)
