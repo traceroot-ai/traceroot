@@ -106,6 +106,45 @@ describe("buildContentSecurityPolicy", () => {
       expect(sources(policy, "script-src")).not.toContain("https://evil.example");
     });
 
+    it("keeps only the origin of an entry that carries a path with directive-like text", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://ok.example/path;script-src=https://evil.example",
+      });
+      expect(sources(policy, "img-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://ok.example",
+      ]);
+      expect(sources(policy, "media-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://ok.example",
+      ]);
+      expect(policy).not.toContain("evil.example");
+      expect(sources(policy, "script-src")).toEqual([
+        "'self'",
+        `'nonce-${NONCE}'`,
+        "'strict-dynamic'",
+      ]);
+    });
+
+    it("accepts an https origin given as an IPv6 address", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://[2001:db8::1]:8443, https://[::1]",
+      });
+      expect(sources(policy, "img-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://[2001:db8::1]:8443",
+        "https://[::1]",
+      ]);
+    });
+
     it("lists an origin once", () => {
       const policy = buildContentSecurityPolicy({
         nonce: NONCE,

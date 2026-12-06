@@ -123,10 +123,12 @@ function absoluteOrigin(url: string | undefined): string[] {
   }
 }
 
-// A host-only https origin, with an optional port. The origin is checked
-// against this after parsing, because a hostname may contain characters such as
-// ";" that would end the source list and start another directive.
-const PLAIN_HTTPS_ORIGIN = /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i;
+// A host-only https origin: a name or a bracketed IPv6 address, with an optional
+// port. The origin is checked against this after parsing, because a hostname may
+// contain characters such as ";" that would end the source list and start
+// another directive.
+const PLAIN_HTTPS_ORIGIN =
+  /^https:\/\/([a-z0-9]([a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(:\d{1,5})?$/i;
 
 function httpsOrigins(list: string | undefined): string[] {
   if (!list) return [];
