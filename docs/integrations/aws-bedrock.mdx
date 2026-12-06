@@ -1,0 +1,131 @@
+---
+title: AWS Bedrock
+description: Auto-instrument Amazon Bedrock runtime calls
+---
+
+Automatically capture Amazon Bedrock runtime calls (`converse`, `converse_stream`, and `invoke_model`) across Python (`boto3`) and TypeScript (`@aws-sdk/client-bedrock-runtime`).
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot boto3
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot @aws-sdk/client-bedrock-runtime
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.BEDROCK])
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import * as bedrockRuntime from '@aws-sdk/client-bedrock-runtime';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize({ instrumentModules: { bedrock: bedrockRuntime } });
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Once initialized, Bedrock runtime calls are captured automatically:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import boto3
+
+    client = boto3.client("bedrock-runtime", region_name="us-east-1")
+
+    # This call is automatically traced
+    response = client.converse(
+        modelId="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        messages=[
+            {"role": "user", "content": [{"text": "What is the capital of France?"}]},
+        ],
+    )
+
+    print(response["output"]["message"]["content"][0]["text"])
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    const client = new BedrockRuntimeClient({ region: 'us-east-1' });
+
+    // This call is automatically traced
+    try {
+      const response = await client.send(
+        new ConverseCommand({
+          modelId: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+          messages: [
+            { role: 'user', content: [{ text: 'What is the capital of France?' }] },
+          ],
+        }),
+      );
+
+      console.log(response.output?.message?.content?.[0]?.text);
+    } finally {
+      await TraceRoot.shutdown();
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with your Bedrock runtime call span (`bedrock.converse` or `BedrockRuntimeClient.send`).
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | Bedrock model ID (for example `anthropic.claude-3-5-sonnet-20241022-v2:0`) |
+| Messages | Input messages and system prompts |
+| Response | Assistant response blocks |
+| Tool calls | Tool definitions (`toolConfig`), plus `toolUse` and `toolResult` content blocks |
+| Tokens | Input and output token counts |
+| Cost | Calculated when the underlying model ID matches traceroot's pricing table |
+| Latency | Request duration |
+
+## Limitations
+
+The examples set the region inline; when configuring it through the environment, use the SDK-specific region setting (for example, Boto3's `AWS_DEFAULT_REGION` or `@aws-sdk/client-bedrock-runtime`'s `AWS_REGION`) and provide credentials through the standard AWS SDK credential chain (access keys, a profile, or an IAM role).
+
+## Run the example
+
+Clone the repo and run the TypeScript Bedrock tool agent end-to-end.
+
+<Card title="TypeScript" icon="js" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/typescript/bedrock">
+  Run the TypeScript example
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="TypeScript SDK Reference" icon="code" href="/tracing/typescript-sdk">
+    Explore the full TypeScript SDK reference and configuration options.
+  </Card>
+</CardGroup>

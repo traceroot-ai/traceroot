@@ -248,6 +248,7 @@
             "group": "Model Providers",
             "pages": [
               "integrations/anthropic",
+              "integrations/aws-bedrock",
               "integrations/gemini",
               "integrations/mistral",
               "integrations/openai",
