@@ -103,7 +103,7 @@ EXPECTED_ROUTE_SCOPES = (
     ("POST", "/api/v1/public/projects/{project_id}/api-keys", "user", "n/a"),
     ("DELETE", "/api/v1/public/projects/{project_id}/api-keys/{key_id}", "user", "n/a"),
     ("GET", "/api/v1/public/sessions", "key-or-user", "ingest"),
-    ("GET", "/api/v1/public/sessions/{session_id}", "key-or-user", "ingest"),
+    ("GET", "/api/v1/public/sessions/{session_id:path}", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/signals", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/signals/{signal_id}", "key-or-user", "ingest"),
     ("PATCH", "/api/v1/public/signals/{signal_id}/status", "user", "n/a"),
