@@ -21,6 +21,8 @@ python main.py
 
 By default the run reports to traceroot; with no `TRACEROOT_API_KEY` set, `main.py` runs locally and reports nowhere (you still need `OPENAI_API_KEY` for the agent and judge).
 
+The command exits with status 1 if any task or scorer raises an error. A completed evaluation can score below threshold and still exit with status 0.
+
 ## What it does
 
 Runs four tool-use cases through the agent, then scores each with:
