@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 
 vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
 
@@ -185,6 +186,19 @@ describe("resolveProjectModel", () => {
     expect(modelProviderFindMany).toHaveBeenCalled();
     expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws-123", "my-deepseek");
     expect(res).toEqual({ model: "deepseek-chat", providerName: "my-deepseek", source: "byok" });
+  });
+
+  it("propagates blocked legacy provider errors instead of selecting the default model", async () => {
+    modelProviderFindMany.mockResolvedValue([
+      { provider: "legacy-private", customModels: ["legacy-custom"] },
+    ]);
+    const error = new InvalidProviderUrlError();
+    fetchProviderConfigMock.mockRejectedValue(error);
+
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
+    await expect(resolveProjectModel("legacy-custom", null, null, "ws-123")).rejects.toBe(error);
+    expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws-123", "legacy-private");
+    expect(resolvePiModelMock).not.toHaveBeenCalled();
   });
 
   it("returns null for unknown models not in system catalog", async () => {

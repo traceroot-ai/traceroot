@@ -332,6 +332,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # --- Model providers ---
       MODEL_PROVIDER_TEST_TIMEOUT_MS: ${MODEL_PROVIDER_TEST_TIMEOUT_MS:-10000}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Encryption ---
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
       # --- Loops (off unless "true") ---
@@ -565,6 +566,7 @@ services:
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -628,6 +630,7 @@ services:
       AGENT_SELF_TRACE: ${AGENT_SELF_TRACE:-1}
       AGENT_SELF_TRACE_KINDS: ${AGENT_SELF_TRACE_KINDS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Sandbox ---
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}

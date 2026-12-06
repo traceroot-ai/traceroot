@@ -65,6 +65,28 @@ Rotation stops the web, worker, agent, detector and billing services first. If i
 
 An install that never set `ENCRYPTION_KEY` has nothing stored under it and simply gets a generated one.
 
+Stored BYOK providers remain saved after an upgrade, but private endpoints need the deployment configuration below before connection tests or model requests can use them. A private hostname must be changed to an allowed IP address; HTTPS still requires a valid certificate for that IP. Keep TLS verification enabled.
+
+### Private model endpoints
+
+Public HTTP and HTTPS model URLs continue to work. To use a private model service, the deployment administrator can set `PROVIDER_ALLOWED_PRIVATE_ENDPOINTS` in `.env`:
+
+```bash
+PROVIDER_ALLOWED_PRIVATE_ENDPOINTS=http://10.0.1.20:8000,http://192.168.1.20:11434
+```
+
+The comma-separated entries are exact origins: scheme, IP address and port (HTTP defaults to 80, HTTPS to 443). Hostnames, CIDRs and wildcards are not supported, and DNS answers containing a private address stay blocked. Cloud metadata and other link-local addresses remain blocked even when listed. Leave the setting empty on traceroot Cloud.
+
+Each entry trusts every path on that model-service origin. Use a dedicated model-service port and network egress rules limited to the services you trust. Loopback IPs refer to the individual container or process. Workspace administrators cannot change this deployment setting in the dashboard.
+
+Apply changes to all three Node services. For an existing Docker Compose stack, recreate them after updating `.env`:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate web detector agent
+```
+
+For other deployments, give web, the detector worker and the agent the same setting and restart those services.
+
 
 ### Production Deployment
 

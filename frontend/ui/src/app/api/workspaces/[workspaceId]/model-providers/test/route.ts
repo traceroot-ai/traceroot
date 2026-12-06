@@ -1,3 +1,8 @@
+import {
+  assertPublicProviderUrl,
+  InvalidProviderUrlError,
+  providerFetch,
+} from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -70,7 +75,7 @@ async function checkEndpoint(
   headers: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; error: string; detail?: string }> {
   return withTimeout(async (signal) => {
-    const res = await fetch(url, { headers, signal, redirect: "error" });
+    const res = await providerFetch(url, { headers, signal, redirect: "error" });
     if (res.ok) return { ok: true as const };
 
     // Check status before reading the body — 401/403 never need the provider's message.
@@ -167,6 +172,7 @@ async function testProvider(request: NextRequest, workspaceId: string) {
   }
 
   try {
+    if (baseUrl) assertPublicProviderUrl(baseUrl);
     switch (adapter) {
       case "openai": {
         const openaiBase = adapterBaseUrl(adapter, baseUrl);
@@ -182,7 +188,7 @@ async function testProvider(request: NextRequest, workspaceId: string) {
         // distinguishes an invalid key (401) from a reachable provider.
         const anthropicBase = adapterBaseUrl(adapter, baseUrl);
         const check = await withTimeout(async (signal) => {
-          const res = await fetch(`${anthropicBase}/v1/messages`, {
+          const res = await providerFetch(`${anthropicBase}/v1/messages`, {
             method: "POST",
             redirect: "error",
             headers: {
@@ -318,6 +324,12 @@ async function testProvider(request: NextRequest, workspaceId: string) {
 
     return successResponse({ success: true });
   } catch (err) {
+    if (
+      err instanceof InvalidProviderUrlError ||
+      (err instanceof Error && err.cause instanceof InvalidProviderUrlError)
+    ) {
+      return errorResponse(new InvalidProviderUrlError().message, 400);
+    }
     // A timeout message stands on its own as a headline. Transport failures
     // ("fetch failed", "ECONNREFUSED") are raw runtime text, so they belong in
     // the detail line under a normalized headline.

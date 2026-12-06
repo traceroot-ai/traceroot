@@ -1,3 +1,4 @@
+import { providerFetch } from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for the OpenAI Decisions API (`POST {baseUrl}/decisions`).
  *
@@ -148,7 +149,7 @@ export async function callDecisions<Q extends DecisionsQuestions>(
       let response: Response;
       let text: string;
       try {
-        response = await fetch(url, {
+        response = await providerFetch(url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,

@@ -5,6 +5,7 @@ import {
   fetchProviderConfig,
   resolvePiModel,
 } from "@traceroot/core/model-resolver";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 
 const LOG_PREFIX = "[resolve-model]";
 
@@ -91,6 +92,7 @@ async function resolveLegacyByok(
       }
     }
   } catch (err) {
+    if (err instanceof InvalidProviderUrlError) throw err;
     console.error(`${LOG_PREFIX} Failed to resolve legacy BYOK for workspace ${workspaceId}:`, err);
   }
   return null;
