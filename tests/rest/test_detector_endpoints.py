@@ -1238,6 +1238,87 @@ class TestInternalTraceIngest:
         assert resp.status_code == 200
         assert mock_ch.insert_spans_batch.called
 
+    @pytest.mark.parametrize("path", [URL, AGENT_URL])
+    def test_rejects_request_body_over_byte_cap(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
+        monkeypatch.setattr(settings.ingest, "max_request_bytes", 8)
+        response = client.post(
+            path,
+            content=_otlp_body(),
+            headers={"X-Internal-Secret": secret},
+        )
+        assert response.status_code == 413
+        assert "Request body exceeds 8 bytes" in response.json()["detail"]
+        mock_ch.insert_spans_batch.assert_not_called()
+        mock_ch.insert_traces_batch.assert_not_called()
+
+    @pytest.mark.parametrize("path", [URL, AGENT_URL])
+    def test_rejects_chunked_body_over_byte_cap(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
+        monkeypatch.setattr(settings.ingest, "max_request_bytes", 16)
+
+        def chunks():
+            yield b"x" * 16
+            yield b"x"
+
+        response = client.post(
+            path,
+            content=chunks(),
+            headers={"X-Internal-Secret": secret},
+        )
+        assert response.status_code == 413
+        assert "Request body exceeds 16 bytes" in response.json()["detail"]
+        mock_ch.insert_spans_batch.assert_not_called()
+        mock_ch.insert_traces_batch.assert_not_called()
+
+    @pytest.mark.parametrize("path", [URL, AGENT_URL])
+    def test_rejects_gzip_expansion_over_unzipped_byte_cap(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
+        monkeypatch.setattr(settings.ingest, "max_request_bytes", 1024 * 1024)
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 16)
+        response = client.post(
+            path,
+            content=_otlp_body(compress=True),
+            headers={"X-Internal-Secret": secret, "Content-Encoding": "gzip"},
+        )
+        assert response.status_code == 413
+        assert "Decompressed request body exceeds 16 bytes" in response.json()["detail"]
+        mock_ch.insert_spans_batch.assert_not_called()
+        mock_ch.insert_traces_batch.assert_not_called()
+
+    @pytest.mark.parametrize("path", [URL, AGENT_URL])
+    def test_rejects_batch_over_span_budget_before_insert(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
+        monkeypatch.setattr(settings.ingest, "max_spans", 1)
+        response = client.post(
+            path,
+            content=_otlp_body(extra_trace_ids=(b"\xcd" * 16,)),
+            headers={"X-Internal-Secret": secret},
+        )
+        assert response.status_code == 413
+        assert "INGEST_MAX_SPANS" in response.json()["detail"]
+        mock_ch.insert_spans_batch.assert_not_called()
+        mock_ch.insert_traces_batch.assert_not_called()
+
+    @pytest.mark.parametrize("path", [URL, AGENT_URL])
+    def test_rejects_batch_over_object_budget_before_insert(
+        self, path, client, secret, mock_ch, monkeypatch
+    ):
+        monkeypatch.setattr(settings.ingest, "max_objects", 2)
+        response = client.post(
+            path,
+            content=_otlp_body(),
+            headers={"X-Internal-Secret": secret},
+        )
+        assert response.status_code == 413
+        assert "INGEST_MAX_OBJECTS" in response.json()["detail"]
+        mock_ch.insert_spans_batch.assert_not_called()
+        mock_ch.insert_traces_batch.assert_not_called()
+
     def test_route_never_references_detection_enqueue(self):
         """Anti-recursion by construction: the module cannot enqueue detection."""
         from rest.routers.internal import ingest as ingest_module
