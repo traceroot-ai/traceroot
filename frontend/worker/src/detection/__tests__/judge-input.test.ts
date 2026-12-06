@@ -90,6 +90,34 @@ describe("buildJudgeInput", () => {
     expect(text.match(/Refund O-5521/g)).toHaveLength(1);
   });
 
+  it("leaves out traceroot's bookkeeping metadata keys and keeps every other key", () => {
+    const jsonl = row({
+      span_id: "l1",
+      name: "llm",
+      span_kind: "LLM",
+      input: '"question 2"',
+      output: '"answer 2"',
+      metadata: JSON.stringify({
+        "traceroot.span.path": ["agent", "plan", "llm"],
+        "traceroot.span.ids_path": ["0123456789abcdef", "fedcba9876543210"],
+        "traceroot.span.starts_path": ["2026-10-20T09:14:02.000000", "2026-10-20T09:14:02.050000"],
+        "traceroot.sdk.name": "traceroot-py",
+        "traceroot.sdk.version": "0.5.1",
+        "traceroot.ignored_usage": { fields: ["cache_read_tokens"], reason: "no_input_count" },
+        "traceroot.truncated": true,
+        user_id: "u-7",
+      }),
+    });
+
+    const { text, stats } = buildJudgeInput("t1", jsonl);
+
+    expect(text.split("\n").filter((line) => line.startsWith("metadata "))).toEqual([
+      "metadata traceroot.truncated: true",
+      "metadata user_id: u-7",
+    ]);
+    expect(stats.dropped_metadata_values).toBe(0);
+  });
+
   it("always shortens long metadata values to head and tail", () => {
     const jsonl = row({
       span_id: "s1",
