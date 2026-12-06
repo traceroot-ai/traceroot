@@ -3,12 +3,12 @@
  * and the web app's cookie routes all land here.
  *
  * `updateProject` is PATCH semantics: a field the caller leaves out is
- * untouched, an explicit null clears the nullable ones (the retention
- * returns to the plan default, the RCA model settings to the worker's
- * default). It reads the row, diffs the patch against it and writes only
- * when something differs. A future `replaceProject` (PUT) would validate a
- * full body with the create schema and call the same diff-and-write core;
- * the core is shared on purpose.
+ * untouched, an explicit null clears the nullable ones (a null
+ * `traceTtlDays` stops deleting old traces, the RCA model settings return to
+ * the worker's default). It reads the row, diffs the patch against it and
+ * writes only when something differs. A future `replaceProject` (PUT) would
+ * validate a full body with the create schema and call the same
+ * diff-and-write core; the core is shared on purpose.
  */
 import type { DetectorAlertConfig, Prisma, Project } from "@prisma/client";
 import { digestEmails, updateDigestEmails } from "@traceroot/core/detectors";
@@ -405,9 +405,10 @@ export async function updateProject(input: {
 
 /**
  * Soft-delete a project for an ADMIN of its workspace: the row keeps its
- * data for the retention window, drops out of every list and read, and its
- * access keys stop authenticating. The statement is scoped to a live row, so
- * a second delete of the same id is a 404 rather than a re-stamp.
+ * data (apart from what `traceTtlDays` deletes), drops out of every list and
+ * read, and its access keys stop authenticating. The statement is scoped to a
+ * live row, so a second delete of the same id is a 404 rather than a
+ * re-stamp.
  */
 export async function deleteProject(input: {
   actorUserId: string;

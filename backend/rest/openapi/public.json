@@ -1076,6 +1076,7 @@
                 "type": "null"
               }
             ],
+            "description": "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED",
             "title": "Trace Ttl Days"
           },
           "workspace_id": {
@@ -2150,7 +2151,7 @@
         "type": "object"
       },
       "DeleteProjectResponse": {
-        "description": "A soft-deleted project (its data stays for the retention window).",
+        "description": "A soft-deleted project (its data stays, apart from what trace_ttl_days deletes).",
         "properties": {
           "deleted": {
             "title": "Deleted",
@@ -6497,7 +6498,7 @@
                 "type": "null"
               }
             ],
-            "description": "Trace retention in days (1-365); null returns to the plan default",
+            "description": "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED; null stops deleting",
             "title": "Trace Ttl Days"
           }
         },
@@ -12159,7 +12160,7 @@
     },
     "/api/v1/public/projects/{project_id}": {
       "delete": {
-        "description": "Soft-delete a project.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). The project drops out of every list and read and its access\nkeys stop authenticating; its data stays for the retention window.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to delete.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteProjectResponse: The removed project.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Soft-delete a project.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). The project drops out of every list and read and its access\nkeys stop authenticating; its data stays, apart from what\n``trace_ttl_days`` deletes.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to delete.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteProjectResponse: The removed project.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "delete_project",
         "parameters": [
           {
@@ -12267,7 +12268,7 @@
           "Account"
         ],
         "x-tool": {
-          "description": "Delete a project: it drops out of every list and read and its API keys stop authenticating (its data stays for the retention window). Requires ADMIN in the workspace and a reason (3-500 characters) that is recorded on the audit row.",
+          "description": "Delete a project: it drops out of every list and read and its API keys stop authenticating (its data stays, apart from what trace_ttl_days deletes). Requires ADMIN in the workspace and a reason (3-500 characters) that is recorded on the audit row.",
           "enabled": true,
           "name": "delete_project",
           "policy": {
@@ -12278,7 +12279,7 @@
         }
       },
       "patch": {
-        "description": "Edit a project's name or trace retention.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). A null ``trace_ttl_days`` returns retention to the plan default.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to edit.\n    payload (UpdateProjectRequest): The fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateProjectResponse: The updated project and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Edit a project's name or trace retention.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). A null ``trace_ttl_days`` stops deleting old traces.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to edit.\n    payload (UpdateProjectRequest): The fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateProjectResponse: The updated project and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "update_project",
         "parameters": [
           {
@@ -12396,7 +12397,7 @@
           "agentHiddenParams": [
             "trace_ttl_days"
           ],
-          "description": "Edit a project's name (or, via the API, its trace retention). Fields left out are untouched; a null trace_ttl_days returns retention to the plan default. Requires ADMIN in the workspace. The response lists the fields that actually changed.",
+          "description": "Edit a project's name (or, via the API, its trace retention). Fields left out are untouched; a null trace_ttl_days stops deleting old traces. Requires ADMIN in the workspace. The response lists the fields that actually changed.",
           "enabled": true,
           "name": "update_project",
           "policy": {
