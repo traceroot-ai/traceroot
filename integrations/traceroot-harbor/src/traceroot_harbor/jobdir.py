@@ -46,6 +46,7 @@ class Trial:
     warnings: list[str] = field(default_factory=list)
     # A reward map was recorded but none of its values is a number.
     rewards_unusable: bool = False
+    reward_keys: tuple[str, ...] = ()  # every reward name Harbor wrote, numeric or not
 
     @property
     def exception_types(self) -> list[str]:
@@ -200,7 +201,8 @@ def _task_lock_for(
                 return dict(data["task"])
         except (OSError, ValueError, RecursionError):
             pass
-    for idx, entry in enumerate(_obj(job_lock).get("trials") or []):
+    entries = _obj(job_lock).get("trials")
+    for idx, entry in enumerate(entries if isinstance(entries, list) else []):
         task = entry.get("task") if isinstance(entry, dict) else None
         if idx not in used and isinstance(task, dict) and task.get("name") == task_name:
             used.add(idx)
@@ -227,11 +229,13 @@ def _trial_from(
     rewards_raw = verifier.get("rewards")
     rewards: dict[str, float] | None = None
     rewards_unusable = False
+    reward_keys: tuple[str, ...] = ()
     if isinstance(rewards_raw, dict) and rewards_raw:
         numeric = {k: n for k, v in rewards_raw.items() if (n := _number(v)) is not None}
         if len(numeric) != len(rewards_raw):
             warnings.append("some reward values are not finite numbers and were left out")
         rewards = numeric or None
+        reward_keys = tuple(str(k) for k in rewards_raw)
         rewards_unusable = not numeric
     exceptions = _recorded_exceptions(raw)
     if "reward_valid" in raw:
@@ -269,6 +273,7 @@ def _trial_from(
         subagent_trajectories=subs,
         warnings=warnings,
         rewards_unusable=rewards_unusable,
+        reward_keys=reward_keys,
     )
 
 

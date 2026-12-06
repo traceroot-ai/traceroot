@@ -144,7 +144,7 @@ def build_plan(job: Job) -> JobPlan:
         job: the parsed job.
 
     Returns:
-        The plan, one partition per (dataset, agent, agent version, model).
+        The plan, one partition per (dataset and version, agent, agent version, model, agent config).
     """
     warnings = list(job.warnings)
     for t in job.trials:
@@ -176,7 +176,7 @@ def build_plan(job: Job) -> JobPlan:
         n_samples = job.n_samples or max(
             Counter(task_key(x)[0] for x in trials).values(), default=1
         )
-        scorer_names = sorted({k for t in trials if t.rewards for k in t.rewards})
+        scorer_names = sorted({k for t in trials for k in (t.rewards or t.reward_keys)})
         cases: dict[str, dict[str, Any]] = {}
         tplans: list[TrialPlan] = []
         by_task: dict[str, list[Trial]] = {}

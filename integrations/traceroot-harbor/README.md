@@ -63,7 +63,7 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
   it retries. The job's retry count and the spend on discarded attempts are recorded in run metadata.
 * The public API returns run summaries only, so score-to-trial attribution cannot be proven from it
-  alone for a cloud project. `tests/e2e` (see the second stacked change) proves it on the local stack with a direct database read.
+  alone for a cloud project. The acceptance tests in the top change prove it on the local stack with a direct database read.
 
 ## Acceptance tests
 

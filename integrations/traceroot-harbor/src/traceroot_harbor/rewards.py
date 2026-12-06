@@ -76,7 +76,7 @@ def map_trial(trial: Trial, scorer_names: list[str]) -> MappedResult:
                 "scorer_version": SCORER_VERSION,
                 "error": f"invalid_reward: {reason}",
             }
-            for k in (trial.rewards or scorer_names)
+            for k in (trial.rewards or trial.reward_keys or scorer_names)
         ]
         return MappedResult(state, "errored", error, scores)
     if state == ERRORED:

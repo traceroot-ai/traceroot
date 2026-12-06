@@ -172,6 +172,16 @@ def test_non_numeric_rewards_are_invalid_not_missing(tmp_path):
     assert by_task["x/a"].scores[0]["error"].startswith("invalid_reward")
 
 
+def test_all_non_numeric_rewards_keep_their_scorer_names(tmp_path):
+    part = _plan(
+        tmp_path, [{"task": "a", "rewards": {"reward": "oops", "other": None}}]
+    ).partitions[0]
+    assert part.scorer_names == ["other", "reward"]
+    rows = part.trials[0].scores
+    assert sorted(r["scorer_name"] for r in rows) == ["other", "reward"]
+    assert all(r["error"].startswith("invalid_reward") and "numeric_value" not in r for r in rows)
+
+
 def test_errored_trial_only_gets_rows_for_declared_scorers(tmp_path):
     part = _plan(tmp_path, [{"task": "a", "exc": "VerifierTimeoutError"}]).partitions[0]
     assert part.scorer_names == [] and part.trials[0].scores == []
@@ -221,6 +231,12 @@ def test_wrong_top_level_json_shapes_do_not_crash(tmp_path):
     (root / "a__0" / "lock.json").write_text("[]")
     job = read_job(root)
     assert job.lock is None and job.config == {} and job.trials[0].task_lock is None
+
+
+def test_scalar_lock_trials_list_is_ignored(tmp_path):
+    root = write_job(tmp_path, [{"task": "a", "rewards": {"reward": 1}}])
+    (root / "lock.json").write_text('{"trials": "abc"}')
+    assert read_job(root).trials[0].task_lock is None
 
 
 def test_lockless_task_revisions_are_different_cases(tmp_path):
