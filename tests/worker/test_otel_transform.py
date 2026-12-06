@@ -2607,3 +2607,109 @@ class TestErrorType:
     def test_ok_span_always_carries_the_field(self):
         span = make_span(self.TRACE, self.SPAN)
         assert self._transform(span)["error_type"] == ""
+
+
+class TestOpenAIServiceTier:
+    """OpenAI bills a call served in Fast mode (formerly Priority) or Flex at that
+    tier's rates. The tier the response reports picks the rates the span is priced at."""
+
+    # gpt-5-mini's standard, Fast and Flex rates (USD per token).
+    PRICES: ClassVar[dict[str, float]] = {
+        "input": 0.00000025,
+        "output": 0.000002,
+        "cacheRead": 0.000000025,
+        "inputFast": 0.00000045,
+        "outputFast": 0.0000036,
+        "cacheReadFast": 0.000000045,
+        "inputFlex": 0.000000125,
+        "outputFlex": 0.000001,
+        "cacheReadFlex": 0.0000000125,
+    }
+
+    def _cost(self, *tier_attrs):
+        from unittest.mock import patch
+
+        payload = make_otel_payload(
+            [
+                make_span(
+                    "aa" * 16,
+                    "bb" * 8,
+                    attributes=[
+                        make_attr("gen_ai.request.model", "gpt-5-mini"),
+                        make_attr("gen_ai.usage.input_tokens", 1_000_000),
+                        make_attr("gen_ai.usage.output_tokens", 1_000_000),
+                        *tier_attrs,
+                    ],
+                )
+            ]
+        )
+        with patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        return spans[0]
+
+    def test_no_service_tier_prices_at_standard(self):
+        assert self._cost()["cost"] == pytest.approx(2.25)
+
+    @pytest.mark.parametrize("tier", ["priority", "fast"])
+    def test_fast_mode_response_prices_at_fast_rates(self, tier):
+        span = self._cost(make_attr("openai.response.service_tier", tier))
+        assert span["cost"] == pytest.approx(4.05)
+        # Token counts are unchanged; only the rates differ.
+        assert span["input_tokens"] == 1_000_000
+        assert span["output_tokens"] == 1_000_000
+
+    def test_flex_response_prices_at_flex_rates(self):
+        span = self._cost(make_attr("openai.response.service_tier", "flex"))
+        assert span["cost"] == pytest.approx(1.125)
+
+    def test_older_gen_ai_openai_attribute_is_read(self):
+        span = self._cost(make_attr("gen_ai.openai.response.service_tier", "priority"))
+        assert span["cost"] == pytest.approx(4.05)
+
+    def test_openai_response_attribute_wins_over_the_older_one(self):
+        span = self._cost(
+            make_attr("openai.response.service_tier", "default"),
+            make_attr("gen_ai.openai.response.service_tier", "priority"),
+        )
+        assert span["cost"] == pytest.approx(2.25)
+
+    @pytest.mark.parametrize("tier", ["default", "scale", "auto", ""])
+    def test_other_tiers_price_at_standard(self, tier):
+        span = self._cost(make_attr("openai.response.service_tier", tier))
+        assert span["cost"] == pytest.approx(2.25)
+
+    def test_request_tier_alone_does_not_change_the_price(self):
+        # A request can ask for a tier it isn't served at, so only the response counts.
+        span = self._cost(make_attr("openai.request.service_tier", "priority"))
+        assert span["cost"] == pytest.approx(2.25)
+
+    def test_service_tier_stays_in_span_metadata(self):
+        import json
+
+        span = self._cost(make_attr("openai.response.service_tier", "priority"))
+        assert json.loads(span["metadata"])["openai.response.service_tier"] == "priority"
+
+    def test_estimated_cost_is_priced_at_the_service_tier(self):
+        from unittest.mock import patch
+
+        payload = make_otel_payload(
+            [
+                make_span(
+                    "aa" * 16,
+                    "bb" * 8,
+                    attributes=[
+                        make_attr("gen_ai.request.model", "gpt-5-mini"),
+                        make_attr("traceroot.span.input", "Hello world"),
+                        make_attr("traceroot.span.output", "Hi there"),
+                        make_attr("openai.response.service_tier", "flex"),
+                    ],
+                )
+            ]
+        )
+        with (
+            patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES),
+            patch("worker.tokens.pricing.count_tokens", side_effect=[1000, 500]),
+        ):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert spans[0]["cost"] == pytest.approx(1000 * 0.000000125 + 500 * 0.000001)
