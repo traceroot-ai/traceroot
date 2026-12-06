@@ -7,6 +7,8 @@ export interface DigestRecipients {
   slackChannelId: string | null;
   encryptedBotToken: string | null;
   emailAddresses: string[];
+  /** The project's signal webhook, when it is switched on and complete. */
+  webhook: { url: string; encryptedSecret: string } | null;
   billingPlan: string;
   rcaBlocked: boolean;
   rcaModel: string | null;
@@ -17,7 +19,7 @@ export interface DigestRecipients {
 /**
  * Resolve the project's alert channels once, up front. Returns null when the
  * project is gone (or soft-deleted) or has nothing configured (no Slack channel + bot token, no
- * email recipients), so the caller can skip the rest of the flush for a digest
+ * email recipients, no enabled webhook), so the caller can skip the rest of the flush for a digest
  * that would fan out to nowhere.
  */
 export async function resolveRecipients(projectId: string): Promise<DigestRecipients | null> {
@@ -34,6 +36,9 @@ export async function resolveRecipients(projectId: string): Promise<DigestRecipi
           autoRecipientMemberId: true,
           autoRecipientEmail: true,
           slackChannelId: true,
+          webhookEnabled: true,
+          webhookUrl: true,
+          webhookSecretEncrypted: true,
         },
       },
       workspace: {
@@ -52,7 +57,12 @@ export async function resolveRecipients(projectId: string): Promise<DigestRecipi
   const slackChannelId = project.alertConfig?.slackChannelId ?? slack?.channelId ?? null;
   const slackReady = Boolean(slackChannelId && slack?.botToken);
   const emailAddresses = digestEmails(project.alertConfig);
-  if (!slackReady && emailAddresses.length === 0) return null; // nowhere to send
+  const config = project.alertConfig;
+  const webhook =
+    config?.webhookEnabled && config.webhookUrl && config.webhookSecretEncrypted
+      ? { url: config.webhookUrl, encryptedSecret: config.webhookSecretEncrypted }
+      : null;
+  if (!slackReady && emailAddresses.length === 0 && !webhook) return null; // nowhere to send
 
   return {
     projectName: project.name,
@@ -60,6 +70,7 @@ export async function resolveRecipients(projectId: string): Promise<DigestRecipi
     slackChannelId: slackReady ? slackChannelId : null,
     encryptedBotToken: slackReady ? slack!.botToken : null,
     emailAddresses,
+    webhook,
     billingPlan: (project.workspace?.billingPlan as string) ?? "free",
     rcaBlocked: project.workspace?.rcaBlocked ?? false,
     rcaModel: project.rcaModel,
