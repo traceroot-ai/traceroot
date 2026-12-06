@@ -72,7 +72,7 @@ Stored BYOK providers remain saved after an upgrade, but private endpoints need 
 Public HTTP and HTTPS model URLs continue to work. To use a private model service, the deployment administrator can set `PROVIDER_ALLOWED_PRIVATE_ENDPOINTS` in `.env`:
 
 ```bash
-PROVIDER_ALLOWED_PRIVATE_ENDPOINTS=http://10.0.1.20:8000,http://127.0.0.1:11434
+PROVIDER_ALLOWED_PRIVATE_ENDPOINTS=http://10.0.1.20:8000,http://192.168.1.20:11434
 ```
 
 The comma-separated entries are exact origins: scheme, IP address and port (HTTP defaults to 80, HTTPS to 443). Hostnames, CIDRs and wildcards are not supported, and DNS answers containing a private address stay blocked. Cloud metadata and other link-local addresses remain blocked even when listed. Leave the setting empty on traceroot Cloud.

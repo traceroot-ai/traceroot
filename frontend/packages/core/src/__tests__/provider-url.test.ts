@@ -56,6 +56,7 @@ describe("assertPublicProviderUrl", () => {
     "http://198.51.100.99",
     "http://127.0.0.1:3000/#",
     "http://169.254.169.254/latest/meta-data",
+    "http://168.63.129.16/?comp=versions",
     "file:///etc/passwd",
     "gopher://localhost/",
     "https://127.1/v1",
@@ -112,7 +113,6 @@ describe("deployment-authorized private IP endpoints", () => {
     "http://10.0.1.20:8000/v1",
     "http://10.0.1.20:8000?region=1",
     "http://10.0.1.20:8000#fragment",
-    "http://user:password@10.0.1.20:8000",
     "http://10.0.1.20:8000/24",
     "http://*.internal:8000",
   ])("does not grant access for an invalid deployment entry (%s)", (entry) => {
@@ -122,8 +122,19 @@ describe("deployment-authorized private IP endpoints", () => {
     );
   });
 
+  it("does not grant access for credentials in a deployment entry", () => {
+    const endpoint = new URL("http://10.0.1.20:8000");
+    endpoint.username = "fixture-user";
+    endpoint.password = "fixture-password";
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", endpoint.href);
+    expect(() => assertPublicProviderUrl("http://10.0.1.20:8000/v1")).toThrow(
+      InvalidProviderUrlError,
+    );
+  });
+
   it.each([
     "http://169.254.169.254",
+    "http://168.63.129.16",
     "http://[fd00:ec2::254]",
     "http://[fd20:ce::254]",
     "http://[fe80::1]",
@@ -199,6 +210,7 @@ describe("providerFetch", () => {
     "100.64.0.1",
     "127.0.0.1",
     "169.254.169.254",
+    "168.63.129.16",
     "172.16.0.1",
     "192.0.0.1",
     "192.0.2.1",
@@ -218,6 +230,7 @@ describe("providerFetch", () => {
     "::",
     "::1",
     "::ffff:127.0.0.1",
+    "::ffff:168.63.129.16",
     "fc00::1",
     "fe80::1",
     "ff02::1",
