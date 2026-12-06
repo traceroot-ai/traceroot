@@ -408,7 +408,7 @@
   {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000008,
