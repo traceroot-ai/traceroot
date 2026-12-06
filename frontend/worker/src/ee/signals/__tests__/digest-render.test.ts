@@ -21,8 +21,9 @@ vi.mock("@traceroot/core", () => ({
     title: string;
     bodyHtml: string;
     buttonUrl: string;
+    footerText: string;
   }) =>
-    `<card header="${p.header.line1} / ${p.header.line2}" title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}</card>`,
+    `<card header="${p.header.line1} / ${p.header.line2}" title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}<footer>${p.footerText}</footer></card>`,
 }));
 
 import {
@@ -133,5 +134,9 @@ describe("signal digest rendering", () => {
     expect(email.html).toContain("Timeout &lt;swallowed&gt;");
     expect(email.html).not.toContain("<swallowed>");
     expect(email.html).toContain('button="http://localhost:3000/projects/p1/signals"');
+    const manage = "http://localhost:3000/projects/p1/settings/notifications";
+    expect(email.html).toContain("signal notifications are on for the Shop &lt;x&gt; project");
+    expect(email.html).toContain(`href="${manage}"`);
+    expect(email.text).toContain(`Manage notifications: ${manage}`);
   });
 });

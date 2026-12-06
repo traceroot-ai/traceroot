@@ -44,7 +44,7 @@ const DENIED_WORKSPACE_TABS: WorkspaceSettingsTab[] = [
   "integrations",
   "billing",
 ];
-const DENIED_PROJECT_TABS: ProjectSettingsTab[] = ["accessKeys", "detectors"];
+const DENIED_PROJECT_TABS: ProjectSettingsTab[] = ["accessKeys", "detectors", "notifications"];
 
 afterEach(() => {
   cleanup();
