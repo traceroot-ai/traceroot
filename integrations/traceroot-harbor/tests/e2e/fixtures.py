@@ -1,4 +1,8 @@
-"""Fixture matrix J1-J10 Every job is produced by a real Harbor run."""
+"""Fixture matrix J1-J10. Every job is produced by a real Harbor run.
+
+Build some or all of them without pytest: ``python -m tests.e2e.fixtures [j1 j3 ...]``
+(from the package root, with the HBR_* variables set).
+"""
 
 from __future__ import annotations
 
