@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 
@@ -95,5 +97,5 @@ def test_key_fingerprint_is_stable_short_and_hides_the_key():
     from traceroot_harbor.client import key_fingerprint
 
     fp = key_fingerprint("PLACEHOLDER-KEY")
-    assert fp == key_fingerprint("PLACEHOLDER-KEY") and len(fp) == 12
+    assert fp == key_fingerprint("PLACEHOLDER-KEY") and re.fullmatch(r"[0-9a-f]{12}", fp)
     assert fp != key_fingerprint("PLACEHOLDER-KEY2") and "PLACEHOLDER" not in fp

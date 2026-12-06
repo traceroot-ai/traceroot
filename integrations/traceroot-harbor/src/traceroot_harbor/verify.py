@@ -112,11 +112,12 @@ def verify_partition(
     }
     counted = run["result_count"] == exp["result_count"]
     # Numbers computed from results are only comparable once every result is readable.
-    dep = DATA if counted else SYNC
+    extra = run["result_count"] > exp["result_count"]  # more than planned is wrong data
+    dep = DATA if counted or extra else SYNC
     rep.add(
         f"{tag} result_count",
         counted,
-        SYNC,
+        DATA if extra else SYNC,
         f"expected {exp['result_count']}, got {run['result_count']}",
     )
     if run["status"] not in FINAL_STATUS:

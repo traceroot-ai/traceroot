@@ -75,8 +75,9 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
   record has no model name keeps its cost on its trace and its token usage on the result's
   candidate output, but its trace span has no token columns. Inventing a model name would be
   wrong, so closing this gap needs a backend change that has not been proposed.
-* A dataset version holds at most 1000 cases per publish; larger jobs are refused before anything
-  is written. The dataset's current version mirrors the job imported last; every run keeps its own
+* A dataset version is published with at most 1000 changes. A job with more cases is refused before
+  anything is written; the count also includes deletions of cases left by an earlier job, which
+  is checked just before publishing. The dataset's current version mirrors the job imported last; every run keeps its own
   pinned, unchanged version.
 
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before

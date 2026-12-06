@@ -51,7 +51,17 @@ def test_concurrent_saves_use_distinct_temp_files(tmp_path, monkeypatch):
     orig = __import__("os").replace
     monkeypatch.setattr("os.replace", lambda a, b: (seen.append(str(a)), orig(a, b)))
     st.save()
-    assert str(__import__("os").getpid()) in seen[0]
+    st.save()
+    assert str(__import__("os").getpid()) in seen[0] and seen[0] != seen[1]
+
+
+def test_state_ignores_partitions_with_the_wrong_shape(tmp_path):
+    st = State(tmp_path, "h", "f", "job")
+    st.path.parent.mkdir(parents=True)
+    for bad in ('{"partitions": {"k": 1}}', '{"partitions": {"k": {"trials": []}}}',
+                '{"partitions": {"k": {"trials": {"u": 3}}}}'):  # fmt: skip
+        st.path.write_text(bad)
+        assert State(tmp_path, "h", "f", "job").data == {"partitions": {}}
 
 
 # ---------------------------------------------------------------- CLI contract
@@ -272,6 +282,11 @@ def test_verify_treats_a_running_run_or_missing_results_as_sync_incomplete(tmp_p
     assert _verify(tmp_path, _Run(status="running")).exit_code == 1
     rep = _verify(tmp_path / "b", _Run(result_count=0, scores=[], errored_count=0))
     assert rep.exit_code == 1 and all(c.kind == SYNC for c in rep.checks if not c.ok)
+
+
+def test_verify_treats_more_results_than_planned_as_a_data_mismatch(tmp_path):
+    rep = _verify(tmp_path, _Run(result_count=5))
+    assert rep.exit_code == 2
 
 
 def test_verify_flags_job_cost_below_the_trial_costs(tmp_path):

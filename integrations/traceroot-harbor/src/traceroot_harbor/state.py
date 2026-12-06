@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,16 @@ def _component(text: str) -> str:
     return f"{safe}-{hashlib.sha256(text.encode()).hexdigest()[:12]}"
 
 
+def _valid_partitions(parts: Any) -> bool:
+    """The loaded file must have the shape the importer indexes into; otherwise it is ignored."""
+    return isinstance(parts, dict) and all(
+        isinstance(p, dict)
+        and isinstance(p.get("trials", {}), dict)
+        and all(isinstance(t, dict) for t in p.get("trials", {}).values())
+        for p in parts.values()
+    )
+
+
 class State:
     def __init__(self, root: Path, host: str, fingerprint: str, job_id: str) -> None:
         base = root.resolve()
@@ -38,7 +49,7 @@ class State:
                 loaded = json.loads(self.path.read_text())
             except (OSError, ValueError, RecursionError):
                 loaded = None
-            if isinstance(loaded, dict) and isinstance(loaded.get("partitions"), dict):
+            if isinstance(loaded, dict) and _valid_partitions(loaded.get("partitions")):
                 self.data = loaded
 
     def partition(self, key: str) -> dict[str, Any]:
@@ -47,6 +58,6 @@ class State:
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
+        tmp = self.path.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex}.tmp")
         tmp.write_text(json.dumps(self.data, sort_keys=True, indent=2))
         os.replace(tmp, self.path)
