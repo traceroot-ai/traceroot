@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createSignalWebhookSender, sendSignalWebhook } from "./send.ts";
-import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verifyWebhookSignature } from "./sign.ts";
+import { SIGNATURE_HEADER, TIMESTAMP_HEADER } from "./sign.ts";
+import { verifyWebhookSignature } from "./test-helpers.ts";
 
 // These tests run a REAL local TLS server (a self-signed certificate made with
 // openssl). Because the production guard refuses loopback, the sender is built
