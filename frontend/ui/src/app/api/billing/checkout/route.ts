@@ -87,7 +87,7 @@ async function handlePOST(req: NextRequest) {
       // Promo codes are entered on Stripe's hosted page. Each coupon is restricted to its
       // plan's product (`applies_to`), so Stripe refuses a code for the wrong plan.
       allow_promotion_codes: true,
-      success_url: `${process.env.BETTER_AUTH_URL}/workspaces/${workspaceId}/settings/billing?success=true`,
+      success_url: `${process.env.BETTER_AUTH_URL}/workspaces/${workspaceId}/settings/billing?success=true&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${process.env.BETTER_AUTH_URL}/workspaces/${workspaceId}/settings/billing?canceled=true`,
       metadata: { workspaceId },
       subscription_data: {
