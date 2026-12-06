@@ -285,7 +285,8 @@
             "pages": [
               "integrations/docker",
               "integrations/daytona",
-              "integrations/smol-machines"
+              "integrations/smol-machines",
+              "integrations/boxlite"
             ]
           },
           {

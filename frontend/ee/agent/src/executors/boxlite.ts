@@ -1,0 +1,210 @@
+import type { Boxlite } from "@boxlite-ai/boxlite";
+import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
+
+type Box = Awaited<ReturnType<Boxlite["create"]>>;
+
+interface LineStream {
+  next(): Promise<string | null>;
+}
+
+const CLOUD_URL = "https://api.boxlite.ai";
+
+/**
+ * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
+ * the `boxlite serve` server at BOXLITE_REST_URL. Otherwise they run on this host.
+ *
+ * The SDK loads its native addon on import, and it has no build for musl
+ * (node:24-alpine), so it is imported here, only once this provider is used.
+ */
+export async function openBoxliteRuntime(env: NodeJS.ProcessEnv = process.env): Promise<Boxlite> {
+  const { ApiKeyCredential, JsBoxlite } = await import("@boxlite-ai/boxlite");
+  if (!isCloud(env)) return JsBoxlite.withDefaultConfig();
+
+  const apiKey = env.BOXLITE_API_KEY?.trim();
+  if (!apiKey) throw new Error("BOXLITE_TARGET=cloud needs BOXLITE_API_KEY");
+  const url = (env.BOXLITE_REST_URL?.trim() || CLOUD_URL).replace(/\/+$/, "");
+  const pathPrefix = await fetchPathPrefix(url, apiKey);
+  return JsBoxlite.rest({ url, credential: new ApiKeyCredential(apiKey), pathPrefix });
+}
+
+function isCloud(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BOXLITE_TARGET === "cloud";
+}
+
+// BoxLite cloud routes boxes under the key organization, and GET /v1/me names
+// that routing prefix. A single-tenant `boxlite serve` has none, or no /v1/me.
+async function fetchPathPrefix(url: string, apiKey: string): Promise<string | undefined> {
+  const res = await fetch(`${url}/v1/me`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (res.status === 404) return undefined;
+  if (!res.ok) throw new Error(`BoxLite ${url}/v1/me returned HTTP ${res.status}`);
+  const { path_prefix } = (await res.json()) as { path_prefix?: string | null };
+  return path_prefix || undefined;
+}
+
+export class BoxliteExecutor implements Executor {
+  private runtime: Boxlite | null = null;
+  private box: Box | null = null;
+
+  async init(): Promise<void> {
+    console.log("[BoxliteExecutor] Creating box...");
+
+    this.runtime ??= await openBoxliteRuntime();
+    // Same base image and runtime tools as DaytonaExecutor. On the cloud,
+    // autoStop is its autoStopInterval, in seconds. The local runtime refuses
+    // autoStop and stops the box when this process exits. destroy() removes
+    // the box, stopped or not.
+    const image = "ubuntu:24.04";
+    this.box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
+
+    await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
+    await this.setup(
+      "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null",
+    );
+
+    console.log(`[BoxliteExecutor] Box ready: ${this.box.id}`);
+  }
+
+  // A failed step removes the box, so the next tool call runs init() again.
+  private async setup(command: string): Promise<void> {
+    try {
+      const { code, stdout, stderr } = await this.exec(command);
+      if (code !== 0) throw new Error(`exit code ${code}: ${stderr || stdout}`);
+    } catch (err) {
+      await this.destroy();
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Box setup failed at "${command}": ${msg}`, { cause: err });
+    }
+  }
+
+  async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
+    return this.run(command, options ?? {});
+  }
+
+  // env travels over the guest agent connection, never in argv. A timeout or
+  // an abort kills the command and returns code 1, like DockerExecutor.
+  private async run(
+    command: string,
+    options: ExecOptions & { stdin?: string },
+  ): Promise<ExecResult> {
+    if (!this.box) throw new Error("Box not initialized");
+
+    const env = options.env ? Object.entries(options.env) : null;
+    const execution = await this.box.exec("sh", ["-c", command], env);
+
+    let stopped: string | undefined;
+    let onStopped = () => {};
+    const killed = new Promise<void>((resolve) => (onStopped = resolve));
+    const stop = (reason: string) => {
+      stopped ??= reason;
+      void execution.kill().catch(() => {});
+      onStopped();
+    };
+    const timer =
+      options.timeout === undefined
+        ? undefined
+        : setTimeout(
+            () => stop(`Command timed out after ${options.timeout}s`),
+            options.timeout * 1000,
+          );
+    const onAbort = () => stop("Command aborted");
+    if (options.signal?.aborted) onAbort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      if (options.stdin !== undefined) {
+        const stdin = await execution.stdin();
+        await stdin.writeString(options.stdin);
+        await stdin.close();
+      }
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      // The children of a killed command can hold its output open, so stop
+      // reading once it is killed.
+      await Promise.race([
+        Promise.all([
+          drain(() => execution.stdout(), stdout),
+          drain(() => execution.stderr(), stderr),
+        ]),
+        killed,
+      ]);
+      if (stopped) return { stdout: stdout.join(""), stderr: stopped, code: 1 };
+      const { exitCode } = await execution.wait();
+      return { stdout: stdout.join(""), stderr: stderr.join(""), code: exitCode };
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  getWorkspacePath(): string {
+    return "/workspace";
+  }
+
+  // The path reaches the shell as $FILE_PATH and the content as stdin, so
+  // neither is parsed as shell. This also works under mounts such as /tmp,
+  // where the BoxLite copyIn API refuses to write.
+  async writeFile(path: string, content: string): Promise<void> {
+    const result = await this.run(WRITE_FILE, { env: { FILE_PATH: path }, stdin: content });
+    if (result.code !== 0) throw new Error(`writeFile ${path} failed: ${result.stderr}`);
+  }
+
+  async readFile(path: string): Promise<string> {
+    const result = await this.run(READ_FILE, { env: { FILE_PATH: path } });
+    if (result.code !== 0) throw new Error(`readFile ${path} failed: ${result.stderr}`);
+    return result.stdout;
+  }
+
+  isReady(): boolean {
+    return this.box !== null;
+  }
+
+  hasNativeGit(): boolean {
+    return true;
+  }
+
+  async destroy(): Promise<void> {
+    if (!this.box || !this.runtime) return;
+    const { id } = this.box;
+    this.box = null;
+    console.log(`[BoxliteExecutor] Removing box ${id}`);
+    try {
+      await this.runtime.remove(id, true);
+    } catch {
+      // Ignore errors during cleanup
+    }
+  }
+
+  // Shared with DockerExecutor: caller-supplied values reach git only through env.
+  async cloneRepo(
+    url: string,
+    path: string,
+    options?: { ref?: string; username?: string; password?: string },
+  ): Promise<void> {
+    await this.writeFile(ASKPASS_PATH, ASKPASS_SCRIPT);
+    await this.exec(`chmod +x ${ASKPASS_PATH}`);
+
+    const { command, env } = buildCloneCommand({ url, dest: path, ...options });
+    const result = await this.exec(command, { timeout: 180, env });
+    if (result.code !== 0) {
+      throw new Error(result.stdout || result.stderr || "git clone failed");
+    }
+  }
+}
+
+const WRITE_FILE = `mkdir -p "$(dirname "$FILE_PATH")" && cat > "$FILE_PATH"`;
+const READ_FILE = `cat -- "$FILE_PATH"`;
+
+// Read a stream into chunks until it ends. A command that writes nothing may
+// have no stream.
+async function drain(open: () => Promise<LineStream>, chunks: string[]): Promise<void> {
+  let stream: LineStream;
+  try {
+    stream = await open();
+  } catch {
+    return;
+  }
+  for (let chunk = await stream.next(); chunk !== null; chunk = await stream.next()) {
+    chunks.push(chunk);
+  }
+}
