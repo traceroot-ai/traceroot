@@ -77,7 +77,8 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
     mutationFn: () =>
       saveSignalWebhook(workspaceId!, projectId, {
         enabled,
-        ...(url.trim() && { url: url.trim() }),
+        // Only a changed URL is sent, so switching the webhook off never depends on its host name resolving.
+        ...(url.trim() !== (data?.url ?? "") && { url: url.trim() }),
       }),
     onSuccess: (saved) => {
       if (saved.secret) setSecret(saved.secret);

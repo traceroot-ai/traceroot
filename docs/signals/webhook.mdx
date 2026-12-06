@@ -43,7 +43,7 @@ A `POST` with a JSON body:
       "hit_count": 4,
       "detector": { "name": "Large refund without supervisor review" },
       "kind": "new",
-      "url": "https://app.traceroot.ai/projects/proj_123/signals/sig_456"
+      "url": "https://app.traceroot.ai/projects/proj_123/signals?signalId=sig_456"
     }
   ]
 }
@@ -74,7 +74,9 @@ export function verify(secret, rawBody, headers) {
   const signature = headers["x-traceroot-signature"];
   if (!/^\d+$/.test(timestamp ?? "")) return false;
   if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
-  const expected = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest();
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest();
   const given = Buffer.from(signature ?? "", "hex");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

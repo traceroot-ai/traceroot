@@ -109,8 +109,14 @@ type SaveStep =
 export async function saveSignalWebhook(
   input: Target & { enabled?: boolean; url?: string; provenance: Provenance },
 ): Promise<Result<{ config: SignalWebhookConfig; secret?: string }>> {
-  // Checked before touching the database; the same checks run again on every send.
-  if (input.url !== undefined) {
+  // A refused caller learns nothing about the URL, and an unchanged saved URL is not
+  // looked up again: turning the webhook off must work even when its host name no
+  // longer resolves. Turning it on with an unchanged URL is not looked up either; a
+  // dead host then fails at send time, where it is logged by class. The same
+  // checks run again on every send.
+  const current = await withAdmin(input, async (_tx, existing) => existing);
+  if (!current.ok) return current;
+  if (input.url !== undefined && input.url !== current.value?.webhookUrl) {
     const checked = checkWebhookUrl(input.url);
     if (!checked.ok) return { ok: false, status: 400, error: REASON_MESSAGE[checked.reason] };
     const host = checked.url.hostname.replace(/^\[|\]$/g, "");

@@ -15,7 +15,8 @@ const ALLOWED = new Set([
 ]);
 
 // Every UI source file as text, bundled by Vite at test time (no file reads here).
-const sources = import.meta.glob("../../**/*.{ts,tsx}", {
+// Test files are excluded by the glob itself, so they are never loaded.
+const sources = import.meta.glob(["../../**/*.{ts,tsx}", "!../../**/*.test.{ts,tsx}"], {
   query: "?raw",
   import: "default",
   eager: true,
@@ -23,7 +24,8 @@ const sources = import.meta.glob("../../**/*.{ts,tsx}", {
 
 describe("webhook columns", () => {
   it("are named only by the webhook write service", () => {
-    const files = Object.keys(sources).filter((file) => !/\.test\.(ts|tsx)$/.test(file));
+    const files = Object.keys(sources);
+    expect(files.some((file) => /\.test\.(ts|tsx)$/.test(file))).toBe(false);
     expect(files.length).toBeGreaterThan(500); // the glob really covered the tree
     for (const key of ALLOWED) expect(sources[key], `allowed file ${key} not found`).toBeDefined();
     const offenders = files.filter((file) => !ALLOWED.has(file) && COLUMN.test(sources[file]));

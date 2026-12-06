@@ -188,6 +188,40 @@ describe("saveSignalWebhook", () => {
     expect(resolvePublic).not.toHaveBeenCalled();
   });
 
+  it("switches off even when the saved url's host name no longer resolves", async () => {
+    resolvePublic.mockResolvedValue({ ok: false, reason: "dns-failure" });
+    project({
+      webhookEnabled: true,
+      webhookUrl: URL_OK,
+      webhookSecretEncrypted: "cipher",
+      webhookSecretLast4: "beef",
+    });
+    // With the unchanged url in the body, and without it.
+    expect(await saveSignalWebhook({ ...base, enabled: false, url: URL_OK })).toMatchObject({
+      ok: true,
+    });
+    expect(await saveSignalWebhook({ ...base, enabled: false })).toMatchObject({ ok: true });
+    expect(resolvePublic).not.toHaveBeenCalled();
+    expect(tx.detectorAlertConfig.upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("still checks a changed url when its host name does not resolve", async () => {
+    resolvePublic.mockResolvedValue({ ok: false, reason: "dns-failure" });
+    project({
+      webhookEnabled: true,
+      webhookUrl: URL_OK,
+      webhookSecretEncrypted: "cipher",
+      webhookSecretLast4: "beef",
+    });
+    const r = await saveSignalWebhook({
+      ...base,
+      enabled: true,
+      url: "https://other.example.com/in",
+    });
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
+  });
+
   it("refuses to enable without a url", async () => {
     expect(await saveSignalWebhook({ ...base, enabled: true })).toMatchObject({
       ok: false,

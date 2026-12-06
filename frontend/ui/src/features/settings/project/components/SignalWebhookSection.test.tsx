@@ -241,6 +241,58 @@ describe("SignalWebhookSection", () => {
     await waitFor(() => expect(client.getQueryData(["signal-webhook", "p1"])).toBeUndefined());
   });
 
+  it("lets an admin switch the webhook off while its host name no longer resolves", async () => {
+    // The server re-resolves a URL it is sent. This mock fails that lookup, so a request
+    // that carries the unchanged URL would be refused; one that carries only the switch is not.
+    api.saveSignalWebhook.mockImplementation(
+      async (_w: string, _p: string, data: { enabled?: boolean; url?: string }) => {
+        if (data.url !== undefined) {
+          throw new ApiError(400, "The URL's host name could not be resolved.");
+        }
+        return { enabled: data.enabled, url: "https://gone.example.com/in", secret_last4: "beef" };
+      },
+    );
+    api.getSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://gone.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("https://gone.example.com/in"));
+    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    await waitFor(() => expect(api.saveSignalWebhook).toHaveBeenCalledTimes(1));
+    expect(api.saveSignalWebhook).toHaveBeenCalledWith("w1", "p1", { enabled: false });
+    await waitFor(() =>
+      expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still sends the url when it was changed", async () => {
+    api.saveSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://new.example.com/in",
+      secret_last4: "beef",
+    });
+    api.getSignalWebhook.mockResolvedValue({
+      enabled: true,
+      url: "https://old.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("https://old.example.com/in"));
+    fireEvent.change(input, { target: { value: "https://new.example.com/in" } });
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    await waitFor(() => expect(api.saveSignalWebhook).toHaveBeenCalledTimes(1));
+    expect(api.saveSignalWebhook).toHaveBeenCalledWith("w1", "p1", {
+      enabled: true,
+      url: "https://new.example.com/in",
+    });
+  });
+
   it("shows a server refusal of the url", async () => {
     api.saveSignalWebhook.mockRejectedValue(
       new ApiError(400, "The URL must be a public https address without a username or password."),
