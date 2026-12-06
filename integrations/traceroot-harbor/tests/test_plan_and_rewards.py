@@ -279,3 +279,39 @@ def test_non_utf8_instruction_does_not_fail_the_plan(tmp_path):
     (root / "lock.json").write_text(json.dumps(lock))
     (root / "a__0" / "lock.json").unlink(missing_ok=True)
     assert build_plan(read_job(root)).partitions[0].cases
+
+
+def _case_input(tmp_path, place):
+    root = write_job(tmp_path, [{"task": "a", "rewards": {"reward": 1}}])
+    task_dir = tmp_path / "taskdir"
+    task_dir.mkdir()
+    place(task_dir)
+    own = {"task": {"name": "x/a", "type": "local", "path": str(task_dir)}}
+    (root / "a__0" / "lock.json").write_text(json.dumps(own))
+    return next(iter(build_plan(read_job(root)).partitions[0].cases.values()))["input"]
+
+
+def test_plain_instruction_file_is_read(tmp_path):
+    assert _case_input(tmp_path, lambda d: (d / "instruction.md").write_text("do it")) == "do it"
+
+
+def test_symlinked_instruction_file_is_not_followed(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("PLACEHOLDER-OUTSIDE-CONTENT")
+
+    def place(d):
+        (d / "instruction.md").symlink_to(outside)
+
+    assert "PLACEHOLDER" not in _case_input(tmp_path, place)
+
+
+def test_instruction_reached_through_a_symlinked_directory_is_not_followed(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "instruction.md").write_text("PLACEHOLDER-OUTSIDE-CONTENT")
+
+    def place(d):
+        d.rmdir()
+        d.symlink_to(real, target_is_directory=True)
+
+    assert "PLACEHOLDER" not in _case_input(tmp_path, place)

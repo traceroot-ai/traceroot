@@ -60,6 +60,7 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
 
 ## Limits
 
+* A case's input is the task's `instruction.md`, read from the task path recorded in `lock.json`. Only a plain file in a directory that is not a symlink is read; otherwise the input is the task name.
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
   it retries. The job's retry count and the spend on discarded attempts are recorded in run metadata.
 * The public API returns run summaries only, so score-to-trial attribution cannot be proven from it

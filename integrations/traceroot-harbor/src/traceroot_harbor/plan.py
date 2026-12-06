@@ -128,11 +128,17 @@ def _instruction(trial: Trial) -> str:
     if path:
         from pathlib import Path
 
-        candidate = Path(str(path)) / "instruction.md"
+        task_dir = Path(str(path))
+        candidate = task_dir / "instruction.md"
         try:
-            if candidate.is_file():
+            # The path comes from the job's lock file. Read only a plain instruction.md that is
+            # not a symlink (nor in a symlinked task directory), so a recorded path cannot redirect the read.
+            plain = (
+                candidate.is_file() and candidate.resolve() == task_dir.resolve() / candidate.name
+            )
+            if plain and not (candidate.is_symlink() or task_dir.is_symlink()):
                 return candidate.read_text(encoding="utf-8", errors="replace")[:20000]
-        except OSError:
+        except (OSError, RuntimeError):
             pass
     return trial.task_name
 

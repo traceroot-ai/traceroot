@@ -59,10 +59,9 @@ def map_trial(trial: Trial, scorer_names: list[str]) -> MappedResult:
     state = classify(trial)
     error = _error_text(trial)
     if state == VALID:
-        assert trial.rewards is not None
         scores = [
             {"scorer_name": k, "scorer_version": SCORER_VERSION, "numeric_value": float(v)}
-            for k, v in trial.rewards.items()
+            for k, v in (trial.rewards or {}).items()
         ]
         # A valid reward is a measurement; pass/fail needs a threshold Harbor does not define.
         return MappedResult(state, "not_scored", None, scores)
