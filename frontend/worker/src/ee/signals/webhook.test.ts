@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { send, decrypt } = vi.hoisted(() => ({ send: vi.fn(), decrypt: vi.fn() }));
-vi.mock("@traceroot/core", () => ({ decryptKey: decrypt }));
+vi.mock("@traceroot/core", async (orig) => ({
+  ...(await orig<typeof import("@traceroot/core")>()),
+  decryptKey: decrypt,
+}));
 vi.mock("@traceroot/core/signal-webhook", async (orig) => ({
   ...(await orig<typeof import("@traceroot/core/signal-webhook")>()),
   sendSignalWebhook: send,
 }));
-vi.mock("./digest-render.js", () => ({
-  signalUrl: (projectId: string, item: { signalId: string }) =>
-    `https://app.example/projects/${projectId}/signals/${item.signalId}`,
-}));
 
+import { signalDeepLinkPath } from "@traceroot/core/signals";
 import type { DigestItem } from "./digest.js";
 import { deliverSignalWebhook } from "./webhook.js";
 
@@ -24,6 +24,9 @@ const item = (n: number, over: Partial<DigestItem> = {}): DigestItem => ({
   summary: `Summary ${n}`,
   ...over,
 });
+// The link the digest's Slack and email use, from the real builder (not a copy of its format).
+const appBase = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const linkFor = (signalId: string) => `${appBase}${signalDeepLinkPath("p1", signalId)}`;
 const webhook = { url: "https://hooks.example.com/in?token=URL-TOKEN", encryptedSecret: "enc" };
 
 let logs: string[];
@@ -56,7 +59,7 @@ describe("deliverSignalWebhook", () => {
       hit_count: 1,
       detector: { name: "Failure" },
       kind: "new",
-      url: "https://app.example/projects/p1/signals/s1",
+      url: linkFor("s1"),
     });
   });
 

@@ -32,14 +32,8 @@ export async function deliverSignalWebhook(params: {
     }
     const bodies = buildSignalWebhookBodies({
       projectId,
-      signals: items.map((i) => ({
-        signalId: i.signalId,
-        title: i.title,
-        summary: i.summary,
-        hitCount: i.hitCount,
-        detectorName: i.detectorName,
-        kind: i.kind,
-      })),
+      // The builder copies only the approved fields, so the whole item can go in.
+      signals: items,
       now: new Date(),
       signalUrl: (signalId) => signalUrl(projectId, { signalId }),
     });

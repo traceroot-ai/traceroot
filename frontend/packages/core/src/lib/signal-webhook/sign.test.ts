@@ -5,8 +5,8 @@ import {
   generateWebhookSecret,
   secretLast4,
   signWebhookBody,
-  verifyWebhookSignature,
 } from "./sign.ts";
+import { verifyWebhookSignature } from "./test-helpers.ts";
 
 describe("generateWebhookSecret", () => {
   it("has a recognisable prefix and 256 bits of randomness", () => {
