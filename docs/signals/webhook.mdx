@@ -1,0 +1,89 @@
+---
+title: Signal webhook
+sidebarTitle: Webhook
+description: Send new and reopened signals to your own system as a signed HTTPS request.
+---
+
+A project can send its [signal notifications](/detectors/introduction#notifications) to a webhook, next to email and Slack. traceroot sends one request to your endpoint for each alert window, listing every new and reopened signal announced in it.
+
+## Set it up
+
+You need the **Admin** role in the workspace.
+
+1. Open **Settings → Detectors → Notifications → Webhook**.
+2. Turn the switch on, enter your endpoint URL and click **Save**.
+3. Copy the signing secret from the dialog. It is shown once. Afterwards only its last four characters are visible.
+4. Click **Send test**. The result shows the HTTP status your endpoint returned, or why the request could not be made.
+
+A project can have one webhook. To get a new secret, click **Remove** and set the webhook up again.
+
+## Endpoint rules
+
+- The URL must be `https://` and public. A URL with a username or password is refused.
+- URLs that resolve to private, loopback, link-local or cloud metadata addresses are refused. The check runs when you save and again on every request.
+- Redirects are not followed. Answer with a 2xx status directly.
+- Your endpoint has 5 seconds to answer. Any 2xx status counts as received.
+
+## What is sent
+
+A `POST` with a JSON body:
+
+```json
+{
+  "type": "signals.digest",
+  "id": "5c7e6a2e-1c1b-4a52-9d1e-0b6a3a9d6f10",
+  "sent_at": "2026-12-01T09:30:00.000Z",
+  "project_id": "proj_123",
+  "part": 1,
+  "parts": 1,
+  "signals": [
+    {
+      "title": "Refunds above the limit skip review",
+      "summary": "Large refunds are approved without a supervisor.",
+      "hit_count": 4,
+      "detector": { "name": "Large refund without supervisor review" },
+      "kind": "new",
+      "url": "https://app.traceroot.ai/projects/proj_123/signals?signalId=sig_456"
+    }
+  ]
+}
+```
+
+- `kind` is `new` or `reopened`.
+- `type` is `signals.test` for the test button; it carries one example signal.
+- `id` is different for every request.
+- A window with more than 50 signals is sent as several requests numbered by `part` and `parts`.
+- Titles and summaries are text written from your traces. Treat them as untrusted text.
+
+Nothing else leaves traceroot: no trace content, no email addresses.
+
+## Verify the signature
+
+Each request has two headers:
+
+- `X-TraceRoot-Timestamp`: the send time in Unix seconds.
+- `X-TraceRoot-Signature`: the hex HMAC-SHA256, keyed by your signing secret, of the timestamp, a period and the raw request body.
+
+Verify the raw bytes before parsing the JSON. Reject a timestamp more than 5 minutes from your clock, and compare signatures in constant time.
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function verify(secret, rawBody, headers) {
+  const timestamp = headers["x-traceroot-timestamp"];
+  const signature = headers["x-traceroot-signature"];
+  if (!/^\d+$/.test(timestamp ?? "")) return false;
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest();
+  const given = Buffer.from(signature ?? "", "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+```
+
+The `id` is unique per request, so you can also drop a request whose `id` you have already seen inside the 5-minute window.
+
+## If your endpoint is down
+
+traceroot does not retry. If a request fails or times out, the failure is logged, email and Slack are still sent, and that window's signals are not sent to the webhook again. Signals are always available on the Signals page.
