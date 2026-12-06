@@ -40,11 +40,16 @@ __all__ = ["AuthResult", "KeyAuth", "authenticate_api_key", "router"]
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/public/traces", tags=["Traces"])
+otlp_router = APIRouter(tags=["Traces"])
 
 
 # Ingest shares the workspace/plan stamping wrapper with the public read routes
 # (defined in deps); the limiter keys ingest by its own bucket via ``key_ingest``.
 IngestAuth = KeyStampedAuth
+# Keep both paths on the existing SDK route's rate-limit counter.
+ingest_limit = limiter.shared_limit(
+    resolve_limit, scope="/api/v1/public/traces", key_func=key_ingest
+)
 
 # How long an exporter should wait before resending a batch that could not be queued.
 _ENQUEUE_RETRY_AFTER_SECONDS = 5
@@ -95,7 +100,7 @@ class IngestResponse(BaseModel):
 
 
 @router.post("", response_model=IngestResponse, operation_id="ingest_traces")
-@limiter.limit(resolve_limit, key_func=key_ingest)
+@ingest_limit
 async def ingest_traces(
     request: Request,
     response: Response,
@@ -121,6 +126,19 @@ async def ingest_traces(
     Body:
         OTLP trace data in protobuf format
     """
+    return IngestResponse(status="ok", file_key=await _stage_traces(request, auth))
+
+
+@otlp_router.post("/v1/traces", response_class=Response, include_in_schema=False)
+@ingest_limit
+async def export_otlp_traces(request: Request, auth: IngestAuth) -> Response:
+    """Receive spans at the path OTLP/HTTP exporters append to their base URL."""
+    await _stage_traces(request, auth)
+    # The protobuf encoding of a successful, empty ExportTraceServiceResponse is zero bytes.
+    return Response(media_type="application/x-protobuf")
+
+
+async def _stage_traces(request: Request, auth: AuthResult) -> str:
     # The batch's rows are versioned by when it arrived, so of two versions of a
     # span the one sent later wins whatever order the worker processes them in.
     received_at = datetime.now(UTC)
@@ -224,5 +242,4 @@ async def ingest_traces(
             headers={"Retry-After": str(_ENQUEUE_RETRY_AFTER_SECONDS)},
         ) from e
 
-    # 6. Return success (async processing happens in background)
-    return IngestResponse(status="ok", file_key=s3_key)
+    return s3_key

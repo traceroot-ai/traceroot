@@ -50,6 +50,7 @@ from rest.routers.public.signals_read import router as public_signals_read_route
 from rest.routers.public.signals_write import router as public_signals_write_router
 from rest.routers.public.sql import SqlBodyLimitMiddleware
 from rest.routers.public.sql import router as public_sql_router
+from rest.routers.public.traces import otlp_router
 from rest.routers.public.traces import router as public_traces_router
 from rest.routers.public.traces_read import router as public_traces_read_router
 from rest.routers.public.whoami import router as public_whoami_router
@@ -156,6 +157,7 @@ app.include_router(detectors_router, prefix="/api/v1")
 app.include_router(live_router, prefix="/api/v1")
 
 # Public API for SDK ingestion (API key auth)
+app.include_router(otlp_router)
 app.include_router(public_traces_router, prefix="/api/v1")
 app.include_router(public_labels_router, prefix="/api/v1")
 
