@@ -1,0 +1,179 @@
+---
+title: Migrate from Helicone
+sidebarTitle: From Helicone
+description: Move an app from Helicone's proxy to traceroot tracing, one service at a time.
+---
+
+Helicone logs LLM calls by sitting in your request path as a proxy, or through its async loggers. traceroot traces with an SDK instead, so your requests go straight to your model provider. You can move one service at a time.
+
+## What maps to what
+
+| Helicone | traceroot |
+|---|---|
+| `Helicone-Session-Id` header | `session_id` / `sessionId`, see [Sessions](/tracing/sessions) |
+| `Helicone-User-Id` header | `user_id` / `userId`, see [Users](/tracing/users) |
+| `Helicone-Property-*` headers | `metadata` or `tags`, see [Metadata](/tracing/metadata) and [Tags](/tracing/tags) |
+| Request logs | Traces with every LLM call, tool call and agent step as a span |
+
+traceroot doesn't sit in front of your provider, so Helicone's gateway features (caching, rate limits, retries and prompt deployment) don't carry over. If you rely on them, keep a gateway for those and trace with traceroot as usual.
+
+## 1. Export your Helicone history
+
+Helicone's [export tool](https://docs.helicone.ai/tools/export) saves your request data as JSON or CSV:
+
+```bash
+npx @helicone/export
+```
+
+traceroot doesn't import Helicone exports, so keep the file as your archive.
+
+## 2. Set up traceroot
+
+Run setup from the root of the service you're moving:
+
+```bash
+npx -y traceroot-cli@latest setup
+```
+
+It signs you in, creates a project, sets `TRACEROOT_API_KEY` and waits for your first trace. To do it by hand, follow [Set up manually](/tracing/get-started#set-up-manually).
+
+## 3. Take Helicone out of the client
+
+Remove the Helicone base URL and API key, and initialize traceroot where your application starts. Your client now calls OpenAI directly, so it needs your provider key (`OPENAI_API_KEY`) instead of the Helicone key.
+
+<Tabs>
+  <Tab title="Python">
+    Before:
+
+    ```python
+    import os
+    from openai import OpenAI
+
+    client = OpenAI(
+        base_url="https://ai-gateway.helicone.ai",
+        api_key=os.environ["HELICONE_API_KEY"],
+    )
+    ```
+
+    After:
+
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.OPENAI])  # instruments all OpenAI calls
+    client = OpenAI()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    Before:
+
+    ```typescript
+    import OpenAI from 'openai';
+
+    const client = new OpenAI({
+      baseURL: 'https://ai-gateway.helicone.ai',
+      apiKey: process.env.HELICONE_API_KEY,
+    });
+    ```
+
+    After:
+
+    ```typescript
+    import OpenAI from 'openai';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });  // instruments all OpenAI calls
+    const client = new OpenAI();
+    ```
+  </Tab>
+</Tabs>
+
+If you used Helicone's async loggers (`helicone-async` or `@helicone/async`) instead of the proxy, remove the logger setup and initialize traceroot in its place. For other providers, see [Integrations](/integrations/overview).
+
+## 4. Move your headers to attributes
+
+Helicone reads sessions, users and properties from request headers. In traceroot you set them once around a block of work, and every trace inside the block gets them.
+
+<Tabs>
+  <Tab title="Python">
+    Before:
+
+    ```python
+    client.chat.completions.create(
+        model="gpt-4o",
+        messages=messages,
+        extra_headers={
+            "Helicone-Session-Id": "chat-abc-123",
+            "Helicone-User-Id": "user-42",
+            "Helicone-Property-Environment": "production",
+        },
+    )
+    ```
+
+    After:
+
+    ```python
+    from traceroot import using_attributes
+
+    with using_attributes(
+        session_id="chat-abc-123",
+        user_id="user-42",
+        metadata={"environment": "production"},
+    ):
+        client.chat.completions.create(model="gpt-4o", messages=messages)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    Before:
+
+    ```typescript
+    await client.chat.completions.create(
+      { model: 'gpt-4o', messages },
+      {
+        headers: {
+          'Helicone-Session-Id': 'chat-abc-123',
+          'Helicone-User-Id': 'user-42',
+          'Helicone-Property-Environment': 'production',
+        },
+      },
+    );
+    ```
+
+    After:
+
+    ```typescript
+    import { usingAttributes } from '@traceroot-ai/traceroot';
+
+    await usingAttributes(
+      { sessionId: 'chat-abc-123', userId: 'user-42', metadata: { environment: 'production' } },
+      async () => {
+        await client.chat.completions.create({ model: 'gpt-4o', messages });
+      },
+    );
+    ```
+  </Tab>
+</Tabs>
+
+## 5. Check your first trace
+
+Run your application and open [traceroot Cloud](https://app.traceroot.ai) (or your self-hosted dashboard). Each trace shows the full span tree with token usage, cost and timing, plus the session, user and metadata you set.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Detectors" icon="shield-halved" href="/detectors/introduction">
+    Flag failures in production traces automatically, instead of reading logs.
+  </Card>
+  <Card title="Alerts" icon="bell" href="/alerts/overview">
+    Get a Slack message when latency, cost or errors cross a threshold.
+  </Card>
+  <Card title="Git context" icon="code-branch" href="/tracing/git-context">
+    Link every trace to the commit that produced it.
+  </Card>
+  <Card title="Features" icon="sparkles" href="/tracing/overview">
+    Everything else you can attach to a trace.
+  </Card>
+</CardGroup>
