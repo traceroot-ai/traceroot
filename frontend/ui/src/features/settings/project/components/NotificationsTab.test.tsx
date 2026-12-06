@@ -32,9 +32,6 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
   useSlackStatus: () => ({ data: undefined }),
 }));
-vi.mock("@/features/ai-assistant/components/model-selector", () => ({
-  ModelSelector: () => null,
-}));
 
 // Radix Select renders through a portal and is flaky in jsdom; mock it to a
 // native <select> so we can drive the onValueChange path directly.
@@ -67,13 +64,13 @@ vi.mock("@/components/ui/select", () => ({
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/errors";
-import { DetectorsTab } from "./DetectorsTab";
+import { NotificationsTab } from "./NotificationsTab";
 
 function renderTab() {
   const qc = new QueryClient();
   return render(
     <QueryClientProvider client={qc}>
-      <DetectorsTab projectId="p1" />
+      <NotificationsTab projectId="p1" />
     </QueryClientProvider>,
   );
 }
@@ -85,11 +82,13 @@ afterEach(() => {
   mocks.project.alert_emails = [];
 });
 
-describe("DetectorsTab alert window", () => {
+describe("NotificationsTab alert window", () => {
   it("describes email notifications as windowed digests", () => {
     renderTab();
     expect(
-      screen.getByText("New and reopened signals are batched into one email per alert window."),
+      screen.getByText(
+        "New and reopened signals from detectors and loops are batched into one email per alert window.",
+      ),
     ).toBeTruthy();
   });
 
@@ -99,7 +98,7 @@ describe("DetectorsTab alert window", () => {
     mocks.updateProject.mockRejectedValueOnce(new ApiError(409, "Email recipients changed."));
     renderTab();
     fireEvent.click(screen.getByRole("button", { name: "Remove recipient" }));
-    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
     expect((await screen.findByRole("alert")).textContent).toBe("Email recipients changed.");
     expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
       alert_emails: [],
