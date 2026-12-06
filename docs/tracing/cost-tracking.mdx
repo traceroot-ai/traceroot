@@ -67,6 +67,10 @@ Pricing entries currently cover these model families:
 
 Coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Mistral, Groq-hosted models, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
 
+### OpenAI service tiers
+
+OpenAI bills the same model at different rates depending on the service tier that served the call: Fast mode (named Priority before July 2026) costs more than Standard, and Flex costs less. When a span records the tier from the response, in `openai.response.service_tier` or `gen_ai.openai.response.service_tier`, traceroot prices it at that tier's rates. A value of `priority` is read as Fast mode. Spans with no tier, or with any other tier, are priced at Standard rates, and so is any rate a tier has no price for.
+
 ## What Gets Tracked
 
 Each LLM span captures:
