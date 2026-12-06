@@ -63,6 +63,7 @@ model WorkspaceMember {
   updateTime  DateTime   @default(now()) @map("update_time") @db.Timestamp(6)
   workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  automaticDigestRecipients DetectorAlertConfig[]
 
   @@unique([workspaceId, userId], map: "uq_workspace_user")
   @@index([workspaceId], map: "ix_workspace_member_workspace_id")
@@ -870,11 +871,16 @@ model DetectorTrigger {
 
 // Project-scoped alert config for detector findings.
 // One row per project; recipients of every detector finding for the project.
-// Future fields (Slack channel, webhook URL, etc.) extend this same row.
+// Further channels extend this same row.
 model DetectorAlertConfig {
   id             String   @id @default(cuid()) @db.VarChar
   projectId      String   @unique @map("project_id") @db.VarChar
   emailAddresses String[] @default([]) @map("email_addresses")
+
+  // A creation-time address is eligible only while its original membership exists.
+  autoRecipientMemberId String?          @map("auto_recipient_member_id") @db.VarChar
+  autoRecipientEmail    String?          @map("auto_recipient_email") @db.VarChar
+  autoRecipientMember   WorkspaceMember? @relation(fields: [autoRecipientMemberId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   // Per-project Slack channel override (no UI in v1).
   // When set, takes precedence over SlackIntegration.channelId.
@@ -885,8 +891,17 @@ model DetectorAlertConfig {
   // Every alert is a windowed digest; defaults to DEFAULT_ALERT_WINDOW ("10m").
   alertWindow String @default("10m") @map("alert_window") @db.VarChar
 
+  // One signed webhook endpoint for the project's signal digest. The secret is
+  // AES-256-GCM encrypted (encryptKey); only its last four characters are kept
+  // readable, for display.
+  webhookEnabled         Boolean @default(false) @map("webhook_enabled")
+  webhookUrl             String? @map("webhook_url") @db.Text
+  webhookSecretEncrypted String? @map("webhook_secret_encrypted") @db.Text
+  webhookSecretLast4     String? @map("webhook_secret_last4") @db.VarChar(4)
+
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@index([autoRecipientMemberId])
   @@map("detector_alert_configs")
 }
 
