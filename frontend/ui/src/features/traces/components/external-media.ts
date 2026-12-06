@@ -28,6 +28,8 @@ const EXTENSIONS: Record<string, { kind: ExternalMediaKind; format: string }> = 
   webm: { kind: "video", format: "WEBM" },
 };
 
+const HTTPS_PREFIX = /^https:\/\//i;
+
 /** A value longer than this is never treated as a media URL (bounds the work on large blobs). */
 const MAX_URL_LENGTH = 8192;
 
@@ -43,7 +45,7 @@ export function classifyExternalMedia(
   declaredKind?: ExternalMediaKind,
 ): ExternalMedia | null {
   // Cheap prefix test first: this runs for every string leaf of a large payload.
-  if (!value.startsWith("https://") || value.length > MAX_URL_LENGTH) return null;
+  if (value.length > MAX_URL_LENGTH || !HTTPS_PREFIX.test(value)) return null;
   if (/\s/.test(value)) return null;
 
   let pathname: string;
@@ -58,9 +60,14 @@ export function classifyExternalMedia(
   }
 
   const ext = /\.([a-z0-9]+)$/i.exec(pathname)?.[1].toLowerCase();
-  const byExtension = ext ? EXTENSIONS[ext] : undefined;
-  if (byExtension) return { url: value, ...byExtension };
-  if (declaredKind) return { url: value, kind: declaredKind, format: declaredKind.toUpperCase() };
+  // Own properties only: "constructor" or "toString" must not look like an extension.
+  if (ext && Object.prototype.hasOwnProperty.call(EXTENSIONS, ext)) {
+    return { url: value, ...EXTENSIONS[ext] };
+  }
+  // A declared type covers a URL with no extension; it does not widen the supported formats.
+  if (declaredKind && !/\.[^/]*$/.test(pathname)) {
+    return { url: value, kind: declaredKind, format: declaredKind.toUpperCase() };
+  }
   return null;
 }
 

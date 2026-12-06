@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { JsonRenderer } from "./JsonRenderer";
 import { ContentRenderer } from "./ContentRenderer";
+import { AttachmentSourceContext } from "./inline-media";
 
 afterEach(() => cleanup());
 
@@ -136,5 +137,47 @@ describe("external media previews", () => {
     render(<JsonRenderer externalMedia value={{ a: DATA_URI }} />);
     expect(document.querySelector("img")!.getAttribute("src")).toBe(DATA_URI);
     expect(screen.queryByRole("button", { name: /preview/ })).toBeNull();
+  });
+
+  it("falls back to a titled dialog for a top-level URL when enlarging", () => {
+    render(<ContentRenderer externalMedia content={JSON.stringify(PNG)} />);
+    fireEvent.click(screen.getByRole("button", { name: /Image preview/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Enlarge image/ }));
+    expect(screen.getByRole("dialog").querySelector("h2")?.textContent).toBe("(value)");
+  });
+
+  it("shows the failure when the enlarged image fails to load, and closes the dialog", () => {
+    render(<JsonRenderer externalMedia value={{ a: PNG }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Image preview for a/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Enlarge image for a/ }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.error(dialog.querySelector("img")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Couldn.t load this image/)).toBeTruthy();
+    expect(document.querySelectorAll("img").length).toBe(0);
+    expect(screen.getByText(`"${PNG}"`)).toBeTruthy();
+  });
+
+  it("still renders a stored attachment through its span route, with previews on", () => {
+    const hash = "ab".repeat(32);
+    const ref = `traceroot-attachment://v1/sha256/${hash}?bytes=68&mime=image/png`;
+    render(
+      <AttachmentSourceContext.Provider value={{ projectId: "p", traceId: "t", spanId: "s" }}>
+        <JsonRenderer externalMedia value={{ shot: ref, url: PNG }} />
+      </AttachmentSourceContext.Provider>,
+    );
+    const stored = document.querySelector('img[alt="Span image"]')!;
+    expect(stored.getAttribute("src")).toBe(`/api/projects/p/traces/t/spans/s/attachments/${hash}`);
+    // Only the external URL gets a button.
+    expect(screen.getAllByRole("button", { name: /preview for/ })).toHaveLength(1);
+  });
+
+  it("still renders inline base64 images and audio, with previews on", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    const audio = `SUQz${"A".repeat(96)}`;
+    render(<JsonRenderer externalMedia value={{ a: png, b: audio }} />);
+    expect(document.querySelector('img[alt="Inline image"]')!.getAttribute("src")).toBe(png);
+    expect(document.querySelector("audio")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /preview for/ })).toBeNull();
   });
 });

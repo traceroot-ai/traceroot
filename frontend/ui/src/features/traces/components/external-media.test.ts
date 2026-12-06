@@ -43,6 +43,29 @@ describe("classifyExternalMedia", () => {
     expect(classifyExternalMedia("https://user@m.example/a.png")).toBeNull();
   });
 
+  it("accepts a mixed-case scheme", () => {
+    expect(classifyExternalMedia("HTTPS://m.example/a.png")).toEqual({
+      url: "HTTPS://m.example/a.png",
+      kind: "image",
+      format: "PNG",
+    });
+  });
+
+  it("never treats inherited object members as extensions", () => {
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(classifyExternalMedia(`https://m.example/a.${name}`)).toBeNull();
+      expect(classifyExternalMedia(`https://m.example/a.${name}`, "image")).toBeNull();
+    }
+  });
+
+  it("uses a declared type only when the URL has no extension", () => {
+    expect(classifyExternalMedia("https://m.example/a.gif", "image")).toBeNull();
+    expect(classifyExternalMedia("https://m.example/a.svg?x=1", "image")).toBeNull();
+    expect(classifyExternalMedia("https://m.example/dir.v2/img", "image")?.kind).toBe("image");
+    // A supported extension still decides the kind.
+    expect(classifyExternalMedia("https://m.example/a.mp4", "image")?.kind).toBe("video");
+  });
+
   it("rejects unsupported formats and malformed input", () => {
     expect(classifyExternalMedia("https://m.example/a.gif")).toBeNull();
     expect(classifyExternalMedia("https://m.example/a.svg")).toBeNull();

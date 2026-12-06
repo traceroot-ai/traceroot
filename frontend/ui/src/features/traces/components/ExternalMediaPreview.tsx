@@ -135,12 +135,16 @@ function ExternalMediaPanel({
         <Dialog open onOpenChange={(next) => !next && setEnlarged(false)}>
           <DialogContent aria-describedby={undefined} className="max-w-[min(96vw,1400px)]">
             <DialogHeader>
-              <DialogTitle className="font-mono text-sm">{label}</DialogTitle>
+              <DialogTitle className="font-mono text-sm">{label || "(value)"}</DialogTitle>
             </DialogHeader>
             <img
               src={media.url}
               alt={`Image at ${label}`}
               referrerPolicy="no-referrer"
+              onError={() => {
+                setFailed(true);
+                setEnlarged(false);
+              }}
               className="mx-auto max-h-[80dvh] max-w-full object-contain"
             />
           </DialogContent>
