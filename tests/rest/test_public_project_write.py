@@ -739,6 +739,9 @@ def test_create_alert_forwards_upstream_400_message():
         {"filters": [{"field": "model_name", "op": "in", "value": "gpt-5"}]},
         {"filters": [{"field": "model_name", "op": "="}]},
         {"filters": [{"field": "model_name", "op": "=", "value": "gpt-5", "keyy": "tenant"}]},
+        # A boolean is neither arm; lax float would store is_root = 1.0, which never matches.
+        {"filters": [{"field": "is_root", "op": "=", "value": True}]},
+        {"filters": [{"field": "is_root", "op": "=", "value": False}]},
     ],
 )
 def test_create_alert_rejects_values_outside_the_stable_vocabulary_with_422(override):

@@ -585,7 +585,7 @@ class AlertFilterItem(BaseModel):
     op: Literal["=", "contains"]
     # allow_inf_nan=False on the float arm only: a stored non-finite value can
     # never be re-encoded by a strict JSON encoder, so it is malformed upstream.
-    value: str | Annotated[float, Field(allow_inf_nan=False)]
+    value: str | Annotated[float, Field(allow_inf_nan=False, strict=True)]
 
 
 class AlertRenotify(BaseModel):

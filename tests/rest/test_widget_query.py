@@ -1,5 +1,6 @@
 """Tests for the widget spec models and the spec-to-SQL compiler."""
 
+import json
 import re
 from datetime import UTC, datetime
 from typing import get_args
@@ -357,6 +358,36 @@ def test_non_finite_filter_value_rejected_by_schema(value):
         WidgetSpec.model_validate(
             make_spec(filters=[{"field": "duration_ms", "op": ">", "value": value}])
         )
+
+
+@pytest.mark.parametrize(("field", "op"), [("is_root", "="), ("model_name", "="), ("cost", ">")])
+@pytest.mark.parametrize("value", [True, False])
+def test_boolean_filter_value_rejected_by_schema(field, op, value):
+    """A JSON boolean is not a string or a number, so it must not be coerced to 1.0/0.0.
+
+    Coerced, ``is_root = true`` binds the string "1" and silently matches no span.
+    """
+    with pytest.raises(ValidationError):
+        WidgetSpec.model_validate_json(
+            json.dumps(make_spec(filters=[{"field": field, "op": op, "value": value}]))
+        )
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_boolean_filter_value_rejected_in_python_mode(value):
+    """Saved widget specs are re-validated from Python dicts, not JSON."""
+    with pytest.raises(ValidationError):
+        WidgetSpec.model_validate(
+            make_spec(filters=[{"field": "is_root", "op": "=", "value": value}])
+        )
+
+
+def test_integer_filter_value_still_accepted():
+    """Making the number arm strict must keep JSON integers valid."""
+    spec = WidgetSpec.model_validate_json(
+        json.dumps(make_spec(filters=[{"field": "cost", "op": ">", "value": 5}]))
+    )
+    assert spec.filters[0].value == 5.0
 
 
 def test_reversed_window_rejected():
