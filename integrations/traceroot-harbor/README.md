@@ -24,7 +24,9 @@ traceroot-harbor verify jobs/my-job        # read-only reconciliation against Ha
 | `verify JOB_DIR [--wait S] [--no-traces] [--json]` | Reads the run summary and traces back and compares them with Harbor's numbers. Never writes. |
 
 Exit codes: `0` reconciled, `1` sync incomplete (safe to rerun), `2` data disagrees with Harbor,
-`3` usage or configuration. The evaluation outcome (run status and counts) and the sync outcome are
+`3` usage or configuration (malformed arguments, missing or rejected API key, a job too large for
+one dataset version). `import` always verifies after it syncs, including with `--no-traces` (results
+only), and `import --json` prints one document with the verification nested inside. The evaluation outcome (run status and counts) and the sync outcome are
 reported separately.
 
 ## Identity
@@ -59,6 +61,24 @@ reported as a `cost_conflict`. A trial with no trajectory still gets a minimal t
 recorded usage, because TraceRoot derives a result's cost from its trace.
 
 ## Limits
+
+* Trace ingest is not idempotent on the server. The importer reads a trace back before sending it,
+  waits for one it already sent to become readable, and never resends after an ambiguous failure.
+  If the same trace is accepted twice anyway (for example the state file was lost while ingest was
+  still pending), the raw span table holds duplicate rows until ClickHouse merges them. Everything
+  TraceRoot shows is unaffected (trace readback, result cost, run summary and `verify` still
+  reconcile); only raw, unmerged table counts are temporarily higher.
+* Retired-attempt spend (`job_retired_attempt_spend` in run metadata) is the Harbor job's cost minus
+  every trial's cost. It is one job-level number: with several agents in one job each run records the
+  same value and `retired_attempt_spend` is left empty because it cannot be split per run.
+* TraceRoot reads token counts from a span only when the span names a model. A trial whose Harbor
+  record has no model name keeps its cost on its trace and its token usage on the result's
+  candidate output, but its trace span has no token columns. Inventing a model name would be
+  wrong, so closing this gap needs a backend change that has not been proposed.
+* A dataset version is published with at most 1000 changes. A job with more cases is refused before
+  anything is written; the count also includes deletions of cases left by an earlier job, which
+  is checked just before publishing. The dataset's current version mirrors the job imported last; every run keeps its own
+  pinned, unchanged version.
 
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
   it retries. The job's retry count and the spend on discarded attempts are recorded in run metadata.
