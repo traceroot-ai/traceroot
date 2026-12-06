@@ -646,6 +646,153 @@ class PublicAlertListResponse(BaseModel):
     meta: AlertListMeta
 
 
+# ── loops ───────────────────────────────────────────────────────────────
+
+# The fields each schedule kind uses (frontend/packages/core/src/loops/schedule.ts).
+_LOOP_SCHEDULE_FIELDS = {
+    "interval": ("interval_hours",),
+    "daily": ("hour", "timezone"),
+    "weekly": ("weekday", "hour", "timezone"),
+}
+
+
+class LoopSchedule(BaseModel):
+    """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+
+    A field the kind does not use is null.
+    """
+
+    kind: Literal["interval", "daily", "weekly"]
+    interval_hours: int | None = None
+    hour: int | None = None
+    weekday: int | None = None
+    timezone: str | None = None
+
+    @model_validator(mode="after")
+    def _fields_match_kind(self) -> "LoopSchedule":
+        """Require the fields the kind uses and refuse the others."""
+        used = _LOOP_SCHEDULE_FIELDS[self.kind]
+        for name in ("interval_hours", "hour", "weekday", "timezone"):
+            value = getattr(self, name)
+            if name in used and value is None:
+                raise ValueError(f"{name} is required when kind is {self.kind}")
+            if name not in used and value is not None:
+                raise ValueError(f"{name} is not allowed when kind is {self.kind}")
+        return self
+
+
+class LoopRunModel(BaseModel):
+    """The model a Loop run ran on."""
+
+    model: str | None
+    provider: str | None
+    source: str | None
+
+
+class LoopRun(BaseModel):
+    """One run of a Loop."""
+
+    id: str
+    loop_id: str
+    seq: int
+    trigger: str
+    slot_at: datetime | None
+    status: str
+    attempts: int
+    started_at: datetime | None
+    finished_at: datetime | None
+    summary: str | None
+    finding_keys: list[str]
+    traces_read: int
+    tool_calls: int | None
+    agent_status: str | None
+    model_used: LoopRunModel | None
+    cost_usd: float | None
+    error: str | None
+    create_time: datetime
+
+
+class LoopSummary(BaseModel):
+    """A Loop with its roll-ups: last run, run count, mean run cost and signal count.
+
+    ``detector_id`` is the Loop's hidden detector; the signals it raises carry it.
+    """
+
+    id: str
+    name: str
+    template: str | None
+    schedule: LoopSchedule
+    status: str
+    dry_run: bool
+    model: str | None
+    provider: str | None
+    source: str | None
+    lookback_hours: int
+    detector_id: str
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    failure_streak: int
+    create_time: datetime
+    update_time: datetime
+    last_run: LoopRun | None
+    run_count: int
+    avg_cost_usd: float | None
+    signal_count: int
+
+
+class LoopDetail(LoopSummary):
+    """One Loop with its instructions."""
+
+    instructions: str
+
+
+class LoopCapacity(BaseModel):
+    """How many Loops the project holds against its per-project cap."""
+
+    used: int
+    max: int
+
+
+class LoopListMeta(PaginationMeta):
+    """Pagination plus the project's Loop capacity."""
+
+    capacity: LoopCapacity
+
+
+class PublicLoopListResponse(BaseModel):
+    """Paginated list of the project's Loops (oldest first)."""
+
+    data: list[LoopSummary]
+    meta: LoopListMeta
+
+
+class PublicLoopRunListResponse(BaseModel):
+    """Paginated list of a Loop's runs (newest first)."""
+
+    data: list[LoopRun]
+    meta: PaginationMeta
+
+
+class LoopMemoryNote(BaseModel):
+    """A memory note the project's Loops share. ``loop_id`` is the Loop that last wrote it."""
+
+    id: str
+    key: str
+    content: str
+    loop_id: str | None
+    loop_name: str | None
+    expires_at: datetime | None
+    expired: bool
+    updated_by_run_id: str | None
+    update_time: datetime
+
+
+class PublicLoopMemoryResponse(BaseModel):
+    """The project's Loop memory notes, newest first."""
+
+    data: list[LoopMemoryNote]
+
+
 # ── signals ─────────────────────────────────────────────────────────────
 
 # Mirrors SIGNAL_STATUSES in frontend/packages/core/src/ee/signals/constants.ts
