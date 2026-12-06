@@ -66,20 +66,25 @@ Once initialized, Bedrock runtime calls are captured automatically:
   <Tab title="TypeScript">
     ```typescript
     import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
 
     const client = new BedrockRuntimeClient({ region: 'us-east-1' });
 
     // This call is automatically traced
-    const response = await client.send(
-      new ConverseCommand({
-        modelId: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
-        messages: [
-          { role: 'user', content: [{ text: 'What is the capital of France?' }] },
-        ],
-      }),
-    );
+    try {
+      const response = await client.send(
+        new ConverseCommand({
+          modelId: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+          messages: [
+            { role: 'user', content: [{ text: 'What is the capital of France?' }] },
+          ],
+        }),
+      );
 
-    console.log(response.output?.message?.content?.[0]?.text);
+      console.log(response.output?.message?.content?.[0]?.text);
+    } finally {
+      await TraceRoot.shutdown();
+    }
     ```
   </Tab>
 </Tabs>
@@ -97,14 +102,14 @@ Run your code and confirm the trace arrives:
 | Model | Bedrock model ID (for example `anthropic.claude-3-5-sonnet-20241022-v2:0`) |
 | Messages | Input messages and system prompts |
 | Response | Assistant response blocks |
-| Tool calls | Tool use and tool result blocks (`toolConfig`) |
+| Tool calls | Tool definitions (`toolConfig`), plus `toolUse` and `toolResult` content blocks |
 | Tokens | Input and output token counts |
 | Cost | Calculated when the underlying model ID matches traceroot's pricing table |
 | Latency | Request duration |
 
 ## Limitations
 
-AWS credentials must be available through the standard AWS SDK credential chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or IAM role) alongside `AWS_REGION`.
+The examples set the region inline; when configuring it through the environment, use the SDK-specific region setting (for example, Boto3's `AWS_DEFAULT_REGION` or `@aws-sdk/client-bedrock-runtime`'s `AWS_REGION`) and provide credentials through the standard AWS SDK credential chain (access keys, a profile, or an IAM role).
 
 ## Run the example
 
