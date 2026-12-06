@@ -42,6 +42,13 @@ class ImportReport:
         )
 
 
+MAX_VERSION_CHANGES = 1000  # the public dataset-version endpoint rejects longer change lists
+
+
+class ImportLimitError(Exception):
+    """The job cannot be imported as one dataset version."""
+
+
 def _ensure_version(client: Client, part: PartitionPlan) -> str:
     client.upsert_dataset(
         part.dataset_id, part.dataset_name, f"Harbor dataset {part.dataset_name}", part.dataset_name
@@ -61,6 +68,11 @@ def _ensure_version(client: Client, part: PartitionPlan) -> str:
                 if i["test_case_id"] not in part.cases
             ]
         changes = desired + [{"op": "delete", "test_case_id": s} for s in sorted(stale)]
+        if len(changes) > MAX_VERSION_CHANGES:
+            raise ImportLimitError(
+                f"{len(changes)} dataset changes exceed the public limit of {MAX_VERSION_CHANGES}; "
+                "import a smaller job"
+            )
         try:
             res = client.publish_version(
                 part.dataset_id,
@@ -157,10 +169,25 @@ def wait_for_traces(
 
 
 def _already_visible(client: Client, built: BuiltTrace) -> bool:
-    """A trace that is readable with the planned span count is not posted again: a repeat post
-    would add duplicate rows to the raw span table until a background merge runs."""
+    """A trace that is readable with at least the planned span count is not posted again: a
+    repeat post would add duplicate rows to the raw span table until a background merge runs."""
     trace = client.get_trace(built.trace_id)
-    return trace is not None and trace_summary(trace)["span_count"] == built.span_count
+    return trace is not None and trace_summary(trace)["span_count"] >= built.span_count
+
+
+def _wait_visible(
+    client: Client,
+    built: BuiltTrace,
+    deadline: float,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Poll until the trace is readable or the deadline passes."""
+    while True:
+        if _already_visible(client, built):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        sleep(1.0)
 
 
 def import_job(
@@ -220,14 +247,22 @@ def import_job(
             continue
         built: dict[str, BuiltTrace] = {}
         if not no_traces:
+            deadline = time.monotonic() + wait_seconds
             for tp in part.trials:
                 b = build_trace(tp.trial)
                 pr.warnings += [f"{tp.trial.name}: {w}" for w in b.warnings]
                 pr.cost_cases[b.cost_case] = pr.cost_cases.get(b.cost_case, 0) + 1
-                if not _already_visible(client, b):  # readback decides, never the state file
+                trial_state = st["trials"][tp.trial.uuid]
+                # Readback decides, never the state file. A trace accepted earlier but not yet
+                # readable is given time to appear before it is sent again.
+                seen = _already_visible(client, b) or (
+                    bool(trial_state.get("trace_posted")) and _wait_visible(client, b, deadline)
+                )
+                if not seen:
                     client.post_traces(b.request.SerializeToString())
+                    trial_state["trace_posted"] = True
+                    state.save()
                 built[b.trace_id] = b
-                st["trials"][tp.trial.uuid]["trace_posted"] = True
             state.save()
         pr.stage_reached = "traces"
         if stop_after == "traces":

@@ -11,6 +11,9 @@ import httpx
 
 API = "/api/v1/public"
 RETRY_STATUS = {429, 502, 503, 504}
+# A request the server refused before doing any work. Only this is safe to resend for a
+# call that is not idempotent (trace ingest creates a new batch per request).
+NOT_ACCEPTED_STATUS = {429}
 
 
 class ApiError(Exception):
@@ -20,9 +23,25 @@ class ApiError(Exception):
         self.detail = detail
         self.body = body or {}
 
+    @property
+    def is_auth_failure(self) -> bool:
+        """The key is missing, invalid or lacks scope: a configuration problem, not a retry."""
+        return self.status in (401, 403)
+
 
 def key_fingerprint(api_key: str) -> str:
-    return hashlib.sha256(api_key.encode()).hexdigest()[:12]
+    """A short, non-reversible label for an API key (used to separate state files).
+
+    Args:
+        api_key: the key; it is never stored or logged.
+
+    Returns:
+        12 hex characters.
+    """
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", api_key.encode(), b"traceroot-harbor/fingerprint", 10_000
+    )
+    return derived.hex()[:12]
 
 
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
@@ -64,6 +83,7 @@ class Client:
         params: dict[str, Any] | None = None,
         content: bytes | None = None,
         content_type: str | None = None,
+        idempotent: bool = True,
     ) -> Any:
         headers = {"Authorization": f"Bearer {self._key}", "User-Agent": "traceroot-harbor"}
         if content_type:
@@ -81,9 +101,12 @@ class Client:
                     headers=headers,
                 )
             except httpx.TransportError as exc:
+                if not idempotent:  # the server may have accepted it: do not resend blindly
+                    raise ApiError(0, f"transport error: {type(exc).__name__}") from exc
                 last = exc
             else:
-                if resp.status_code not in RETRY_STATUS:
+                retry_on = RETRY_STATUS if idempotent else NOT_ACCEPTED_STATUS
+                if resp.status_code not in retry_on:
                     return self._finish(resp)
                 last = ApiError(resp.status_code, "transient failure")
                 retry_after = resp.headers.get("retry-after", "")
@@ -192,7 +215,11 @@ class Client:
     # traces
     def post_traces(self, payload: bytes) -> Any:
         return self._request(
-            "POST", "/traces", content=payload, content_type="application/x-protobuf"
+            "POST",
+            "/traces",
+            content=payload,
+            content_type="application/x-protobuf",
+            idempotent=False,
         )
 
     def get_trace(self, trace_id: str) -> Any | None:

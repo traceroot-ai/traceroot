@@ -135,7 +135,7 @@ def build_trace(trial: Trial) -> BuiltTrace:
         case = "fallback"
         warnings.append("no trajectory: minimal trace carries the trial's recorded usage")
     spans = [s for ss in rs.scope_spans for s in ss.spans]
-    start_ns = _ns(trial, "start")
+    start_ns, end_ns = _ns(trial, "start"), _ns(trial, "end")
     for s in spans:  # deterministic times: Harbor's own, never import time
         if s.start_time_unix_nano == 0:
             s.start_time_unix_nano = start_ns
@@ -201,7 +201,16 @@ def build_trace(trial: Trial) -> BuiltTrace:
             )
     else:
         case = "none" if case != "fallback" else "fallback"
+    # The trial cost is the authority. An LLM span with no reported cost would otherwise get a
+    # list price derived from its tokens on top of it, so pin those to an explicit zero.
+    if t_total is not None:
+        for s in spans:
+            if _get(s, KIND) == "LLM" and _get(s, COST) is None:
+                _set(s, COST, 0.0)
     # 3. Trace-level facts
+    if (start_ns, end_ns) != (0, 0):  # the root spans Harbor's own trial window
+        root.start_time_unix_nano = start_ns
+        root.end_time_unix_nano = max(end_ns, start_ns)
     _set(root, "harbor.trial_uuid", trial.uuid)
     _set(root, "harbor.task_name", trial.task_name)
     if trial.exceptions:

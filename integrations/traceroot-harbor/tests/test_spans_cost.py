@@ -32,7 +32,9 @@ def test_case_a_total_only_counts_once_on_root(tmp_path):
         {"task": "a", "rewards": {"reward": 1}, "cost": 0.3, "traj": traj([None, None], total=0.3)},
     )
     b = build_trace(t)
-    assert b.cost_case == "A" and _counted(b) == [pytest.approx(0.3)]
+    assert b.cost_case == "A" and sum(_counted(b)) == pytest.approx(0.3)
+    llm = [x for x in _spans(b) if _get(x, KIND) == "LLM"]
+    assert llm and all(_get(x, COST) == 0.0 for x in llm)  # no list price on top of the total
 
 
 def test_case_b_breakdown_strips_root_total(tmp_path):
@@ -93,3 +95,22 @@ def test_errored_trial_marks_root_error(tmp_path):
     t = _trial(tmp_path, {"task": "a", "exc": "ApiError", "cost": 0.1})
     root = next(s for s in _spans(build_trace(t)) if not s.parent_span_id)
     assert root.status.code == 2 and _get(root, KIND) == "AGENT"
+
+
+def test_root_span_covers_the_harbor_trial_window(tmp_path):
+    t = _trial(
+        tmp_path,
+        {"task": "a", "rewards": {"reward": 1}, "cost": 0.3, "traj": traj([0.1, 0.2], 0.3)},
+    )
+    root = next(s for s in _spans(build_trace(t)) if not s.parent_span_id)
+    assert root.start_time_unix_nano == int(t.started_at.timestamp() * 1e9)
+    assert root.end_time_unix_nano == int(t.finished_at.timestamp() * 1e9)
+
+
+def test_partly_costed_breakdown_pins_unpriced_steps_to_zero(tmp_path):
+    t = _trial(
+        tmp_path,
+        {"task": "a", "rewards": {"reward": 1}, "cost": 0.3, "traj": traj([0.1, None], 0.3)},
+    )
+    b = build_trace(t)
+    assert sum(_counted(b)) == pytest.approx(0.3)  # 0.1 + 0 + residual 0.2

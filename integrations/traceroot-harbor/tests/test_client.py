@@ -55,3 +55,45 @@ def test_plain_http_to_remote_host_is_refused_but_loopback_allowed():
     Client("https://cloud.example.com", "k").close()
     with pytest.raises(ValueError):
         Client("ftp://x", "k")
+
+
+def test_api_error_carries_the_server_detail_and_auth_flag():
+    c = _client(lambda r: httpx.Response(403, json={"detail": "scope missing"}))
+    with pytest.raises(ApiError) as e:
+        c.read_run("r")
+    assert e.value.detail == "scope missing" and e.value.is_auth_failure
+
+
+def test_trace_post_is_not_resent_after_an_ambiguous_failure(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    for outcome in (httpx.Response(503), httpx.ConnectError("lost")):
+        calls = []
+
+        def handler(req, outcome=outcome):
+            calls.append(1)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with pytest.raises(ApiError):
+            _client(handler).post_traces(b"x")
+        assert len(calls) == 1, "the server may have accepted it: never resend blindly"
+
+
+def test_trace_post_is_resent_only_when_the_server_refused_it(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(429) if len(calls) < 3 else httpx.Response(200, json={"ok": 1})
+
+    assert _client(handler).post_traces(b"x") == {"ok": 1} and len(calls) == 3
+
+
+def test_key_fingerprint_is_stable_short_and_hides_the_key():
+    from traceroot_harbor.client import key_fingerprint
+
+    fp = key_fingerprint("PLACEHOLDER-KEY")
+    assert fp == key_fingerprint("PLACEHOLDER-KEY") and len(fp) == 12
+    assert fp != key_fingerprint("PLACEHOLDER-KEY2") and "PLACEHOLDER" not in fp
