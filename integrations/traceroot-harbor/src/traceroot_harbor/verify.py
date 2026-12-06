@@ -14,6 +14,7 @@ from .plan import JobPlan, PartitionPlan
 from .spans import BuiltTrace, build_trace
 from .state import State
 
+COST_ABS_TOLERANCE = 1e-9
 SYNC = "sync"  # something is missing or late: resume safe
 DATA = "data"  # numbers disagree with Harbor
 
@@ -54,6 +55,9 @@ def _metrics(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {m["name"]: m for m in run.get("metrics", [])}
 
 
+FINAL_STATUS = ("completed", "completed_with_errors")
+
+
 def verify_partition(
     client: Client,
     part: PartitionPlan,
@@ -63,21 +67,40 @@ def verify_partition(
     wait_seconds: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    """Compare one run with its plan, polling until the readback converges or time runs out.
+
+    Args:
+        client: API client.
+        part: the partition's plan.
+        run_id: the run to read.
+        rep: report that receives the checks.
+        built: expected traces by trace id (empty to skip trace checks).
+        wait_seconds: how long to wait for eventual consistency.
+        sleep: injectable for tests.
+    """
     tag = part.client_run_id[-8:]
     exp = part.expected
+    want_status = "completed_with_errors" if exp["errored"] else "completed"
     deadline = time.monotonic() + wait_seconds
-    while True:  # cost settles at ingest; poll until the readback matches or time runs out
+    summaries: dict[str, dict[str, Any]] = {}
+    while True:  # cost, counts and traces settle after ingest; poll until they match
         run = client.read_run(run_id)
-        cost_ok = True
-        if exp["cost_total"] is not None:
-            m = _metrics(run).get("cost")
-            cost_ok = bool(
-                m
-                and m.get("value") is not None
-                and m["observed_count"] == exp["cost_observed"]
-                and _close(m["value"] * m["observed_count"], exp["cost_total"])
+        cost_ok = _cost_matches(run, exp)
+        for tid, planned in built.items():
+            if tid not in summaries or summaries[tid]["span_count"] < planned.span_count:
+                trace = client.get_trace(tid)
+                if trace is not None:
+                    summaries[tid] = trace_summary(trace)
+        settled = (
+            run["result_count"] == exp["result_count"]
+            and cost_ok
+            and run["status"] in FINAL_STATUS
+            and all(
+                tid in summaries and summaries[tid]["span_count"] >= b.span_count
+                for tid, b in built.items()
             )
-        if (cost_ok and run["result_count"] == exp["result_count"]) or time.monotonic() >= deadline:
+        )
+        if settled or time.monotonic() >= deadline:
             break
         sleep(2.0)
     rep.evaluation[part.client_run_id] = {
@@ -87,21 +110,39 @@ def verify_partition(
         "scored_count": run.get("scored_count"),
         "errored_count": run["errored_count"],
     }
+    counted = run["result_count"] == exp["result_count"]
+    # Numbers computed from results are only comparable once every result is readable.
+    dep = DATA if counted else SYNC
     rep.add(
         f"{tag} result_count",
-        run["result_count"] == exp["result_count"],
+        counted,
         SYNC,
         f"expected {exp['result_count']}, got {run['result_count']}",
+    )
+    if run["status"] not in FINAL_STATUS:
+        rep.add(f"{tag} run completed", False, SYNC, f"status is {run['status']}")
+    else:
+        rep.add(
+            f"{tag} run status",
+            run["status"] == want_status,
+            dep,
+            f"expected {want_status}, got {run['status']}",
+        )
+    rep.add(
+        f"{tag} errored_count",
+        run["errored_count"] == exp["errored"],
+        dep,
+        f"expected {exp['errored']}, got {run['errored_count']}",
     )
     scores = _scores(run)
     for name in part.scorer_names:
         want_n, want_mean = exp["reward_valid_count"][name], exp["reward_valid_mean"][name]
         got = scores.get(name)
-        if want_n == 0:
+        if want_n == 0 or want_mean is None:
             rep.add(
                 f"{tag} score {name}",
                 got is None or got["observed_count"] == 0,
-                DATA,
+                dep,
                 "no valid reward exists, so none should be observed",
             )
             continue
@@ -114,7 +155,7 @@ def verify_partition(
         rep.add(
             f"{tag} score {name} (valid-only denominator)",
             ok,
-            DATA,
+            dep,
             f"expected mean {want_mean} over {want_n}; got "
             f"{None if not got else (got['value'], got['observed_count'])}",
         )
@@ -124,16 +165,8 @@ def verify_partition(
         rep.add(
             f"{tag} cost total",
             cost_ok,
-            DATA,
+            dep,
             f"expected {exp['cost_total']} over {exp['cost_observed']}; got {got_total}",
-        )
-    retired = part.metadata.get("retired_attempt_spend")
-    if retired is not None:
-        rep.add(
-            f"{tag} retired-attempt spend is not negative",
-            retired >= 0.0,
-            DATA,
-            f"job cost {part.metadata['job_cost_usd']}, trials {exp['cost_total']}",
         )
     for b in built.values():
         if b.cost_case == "B-conflict":
@@ -142,24 +175,36 @@ def verify_partition(
         bt = built.get(tp.trace_id)
         if bt is None:
             continue
-        trace = client.get_trace(tp.trace_id)
-        if trace is None:
+        got_trace = summaries.get(tp.trace_id)
+        if got_trace is None:
             rep.add(f"{tag} trace {tp.trace_id[:8]} visible", False, SYNC, "not readable")
             continue
-        got = trace_summary(trace)
+        n = got_trace["span_count"]
         rep.add(
             f"{tag} trace {tp.trace_id[:8]} span count",
-            got["span_count"] == bt.span_count,
-            SYNC,
-            f"expected {bt.span_count}, got {got['span_count']}",
+            n == bt.span_count,
+            SYNC if n < bt.span_count else DATA,  # fewer: still arriving; more: extra data
+            f"expected {bt.span_count}, got {n}",
         )
         if bt.cost_total is not None:
             rep.add(
                 f"{tag} trace {tp.trace_id[:8]} cost",
-                got["cost"] is not None and _close(got["cost"], bt.cost_total),
-                DATA,
-                f"expected {bt.cost_total}, got {got['cost']}",
+                got_trace["cost"] is not None and _close(got_trace["cost"], bt.cost_total),
+                DATA if n >= bt.span_count else SYNC,
+                f"expected {bt.cost_total}, got {got_trace['cost']}",
             )
+
+
+def _cost_matches(run: dict[str, Any], exp: dict[str, Any]) -> bool:
+    if exp["cost_total"] is None:
+        return True
+    m = _metrics(run).get("cost")
+    return bool(
+        m
+        and m.get("value") is not None
+        and m["observed_count"] == exp["cost_observed"]
+        and _close(m["value"] * m["observed_count"], exp["cost_total"])
+    )
 
 
 def verify_job(
@@ -185,6 +230,14 @@ def verify_job(
         A report with sync and data-mismatch checks and the exit code.
     """
     rep = VerifyReport()
+    trial_costs = [t.cost_usd for t in job.trials if t.cost_usd is not None]
+    if job.cost_usd is not None and trial_costs:
+        rep.add(
+            "job cost covers every trial cost",
+            job.cost_usd - sum(trial_costs) >= -COST_ABS_TOLERANCE,
+            DATA,
+            f"Harbor job cost {job.cost_usd} is below the trials' {sum(trial_costs)}",
+        )
     for part in plan.partitions:
         run_id = state.partition(part.key).get("run_id")
         if not run_id:
