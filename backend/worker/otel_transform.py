@@ -322,6 +322,37 @@ def int_or_zero(value: Any) -> int:
     return parsed
 
 
+def _output_with_reasoning(
+    input_tokens: int, output_tokens: int, reasoning_tokens: int, total_tokens: Any
+) -> int:
+    """Return the billed output count, adding reasoning when the provider left it out.
+
+    OpenAI counts reasoning inside ``completion_tokens``. xAI reports it outside the
+    completion count and adds it only to ``total_tokens``, and OpenAI instrumentors pass
+    all three through unchanged, so the completion count alone misses every reasoning
+    token xAI bills at the output rate. The reported total tells the two apart:
+    reasoning is added only when the total equals input + output + reasoning, and any
+    total that matches neither shape leaves the output as reported.
+
+    Args:
+        input_tokens (int): Reported input count, as the provider reported it.
+        output_tokens (int): Reported output count.
+        reasoning_tokens (int): Reported reasoning count.
+        total_tokens (Any): Raw reported total, or None when there is none.
+
+    Returns:
+        int: The output count to store and price.
+    """
+    if reasoning_tokens <= 0 or total_tokens is None:
+        return output_tokens
+    total = int_or_zero(total_tokens)
+    if total == input_tokens + output_tokens:
+        return output_tokens
+    if total == input_tokens + output_tokens + reasoning_tokens:
+        return output_tokens + reasoning_tokens
+    return output_tokens
+
+
 def str_or_none(value: Any) -> str | None:
     """Coerce a present OTEL attribute to str for a String column; None stays None.
 
@@ -1060,7 +1091,9 @@ def transform_otel_to_clickhouse(
                     )
                     # Reasoning tokens (o-series / GPT-5): a SUBSET of output
                     # tokens, already priced at the output rate, so this is
-                    # display-only and must NOT feed the cost buckets.
+                    # display-only and must NOT feed the cost buckets. The one
+                    # exception is a provider that counts it outside the output
+                    # (xAI), handled by _output_with_reasoning below.
                     api_reasoning_tokens = first_present_number(
                         span_attrs,
                         [
@@ -1071,6 +1104,20 @@ def transform_otel_to_clickhouse(
                             # Vercel AI SDK raw attrs (aliases of the same value):
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
+                        ],
+                    )
+                    # Reported total, read only to tell whether reasoning is already
+                    # inside the output count (see _output_with_reasoning).
+                    # llm.usage.total_tokens is the spelling older OpenLLMetry
+                    # releases used for the total. Vercel's ai.usage.totalTokens is
+                    # left out on purpose: the SDK computes it as input + output, so
+                    # it never shows reasoning that the output count is missing.
+                    api_total_tokens = first_present_number(
+                        span_attrs,
+                        [
+                            "llm.token_count.total",
+                            "gen_ai.usage.total_tokens",
+                            "llm.usage.total_tokens",
                         ],
                     )
 
@@ -1102,6 +1149,7 @@ def transform_otel_to_clickhouse(
                             api_cache_write_tokens = manual_usage.get("cache_write_tokens")
                             api_cache_write_1h_tokens = manual_usage.get("cache_write_1h_tokens")
                             api_reasoning_tokens = manual_usage.get("reasoning_tokens")
+                            api_total_tokens = None
                         elif manual_usage:
                             # Recognized fields, but nothing to price against: a
                             # cache or reasoning count alone does not describe a
@@ -1132,7 +1180,12 @@ def transform_otel_to_clickhouse(
                     ):
                         # Use API-provided counts (accurate).
                         input_tokens = int_or_zero(api_input_tokens)
-                        output_tokens = int_or_zero(api_output_tokens)
+                        output_tokens = _output_with_reasoning(
+                            input_tokens,
+                            int_or_zero(api_output_tokens),
+                            int_or_zero(api_reasoning_tokens),
+                            api_total_tokens,
+                        )
                         span_record["output_tokens"] = output_tokens
 
                         # Normalize counts into disjoint buckets keyed on the
