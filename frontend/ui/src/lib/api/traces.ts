@@ -80,6 +80,14 @@ export function isCustomerTraffic(source?: TraceSource): source is "user" | unde
   return source === undefined || source === "user";
 }
 
+/**
+ * Upper bound on one trace-detail call, session lookup included. A healthy read
+ * answers in seconds. The backend does not cap this endpoint's query, so a read
+ * slower than this is also failed here: the viewer then offers a retry instead of
+ * loading forever.
+ */
+export const TRACE_FETCH_TIMEOUT_MS = 20_000;
+
 export async function getTrace(
   projectId: string,
   traceId: string,
@@ -88,7 +96,13 @@ export async function getTrace(
   source?: TraceSource,
 ): Promise<TraceDetail> {
   const query = source ? `?source=${source}` : "";
-  return fetchTraceApi<TraceDetail>(`/projects/${projectId}/traces/${traceId}${query}`, {}, user);
+  // Bounded here, not in one hook: every reader of this trace shares one cache entry,
+  // and whichever reader's fetch runs is the one the viewer waits on.
+  return fetchTraceApi<TraceDetail>(
+    `/projects/${projectId}/traces/${traceId}${query}`,
+    { signal: AbortSignal.timeout(TRACE_FETCH_TIMEOUT_MS) },
+    user,
+  );
 }
 
 /** Registry of filterable fields driving the filter dropdown (Python source of truth). */
