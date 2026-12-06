@@ -1,15 +1,26 @@
 """Unit tests for Celery task logic with mocked S3 + ClickHouse."""
 
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import sqlglot
+import sqlglot.expressions as exp
+from sqlglot.executor import execute
 
 from tests.fixtures.otel_payloads import make_otel_payload, make_span
-from worker.ingest_tasks import _task_metrics_by_trace, process_s3_traces
+from worker.ingest_tasks import _eval_metrics_by_trace, process_s3_traces
 
 TRACE_HEX = "aa" * 16
 SPAN_HEX = "bb" * 8
+
+SCORER_BACKFILL_INDEX = (
+    Path(__file__).resolve().parents[2]
+    / "frontend/packages/core/prisma/migrations"
+    / "20261127020000_eval_result_scorer_backfill_index/migration.sql"
+)
 
 
 @pytest.fixture()
@@ -202,14 +213,13 @@ class TestProcessS3TracesReportsTraceActivity:
 
 
 class TestTaskCostByTrace:
-    """`_task_metrics_by_trace` scopes derived eval cost to the CANDIDATE TASK, excluding
-    the scorer subtree (an llm_judge or a code scorer that calls an LLM shares the trace).
-    Rows are the 10-column span projection; only `cost` is asserted here (the token and
-    latency halves of the same fold are covered in test_eval_result_cost.py)."""
+    """`_eval_metrics_by_trace` scopes the task's derived eval cost to the CANDIDATE TASK,
+    excluding the scorer subtree (an llm_judge or a code scorer that calls an LLM shares the
+    trace). Rows are the 10-column span projection; only the task's `cost` is asserted here
+    (the token, latency and scorer halves of the same fold are covered in
+    test_eval_result_cost.py)."""
 
     def test_excludes_scorer_llm_cost(self):
-        from worker.ingest_tasks import _task_metrics_by_trace
-
         rows = [
             ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
             ("t1", "task", "root", "TASK", None, None, None, None, None, None),
@@ -239,7 +249,7 @@ class TestTaskCostByTrace:
                 None,
             ),  # judge cost — excluded
         ]
-        assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.010)
+        assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.010)
 
     def test_excludes_deeply_nested_scorer_descendants(self):
 
@@ -251,7 +261,7 @@ class TestTaskCostByTrace:
             ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None),
             ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None),
         ]
-        assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.02)
+        assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.02)
 
     def test_no_scorer_llm_sums_all_task_cost(self):
 
@@ -262,7 +272,7 @@ class TestTaskCostByTrace:
             ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None),
             ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
         ]
-        assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.007)
+        assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.007)
 
     def test_costless_trace_is_zero(self):
 
@@ -270,7 +280,7 @@ class TestTaskCostByTrace:
             ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
             ("t1", "task", "root", "TASK", None, None, None, None, None, None),
         ]
-        assert _task_metrics_by_trace(rows)["t1"].cost == 0.0
+        assert _eval_metrics_by_trace(rows)["t1"].task.cost == 0.0
 
     def test_multiple_traces_kept_separate(self):
 
@@ -282,8 +292,37 @@ class TestTaskCostByTrace:
             ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None),
             ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None),
         ]
-        assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.01)
-        assert _task_metrics_by_trace(rows)["t2"].cost == pytest.approx(0.02)
+        assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.01)
+        assert _eval_metrics_by_trace(rows)["t2"].task.cost == pytest.approx(0.02)
+
+
+def _where(sql: str) -> str:
+    """The text of the WHERE of ``sql``, up to its ORDER BY."""
+    return sql.split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+
+
+def _null_checks(sql: str) -> dict[str, bool]:
+    """``{column: must be NULL}`` for each ``column IS [NOT] NULL`` in the WHERE of ``sql``."""
+    return {
+        column: not negated for column, negated in re.findall(r"(\w+) IS (NOT )?NULL", _where(sql))
+    }
+
+
+def _selects(sql: str, row: dict) -> bool:
+    """Whether the WHERE of ``sql`` selects ``row`` (column -> value).
+
+    sqlglot evaluates the real predicate with SQL's NULL logic, so a NULL marker compares
+    as unknown, never as different. Its ``now()`` is the local clock, without a zone.
+    """
+    query = f"SELECT trace_id FROM evaluation_results WHERE {_where(sql)}"
+    return bool(execute(query, read="postgres", tables={"evaluation_results": [row]}).rows)
+
+
+def _unquoted(expression: exp.Expression) -> exp.Expression:
+    """``expression`` with every identifier unquoted, as Postgres reads a lower-case one."""
+    return expression.transform(
+        lambda node: exp.to_identifier(node.name) if isinstance(node, exp.Identifier) else node
+    )
 
 
 class FakeCursor:
@@ -305,6 +344,75 @@ class FakeCursor:
 
     def __exit__(self, *exc_info):
         return False
+
+
+class OneResultRow(FakeCursor):
+    """A cursor over one ``evaluation_results`` row that applies the UPDATEs a worker issues.
+
+    ``now`` stands in for ``now()``. Postgres gives every statement in a transaction the
+    time the transaction started, so a test sets it once per worker. The derivation's
+    scoping query returns the row's trace, and a backfill selection returns the row when
+    its WHERE selects it.
+    """
+
+    def __init__(self, **row):
+        super().__init__(fetchall_result=None)
+        self.row = row
+        self.now = None
+
+    def execute(self, sql, params=None):
+        super().execute(sql, params)
+        if not sql.startswith("UPDATE"):
+            return
+        assignments = sql.split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+        values = iter(params)
+        for column, expr in re.findall(r"(\w+) = (NULLIF\(%s, 0\)|%s|now\(\))", assignments):
+            if expr == "now()":
+                self.row[column] = self.now
+                continue
+            value = next(values)
+            self.row[column] = None if expr.startswith("NULLIF") and value == 0 else value
+
+    def fetchall(self):
+        sql = self.executed[-1][0]
+        if "SELECT DISTINCT trace_id" in sql:
+            return [(self.row["trace_id"],)]
+        return [(self.row["project_id"], self.row["trace_id"])] if _selects(sql, self.row) else []
+
+
+# A worker without the scorer split, rewriting the result of one nested model call: its fold
+# bills both spans of the call, $0.10 each. Its statements, verbatim, with the values its
+# fold reaches.
+PRE_SPLIT_WRITES = [
+    (
+        "UPDATE evaluation_results SET cost = NULLIF(%s, 0),"
+        " prompt_tokens = NULLIF(%s, 0), completion_tokens = NULLIF(%s, 0),"
+        " total_tokens = NULLIF(%s, 0), llm_calls = NULLIF(%s, 0),"
+        " llm_duration_ms = NULLIF(%s, 0), update_time = now()"
+        " WHERE project_id = %s AND trace_id = %s",
+        (0.2, 11, 7, 18, 1, 0, "proj-1", "t"),
+    ),
+    (
+        "UPDATE evaluation_results SET cost_derived_at = now(),"
+        " metrics_derived_at = now()"
+        " WHERE project_id = %s AND trace_id = ANY(%s)",
+        ("proj-1", ["t"]),
+    ),
+]
+
+# The same for a worker without the LLM metrics, which writes and stamps cost alone.
+PRE_METRICS_WRITES = [
+    (
+        "UPDATE evaluation_results SET cost = NULLIF(%s, 0), update_time = now()"
+        " WHERE project_id = %s AND trace_id = %s",
+        (0.2, "proj-1", "t"),
+    ),
+    (
+        "UPDATE evaluation_results SET cost_derived_at = now()"
+        " WHERE project_id = %s AND trace_id = ANY(%s)",
+        ("proj-1", ["t"]),
+    ),
+]
 
 
 class FakeConnection:
@@ -398,7 +506,9 @@ class TestUpdateEvalResultCosts:
         # Two per-trace cost writes (NULLIF) ...
         cost_updates = [(sql, params) for sql, params in updates if "NULLIF" in sql]
         assert len(cost_updates) == 2
-        # params: cost, prompt, completion, total, llm_calls, llm_duration_ms, project, trace
+        # params: cost, prompt, completion, total, llm_calls, llm_duration_ms,
+        # priced_llm_calls, scorer_cost, scorer_llm_calls, scorer_priced_llm_calls,
+        # project, trace
         by_trace = {params[-1]: (sql, params) for sql, params in cost_updates}
         assert set(by_trace) == {"t-costed", "t-zero"}
         for sql, _ in cost_updates:
@@ -410,18 +520,37 @@ class TestUpdateEvalResultCosts:
             18,
             1,
             0,
+            1,
+            None,
+            0,
+            0,
             "proj-1",
             "t-costed",
         )
-        # No model call at all: every metric folds to 0 and NULLIF turns each into NULL.
-        assert by_trace["t-zero"][1] == (pytest.approx(0.0), 0, 0, 0, 0, 0, "proj-1", "t-zero")
+        # No model call at all: every task metric folds to 0 and NULLIF turns each into
+        # NULL. The counts are written as real zeros, and no scorer call was priced, so
+        # scorer_cost is NULL.
+        assert by_trace["t-zero"][1] == (
+            pytest.approx(0.0),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            0,
+            0,
+            "proj-1",
+            "t-zero",
+        )
         # ... plus ONE derivation-attempted stamp covering every examined result row,
         # so the zero-cost trace settles instead of being re-swept by the backfill forever.
         marking = [(sql, params) for sql, params in updates if "cost_derived_at" in sql]
         assert len(marking) == 1
-        # The same stamp sets the metrics' own marker, which a pre-metrics worker never
+        # The same stamp sets the scorer columns' own marker, which an older worker never
         # sets — that is what lets the backfill find the rows such a worker handled.
-        assert "metrics_derived_at = now()" in marking[0][0]
+        assert "scorer_metrics_derived_at = now()" in marking[0][0]
         _, mark_params = marking[0]
         assert mark_params[0] == "proj-1"
         assert set(mark_params[1]) == {"t-costed", "t-zero"}
@@ -499,16 +628,16 @@ class TestUpdateEvalResultCosts:
         assert "create_time >" in select_sql
         assert "ORDER BY create_time DESC" in select_sql
 
-    def test_backfill_also_derives_metrics_for_results_of_any_age(self, monkeypatch):
-        """Results that predate the LLM metrics, or that a pre-metrics worker stamped
-        `cost_derived_at` on during a deploy, are found by `metrics_derived_at IS NULL` —
+    def test_backfill_also_derives_every_result_the_scorer_split_has_not_seen(self, monkeypatch):
+        """Results that predate the scorer columns, or that a worker without the scorer
+        split stamped during a deploy, are found by `scorer_metrics_derived_at IS NULL` —
         a selection with no time window, so none can age out before it is derived."""
         from worker import ingest_tasks
 
         class TwoQueryCursor(FakeCursor):
             def fetchall(self):
                 sql = self.executed[-1][0]
-                if "metrics_derived_at IS NULL" in sql:
+                if "scorer_metrics_derived_at IS NULL" in sql:
                     return [("p1", "t-old"), ("p1", "t1")]
                 return [("p1", "t1")]
 
@@ -529,12 +658,117 @@ class TestUpdateEvalResultCosts:
         assert calls == [("p1", {"t1", "t-old"})]
         selects = [(sql, p) for sql, p in cursor.executed if sql.strip().startswith("SELECT")]
         assert len(selects) == 2
-        metrics_sql, metrics_params = selects[1]
-        assert "metrics_derived_at IS NULL" in metrics_sql
-        assert "trace_id IS NOT NULL" in metrics_sql
-        assert "create_time >" not in metrics_sql
-        assert "ORDER BY create_time DESC" in metrics_sql
-        assert metrics_params == (10,)
+        scorer_sql, scorer_params = selects[1]
+        assert _null_checks(scorer_sql) == {"scorer_metrics_derived_at": True, "trace_id": False}
+        assert "create_time >" not in scorer_sql
+        assert "ORDER BY create_time DESC" in scorer_sql
+        assert scorer_params == (10,)
+
+    def test_backfill_selects_a_row_a_worker_without_the_scorer_split_stamped(self, monkeypatch):
+        """Such a worker stamps `cost_derived_at` and `metrics_derived_at` but never the
+        scorer marker, whichever order the services deploy in. Each selection's WHERE is
+        evaluated against the row, so a selection keyed on another marker misses it."""
+        from worker import ingest_tasks
+
+        cursor = FakeCursor(fetchall_result=[])
+        self._patch_connect(monkeypatch, cursor)
+        ingest_tasks.backfill_eval_result_costs(batch_size=10)
+        selects = [sql for sql, _ in cursor.executed if sql.strip().startswith("SELECT")]
+
+        stamped = datetime(2026, 11, 27, tzinfo=UTC)
+        derived = {
+            "trace_id": "t",
+            # Recent by the clock the cost selection's window reads.
+            "create_time": datetime.now(),
+            "cost_derived_at": stamped,
+            "metrics_derived_at": stamped,
+            "scorer_metrics_derived_at": stamped,
+        }
+        old_worker = {**derived, "scorer_metrics_derived_at": None}
+        no_trace = dict.fromkeys(derived)
+
+        assert any(_selects(sql, old_worker) for sql in selects)
+        assert not any(_selects(sql, derived) for sql in selects)
+        assert not any(_selects(sql, no_trace) for sql in selects)
+
+    @pytest.mark.parametrize(
+        "older_writes", [PRE_SPLIT_WRITES, PRE_METRICS_WRITES], ids=["pre-split", "pre-metrics"]
+    )
+    @pytest.mark.parametrize("older_start", [-1, 1], ids=["started-before", "started-after"])
+    def test_backfill_restores_a_row_an_older_worker_rewrote_after_the_split(
+        self, monkeypatch, older_writes, older_start
+    ):
+        """A derivation with the split, then a rewrite by an older worker during a deploy.
+
+        The older worker leaves the scorer marker set and stamps its own markers with its
+        transaction's start time, which can be earlier than the derivation's even though
+        it wrote last. The backfill must still select the row, and deriving it again must
+        restore every column the first derivation wrote."""
+        from worker import ingest_tasks
+
+        ch = MagicMock()
+        ch.query.return_value.result_rows = [
+            ("t", "root", None, "EVALUATION", None, None, None, None, None, None),
+            # One model call seen by two instrumentors, so it is counted once, at $0.10.
+            ("t", "wrapper", "root", "LLM", 0.1, 11, 7, 18, None, None),
+            ("t", "provider", "wrapper", "LLM", 0.1, 11, 7, 18, None, None),
+            ("t", "scorer", "root", "SCORER", None, None, None, None, None, None),
+            ("t", "judge", "scorer", "LLM", 0.01, 5, 2, 7, None, None),
+        ]
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+        table = OneResultRow(project_id="proj-1", trace_id="t", create_time=datetime.now())
+        self._patch_connect(monkeypatch, table)
+        markers = ("cost_derived_at", "metrics_derived_at", "scorer_metrics_derived_at")
+
+        derived_at = datetime(2026, 11, 30, 12, 0, 0)
+        table.now = derived_at
+        ingest_tasks._update_eval_result_costs("proj-1", {"t"}, ch)
+        derived = dict(table.row)
+        assert derived["cost"] == pytest.approx(0.1)
+        assert derived["scorer_cost"] == pytest.approx(0.01)
+        assert all(derived[m] == derived_at for m in markers)
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10)["traces"] == 0
+
+        table.now = derived_at + timedelta(seconds=older_start)
+        for sql, params in older_writes:
+            table.execute(sql, params)
+        assert table.row["cost"] == pytest.approx(0.2)
+        assert table.row["scorer_metrics_derived_at"] == derived_at
+
+        rederived_at = derived_at + timedelta(minutes=10)
+        table.now = rederived_at
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10) == {
+            "projects": 1,
+            "traces": 1,
+        }
+        assert table.row == {
+            **derived,
+            **dict.fromkeys(markers, rederived_at),
+            "update_time": rederived_at,
+        }
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10)["traces"] == 0
+
+    def test_the_scorer_selection_is_its_partial_index_predicate(self, monkeypatch):
+        """Postgres uses a partial index only when it can prove the query's WHERE implies
+        the index predicate, and keeping the two identical guarantees the proof. The index
+        is built CONCURRENTLY, which Postgres refuses inside a transaction, and Prisma runs
+        a migration file of several statements as one transaction, so the file holds that
+        statement alone."""
+        from worker import ingest_tasks
+
+        cursor = FakeCursor(fetchall_result=[])
+        self._patch_connect(monkeypatch, cursor)
+        ingest_tasks.backfill_eval_result_costs(batch_size=10)
+        scorer_sql = [sql for sql, _ in cursor.executed if sql.strip().startswith("SELECT")][1]
+
+        statements = [s for s in sqlglot.parse(SCORER_BACKFILL_INDEX.read_text(), "postgres") if s]
+        assert len(statements) == 1
+        index = statements[0]
+        assert isinstance(index, exp.Create)
+        assert index.args["concurrently"] is True
+        predicate = index.this.args["params"].args["where"].this
+        where = sqlglot.parse_one(f"SELECT 1 WHERE {_where(scorer_sql)}", read="postgres")
+        assert _unquoted(predicate) == _unquoted(where.args["where"].this)
 
     def test_backfill_no_null_cost_results_is_a_noop(self, monkeypatch):
         from worker import ingest_tasks
