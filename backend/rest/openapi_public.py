@@ -892,10 +892,10 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "update_alert",
         "description": (
             "Edit an alert's rule: name, view, measure, aggregation, filters, "
-            "window, threshold_operator, threshold, renotify, no_data_mode. "
+            "window, threshold_operator, threshold, renotify, no_data_mode, channels. "
             "Fields left out are untouched; the patch is validated against the "
             "stored rule, so an aggregation edit must fit the stored measure. "
-            "Any edit to an evaluated field (everything but name) resets the "
+            "Any edit to an evaluated field resets the "
             "alert's evaluation state and clears any open page — the response "
             "reports state_reset and page_cleared, and lists the fields that "
             "actually changed. To pause or resume, use set_alert_status instead."
