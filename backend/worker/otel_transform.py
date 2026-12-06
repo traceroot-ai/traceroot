@@ -1074,6 +1074,21 @@ def transform_otel_to_clickhouse(
                         ],
                     )
 
+                    # The service tier that served the call. OpenAI bills the same
+                    # model at a premium in Fast mode (named Priority until July
+                    # 2026) and at a discount in Flex, and only the RESPONSE says
+                    # which tier ran: a request can ask for "auto" or inherit a
+                    # project default. Read from the OTel GenAI conventions' name,
+                    # then the older gen_ai.openai.* spelling. Pricing treats any
+                    # value it doesn't know as the standard tier.
+                    service_tier = first_present(
+                        span_attrs,
+                        [
+                            "openai.response.service_tier",
+                            "gen_ai.openai.response.service_tier",
+                        ],
+                    )
+
                     # Manual usage reported via the SDKs' update-span API
                     # (traceroot.llm.usage) — the documented token source for
                     # self-instrumented spans, where no instrumentor maps the
@@ -1186,7 +1201,7 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        cost = cost_from_buckets(get_model_price(model_name), buckets, service_tier)
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1242,6 +1257,7 @@ def transform_otel_to_clickhouse(
                             model=model_name,
                             input_text=span_record.get("input"),
                             output_text=span_record.get("output"),
+                            service_tier=service_tier,
                         )
                         if usage["input_tokens"] is not None:
                             span_record["input_tokens"] = usage["input_tokens"]
