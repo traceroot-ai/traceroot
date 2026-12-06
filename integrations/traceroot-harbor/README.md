@@ -93,3 +93,12 @@ They need Docker, a Harbor install (`HBR_HARBOR_BIN`), a running local stack wit
 (`HBR_E2E_SEED`) and `HBR_E2E_WORK` for generated jobs. Jobs are produced by real Harbor runs
 with a scripted test agent; one test uses a real Codex run and needs an OpenAI key in the
 environment. A few fixtures are derived from real jobs and are labelled as such in the evidence.
+
+## Acceptance tests
+
+`pytest` runs the unit tests only. The end-to-end tests (`pytest -m e2e tests/e2e`) import real
+Harbor jobs into a local TraceRoot stack and read the result back from Postgres and ClickHouse.
+They need Docker, a Harbor install (`HBR_HARBOR_BIN`), a running local stack with its seed script
+(`HBR_E2E_SEED`) and `HBR_E2E_WORK` for generated jobs. Jobs are produced by real Harbor runs
+with a scripted test agent; one test uses a real Codex run and needs an OpenAI key in the
+environment. A few fixtures are derived from real jobs and are labelled as such in the evidence.
