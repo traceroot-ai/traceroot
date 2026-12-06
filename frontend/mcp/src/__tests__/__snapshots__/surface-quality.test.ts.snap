@@ -622,7 +622,7 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "readOnlyHint": true,
       "title": "List sessions",
     },
-    "description": "List recent sessions (groups of traces sharing a session id) for the project, with trace counts and durations. Search by session id substring.",
+    "description": "List recent sessions (groups of traces sharing a session id) for the project, with trace counts and durations. Search by session id substring. Each row is a summary without the session's input or output; inspect one session's traces with get_session and a trace's content with get_trace.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
