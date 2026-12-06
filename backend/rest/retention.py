@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 
+from rest.sql_utils import to_utc_naive
+
 _PLAN_RETENTION_DAYS: dict[str, int | None] = {
     "free": 15,
     "starter": 30,
@@ -19,12 +21,6 @@ _PLAN_RETENTION_DAYS: dict[str, int | None] = {
 }
 
 _FAIL_CLOSED_DAYS = 15
-
-
-def _to_naive_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is not None:
-        return dt.astimezone(UTC).replace(tzinfo=None)
-    return dt
 
 
 def get_retention_cutoff(billing_plan: str) -> datetime | None:
@@ -66,7 +62,7 @@ def clamp_retention_window(
     if cutoff is None:
         return start_after, end_before
 
-    if start_after is None or _to_naive_utc(start_after) < cutoff:
+    if start_after is None or to_utc_naive(start_after) < cutoff:
         start_after = cutoff
 
     return start_after, end_before
@@ -80,5 +76,5 @@ def enforce_retention_by_time(
     cutoff = get_retention_cutoff(billing_plan)
     if cutoff is None:
         return
-    if timestamp is not None and _to_naive_utc(timestamp) < cutoff:
+    if timestamp is not None and to_utc_naive(timestamp) < cutoff:
         raise _retention_403(billing_plan, cutoff)

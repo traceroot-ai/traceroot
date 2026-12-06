@@ -1,7 +1,7 @@
 """Tests for the query-window presets shared by the widget query surfaces."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import get_args
 
@@ -14,6 +14,7 @@ from rest.services.date_presets import (
     WindowSpecError,
     resolve_window,
 )
+from rest.sql_utils import CH_DATETIME64_MAX, CH_DATETIME64_MIN
 
 NOW = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
 
@@ -106,3 +107,14 @@ def test_naive_bounds_are_treated_as_utc():
     start, end, _ = resolve_window(None, datetime(2026, 9, 1), datetime(2026, 9, 2), now=NOW)
     assert start == datetime(2026, 9, 1, tzinfo=UTC)
     assert end == datetime(2026, 9, 2, tzinfo=UTC)
+
+
+def test_offset_bounds_past_datetime_range_clamp_instead_of_overflowing():
+    """astimezone(UTC) overflows for 0001-01-01T00:00+01:00 and 9999-12-31T23:00-02:00."""
+    start = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+    end = datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-2)))
+    assert resolve_window(None, start, end) == (
+        CH_DATETIME64_MIN.replace(tzinfo=UTC),
+        CH_DATETIME64_MAX.replace(tzinfo=UTC),
+        None,
+    )
