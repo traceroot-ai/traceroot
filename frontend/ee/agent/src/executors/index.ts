@@ -2,6 +2,7 @@ import type { Executor } from "./interface.js";
 import { DockerExecutor, type DockerExecutorOptions } from "./docker.js";
 import { DaytonaExecutor } from "./daytona.js";
 import { SmolExecutor } from "./smol.js";
+import { BoxliteExecutor } from "./boxlite.js";
 
 export type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
@@ -24,6 +25,10 @@ export function createExecutor(options: DockerExecutorOptions = {}): Executor {
       // Cloud machines auto-stop when idle and local ones stop with this
       // process, so like Daytona they need no ownership labels from us.
       return new SmolExecutor();
+    case "boxlite":
+      // Boxes auto-stop when idle and are removed when the session ends, so
+      // like Daytona they need no ownership labels from us.
+      return new BoxliteExecutor();
     default:
       throw new Error(`Unknown sandbox provider: ${provider}`);
   }
