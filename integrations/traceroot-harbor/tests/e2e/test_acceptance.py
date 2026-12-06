@@ -170,9 +170,24 @@ def combined_plus(fx3: F.Fixture, fx3b: F.Fixture) -> tuple[Path, dict[str, Any]
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(fx3.job_dir, dest)
+        # DERIVED: the added trials come from a second real run whose agent kwargs name another
+        # state dir; a resumed job has one config, so record the first job's config on them.
+        ref = next(
+            json.loads((d / "result.json").read_text())["config"]["agent"]
+            for d in fx3.job_dir.iterdir()
+            if d.is_dir() and (d / "result.json").exists()
+        )
         for d in fx3b.job_dir.iterdir():
             if d.is_dir() and (d / "result.json").exists():
                 shutil.copytree(d, dest / d.name)
+                f = dest / d.name / "result.json"
+                raw = json.loads(f.read_text())
+                raw["config"]["agent"] = ref
+                f.write_text(json.dumps(raw))
+        res = json.loads((dest / "result.json").read_text())
+        add = json.loads((fx3b.job_dir / "result.json").read_text())["stats"]
+        res["stats"]["cost_usd"] = (res["stats"].get("cost_usd") or 0) + (add.get("cost_usd") or 0)
+        (dest / "result.json").write_text(json.dumps(res))
     return dest, {**fx3.manifest, **fx3b.manifest}
 
 
