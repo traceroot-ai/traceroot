@@ -203,6 +203,10 @@ describe("saveSignalWebhook", () => {
     expect(await saveSignalWebhook({ ...base, enabled: false })).toMatchObject({ ok: true });
     expect(resolvePublic).not.toHaveBeenCalled();
     expect(tx.detectorAlertConfig.upsert).toHaveBeenCalledTimes(2);
+    // Both writes persist the switch as off and keep the saved url as it was.
+    for (const call of tx.detectorAlertConfig.upsert.mock.calls) {
+      expect(call[0].update).toEqual({ webhookEnabled: false, webhookUrl: URL_OK });
+    }
   });
 
   it("still checks a changed url when its host name does not resolve", async () => {
