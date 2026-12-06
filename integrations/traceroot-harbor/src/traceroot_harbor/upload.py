@@ -264,9 +264,17 @@ def import_job(
                     bool(trial_state.get("trace_posted")) and _wait_visible(client, b, deadline)
                 )
                 if not seen:
-                    client.post_traces(b.request.SerializeToString())
+                    # Marked before sending: if the reply is lost the server may still have
+                    # accepted it, and the next run must wait for it instead of sending again.
                     trial_state["trace_posted"] = True
                     state.save()
+                    try:
+                        client.post_traces(b.request.SerializeToString())
+                    except ApiError as exc:
+                        if 400 <= exc.status < 500:  # refused outright: nothing was accepted
+                            trial_state.pop("trace_posted", None)
+                            state.save()
+                        raise
                 built[b.trace_id] = b
             state.save()
         pr.stage_reached = "traces"
