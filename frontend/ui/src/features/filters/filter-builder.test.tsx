@@ -157,6 +157,7 @@ describe("FilterBuilder (Basic row)", () => {
       undefined,
       undefined,
       false,
+      undefined,
     );
   });
 
@@ -358,6 +359,7 @@ describe("FilterBuilder (Basic row)", () => {
       "2026-06-01T00:00:00Z",
       "2026-06-02T00:00:00Z",
       true,
+      undefined,
     );
   });
 });

@@ -952,6 +952,16 @@ def test_create_project_curation_carries_agent_hidden_params():
     assert tool["agentHiddenParams"] == ["trace_ttl_days"]
 
 
+def test_run_widget_query_hides_time_basis_from_the_agent_tool():
+    # The alert preview still sends time_basis over this public endpoint; only
+    # the model-facing tool schema omits it. API/CLI keep the field.
+    schema = _schema()
+    tool = schema["paths"]["/api/v1/public/widgets/query"]["post"]["x-tool"]
+    assert tool["agentHiddenParams"] == ["time_basis"]
+    body = schema["components"]["schemas"]["WidgetQueryRequest"]
+    assert "time_basis" in body["properties"]
+
+
 def test_agent_hidden_params_stale_name_fails_build(monkeypatch):
     # A hidden name that no longer exists in the request body is a curation
     # mistake (e.g. after a field rename) and must fail the build.

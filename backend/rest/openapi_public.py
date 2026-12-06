@@ -548,6 +548,12 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
         "policy": {"approvalClass": "none", "minRole": "VIEWER", "tenancy": "project"},
         "readOnly": True,
+        # Public API/CLI-visible, but not a model-facing parameter: end-keyed
+        # bucketing is an alert/preview implementation detail. Agents have no
+        # UI or instruction for choosing it, so an unexplained enum here would
+        # silently produce figures that disagree with the dashboard. The
+        # alert preview still sends it over the same public endpoint.
+        "agentHiddenParams": ["time_basis"],
     },
     "get_dashboard_data": {
         "name": "get_dashboard_data",

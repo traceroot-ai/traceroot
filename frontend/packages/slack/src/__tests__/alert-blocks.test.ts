@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AlertSeverity, AlertThresholdOperator } from "@traceroot/core";
 import {
   ALERT_SEVERITY_COLORS,
+  alertTracesUrl,
   buildAlertBlocks,
   buildAlertClosedBlocks,
 } from "../alert-blocks.ts";
@@ -24,6 +25,22 @@ const alertBase = {
 };
 
 const SPANS_PATH = "/projects/proj_1/traces?date_filter=custom";
+
+it("marks the trace link as an end-keyed alert window", () => {
+  // A trace whose matching span started before the window and ended inside it
+  // must be listed; start-time-keyed links would show the wrong population.
+  const url = new URL(
+    alertTracesUrl(
+      "https://app.example.test",
+      "proj_1",
+      alertBase.windowStart,
+      alertBase.windowEnd,
+    ),
+  );
+  expect(url.searchParams.get("span_time_basis")).toBe("end");
+  expect(url.searchParams.get("start")).toBe(alertBase.windowStart.toISOString());
+  expect(url.searchParams.get("end")).toBe(alertBase.windowEnd.toISOString());
+});
 
 const sectionTexts = (message: { blocks: unknown[] }) =>
   (message.blocks as any[]).filter((b) => b.type === "section").map((b) => b.text.text as string);
@@ -193,7 +210,7 @@ describe("buildAlertBlocks", () => {
     // escaping them would break the link
     expect(links).toContain("|View alert>");
     expect(links).toContain(
-      `${SPANS_PATH}&start=2026-06-23T12%3A00%3A00.000Z&end=2026-06-23T12%3A30%3A00.000Z|View traces>`,
+      `${SPANS_PATH}&start=2026-06-23T12%3A00%3A00.000Z&end=2026-06-23T12%3A30%3A00.000Z&span_time_basis=end|View traces>`,
     );
     expect(links).not.toContain("&amp;start=");
 

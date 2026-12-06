@@ -63,6 +63,9 @@ export default function TracesPage() {
   const { setHideAiButton } = useLayout();
   const { isPending: authPending } = useAuthSession();
   const userId = searchParams.get("user_id");
+  // Alert "View traces" links mark their window as spanning when spans COMPLETED.
+  // Any other list view keeps the ordinary trace-start semantics.
+  const spanTimeBasis = searchParams.get("span_time_basis") === "end" ? "span_end" : undefined;
   const traceIdFromUrl = searchParams.get("traceId");
   // Set alongside traceId when the popped-out trace is an RCA agent trace (the
   // viewer was showing the analysis when "open in new tab" was clicked). Only
@@ -128,6 +131,7 @@ export default function TracesPage() {
     {
       ...queryOptions,
       user_id: userId || undefined,
+      span_time_basis: spanTimeBasis,
     },
     { refetchInterval: autoRefresh ? 5000 : false },
   );
@@ -141,7 +145,7 @@ export default function TracesPage() {
   // Every new page of rows, or a new filter/search/time range, starts at the top of
   // the list. A live-refresh refetch keeps the same query, so it leaves the scroll alone.
   const listRef = useRef<HTMLDivElement>(null);
-  useScrollToTopOnChange(listRef, JSON.stringify([queryOptions, userId]));
+  useScrollToTopOnChange(listRef, JSON.stringify([queryOptions, userId, spanTimeBasis]));
 
   const prefetchTraces = usePrefetchTraces(projectId);
 
@@ -304,6 +308,7 @@ export default function TracesPage() {
                 onFiltersChange={updateFilters}
                 startAfter={queryOptions.start_after}
                 endBefore={queryOptions.end_before}
+                spanTimeBasis={spanTimeBasis}
               />
             }
             dateFilter={state.dateFilter}
@@ -407,7 +412,12 @@ export default function TracesPage() {
                   autoRefresh
                     ? undefined
                     : (p) =>
-                        prefetchTraces({ ...queryOptions, user_id: userId || undefined, page: p })
+                        prefetchTraces({
+                          ...queryOptions,
+                          user_id: userId || undefined,
+                          span_time_basis: spanTimeBasis,
+                          page: p,
+                        })
                 }
               />
             </div>

@@ -6,11 +6,19 @@ not permission — a value or key that falls outside an answer here stays filter
 
 import time
 from datetime import datetime
+from typing import Literal
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+from rest.services.alert_window import (
+    ALERT_SPAN_WINDOW,
+    alert_scan_start,
+    alert_trace_scan_start,
+)
+from rest.services.filters.translate import span_relation_sql
 from rest.services.trace_reader import (
     _evaluation_exclusion,
+    _evaluation_trace_ids,
     customer_traffic_only,
     default_lookback_start,
 )
@@ -143,6 +151,36 @@ def _window_scan(
     return " AND ".join(conditions), params
 
 
+def _end_keyed_params(
+    project_id: str,
+    normalized_start: datetime,
+    normalized_end: datetime | None,
+    retention_cutoff: datetime | None,
+) -> dict:
+    """Parameters for an end-keyed discovery scan, capped at the plan cutoff.
+
+    The same bounds the trace list and the evaluator use: the window selects
+    completed spans by END time, the one-hour lookback is available only inside
+    the plan's retention, and the trace side has a wider efficiency guard.
+    """
+    if normalized_end is None:
+        raise ValueError("span_end discovery requires both start_after and end_before")
+    cutoff = to_utc_naive(retention_cutoff) if retention_cutoff is not None else None
+    scan_start = alert_scan_start(normalized_start)
+    trace_scan_start = alert_trace_scan_start(normalized_start)
+    if cutoff is not None:
+        scan_start = max(scan_start, cutoff)
+        trace_scan_start = max(trace_scan_start, cutoff)
+    return {
+        "project_id": project_id,
+        ALERT_SPAN_WINDOW: "span_end",
+        "start_after": normalized_start,
+        "end_before": normalized_end,
+        "scan_start_time": scan_start,
+        "trace_scan_start_time": trace_scan_start,
+    }
+
+
 class TraceDiscoveryService:
     """Enumerate the filter UI's options from ClickHouse, behind a short-lived cache."""
 
@@ -187,6 +225,8 @@ class TraceDiscoveryService:
         column: str,
         start_after: datetime | None = None,
         end_before: datetime | None = None,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> list[dict]:
         """Distinct values of a span column within the active window, by frequency.
 
@@ -199,12 +239,19 @@ class TraceDiscoveryService:
             column (str): A spans column name. MUST be a registry-resolved identifier,
                 never raw user input — it is interpolated into the SQL because column
                 names cannot be bound as query parameters.
-            start_after (datetime | None): Lower bound on ``span_start_time``; prunes
-                monthly partitions. ``None`` defaults to a fixed lookback rather than
-                scanning all time.
-            end_before (datetime | None): Upper bound on ``span_start_time`` (exclusive),
-                symmetric with the trace list's window so the dropdown never offers
-                values from traces newer than the active window's end.
+            start_after (datetime | None): Lower bound on the window. With the
+                default ``span_start`` basis it bounds ``span_start_time`` and
+                prunes monthly partitions; with ``span_end`` it is the lower
+                END-time bound of completed spans and the start-time lookback is
+                capped by ``retention_cutoff``. ``None`` defaults to a fixed
+                lookback rather than scanning all time.
+            end_before (datetime | None): Exclusive upper bound. With ``span_end``
+                it bounds both the end-time window and the start-time scan.
+            span_time_basis: "span_end" makes suggestions match an alert trace
+                list's completed-span population; "span_start" (default) keeps
+                the dashboard's semantics.
+            retention_cutoff (datetime | None): Naive-UTC plan cutoff capping
+                the end-keyed lookback.
 
         Returns:
             list[dict]: ``[{"value": str, "count": int}]`` ordered by descending
@@ -218,6 +265,8 @@ class TraceDiscoveryService:
             column=column,
             start_after=start_after,
             end_before=end_before,
+            span_time_basis=span_time_basis,
+            retention_cutoff=retention_cutoff,
         )
 
     def get_distinct_trace_values(
@@ -265,6 +314,8 @@ class TraceDiscoveryService:
         column: str,
         start_after: datetime | None,
         end_before: datetime | None,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> list[dict]:
         """Shared distinct-values scan: dedup, group, count, cache.
 
@@ -287,34 +338,55 @@ class TraceDiscoveryService:
             list[dict]: ``[{"value": str, "count": int}]`` by descending frequency.
         """
         normalized_start, normalized_end = _resolve_scan_window(start_after, end_before)
+        namespace = f"{table}:{span_time_basis}"
         cache_key = _discovery_cache_key(
-            table, project_id, column, normalized_start, normalized_end
+            namespace, project_id, column, normalized_start, normalized_end
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
 
-        inner_where, params = _window_scan(
-            time_column, project_id, normalized_start, normalized_end
-        )
-        # Exclude offline-evaluation traces so eval-only values (models, environments,
-        # names) are never offered as filter options in the production trace explorer,
-        # keyed on is_evaluation like every list read path. The scan is aliased `t` so the
-        # `t.trace_id NOT IN (...)` predicate binds.
-        inner_where = f"{inner_where} AND {_evaluation_exclusion(params)}"
+        if span_time_basis == "span_end":
+            # Alert trace lists offer filters discovered from the SAME completed-
+            # span population the list and the evaluator use. A value that only
+            # appears on a span which started before the window can still be
+            # selected from the dropdown.
+            params = _end_keyed_params(
+                project_id, normalized_start, normalized_end, retention_cutoff
+            )
+            if table == "spans":
+                relation = span_relation_sql(params, (column,))
+                source = (
+                    f"SELECT {column} AS value FROM ({relation}) "
+                    f"WHERE trace_id NOT IN "
+                    f"{_evaluation_trace_ids('start_after', 'end_before')}"
+                )
+            else:
+                relation = span_relation_sql(params)
+                source = (
+                    f"SELECT t.{column} AS value FROM traces AS t "
+                    f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only('t')} "
+                    f"AND t.trace_start_time >= {{trace_scan_start_time:DateTime64(3)}} "
+                    f"AND t.trace_start_time < {{end_before:DateTime64(3)}} "
+                    f"AND t.trace_id IN ({relation}) AND {_evaluation_exclusion(params)}"
+                )
+        else:
+            inner_where, params = _window_scan(
+                time_column, project_id, normalized_start, normalized_end
+            )
+            # Exclude offline-evaluation traces so eval-only values (models, environments,
+            # names) are never offered as filter options in the production trace explorer.
+            inner_where = f"{inner_where} AND {_evaluation_exclusion(params)}"
+            source = (
+                f"SELECT {column} AS value FROM {table} AS t WHERE {inner_where} "
+                f"ORDER BY ch_update_time DESC LIMIT 1 BY {dedup_keys}"
+            )
 
-        # Dedup ReplacingMergeTree rows to the latest version per logical row BEFORE
-        # counting, so a since-updated row can't inflate a value's count or surface a stale
-        # value.
+        # Dedup is in `source` for the start basis; the end basis dedups inside
+        # span_relation_sql/traces LIMIT 1 BY. Group the surviving rows by value.
         query = f"""
             SELECT value, count() AS n
-            FROM (
-                SELECT {column} AS value
-                FROM {table} AS t
-                WHERE {inner_where}
-                ORDER BY ch_update_time DESC
-                LIMIT 1 BY {dedup_keys}
-            )
+            FROM ({source})
             WHERE value IS NOT NULL AND value != ''
             GROUP BY value
             ORDER BY n DESC
@@ -330,6 +402,8 @@ class TraceDiscoveryService:
         project_id: str,
         start_after: datetime | None = None,
         end_before: datetime | None = None,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> list[dict]:
         """Distinct metadata keys on traces and spans in the active window, by frequency.
 
@@ -343,12 +417,17 @@ class TraceDiscoveryService:
 
         Args:
             project_id (str): Project that scopes both scans (tenant isolation).
-            start_after (datetime | None): Lower bound on ``span_start_time`` and
-                ``trace_start_time``; prunes monthly partitions. ``None`` defaults to a
-                fixed lookback rather than scanning all time.
-            end_before (datetime | None): Upper bound on the same two columns (exclusive),
-                symmetric with the trace list's window so the suggestions never include
-                keys seen only on traces newer than the active window's end.
+            start_after (datetime | None): Lower window bound on the start-time
+                columns in the default basis; in ``span_end`` mode, the lower
+                END-time bound for spans (with a retention-capped start scan and
+                a wider trace guard). ``None`` defaults to a fixed lookback.
+            end_before (datetime | None): Exclusive upper window bound, symmetric
+                with the trace list's window so keys seen only in newer traces
+                are not suggested.
+            span_time_basis: "span_end" discovers keys from the alert's completed-
+                span population; "span_start" (default) keeps dashboard semantics.
+            retention_cutoff (datetime | None): Naive-UTC plan cutoff capping
+                the end-keyed lookback.
 
         Returns:
             list[dict]: ``[{"value": str, "count": int}]`` — the key and the number of
@@ -357,8 +436,9 @@ class TraceDiscoveryService:
             both discovery surfaces render one list type.
         """
         normalized_start, normalized_end = _resolve_scan_window(start_after, end_before)
+        namespace = f"{_METADATA_KEYS_NAMESPACE}:{span_time_basis}"
         cache_key = _discovery_cache_key(
-            _METADATA_KEYS_NAMESPACE,
+            namespace,
             project_id,
             "metadata_map",
             normalized_start,
@@ -368,15 +448,45 @@ class TraceDiscoveryService:
         if cached is not None:
             return cached
 
-        span_where, span_params = _window_scan(
-            "span_start_time", project_id, normalized_start, normalized_end
-        )
-        trace_where, trace_params = _window_scan(
-            "trace_start_time", project_id, normalized_start, normalized_end
-        )
-        # Both halves scan the same project over the same window, so they bind the same
-        # parameter names to the same values.
-        params = {**span_params, **trace_params}
+        if span_time_basis == "span_end":
+            params = _end_keyed_params(
+                project_id, normalized_start, normalized_end, retention_cutoff
+            )
+            span_source = (
+                f"SELECT arrayJoin(mapKeys(metadata_map)) AS value FROM "
+                f"({span_relation_sql(params, ('metadata_map',))}) "
+                f"WHERE trace_id NOT IN {_evaluation_trace_ids('start_after', 'end_before')}"
+            )
+            trace_source = (
+                f"SELECT arrayJoin(mapKeys(t.metadata_map)) AS value FROM traces AS t "
+                f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only('t')} "
+                f"AND t.trace_start_time >= {{trace_scan_start_time:DateTime64(3)}} "
+                f"AND t.trace_start_time < {{end_before:DateTime64(3)}} "
+                f"AND t.trace_id IN ({span_relation_sql(params)}) "
+                f"AND {_evaluation_exclusion(params)}"
+            )
+        else:
+            span_where, span_params = _window_scan(
+                "span_start_time", project_id, normalized_start, normalized_end
+            )
+            trace_where, trace_params = _window_scan(
+                "trace_start_time", project_id, normalized_start, normalized_end
+            )
+            # Both halves scan the same project over the same window, so they bind the same
+            # parameter names to the same values.
+            params = {**span_params, **trace_params}
+            span_source = (
+                f"SELECT arrayJoin(mapKeys(metadata_map)) AS value FROM ("
+                f"SELECT project_id, trace_id, span_id, metadata_map FROM spans "
+                f"WHERE {span_where} ORDER BY ch_update_time DESC "
+                f"LIMIT 1 BY project_id, trace_id, span_id)"
+            )
+            trace_source = (
+                f"SELECT arrayJoin(mapKeys(metadata_map)) AS value FROM ("
+                f"SELECT project_id, trace_id, metadata_map FROM traces "
+                f"WHERE {trace_where} ORDER BY ch_update_time DESC "
+                f"LIMIT 1 BY project_id, trace_id)"
+            )
 
         # In each half the key fan-out sits in its OWN layer ABOVE the dedup: LIMIT 1 BY is
         # applied after the SELECT expressions are evaluated, so an arrayJoin inside the
@@ -389,27 +499,7 @@ class TraceDiscoveryService:
         # neither list.
         query = f"""
             SELECT value, count() AS n
-            FROM (
-                SELECT arrayJoin(mapKeys(metadata_map)) AS value
-                FROM (
-                    SELECT project_id, trace_id, span_id, metadata_map
-                    FROM spans
-                    WHERE {span_where}
-                    ORDER BY ch_update_time DESC
-                    LIMIT 1 BY project_id, trace_id, span_id
-                )
-
-                UNION ALL
-
-                SELECT arrayJoin(mapKeys(metadata_map)) AS value
-                FROM (
-                    SELECT project_id, trace_id, metadata_map
-                    FROM traces
-                    WHERE {trace_where}
-                    ORDER BY ch_update_time DESC
-                    LIMIT 1 BY project_id, trace_id
-                )
-            )
+            FROM ({span_source} UNION ALL {trace_source})
             WHERE value != ''
             GROUP BY value
             ORDER BY n DESC
