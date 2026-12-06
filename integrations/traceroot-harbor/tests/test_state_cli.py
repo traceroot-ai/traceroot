@@ -241,6 +241,44 @@ def test_trace_accepted_earlier_but_pending_is_awaited_not_reposted(tmp_path, mo
     assert api.posted == 0
 
 
+def _failing_post(status):
+    api = FakeApi(visible=False)
+
+    def post(_payload):
+        raise ApiError(status, "x")
+
+    api.post_traces = post  # type: ignore[method-assign]
+    return api
+
+
+def _saved_state(tmp_path, api):
+    from traceroot_harbor.state import State as S
+
+    job = read_job(tmp_path / next(p.name for p in tmp_path.iterdir() if p.name != "st"))
+    return S(tmp_path / "st", api.host, api.fingerprint, job.id)
+
+
+def _posted_flags(state):
+    return [
+        t.get("trace_posted")
+        for t in next(iter(state.data["partitions"].values()))["trials"].values()
+    ]
+
+
+def test_lost_reply_keeps_the_trace_marked_so_the_next_run_waits(tmp_path):
+    api = _failing_post(0)  # transport error: the server may have accepted the trace
+    with pytest.raises(ApiError):
+        _import(tmp_path, api)
+    assert _posted_flags(_saved_state(tmp_path, api)) == [True]
+
+
+def test_refused_trace_is_not_marked_as_posted(tmp_path):
+    api = _failing_post(400)
+    with pytest.raises(ApiError):
+        _import(tmp_path, api)
+    assert _posted_flags(_saved_state(tmp_path, api)) == [None]
+
+
 # ---------------------------------------------------------------- verify classification
 class _Run(FakeApi):
     def __init__(self, **over):
