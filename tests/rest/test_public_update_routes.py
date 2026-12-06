@@ -285,6 +285,8 @@ def test_update_project_translates_every_field():
         {"workspace_id": "ws-2"},  # tenancy is not editable and not in the body
         {"name": None},  # non-nullable
         {"trace_ttl_days": "thirty"},
+        {"trace_ttl_days": "30"},  # a string is not coerced to a number
+        {"trace_ttl_days": True},  # nor a boolean, which would store 1 day
     ],
 )
 def test_update_project_rejects_unknown_keys_and_null_on_non_nullable_fields(body):
@@ -409,6 +411,10 @@ def test_update_detector_empty_trigger_conditions_travels_as_an_empty_array():
         {"trigger_conditions": None},
         {"detection_source": "manual"},  # outside the vocabulary
         {"sample_rate": "half"},
+        {"sample_rate": True},
+        {"enabled": 0},  # a number is not coerced to a boolean
+        {"enabled": "no"},
+        {"enable_rca": "true"},
     ],
 )
 def test_update_detector_rejects_bad_shapes_with_422(body):
@@ -717,7 +723,9 @@ def test_update_alert_off_renotify_and_empty_filters_travel_bare():
         {"renotify": {"mode": "OFF", "interval_minutes": 5}},
         {"no_data_mode": "SILENT"},
         {"threshold": "high"},
+        {"threshold": "100"},
         {"threshold": None},
+        {"renotify": {"mode": "EVERY", "interval_minutes": True}},
         {"name": None},
         {"filters": None},
         {"filters": [{"field": "model_name", "op": "in", "value": "gpt-5"}]},

@@ -35,6 +35,7 @@ from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
+from rest.schemas.eval import JsonBool, JsonFloat, JsonInt
 from rest.schemas.public import AlertDetail, AlertFilterItem
 from rest.services.filters.translate import MAX_FILTERS, MAX_KEY_LENGTH, MAX_VALUE_LENGTH
 
@@ -126,7 +127,7 @@ class CreateProjectRequest(BaseModel):
 
     workspace_id: str
     name: str
-    trace_ttl_days: int | None = None
+    trace_ttl_days: JsonInt | None = None
 
 
 class ProjectRow(BaseModel):
@@ -156,7 +157,7 @@ class CreateDetectorRequest(BaseModel):
             "of a standard template; required for any other template."
         ),
     )
-    sample_rate: int | None = None
+    sample_rate: JsonInt | None = None
     output_schema: JsonPayloadList | None = None
     trigger_conditions: JsonPayloadList | None = Field(
         default=None,
@@ -174,8 +175,8 @@ class CreateDetectorRequest(BaseModel):
     detection_source: str | None = None
     detection_model: str | None = None
     detection_provider: str | None = None
-    enable_rca: bool | None = None
-    enabled: bool | None = None
+    enable_rca: JsonBool | None = None
+    enabled: JsonBool | None = None
 
 
 class DetectorRow(BaseModel):
@@ -364,7 +365,7 @@ class AlertRenotifyRequest(BaseModel):
     # The None arm is skipped in the JSON schema: nested schemas are emitted
     # as-is into the tool registry, and a typeless anyOf there breaks the
     # model tool definitions. Optionality still shows through ``required``.
-    interval_minutes: int | SkipJsonSchema[None] = Field(
+    interval_minutes: JsonInt | SkipJsonSchema[None] = Field(
         None, description="Minutes between repeat notifications; required when mode is EVERY"
     )
 
@@ -445,7 +446,7 @@ class CreateAlertRequest(BaseModel):
     filters: AlertFilters = Field(default_factory=list)
     window: AlertWindow
     threshold_operator: AlertThresholdOperator
-    threshold: float = Field(allow_inf_nan=False)
+    threshold: JsonFloat = Field(allow_inf_nan=False)
     renotify: AlertRenotifyRequest
     no_data_mode: AlertNoDataMode | None = Field(
         None, description="What a window that measured nothing means; column default when omitted"
@@ -488,7 +489,7 @@ class UpdateProjectRequest(_UpdateRequest):
     """Body for editing a project (requires ADMIN in its workspace)."""
 
     name: str | MISSING = MISSING
-    trace_ttl_days: int | None | MISSING = Field(
+    trace_ttl_days: JsonInt | None | MISSING = Field(
         MISSING, description="Trace retention in days (1-365); null returns to the plan default"
     )
 
@@ -505,15 +506,15 @@ class UpdateDetectorRequest(_UpdateRequest):
             "template's default on update: send the canonical text to restore it."
         ),
     )
-    enabled: bool | MISSING = Field(
+    enabled: JsonBool | MISSING = Field(
         MISSING,
         description=(
             "The pause switch. Detection is ingestion-triggered, so enabling "
             "starts nothing retroactively."
         ),
     )
-    sample_rate: int | MISSING = MISSING
-    enable_rca: bool | MISSING = MISSING
+    sample_rate: JsonInt | MISSING = MISSING
+    enable_rca: JsonBool | MISSING = MISSING
     output_schema: JsonPayloadList | MISSING = Field(
         MISSING, description="Replaces the whole output schema array"
     )
@@ -576,7 +577,7 @@ class UpdateAlertRequest(_UpdateRequest):
     filters: AlertFilters | MISSING = MISSING
     window: AlertWindow | MISSING = MISSING
     threshold_operator: AlertThresholdOperator | MISSING = MISSING
-    threshold: Annotated[float, Field(allow_inf_nan=False)] | MISSING = MISSING
+    threshold: Annotated[JsonFloat, Field(allow_inf_nan=False)] | MISSING = MISSING
     renotify: AlertRenotifyRequest | MISSING = MISSING
     no_data_mode: AlertNoDataMode | MISSING = Field(
         MISSING, description="What a window that measured nothing means"

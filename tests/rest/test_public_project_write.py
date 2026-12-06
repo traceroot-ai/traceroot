@@ -213,6 +213,34 @@ def test_create_detector_omits_absent_prompt():
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"sample_rate": "50"},
+        {"sample_rate": True},
+        {"enabled": 0},
+        {"enabled": "false"},
+        {"enable_rca": 1},
+    ],
+)
+def test_create_detector_rejects_cross_type_scalars_with_422(override):
+    """A string or boolean is not coerced into a number, nor a number or string
+    into a boolean: the proxy would forward the coerced value, which the
+    write service's own schema never sees and would have refused."""
+    _mock_account_auth()
+    write = _mock_write(DETECTOR_WRITE_URL, {"created": True, "detector": DETECTOR_ROW})
+
+    resp = _client().post(
+        "/api/v1/public/detectors",
+        json={"project_id": "proj-1", "name": "D", "template": "failure", **override},
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 422
+    assert write.call_count == 0
+
+
+@respx.mock
 def test_create_detector_forwards_the_service_role_message():
     """The write service's own 403 string is the public detail, verbatim."""
     _mock_account_auth()
@@ -736,6 +764,8 @@ def test_create_alert_forwards_upstream_400_message():
         {"renotify": {"mode": "OFF", "interval_minutes": 5}},
         {"no_data_mode": "SILENT"},
         {"threshold": "high"},
+        {"threshold": "100"},
+        {"renotify": {"mode": "EVERY", "interval_minutes": True}},
         {"filters": [{"field": "model_name", "op": "in", "value": "gpt-5"}]},
         {"filters": [{"field": "model_name", "op": "="}]},
         {"filters": [{"field": "model_name", "op": "=", "value": "gpt-5", "keyy": "tenant"}]},
