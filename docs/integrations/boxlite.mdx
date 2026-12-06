@@ -1,0 +1,84 @@
+---
+title: BoxLite
+description: Run the traceroot Agent's sandbox in a BoxLite box, a microVM with its own kernel
+---
+
+Run the traceroot Agent's sandbox in a [BoxLite](https://github.com/boxlite-ai/boxlite) box, a microVM with its own Linux kernel. The agent clones your repository into the sandbox, reads the code behind a failing span and runs commands there. With `SANDBOX_PROVIDER=boxlite`, each session's sandbox is one box, on your own computer or on BoxLite cloud.
+
+<Note>
+  This page is for traceroot run from its repository with `make dev`. The Docker Compose stack cannot use this provider yet: its agent image is Alpine Linux, and the BoxLite SDK has no build for it. `docker` stays the default sandbox provider, and nothing changes until you set `SANDBOX_PROVIDER`. See [Self-Hosting](/developer/self-hosting) to get traceroot running first.
+</Note>
+
+## Requirements
+
+- traceroot run from its repository with `make dev`, and a model provider key for the agent.
+- For a local box: macOS on Apple Silicon, or Linux with KVM. The runtime is installed with traceroot's dependencies, as part of the `@boxlite-ai/boxlite` package.
+- For BoxLite cloud: a BoxLite API key.
+
+## Set up
+
+traceroot reads its settings from `.env` at the root of the repository. Choose where the boxes run:
+
+<Tabs>
+  <Tab title="Local machine">
+    ```bash
+    SANDBOX_PROVIDER=boxlite
+    ```
+
+    `BOXLITE_TARGET=local` is the default. The box boots on your computer, with no account.
+  </Tab>
+  <Tab title="BoxLite cloud">
+    ```bash
+    SANDBOX_PROVIDER=boxlite
+    BOXLITE_TARGET=cloud
+    BOXLITE_API_KEY=your-api-key
+    ```
+
+    To use your own `boxlite serve` server instead, also set `BOXLITE_REST_URL`, for example `BOXLITE_REST_URL=http://boxlite.internal:8100`.
+  </Tab>
+</Tabs>
+
+The agent reads these settings when it starts. Start traceroot, or restart it if it is already running.
+
+## Verify
+
+1. **In the traceroot UI**: open the agent and ask it to run `uname -a` in its sandbox. The answer comes from the box's own kernel.
+2. **In the agent's log**: once the box is set up, the log prints `[BoxliteExecutor] Box ready:` followed by the box id.
+
+## What the agent sets up
+
+The agent creates the box the first time a session needs its sandbox.
+
+| Setting | Value |
+|---------|-------|
+| Base image | `ubuntu:24.04` |
+| Tools installed | Git, jq, curl and CA certificates |
+| Workspace | `/workspace`, with `repos`, `traces` and `notes` folders |
+| Network | Outbound access on, so the agent can clone your repository |
+| Idle stop (cloud) | After 15 minutes without a command |
+
+Repository credentials and command environment variables reach the box through the exec request and never appear in a command line. Files are written through the command's stdin, so their paths and contents are never parsed as shell. The agent removes the box when the session's sandbox is torn down or the agent shuts down.
+
+## Limitations
+
+- The Docker Compose stack cannot load the BoxLite SDK, because its agent image is Alpine Linux (musl). Use `make dev`.
+- A local box stops when the agent process exits, and is not part of the `docker` idle sweep. `SANDBOX_IDLE_TTL_MINUTES` and `SANDBOX_RECLAIM_ON_START` apply to the `docker` provider only.
+- A command that runs past its timeout, or whose request is aborted, is killed and returns exit code 1, as with the `docker` provider.
+- If a setup step fails, the agent removes the box and reports the command and its output. The session's next sandbox call creates a new box.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Root cause analysis" icon="magnifying-glass" href="/ai-agent/root-cause-analysis">
+    What the agent does in its sandbox when a trace has errors.
+  </Card>
+  <Card title="GitHub integration" icon="github" href="/ai-agent/github-integration">
+    Connect a repository so the agent can clone it into the sandbox.
+  </Card>
+  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
+    Run traceroot from its repository.
+  </Card>
+  <Card title="BoxLite" icon="microchip" href="https://github.com/boxlite-ai/boxlite">
+    BoxLite source, SDKs and the `boxlite serve` server.
+  </Card>
+</CardGroup>

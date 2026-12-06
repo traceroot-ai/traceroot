@@ -8,18 +8,38 @@ interface LineStream {
   next(): Promise<string | null>;
 }
 
+const CLOUD_URL = "https://api.boxlite.ai";
+
 /**
- * BOXLITE_URL picks a `boxlite serve` server, authenticated with BOXLITE_API_KEY;
- * otherwise the box runs on this host.
+ * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
+ * the `boxlite serve` server at BOXLITE_REST_URL. Otherwise they run on this host.
  *
  * The SDK loads its native addon on import, and it has no build for musl
  * (node:24-alpine), so it is imported here, only once this provider is used.
  */
 export async function openBoxliteRuntime(env: NodeJS.ProcessEnv = process.env): Promise<Boxlite> {
   const { ApiKeyCredential, JsBoxlite } = await import("@boxlite-ai/boxlite");
-  const url = env.BOXLITE_URL?.trim();
-  if (!url) return JsBoxlite.withDefaultConfig();
-  return JsBoxlite.rest({ url, credential: ApiKeyCredential.fromEnv() ?? undefined });
+  if (!isCloud(env)) return JsBoxlite.withDefaultConfig();
+
+  const apiKey = env.BOXLITE_API_KEY?.trim();
+  if (!apiKey) throw new Error("BOXLITE_TARGET=cloud needs BOXLITE_API_KEY");
+  const url = (env.BOXLITE_REST_URL?.trim() || CLOUD_URL).replace(/\/+$/, "");
+  const pathPrefix = await fetchPathPrefix(url, apiKey);
+  return JsBoxlite.rest({ url, credential: new ApiKeyCredential(apiKey), pathPrefix });
+}
+
+function isCloud(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BOXLITE_TARGET === "cloud";
+}
+
+// BoxLite cloud routes boxes under the key organization, and GET /v1/me names
+// that routing prefix. A single-tenant `boxlite serve` has none, or no /v1/me.
+async function fetchPathPrefix(url: string, apiKey: string): Promise<string | undefined> {
+  const res = await fetch(`${url}/v1/me`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (res.status === 404) return undefined;
+  if (!res.ok) throw new Error(`BoxLite ${url}/v1/me returned HTTP ${res.status}`);
+  const { path_prefix } = (await res.json()) as { path_prefix?: string | null };
+  return path_prefix || undefined;
 }
 
 export class BoxliteExecutor implements Executor {
@@ -30,9 +50,12 @@ export class BoxliteExecutor implements Executor {
     console.log("[BoxliteExecutor] Creating box...");
 
     this.runtime ??= await openBoxliteRuntime();
-    // Same base image and runtime tools as DaytonaExecutor; autoStop is its
-    // autoStopInterval, in seconds. destroy() removes the box, stopped or not.
-    this.box = await this.runtime.create({ image: "ubuntu:24.04", autoStop: 15 * 60 });
+    // Same base image and runtime tools as DaytonaExecutor. On the cloud,
+    // autoStop is its autoStopInterval, in seconds. The local runtime refuses
+    // autoStop and stops the box when this process exits. destroy() removes
+    // the box, stopped or not.
+    const image = "ubuntu:24.04";
+    this.box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
 
     await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
     await this.setup(
@@ -59,7 +82,7 @@ export class BoxliteExecutor implements Executor {
   }
 
   // env travels over the guest agent connection, never in argv. A timeout or
-  // an abort kills the command; a timeout reports code 1, like DockerExecutor.
+  // an abort kills the command and returns code 1, like DockerExecutor.
   private async run(
     command: string,
     options: ExecOptions & { stdin?: string },
@@ -69,17 +92,24 @@ export class BoxliteExecutor implements Executor {
     const env = options.env ? Object.entries(options.env) : null;
     const execution = await this.box.exec("sh", ["-c", command], env);
 
-    let timedOut = false;
-    const kill = () => void execution.kill().catch(() => {});
+    let stopped: string | undefined;
+    let onStopped = () => {};
+    const killed = new Promise<void>((resolve) => (onStopped = resolve));
+    const stop = (reason: string) => {
+      stopped ??= reason;
+      void execution.kill().catch(() => {});
+      onStopped();
+    };
     const timer =
       options.timeout === undefined
         ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            kill();
-          }, options.timeout * 1000);
-    if (options.signal?.aborted) kill();
-    options.signal?.addEventListener("abort", kill, { once: true });
+        : setTimeout(
+            () => stop(`Command timed out after ${options.timeout}s`),
+            options.timeout * 1000,
+          );
+    const onAbort = () => stop("Command aborted");
+    if (options.signal?.aborted) onAbort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
       if (options.stdin !== undefined) {
@@ -87,18 +117,23 @@ export class BoxliteExecutor implements Executor {
         await stdin.writeString(options.stdin);
         await stdin.close();
       }
-      const [stdout, stderr] = await Promise.all([
-        drain(() => execution.stdout()),
-        drain(() => execution.stderr()),
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      // The children of a killed command can hold its output open, so stop
+      // reading once it is killed.
+      await Promise.race([
+        Promise.all([
+          drain(() => execution.stdout(), stdout),
+          drain(() => execution.stderr(), stderr),
+        ]),
+        killed,
       ]);
+      if (stopped) return { stdout: stdout.join(""), stderr: stopped, code: 1 };
       const { exitCode } = await execution.wait();
-      if (timedOut) {
-        return { stdout, stderr: `Command timed out after ${options.timeout}s`, code: 1 };
-      }
-      return { stdout, stderr, code: exitCode };
+      return { stdout: stdout.join(""), stderr: stderr.join(""), code: exitCode };
     } finally {
       clearTimeout(timer);
-      options.signal?.removeEventListener("abort", kill);
+      options.signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -160,17 +195,16 @@ export class BoxliteExecutor implements Executor {
 const WRITE_FILE = `mkdir -p "$(dirname "$FILE_PATH")" && cat > "$FILE_PATH"`;
 const READ_FILE = `cat -- "$FILE_PATH"`;
 
-// Read a stream to its end. A command that writes nothing may have no stream.
-async function drain(open: () => Promise<LineStream>): Promise<string> {
+// Read a stream into chunks until it ends. A command that writes nothing may
+// have no stream.
+async function drain(open: () => Promise<LineStream>, chunks: string[]): Promise<void> {
   let stream: LineStream;
   try {
     stream = await open();
   } catch {
-    return "";
+    return;
   }
-  const chunks: string[] = [];
   for (let chunk = await stream.next(); chunk !== null; chunk = await stream.next()) {
     chunks.push(chunk);
   }
-  return chunks.join("");
 }

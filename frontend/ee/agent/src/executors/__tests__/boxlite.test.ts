@@ -8,14 +8,15 @@ const sdk = vi.hoisted(() => ({
   box: { id: "box-test", exec: vi.fn() },
   withDefaultConfig: vi.fn(),
   rest: vi.fn(),
-  fromEnv: vi.fn(),
 }));
 
 vi.mock("@boxlite-ai/boxlite", () => {
   sdk.loads += 1;
   return {
     JsBoxlite: { withDefaultConfig: sdk.withDefaultConfig, rest: sdk.rest },
-    ApiKeyCredential: { fromEnv: sdk.fromEnv },
+    ApiKeyCredential: class {
+      constructor(readonly key: string) {}
+    },
   };
 });
 
@@ -26,13 +27,15 @@ interface Run {
   stdout?: string;
   stderr?: string;
   exitCode?: number;
-  /** Never exits on its own; only kill() ends it. */
+  /** Runs until killed, and its children keep stdout and stderr open after. */
   hang?: boolean;
 }
 
-function stream(text: string) {
+function stream(text: string, open: boolean) {
   const chunks = text ? [text] : [];
-  return { next: vi.fn(async () => chunks.shift() ?? null) };
+  return {
+    next: vi.fn(async () => chunks.shift() ?? (open ? new Promise<null>(() => {}) : null)),
+  };
 }
 
 // A fake JsExecution. Keeps what the command received on stdin.
@@ -45,10 +48,10 @@ function execution({ stdout = "", stderr = "", exitCode = 0, hang = false }: Run
   return {
     stdinHandle: stdin,
     stdin: vi.fn(async () => stdin),
-    stdout: vi.fn(async () => stream(stdout)),
-    stderr: vi.fn(async () => stream(stderr)),
+    stdout: vi.fn(async () => stream(stdout, hang)),
+    stderr: vi.fn(async () => stream(stderr, hang)),
     wait: vi.fn(async () => ({ exitCode: await exited })),
-    kill: vi.fn(async () => exit(137)),
+    kill: vi.fn(async () => exit(-9)),
   };
 }
 
@@ -61,6 +64,10 @@ function runs() {
     env: Object.fromEntries((env as [string, string][] | null) ?? []),
     execution: sdk.box.exec.mock.results[i].value as Promise<FakeExecution>,
   }));
+}
+
+function me(status: number, body: unknown = {}) {
+  return vi.fn(async () => new Response(JSON.stringify(body), { status }));
 }
 
 describe("BoxliteExecutor", () => {
@@ -77,9 +84,10 @@ describe("BoxliteExecutor", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
-  it("loads the SDK only when a box is first needed", async () => {
+  it("loads the SDK only when a box is first needed", () => {
     vi.stubEnv("SANDBOX_PROVIDER", "boxlite");
     const loadsBefore = sdk.loads;
 
@@ -87,38 +95,101 @@ describe("BoxliteExecutor", () => {
     expect(sdk.loads).toBe(loadsBefore);
   });
 
-  it("runs the box on this host when BOXLITE_URL is unset", async () => {
-    vi.stubEnv("BOXLITE_URL", "");
+  it.each([undefined, "local"])(
+    "runs the box on this host when BOXLITE_TARGET is %s",
+    async (target) => {
+      vi.stubEnv("BOXLITE_TARGET", target);
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+
+      await executor.init();
+
+      expect(sdk.loads).toBe(1);
+      expect(sdk.withDefaultConfig).toHaveBeenCalledTimes(1);
+      expect(sdk.rest).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      // The local runtime refuses autoStop; the box stops with this process.
+      expect(sdk.runtime.create).toHaveBeenCalledWith({ image: "ubuntu:24.04" });
+      expect(executor.isReady()).toBe(true);
+      // git and the CA store must be there before cloneRepo runs, and the
+      // install exit code and stderr must reach init().
+      const apt = runs().find((r) => r.script.includes("apt-get"))!.script;
+      expect(apt).toContain("ca-certificates");
+      expect(apt).toContain("git");
+      expect(apt).not.toMatch(/\|\| true|2>/);
+    },
+  );
+
+  it("runs the box on BoxLite cloud under the key organization", async () => {
+    vi.stubEnv("BOXLITE_TARGET", "cloud");
+    vi.stubEnv("BOXLITE_API_KEY", "blk_live_test");
+    const fetch = me(200, { path_prefix: "org-1" });
+    vi.stubGlobal("fetch", fetch);
 
     await executor.init();
 
-    expect(sdk.loads).toBe(1);
-    expect(sdk.withDefaultConfig).toHaveBeenCalledTimes(1);
-    expect(sdk.rest).not.toHaveBeenCalled();
-    expect(sdk.runtime.create).toHaveBeenCalledWith({ image: "ubuntu:24.04", autoStop: 900 });
-    expect(executor.isReady()).toBe(true);
-    // git and the CA store must be there before cloneRepo runs, and the
-    // install exit code and stderr must reach init().
-    const apt = runs().find((r) => r.script.includes("apt-get"))!.script;
-    expect(apt).toContain("ca-certificates");
-    expect(apt).toContain("git");
-    expect(apt).not.toMatch(/\|\| true|2>/);
-  });
-
-  it("uses the boxlite serve server at BOXLITE_URL with BOXLITE_API_KEY", async () => {
-    vi.stubEnv("BOXLITE_URL", " http://boxlite.internal:8100 ");
-    const credential = { getToken: vi.fn() };
-    sdk.fromEnv.mockReturnValue(credential);
-
-    await executor.init();
-
-    expect(sdk.rest).toHaveBeenCalledWith({ url: "http://boxlite.internal:8100", credential });
+    expect(fetch).toHaveBeenCalledWith("https://api.boxlite.ai/v1/me", {
+      headers: { Authorization: "Bearer blk_live_test" },
+    });
+    expect(sdk.rest).toHaveBeenCalledWith({
+      url: "https://api.boxlite.ai",
+      credential: expect.objectContaining({ key: "blk_live_test" }),
+      pathPrefix: "org-1",
+    });
     expect(sdk.withDefaultConfig).not.toHaveBeenCalled();
+    expect(sdk.runtime.create).toHaveBeenCalledWith({ image: "ubuntu:24.04", autoStop: 900 });
   });
 
   it.each([
-    { step: "mkdir", fails: "exits 1", run: async () => execution({ exitCode: 1, stderr: "disk full" }) },
-    { step: "apt-get", fails: "exits 100", run: async () => execution({ exitCode: 100, stderr: "disk full" }) },
+    { name: "no /v1/me", fetch: () => me(404) },
+    { name: "no routing prefix", fetch: () => me(200, { path_prefix: null }) },
+  ])("uses a boxlite serve server at BOXLITE_REST_URL with $name", async ({ fetch }) => {
+    vi.stubEnv("BOXLITE_TARGET", "cloud");
+    vi.stubEnv("BOXLITE_API_KEY", "key");
+    vi.stubEnv("BOXLITE_REST_URL", " http://boxlite.internal:8100/ ");
+    const fetchMock = fetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await executor.init();
+
+    expect(fetchMock).toHaveBeenCalledWith("http://boxlite.internal:8100/v1/me", expect.anything());
+    expect(sdk.rest).toHaveBeenCalledWith(
+      expect.objectContaining({ url: "http://boxlite.internal:8100", pathPrefix: undefined }),
+    );
+  });
+
+  it("refuses the cloud without an API key, before any request", async () => {
+    vi.stubEnv("BOXLITE_TARGET", "cloud");
+    vi.stubEnv("BOXLITE_API_KEY", "");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(executor.init()).rejects.toThrow("BOXLITE_TARGET=cloud needs BOXLITE_API_KEY");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sdk.runtime.create).not.toHaveBeenCalled();
+  });
+
+  it("fails init() when the cloud rejects the key", async () => {
+    vi.stubEnv("BOXLITE_TARGET", "cloud");
+    vi.stubEnv("BOXLITE_API_KEY", "revoked");
+    vi.stubGlobal("fetch", me(401));
+
+    await expect(executor.init()).rejects.toThrow("returned HTTP 401");
+    expect(sdk.runtime.create).not.toHaveBeenCalled();
+    expect(executor.isReady()).toBe(false);
+  });
+
+  it.each([
+    {
+      step: "mkdir",
+      fails: "exits 1",
+      run: async () => execution({ exitCode: 1, stderr: "disk full" }),
+    },
+    {
+      step: "apt-get",
+      fails: "exits 100",
+      run: async () => execution({ exitCode: 100, stderr: "disk full" }),
+    },
     { step: "apt-get", fails: "throws", run: () => Promise.reject(new Error("disk full")) },
   ])("rejects init() and removes the box when $step $fails", async ({ step, run }) => {
     sdk.box.exec.mockImplementation(async (_cmd: string, args: string[]) =>
@@ -145,31 +216,34 @@ describe("BoxliteExecutor", () => {
     expect(sdk.box.exec).toHaveBeenLastCalledWith("sh", ["-c", "make test"], [["TOKEN", "s3cret"]]);
   });
 
-  it("kills a command that outlives its timeout and reports it like Docker", async () => {
+  it("kills a command that outlives its timeout, even with its output held open", async () => {
     await executor.init();
-    const hung = execution({ hang: true });
+    const hung = execution({ hang: true, stdout: "partial" });
     sdk.box.exec.mockImplementationOnce(async () => hung);
 
     const result = await executor.exec("sleep 600", { timeout: 0.01 });
 
     expect(hung.kill).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ stdout: "", stderr: "Command timed out after 0.01s", code: 1 });
+    expect(result).toEqual({
+      stdout: "partial",
+      stderr: "Command timed out after 0.01s",
+      code: 1,
+    });
   });
 
-  it("kills a command when its signal aborts", async () => {
+  it("kills a command when its signal aborts, even with its output held open", async () => {
     await executor.init();
     const hung = execution({ hang: true });
     sdk.box.exec.mockImplementationOnce(async () => hung);
     const controller = new AbortController();
 
     const pending = executor.exec("sleep 600", { signal: controller.signal });
-    await vi.waitFor(() => expect(hung.wait).toHaveBeenCalled());
+    await vi.waitFor(() => expect(hung.stdout).toHaveBeenCalled());
     controller.abort();
 
-    expect((await pending).code).toBe(137);
+    expect(await pending).toEqual({ stdout: "", stderr: "Command aborted", code: 1 });
     expect(hung.kill).toHaveBeenCalledTimes(1);
   });
-
   it("writes a file with its path in env and its content on stdin", async () => {
     await executor.init();
     const hostile = "$(touch /pwned)\x27; rm -rf / #";
@@ -199,7 +273,7 @@ describe("BoxliteExecutor", () => {
 
   it("clones with the token and a hostile ref only in env", async () => {
     await executor.init();
-    const hostile = "main\"; rm -rf / #";
+    const hostile = 'main"; rm -rf / #';
 
     await executor.cloneRepo("https://github.com/foo/bar.git", "/workspace/repos/bar", {
       ref: hostile,
@@ -221,8 +295,10 @@ describe("BoxliteExecutor", () => {
 
   it("throws with git output when the clone fails", async () => {
     await executor.init();
-    sdk.box.exec.mockImplementation(async () =>
-      execution({ stdout: "fatal: repository not found", exitCode: 128 }),
+    sdk.box.exec.mockImplementation(async (_cmd: string, args: string[]) =>
+      args[1].includes("clone")
+        ? execution({ stdout: "fatal: repository not found", exitCode: 128 })
+        : execution(),
     );
 
     await expect(
