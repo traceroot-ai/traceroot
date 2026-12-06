@@ -72,6 +72,10 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
 * Retired-attempt spend (`job_retired_attempt_spend` in run metadata) is the Harbor job's cost minus
   every trial's cost. It is one job-level number: with several agents in one job each run records the
   same value and `retired_attempt_spend` is left empty because it cannot be split per run.
+* TraceRoot reads token counts from a span only when the span names a model. A trial whose Harbor
+  record has no model name keeps its cost on its trace and its token usage on the result's
+  candidate output, but its trace span has no token columns. Inventing a model name would be
+  wrong, so closing this gap needs a backend change that has not been proposed.
 * A dataset version holds at most 1000 cases per publish; larger jobs are refused before anything
   is written. The dataset's current version mirrors the job imported last; every run keeps its own
   pinned, unchanged version.
