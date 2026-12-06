@@ -83,18 +83,76 @@ const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
  * pi-ai registry data (pricing, context window) when available.
  * Falls back to a manual object for models not in the registry.
  */
+const DEFAULT_CUSTOM_MODEL_MAX_TOKENS = 8_192;
+
+/** Known hostname -> pi-ai catalog provider mapping when repurposing generic OpenAI-compatible adapters. */
+const HOST_CATALOG_PROVIDER: Array<[string, string]> = [
+  ["api.groq.com", "groq"],
+  ["api.together.ai", "together"],
+  ["api.together.xyz", "together"],
+  ["api.cerebras.ai", "cerebras"],
+  ["api.x.ai", "xai"],
+  ["integrate.api.nvidia.com", "nvidia"],
+];
+
+function parseHostname(baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isOpenRouterBaseUrl(baseUrl: string): boolean {
+  const host = parseHostname(baseUrl);
+  if (host) {
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  }
+  return baseUrl.toLowerCase().includes("openrouter.ai");
+}
+
+function resolveCatalogProvider(piAIProvider: string, baseUrl?: string): string | null {
+  if (piAIProvider === "openrouter" && baseUrl && !isOpenRouterBaseUrl(baseUrl)) {
+    const host = parseHostname(baseUrl);
+    if (host) {
+      for (const [knownHost, catalog] of HOST_CATALOG_PROVIDER) {
+        if (host === knownHost || host.endsWith(`.${knownHost}`)) {
+          return catalog;
+        }
+      }
+    }
+    // Custom OpenAI-compatible endpoint (Ollama, vLLM, LiteLLM, etc.): skip OpenRouter's
+    // catalog so OpenRouter-only metadata (`reasoning: true`, routing/pricing) does not leak.
+    return null;
+  }
+  return piAIProvider;
+}
+
+function inferThinkingFormatForCustomBaseUrl(
+  baseUrl: string,
+): "openai" | "deepseek" | "zai" | "together" | "ant-ling" {
+  const lower = baseUrl.toLowerCase();
+  if (lower.includes("deepseek.com")) return "deepseek";
+  if (lower.includes("api.z.ai") || lower.includes("open.bigmodel.cn")) return "zai";
+  if (lower.includes("api.together.ai") || lower.includes("api.together.xyz")) return "together";
+  if (lower.includes("api.ant-ling.com")) return "ant-ling";
+  return "openai";
+}
+
 function buildFallbackModel(
   modelId: string,
   apiProtocol: string,
   provider: string,
   hostedFallback?: HostedFallback,
+  catalogProvider: string | null = provider,
 ): Model<Api> {
   // pi-ai's getModel is typed to known provider IDs; BYOK adapter→provider maps
-  // (e.g. deepseek → openai) are valid lookups.
+  // (e.g. deepseek → openai) are valid lookups. Skip when catalogProvider is null
+  // (e.g. OpenRouter adapter pointed at a custom non-OpenRouter baseUrl).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const registryModel = getModel(provider as any, modelId as any);
+  const registryModel = catalogProvider ? getModel(catalogProvider as any, modelId as any) : undefined;
   if (registryModel) {
-    return { ...registryModel, api: apiProtocol } as Model<Api>;
+    return { ...registryModel, api: apiProtocol, provider } as Model<Api>;
   }
   // Standard prices are per token; pi-ai expects dollars per million tokens.
   const prices = hostedFallback
@@ -115,7 +173,7 @@ function buildFallbackModel(
       cacheWrite: (prices?.cacheWrite ?? 0) * 1_000_000,
     },
     contextWindow: 200000,
-    maxTokens: hostedFallback ? 128_000 : 64_000,
+    maxTokens: hostedFallback ? 128_000 : DEFAULT_CUSTOM_MODEL_MAX_TOKENS,
     ...hostedFallback,
   } as Model<Api>;
 }
@@ -199,10 +257,33 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
-      const model = buildFallbackModel(fallbackModelId, apiProtocol, piAIProvider);
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
+      const catalogProvider = resolveCatalogProvider(piAIProvider, baseUrl);
+      const model = buildFallbackModel(
+        fallbackModelId,
+        apiProtocol,
+        piAIProvider,
+        undefined,
+        catalogProvider,
+      );
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;
+      }
+      if (
+        piAIProvider === "openrouter" &&
+        baseUrl &&
+        !isOpenRouterBaseUrl(baseUrl) &&
+        model.api === "openai-completions"
+      ) {
+        // pi-ai treats `provider === "openrouter"` as OpenRouter regardless of `baseUrl`,
+        // emitting OpenRouter-only `reasoning: { effort }` and `developer` roles on `openai/*` ids.
+        const openaiModel = model as Model<"openai-completions">;
+        openaiModel.compat = {
+          ...openaiModel.compat,
+          thinkingFormat: inferThinkingFormatForCustomBaseUrl(baseUrl),
+          supportsDeveloperRole: false,
+          supportsStore: false,
+        };
       }
       return model;
     }
