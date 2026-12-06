@@ -54,6 +54,39 @@ function isPublicAddress(address: string): boolean {
   );
 }
 
+// Only private/loopback model services can be explicitly authorized by the operator.
+const privateAddresses = new BlockList();
+for (const [network, prefix] of [
+  ["10.0.0.0", 8],
+  ["127.0.0.0", 8],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+] as const)
+  privateAddresses.addSubnet(network, prefix, "ipv4");
+privateAddresses.addAddress("::1", "ipv6");
+privateAddresses.addSubnet("fc00::", 7, "ipv6");
+const metadataAddresses = new BlockList();
+metadataAddresses.addAddress("fd00:ec2::254", "ipv6");
+metadataAddresses.addAddress("fd20:ce::254", "ipv6");
+
+function isAllowedPrivateEndpoint(url: URL): boolean {
+  const address = url.hostname.replace(/^\[|\]$/g, "");
+  const family = isIP(address);
+  if (!family) return false;
+  const type = family === 4 ? "ipv4" : "ipv6";
+  if (!privateAddresses.check(address, type) || metadataAddresses.check(address, type))
+    return false;
+
+  return (process.env.PROVIDER_ALLOWED_PRIVATE_ENDPOINTS ?? "").split(",").some((entry) => {
+    try {
+      const endpoint = new URL(entry.trim());
+      return endpoint.origin === url.origin && endpoint.href === `${endpoint.origin}/`;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Check literals synchronously; hostnames are checked again at the actual socket lookup. */
 export function assertPublicProviderUrl(value: string): void {
   let url: URL;
@@ -67,7 +100,7 @@ export function assertPublicProviderUrl(value: string): void {
     !["http:", "https:"].includes(url.protocol) ||
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
-    (isIP(hostname) && !isPublicAddress(hostname))
+    (isIP(hostname) && !isPublicAddress(hostname) && !isAllowedPrivateEndpoint(url))
   ) {
     throw new InvalidProviderUrlError();
   }

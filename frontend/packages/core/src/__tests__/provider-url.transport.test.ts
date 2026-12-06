@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Dispatcher } from "undici";
 
 const network = vi.hoisted(() => ({
@@ -26,11 +28,16 @@ vi.mock("undici", async (importOriginal) => {
 });
 
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
-import { InvalidProviderUrlError, withProviderNetworkPolicy } from "../provider-url.ts";
+import {
+  InvalidProviderUrlError,
+  providerFetch,
+  withProviderNetworkPolicy,
+} from "../provider-url.ts";
 
 let original: Dispatcher;
 let fallback: MockAgent;
 beforeEach(() => {
+  vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
   original = getGlobalDispatcher();
   fallback = new MockAgent();
   fallback.disableNetConnect();
@@ -41,6 +48,7 @@ beforeEach(() => {
 afterEach(async () => {
   setGlobalDispatcher(original);
   await fallback.close();
+  vi.unstubAllEnvs();
 });
 
 function reply(
@@ -66,6 +74,7 @@ function reply(
 
 describe("Node SDK provider transport", () => {
   it("blocks private DNS from a custom SDK endpoint before TCP", async () => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "https://127.0.0.1");
     network.lookup.mockImplementation((_host, _options, callback) =>
       callback(null, [{ address: "127.0.0.1", family: 4 }]),
     );
@@ -77,6 +86,66 @@ describe("Node SDK provider transport", () => {
       { all: true },
       expect.any(Function),
     );
+  });
+
+  it("uses an authorized IP socket without granting redirects or later requests extra access", async () => {
+    const allowedRequest = vi.fn();
+    const deniedRequest = vi.fn();
+    const denied = createServer((_request, response) => {
+      deniedRequest();
+      response.end("must not be reached");
+    });
+    const allowed = createServer((request, response) => {
+      allowedRequest(request.headers.authorization);
+      if (request.url === "/redirect") {
+        response.writeHead(307, {
+          location: `http://127.0.0.1:${(denied.address() as AddressInfo).port}/secret`,
+        });
+      }
+      response.end("model response");
+    });
+    try {
+      await Promise.all(
+        [allowed, denied].map(
+          (server) => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+        ),
+      );
+      const origin = `http://127.0.0.1:${(allowed.address() as AddressInfo).port}`;
+      vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", origin);
+      const headers = { Authorization: "Bearer SENTINEL" };
+      expect(await (await providerFetch(`${origin}/models`, { headers })).text()).toBe(
+        "model response",
+      );
+      expect(
+        await (
+          await withProviderNetworkPolicy(() => fetch(`${origin}/models`, { headers }))
+        ).text(),
+      ).toBe("model response");
+      await expect(
+        withProviderNetworkPolicy(() => fetch(`${origin}/redirect`, { headers })),
+      ).rejects.toMatchObject({ cause: expect.any(InvalidProviderUrlError) });
+      expect(deniedRequest).not.toHaveBeenCalled();
+      vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
+      await expect(
+        withProviderNetworkPolicy(() => fetch(`${origin}/models`, { headers })),
+      ).rejects.toMatchObject({ cause: expect.any(InvalidProviderUrlError) });
+      expect(allowedRequest.mock.calls).toEqual([
+        ["Bearer SENTINEL"],
+        ["Bearer SENTINEL"],
+        ["Bearer SENTINEL"],
+      ]);
+      expect(network.lookup).not.toHaveBeenCalled();
+    } finally {
+      await Promise.all(
+        [allowed, denied].map(
+          (server) =>
+            new Promise<void>((resolve) => {
+              server.close(() => resolve());
+              server.closeAllConnections();
+            }),
+        ),
+      );
+    }
   });
 
   it("guards actual pi-ai OpenAI SDK lazy setup and fetch", async () => {

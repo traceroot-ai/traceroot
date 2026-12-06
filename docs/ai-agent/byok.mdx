@@ -42,10 +42,12 @@ TypeSafe AI runs detectors only; it does not appear in the chat or RCA model pic
 1. Go to Workspace Settings -> Model Providers in the dashboard
 2. Select a provider — the provider name is filled in for you and must be unique in your workspace, so give a second key for the same provider a different name
 3. Enter your API key
-4. Optionally set a custom base URL for self-hosted or proxied models
+4. Optionally set a custom HTTP or HTTPS base URL for a self-hosted or proxied model
 5. Save — keys are encrypted at rest and scoped to your workspace
 
 Once configured, the model selector in the AI chat interface will show both system models and your BYOK models.
+
+Custom URLs must resolve only to public addresses by default. For a private model service, the deployment administrator must allow its exact IP origin with `PROVIDER_ALLOWED_PRIVATE_ENDPOINTS`; workspace settings cannot grant this access. Private hostnames, CIDRs and wildcards are not supported. See [Private model endpoints](/developer/self-hosting#private-model-endpoints) for setup and upgrade requirements.
 
 <Frame caption="Model Providers: Add Provider and configured providers with masked keys">
   <img src="/images/model_providers_v1.png" alt="Settings page with Model Providers selected, showing Add Provider and Configured Providers with keys masked" />

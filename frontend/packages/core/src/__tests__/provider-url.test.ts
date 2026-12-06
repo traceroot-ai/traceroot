@@ -28,11 +28,15 @@ import {
 
 const fetchMock = vi.fn();
 beforeEach(() => {
+  vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
   network.dnsLookup.mockReset();
   fetchMock.mockReset().mockResolvedValue(new Response("{}"));
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("assertPublicProviderUrl", () => {
   it.each([
@@ -67,6 +71,80 @@ describe("assertPublicProviderUrl", () => {
     expect(() => assertPublicProviderUrl(url)).toThrow(InvalidProviderUrlError);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(network.dnsLookup).not.toHaveBeenCalled();
+  });
+});
+
+describe("deployment-authorized private IP endpoints", () => {
+  it.each([
+    "http://10.0.1.20:8000",
+    "http://127.0.0.1:11434",
+    "https://192.168.1.20",
+    "http://[fd12:3456::1]:8000",
+    "http://[::1]:11434",
+    "http://[::ffff:10.0.1.20]:8000",
+  ])("allows an explicitly authorized IP origin and its model paths (%s)", async (origin) => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", origin);
+    await providerFetch(`${origin}/v1/models?version=1`, {});
+    expect(fetchMock).toHaveBeenCalledWith(`${origin}/v1/models?version=1`, expect.any(Object));
+    expect(network.dnsLookup).not.toHaveBeenCalled();
+  });
+
+  it("normalizes IP origins and default ports in a comma-separated deployment list", () => {
+    vi.stubEnv(
+      "PROVIDER_ALLOWED_PRIVATE_ENDPOINTS",
+      " HTTP://10.0.1.20:80/ , http://[FD12:3456::1]:8000 ",
+    );
+    expect(() => assertPublicProviderUrl("http://10.0.1.20/v1")).not.toThrow();
+    expect(() => assertPublicProviderUrl("http://[fd12:3456::1]:8000/v1")).not.toThrow();
+  });
+
+  it.each(["https://10.0.1.20:8000/v1", "http://10.0.1.20:8001/v1", "http://10.0.1.21:8000/v1"])(
+    "does not authorize another scheme, port or IP (%s)",
+    (url) => {
+      vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "http://10.0.1.20:8000");
+      expect(() => assertPublicProviderUrl(url)).toThrow(InvalidProviderUrlError);
+    },
+  );
+
+  it.each([
+    "not a URL",
+    "10.0.1.20:8000",
+    "http://10.0.1.20:8000/v1",
+    "http://10.0.1.20:8000?region=1",
+    "http://10.0.1.20:8000#fragment",
+    "http://user:password@10.0.1.20:8000",
+    "http://10.0.1.20:8000/24",
+    "http://*.internal:8000",
+  ])("does not grant access for an invalid deployment entry (%s)", (entry) => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", entry);
+    expect(() => assertPublicProviderUrl("http://10.0.1.20:8000/v1")).toThrow(
+      InvalidProviderUrlError,
+    );
+  });
+
+  it.each([
+    "http://169.254.169.254",
+    "http://[fd00:ec2::254]",
+    "http://[fd20:ce::254]",
+    "http://[fe80::1]",
+    "http://[::ffff:169.254.169.254]",
+    "http://0.0.0.0",
+    "http://[::]",
+    "http://224.0.0.1",
+    "http://[ff02::1]",
+    "http://198.51.100.99",
+  ])("never exempts metadata or other special-use targets (%s)", (origin) => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", origin);
+    expect(() => assertPublicProviderUrl(`${origin}/secret`)).toThrow(InvalidProviderUrlError);
+  });
+
+  it("keeps DNS answers private even when their literal IP is authorized", async () => {
+    vi.stubEnv(
+      "PROVIDER_ALLOWED_PRIVATE_ENDPOINTS",
+      "http://10.0.1.20:8000,http://model.internal:8000",
+    );
+    dnsAnswers([{ address: "10.0.1.20", family: 4 }]);
+    await expect(lookupAddress()).rejects.toThrow(InvalidProviderUrlError);
   });
 });
 
