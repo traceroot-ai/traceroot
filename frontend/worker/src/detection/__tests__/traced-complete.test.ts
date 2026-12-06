@@ -49,8 +49,8 @@ const RESPONSE = {
   stopReason: "toolUse",
   model: "claude-opus-4-8-20260115",
   provider: "anthropic",
-  // pi-ai's Usage: `input` is UNCACHED input only; the prompt bulk lives in
-  // the cache buckets (Anthropic reports input_tokens exclusive of cache).
+  // pi-ai's Usage: `input` excludes cached tokens; the prompt bulk lives in
+  // the cache counts.
   usage: {
     input: 2,
     output: 45,
@@ -105,10 +105,10 @@ describe("tracedComplete inside a self-trace scope", () => {
     expect(llm.attributes["traceroot.span.type"]).toBe("LLM");
     // Response model (dated snapshot) wins over the requested id.
     expect(llm.attributes["traceroot.llm.model"]).toBe("claude-opus-4-8-20260115");
-    expect(llm.attributes["gen_ai.usage.input_tokens"]).toBe(2);
+    // Input includes cache (2 + 900 + 4100); the cache counts ride along so
+    // ingest recovers the uncached part and prices each bucket at its rate.
+    expect(llm.attributes["gen_ai.usage.input_tokens"]).toBe(5002);
     expect(llm.attributes["gen_ai.usage.output_tokens"]).toBe(45);
-    // Cache buckets ride along so the transform reconstructs GROSS input
-    // (2 + 900 + 4100) and prices each bucket at its own rate.
     expect(llm.attributes["gen_ai.usage.cache_read.input_tokens"]).toBe(900);
     expect(llm.attributes["gen_ai.usage.cache_creation.input_tokens"]).toBe(4100);
     expect(llm.attributes["gen_ai.usage.cache_creation.ephemeral_1h_input_tokens"]).toBeUndefined();
@@ -265,11 +265,37 @@ describe("tracedComplete inside a self-trace scope", () => {
     expect(llmSpans).toHaveLength(2);
   });
 
+  it("reports input with cache reads and writes included", async () => {
+    mockComplete.mockResolvedValue({
+      ...RESPONSE,
+      usage: { input: 100, output: 5, cacheRead: 80, cacheWrite: 10 },
+    });
+    await withSelfTrace(META, () => tracedComplete(MODEL as never, CTX as never, {} as never));
+
+    const llm = exporter.getFinishedSpans().find((s) => s.name.startsWith("chat"))!;
+    expect(llm.attributes["gen_ai.usage.input_tokens"]).toBe(190);
+    expect(llm.attributes["gen_ai.usage.cache_read.input_tokens"]).toBe(80);
+    expect(llm.attributes["gen_ai.usage.cache_creation.input_tokens"]).toBe(10);
+  });
+
+  it("does not add the 1-hour cache write, which is part of the cache write", async () => {
+    mockComplete.mockResolvedValue({
+      ...RESPONSE,
+      usage: { input: 100, output: 5, cacheRead: 80, cacheWrite: 10, cacheWrite1h: 6 },
+    });
+    await withSelfTrace(META, () => tracedComplete(MODEL as never, CTX as never, {} as never));
+
+    const llm = exporter.getFinishedSpans().find((s) => s.name.startsWith("chat"))!;
+    expect(llm.attributes["gen_ai.usage.input_tokens"]).toBe(190);
+    expect(llm.attributes["gen_ai.usage.cache_creation.ephemeral_1h_input_tokens"]).toBe(6);
+  });
+
   it("records partial usage (only input) without crashing", async () => {
     mockComplete.mockResolvedValue({ ...RESPONSE, usage: { input: 7 } });
     await withSelfTrace(META, () => tracedComplete(MODEL as never, CTX as never, {} as never));
 
     const llm = exporter.getFinishedSpans().find((s) => s.name.startsWith("chat"))!;
+    // No cache counts: input is reported unchanged.
     expect(llm.attributes["gen_ai.usage.input_tokens"]).toBe(7);
     expect(llm.attributes["gen_ai.usage.output_tokens"]).toBeUndefined();
     expect(llm.attributes["gen_ai.usage.cache_read.input_tokens"]).toBeUndefined();

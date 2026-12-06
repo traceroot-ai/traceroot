@@ -117,11 +117,14 @@ export async function tracedComplete(
         if (response.model) span.setAttribute("traceroot.llm.model", response.model);
         const usage = response.usage;
         if (typeof usage?.input === "number") {
-          // pi-ai's `input` is the UNCACHED input only (Anthropic reports
-          // input_tokens exclusive of cache). The cache buckets ride along as
-          // their own attributes; the transform floors the tiny uncached
-          // remainder to zero and stores gross input as the bucket sum.
-          span.setAttribute("gen_ai.usage.input_tokens", usage.input);
+          // pi-ai's `input` excludes cached tokens. Report input with cache
+          // reads and writes included: ingest subtracts the cache counts set
+          // below to recover the uncached part. `cacheWrite1h` is already
+          // part of `cacheWrite`, so it is not added again.
+          span.setAttribute(
+            "gen_ai.usage.input_tokens",
+            usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0),
+          );
         }
         if (typeof usage?.output === "number") {
           span.setAttribute("gen_ai.usage.output_tokens", usage.output);
