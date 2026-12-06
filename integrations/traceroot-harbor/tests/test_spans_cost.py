@@ -32,7 +32,9 @@ def test_case_a_total_only_counts_once_on_root(tmp_path):
         {"task": "a", "rewards": {"reward": 1}, "cost": 0.3, "traj": traj([None, None], total=0.3)},
     )
     b = build_trace(t)
-    assert b.cost_case == "A" and sum(_counted(b)) == pytest.approx(0.3)
+    assert b.cost_case == "A" and [c for c in _counted(b) if c != 0.0] == [pytest.approx(0.3)]
+    root = next(s for s in _spans(b) if not s.parent_span_id)
+    assert _get(root, COST) == pytest.approx(0.3)
     llm = [x for x in _spans(b) if _get(x, KIND) == "LLM"]
     assert llm and all(_get(x, COST) == 0.0 for x in llm)  # no list price on top of the total
 
@@ -114,3 +116,5 @@ def test_partly_costed_breakdown_pins_unpriced_steps_to_zero(tmp_path):
     )
     b = build_trace(t)
     assert sum(_counted(b)) == pytest.approx(0.3)  # 0.1 + 0 + residual 0.2
+    llm = [x for x in _spans(b) if _get(x, KIND) == "LLM"]
+    assert [_get(x, COST) for x in llm if _get(x, COST) is not None].count(0.0) >= 1
