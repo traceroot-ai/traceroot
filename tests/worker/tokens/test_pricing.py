@@ -1190,6 +1190,8 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("au.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     ("in.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     ("us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5-20260601-v1:0", "claude-opus-5-5"),
+    ("global.anthropic.claude-opus-5-5-20260601-v1:0", "claude-opus-5-5"),
     ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
     # Opus 4.8 — plain, [1m] variant, Bedrock, Vertex
     ("claude-opus-4-8", "claude-opus-4-8"),
@@ -1245,6 +1247,8 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("au.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("in.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("us.anthropic.claude-sonnet-5-5-v1:0", "claude-sonnet-5-5"),
+    ("us.anthropic.claude-sonnet-5-5-20260601-v1:0", "claude-sonnet-5-5"),
+    ("global.anthropic.claude-sonnet-5-5-20260601-v1:0", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("us.anthropic.claude-sonnet-4-6-20251015-v1:0", "claude-sonnet-4-6"),
     ("us.anthropic.claude-opus-4-6-20251015-v1:0", "claude-opus-4-6"),
