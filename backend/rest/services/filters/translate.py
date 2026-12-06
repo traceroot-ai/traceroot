@@ -274,19 +274,24 @@ SPAN_TIME_BOUND_LOOKBACK_HOURS = 1
 
 
 def _span_time_bound(params: dict) -> str:
-    """The active-window lower bound on span scans, when the list has a start date.
+    """The ``span_start_time`` bound on the pre-dedup span scan.
 
-    Bounds ``span_start_time`` at ``start_after`` minus a small lookback so a span that
-    started just before the window boundary (clock skew vs. the stored ``trace_start_time``)
-    isn't dropped, which would false-negative an otherwise-matching in-window trace. Still
-    prunes monthly partitions. Emitted only when the caller has bound ``start_after``.
+    Two modes, selected by ``params[ALERT_SPAN_WINDOW]``:
+
+    * Dashboard/start-keyed (default): a lower bound at ``start_after`` minus a
+      small lookback, so a span that started just before the window boundary
+      (clock skew vs. the stored ``trace_start_time``) isn't dropped. There is
+      deliberately no upper bound: late child spans must still be found.
+    * Alert/end-keyed (``"span_end"``): both edges of the bounded scan are on
+      ``span_start_time`` (``scan_start_time`` to ``end_before``) so the monthly
+      partitions and ``spans_no_io_by_start_time`` prune. The ``span_end_time``
+      half-open window is applied by ``_span_scan_relation`` AFTER deduplication,
+      so a newer version that moved a span out of the window suppresses its
+      stale in-window version. ``scan_start_time`` is already capped at the
+      caller's plan-retention cutoff when one applies, so the lookback cannot
+      reach data outside the permitted window.
     """
     if params.get(ALERT_SPAN_WINDOW) == "span_end":
-        # Inside the pre-dedup scan we bound only span_start_time so partitions
-        # and the start-time projection prune while every version of each span
-        # still reaches LIMIT 1 BY. The span_end_time window check runs in
-        # _span_semijoin AFTER deduplication so a replacement moving a span out
-        # of the window suppresses its stale in-window version.
         return (
             " AND span_start_time >= {scan_start_time:DateTime64(3)}"
             " AND span_start_time < {end_before:DateTime64(3)}"
@@ -299,16 +304,82 @@ def _span_time_bound(params: dict) -> str:
     return ""
 
 
+def span_relation_sql(params: dict, value_columns: Sequence[str] = ()) -> str:
+    """The deduped span relation, projecting trace_id plus ``value_columns``.
+
+    One SQL definition shared by the trace-row selector, every filter semi-join
+    and the end-keyed discovery scans: dedup ReplacingMergeTree spans to the
+    newest ``ch_update_time`` per span BEFORE any end-time/value predicate,
+    scope to the outer ``project_id`` and customer traffic, and apply
+    ``_span_time_bound``'s bounded scan. In end-keyed mode the half-open
+    ``span_end_time`` window is applied AFTER deduplication, so a newer version
+    that moved a span out of the window suppresses its stale in-window version.
+
+    Returns:
+        str: A ``SELECT trace_id [, value_columns] FROM (...)`` relation.
+    """
+    # Imported here, not at module scope: trace_reader imports this module, so a
+    # top-level import would be circular. Keeping the call means one definition
+    # of the customer-traffic rule for every scan site.
+    from rest.services.trace_reader import customer_traffic_only
+
+    end_window = params.get(ALERT_SPAN_WINDOW) == "span_end"
+    window_cols = ("span_start_time", "span_end_time") if end_window else ()
+    projection = dict.fromkeys(
+        ("project_id", "trace_id", "span_id", "source", *window_cols, *value_columns)
+    )
+    selected = ", ".join(dict.fromkeys(("trace_id", *value_columns)))
+    inner = (
+        f"SELECT {', '.join(projection)} "
+        "FROM spans "
+        f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only()}"
+        + _span_time_bound(params)
+        + " "
+        "ORDER BY ch_update_time DESC "
+        "LIMIT 1 BY project_id, trace_id, span_id"
+    )
+    if end_window:
+        inner = (
+            f"SELECT * FROM ({inner}) "
+            f"WHERE {alert_span_time_predicate(start_param='start_after', end_param='end_before')}"
+        )
+    return f"SELECT {selected} FROM ({inner})"
+
+
+def _span_scan_relation(value_columns: Sequence[str], params: dict, tail: str = "") -> str:
+    """``span_relation_sql`` plus an optional predicate/grouping on the deduped rows.
+
+    An ``IN`` sub-select must project exactly one column; ``value_columns`` are
+    for ``tail`` to read inside it, not for the outer projection.
+    """
+    relation = span_relation_sql(params, value_columns)
+    suffix = f" {tail}" if tail else ""
+    return f"SELECT trace_id FROM ({relation}{suffix})"
+
+
+def completed_span_trace_ids(params: dict) -> str:
+    """The candidate trace population: traces with a completed span in the window.
+
+    Shared by the trace-row selector and the filter semi-joins so both ask the
+    same question of the same deduped, customer-traffic, retention-bounded span
+    population. The caller must bind ``project_id``, ``start_after``,
+    ``end_before`` and, in end-keyed mode, ``scan_start_time``.
+    """
+    return f"t.trace_id IN ({_span_scan_relation((), params)})"
+
+
 def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str:
     """The one deduped span scan every span-level predicate filters through.
 
-    Written once so the safety properties are a single-site question. The inner relation
-    dedups ReplacingMergeTree spans to the latest ``ch_update_time`` version per span BEFORE
-    ``tail`` applies (like the aggregate/distinct paths), so a stale row can't match a value
-    the latest version no longer has; it is scoped to the same ``project_id`` as the outer
-    query (tenant isolation); and it carries ``_span_time_bound``'s lower bound with
-    deliberately NO upper bound (see that helper). The result keys on ``t.trace_id``, so it
-    filters the page query and the count query alike.
+    Written once so the safety properties are a single-site question. It delegates
+    the scan to ``_span_scan_relation``, which dedups ReplacingMergeTree spans to
+    the latest ``ch_update_time`` version per span BEFORE ``tail`` applies (like
+    the aggregate/distinct paths), scopes to the same ``project_id`` as the outer
+    query (tenant isolation), applies the customer-traffic guard and the bounded
+    scan (see ``_span_time_bound``), and in end-keyed mode applies the completed-
+    span window AFTER deduplication. The result keys on ``t.trace_id``, so it
+    filters the page query and the count query alike, and in alert mode it selects
+    exactly the candidate population the trace-row selector uses.
 
     Args:
         value_columns (Sequence[str]): The spans columns ``tail`` reads, projected alongside
@@ -322,25 +393,7 @@ def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str
     Returns:
         str: A ``t.trace_id IN (...)`` condition for the shared conditions list.
     """
-    # dict.fromkeys dedups with stable order: a caller's value column may repeat the
-    # structural keys or another predicate's column.
-    end_window = params.get(ALERT_SPAN_WINDOW) == "span_end"
-    window_cols = ("span_start_time", "span_end_time") if end_window else ()
-    projection = dict.fromkeys(("project_id", "trace_id", "span_id", *window_cols, *value_columns))
-    inner = (
-        f"SELECT {', '.join(projection)} "
-        "FROM spans "
-        "WHERE project_id = {project_id:String}" + _span_time_bound(params) + " "
-        "ORDER BY ch_update_time DESC "
-        "LIMIT 1 BY project_id, trace_id, span_id"
-    )
-    relation = (
-        f"SELECT * FROM ({inner}) "
-        f"WHERE {alert_span_time_predicate(start_param='start_after', end_param='end_before')}"
-        if end_window
-        else inner
-    )
-    return f"t.trace_id IN (SELECT trace_id FROM ({relation}) {tail})"
+    return f"t.trace_id IN ({_span_scan_relation(value_columns, params, tail)})"
 
 
 def _membership_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:

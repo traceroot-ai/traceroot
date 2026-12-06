@@ -67,7 +67,9 @@ Spans are stored only after they end, so a span that runs longer than the window
 
 An alert only counts spans that started no more than **1 hour** before the window's start. That bound keeps the ClickHouse scan pruned to a known set of monthly partitions; the query reads the window plus that one-hour lookback (61 minutes for a `1m` rule, 3 hours for a `2h` rule). A span that started earlier than this — even one that ends inside the window — is not counted. Use a wider rule window if you need to observe longer-running work, and note that a `2h` window still cannot count a span that started more than an hour before it began.
 
-The live preview and the Slack **View traces** link use the same end-time window and one-hour lookback as evaluation, so the number that fires is the population you can inspect.
+The live preview and the Slack **View traces** link use the same end-time window and one-hour lookback as evaluation, so the number that fires is the population you can inspect. Neither surface may reach further back than your plan's retention cutoff: when a window starts at the cutoff, the lookback is capped there rather than reading older data. A project on a limited-retention plan still sees the traces behind an alert, but their stored input/output and span aggregates only include data inside the permitted window.
+
+For the distinct user/session measures, a trace is counted when one of its spans completes in the window, even if the trace's root span started earlier. The trace lookup uses a wider 24-hour partition-pruning guard for efficiency; it is not the condition that decides whether a trace qualifies. On the public widget API, `span_end` is supported on the traces view only for `uniq(user_id)` and `uniq(session_id)`: other trace measures would describe only the spans ending in the window rather than the whole trace, so they stay on the dashboard's `span_start` basis.
 
 ## Filters
 

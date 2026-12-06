@@ -229,10 +229,12 @@ _ALERT_SPANS_BASE = f"""
 """
 
 # The trace-level distinct-count measures are trace-grain, but they still have
-# to count traces whose *spans completed* in the window. Traces are bounded by
-# the same lookback on trace_start_time (their partition key), and the INNER
-# JOIN keeps only traces with a matching span; every joined measure is computed
-# over exactly those spans, bucketed by their end time.
+# to count traces whose *spans completed* in the window. The INNER JOIN against
+# the deduped, end-time-filtered span aggregate is the semantic bound: a trace
+# qualifies only through a completed in-window span, so a root that started
+# earlier than the span lookback is still counted. trace_start_time is bounded
+# only by a WIDER efficiency guard (its partition/sort key) — never by the span
+# lookback — so old partitions stay prunable without dropping those traces.
 _ALERT_TRACES_BASE = f"""
     SELECT
         t.name AS name, t.user_id AS user_id,
@@ -253,7 +255,7 @@ _ALERT_TRACES_BASE = f"""
         WHERE project_id = {{project_id:String}}
           AND {customer_traffic_only()}
           AND {_NOT_EVALUATION}
-          AND trace_start_time >= {{scan_start_time:DateTime64(3)}}
+          AND trace_start_time >= {{trace_scan_start_time:DateTime64(3)}}
           AND trace_start_time < {{end_time:DateTime64(3)}}
         ORDER BY ch_update_time DESC
         LIMIT 1 BY project_id, trace_id

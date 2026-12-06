@@ -93,6 +93,14 @@ describe("committed registry", () => {
     expect(project.agentHiddenParams).toEqual(["trace_ttl_days"]);
     const projectProps = project.inputSchema.properties as Record<string, { type?: unknown }>;
     expect(projectProps.trace_ttl_days!.type).toEqual(["integer", "null"]);
+
+    // time_basis is a real public API/CLI parameter (the alert preview sends
+    // it), but an end-bucketing choice the agent has no guidance for. It stays
+    // in the registry schema and is hidden only from the model-facing tools.
+    const widget = REGISTRY.find((entry) => entry.name === "run_widget_query")!;
+    expect(widget.agentHiddenParams).toEqual(["time_basis"]);
+    expect(widget.bodyParams).toContain("time_basis");
+    expect((widget.inputSchema.properties as Record<string, unknown>).time_basis).toBeDefined();
   });
 
   it("generates the deletes as approval-class tools with the reason in the query", () => {

@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 from rest.services.alert_window import MAX_ALERT_SPAN_LOOKBACK
 from rest.services.filters.translate import Predicate
 from rest.services.trace_reader import TraceReaderService
+from rest.services.widget_registry import ALERT_REGISTRY
 
 START = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
 END = START + timedelta(minutes=1)
@@ -238,3 +239,114 @@ def test_router_threads_end_basis_to_label_resolution_and_omits_default_basis(mo
     finally:
         traces_mod.get_trace_reader_service = original
         app.dependency_overrides.clear()
+
+
+# --- Retention security: the lookback cannot read past the plan cutoff -------
+
+
+def test_retention_cutoff_caps_the_scan_the_payload_and_the_aggregates():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START,  # already clamped by the router
+        end_before=END,
+        span_time_basis="span_end",
+        retention_cutoff=START,
+    )
+    page_sql, count_sql = _sqls(svc)
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+
+    # The lookback stops at the cutoff instead of reaching one hour before it.
+    assert params["scan_start_time"] == START.replace(tzinfo=None)
+    assert params["retention_cutoff"] == START.replace(tzinfo=None)
+    assert params["scan_start_time"] != START.replace(tzinfo=None) - MAX_ALERT_SPAN_LOOKBACK
+
+    # The old trace row still qualifies (correct alert population), but its
+    # input/output/metadata are withheld from a reader with finite retention.
+    assert "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.input, NULL)" in page_sql
+    assert "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.output, NULL)" in page_sql
+    assert "t.metadata_map, map()) AS metadata_map" in page_sql
+
+    # Every aggregate subquery is bounded by the same floor: no pre-cutoff span
+    # can contribute a count, duration, token total or cost to the list row.
+    assert "AND trace_id IN (SELECT trace_id FROM page)" in page_sql
+    assert page_sql.count("span_start_time >= {scan_start_time:DateTime64(3)}") >= 3
+    assert "span_start_time >= {scan_start_time:DateTime64(3)}" in count_sql
+
+
+def test_retention_cutoff_does_not_affect_ordinary_trace_lists():
+    svc = _service()
+    svc.list_traces(project_id="p1", start_after=START, end_before=END, retention_cutoff=START)
+    page_sql = _sqls(svc)[0]
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+    assert "scan_start_time" not in params
+    assert "retention_cutoff" not in params
+    assert "if(t.trace_start_time" not in page_sql
+    assert "t.input" in page_sql
+
+
+def test_non_utc_window_binds_naive_utc_with_millisecond_precision():
+    from datetime import timedelta as _td
+    from datetime import timezone as _tz
+
+    aware_start = START.astimezone(_tz(_td(hours=5, minutes=30))).replace(microsecond=125_000)
+    aware_end = END.astimezone(_tz(_td(hours=-7))).replace(microsecond=125_000)
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=aware_start,
+        end_before=aware_end,
+        span_time_basis="span_end",
+        retention_cutoff=aware_start - _td(hours=2),
+    )
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+    assert params["start_after"] == START.replace(microsecond=125_000, tzinfo=None)
+    assert params["end_before"] == END.replace(microsecond=125_000, tzinfo=None)
+    assert params["scan_start_time"] == (START - MAX_ALERT_SPAN_LOOKBACK).replace(
+        microsecond=125_000, tzinfo=None
+    )
+    for key in ("start_after", "end_before", "scan_start_time", "retention_cutoff"):
+        assert params[key].tzinfo is None
+        assert params[key].microsecond == 125_000
+
+
+# --- The trace-row selector and filter semi-joins share one population ------
+
+
+def test_trace_selector_and_filter_semi_joins_use_the_same_candidate_relation():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START,
+        end_before=END,
+        filters=[Predicate(field="model_name", op="in", value=["gpt-4"])],
+        span_time_basis="span_end",
+    )
+    page_sql = _sqls(svc)[0]
+    # Both semi-joins are built from _span_scan_relation: identical dedup-then-
+    # end-time shape, identical customer-traffic and scan bounds. The filter's
+    # only difference is the extra value column it projects for its predicate.
+    dedup = "ORDER BY ch_update_time DESC LIMIT 1 BY project_id, trace_id, span_id"
+    end_pred = "WHERE span_end_time >= {start_after:DateTime64(3)}"
+    scan_bound = "span_start_time >= {scan_start_time:DateTime64(3)}"
+    assert page_sql.count(dedup) >= 2
+    assert page_sql.count(end_pred) >= 2
+    assert page_sql.count(scan_bound) >= 3  # selector, filter, and aggregate
+    assert page_sql.count("source = 'user'") >= 2
+    first_dedup = page_sql.index(dedup)
+    first_end = page_sql.index(end_pred, first_dedup)
+    second_dedup = page_sql.index(dedup, first_end)
+    assert first_dedup < first_end < second_dedup < page_sql.index(end_pred, second_dedup)
+    assert page_sql.index("model_name IN") > page_sql.index(end_pred, second_dedup)
+
+
+# --- Trace-level alert base is bounded by qualifying spans ------------------
+
+
+def test_trace_level_base_uses_a_wider_efficiency_guard_not_the_span_lookback():
+    base = ALERT_REGISTRY["traces"].base_sql
+    assert "trace_start_time >= {trace_scan_start_time:DateTime64(3)}" in base
+    assert "trace_start_time >= {scan_start_time:DateTime64(3)}" not in base
+    assert "INNER JOIN" in base  # only traces with a qualifying span qualify
+    assert "span_end_time >= {start_time:DateTime64(3)}" in base
+    assert "source = 'user'" in base

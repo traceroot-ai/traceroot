@@ -157,7 +157,10 @@ class WidgetQueryRequest(_StrictModel):
         description=(
             "span_start (default) buckets spans by their start time, as dashboards do. "
             "span_end buckets by end time with a bounded start-time scan lookback, "
-            "matching alert evaluation and its live preview."
+            "matching alert evaluation and its live preview. On the traces view only "
+            "uniq(user_id) and uniq(session_id) are supported with span_end: other "
+            "trace measures describe only spans ending in the window, not the whole "
+            "trace, and are refused."
         ),
     )
 

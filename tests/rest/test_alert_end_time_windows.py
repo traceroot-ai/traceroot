@@ -7,15 +7,18 @@ pin the new population: end time in the half-open window, start time bounded by
 an explicit one-hour lookback that keeps ClickHouse partitions prunable.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
 
 from rest.schemas.dashboards import WidgetDisplay, WidgetFilter, WidgetMetric, WidgetSpec
 from rest.services.alert_window import (
     MAX_ALERT_SPAN_LOOKBACK,
+    MAX_ALERT_TRACE_LOOKBACK,
     alert_scan_start,
     alert_span_time_predicate,
 )
-from rest.services.widget_query import compile_widget_query, run_widget_query
+from rest.services.widget_query import WidgetSpecError, compile_widget_query, run_widget_query
 
 START = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
 END = START + timedelta(minutes=1)
@@ -214,3 +217,147 @@ def test_the_original_start_keyed_selection_missed_the_same_long_span():
     new = _in_alert_window((ended, started))
     assert old is False
     assert new is True
+
+
+# --- Retention: the lookback never reaches before the plan cutoff ------------
+
+
+@pytest.mark.parametrize(
+    ("window_start", "cutoff", "expected_scan"),
+    [
+        # Window starts after the cutoff: the full documented lookback applies.
+        (START, START - timedelta(hours=2), START - timedelta(hours=1)),
+        # Window starts exactly at the cutoff: no lookback below it.
+        (START, START, START),
+        # Window start was clamped to the cutoff of a restricted plan.
+        (START - timedelta(days=30), START, START),
+        # An aware cutoff only 1.5h back still leaves an hour of lookback.
+        (
+            START,
+            (START - timedelta(hours=1, minutes=30)).replace(tzinfo=UTC),
+            START - timedelta(hours=1),
+        ),
+    ],
+)
+def test_retention_cutoff_caps_the_alert_scan_but_keeps_the_lookback_inside_it(
+    window_start, cutoff, expected_scan
+):
+    end = window_start + timedelta(minutes=1)
+    _, params = compile_widget_query(
+        _spec(),
+        "proj",
+        window_start,
+        end,
+        time_basis="span_end",
+        retention_cutoff=cutoff,
+    )
+    assert params["scan_start_time"] == expected_scan.replace(tzinfo=None)
+    assert params["start_time"] == window_start.replace(tzinfo=None)
+
+
+def test_retention_does_not_change_ordinary_dashboard_queries():
+    _, params = compile_widget_query(
+        _spec(), "proj", START, END, time_basis="span_start", retention_cutoff=START
+    )
+    assert "scan_start_time" not in params
+    assert params["start_time"] == START.replace(tzinfo=None)
+
+
+def test_run_widget_query_threads_the_retention_cutoff(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        "rest.services.widget_query.get_clickhouse_client",
+        lambda: type(
+            "C",
+            (),
+            {
+                "query": lambda self, sql, parameters=None, settings=None: (
+                    seen.update(params=parameters)
+                    or type("R", (), {"column_names": [], "result_rows": []})()
+                )
+            },
+        )(),
+    )
+    run_widget_query(_spec(), "proj", START, END, time_basis="span_end", retention_cutoff=START)
+    assert seen["params"]["scan_start_time"] == START.replace(tzinfo=None)
+
+
+# --- The public API does not offer misleading trace measures on span_end ----
+
+
+@pytest.mark.parametrize(
+    ("measure", "agg"),
+    [("duration_ms", "max"), ("cost", "sum"), ("error_count", "sum"), ("count", "count")],
+)
+def test_span_end_on_traces_refuses_measures_that_would_only_count_window_spans(measure, agg):
+    with pytest.raises(WidgetSpecError, match="uniq\\(user_id\\)"):
+        compile_widget_query(
+            _spec(view="traces", measure=measure, agg=agg),
+            "proj",
+            START,
+            END,
+            time_basis="span_end",
+        )
+
+
+def test_span_end_on_traces_refuses_filters():
+    spec = _spec(view="traces", measure="user_id", agg="uniq")
+    spec.filters.append(
+        WidgetFilter.model_validate({"field": "status", "op": "=", "value": "ERROR"})
+    )
+    with pytest.raises(WidgetSpecError, match="does not support filters"):
+        compile_widget_query(spec, "proj", START, END, time_basis="span_end")
+
+
+def test_span_end_still_supports_the_alert_distinct_counts_and_span_measures():
+    for measure in ("user_id", "session_id"):
+        _, params = compile_widget_query(
+            _spec(view="traces", measure=measure, agg="uniq"),
+            "proj",
+            START,
+            END,
+            time_basis="span_end",
+        )
+        # The trace relation has a WIDER efficiency guard; the span relation
+        # keeps the documented one-hour lookback. Neither is the other.
+        assert params["scan_start_time"] == START.replace(tzinfo=None) - MAX_ALERT_SPAN_LOOKBACK
+        assert (
+            params["trace_scan_start_time"] == START.replace(tzinfo=None) - MAX_ALERT_TRACE_LOOKBACK
+        )
+    sql, _ = compile_widget_query(
+        _spec(view="spans", measure="duration_ms", agg="max"),
+        "proj",
+        START,
+        END,
+        time_basis="span_end",
+    )
+    assert "span_end_time >= {start_time:DateTime64(3)}" in sql
+
+
+# --- UTC instants, millisecond precision, exact boundaries ------------------
+
+
+def test_non_utc_inputs_bind_as_naive_utc_instants_with_millisecond_precision():
+    # +05:30 and -07:00 offsets describe the same instants as the UTC window;
+    # the values bound to ClickHouse must be UTC naive, never the local wall time.
+    started = datetime(2026, 7, 1, 17, 30, 0, 250_000, tzinfo=UTC)
+    offset_start = started.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    ended = datetime(2026, 7, 1, 17, 31, 0, 250_000, tzinfo=UTC)
+    offset_end = ended.astimezone(timezone(timedelta(hours=-7)))
+    _, params = compile_widget_query(
+        _spec(), "proj", offset_start, offset_end, time_basis="span_end"
+    )
+    assert params["start_time"] == started.replace(tzinfo=None)
+    assert params["end_time"] == ended.replace(tzinfo=None)
+    assert params["scan_start_time"] == (started - MAX_ALERT_SPAN_LOOKBACK).replace(tzinfo=None)
+    for key in ("start_time", "end_time", "scan_start_time"):
+        assert params[key].tzinfo is None
+        assert params[key].microsecond == 250_000  # DateTime64(3) precision retained
+
+
+def test_exact_window_boundaries_survive_utc_normalization():
+    _, params = compile_widget_query(
+        _spec(), "proj", START, END, time_basis="span_end", include_row_count=True
+    )
+    assert params["start_time"] == datetime(2026, 7, 1, 12, 0, 0)
+    assert params["end_time"] == datetime(2026, 7, 1, 12, 1, 0)

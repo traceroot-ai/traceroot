@@ -19,14 +19,34 @@ from datetime import datetime, timedelta
 # adds to a window: a 1m rule reads 61 minutes, a 2h rule reads 3 hours.
 MAX_ALERT_SPAN_LOOKBACK = timedelta(hours=1)
 
-# Presence of this key in a trace-list parameter map switches its span scans to
-# the alert's end-keyed window. It is set only by the alert trace-link path.
+# A trace's root span can start well before the spans that complete inside an
+# alert window. The trace-level relation is keyed by the QUALIFYING SPANS (an
+# inner join), but `traces` is partitioned by month and sorted by
+# (project_id, trace_start_time, trace_id), so it still needs a time guard to
+# prune partitions. This wider guard is only an efficiency bound — never the
+# semantic qualifier — and is documented as a limitation alongside the span
+# lookback. 24h covers traces that run across a day boundary without turning
+# the lookup into an all-history project scan.
+MAX_ALERT_TRACE_LOOKBACK = timedelta(hours=24)
+
+# When this key is set to "span_end" in a trace-list parameter map, the span
+# scans use the alert's end-keyed window. The Slack alert trace link sets it,
+# and GET /projects/{id}/traces also accepts span_time_basis=span_end directly.
 ALERT_SPAN_WINDOW = "span_time_basis"
 
 
 def alert_scan_start(window_start: datetime) -> datetime:
     """The bounded lower start-time bound for one alert window."""
     return window_start - MAX_ALERT_SPAN_LOOKBACK
+
+
+def alert_trace_scan_start(window_start: datetime) -> datetime:
+    """The efficiency guard for the trace relation of an end-keyed window.
+
+    Only the span relation decides whether a trace qualifies; this wider bound
+    exists so the monthly partitions of `traces` can be pruned.
+    """
+    return window_start - MAX_ALERT_TRACE_LOOKBACK
 
 
 def alert_span_time_predicate(

@@ -308,6 +308,7 @@ export default function TracesPage() {
                 onFiltersChange={updateFilters}
                 startAfter={queryOptions.start_after}
                 endBefore={queryOptions.end_before}
+                spanTimeBasis={spanTimeBasis}
               />
             }
             dateFilter={state.dateFilter}
