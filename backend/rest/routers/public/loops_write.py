@@ -3,6 +3,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
+from pydantic import ValidationError
 
 from rest.rate_limit import (
     BUCKET_WRITE,
@@ -11,11 +12,7 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.loop_read_common import (
-    _MALFORMED,
-    loop_detail_from_internal,
-    loop_run_from_internal,
-)
+from rest.routers.loop_read_common import loop_detail_from_internal, loop_run_from_internal
 from rest.routers.public.account_write import (
     _NAME_CONFLICT_RESPONSES,
     _WRITE_ERROR_RESPONSES,
@@ -32,11 +29,11 @@ from rest.routers.public.account_write import (
 )
 from rest.routers.public.deps import AccountStampedAuth
 from rest.schemas.eval import ErrorResponse
-from rest.schemas.public import LoopSchedule
 from rest.schemas.public_write import (
     CreateLoopRequest,
     CreateLoopResponse,
     DeleteLoopResponse,
+    LoopScheduleRequest,
     LoopStatusRequest,
     RunLoopRequest,
     RunLoopResponse,
@@ -47,7 +44,7 @@ from rest.schemas.public_write import (
 router = APIRouter(prefix="/public", tags=["Loops"])
 
 
-def _schedule_body(schedule: LoopSchedule) -> dict[str, Any]:
+def _schedule_body(schedule: LoopScheduleRequest) -> dict[str, Any]:
     """Map a schedule to the write service's camelCase shape (only the kind's keys)."""
     return {_camel(name): value for name, value in schedule.model_dump(exclude_none=True).items()}
 
@@ -60,7 +57,7 @@ def _loop_update_response(data: dict[str, Any]) -> UpdateLoopResponse:
             changed=data["changed"],
             loop=loop_detail_from_internal(data["loop"]),
         )
-    except _MALFORMED as e:
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
         raise _write_service_error() from e
 
 
@@ -109,7 +106,7 @@ async def create_loop(
         return CreateLoopResponse(
             created=data["created"], loop=loop_detail_from_internal(data["loop"])
         )
-    except _MALFORMED as e:
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
         raise _write_service_error() from e
 
 
@@ -193,7 +190,7 @@ async def delete_loop(
         return DeleteLoopResponse(
             deleted=data["deleted"], reason=data["reason"], loop=_deleted(data["loop"])
         )
-    except _MALFORMED as e:
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
         raise _write_service_error() from e
 
 
@@ -232,5 +229,5 @@ async def run_loop(
     )
     try:
         return RunLoopResponse(created=data["created"], run=loop_run_from_internal(data["run"]))
-    except _MALFORMED as e:
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
         raise _write_service_error() from e

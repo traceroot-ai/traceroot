@@ -45,6 +45,9 @@ from rest.services.filters.translate import MAX_FILTERS, MAX_KEY_LENGTH, MAX_VAL
 # above any legitimate widget spec, display config, or detector schema.
 MAX_JSON_PAYLOAD_BYTES = 32 * 1024
 
+# Who pays for a model call: the platform or the caller's own key.
+ModelSource = Literal["system", "byok"]
+
 
 def _require_encodable_json(value: Any) -> Any:
     """Reject payloads no strict JSON encoder can serialize, and bound size.
@@ -459,6 +462,14 @@ class CreateAlertResponse(BaseModel):
     alert: AlertDetail
 
 
+# The fields each schedule kind uses (frontend/packages/core/src/loops/schedule.ts).
+_LOOP_SCHEDULE_FIELDS = {
+    "interval": ("interval_hours",),
+    "daily": ("hour", "timezone"),
+    "weekly": ("weekday", "hour", "timezone"),
+}
+
+
 class LoopScheduleRequest(LoopSchedule):
     """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone."""
 
@@ -478,6 +489,18 @@ class LoopScheduleRequest(LoopSchedule):
         None, description="IANA timezone name; required when kind is daily or weekly"
     )
 
+    @model_validator(mode="after")
+    def _fields_match_kind(self) -> "LoopScheduleRequest":
+        """Require the fields the kind uses and refuse the others."""
+        used = _LOOP_SCHEDULE_FIELDS[self.kind]
+        for name in ("interval_hours", "hour", "weekday", "timezone"):
+            value = getattr(self, name)
+            if name in used and value is None:
+                raise ValueError(f"{name} is required when kind is {self.kind}")
+            if name not in used and value is not None:
+                raise ValueError(f"{name} is not allowed when kind is {self.kind}")
+        return self
+
 
 class CreateLoopRequest(BaseModel):
     """Body for creating a Loop in a project."""
@@ -494,7 +517,7 @@ class CreateLoopRequest(BaseModel):
     )
     model: str | None = None
     provider: str | None = None
-    source: Literal["system", "byok"] | None = None
+    source: ModelSource | None = None
 
 
 class CreateLoopResponse(BaseModel):
@@ -572,7 +595,7 @@ class UpdateDetectorRequest(_UpdateRequest):
             "metadata takes =, contains."
         ),
     )
-    detection_source: Literal["system", "byok"] | None | MISSING = MISSING
+    detection_source: ModelSource | None | MISSING = MISSING
     detection_model: str | None | MISSING = MISSING
     detection_provider: str | None | MISSING = MISSING
 
@@ -649,7 +672,7 @@ class UpdateLoopRequest(_UpdateRequest):
     lookback_hours: int | MISSING = MISSING
     model: str | None | MISSING = MISSING
     provider: str | None | MISSING = MISSING
-    source: Literal["system", "byok"] | None | MISSING = MISSING
+    source: ModelSource | None | MISSING = MISSING
 
 
 class LoopStatusRequest(_UpdateRequest):

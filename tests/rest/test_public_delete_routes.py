@@ -1,11 +1,11 @@
-"""Integration tests for the public DELETE routes (six resources).
+"""Integration tests for the public DELETE routes (seven resources).
 
 Same harness as the create and update tests: the REAL account-scope dependency
 plus the write-path liveness dependency, internal routes mocked with ``respx``.
 Deletes take their tenancy and the required ``reason`` as query parameters
 (a DELETE body is legal but poorly supported by tooling) and forward them to
 the internal route as a JSON body beside the actor envelope. The tests pin
-that body, the one response shape shared by all six, the 422 surface (a
+that body, the one response shape shared by all seven, the 422 surface (a
 missing, blank, or oversized reason; missing tenancy; the workspace's typed
 name), and service-message parity on passthrough errors.
 """
@@ -114,6 +114,12 @@ _DELETE_ROUTES = [
             "pageCleared": True,
             "alert": {"id": "alr-1", "name": "P99 latency"},
         },
+    ),
+    (
+        "/loops/loop-1",
+        {"project_id": "proj-1", "reason": REASON},
+        f"{INTERNAL}/loops/loop-1",
+        {"deleted": True, "reason": REASON, "loop": {"id": "loop-1", "name": "Nightly triage"}},
     ),
 ]
 
@@ -259,6 +265,22 @@ def test_delete_alert_without_a_page_reports_false():
 
 
 @respx.mock
+def test_delete_loop_forwards_project_tenancy():
+    _mock_account_auth()
+    write = _mock_delete(f"{INTERNAL}/loops/loop-1", _DELETE_ROUTES[6][3])
+
+    resp = _delete("/loops/loop-1", {"project_id": "proj-1", "reason": REASON})
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "deleted": True,
+        "reason": REASON,
+        "loop": {"id": "loop-1", "name": "Nightly triage"},
+    }
+    assert _sent(write) == PROJECT_ENVELOPE
+
+
+@respx.mock
 def test_delete_echoes_the_reason_the_service_recorded():
     """The public ``reason`` is the one the audit row holds (the service's
     echo), not the raw query string."""
@@ -314,7 +336,8 @@ def test_delete_reason_at_the_bounds_is_accepted():
 
 @respx.mock
 @pytest.mark.parametrize(
-    "path", ["/detectors/det-1", "/dashboards/dash-1", "/widgets/wid-1", "/alerts/alr-1"]
+    "path",
+    ["/detectors/det-1", "/dashboards/dash-1", "/widgets/wid-1", "/alerts/alr-1", "/loops/loop-1"],
 )
 def test_project_scoped_delete_requires_project_id(path):
     _mock_account_auth()

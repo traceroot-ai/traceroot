@@ -1,7 +1,5 @@
 """Public read API for Loops, their runs and the project's Loop memory."""
 
-from typing import Literal
-
 from fastapi import APIRouter, Query, Request, Response
 
 from rest.rate_limit import (
@@ -22,23 +20,11 @@ from rest.routers.public.deps import DualStampedAuth
 from rest.schemas.public import (
     LoopDetail,
     LoopRun,
+    LoopRunStatus,
     PublicLoopListResponse,
     PublicLoopMemoryResponse,
     PublicLoopRunListResponse,
 )
-
-# Mirrors LOOP_RUN_STATUSES in frontend/packages/core/src/loops/contracts.ts.
-LoopRunStatus = Literal[
-    "pending",
-    "running",
-    "succeeded",
-    "quiet",
-    "failed",
-    "timed_out",
-    "skipped_blocked",
-    "skipped_paused",
-    "skipped_no_traces",
-]
 
 router = APIRouter(prefix="/public", tags=["Loops"])
 

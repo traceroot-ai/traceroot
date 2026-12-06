@@ -3,7 +3,6 @@
 import logging
 from typing import Any
 
-from fastapi import HTTPException
 from pydantic import ValidationError
 
 from rest.routers.internal_read_proxy import post_internal_read, service_error
@@ -28,14 +27,6 @@ _SERVICE = "Loop"
 _LOOPS_PATH = "/api/internal/project-loops"
 _RUNS_PATH = "/api/internal/project-loop-runs"
 _MEMORY_PATH = "/api/internal/project-loop-memory"
-
-# Everything a malformed upstream item can raise while being mapped.
-_MALFORMED = (KeyError, TypeError, ValidationError, AttributeError)
-
-
-def _loop_service_error() -> HTTPException:
-    """Build the controlled 503 for an ambiguous Loop service response."""
-    return service_error(_SERVICE)
 
 
 def loop_run_from_internal(run: Any) -> LoopRun:
@@ -120,7 +111,7 @@ async def list_loops_page(
     meta = data.get("meta")
     if not isinstance(loops, list) or not isinstance(meta, dict):
         logger.error("Loop service returned a malformed listing body")
-        raise _loop_service_error()
+        raise service_error(_SERVICE)
     try:
         capacity = meta["capacity"]
         return PublicLoopListResponse(
@@ -132,8 +123,8 @@ async def list_loops_page(
                 capacity=LoopCapacity(used=capacity["used"], max=capacity["max"]),
             ),
         )
-    except _MALFORMED as e:
-        raise _loop_service_error() from e
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
+        raise service_error(_SERVICE) from e
 
 
 async def get_loop_detail(project_id: str, loop_id: str) -> LoopDetail:
@@ -143,8 +134,8 @@ async def get_loop_detail(project_id: str, loop_id: str) -> LoopDetail:
     )
     try:
         return loop_detail_from_internal(data["loop"])
-    except _MALFORMED as e:
-        raise _loop_service_error() from e
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
+        raise service_error(_SERVICE) from e
 
 
 async def list_loop_runs_page(
@@ -171,14 +162,14 @@ async def list_loop_runs_page(
     meta = data.get("meta")
     if not isinstance(runs, list) or not isinstance(meta, dict):
         logger.error("Loop service returned a malformed run listing body")
-        raise _loop_service_error()
+        raise service_error(_SERVICE)
     try:
         return PublicLoopRunListResponse(
             data=[loop_run_from_internal(run) for run in runs],
             meta=PaginationMeta(page=meta["page"], limit=meta["limit"], total=meta["total"]),
         )
-    except _MALFORMED as e:
-        raise _loop_service_error() from e
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
+        raise service_error(_SERVICE) from e
 
 
 async def get_loop_run_detail(project_id: str, loop_id: str, run_id: str) -> LoopRun:
@@ -190,8 +181,8 @@ async def get_loop_run_detail(project_id: str, loop_id: str, run_id: str) -> Loo
     )
     try:
         return loop_run_from_internal(data["run"])
-    except _MALFORMED as e:
-        raise _loop_service_error() from e
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
+        raise service_error(_SERVICE) from e
 
 
 async def list_loop_memory_notes(
@@ -206,7 +197,7 @@ async def list_loop_memory_notes(
     notes = data.get("notes")
     if not isinstance(notes, list):
         logger.error("Loop service returned a malformed memory body")
-        raise _loop_service_error()
+        raise service_error(_SERVICE)
     try:
         return PublicLoopMemoryResponse(
             data=[
@@ -224,5 +215,5 @@ async def list_loop_memory_notes(
                 for note in notes
             ]
         )
-    except _MALFORMED as e:
-        raise _loop_service_error() from e
+    except (KeyError, TypeError, ValidationError, AttributeError) as e:
+        raise service_error(_SERVICE) from e

@@ -3701,6 +3701,17 @@
             "title": "Started At"
           },
           "status": {
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "quiet",
+              "failed",
+              "timed_out",
+              "skipped_blocked",
+              "skipped_paused",
+              "skipped_no_traces"
+            ],
             "title": "Status",
             "type": "string"
           },

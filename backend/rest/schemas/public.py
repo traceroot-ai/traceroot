@@ -648,12 +648,18 @@ class PublicAlertListResponse(BaseModel):
 
 # ── loops ───────────────────────────────────────────────────────────────
 
-# The fields each schedule kind uses (frontend/packages/core/src/loops/schedule.ts).
-_LOOP_SCHEDULE_FIELDS = {
-    "interval": ("interval_hours",),
-    "daily": ("hour", "timezone"),
-    "weekly": ("weekday", "hour", "timezone"),
-}
+# Mirrors LOOP_RUN_STATUSES in frontend/packages/core/src/loops/contracts.ts (parity-tested).
+LoopRunStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "quiet",
+    "failed",
+    "timed_out",
+    "skipped_blocked",
+    "skipped_paused",
+    "skipped_no_traces",
+]
 
 
 class LoopSchedule(BaseModel):
@@ -667,18 +673,6 @@ class LoopSchedule(BaseModel):
     hour: int | None = None
     weekday: int | None = None
     timezone: str | None = None
-
-    @model_validator(mode="after")
-    def _fields_match_kind(self) -> "LoopSchedule":
-        """Require the fields the kind uses and refuse the others."""
-        used = _LOOP_SCHEDULE_FIELDS[self.kind]
-        for name in ("interval_hours", "hour", "weekday", "timezone"):
-            value = getattr(self, name)
-            if name in used and value is None:
-                raise ValueError(f"{name} is required when kind is {self.kind}")
-            if name not in used and value is not None:
-                raise ValueError(f"{name} is not allowed when kind is {self.kind}")
-        return self
 
 
 class LoopRunModel(BaseModel):
@@ -697,7 +691,7 @@ class LoopRun(BaseModel):
     seq: int
     trigger: str
     slot_at: datetime | None
-    status: str
+    status: LoopRunStatus
     attempts: int
     started_at: datetime | None
     finished_at: datetime | None
