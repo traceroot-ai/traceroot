@@ -1155,7 +1155,6 @@ class TestInternalTraceIngest:
         assert resp.status_code == 200
         assert mock_ch.insert_spans_batch.called
 
-
     @pytest.mark.parametrize("path", [URL, AGENT_URL])
     def test_rejects_request_body_over_byte_cap(
         self, path, client, secret, mock_ch, monkeypatch
