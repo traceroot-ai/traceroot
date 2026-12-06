@@ -28,7 +28,7 @@ def classify(trial: Trial) -> str:
     """Name the reward state of a trial."""
     if trial.rewards and trial.reward_valid:
         return VALID
-    if trial.rewards:
+    if trial.rewards or trial.rewards_unusable:
         return INVALID  # rewards were written but Harbor's error policy says do not trust them
     if trial.exceptions and not set(trial.exception_types) <= MISSING_REWARD_EXCEPTIONS:
         return ERRORED
@@ -67,14 +67,16 @@ def map_trial(trial: Trial, scorer_names: list[str]) -> MappedResult:
         # A valid reward is a measurement; pass/fail needs a threshold Harbor does not define.
         return MappedResult(state, "not_scored", None, scores)
     if state == INVALID:
-        assert trial.rewards is not None
+        reason = ", ".join(trial.exception_types) or (
+            "non-numeric reward" if trial.rewards_unusable else "policy"
+        )
         scores = [
             {
                 "scorer_name": k,
                 "scorer_version": SCORER_VERSION,
-                "error": f"invalid_reward: {', '.join(trial.exception_types) or 'policy'}",
+                "error": f"invalid_reward: {reason}",
             }
-            for k in trial.rewards
+            for k in (trial.rewards or scorer_names)
         ]
         return MappedResult(state, "errored", error, scores)
     if state == ERRORED:
@@ -84,7 +86,7 @@ def map_trial(trial: Trial, scorer_names: list[str]) -> MappedResult:
                 "scorer_version": SCORER_VERSION,
                 "error": f"no reward: {error}"[:4900],
             }
-            for k in (scorer_names or ["reward"])
+            for k in scorer_names
         ]
         return MappedResult(state, "errored", error, scores)
-    return MappedResult(state, "not_scored", None, [])
+    return MappedResult(state, "not_scored", error, [])

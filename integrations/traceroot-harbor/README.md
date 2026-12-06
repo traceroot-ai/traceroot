@@ -33,10 +33,14 @@ Ids are pure functions of what Harbor recorded, never of directory names or impo
 
 * dataset: Harbor dataset name and resolved version; the dataset version is published once with an
   idempotency key over the task set and task digests, and a run always pins an explicit version.
-* case: the task's identity from `lock.json` (name, type, git url and commit), falling back to name
-  and checksum.
-* run: one per (job id, dataset, agent, model).
-* result: the case id, plus `~<8 hex of the trial UUID>` when the job takes more than one sample per task.
+* case: the task's identity from `lock.json` (name, type, git url and commit). Without a lock the
+  identity is the task name together with its recorded checksum, so two revisions of a lockless
+  task become two cases.
+* run: one per (job id, dataset and resolved version, agent, agent version, model, agent config).
+  The job id is Harbor's recorded id; a job with neither `result.json` id nor `config.json` job name
+  falls back to the directory name, and then renaming the directory makes a new run.
+* result: the case id, plus `~<suffix>` when the job takes more than one sample per task. The suffix
+  is the first 8 hex characters of `sha256(JSON(["trial", trial_uuid]))` (compact JSON, no spaces).
 * trace: first 16 bytes of sha256 of the trial UUID. Span times come from Harbor's timestamps.
 
 ## Rewards
@@ -59,7 +63,7 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
   it retries. The job's retry count and the spend on discarded attempts are recorded in run metadata.
 * The public API returns run summaries only, so score-to-trial attribution cannot be proven from it
-  alone for a cloud project. `tests/e2e` proves it on the local stack with a direct database read.
+  alone for a cloud project. `tests/e2e` (see the second stacked change) proves it on the local stack with a direct database read.
 
 ## Acceptance tests
 

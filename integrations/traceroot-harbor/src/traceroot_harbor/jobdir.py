@@ -4,6 +4,7 @@ becomes a recorded warning instead of a crash."""
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,8 @@ class Trial:
     trajectory: dict[str, Any] | None
     subagent_trajectories: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # A reward map was recorded but none of its values is a number.
+    rewards_unusable: bool = False
 
     @property
     def exception_types(self) -> list[str]:
@@ -76,7 +79,7 @@ class Job:
 
     @property
     def stats(self) -> dict[str, Any]:
-        return self.result.get("stats") or {}
+        return _obj(self.result.get("stats"))
 
     @property
     def n_retries(self) -> int:
@@ -108,7 +111,13 @@ def parse_time(value: Any) -> datetime | None:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _obj(value: Any) -> dict[str, Any]:
+    """The value when it is a JSON object, else an empty dict (schema drift is tolerated)."""
+    return value if isinstance(value, dict) else {}
 
 
 def _int(value: Any) -> int | None:
@@ -187,11 +196,11 @@ def _task_lock_for(
     if own.is_file():
         try:
             data = json.loads(own.read_text(encoding="utf-8"))
-            if isinstance(data.get("task"), dict):
+            if isinstance(data, dict) and isinstance(data.get("task"), dict):
                 return dict(data["task"])
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
-    for idx, entry in enumerate((job_lock or {}).get("trials") or []):
+    for idx, entry in enumerate(_obj(job_lock).get("trials") or []):
         task = entry.get("task") if isinstance(entry, dict) else None
         if idx not in used and isinstance(task, dict) and task.get("name") == task_name:
             used.add(idx)
@@ -206,18 +215,24 @@ def _trial_from(
     uuid = str(raw.get("id") or "")
     if not uuid:
         raise JobReadError(f"{trial_dir}: trial result has no id")
-    agent_info = raw.get("agent_info") or {}
-    model_info = agent_info.get("model_info") or {}
+    for key in ("agent_info", "verifier_result", "config"):
+        if raw.get(key) is not None and not isinstance(raw[key], dict):
+            warnings.append(f"{key} is not an object and was ignored")
+    agent_info = _obj(raw.get("agent_info"))
+    model_info = _obj(agent_info.get("model_info"))
     model = model_info.get("name")
     if model and model_info.get("provider"):
         model = f"{model_info['provider']}/{model}"
-    verifier = raw.get("verifier_result") or {}
+    verifier = _obj(raw.get("verifier_result"))
     rewards_raw = verifier.get("rewards")
     rewards: dict[str, float] | None = None
+    rewards_unusable = False
     if isinstance(rewards_raw, dict) and rewards_raw:
-        rewards = {k: float(v) for k, v in rewards_raw.items() if _number(v) is not None}
-        if len(rewards) != len(rewards_raw):
-            warnings.append("some reward values are not numbers and were left out")
+        numeric = {k: n for k, v in rewards_raw.items() if (n := _number(v)) is not None}
+        if len(numeric) != len(rewards_raw):
+            warnings.append("some reward values are not finite numbers and were left out")
+        rewards = numeric or None
+        rewards_unusable = not numeric
     exceptions = _recorded_exceptions(raw)
     if "reward_valid" in raw:
         reward_valid = bool(raw["reward_valid"])
@@ -226,7 +241,7 @@ def _trial_from(
         warnings.append("result has no reward_valid; validity inferred from exceptions")
     cost, n_in, n_cache, n_out = _agent_totals(raw)
     trajectory, subs = _read_trajectories(trial_dir, warnings)
-    agent_cfg = ((raw.get("config") or {}).get("agent")) or {}
+    agent_cfg = _obj(_obj(raw.get("config")).get("agent"))
     task_name = str(raw.get("task_name") or "")
     return Trial(
         dir=trial_dir,
@@ -240,7 +255,7 @@ def _trial_from(
         agent_name=str(agent_info.get("name") or "unknown"),
         agent_version=agent_info.get("version"),
         model=model,
-        agent_config=agent_cfg if isinstance(agent_cfg, dict) else {},
+        agent_config=agent_cfg,
         rewards=rewards,
         reward_valid=reward_valid,
         exceptions=exceptions,
@@ -253,6 +268,7 @@ def _trial_from(
         trajectory=trajectory,
         subagent_trajectories=subs,
         warnings=warnings,
+        rewards_unusable=rewards_unusable,
     )
 
 
@@ -269,9 +285,17 @@ def read_job(job_dir: str | Path) -> Job:
     if not root.is_dir():
         raise JobReadError(f"{root} is not a directory")
     result = _load(root / "result.json")
-    config = _load(root / "config.json") if (root / "config.json").is_file() else {}
-    lock = _load(root / "lock.json") if (root / "lock.json").is_file() else None
+    if not isinstance(result, dict):
+        raise JobReadError(f"{root / 'result.json'} is not a JSON object")
     warnings: list[str] = []
+    config = _load(root / "config.json") if (root / "config.json").is_file() else {}
+    if not isinstance(config, dict):
+        warnings.append("config.json is not an object and was ignored")
+        config = {}
+    lock = _load(root / "lock.json") if (root / "lock.json").is_file() else None
+    if lock is not None and not isinstance(lock, dict):
+        warnings.append("lock.json is not an object and was ignored")
+        lock = None
     if lock is None:
         warnings.append("no lock.json: task identity falls back to name and checksum")
     trials: list[Trial] = []
@@ -279,6 +303,7 @@ def read_job(job_dir: str | Path) -> Job:
     for sub in sorted(p for p in root.iterdir() if p.is_dir()):
         path = sub / "result.json"
         if not path.is_file():
+            warnings.append(f"{sub.name}: no result.json, skipped")
             continue
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -287,6 +312,8 @@ def read_job(job_dir: str | Path) -> Job:
             continue
         if isinstance(raw, dict) and raw.get("id") and raw.get("task_name"):
             trials.append(_trial_from(sub, raw, lock, used))
+        else:
+            warnings.append(f"{sub.name}: result.json has no id or task_name, skipped")
     if not trials:
         raise JobReadError(f"{root} has no trial results")
     seen: dict[str, str] = {}

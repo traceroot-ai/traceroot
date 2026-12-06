@@ -22,7 +22,7 @@ def traj(costs: list[float | None], total: float | None, tokens: bool = True) ->
         steps.append(
             {
                 "step_id": 2 + i,
-                "timestamp": f"2026-01-01T00:00:0{i + 1}Z",
+                "timestamp": f"2026-01-01T00:00:{i + 1:02d}Z",
                 "source": "agent",
                 "model_name": "m",
                 "message": f"s{i}",
@@ -52,6 +52,7 @@ def write_job(
     n_retries: int = 0,
     job_cost: float | None = None,
     job_id: str = "job-fixed-id",
+    dir_prefix: str = "",
 ) -> Path:
     job = root / "job"
     job.mkdir(parents=True)
@@ -65,7 +66,7 @@ def write_job(
         json.dumps({"id": job_id, "stats": {"n_retries": n_retries, "cost_usd": job_cost}})
     )
     for i, t in enumerate(trials):
-        d = job / f"{t['task']}__{i}"
+        d = job / (dir_prefix + (t.get("dirname") or f"{t['task']}__{i}"))
         (d / "agent").mkdir(parents=True)
         cost = t.get("cost")
         raw: dict[str, Any] = {
@@ -74,13 +75,17 @@ def write_job(
             "trial_name": d.name,
             "source": t.get("source"),
             "task_checksum": "chk" + t["task"],
-            "agent_info": {"name": "a", "version": "1", "model_info": {"name": "m"}},
+            "agent_info": {
+                "name": t.get("agent", "a"),
+                "version": "1",
+                "model_info": {"name": "m"},
+            },
             "verifier_result": {"rewards": t["rewards"]} if "rewards" in t else None,
             "exception_info": (
                 {"exception_type": t["exc"], "exception_message": "boom"} if t.get("exc") else None
             ),
-            "started_at": f"2026-01-01T00:0{i}:00Z",
-            "finished_at": f"2026-01-01T00:0{i}:30Z",
+            "started_at": f"2026-01-01T00:{i:02d}:00Z",
+            "finished_at": f"2026-01-01T00:{i:02d}:30Z",
             "agent_result": (
                 {
                     "cost_usd": cost,

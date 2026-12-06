@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,24 +15,36 @@ from .rewards import classify, map_trial
 
 COST_TOLERANCE = 1e-7
 _SECRET = ("key", "token", "secret", "password", "credential", "authorization", "cookie")
-_COUNTERS = ("max", "min", "limit", "budget", "count", "num", "total", "size", "window", "usage")
+_COUNTERS = frozenset(
+    {"max", "min", "limit", "budget", "count", "num", "total", "size", "window", "usage"}
+)
+REDACTED = "[redacted]"
+
+
+def _is_credential_key(key: Any, value: Any) -> bool:
+    """A key that names a credential, unless it is a numeric limit such as ``max_tokens``."""
+    low = str(key).lower()
+    if not any(s in low for s in _SECRET):
+        return False
+    words = set(re.split(r"[^a-z0-9]+", low))
+    is_number = isinstance(value, (int, float, bool))
+    return not (is_number and words & _COUNTERS)
 
 
 def redact(value: Any) -> Any:
-    """Drop credential-looking values from agent config before it feeds an id or metadata."""
+    """Mask credential-looking values in agent config before it feeds an id or metadata.
+
+    The whole value under a credential-looking key is masked whatever its type, so nested
+    objects and lists cannot carry a secret through.
+
+    Args:
+        value: a JSON-like value (dict, list or scalar).
+
+    Returns:
+        A copy with credential values replaced by ``[redacted]``.
+    """
     if isinstance(value, dict):
-        out = {}
-        for k, v in value.items():
-            low = str(k).lower()
-            if (
-                isinstance(v, str)
-                and any(s in low for s in _SECRET)
-                and not any(c in low for c in _COUNTERS)
-            ):
-                out[k] = "[redacted]"
-            else:
-                out[k] = redact(v)
-        return out
+        return {k: REDACTED if _is_credential_key(k, v) else redact(v) for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v) for v in value]
     return value
@@ -103,7 +117,9 @@ def task_key(trial: Trial) -> tuple[str, str]:
             "source": lock.get("source"),
         }
         return digest("task", ident), str(lock.get("digest") or trial.task_checksum)
-    return digest("task", {"name": trial.task_name}), trial.task_checksum
+    return digest("task", {"name": trial.task_name, "checksum": trial.task_checksum}), (
+        trial.task_checksum
+    )
 
 
 def _instruction(trial: Trial) -> str:
@@ -115,7 +131,7 @@ def _instruction(trial: Trial) -> str:
         candidate = Path(str(path)) / "instruction.md"
         try:
             if candidate.is_file():
-                return candidate.read_text(encoding="utf-8")[:20000]
+                return candidate.read_text(encoding="utf-8", errors="replace")[:20000]
         except OSError:
             pass
     return trial.task_name
@@ -131,28 +147,34 @@ def build_plan(job: Job) -> JobPlan:
         The plan, one partition per (dataset, agent, agent version, model).
     """
     warnings = list(job.warnings)
-    groups: dict[tuple[str, str, str, str], list[Trial]] = {}
     for t in job.trials:
-        ds_name, _ = _split_source(t.source, t.task_lock)
-        groups.setdefault((ds_name, t.agent_name, t.agent_version or "", t.model or ""), []).append(
-            t
-        )
+        warnings += [f"{t.name}: {w}" for w in t.warnings]
+    # One run per (dataset, resolved version, agent, agent version, model, agent config).
+    groups: dict[tuple[str, str, str, str, str, str], list[Trial]] = {}
+    for t in job.trials:
+        ds_name, ds_ver = _split_source(t.source, t.task_lock)
+        cfg_digest = digest("config", redact(t.agent_config))
+        gkey = (ds_name, ds_ver, t.agent_name, t.agent_version or "", t.model or "", cfg_digest)
+        groups.setdefault(gkey, []).append(t)
+    # Spend Harbor recorded for the whole job that is not on any surviving trial (discarded
+    # attempts). It is a job-level number: with several agents it cannot be split per run.
+    all_costs = [t.cost_usd for t in job.trials if t.cost_usd is not None]
+    job_retired: float | None = None
+    if job.cost_usd is not None and all_costs:
+        job_retired = max(0.0, job.cost_usd - float(sum(all_costs)))
     partitions: list[PartitionPlan] = []
-    for (ds_name, agent, agent_version, model), trials in sorted(groups.items()):
-        _, ds_version = _split_source(trials[0].source, trials[0].task_lock)
+    for (ds_name, ds_version, agent, agent_version, model, cfg_digest), trials in sorted(
+        groups.items()
+    ):
         dataset_id = "hbr_" + digest("dataset", ds_name, ds_version)[:40]
         cfg = redact(trials[0].agent_config)
         evaluation_key = (
             "hbr_ev_" + digest("eval", dataset_id, agent, agent_version, model, cfg)[:48]
         )
-        part_key = digest("partition", ds_name, agent, agent_version, model)
+        part_key = digest("partition", ds_name, ds_version, agent, agent_version, model, cfg_digest)
         client_run_id = "hbrj_" + digest("run", job.id, part_key)[:48]
         n_samples = job.n_samples or max(
-            (
-                sum(1 for x in trials if task_key(x)[0] == k)
-                for k in {task_key(y)[0] for y in trials}
-            ),
-            default=1,
+            Counter(task_key(x)[0] for x in trials).values(), default=1
         )
         scorer_names = sorted({k for t in trials if t.rewards for k in t.rewards})
         cases: dict[str, dict[str, Any]] = {}
@@ -211,6 +233,7 @@ def build_plan(job: Job) -> JobPlan:
             "cost_observed": len(costs),
             "errored": sum(1 for p in tplans if p.status == "errored"),
             "valid_count": len(valid),
+            # None when no valid observation exists: an unobserved mean is not zero.
             "reward_valid_mean": {
                 k: (
                     sum(
@@ -218,7 +241,9 @@ def build_plan(job: Job) -> JobPlan:
                         for p in valid
                         if p.trial.rewards and k in p.trial.rewards
                     )
-                    / max(1, sum(1 for p in valid if p.trial.rewards and k in p.trial.rewards))
+                    / n
+                    if (n := sum(1 for p in valid if p.trial.rewards and k in p.trial.rewards))
+                    else None
                 )
                 for k in scorer_names
             },
@@ -227,18 +252,16 @@ def build_plan(job: Job) -> JobPlan:
                 for k in scorer_names
             },
         }
-        total_trial_cost = float(sum(costs)) if costs else None
-        retired = None
-        if job.cost_usd is not None and total_trial_cost is not None:
-            retired = max(0.0, job.cost_usd - total_trial_cost)
         meta = {
             "harbor_job_id": job.id,
             "harbor_job_name": job.name,
             "importer": __version__,
             "n_samples": n_samples,
             "n_retries": job.n_retries,
-            "retired_attempt_spend": retired,
+            "job_retired_attempt_spend": job_retired,
+            "retired_attempt_spend": job_retired if len(groups) == 1 else None,
             "job_cost_usd": job.cost_usd,
+            "job_partition_count": len(groups),
             "retry_policy": (job.lock or {}).get("retry") or job.config.get("retry"),
             "agent_config": cfg,
             "trial_count": len(tplans),
