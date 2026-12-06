@@ -90,4 +90,38 @@ describe("dropFields", () => {
     expect(compactSession(null)).toBeNull();
     expect(compactSession({ detail: "x" })).toEqual({ detail: "x" });
   });
+
+  it("drops input and output from list_sessions rows while keeping session summary fields", () => {
+    const compactSessions = dropFields("data", ["input", "output"]);
+    const sessions = {
+      data: [
+        {
+          session_id: "session-001",
+          trace_count: 2,
+          duration_ms: 3600000,
+          total_cost: 0.0133,
+          total_input_tokens: 1390,
+          total_output_tokens: 380,
+          user_ids: ["user-1"],
+          input: "a".repeat(5000),
+          output: "b".repeat(5000),
+        },
+      ],
+      meta: { limit: 50, page: 1, total: 1 },
+    };
+    expect(compactSessions(sessions)).toEqual({
+      data: [
+        {
+          session_id: "session-001",
+          trace_count: 2,
+          duration_ms: 3600000,
+          total_cost: 0.0133,
+          total_input_tokens: 1390,
+          total_output_tokens: 380,
+          user_ids: ["user-1"],
+        },
+      ],
+      meta: { limit: 50, page: 1, total: 1 },
+    });
+  });
 });
