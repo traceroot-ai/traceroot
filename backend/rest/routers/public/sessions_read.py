@@ -12,7 +12,6 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -23,12 +22,13 @@ from rest.rate_limit import (
 )
 from rest.retention import clamp_retention_window
 from rest.routers.public.deps import DualStampedAuth
+from rest.routers.session_route import SessionRoute
 from rest.schemas.sessions import SessionDetailResponse, SessionListResponse
 from rest.services.trace_reader import get_trace_reader_service
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/public/sessions", tags=["Sessions"])
+router = APIRouter(prefix="/public/sessions", tags=["Sessions"], route_class=SessionRoute)
 
 
 @router.get("", response_model=SessionListResponse, operation_id="list_sessions")
@@ -122,11 +122,6 @@ async def get_session(
         HTTPException: 404 if the session is missing or outside the key's
             project, 500 on a reader failure.
     """
-    # The path converter also matches the empty suffix. Preserve the list URL's
-    # trailing-slash redirect instead of looking up an empty session ID.
-    if not session_id:
-        return RedirectResponse(request.url.replace(path=request.url.path.removesuffix("/")))
-
     start_after, end_before = clamp_retention_window(auth.billing_plan, start_after, end_before)
     try:
         service = get_trace_reader_service()

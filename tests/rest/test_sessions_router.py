@@ -190,7 +190,7 @@ class TestListSessions:
 
 
 class TestGetSession:
-    @pytest.mark.parametrize("session_id", ["room/42", "room A", "chat-42"])
+    @pytest.mark.parametrize("session_id", ["room/42", "room A", "chat-42", "room/"])
     def test_passes_full_session_id_to_reader(self, client, mock_trace_reader, session_id):
         mock_trace_reader.get_session.return_value = {
             "session_id": session_id,
@@ -211,16 +211,16 @@ class TestGetSession:
         assert response.json()["session_id"] == session_id
         assert mock_trace_reader.get_session.call_args.kwargs["session_id"] == session_id
 
-    def test_list_trailing_slash_still_redirects(self, client, mock_trace_reader):
-        response = client.get(
-            "/api/v1/projects/test-project/sessions/?limit=5",
+    @pytest.mark.parametrize("suffix", ["", "/chat-42", "/room%20A"])
+    def test_trailing_slash_redirects_before_auth(self, suffix):
+        response = TestClient(app).get(
+            f"/api/v1/projects/test-project/sessions{suffix}/?limit=5",
             follow_redirects=False,
         )
         assert response.status_code == 307
         assert response.headers["location"].endswith(
-            "/api/v1/projects/test-project/sessions?limit=5"
+            f"/api/v1/projects/test-project/sessions{suffix}?limit=5"
         )
-        mock_trace_reader.get_session.assert_not_called()
 
     def test_200(self, client, mock_trace_reader):
         mock_trace_reader.get_session.return_value = {
