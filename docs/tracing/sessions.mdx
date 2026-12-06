@@ -78,3 +78,7 @@ Call `update_current_trace` / `updateCurrentTrace` from within any observed func
     ```
   </Tab>
 </Tabs>
+
+## Using OpenTelemetry directly
+
+Set the [`gen_ai.conversation.id` span attribute](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md#gen-ai-conversation-id) to the same non-empty string on the root span of each turn. TraceRoot uses it to group those traces into one session. If the same trace in the incoming batch also has a `traceroot.trace.session_id` or `session.id`, that session ID takes precedence.

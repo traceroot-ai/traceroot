@@ -760,11 +760,9 @@ def transform_otel_to_clickhouse(
     traces: dict[str, dict] = {}  # trace_id -> trace record
     spans: list[dict] = []
 
-    # Track user_id/session_id per trace, collected from ANY span
-    # Priority: root span values > first child span values
-    trace_attrs: dict[
-        str, dict[str, str | None]
-    ] = {}  # trace_id -> {"user_id": ..., "session_id": ...}
+    # Collect IDs per trace from any span in the batch. Keep the conversation ID
+    # separate so it can't override a session ID from another span.
+    trace_attrs: dict[str, dict[str, str | None]] = {}
 
     # Best-known root name per trace: (ids_path_length, name).
     # Shortest ids_path = closest to root. Used to correct eager trace names
@@ -1311,15 +1309,21 @@ def transform_otel_to_clickhouse(
 
                 spans.append(span_record)
 
-                # Collect user_id/session_id from ANY span (not just root)
-                # Priority: root span values overwrite, child span values only set if empty
+                # Root values overwrite, child values only set if empty.
                 span_user_id = _extract_user_id(span_attrs)
                 span_session_id = _extract_session_id(span_attrs)
+                span_conversation_id = span_attrs.get("gen_ai.conversation.id")
+                if not isinstance(span_conversation_id, str) or not span_conversation_id:
+                    span_conversation_id = None
                 span_git_ref = str_or_none(span_attrs.get("traceroot.git.ref"))
                 span_git_repo = str_or_none(span_attrs.get("traceroot.git.repo"))
 
                 if trace_id not in trace_attrs:
-                    trace_attrs[trace_id] = {"user_id": None, "session_id": None}
+                    trace_attrs[trace_id] = {
+                        "user_id": None,
+                        "session_id": None,
+                        "conversation_id": None,
+                    }
                 if trace_id not in trace_git_attrs:
                     trace_git_attrs[trace_id] = {"git_ref": None, "git_repo": None}
 
@@ -1330,6 +1334,9 @@ def transform_otel_to_clickhouse(
                     )
                     trace_attrs[trace_id]["session_id"] = (
                         span_session_id or trace_attrs[trace_id]["session_id"]
+                    )
+                    trace_attrs[trace_id]["conversation_id"] = (
+                        span_conversation_id or trace_attrs[trace_id]["conversation_id"]
                     )
                     trace_git_attrs[trace_id]["git_ref"] = (
                         span_git_ref or trace_git_attrs[trace_id]["git_ref"]
@@ -1344,6 +1351,9 @@ def transform_otel_to_clickhouse(
                     )
                     trace_attrs[trace_id]["session_id"] = (
                         trace_attrs[trace_id]["session_id"] or span_session_id
+                    )
+                    trace_attrs[trace_id]["conversation_id"] = (
+                        trace_attrs[trace_id]["conversation_id"] or span_conversation_id
                     )
                     trace_git_attrs[trace_id]["git_ref"] = (
                         trace_git_attrs[trace_id]["git_ref"] or span_git_ref
@@ -1367,7 +1377,6 @@ def transform_otel_to_clickhouse(
                         "trace_start_time": start_time,
                         "name": span_name,
                         "user_id": trace_attrs[trace_id]["user_id"],
-                        "session_id": trace_attrs[trace_id]["session_id"],
                     }
                     if trace_git_attrs[trace_id]["git_ref"] is not None:
                         traces[trace_id]["git_ref"] = trace_git_attrs[trace_id]["git_ref"]
@@ -1401,7 +1410,6 @@ def transform_otel_to_clickhouse(
                             "trace_start_time": start_time,
                             "name": span_name,
                             "user_id": trace_attrs[trace_id]["user_id"],
-                            "session_id": trace_attrs[trace_id]["session_id"],
                         }
                     )
 
@@ -1456,16 +1464,13 @@ def transform_otel_to_clickhouse(
         if trace_id in traces and not traces[trace_id].get("environment"):
             traces[trace_id]["environment"] = env
 
-    # Update trace records with user_id/session_id collected from child spans
-    # (in case child spans with these attrs came after the root span was processed)
-    # Update trace records with user_id/session_id collected from child spans (in
-    # case child spans with these attrs came after the root span was processed).
+    # Finalize identity fields after processing the whole batch, including any
+    # child spans whose IDs arrived after the root was processed.
     for trace_id, attrs in trace_attrs.items():
         if trace_id in traces:
             if attrs["user_id"] and not traces[trace_id].get("user_id"):
                 traces[trace_id]["user_id"] = attrs["user_id"]
-            if attrs["session_id"] and not traces[trace_id].get("session_id"):
-                traces[trace_id]["session_id"] = attrs["session_id"]
+            traces[trace_id]["session_id"] = attrs["session_id"] or attrs["conversation_id"]
 
     # Git repo/ref are stamped on every SDK span, but the root span often arrives
     # last in live streaming. Promote the first child values so repo/ref are visible
