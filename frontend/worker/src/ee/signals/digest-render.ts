@@ -131,7 +131,7 @@ export function buildSignalDigestEmail(params: {
   }
   if (omitted > 0) {
     const more = `+${omitted} more signal${omitted === 1 ? "" : "s"}`;
-    text.push(more);
+    text.push(more, "");
     htmlSections.push(
       `<p style="margin: 12px 0 0 0; color: ${C.muted}; font-size: 13px;">${more}</p>`,
     );
