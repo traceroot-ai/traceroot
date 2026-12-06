@@ -69,7 +69,7 @@ def test_trace_post_is_not_resent_after_an_ambiguous_failure(monkeypatch):
     for outcome in (httpx.Response(503), httpx.ConnectError("lost")):
         calls = []
 
-        def handler(req, outcome=outcome):
+        def handler(req, outcome=outcome, calls=calls):
             calls.append(1)
             if isinstance(outcome, Exception):
                 raise outcome
