@@ -709,15 +709,19 @@ def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
 
 
-def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
+def _extract_error_type(otel_span: dict, span_is_error: bool, span_attrs: dict[str, Any]) -> str:
     """Return the bounded error group key for a span.
 
-    ERROR spans take `exception.type` from their last recorded exception event,
-    truncated to _MAX_ERROR_TYPE_LENGTH, or "unknown" when there is none or it
-    carries no type. OK spans store "" so the error-rate and error-type totals agree.
+    ERROR spans prefer the standard `error.type` attribute, falling back to
+    `exception.type` from their last recorded exception event or "unknown".
+    Types are truncated to _MAX_ERROR_TYPE_LENGTH. OK spans store "" so the
+    error-rate and error-type totals agree.
     """
     if not span_is_error:
         return ""
+    error_type = span_attrs.get("error.type")
+    if isinstance(error_type, str) and error_type:
+        return error_type[:_MAX_ERROR_TYPE_LENGTH]
     exceptions = [e for e in otel_span.get("events") or [] if e.get("name") == "exception"]
     if not exceptions:
         return "unknown"
@@ -877,7 +881,9 @@ def transform_otel_to_clickhouse(
                 if span_is_error:
                     span_record["status"] = SpanStatus.ERROR
                     span_record["status_message"] = status.get("message")
-                span_record["error_type"] = _extract_error_type(otel_span, span_is_error)
+                span_record["error_type"] = _extract_error_type(
+                    otel_span, span_is_error, span_attrs
+                )
 
                 # Extract git source fields for span
                 git_source_file = str_or_none(span_attrs.get("traceroot.git.source_file"))

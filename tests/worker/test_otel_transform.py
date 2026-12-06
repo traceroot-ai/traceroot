@@ -2542,7 +2542,7 @@ class TestPiExtensionCacheWrite:
 
 
 class TestErrorType:
-    """error_type is a bounded group key derived at ingest from the exception event."""
+    """error_type is a bounded group key derived from standard attrs or exception events."""
 
     TRACE = "aa" * 16
     SPAN = "bb" * 8
@@ -2559,6 +2559,64 @@ class TestErrorType:
     def test_error_span_without_event_is_unknown(self):
         span = make_span(self.TRACE, self.SPAN, status_code=2)
         assert self._transform(span)["error_type"] == "unknown"
+
+    @pytest.mark.parametrize("status_code", [2, "STATUS_CODE_ERROR"])
+    @pytest.mark.parametrize(
+        "error_type",
+        ["rate_limit_exceeded", "429", pytest.param("E" * 1500, id="long-type")],
+    )
+    def test_error_span_uses_standard_error_type(self, status_code, error_type):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=status_code,
+            attributes=[make_attr("error.type", error_type)],
+        )
+        result = self._transform(span)
+        assert result["status"] == "ERROR"
+        assert result["error_type"] == error_type[:1024]
+
+    def test_standard_error_type_takes_precedence_over_exception_event(self):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", "rate_limit_exceeded")],
+        )
+        span["events"] = [make_exception_event("APIStatusError")]
+        assert self._transform(span)["error_type"] == "rate_limit_exceeded"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"stringValue": ""},
+            {"intValue": "429"},
+            {"boolValue": True},
+            {"arrayValue": {"values": [{"stringValue": "TimeoutError"}]}},
+            {},
+        ],
+    )
+    @pytest.mark.parametrize("exception_type", [None, "TimeoutError"])
+    def test_invalid_standard_error_type_falls_back(self, value, exception_type):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[{"key": "error.type", "value": value}],
+        )
+        if exception_type is not None:
+            span["events"] = [make_exception_event(exception_type)]
+        assert self._transform(span)["error_type"] == (exception_type or "unknown")
+
+    @pytest.mark.parametrize("status_code", [0, 1])
+    def test_non_error_span_ignores_standard_error_type(self, status_code):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=status_code,
+            attributes=[make_attr("error.type", "TimeoutError")],
+        )
+        assert self._transform(span)["error_type"] == ""
 
     def test_error_span_with_event_lacking_type_is_unknown(self):
         # The last exception event decides; an earlier typed one does not stand in.
