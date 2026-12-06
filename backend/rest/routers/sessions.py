@@ -4,6 +4,7 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -64,7 +65,7 @@ async def list_sessions(
         ) from e
 
 
-@router.get("/{session_id}", response_model=SessionDetailResponse)
+@router.get("/{session_id:path}", response_model=SessionDetailResponse)
 @limiter.shared_limit(
     resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
 )
@@ -83,6 +84,11 @@ async def get_session(
     ),
 ):
     """Get session detail with all traces for conversation view."""
+    # The path converter also matches the empty suffix. Preserve the list URL's
+    # trailing-slash redirect instead of looking up an empty session ID.
+    if not session_id:
+        return RedirectResponse(request.url.replace(path=request.url.path.removesuffix("/")))
+
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     try:
         service = get_trace_reader_service()

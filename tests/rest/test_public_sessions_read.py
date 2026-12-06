@@ -7,6 +7,7 @@ project id.
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -144,6 +145,27 @@ class TestPublicListSessions:
 
 
 class TestPublicGetSession:
+    @pytest.mark.parametrize("session_id", ["room/42", "room A", "chat-42"])
+    def test_passes_full_session_id_to_reader(self, client, mock_reader, session_id):
+        mock_reader.get_session.return_value = SESSION_DETAIL | {"session_id": session_id}
+
+        encoded_id = quote(session_id, safe="")
+        response = client.get(f"/api/v1/public/sessions/{encoded_id}", headers=AUTH_HEADER)
+
+        assert response.status_code == 200
+        assert response.json()["session_id"] == session_id
+        assert mock_reader.get_session.call_args.kwargs["session_id"] == session_id
+
+    def test_list_trailing_slash_still_redirects(self, client, mock_reader):
+        response = client.get(
+            "/api/v1/public/sessions/?limit=5",
+            headers=AUTH_HEADER,
+            follow_redirects=False,
+        )
+        assert response.status_code == 307
+        assert response.headers["location"].endswith("/api/v1/public/sessions?limit=5")
+        mock_reader.get_session.assert_not_called()
+
     def test_scopes_to_auth_project_id(self, client, mock_reader):
         mock_reader.get_session.return_value = SESSION_DETAIL
         resp = client.get("/api/v1/public/sessions/sess-1", headers=AUTH_HEADER)
