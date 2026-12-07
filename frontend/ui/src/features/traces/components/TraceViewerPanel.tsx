@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   X,
   ArrowUp,
@@ -19,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
-import { getTrace } from "@/lib/api";
 import type { TraceDetail } from "@/types/api";
 import { isCustomerTraffic, type TraceSource } from "@/lib/api/traces";
 import { ApiError } from "@/lib/api/errors";
@@ -29,7 +27,7 @@ import { SpanInfoPanel } from "./SpanInfoPanel";
 import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
-import { traceQueryKey } from "../hooks";
+import { useTrace } from "../hooks";
 import { SpanTimelineView } from "./SpanTimelineView";
 import { TREE_LAYOUT } from "../utils";
 import { useTraceFindings, useRca } from "@/features/detectors/hooks/use-findings";
@@ -297,11 +295,7 @@ export function TraceViewerPanel({
     data: fetchedTrace,
     isLoading: isFetching,
     error,
-  } = useQuery({
-    queryKey: traceQueryKey(projectId, traceId, source),
-    queryFn: () => getTrace(projectId, traceId, "", undefined, source),
-    enabled: !traceOverride,
-  });
+  } = useTrace(projectId, traceId, !traceOverride, source);
   const trace = traceOverride ?? fetchedTrace;
 
   const isLoading = traceOverride ? false : isFetching;
