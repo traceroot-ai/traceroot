@@ -1,3 +1,4 @@
+import type { AlertChannels } from "./schema";
 import { Prisma } from "@prisma/client";
 import { prisma, type AlertFilter, type AlertRenotify } from "@traceroot/core";
 
@@ -27,6 +28,8 @@ export const alertSummarySelect = {
 
 export const alertSelect = {
   ...alertSummarySelect,
+  slackEnabled: true,
+  emailRecipient: true,
   filters: true,
   renotify: true,
   noDataMode: true,
@@ -60,6 +63,7 @@ export interface AlertSummary {
 }
 
 export interface AlertRecord extends AlertSummary {
+  channels: AlertChannels;
   filters: AlertFilter[];
   renotify: AlertRenotify;
   noDataMode: string;
@@ -98,8 +102,10 @@ export async function withCreators(rows: AlertSummaryRow[]): Promise<AlertSummar
 
 /** Pure: the full record from a row plus an already-resolved creator name. */
 export function toAlertRecord(row: AlertRow, creator: string | null): AlertRecord {
+  const { slackEnabled, emailRecipient, ...other } = row;
   return {
-    ...toSummary(row, creator),
+    ...toSummary(other, creator),
+    channels: { slack: slackEnabled, email: emailRecipient },
     filters: row.filters as unknown as AlertFilter[],
     renotify: row.renotify as unknown as AlertRenotify,
     noDataMode: row.noDataMode,
