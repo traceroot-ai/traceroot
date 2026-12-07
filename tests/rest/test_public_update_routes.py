@@ -744,6 +744,31 @@ def test_update_alert_rejects_values_outside_the_stable_vocabulary_with_422(body
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    ("path", "body", "field"),
+    [
+        ("/projects/proj-1", {"trace_ttl_days": "30"}, "trace_ttl_days"),
+        ("/detectors/det-1", {"project_id": "proj-1", "enabled": "no"}, "enabled"),
+        ("/alerts/alr-1", {"project_id": "proj-1", "threshold": "100"}, "threshold"),
+        (
+            "/alerts/alr-1",
+            {"project_id": "proj-1", "renotify": {"mode": "EVERY", "interval_minutes": "5"}},
+            "renotify.interval_minutes",
+        ),
+    ],
+)
+def test_a_422_names_the_field_without_validator_internals(path, body, field):
+    """The error names the field the caller sent, not the union branch pydantic
+    tried, which for a validated field is its schema: `function-before[...]`."""
+    _mock_account_auth()
+
+    resp = _patch(path, body)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"].startswith(f"{field}: ")
+
+
+@respx.mock
 def test_update_alert_forwards_the_merged_validation_400():
     _mock_account_auth()
     _mock_patch(

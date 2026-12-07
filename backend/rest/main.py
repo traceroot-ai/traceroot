@@ -91,7 +91,15 @@ def _validation_message(exc: RequestValidationError) -> str:
         return "Invalid request"
     first = errors[0]
     # loc[0] is the source ("body"/"query"/"path"); the rest is the field path.
-    location = ".".join(str(part) for part in tuple(first.get("loc") or ())[1:])
+    # A union also adds the label of the branch that failed, and for a field with a
+    # validator that label is its schema, e.g. `function-before[_json_bool(), bool]`.
+    # Those are pydantic internals rather than a path the caller can act on, and a
+    # field name never contains a bracket, so they are left out.
+    location = ".".join(
+        str(part)
+        for part in tuple(first.get("loc") or ())[1:]
+        if not (isinstance(part, str) and "[" in part)
+    )
     message = str(first.get("msg") or "Invalid request")
     detail = f"{location}: {message}" if location else message
     remaining = len(errors) - 1
