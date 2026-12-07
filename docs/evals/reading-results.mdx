@@ -50,7 +50,21 @@ Token counts and cost aren't in the local summary — the platform prices them f
   </Tab>
 </Tabs>
 
-Each item carries `case_id`, `input`, `output`, `expected`, `scores`, `trace_id`, `duration_ms`, and any `error` or `scorer_errors`. A case that hit an error is `errored`; use `case_status(item)` / `caseStatus(item)` to check.
+Each item carries `case_id`, `input`, `output`, `expected`, `scores`, `trace_id`, `duration_ms`, and any `error` or `scorer_errors`.
+
+### Why does a scored run say `not_scored`?
+
+The SDK reports pass and fail per metric. At the case level, `case_status(item)` / `caseStatus(item)` returns `errored` when the task or a scorer raised an error. Every other case counts toward `not_scored`, including cases that produced scores.
+
+For example, the [first eval](/evals/get-started) checks two capital cities with one boolean scorer:
+
+| What happened | Run header | Scorer line |
+| --- | --- | --- |
+| Both answers matched | `errored=0, not_scored=2` | `pass=2/2 count=2` |
+| One answer was wrong | `errored=0, not_scored=2` | `pass=1/2 count=2` |
+| The task raised on one city and answered the other correctly | `errored=1, not_scored=1` | `pass=1/1 count=1` |
+
+In the last row, only one case produced a score. Check the errored item's `error` for a task failure or `scorer_errors` for a scorer failure.
 
 The run also exposes counts (`case_count`, `errored`, `not_scored`), the `candidate_version` it was labelled with, `upload_state` with the run's `dashboard_url`, and `dataset` — the exact dataset version the run measured.
 
