@@ -89,6 +89,27 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 _VALIDATOR_LABEL = re.compile(r"function-(?:before|after|wrap|plain)\[.*\]")
 
 
+def _field_path(loc: tuple[Any, ...], body: Any) -> str:
+    """Join an error location into the path the caller sent.
+
+    A union adds the label of the branch that failed to the location, and for a
+    field with a validator that label is its schema, e.g.
+    `function-before[_json_bool(), bool]`. That is a pydantic internal rather than
+    a path the caller can act on, so it is left out, unless the body really has a
+    key by that name at that point.
+    """
+    parts: list[str] = []
+    node = body
+    for part in loc:
+        is_key = isinstance(node, dict) and part in node
+        if not is_key and isinstance(part, str) and _VALIDATOR_LABEL.fullmatch(part):
+            continue  # a label wraps the same value, so stay on this node
+        parts.append(str(part))
+        in_list = isinstance(node, list) and isinstance(part, int) and 0 <= part < len(node)
+        node = node[part] if is_key or in_list else None
+    return ".".join(parts)
+
+
 def _validation_message(exc: RequestValidationError) -> str:
     """Collapse a pydantic error list into one human-readable sentence."""
     errors = exc.errors()
@@ -96,15 +117,8 @@ def _validation_message(exc: RequestValidationError) -> str:
         return "Invalid request"
     first = errors[0]
     # loc[0] is the source ("body"/"query"/"path"); the rest is the field path.
-    # A union also adds the label of the branch that failed, and for a field with a
-    # validator that label is its schema, e.g. `function-before[_json_bool(), bool]`.
-    # Those are pydantic internals rather than a path the caller can act on, so they
-    # are left out. A key the caller sent (`metadata[tenant]`) is kept.
-    location = ".".join(
-        str(part)
-        for part in tuple(first.get("loc") or ())[1:]
-        if not (isinstance(part, str) and _VALIDATOR_LABEL.fullmatch(part))
-    )
+    loc = tuple(first.get("loc") or ())
+    location = _field_path(loc[1:], exc.body if loc[:1] == ("body",) else None)
     message = str(first.get("msg") or "Invalid request")
     detail = f"{location}: {message}" if location else message
     remaining = len(errors) - 1

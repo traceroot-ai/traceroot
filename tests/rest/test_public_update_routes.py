@@ -771,6 +771,18 @@ def test_update_alert_rejects_values_outside_the_stable_vocabulary_with_422(body
             },
             "filters.0.metadata[tenant]",
         ),
+        # Even one shaped like a label, because the caller really sent it.
+        ("/projects/proj-1", {"function-before[x]": 1}, "function-before[x]"),
+        (
+            "/alerts/alr-1",
+            {
+                "project_id": "proj-1",
+                "filters": [
+                    {"field": "model_name", "op": "=", "value": "gpt-5", "function-after[y]": 1}
+                ],
+            },
+            "filters.0.function-after[y]",
+        ),
     ],
 )
 def test_a_422_names_the_field_without_validator_internals(path, body, field):
