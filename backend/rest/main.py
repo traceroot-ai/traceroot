@@ -50,6 +50,7 @@ from rest.routers.public.signals_read import router as public_signals_read_route
 from rest.routers.public.signals_write import router as public_signals_write_router
 from rest.routers.public.sql import SqlBodyLimitMiddleware
 from rest.routers.public.sql import router as public_sql_router
+from rest.routers.public.trace_deletions import router as public_trace_deletions_router
 from rest.routers.public.traces import router as public_traces_router
 from rest.routers.public.traces_read import router as public_traces_read_router
 from rest.routers.public.whoami import router as public_whoami_router
@@ -171,6 +172,7 @@ app.include_router(public_labels_router, prefix="/api/v1")
 app.include_router(public_whoami_router, prefix="/api/v1")
 app.include_router(public_api_keys_router, prefix="/api/v1")
 app.include_router(public_traces_read_router, prefix="/api/v1")
+app.include_router(public_trace_deletions_router, prefix="/api/v1")
 app.include_router(public_sessions_read_router, prefix="/api/v1")
 app.include_router(public_sql_router, prefix="/api/v1")
 app.include_router(public_detectors_read_router, prefix="/api/v1")

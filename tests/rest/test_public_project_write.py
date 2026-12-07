@@ -65,6 +65,7 @@ ALERT_ROW = {
     "filters": [{"field": "model_name", "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "intervalMinutes": 60},
     "noDataMode": "ZERO",
+    "channels": {"slack": False, "email": "oncall@example.com"},
 }
 ALERT_BODY = {
     "project_id": "proj-1",
@@ -78,6 +79,7 @@ ALERT_BODY = {
     "threshold": 900,
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "ZERO",
+    "channels": {"slack": False, "email": "oncall@example.com"},
 }
 
 
@@ -644,6 +646,7 @@ def test_create_alert_translates_the_rule_and_returns_the_full_record():
             "filters": [{"field": "model_name", "key": None, "op": "=", "value": "gpt-5"}],
             "renotify": {"mode": "EVERY", "interval_minutes": 60},
             "no_data_mode": "ZERO",
+            "channels": {"slack": False, "email": "oncall@example.com"},
         },
     }
     assert json.loads(write.calls.last.request.content) == {
@@ -659,6 +662,7 @@ def test_create_alert_translates_the_rule_and_returns_the_full_record():
         "threshold": 900.0,
         "renotify": {"mode": "EVERY", "intervalMinutes": 60},
         "noDataMode": "ZERO",
+        "channels": {"slack": False, "email": "oncall@example.com"},
         "transport": "public-api",
     }
 
@@ -670,13 +674,18 @@ def test_create_alert_omits_absent_optionals():
     null."""
     _mock_account_auth()
     write = _mock_write(ALERT_WRITE_URL, {"created": True, "alert": ALERT_ROW})
-    body = {k: v for k, v in ALERT_BODY.items() if k not in ("no_data_mode", "filters", "renotify")}
+    body = {
+        k: v
+        for k, v in ALERT_BODY.items()
+        if k not in ("no_data_mode", "filters", "renotify", "channels")
+    }
     body["renotify"] = {"mode": "OFF"}
 
     resp = _client().post("/api/v1/public/alerts", json=body, headers=USER_HEADER)
 
     assert resp.status_code == 200
     sent = json.loads(write.calls.last.request.content)
+    assert "channels" not in sent
     assert "noDataMode" not in sent
     assert sent["renotify"] == {"mode": "OFF"}
     # Filters default to an empty list rather than being left out: the write

@@ -4,6 +4,7 @@ import { prisma, Role } from "@traceroot/core";
 import { errorResponse, successResponse } from "@/lib/auth-helpers";
 import { parseJsonObject, readDeleteReason, requireProjectAuth } from "@/lib/route-helpers";
 import { deleteAlert, updateAlert } from "@/lib/write-services/alerts";
+import { isDemoViewer } from "@/lib/demo-workspace";
 import { alertSelect, serializeAlert } from "../serialize";
 
 type RouteParams = { params: Promise<{ projectId: string; alertId: string }> };
@@ -19,7 +20,11 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   });
   if (!alert) return errorResponse("Alert not found", 404);
 
-  return successResponse({ alert: await serializeAlert(alert) });
+  const record = await serializeAlert(alert);
+  const { role, workspaceId } = auth.membership;
+  return successResponse({
+    alert: isDemoViewer(workspaceId, role) ? { ...record, channels: undefined } : record,
+  });
 }
 
 // Thin adapters over the write service, which owns the merged-rule
