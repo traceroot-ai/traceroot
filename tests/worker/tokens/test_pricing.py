@@ -238,6 +238,10 @@ GPT_4_NON_MATCHES = [
 ]
 
 GLM_MODEL_CASES = [
+    ("glm-5.4", "glm-5.4"),
+    ("glm-5-4", "glm-5.4"),
+    ("zai/glm-5.4", "glm-5.4"),
+    ("z-ai/glm-5.4", "glm-5.4"),
     ("glm-5.3", "glm-5.3"),
     ("glm-5-3", "glm-5.3"),
     ("zai/glm-5.3", "glm-5.3"),
@@ -300,6 +304,8 @@ GLM_NON_MATCHES = [
     ("glm-5", "glm-5-1"),
     ("glm-5", "glm-5-2"),
     ("glm-5", "glm-5-3"),
+    ("glm-5.4", "glm-5.40"),
+    ("glm-5.4", "glm-5-40"),
     ("glm-5.3-flash", "glm-5.3-flashx"),
     ("glm-5.3-flashx", "glm-5.3-flashx-legal"),
     ("glm-5.3-flashx-legal", "glm-5.3-flashx"),
@@ -1345,6 +1351,18 @@ class TestGLMNonMatches:
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
             f"the {owner} pattern must not absorb {model_id}"
         )
+
+
+class TestGlm54PublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.4")
+        assert entry["prices"]["input"] == pytest.approx(1.4e-06)  # $1.4 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4.4e-06)  # $4.4 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2.6e-07)  # $0.26 / 1M tokens
 
 
 class TestGlm53PublishedPrices:
