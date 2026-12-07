@@ -51,3 +51,5 @@ With `JUDGE_PROVIDER=jev`, one Jev scorer replaces `answerIsGrounded`:
 The tool and number checks stay in code whichever judge runs.
 
 The tools (`getStockPrice`, `calculate`) return fixed data, so every case has an exact answer. `TraceRoot.initialize()` traces the agent's model and tool calls, and `evaluate()` runs each case as its own trace and reports the run.
+
+The scorer counts a `getStockPrice` call toward the shared dataset's `get_stock_price` expectation. To check that both examples produce the same dataset revision, activate the Python example's environment and run `pnpm exec tsx --test dataset.test.ts` here.

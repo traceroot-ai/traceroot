@@ -1,11 +1,8 @@
 /**
  * Dataset for the tool-agent eval — four tool-use cases with exact expected facts.
  *
- * Kept PARALLEL with the Python dataset in
- * `examples/python/agent-eval/dataset.py`: same questions and `facts`, only the
- * tool names differ per SDK idiom (`getStockPrice` here, `get_stock_price` there).
- * Each case has an EXPLICIT id matching its twin one-for-one, so running both under
- * the same name + key + `evaluationKey` converges into ONE diffable history.
+ * Keep the case IDs, questions, and expected values in sync with the Python
+ * example so both runs use the same dataset version.
  */
 
 import { Dataset } from '@traceroot-ai/traceroot';
@@ -19,7 +16,7 @@ export function dataset(): Dataset {
   // 1. Single stock lookup. NVDA is fixed at 495.20.
   ds.add(
     { question: 'What is the current stock price of NVDA?' },
-    { expected: { tools: ['getStockPrice'], facts: [495.2] }, id: 'single-stock-lookup' },
+    { expected: { tools: ['get_stock_price'], facts: [495.2] }, id: 'single-stock-lookup' },
   );
 
   // 2. Lookup + calculation. 495.20 x 1.1 = 544.72.
@@ -28,19 +25,19 @@ export function dataset(): Dataset {
       question:
         'NVDA is climbing. If it rises 10% from its current price, what would the new price be?',
     },
-    { expected: { tools: ['getStockPrice', 'calculate'], facts: [544.72] }, id: 'stock-rise-percent' },
+    { expected: { tools: ['get_stock_price', 'calculate'], facts: [544.72] }, id: 'stock-rise-percent' },
   );
 
   // 3. Two lookups, no math. NVDA 495.20 and MSFT 378.90.
   ds.add(
     { question: 'Compare the current prices of NVDA and MSFT. Give both numbers.' },
-    { expected: { tools: ['getStockPrice'], facts: [495.2, 378.9] }, id: 'two-stock-compare' },
+    { expected: { tools: ['get_stock_price'], facts: [495.2, 378.9] }, id: 'two-stock-compare' },
   );
 
   // 4. Lookup + calculation. 3 x 378.90 = 1136.70.
   ds.add(
     { question: 'How much would 3 shares of MSFT cost at the current price?' },
-    { expected: { tools: ['getStockPrice', 'calculate'], facts: [1136.7] }, id: 'shares-total-cost' },
+    { expected: { tools: ['get_stock_price', 'calculate'], facts: [1136.7] }, id: 'shares-total-cost' },
   );
 
   return ds;
