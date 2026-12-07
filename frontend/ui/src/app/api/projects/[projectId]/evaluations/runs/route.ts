@@ -2,6 +2,7 @@ import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma } from "@traceroot/core";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
+import { readPaging } from "@/lib/route-helpers";
 import { compareRuns } from "@/lib/eval/comparison";
 import { toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
 import { countResultStatuses, excludedSummary } from "@/lib/eval/result-status-counts";
@@ -70,10 +71,7 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   if (accessResult.error) return accessResult.error;
 
   const { searchParams } = req.nextUrl;
-  const rawLimit = parseInt(searchParams.get("limit") ?? "50", 10);
-  const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
-  const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
-  const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
+  const { page, limit } = readPaging(req);
   const evaluationId = searchParams.get("evaluation_id")?.trim() || null;
   const datasetId = searchParams.get("dataset_id")?.trim() || null;
   const status = searchParams.get("status")?.trim() || null;

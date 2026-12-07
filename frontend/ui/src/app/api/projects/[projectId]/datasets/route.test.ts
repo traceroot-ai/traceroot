@@ -39,6 +39,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 
 import { GET, POST } from "./route";
 import { stableDatasetId } from "@/lib/eval/dataset-id";
+import { MAX_PAGE } from "@/lib/route-helpers";
 
 const params = { params: Promise.resolve({ projectId: "p1" }) };
 
@@ -136,6 +137,12 @@ describe("GET", () => {
   it("clamps a limit above the cap and a negative page", async () => {
     await GET(getReq("limit=5000&page=-4"), params);
     expect(listArgs()).toMatchObject({ take: 200, skip: 0 });
+  });
+
+  it("caps a huge page so `skip` stays a small offset", async () => {
+    const b = await body(await GET(getReq("page=99999999999999999999"), params));
+    expect(listArgs()).toMatchObject({ take: 50, skip: MAX_PAGE * 50 });
+    expect(b.meta).toMatchObject({ page: MAX_PAGE, limit: 50 });
   });
 
   it("clamps a zero limit up to 1", async () => {

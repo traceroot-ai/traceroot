@@ -13,6 +13,7 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { readPaging } from "@/lib/route-helpers";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
 
@@ -29,10 +30,7 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   if (accessResult.error) return accessResult.error;
 
   const { searchParams } = req.nextUrl;
-  const rawLimit = parseInt(searchParams.get("limit") ?? "50", 10);
-  const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
-  const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
-  const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
+  const { page, limit } = readPaging(req);
   const searchQuery = searchParams.get("search_query")?.trim() || null;
 
   // A Loop's hidden detector is not a detector the user manages.
