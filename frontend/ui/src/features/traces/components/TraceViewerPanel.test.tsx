@@ -368,7 +368,7 @@ describe("open in new tab", () => {
   it("carries source=detector in the popout URL for a self-trace", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     renderPanel({ source: "detector" });
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     const url = open.mock.calls[0][0] as string;
     expect(url).toContain("traceId=trace-1");
     expect(url).toContain("source=detector");
@@ -378,7 +378,7 @@ describe("open in new tab", () => {
   it("leaves source out of the popout URL for an original trace", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     renderPanel({ source: "user" });
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     const url = open.mock.calls[0][0] as string;
     expect(url).toContain("traceId=trace-1");
     expect(url).not.toContain("source=");

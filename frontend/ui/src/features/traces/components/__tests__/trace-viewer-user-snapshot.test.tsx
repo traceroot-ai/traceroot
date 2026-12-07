@@ -2,10 +2,10 @@
 //
 // Guard for the Global Constraint: "The Traces section and the trace viewer
 // for source='user' traces must be byte-identical before and after [the
-// agent-trace work]." This snapshot is captured against the UNMODIFIED
-// viewer (before Task 18's badge/back-link changes) and must never be
-// re-generated (`-u`) once agent-trace changes land — a diff here means an
-// agent-only element leaked into the user path.
+// agent-trace work]." This snapshot was captured against the UNMODIFIED
+// viewer (before Task 18's badge/back-link changes) and must not change for
+// agent-trace work — a diff here means an agent-only element leaked into the
+// user path. Regenerate it only for an intentional cross-cutting change.
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 

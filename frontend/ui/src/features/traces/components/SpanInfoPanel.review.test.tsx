@@ -17,7 +17,9 @@ vi.mock("../hooks", () => ({
 }));
 
 vi.mock("@/components/ui/copy-button", () => ({
-  CopyButton: () => <button data-testid="copy-button" />,
+  CopyButton: React.forwardRef<HTMLButtonElement, Record<string, unknown>>((props, ref) => (
+    <button ref={ref} data-testid="copy-button" {...props} />
+  )),
 }));
 
 vi.mock("@/components/ui/expandable-section", () => ({

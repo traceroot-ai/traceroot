@@ -5,8 +5,8 @@
 // the one place the agent-trace work touched the customer path. This
 // snapshot renders the REAL SpanInfoPanel for a customer trace that carries a
 // user and a session and has no RCA, so the User:/Session: chips are pinned
-// with nothing new beside them. Never re-generate it (`-u`) once agent-trace
-// changes land.
+// with nothing new beside them. It may change only for an intentional
+// cross-cutting change, never for agent-trace work.
 //
 // Scope, stated plainly: "byte-identical" holds for EVERY customer trace. The
 // linked-trace chip in this row is derived from an internal trace's own

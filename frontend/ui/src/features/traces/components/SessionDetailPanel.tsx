@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExpandableSection } from "@/components/ui/expandable-section";
 import { useSession } from "@/features/traces/hooks";
 import { useSession as useAuthSession } from "@/lib/auth-client";
@@ -151,44 +152,61 @@ export function SessionDetailPanel({
           <span className="truncate text-xs text-muted-foreground">{sessionId}</span>
         </div>
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("up")}
-            disabled={!canNavigateUp}
-            className="h-7 w-7 p-0"
-            title="Previous session"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("down")}
-            disabled={!canNavigateDown}
-            className="h-7 w-7 p-0"
-            title="Next session"
-          >
-            <ArrowDown className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setAiContext({
-                traceId: data?.traces[0]?.trace_id,
-                traceSessionId: sessionId,
-              });
-              setAiPanelOpen(!aiPanelOpen);
-            }}
-            className="ml-2 h-7 w-7 p-0"
-            title="AI Assistant"
-          >
-            <DOMAIN_ICONS.assistant className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
-            <X className="h-4 w-4" />
-          </Button>
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("up")}
+                  disabled={!canNavigateUp}
+                  className="h-7 w-7 p-0"
+                  aria-label="Previous session"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Previous session</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("down")}
+                  disabled={!canNavigateDown}
+                  className="h-7 w-7 p-0"
+                  aria-label="Next session"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Next session</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAiContext({
+                      traceId: data?.traces[0]?.trace_id,
+                      traceSessionId: sessionId,
+                    });
+                    setAiPanelOpen(!aiPanelOpen);
+                  }}
+                  className="ml-2 h-7 w-7 p-0"
+                  aria-label="AI Assistant"
+                >
+                  <DOMAIN_ICONS.assistant className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>AI Assistant</TooltipContent>
+            </Tooltip>
+            <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
+              <X className="h-4 w-4" />
+            </Button>
+          </TooltipProvider>
         </div>
       </div>
 

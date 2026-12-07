@@ -84,6 +84,28 @@ describe("SessionDetailPanel keyboard", () => {
   });
 });
 
+describe("SessionDetailPanel header actions", () => {
+  it("names the icon-only actions and navigates with them", () => {
+    const onNavigate = vi.fn();
+    render(
+      <SessionDetailPanel
+        projectId="proj-1"
+        sessionId="session-1"
+        onClose={vi.fn()}
+        onNavigate={onNavigate}
+        canNavigateUp
+        canNavigateDown
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next session" }));
+    expect(onNavigate).toHaveBeenNthCalledWith(1, "up");
+    expect(onNavigate).toHaveBeenNthCalledWith(2, "down");
+    expect(screen.getByRole("button", { name: "AI Assistant" })).toBeTruthy();
+  });
+});
+
 describe("SessionDetailPanel metadata badges", () => {
   it("shows trace count, latency, and user links, and the empty-traces state", () => {
     mocks.sessionData = {

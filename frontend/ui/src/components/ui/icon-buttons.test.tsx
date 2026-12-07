@@ -53,6 +53,12 @@ it("uses the supplied name or tooltip when the other is undefined", () => {
   );
 });
 
+it("suppresses the native title when a tooltip provides the label", () => {
+  render(<CopyButton value="example" aria-label="Copy ID" title={null} />);
+  const button = screen.getByRole("button", { name: "Copy ID" });
+  expect(button.title).toBe("");
+});
+
 it("identifies code copy actions by their snippet heading", () => {
   render(
     <>

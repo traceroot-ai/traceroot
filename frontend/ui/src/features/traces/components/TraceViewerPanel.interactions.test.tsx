@@ -173,8 +173,8 @@ describe("TraceViewerPanel header actions", () => {
   it("navigates with the up/down buttons", () => {
     const onNavigate = vi.fn();
     renderPanel({ onNavigate });
-    fireEvent.click(screen.getByTitle("Previous trace"));
-    fireEvent.click(screen.getByTitle("Next trace"));
+    fireEvent.click(screen.getByRole("button", { name: "Previous trace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next trace" }));
     expect(onNavigate).toHaveBeenNthCalledWith(1, "up");
     expect(onNavigate).toHaveBeenNthCalledWith(2, "down");
   });
@@ -199,7 +199,7 @@ describe("TraceViewerPanel header actions", () => {
       dateFilter: { id: "1h" },
       newTabPath: "/projects/proj-1/detectors",
     });
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0][0] as string;
     expect(url).toContain("/projects/proj-1/detectors");
@@ -217,7 +217,7 @@ describe("TraceViewerPanel header actions", () => {
       newTabPath: "/projects/proj-1/detectors/det-1",
       newTabParams: { filters: "[1]", page_index: "2", traceId: "stale" },
     });
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     const url = new URL(open.mock.calls[0][0] as string, "http://x");
     expect(url.searchParams.get("filters")).toBe("[1]");
     expect(url.searchParams.get("page_index")).toBe("2");
@@ -230,7 +230,7 @@ describe("TraceViewerPanel header actions", () => {
     const open = vi.fn();
     vi.stubGlobal("open", open);
     renderPanel({ traceOverride: undefined });
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     expect(open.mock.calls[0][0]).toContain("/projects/proj-1/traces");
     vi.unstubAllGlobals();
   });
@@ -240,14 +240,14 @@ describe("TraceViewerPanel header actions", () => {
     // synthetic eval-<resultId>: no URL and no assistant lookup can resolve it, so
     // the control is hidden and the assistant gets null rather than a dead id.
     renderPanel();
-    expect(screen.queryByTitle("Open in new tab")).toBeNull();
-    fireEvent.click(screen.getByTitle("AI Assistant"));
+    expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
     expect(mocks.setAiContext).toHaveBeenCalledWith(null);
   });
 
   it("opens a fresh AI chat from the bot button", () => {
     renderPanel({ traceOverride: undefined });
-    fireEvent.click(screen.getByTitle("AI Assistant"));
+    fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
     expect(mocks.setAiContext).toHaveBeenCalledWith({ traceId: "trace-1" });
     expect(mocks.setAiInitialSessionId).toHaveBeenCalledWith(undefined);
     expect(mocks.setAiPanelOpen).toHaveBeenCalledWith(true);
@@ -256,11 +256,17 @@ describe("TraceViewerPanel header actions", () => {
   it("closes the panel from the X button", () => {
     const onClose = vi.fn();
     renderPanel({ onClose });
-    // The close button is the only header button without a title.
-    const buttons = Array.from(document.querySelectorAll("button"));
-    const close = buttons.find((b) => !b.getAttribute("title") && b.className.includes("h-7 w-7"));
+    // Identified by its icon: the other header buttons carry tooltips, not titles.
+    const close = document.querySelector(".lucide-x")?.closest("button");
     fireEvent.click(close!);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("names every icon-only header action", () => {
+    renderPanel({ traceOverride: undefined });
+    for (const name of ["Previous trace", "Next trace", "Open in new tab", "AI Assistant"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
   });
 });
 
