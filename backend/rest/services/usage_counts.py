@@ -20,9 +20,12 @@ Runs are collapsed before they are filtered. ``detector_runs`` is a
 stale ``completed`` row can therefore sit next to a newer ``failed`` one until
 background merges run, and filtering raw rows would count the stale one. The
 inner query resolves each run to its latest version. A same-millisecond tie
-resolves to ``failed`` and to ``used_inference`` true, so an ambiguous run never
-consumes quota while a billed call is never dropped. The outer query windows on
-the collapsed timestamp and counts each qualifying run once.
+resolves the status to ``failed``, so an ambiguous run never consumes quota by its
+status, and ``used_inference`` is collapsed over ``(timestamp, used_inference,
+status)``, so the same tie resolves it to true whenever any tied row recorded a
+billed call. A later merge keeps one tied row, as ``ReplacingMergeTree`` does for
+any version tie. The outer query windows on the collapsed timestamp and counts each
+qualifying run once.
 
 Loop findings are stored as runs of a hidden detector with source ``loop``.
 Only detector rows are counted here; loops are metered by their own loop runs.
@@ -46,7 +49,7 @@ def detector_run_versions(where: str) -> str:
     """
     return (
         "SELECT argMax(status, (timestamp, status)) AS latest_status, "
-        "argMax(used_inference, (timestamp, status, used_inference)) AS latest_used_inference, "
+        "argMax(used_inference, (timestamp, used_inference, status)) AS latest_used_inference, "
         "max(timestamp) AS ts "
         f"FROM detector_runs WHERE {where} AND {DETECTOR_ROWS} "
         "GROUP BY project_id, detector_id, run_id"
