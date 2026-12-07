@@ -19,7 +19,7 @@ vi.hoisted(() => {
   process.env.STRIPE_PRICE_ID_DETECTOR_USAGE = "price_detector_usage";
 });
 
-const workspaceUpdateMock = vi.fn();
+const workspaceFindUniqueMock = vi.fn();
 const workspaceUpdateManyMock = vi.fn();
 const constructEventMock = vi.fn();
 const subscriptionRetrieveMock = vi.fn();
@@ -32,7 +32,7 @@ vi.mock("@traceroot/core", async () => ({
   ).findPlanItem,
   prisma: {
     workspace: {
-      update: (...args: unknown[]) => workspaceUpdateMock(...args),
+      findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args),
       updateMany: (...args: unknown[]) => workspaceUpdateManyMock(...args),
     },
   },
@@ -46,35 +46,40 @@ vi.mock("@traceroot/core", async () => ({
 
 import { POST } from "./route";
 
-/** A Prisma P2025 — the error thrown when `update` targets a row that isn't there. */
-function recordNotFound(): Error & { code: string } {
-  const err = new Error(
-    "An operation failed because it depends on one or more records that were required but not found. Record to update not found.",
-  ) as Error & { code: string };
-  err.code = "P2025";
-  return err;
+type Subscription = {
+  id: string;
+  customer: string;
+  status: string;
+  metadata: { workspaceId?: string };
+  current_period_start: number;
+  current_period_end: number;
+  items: { data: { price: { id: string } }[] };
+};
+
+function subscription(
+  workspaceId: string | undefined = "ws-live",
+  priceIds: string[] = ["price_pro"],
+  overrides: Partial<Subscription> = {},
+): Subscription {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    id: "sub_test123",
+    customer: "cus_test123",
+    status: "active",
+    metadata: workspaceId ? { workspaceId } : {},
+    current_period_start: now,
+    current_period_end: now + 2_592_000,
+    items: { data: priceIds.map((id) => ({ price: { id } })) },
+    ...overrides,
+  };
 }
 
 function subscriptionEvent(
   type: "customer.subscription.updated" | "customer.subscription.deleted",
-  workspaceId: string | undefined = "ws-gone",
+  workspaceId: string | undefined = "ws-live",
   priceIds: string[] = ["price_pro"],
 ) {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    type,
-    data: {
-      object: {
-        id: "sub_test123",
-        customer: "cus_test123",
-        status: "active",
-        metadata: workspaceId ? { workspaceId } : {},
-        current_period_start: now,
-        current_period_end: now + 2_592_000,
-        items: { data: priceIds.map((id) => ({ price: { id } })) },
-      },
-    },
-  };
+  return { type, data: { object: subscription(workspaceId, priceIds) } };
 }
 
 function makeRequest() {
@@ -82,34 +87,32 @@ function makeRequest() {
 }
 
 beforeEach(() => {
-  workspaceUpdateMock.mockReset();
+  workspaceFindUniqueMock.mockReset();
   workspaceUpdateManyMock.mockReset();
   constructEventMock.mockReset();
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
   process.env.STRIPE_WEBHOOK_SIGNING_SECRET = "whsec_test";
-  // Default: the workspace exists.
-  workspaceUpdateMock.mockResolvedValue({ id: "ws-1" });
+  workspaceFindUniqueMock.mockResolvedValue({ billingSubscriptionId: null });
   workspaceUpdateManyMock.mockResolvedValue({ count: 1 });
 });
 
-describe("POST /api/billing/webhook — unknown workspace", () => {
+describe("POST /api/billing/webhook: unknown workspace", () => {
   it("acknowledges a subscription update whose workspace no longer exists", async () => {
     constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
-    workspaceUpdateMock.mockRejectedValue(recordNotFound());
-    workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
+    workspaceFindUniqueMock.mockResolvedValue(null);
 
     const res = await POST(makeRequest());
 
-    // Stripe retries anything that isn't 2xx, and this event can never succeed —
+    // Stripe retries anything that isn't 2xx, and this event can never succeed:
     // the workspace is gone. Retrying until Stripe disables the endpoint takes
     // all billing sync down with it.
     expect(res.status).toBe(200);
+    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
   });
 
   it("acknowledges a subscription deletion whose workspace no longer exists", async () => {
     constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.deleted"));
-    workspaceUpdateMock.mockRejectedValue(recordNotFound());
     workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
 
     const res = await POST(makeRequest());
@@ -118,12 +121,12 @@ describe("POST /api/billing/webhook — unknown workspace", () => {
   });
 });
 
-describe("POST /api/billing/webhook — transient failures still retry", () => {
+describe("POST /api/billing/webhook: transient failures still retry", () => {
   it("returns 500 when the database is unreachable, so Stripe retries", async () => {
     constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
-    const dbDown = new Error("Can't reach database server at postgres:5432");
-    workspaceUpdateMock.mockRejectedValue(dbDown);
-    workspaceUpdateManyMock.mockRejectedValue(dbDown);
+    workspaceFindUniqueMock.mockRejectedValue(
+      new Error("Can't reach database server at postgres:5432"),
+    );
 
     const res = await POST(makeRequest());
 
@@ -131,22 +134,82 @@ describe("POST /api/billing/webhook — transient failures still retry", () => {
   });
 });
 
-describe("POST /api/billing/webhook — healthy path", () => {
-  it("writes the workspace's plan and billing period, then acknowledges", async () => {
-    constructEventMock.mockReturnValue(
-      subscriptionEvent("customer.subscription.updated", "ws-live"),
+describe("POST /api/billing/webhook: only the current subscription moves the plan", () => {
+  it("leaves the workspace alone when an update is for another live subscription", async () => {
+    constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
+    workspaceFindUniqueMock.mockResolvedValue({ billingSubscriptionId: "sub_current" });
+    subscriptionRetrieveMock.mockResolvedValue(
+      subscription("ws-live", ["price_pro"], { id: "sub_current" }),
     );
 
     const res = await POST(makeRequest());
 
     expect(res.status).toBe(200);
-    const write = workspaceUpdateManyMock.mock.calls[0] ?? workspaceUpdateMock.mock.calls[0];
-    expect(write).toBeDefined();
-    const arg = write[0] as {
-      where: { id: string };
+    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("replaces a current subscription that Stripe reports as dead", async () => {
+    constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
+    workspaceFindUniqueMock.mockResolvedValue({ billingSubscriptionId: "sub_old" });
+    subscriptionRetrieveMock.mockImplementation((id: string) =>
+      id === "sub_old"
+        ? subscription("ws-live", ["price_pro"], { id: "sub_old", status: "canceled" })
+        : subscription("ws-live", ["price_pro"]),
+    );
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    const arg = workspaceUpdateManyMock.mock.calls[0]?.[0] as {
+      where: { id: string; billingSubscriptionId: string };
+      data: { billingSubscriptionId: string };
+    };
+    expect(arg.where).toEqual({ id: "ws-live", billingSubscriptionId: "sub_old" });
+    expect(arg.data.billingSubscriptionId).toBe("sub_test123");
+  });
+
+  it("does not resurrect a subscription that Stripe reports as canceled", async () => {
+    constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
+    subscriptionRetrieveMock.mockResolvedValue({
+      ...subscription("ws-live", ["price_pro"]),
+      status: "canceled",
+    });
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("only clears the workspace when the deleted subscription is its current one", async () => {
+    constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.deleted"));
+    workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    const arg = workspaceUpdateManyMock.mock.calls[0]?.[0] as {
+      where: { id: string; billingSubscriptionId: string };
+    };
+    expect(arg.where).toEqual({ id: "ws-live", billingSubscriptionId: "sub_test123" });
+  });
+});
+
+describe("POST /api/billing/webhook: healthy path", () => {
+  it("writes the workspace's plan and billing period, then acknowledges", async () => {
+    constructEventMock.mockReturnValue(
+      subscriptionEvent("customer.subscription.updated", "ws-live"),
+    );
+    subscriptionRetrieveMock.mockResolvedValue(subscription("ws-live"));
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    const arg = workspaceUpdateManyMock.mock.calls[0]?.[0] as {
+      where: { id: string; billingSubscriptionId: null };
       data: { billingPlan: string; billingSubscriptionId: string; billingPeriodEnd: Date };
     };
-    expect(arg.where.id).toBe("ws-live");
+    expect(arg.where).toEqual({ id: "ws-live", billingSubscriptionId: null });
     expect(arg.data.billingPlan).toBe("pro");
     expect(arg.data.billingSubscriptionId).toBe("sub_test123");
     expect(arg.data.billingPeriodEnd).toBeInstanceOf(Date);
@@ -163,12 +226,21 @@ describe("POST /api/billing/webhook — healthy path", () => {
         "price_pro",
       ]),
     );
+    subscriptionRetrieveMock.mockResolvedValue(
+      subscription("ws-live", [
+        "price_ai_usage",
+        "price_rca_usage",
+        "price_detector_usage",
+        "price_pro",
+      ]),
+    );
 
     const res = await POST(makeRequest());
 
     expect(res.status).toBe(200);
-    const write = workspaceUpdateManyMock.mock.calls[0] ?? workspaceUpdateMock.mock.calls[0];
-    const arg = write[0] as { data: { billingPlan: string; billingPriceId: string } };
+    const arg = workspaceUpdateManyMock.mock.calls[0]?.[0] as {
+      data: { billingPlan: string; billingPriceId: string };
+    };
     expect(arg.data.billingPlan).toBe("pro");
     expect(arg.data.billingPriceId).toBe("price_pro");
   });
@@ -181,15 +253,17 @@ describe("POST /api/billing/webhook — healthy path", () => {
     const res = await POST(makeRequest());
 
     expect(res.status).toBe(200);
-    const write = workspaceUpdateManyMock.mock.calls[0] ?? workspaceUpdateMock.mock.calls[0];
-    expect(write).toBeDefined();
-    const arg = write[0] as { data: { billingPlan: string; billingSubscriptionId: null } };
+    const arg = workspaceUpdateManyMock.mock.calls[0]?.[0] as {
+      where: { id: string; billingSubscriptionId: string };
+      data: { billingPlan: string; billingSubscriptionId: null };
+    };
+    expect(arg.where).toEqual({ id: "ws-live", billingSubscriptionId: "sub_test123" });
     expect(arg.data.billingPlan).toBe("free");
     expect(arg.data.billingSubscriptionId).toBeNull();
   });
 });
 
-describe("POST /api/billing/webhook — signature handling is unchanged", () => {
+describe("POST /api/billing/webhook: signature handling is unchanged", () => {
   it("rejects a request with no stripe-signature header", async () => {
     signatureHeader.value = null;
 

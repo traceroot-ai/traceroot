@@ -9,6 +9,13 @@ import {
 } from "@traceroot/core";
 import Stripe from "stripe";
 
+/** Statuses a subscription never returns from. */
+const DEAD_STATUSES = new Set<string>(["canceled", "incomplete_expired"]);
+
+function isDead(subscription: Stripe.Subscription): boolean {
+  return DEAD_STATUSES.has(subscription.status);
+}
+
 export async function POST(req: NextRequest) {
   const body = await req.text();
   const headersList = await headers();
@@ -38,20 +45,52 @@ export async function POST(req: NextRequest) {
       case "customer.subscription.updated": {
         // Handles: new subscription, plan changes, payment status changes
         // Stripe auto-updates subscription.status on payment success/failure
-        let subscription = event.data.object as Stripe.Subscription;
-        const workspaceId = subscription.metadata.workspaceId;
+        const eventSubscription = event.data.object as Stripe.Subscription;
+        const workspaceId = eventSubscription.metadata.workspaceId;
 
         if (!workspaceId) {
           console.error("No workspaceId in subscription metadata");
           break;
         }
 
-        // If billing period dates are missing, fetch full subscription from Stripe
-        if (!subscription.current_period_start || !subscription.current_period_end) {
-          console.log(
-            `Billing period missing in webhook, fetching subscription ${subscription.id}`,
+        const workspace = await prisma.workspace.findUnique({
+          where: { id: workspaceId },
+          select: { billingSubscriptionId: true },
+        });
+
+        if (!workspace) {
+          console.warn(
+            `Webhook ${event.type}: workspace ${workspaceId} not found (subscription ${eventSubscription.id}). Acknowledging so Stripe stops retrying.`,
           );
-          subscription = await stripe.subscriptions.retrieve(subscription.id);
+          break;
+        }
+
+        // A workspace has one billing subscription. An event for another one
+        // belongs to a subscription the workspace is not on (for example a
+        // duplicate checkout), so it must not move the plan. Only replace the
+        // current subscription once Stripe reports that one as dead.
+        if (
+          workspace.billingSubscriptionId &&
+          workspace.billingSubscriptionId !== eventSubscription.id
+        ) {
+          const current = await stripe.subscriptions.retrieve(workspace.billingSubscriptionId);
+          if (!isDead(current)) {
+            console.warn(
+              `Webhook ${event.type}: ignoring subscription ${eventSubscription.id}; workspace ${workspaceId} is on ${current.id}`,
+            );
+            break;
+          }
+        }
+
+        // Read the subscription instead of trusting the event body. Stripe does
+        // not guarantee delivery order, so a late update for a deleted
+        // subscription must not put its plan back on the workspace.
+        const subscription = await stripe.subscriptions.retrieve(eventSubscription.id);
+        if (isDead(subscription)) {
+          console.warn(
+            `Webhook ${event.type}: ignoring subscription ${subscription.id}; it is ${subscription.status}`,
+          );
+          break;
         }
 
         // The subscription also carries the metered usage prices, and a schedule
@@ -61,9 +100,14 @@ export async function POST(req: NextRequest) {
         const plan = mapPriceIdToPlan(priceId);
 
         // updateMany rather than update: a workspace that no longer exists must not
-        // throw. See the `count === 0` branch below.
+        // throw. The where clause is a compare-and-set on the subscription this
+        // event was checked against, so a concurrent event that already moved the
+        // workspace to a different subscription is not clobbered.
         const { count } = await prisma.workspace.updateMany({
-          where: { id: workspaceId },
+          where: {
+            id: workspaceId,
+            billingSubscriptionId: workspace.billingSubscriptionId,
+          },
           data: {
             billingCustomerId: subscription.customer as string,
             billingSubscriptionId: subscription.id,
@@ -78,7 +122,7 @@ export async function POST(req: NextRequest) {
 
         if (count === 0) {
           console.warn(
-            `Webhook ${event.type}: workspace ${workspaceId} not found (subscription ${subscription.id}) — acknowledging so Stripe stops retrying`,
+            `Webhook ${event.type}: workspace ${workspaceId} is no longer on subscription ${subscription.id}. Skipping.`,
           );
           break;
         }
@@ -99,8 +143,11 @@ export async function POST(req: NextRequest) {
           break;
         }
 
+        // Only the workspace's current subscription may reset it. Deleting a
+        // duplicate or already-replaced subscription must leave the live plan
+        // alone. The where clause makes the check atomic with the write.
         const { count } = await prisma.workspace.updateMany({
-          where: { id: workspaceId },
+          where: { id: workspaceId, billingSubscriptionId: subscription.id },
           data: {
             billingSubscriptionId: null,
             billingPriceId: null,
@@ -113,7 +160,7 @@ export async function POST(req: NextRequest) {
 
         if (count === 0) {
           console.warn(
-            `Webhook ${event.type}: workspace ${workspaceId} not found (subscription ${subscription.id}) — acknowledging so Stripe stops retrying`,
+            `Webhook ${event.type}: workspace ${workspaceId} is not on subscription ${subscription.id}. Leaving its plan unchanged.`,
           );
           break;
         }
