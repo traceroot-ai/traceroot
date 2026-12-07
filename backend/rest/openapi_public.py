@@ -180,12 +180,13 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
         alert_get_op["responses"].setdefault("404", _error_response("Alert not found"))
 
     # Loop read error contract: the internal routes' 404 passes through.
+    loop_404 = "Loop not found, or Loops are not enabled"
     run_404 = "Loop or run not found, or Loops are not enabled"
     for path, description in (
         ("/api/v1/public/loops", "Loops are not enabled on this deployment"),
         ("/api/v1/public/loop-memory", "Loops are not enabled on this deployment"),
-        ("/api/v1/public/loops/{loop_id}", "Loop not found, or Loops are not enabled"),
-        ("/api/v1/public/loops/{loop_id}/runs", run_404),
+        ("/api/v1/public/loops/{loop_id}", loop_404),
+        ("/api/v1/public/loops/{loop_id}/runs", loop_404),
         ("/api/v1/public/loops/{loop_id}/runs/{run_id}", run_404),
     ):
         op = schema["paths"].get(path, {}).get("get")
