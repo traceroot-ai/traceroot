@@ -149,8 +149,10 @@ function buildFallbackModel(
   // pi-ai's getModel is typed to known provider IDs; BYOK adapter→provider maps
   // (e.g. deepseek → openai) are valid lookups. Skip when catalogProvider is null
   // (e.g. OpenRouter adapter pointed at a custom non-OpenRouter baseUrl).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const registryModel = catalogProvider ? getModel(catalogProvider as any, modelId as any) : undefined;
+  const registryModel = catalogProvider
+    ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      getModel(catalogProvider as any, modelId as any)
+    : undefined;
   if (registryModel) {
     return { ...registryModel, api: apiProtocol, provider } as Model<Api>;
   }
