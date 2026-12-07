@@ -26,6 +26,7 @@ from unittest.mock import patch
 
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.otel_transform import transform_otel_to_clickhouse
+from worker.tokens.usage import FALLBACK_CHARS_PER_TOKEN
 
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 MODEL = "claude-sonnet-4-20250514"
@@ -653,3 +654,34 @@ def test_ok_status_llm_span_still_gets_estimated_tokens():
     )
     assert spans[0].get("status") != "ERROR"
     _assert_estimated_tokens(spans[0])
+
+
+# ---------------------------------------------------------------------------
+# Estimation must survive a tiktoken encoding that cannot be loaded
+# ---------------------------------------------------------------------------
+
+
+def test_unloadable_tiktoken_encoding_does_not_fail_the_batch():
+    """tiktoken downloads an encoding the first time a non-Claude model is estimated.
+    On a worker that cannot reach that host the load raises. The error used to leave
+    the transform, so the ingest task failed and every span in the batch went with it."""
+    llm_span = _span_with(
+        [
+            make_attr("openinference.span.kind", "LLM"),
+            make_attr("llm.model_name", "gpt-4o"),
+            make_attr("input.value", INPUT_TEXT),
+            make_attr("output.value", OUTPUT_TEXT),
+        ],
+        name="chat",
+    )
+    other_span = _span_with([], span_id="00f067aa0ba902b8", name="unrelated")
+
+    with patch(
+        "tiktoken.encoding_for_model",
+        side_effect=ConnectionError("tokenizer host unreachable"),
+    ):
+        spans = {span["name"]: span for span in _transform([llm_span, other_span])}
+
+    assert set(spans) == {"chat", "unrelated"}
+    assert spans["chat"]["input_tokens"] == len(INPUT_TEXT) // FALLBACK_CHARS_PER_TOKEN
+    assert spans["chat"]["output_tokens"] == len(OUTPUT_TEXT) // FALLBACK_CHARS_PER_TOKEN

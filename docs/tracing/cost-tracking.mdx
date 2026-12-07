@@ -47,7 +47,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 ## How It Works
 
 1. **Auto-instrumentation** — traceroot integrations capture token usage from the provider response automatically.
-2. **Fallback estimation** — When token counts aren't in the response, traceroot estimates using tiktoken.
+2. **Fallback estimation** — When token counts aren't in the response, traceroot estimates using tiktoken. If the worker cannot load tiktoken's encoding files, for example because it has no outbound network access, it estimates at about four characters per token instead.
 3. **Model matching** — The reported model ID is matched against traceroot's pricing table, including supported provider-prefixed and hosted aliases.
 4. **Cost calculation** — When a match exists, token counts are multiplied by that entry's prices. An unmatched model still records tokens but has no calculated cost unless you [report one](#report-cost-directly).
 5. **Reported cost** — If the span carries a cost you reported, it is stored in place of the calculated cost from step 4. Tokens are unchanged.
