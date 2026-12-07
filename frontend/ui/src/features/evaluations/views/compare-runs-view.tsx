@@ -85,10 +85,9 @@ type Bundle = {
 };
 
 function scorerDirection(name: string, baseline: Bundle, candidate: Bundle): ScorerDirection {
-  const from = baseline.directions.get(name);
-  const to = candidate.directions.get(name);
-  if (from && to && from !== to) return "none";
-  return from ?? to ?? "higher_is_better";
+  const from = baseline.directions.get(name) ?? "higher_is_better";
+  const to = candidate.directions.get(name) ?? "higher_is_better";
+  return from === to ? from : "none";
 }
 
 // ── Cell primitives ───────────────────────────────────────────────────────

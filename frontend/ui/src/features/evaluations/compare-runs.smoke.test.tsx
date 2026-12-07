@@ -166,6 +166,8 @@ describe("CompareRunsView — N-run diff table", () => {
     ["none", "lower_is_better", 0.8, 0.4, "−40.0%", "text-muted-foreground"],
     ["none", "none", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
     ["higher_is_better", "lower_is_better", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
+    [undefined, "lower_is_better", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
+    ["lower_is_better", undefined, 0.8, 0.4, "−40.0%", "text-muted-foreground"],
     ["lower_is_better", "lower_is_better", 0.4, 0.8, "+40.0%", "text-red-600"],
     [undefined, undefined, 0.4, 0.8, "+40.0%", "text-emerald-600"],
   ] as const)(
