@@ -360,5 +360,15 @@ describe("getSystemPrompt", () => {
     expect(tracePrompt).toContain("## Trace & Sandbox Investigation");
     expect(tracePrompt).toContain("## Detectors & Findings");
     expect(tracePrompt).not.toContain("## GitHub Integration");
+
+    const allDomainPrompt = getSystemPrompt({
+      projectId: "proj-123",
+      domains: new Set(["dashboards", "alerts", "datasets_evals", "writes", "github"]),
+    });
+    expect(allDomainPrompt).toContain("## Dashboards & Widgets");
+    expect(allDomainPrompt).toContain("## Alerts");
+    expect(allDomainPrompt).toContain("## Evaluations & Datasets");
+    expect(allDomainPrompt).toContain("## Write Confirmations");
+    expect(allDomainPrompt).toContain("## GitHub Integration");
   });
 });

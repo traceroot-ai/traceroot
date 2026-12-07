@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { BeforeToolCallContext } from "@earendil-works/pi-agent-core";
-import { getOrCreateAgent, type AgentRunnerConfig } from "../agent.js";
+import { getOrCreateAgent, removeAgent, type AgentRunnerConfig } from "../agent.js";
 import { pendingDecisions } from "../pending-decisions.js";
 
 // Keep the module graph off Prisma and the DB: the agent cache logic under
@@ -111,5 +111,24 @@ describe("getOrCreateAgent", () => {
 
     expect(second.agent).toBe(first.agent);
     expect(second.agent.state.systemPrompt).toBe("Currently viewing Trace ID: T2");
+  });
+
+  it("invokes syncLiveTools from beforeToolCall and clears session state on removeAgent", async () => {
+    const syncLiveTools = vi.fn();
+    const { agent } = await getOrCreateAgent({
+      ...config("sync-session", [fakeTool("a")]),
+      syncLiveTools,
+    });
+    const liveTools = [fakeTool("a")];
+    const context = {
+      toolCall: { type: "toolCall", id: "tc-sync", name: "a", arguments: {} },
+      args: {},
+      context: { tools: liveTools },
+    } as unknown as BeforeToolCallContext;
+
+    await expect(agent.beforeToolCall!(context)).resolves.toBeUndefined();
+    expect(syncLiveTools).toHaveBeenCalledWith(liveTools);
+
+    removeAgent("sync-session");
   });
 });

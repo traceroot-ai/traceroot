@@ -60,9 +60,58 @@ describe("ToolBm25Index & createSearchToolsTool", () => {
     expect(text).toContain("list_datasets");
     expect(unlockedLog).not.toContain("update_alert");
   });
+
+  it("reports no-match and all-loaded fallbacks cleanly", async () => {
+    const allTools = buildAllTools();
+    const partialTool = createSearchToolsTool(allTools, [], () => {});
+    const noMatchRes = await partialTool.execute("tc-3", { query: "zxqvblarg" });
+    expect((noMatchRes.content[0] as { text: string }).text).toContain(
+      'No additional unloaded tools matched "zxqvblarg"',
+    );
+
+    const fullTool = createSearchToolsTool(allTools, [...allTools], () => {});
+    const allLoadedRes = await fullTool.execute("tc-4", { query: "zxqvblarg" });
+    expect((allLoadedRes.content[0] as { text: string }).text).toContain(
+      "All tools are already loaded.",
+    );
+  });
 });
 
 describe("compactToolForChat", () => {
+  it("preserves deeply nested schema nodes beyond max recursion depth", () => {
+    const deepTool = {
+      name: "deep_tool",
+      label: "deep_tool",
+      description: "First sentence of description. Second sentence that gets trimmed cleanly.",
+      parameters: {
+        type: "object",
+        properties: {
+          a: {
+            type: "object",
+            properties: {
+              b: {
+                type: "array",
+                items: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: { c: { type: "string", description: "leaf description" } },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+        required: [],
+      },
+      execute: async () => ({ content: [], details: undefined }),
+    } as unknown as AgentTool;
+
+    const compacted = compactToolForChat(deepTool);
+    expect(compacted.description).toContain("First sentence");
+  });
+
   it("shrinks oversized tool schema descriptions while preserving property names and types", () => {
     const allTools = buildAllTools();
     const listTraces = allTools.find((t) => t.name === "list_traces")!;
