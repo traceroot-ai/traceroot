@@ -35,8 +35,9 @@ annotation above fixes *which credential* a route accepts; the scope fixes *what
 that credential may do*, and the two are independent, so a route that accepts an
 API key still has to say whether an ``ingest`` one is enough.
 
-Key management (``/public/api-keys``) requires ``admin``. Every other route an
-API key can reach is reachable with an ``ingest`` key: ingestion, ``whoami``, the
+Key management (``/public/api-keys``) and trace deletion
+(``/public/trace-deletions``) require ``admin``. Every other route an API key can
+reach is reachable with an ``ingest`` key: ingestion, ``whoami``, the
 project-scoped reads, and the evaluation SDK's dataset and run reporting writes,
 which the SDK performs with the same key it sends telemetry with.
 
