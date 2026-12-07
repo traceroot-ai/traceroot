@@ -85,7 +85,9 @@ traceroot tells you when a signal is created or reopened. It collects these sign
 
 In your project, open **Settings → Detectors** and go to **Notifications**:
 
-- **Email**: A new project starts sending signal digests to its creator’s registered email address automatically. Projects created with an AgentID-only account start with an empty list. A workspace admin can add, edit, or remove recipients and click **Save**. To turn off signal email for this project, remove all recipients and save.
+- **Email**: A new project starts sending signal digests to its creator’s registered email address automatically. This stops if the creator leaves that workspace. Projects created with an AgentID-only account start with an empty list. A workspace admin can add, edit, or remove recipients and click **Save**. Manually added addresses, including external recipients, stay on the list until removed. To turn off signal email for this project, remove all recipients and save.
+
+  Projects created before automatic recipients were linked to workspace membership keep their existing lists. A workspace admin can remove a former member’s address from those projects in Settings.
 - **Alert window**: pick how long traceroot collects signals before it sends a digest (1, 5, 10 or 30 minutes, 1 hour or 2 hours), then click **Save**. The default is 10 minutes.
 - **Slack**: shows the connected workspace and channel. Click **Connect** or **Manage** to change them.
 

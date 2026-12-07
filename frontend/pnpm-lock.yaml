@@ -176,6 +176,9 @@ importers:
       '@traceroot/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@traceroot/slack':
+        specifier: workspace:*
+        version: link:../packages/slack
       hono:
         specifier: ^4.13.16
         version: 4.13.18
