@@ -1,6 +1,7 @@
 /**
- * Loop writes for the web app's cookie routes: create, patch, pause / resume,
- * delete, and "Run now". A Loop is created with its hidden detector, which
+ * Loop writes for both the web app's cookie routes and the internal write routes
+ * the public API proxies to: create, patch, pause / resume, delete, and
+ * "Run now". A Loop is created with its hidden detector, which
  * outlives it; "Run now" inserts a pending run that the worker's next tick picks
  * up (the web app cannot reach the queue, the same constraint RCA has).
  *
