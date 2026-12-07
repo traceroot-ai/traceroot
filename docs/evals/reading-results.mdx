@@ -64,7 +64,7 @@ For example, the [first eval](/evals/get-started) checks two capital cities with
 | One answer was wrong | `errored=0, not_scored=2` | `pass=1/2 count=2` |
 | The task raised on one city and answered the other correctly | `errored=1, not_scored=1` | `pass=1/1 count=1` |
 
-In the last row, only one case produced a score. Check the errored item's `error` for a task failure or `scorer_errors` for a scorer failure.
+In the last row, only one case produced a score. Check the errored item's `error` for a task failure or `scorer_errors` for a scorer failure. If one scorer raises and another returns a score for the same case, the case counts as `errored` and the successful scorer still includes that score in its metric.
 
 The run also exposes counts (`case_count`, `errored`, `not_scored`), the `candidate_version` it was labelled with, `upload_state` with the run's `dashboard_url`, and `dataset` — the exact dataset version the run measured.
 
