@@ -179,6 +179,19 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
     if alert_get_op is not None:
         alert_get_op["responses"].setdefault("404", _error_response("Alert not found"))
 
+    # Loop read error contract: the internal routes' 404 passes through.
+    run_404 = "Loop or run not found, or Loops are not enabled"
+    for path, description in (
+        ("/api/v1/public/loops", "Loops are not enabled on this deployment"),
+        ("/api/v1/public/loop-memory", "Loops are not enabled on this deployment"),
+        ("/api/v1/public/loops/{loop_id}", "Loop not found, or Loops are not enabled"),
+        ("/api/v1/public/loops/{loop_id}/runs", run_404),
+        ("/api/v1/public/loops/{loop_id}/runs/{run_id}", run_404),
+    ):
+        op = schema["paths"].get(path, {}).get("get")
+        if op is not None:
+            op["responses"].setdefault("404", _error_response(description))
+
     # Session read error contract (matches the route code).
     sessions_list_op = schema["paths"].get("/api/v1/public/sessions", {}).get("get")
     if sessions_list_op is not None:
@@ -645,6 +658,54 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "with get_finding; a Loop's findings are not detector findings, so "
             "its hits have a null finding_id and open with get_trace. Resolve "
             "the signal id by listing signals — never guess an id."
+        ),
+        "enabled": True,
+    },
+    "list_loops": {
+        "name": "list_loops",
+        "description": (
+            "List the project's Loops, oldest first: scheduled agents that read "
+            "recent traces with their own instructions and raise signals. Each "
+            "has its schedule, status, model, last run, run count, mean run cost "
+            "and signal count, plus the project's Loop capacity. search_query "
+            "matches the name. To resolve a Loop by name, list here and match "
+            "its name — never guess a Loop id."
+        ),
+        "enabled": True,
+    },
+    "get_loop": {
+        "name": "get_loop",
+        "description": (
+            "Fetch one Loop by id with its instructions, schedule, status and "
+            "roll-ups. detector_id is the Loop's hidden detector: pass it to "
+            "list_signals to read the Loop's signals. Resolve the id by listing "
+            "Loops — never guess an id."
+        ),
+        "enabled": True,
+    },
+    "list_loop_runs": {
+        "name": "list_loop_runs",
+        "description": (
+            "List a Loop's runs, newest first, each with its status, summary, "
+            "finding keys, traces read, model and cost. Filter by status, or by "
+            "signal_id to find the runs that recorded that signal."
+        ),
+        "enabled": True,
+    },
+    "get_loop_run": {
+        "name": "get_loop_run",
+        "description": (
+            "Fetch one run of a Loop by id: status, summary, finding keys, "
+            "traces read, tool calls, model and cost, or the error it failed with."
+        ),
+        "enabled": True,
+    },
+    "list_loop_memory": {
+        "name": "list_loop_memory",
+        "description": (
+            "List the memory notes the project's Loops share, newest first: what "
+            "past runs chose to remember, with the Loop that last wrote each "
+            "note. Expired notes are left out unless include_expired is true."
         ),
         "enabled": True,
     },
@@ -1439,6 +1500,26 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "Permanently delete a threshold alert from a traceroot project. An open page "
         "is discarded rather than resolved, and the response reports it."
     ),
+    "list_loops": (
+        "List the Loops in a traceroot project, oldest first, with each Loop's schedule, "
+        "status, last run, and run roll-ups, plus the project's Loop capacity."
+    ),
+    "get_loop": (
+        "Fetch one traceroot Loop by id with its instructions, schedule, status, model "
+        "settings, last run, and the hidden detector its signals carry."
+    ),
+    "list_loop_runs": (
+        "List the runs of a traceroot Loop, newest first, optionally filtered by "
+        "status or by a signal the run recorded, with each run's summary and cost."
+    ),
+    "get_loop_run": (
+        "Fetch one run of a traceroot Loop by id: its status, summary, finding keys, "
+        "traces read, tool calls, the model it ran on, and its cost."
+    ),
+    "list_loop_memory": (
+        "List the memory notes shared by the Loops in a traceroot project, newest "
+        "first. Expired notes are left out unless you ask to include them."
+    ),
     "list_datasets": (
         "List the evaluation datasets in a traceroot project, newest first, with "
         "each dataset's current published version and cursor-based paging."
@@ -1523,6 +1604,7 @@ _DOCS_USAGE_NOTES = {
         "parked alert. Renaming the alert alone leaves its evaluation state unchanged."
     ),
     "set_alert_status": "Setting the current status again returns 200 without changing the alert.",
+    "list_loops": "Loops are ordered oldest first.",
     "set_signal_status": (
         "Resolving requires a reason. For `other`, include a `note`. To guard against a "
         "concurrent change, send `expected_status`. You cannot dismiss a signal here."

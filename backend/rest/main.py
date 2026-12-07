@@ -43,6 +43,7 @@ from rest.routers.public.dashboards_read import router as public_dashboards_read
 from rest.routers.public.detectors_read import router as public_detectors_read_router
 from rest.routers.public.eval import router as public_eval_router
 from rest.routers.public.labels import router as public_labels_router
+from rest.routers.public.loops_read import router as public_loops_read_router
 from rest.routers.public.project_write import router as public_project_write_router
 from rest.routers.public.projects import router as public_projects_router
 from rest.routers.public.sessions_read import router as public_sessions_read_router
@@ -171,6 +172,7 @@ app.include_router(public_widgets_query_router, prefix="/api/v1")
 app.include_router(public_widgets_read_router, prefix="/api/v1")
 app.include_router(public_alerts_read_router, prefix="/api/v1")
 app.include_router(public_signals_read_router, prefix="/api/v1")
+app.include_router(public_loops_read_router, prefix="/api/v1")
 
 # Public offline-eval API (dataset authoring + run reporting). Thin authenticated
 # proxy to the Next.js control-plane routes so the SDK stays single-host.
