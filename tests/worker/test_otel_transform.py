@@ -2576,15 +2576,19 @@ class TestErrorType:
         assert result["status"] == "ERROR"
         assert result["error_type"] == error_type[:1024]
 
-    def test_standard_error_type_takes_precedence_over_exception_event(self):
+    @pytest.mark.parametrize(
+        ("exception_type", "expected"),
+        [("APIStatusError", "APIStatusError"), (None, "rate_limit_exceeded")],
+    )
+    def test_standard_error_type_only_fills_missing_exception_type(self, exception_type, expected):
         span = make_span(
             self.TRACE,
             self.SPAN,
             status_code=2,
             attributes=[make_attr("error.type", "rate_limit_exceeded")],
         )
-        span["events"] = [make_exception_event("APIStatusError")]
-        assert self._transform(span)["error_type"] == "rate_limit_exceeded"
+        span["events"] = [make_exception_event(exception_type)]
+        assert self._transform(span)["error_type"] == expected
 
     @pytest.mark.parametrize(
         "value",
@@ -2597,7 +2601,7 @@ class TestErrorType:
         ],
     )
     @pytest.mark.parametrize("exception_type", [None, "TimeoutError"])
-    def test_invalid_standard_error_type_falls_back(self, value, exception_type):
+    def test_invalid_standard_error_type_is_ignored(self, value, exception_type):
         span = make_span(
             self.TRACE,
             self.SPAN,

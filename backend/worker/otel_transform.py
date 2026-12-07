@@ -709,26 +709,27 @@ def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
 
 
-def _extract_error_type(otel_span: dict, span_is_error: bool, span_attrs: dict[str, Any]) -> str:
+def _extract_error_type(
+    otel_span: dict, span_is_error: bool, *, fallback_error_type: object = None
+) -> str:
     """Return the bounded error group key for a span.
 
-    ERROR spans prefer the standard `error.type` attribute, falling back to
-    `exception.type` from their last recorded exception event or "unknown".
+    ERROR spans keep the last exception event's `exception.type` group. If it
+    has no type, use the optional span attribute `error.type` or "unknown".
     Types are truncated to _MAX_ERROR_TYPE_LENGTH. OK spans store "" so the
     error-rate and error-type totals agree.
     """
     if not span_is_error:
         return ""
-    error_type = span_attrs.get("error.type")
-    if isinstance(error_type, str) and error_type:
-        return error_type[:_MAX_ERROR_TYPE_LENGTH]
     exceptions = [e for e in otel_span.get("events") or [] if e.get("name") == "exception"]
-    if not exceptions:
-        return "unknown"
-    error_type = attributes_to_dict(exceptions[-1].get("attributes") or []).get("exception.type")
-    if not isinstance(error_type, str) or not error_type:
-        return "unknown"
-    return error_type[:_MAX_ERROR_TYPE_LENGTH]
+    if exceptions:
+        attrs = attributes_to_dict(exceptions[-1].get("attributes") or [])
+        exception_type = attrs.get("exception.type")
+        if isinstance(exception_type, str) and exception_type:
+            return exception_type[:_MAX_ERROR_TYPE_LENGTH]
+    if isinstance(fallback_error_type, str) and fallback_error_type:
+        return fallback_error_type[:_MAX_ERROR_TYPE_LENGTH]
+    return "unknown"
 
 
 def transform_otel_to_clickhouse(
@@ -882,7 +883,7 @@ def transform_otel_to_clickhouse(
                     span_record["status"] = SpanStatus.ERROR
                     span_record["status_message"] = status.get("message")
                 span_record["error_type"] = _extract_error_type(
-                    otel_span, span_is_error, span_attrs
+                    otel_span, span_is_error, fallback_error_type=span_attrs.get("error.type")
                 )
 
                 # Extract git source fields for span
