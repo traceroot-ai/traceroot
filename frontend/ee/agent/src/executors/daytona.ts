@@ -25,9 +25,9 @@ export class DaytonaExecutor implements Executor {
   // outlives the call that dropped it, since that turn may fail before the
   // model is told.
   private lost = false;
-  // The lookup in flight, which every turn that asks before it finishes shares.
-  // The SDK can't cancel it and lets it run for a day, so one per turn would
-  // pile up while Daytona isn't answering.
+  // The lookup in flight, which turns that ask within LOOKUP_SHARE_MS share. The
+  // SDK can't cancel it and lets it run for a day, so one per turn would pile up
+  // while Daytona isn't answering.
   private pendingLookup: { sandbox: Sandbox; done: Promise<void>; startedAt: number } | null = null;
 
   async init(): Promise<void> {
