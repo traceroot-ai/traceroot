@@ -140,6 +140,8 @@ function boundedOutcome(meta: Record<string, unknown>): string {
  *
  * A row whose result is absent or truncated cannot claim an outcome it does
  * not know: it reports the call's error flag and says the result is missing.
+ * The exception is a tool whose output is never stored (a read, a shell
+ * command): the run read that output, so the call is reported as completed.
  */
 function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   const isError = meta.isError === true;
@@ -152,8 +154,18 @@ function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   }
   const result = isTruncatedMarker(meta.result) ? undefined : asRecord(meta.result);
   if (result === undefined) {
-    // Withheld by the capture policy (shell, file and git output is not
-    // stored) or absent: the row carries the size and the error flag only.
+    // Reported as unknown, this reads as a call that returned nothing, and the
+    // rebuilt agent disowns the answer it based on it. Writes are always
+    // stored, so a declined proposal never takes this branch.
+    if (meta.withheld === "not-allowlisted" && !isError) {
+      return {
+        status: "completed",
+        ...(typeof meta.outputBytes === "number" ? { outputBytes: meta.outputBytes } : {}),
+        note: "the output was returned and read in that turn but is not kept after a run; call the tool again if exact values are needed",
+      };
+    }
+    // Over the run's budget, truncated or absent. A declined write is not an
+    // error either, so without its result nothing says whether it ran.
     return { status: isError ? "failed" : "unknown", note: "the result was not persisted" };
   }
 

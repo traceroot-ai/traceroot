@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { DEFAULT_CAPTURE_BUDGET } from "@traceroot/core/capture-policy";
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -500,6 +501,76 @@ describe("SessionManager.buildContext", () => {
       (m) => m.role === "assistant" && (m as RestoredCall).content[0].type === "toolCall",
     ) as RestoredCall;
     expect(call.content[0].arguments).toEqual({ title: "p95 latency", dashboard_id: "d1" });
+  });
+
+  /** Stores one tool call as a run does, then rebuilds it: the outcome a rebuilt agent reads. */
+  async function rebuiltOutcome(
+    call: { toolName: string; args: unknown; result: unknown; isError: boolean },
+    state?: { spentBytes: number },
+  ) {
+    const rows: Array<Record<string, unknown>> = [];
+    const persister = new StreamPersister(
+      async (role, content, metadata) => {
+        rows.push(row(`${rows.length + 2}`, role, content, { metadata }));
+      },
+      { state },
+    );
+    persister.onEvent({ type: "tool_execution_start", toolCallId: "t1", ...call } as never);
+    persister.onEvent({ type: "tool_execution_end", toolCallId: "t1", ...call } as never);
+    await persister.finish();
+    mocks.findUnique.mockResolvedValue({ id: "s1", messages: [row("1", "user", "go"), ...rows] });
+    const context = await new SessionManager("s1").buildContext();
+    const [outcome] = context.filter((m) => m.role === "toolResult").map(outcomeOf);
+    return { outcome, stored: rows[0].metadata as Record<string, unknown> };
+  }
+
+  it("restores a read whose output is never stored as completed, not as if it returned nothing", async () => {
+    for (const toolName of ["bash", "get_finding_by_trace"]) {
+      const { outcome, stored } = await rebuiltOutcome({
+        toolName,
+        args: {},
+        result: { content: [{ type: "text", text: "inventory.reserve_stock timed out" }] },
+        isError: false,
+      });
+
+      expect(stored).toMatchObject({ withheld: "not-allowlisted" });
+      expect(stored).not.toHaveProperty("result");
+      expect(outcome).toEqual({
+        status: "completed",
+        outputBytes: stored.outputBytes,
+        note: "the output was returned and read in that turn but is not kept after a run; call the tool again if exact values are needed",
+      });
+    }
+  });
+
+  it("restores a failed call whose output is never stored as failed", async () => {
+    const { outcome } = await rebuiltOutcome({
+      toolName: "bash",
+      args: { command: "exit 1" },
+      result: { content: [{ type: "text", text: "Command exited with code 1" }] },
+      isError: true,
+    });
+
+    expect(outcome).toEqual({ status: "failed", note: "the result was not persisted" });
+  });
+
+  it("never restores a declined write as completed when the run's budget dropped its result", async () => {
+    // A decline is not an error, so only the dropped result said the write never ran.
+    const { outcome, stored } = await rebuiltOutcome(
+      {
+        toolName: "create_widget",
+        args: { title: "p95" },
+        result: {
+          content: [{ type: "text", text: "The user skipped this." }],
+          details: { kind: "proposal_declined", outcome: "skipped" },
+        },
+        isError: false,
+      },
+      { spentBytes: DEFAULT_CAPTURE_BUDGET.perRunBytes },
+    );
+
+    expect(stored).toMatchObject({ withheld: "budget" });
+    expect(outcome).toEqual({ status: "unknown", note: "the result was not persisted" });
   });
 
   it("skips content-less assistant rows (usage carriers and run-error markers)", async () => {
