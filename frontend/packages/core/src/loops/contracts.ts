@@ -18,7 +18,9 @@ export const LOOP_LIMITS = {
   failureStreakToPause: 5,
   nameMaxLength: 80,
   instructionsMaxLength: 8_000,
-  maxLookbackHours: 168,
+  maxLookbackHours: 720,
+  /** A new Loop's lookback: traces from the last 30 days are eligible for each run. */
+  defaultLookbackHours: 720,
 } as const;
 
 /** "paused_by_system": paused after LOOP_LIMITS.failureStreakToPause failed scheduled runs in a row. */
@@ -94,7 +96,7 @@ const modelFields = {
   provider: z.string().nullable().optional(),
 };
 
-const lookbackRange = `lookbackHours must be between 1 and ${LOOP_LIMITS.maxLookbackHours}`;
+const lookbackRule = `Lookback must be a whole number of hours from 1 to ${LOOP_LIMITS.maxLookbackHours}`;
 
 const loopFields = {
   template: z
@@ -104,10 +106,10 @@ const loopFields = {
   schedule: loopScheduleSchema,
   dryRun: z.boolean("dryRun must be a boolean").optional(),
   lookbackHours: z
-    .number("lookbackHours must be a whole number")
-    .int("lookbackHours must be a whole number")
-    .min(1, lookbackRange)
-    .max(LOOP_LIMITS.maxLookbackHours, lookbackRange)
+    .number(lookbackRule)
+    .int(lookbackRule)
+    .min(1, lookbackRule)
+    .max(LOOP_LIMITS.maxLookbackHours, lookbackRule)
     .optional(),
   ...modelFields,
 };

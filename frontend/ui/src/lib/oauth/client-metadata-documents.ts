@@ -26,6 +26,10 @@ export function mcpCimdOptions(fetchResource: FetchResource = pinnedMetadataFetc
     fetchClientMetadataResource: fetchResource,
     // Requires client_name and redirect_uris, as the MCP authorization spec does.
     metadataProfile: "mcp-2026-07-28",
+    // The plugin's default minus client_uri: an assistant's homepage may live on
+    // another origin than its documents (Paradev serves them from api.paradev.com
+    // and names https://paradev.com). We never render or link client_uri.
+    originBoundFields: ["post_logout_redirect_uris"],
     // A new client row is only written after a fetch, so the fetch budget is
     // also the budget for creating clients. Tighter than the plugin's defaults:
     // a known assistant's document is cached for an hour, so real traffic is a
