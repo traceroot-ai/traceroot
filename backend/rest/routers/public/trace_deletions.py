@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.rate_limit import (
@@ -75,6 +75,10 @@ The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` f
 
 
 class TraceDeletionRequest(BaseModel):
+    # An unknown field, a trace id say, is refused rather than ignored: ignoring it
+    # would still delete every trace of the user.
+    model_config = ConfigDict(extra="forbid")
+
     user_id: str = Field(
         min_length=1,
         description="The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.",

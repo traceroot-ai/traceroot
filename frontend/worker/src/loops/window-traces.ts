@@ -10,7 +10,7 @@ const CHECK_TIMEOUT_MS = 15_000;
 
 /**
  * The start of a run's window: `lookbackHours` before `now`. A Loop's hours are
- * checked to be a whole number in 1..168 when it is saved, so they are used as stored.
+ * checked against LOOP_LIMITS.maxLookbackHours when it is saved, so they are used as stored.
  */
 export function loopWindowStart(lookbackHours: number, now: Date): Date {
   return new Date(now.getTime() - lookbackHours * 3_600_000);
