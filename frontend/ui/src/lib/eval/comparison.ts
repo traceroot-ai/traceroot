@@ -145,14 +145,24 @@ export interface ScorerAggregate {
   version: string;
   valueType: ScorerValueType;
   direction: ScorerDirection;
-  /** Means over paired, successfully-scored cells only (null for categorical). */
+  /** Means over paired, successfully-scored cells only (null for categorical or mixed kinds). */
   candidateMean: number | null;
   baselineMean: number | null;
   delta: number | null;
-  /** How many paired cells were included in the means (the denominator). */
+  /**
+   * How many paired, successfully-scored cells the aggregate saw. For one observed
+   * kind this is the mean/transition denominator; when kinds are mixed there is no
+   * single compatible denominator, so the mean and transition fields are suppressed.
+   */
   pairedCount: number;
-  /** Categorical only: transition tallies over paired, successfully-scored cells. */
+  /** Single-kind categorical/non-directional aggregates only: transition tallies. */
   transitions?: { changed: number; unchanged: number };
+  /**
+   * Present when paired cells observed more than one value kind, in fixed
+   * numeric/boolean/categorical order. The aggregate then identifies the mixture
+   * rather than averaging or tallying incompatible observations together.
+   */
+  mixedValueTypes?: ScorerValueType[];
 }
 
 export interface ScorerCellComparison {
@@ -278,6 +288,20 @@ export function defaultDirection(valueType: ScorerValueType): ScorerDirection {
   return valueType === "categorical" ? "none" : "higher_is_better";
 }
 
+const VALUE_TYPE_ORDER: readonly ScorerValueType[] = ["numeric", "boolean", "categorical"];
+
+/**
+ * The stable type attached to a mixed aggregate. Its mean/transition values are
+ * suppressed, so this is only a deterministic type label: as in the single-run
+ * summary, any label rules out a single numeric reading, while booleans beside
+ * plain numbers are represented as numeric.
+ */
+function mixedValueType(observedTypes: readonly ScorerValueType[]): ScorerValueType {
+  if (observedTypes.includes("categorical")) return "categorical";
+  if (observedTypes.includes("numeric")) return "numeric";
+  return "boolean";
+}
+
 function resolveMeta(
   scorerName: string,
   metaByName: Map<string, ComparisonScorerMeta>,
@@ -344,8 +368,8 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
 
   // Per-scorer aggregate accumulators over paired, successfully-scored cells.
   interface Agg {
-    valueType: ScorerValueType;
     direction: ScorerDirection;
+    kindCounts: Record<ScorerValueType, number>;
     candSum: number;
     baseSum: number;
     n: number;
@@ -461,14 +485,15 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
           const agg =
             aggByScorer.get(scorerName) ??
             ({
-              valueType: observedValueType,
               direction,
+              kindCounts: { numeric: 0, boolean: 0, categorical: 0 },
               candSum: 0,
               baseSum: 0,
               n: 0,
               changed: 0,
               unchanged: 0,
             } as Agg);
+          agg.kindCounts[observedValueType] += 1;
           if (observedValueType === "categorical" || direction === "none") {
             if (cell.classification === "changed") agg.changed += 1;
             else agg.unchanged += 1;
@@ -551,8 +576,18 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
   const scorers: ScorerAggregate[] = scorerOrder.map((name) => {
     const agg = aggByScorer.get(name);
     const meta = metaByName.get(name);
-    const valueType = agg?.valueType ?? meta?.valueType ?? "numeric";
-    const direction = agg?.direction ?? meta?.direction ?? defaultDirection(valueType);
+    const observedTypes = agg ? VALUE_TYPE_ORDER.filter((type) => agg.kindCounts[type] > 0) : [];
+    const mixed = observedTypes.length > 1;
+    // A single observed kind keeps the engine's observed-over-declared behavior. A
+    // mixture has no first kind to inherit, so use the declared kind when there is
+    // one and a deterministic single-run-style label otherwise.
+    const valueType =
+      observedTypes.length === 1
+        ? observedTypes[0]
+        : (meta?.valueType ?? (mixed ? mixedValueType(observedTypes) : "numeric"));
+    const direction = mixed
+      ? (meta?.direction ?? defaultDirection(valueType))
+      : (agg?.direction ?? meta?.direction ?? defaultDirection(valueType));
     const version = meta?.version ?? "";
     if (!agg || agg.n === 0) {
       return {
@@ -567,6 +602,19 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
         ...(valueType === "categorical" || direction === "none"
           ? { transitions: { changed: 0, unchanged: 0 } }
           : {}),
+      };
+    }
+    if (mixed) {
+      return {
+        name,
+        version,
+        valueType,
+        direction,
+        candidateMean: null,
+        baselineMean: null,
+        delta: null,
+        pairedCount: agg.n,
+        mixedValueTypes: observedTypes,
       };
     }
     if (valueType === "categorical" || direction === "none") {
