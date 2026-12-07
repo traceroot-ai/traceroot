@@ -523,8 +523,10 @@ class ReadRunResponse(BaseModel):
     # from the run's DECLARED case_count.
     result_count: JsonNonNegativeInt
     # Counted from the run's stored results once it finishes. Null until then, so a count
-    # not taken yet isn't read as a real 0. A run that finished before the counts came from its
-    # stored results keeps the counts its SDK sent until a completion is sent for it again.
+    # not taken yet isn't read as a real 0. After that, a late result or score changes them by
+    # what it changed in its own result. A run that finished before the counts came from its
+    # stored results keeps the counts its SDK sent, changed the same way, until a completion is
+    # sent for it again.
     scored_count: JsonNonNegativeInt | None
     task_error_count: JsonNonNegativeInt | None
     scorer_error_count: JsonNonNegativeInt | None
@@ -595,8 +597,9 @@ class CompleteRunRequest(BaseModel):
     scorer_error_count: JsonNonNegativeInt | None = None
     # The RESOLVED scorer manifest discovered during execution — merged (by definition
     # name) into the stored manifest so each emitted metric's policy is present for
-    # read-back. Additive + idempotent. Only the completion that finishes the run merges it:
-    # a completion of a finished run is a replay that writes nothing. Mirrors the Zod field.
+    # read-back. Additive + idempotent. Merged only while the run is running, by a progress
+    # update or by the completion that finishes it: a completion of a finished run is a replay
+    # that writes nothing. Mirrors the Zod field.
     scorers: Annotated[list[ScorerRef], Field(max_length=EVAL_SCORER_LIST_MAX)] | None = None
 
 
