@@ -82,7 +82,7 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
 
   return (
     <div className="space-y-4">
-      <div className="-mx-4 -mt-4 flex h-11 items-center gap-3 border-b border-border px-4">
+      <div className="-mx-4 -mt-4 flex min-h-11 flex-wrap items-center gap-x-3 border-b border-border px-4 py-2">
         <h2 className="text-[15px] font-medium">Notifications</h2>
         <p className="text-[13px] text-muted-foreground">
           Who hears about new and reopened signals from this project&apos;s detectors and loops.
