@@ -105,6 +105,7 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
 const sessionAgents = new Map<string, Agent>();
 const sessionManagers = new Map<string, SessionManager>();
 const sessionModels = new Map<string, string>();
+const sessionLiveToolSyncs = new Map<string, (contextTools: AgentTool<any>[]) => void>();
 
 export interface AgentRunnerConfig {
   sessionId: string;
@@ -113,6 +114,7 @@ export interface AgentRunnerConfig {
   userId: string;
   systemPrompt: string;
   tools: AgentTool<any>[];
+  syncLiveTools?: (contextTools: AgentTool<any>[]) => void;
   model?: string;
   providerName?: string; // BYOK provider name
   source?: ModelSource; // where the model comes from
@@ -133,6 +135,11 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
 }> {
   const requestedModel = config.model || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
+  if (config.syncLiveTools) {
+    sessionLiveToolSyncs.set(config.sessionId, config.syncLiveTools);
+  } else {
+    sessionLiveToolSyncs.delete(config.sessionId);
+  }
   const cachedModel = sessionModels.get(config.sessionId);
   const existingAgent = sessionAgents.get(config.sessionId);
   const existingManager = sessionManagers.get(config.sessionId);
@@ -174,6 +181,8 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     JSON.stringify(model),
   );
 
+  const writePolicyHook = createWritePolicyHook(REGISTRY, { sessionId: config.sessionId });
+
   const agent = new Agent({
     initialState: {
       systemPrompt: config.systemPrompt,
@@ -184,8 +193,15 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     // TODO: implement proper convertToLlm instead of identity cast
     convertToLlm: (messages: AgentMessage[]) => messages as Message[],
     // Session-bound so confirm-class writes can park against this session's
-    // live run channel and wait for the user's decision.
-    beforeToolCall: createWritePolicyHook(REGISTRY, { sessionId: config.sessionId }),
+    // live run channel and wait for the user's decision, and dynamic BM25
+    // tool-discovery can inject unlocked tools into the current context.
+    beforeToolCall: async (context, signal) => {
+      const liveTools = (context as { context?: { tools?: AgentTool<any>[] } }).context?.tools;
+      if (liveTools) {
+        sessionLiveToolSyncs.get(config.sessionId)?.(liveTools);
+      }
+      return writePolicyHook(context, signal);
+    },
     getApiKey: async (provider: string) => {
       // If we have BYOK config with a decrypted key, use it directly
       if (providerConfig && providerConfig.key !== BEDROCK_USE_DEFAULT_CREDENTIALS) {
@@ -263,6 +279,7 @@ export function removeAgent(sessionId: string): void {
   sessionAgents.delete(sessionId);
   sessionManagers.delete(sessionId);
   sessionModels.delete(sessionId);
+  sessionLiveToolSyncs.delete(sessionId);
 }
 
 /**
