@@ -1409,6 +1409,42 @@
     }
   },
   {
+    "id": "tr-glm-5-3-flash",
+    "modelName": "glm-5.3-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]3-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000015,
+      "output": 0.0000005,
+      "cacheRead": 0.00000003,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx",
+    "modelName": "glm-5.3-flashx",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx-legal",
+    "modelName": "glm-5.3-flashx-legal",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx-legal$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-5-2",
     "modelName": "glm-5.2",
     "matchPattern": "(?i)^(zai\\/)?glm-5[.-]2(-[\\d-]+)?$",
@@ -1469,6 +1505,30 @@
     }
   },
   {
+    "id": "tr-glm-4-7-flashx",
+    "modelName": "glm-4.7-flashx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000007,
+      "output": 0.0000004,
+      "cacheRead": 0.00000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-7-flash",
+    "modelName": "glm-4.7-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-6",
     "modelName": "glm-4.6",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.6(-[\\d-]+)?$",
@@ -1481,6 +1541,18 @@
     }
   },
   {
+    "id": "tr-glm-4-6v",
+    "modelName": "glm-4.6v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.6v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000003,
+      "output": 0.0000009,
+      "cacheRead": 0.00000005,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5",
     "modelName": "glm-4.5",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5(-[\\d-]+)?$",
@@ -1488,6 +1560,30 @@
     "prices": {
       "input": 0.0000006,
       "output": 0.0000022,
+      "cacheRead": 0.00000011,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5-x",
+    "modelName": "glm-4.5-x",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-x$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000022,
+      "output": 0.0000089,
+      "cacheRead": 0.00000045,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5v",
+    "modelName": "glm-4.5v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.5v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000006,
+      "output": 0.0000018,
       "cacheRead": 0.00000011,
       "cacheWrite": null
     }
@@ -1505,6 +1601,18 @@
     }
   },
   {
+    "id": "tr-glm-4-5-airx",
+    "modelName": "glm-4.5-airx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-airx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000011,
+      "output": 0.0000045,
+      "cacheRead": 0.00000022,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5-flash",
     "modelName": "glm-4.5-flash",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-flash(-[\\d-]+)?$",
@@ -1513,6 +1621,18 @@
       "input": 0,
       "output": 0,
       "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-32b-0414-128k",
+    "modelName": "glm-4-32b-0414-128k",
+    "matchPattern": "(?i)^(zai\\/)?glm-4-32b-0414-128k$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0.0000001,
+      "cacheRead": null,
       "cacheWrite": null
     }
   },
