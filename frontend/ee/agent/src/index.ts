@@ -281,11 +281,52 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     if (guardrail.code === "empty") {
       return c.json({ error: guardrail.reason }, 400);
     }
+    const reason = guardrail.reason ?? "Request blocked by input guardrail.";
     console.warn(`[Agent] Guardrail blocked turn: session=${sessionId}, code=${guardrail.code}`);
     return streamSSE(c, async (stream) => {
+      const zeroUsage = {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      };
+      const assistantMessage = {
+        role: "assistant",
+        content: [{ type: "text", text: reason }],
+        api: "guardrail",
+        provider: "guardrail",
+        model: "input-guardrail",
+        usage: zeroUsage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+      await stream.writeSSE({ event: "agent_start", data: JSON.stringify({ type: "agent_start" }) });
+      await stream.writeSSE({ event: "turn_start", data: JSON.stringify({ type: "turn_start" }) });
       await stream.writeSSE({
-        event: "error",
-        data: JSON.stringify({ message: guardrail.reason }),
+        event: "message_start",
+        data: JSON.stringify({ type: "message_start", message: { ...assistantMessage, content: [] } }),
+      });
+      await stream.writeSSE({
+        event: "message_update",
+        data: JSON.stringify({
+          type: "message_update",
+          message: assistantMessage,
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: reason },
+        }),
+      });
+      await stream.writeSSE({
+        event: "message_end",
+        data: JSON.stringify({ type: "message_end", message: assistantMessage }),
+      });
+      await stream.writeSSE({
+        event: "turn_end",
+        data: JSON.stringify({ type: "turn_end", message: assistantMessage, toolResults: [] }),
+      });
+      await stream.writeSSE({
+        event: "agent_end",
+        data: JSON.stringify({ type: "agent_end", messages: [assistantMessage] }),
       });
       await stream.writeSSE({ event: "done", data: "{}" });
     });
