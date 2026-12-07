@@ -344,15 +344,26 @@ describe("getSystemPrompt", () => {
     const prompt = getSystemPrompt({ projectId: "proj-123" });
     expect(prompt).toContain(`- Current date: ${today} (UTC)`);
   });
-  it("tells the model its earlier workspace is gone only on the turn that replaced it", () => {
-    const reset = getSystemPrompt({ projectId: "proj-123", workspaceReset: true });
-    expect(reset).toContain("## Workspace Reset");
-    expect(reset).toContain("download_traces");
-    expect(reset).toContain("git_clone");
 
-    expect(getSystemPrompt({ projectId: "proj-123" })).not.toContain("Workspace Reset");
-    expect(getSystemPrompt({ projectId: "proj-123", workspaceReset: false })).not.toContain(
-      "Workspace Reset",
+  it("tells the model its earlier workspace is gone, and to fetch its files again, when it was reset", () => {
+    // Collapsed, since the note wraps mid-sentence.
+    const reset = getSystemPrompt({ projectId: "proj-123", workspaceReset: true }).replace(
+      /\s+/g,
+      " ",
     );
+    expect(reset).toContain("## Workspace Reset");
+    expect(reset).toContain("expired while the session was idle");
+    expect(reset).toContain(
+      "Anything earlier turns downloaded, cloned or changed under /workspace is gone.",
+    );
+    expect(reset).toContain(
+      "Run download_traces, download_session or git_clone again before reading those files",
+    );
+
+    for (const workspaceReset of [undefined, false]) {
+      expect(getSystemPrompt({ projectId: "proj-123", workspaceReset })).not.toContain(
+        "Workspace Reset",
+      );
+    }
   });
 });
