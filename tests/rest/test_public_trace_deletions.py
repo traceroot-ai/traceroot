@@ -93,6 +93,16 @@ class TestRoutes:
         assert response.status_code == 422
         m.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "body", [{"user_id": "u1", "trace_id": "t1"}, {"user_id": "u1", "dry_run": True}]
+    )
+    def test_post_rejects_a_field_it_does_not_know(self, client, body):
+        """Ignoring it would still delete every one of the user's traces."""
+        with patch("rest.routers.public.trace_deletions.request_deletion") as m:
+            response = client.post(PATH, json=body, headers=HEADERS)
+        assert response.status_code == 422
+        m.assert_not_called()
+
     def test_get_returns_progress(self, client):
         view = DeletionView("tdel_1", "done", REQUESTED, DONE, 12)
         with patch("rest.routers.public.trace_deletions.get_deletion", return_value=view) as m:

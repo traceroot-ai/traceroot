@@ -6123,6 +6123,7 @@
         "type": "object"
       },
       "TraceDeletionRequest": {
+        "additionalProperties": false,
         "properties": {
           "user_id": {
             "description": "The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.",
