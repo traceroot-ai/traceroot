@@ -17,6 +17,7 @@ from tests.fixtures.priced_spans import ingest, ingest_one, llm_span, read_side_
 NET = "traceroot.llm.usage.input_is_net"
 ATTRS = {"llm.token_count.prompt": 1000, "llm.token_count.completion": 50}
 READ = "llm.token_count.prompt_details.cache_read"
+WRITE = "llm.token_count.prompt_details.cache_write"
 
 
 @pytest.mark.parametrize(
@@ -89,6 +90,41 @@ def test_undeclared_input_still_includes_cache():
         "write_1h": 0,
         "cost": 0.00132,  # 100 uncached, 900 read, 50 output
     }
+
+
+@pytest.mark.parametrize(
+    ("read", "write", "uncached"),
+    [
+        (1600, 0, 1000),  # reads don't fit, so the input excludes them
+        (1001, 0, 1000),
+        (0, 1600, 1000),  # writes don't fit
+        (1600, 1600, 1000),
+        (900, 1600, 100),  # reads fit, so the input may include them but not the writes
+        (1000, 1, 0),
+        (1000, 0, 0),  # all of the cache fits: read as included
+        (600, 400, 0),
+        (500, 400, 100),
+    ],
+)
+def test_undeclared_input_smaller_than_its_cache(read, write, uncached):
+    attrs = {**ATTRS, READ: read, WRITE: write}
+    record = ingest_one(attrs)
+    assert record["input_tokens"] == uncached + read + write
+    assert stored(record)["cost"] == pytest.approx(
+        (uncached * 3 + read * 0.3 + write * 3.75 + 50 * 15) / 1e6
+    )
+    assert read_side_matches(record)
+
+
+def test_undeclared_manual_usage_smaller_than_its_cache():
+    usage = {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 1600}
+    assert stored(ingest_one({}, usage)) == stored(ingest_one({NET: True}, usage))
+
+
+def test_gross_declaration_wins_when_the_cache_is_larger():
+    record = ingest_one({**ATTRS, NET: False, READ: 1600})
+    assert (record["input_tokens"], stored(record)["cost"]) == (1600, 0.00123)
+    assert read_side_matches(record)
 
 
 @pytest.mark.parametrize(

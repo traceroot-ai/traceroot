@@ -1135,8 +1135,7 @@ def transform_otel_to_clickhouse(
                         output_tokens = counts.output_tokens or 0
                         span_record["output_tokens"] = output_tokens
 
-                        # Normalize counts into disjoint buckets, reading the input
-                        # as gross unless the span declared it net. The SAME buckets
+                        # Normalize counts into disjoint buckets. The SAME buckets
                         # feed both the stored breakdown columns and the cost, so the
                         # displayed split always reconciles and matches what was
                         # priced (#958).
@@ -1153,12 +1152,12 @@ def transform_otel_to_clickhouse(
                             cache_read_tokens=counts.cache_read_tokens or 0,
                             cache_write_tokens=counts.cache_write_tokens or 0,
                             cache_write_1h_tokens=counts.cache_write_1h_tokens or 0,
-                            input_is_net=bool(input_is_net),
+                            input_is_net=input_is_net,
                         )
                         # Store a GROSS (cache-inclusive) input reconstructed from the
                         # disjoint buckets, so the input column always reconciles with
-                        # its cache breakdown: declared-net input gains its cache, and
-                        # gross input whose cache fits inside it is unchanged.
+                        # its cache breakdown: net input gains its cache, and gross
+                        # input whose cache fits inside it is unchanged.
                         gross_input = (
                             buckets.input_uncached + buckets.cache_read + buckets.cache_write
                         )
