@@ -1559,6 +1559,20 @@ CLAUDE_MYTHOS_5_2_NON_MATCHES = [
 ]
 
 
+class TestClaude3OpusPublishedPrices:
+    """Assert the rates Anthropic published for Claude 3 Opus
+    (https://www.anthropic.com/news/claude-3-family and
+    https://www.anthropic.com/news/prompt-caching). The 1-hour cache write is 2x input."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "claude-3-opus")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-05)  # $15 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-05)  # $75 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-06)  # $1.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1.875e-05)  # $18.75 / 1M tokens
+        assert entry["prices"]["cacheWrite1h"] == pytest.approx(3e-05)  # $30 / 1M tokens
+
+
 class TestClaudeMythos52PublishedPrices:
     """Assert the provider-published rates directly
     (https://platform.claude.com/docs/en/about-claude/pricing)."""
