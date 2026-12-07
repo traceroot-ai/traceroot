@@ -361,8 +361,8 @@ describe("enabling and removing at the same time", () => {
     );
   });
 
-  it("decides on the secret from the locked row, so a fresh secret is made when none is stored", async () => {
-    // Snapshot says configured, the locked row (same url) has lost its secret: still not enabled without one.
+  it("refuses to enable when the locked row has lost its secret", async () => {
+    // The save read a configured webhook, but the locked row (same url) has no secret: never enable it without one.
     project(CONFIGURED);
     tx.detectorAlertConfig.findUnique.mockResolvedValue({
       ...CONFIGURED,
