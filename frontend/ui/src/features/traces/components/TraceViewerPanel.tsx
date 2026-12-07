@@ -294,11 +294,15 @@ export function TraceViewerPanel({
   const {
     data: fetchedTrace,
     isLoading: isFetching,
+    isPending,
     error,
   } = useTrace(projectId, traceId, !traceOverride, source);
   const trace = traceOverride ?? fetchedTrace;
 
-  const isLoading = traceOverride ? false : isFetching;
+  // While the auth session is pending the query is disabled, so React Query
+  // reports isLoading false with no data yet — without isPending the panel
+  // would flash its missing/error state before the request can start.
+  const isLoading = traceOverride ? false : isFetching || isPending;
   const notFound = error instanceof ApiError && error.status === 404;
 
   // source must match the query key above, or SSE span merging silently no-ops.
