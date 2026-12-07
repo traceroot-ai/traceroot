@@ -3,7 +3,6 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
-import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   createSession,
   getSession,
@@ -302,11 +301,17 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
         stopReason: "stop",
         timestamp: Date.now(),
       };
-      await stream.writeSSE({ event: "agent_start", data: JSON.stringify({ type: "agent_start" }) });
+      await stream.writeSSE({
+        event: "agent_start",
+        data: JSON.stringify({ type: "agent_start" }),
+      });
       await stream.writeSSE({ event: "turn_start", data: JSON.stringify({ type: "turn_start" }) });
       await stream.writeSSE({
         event: "message_start",
-        data: JSON.stringify({ type: "message_start", message: { ...assistantMessage, content: [] } }),
+        data: JSON.stringify({
+          type: "message_start",
+          message: { ...assistantMessage, content: [] },
+        }),
       });
       await stream.writeSSE({
         event: "message_update",
@@ -352,7 +357,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
   let tools = allTools;
   let promptDomains: ReturnType<typeof routeTurnTools>["domains"] | undefined;
-  let syncLiveTools: ((contextTools: AgentTool<any>[]) => void) | undefined;
+  let syncLiveTools: ((contextTools: AgentTool[]) => void) | undefined;
 
   if (allTools.length > 0) {
     const plan = routeTurnTools({
@@ -364,8 +369,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     promptDomains = plan.domains;
 
     const routedTools = plan.tools.map(compactToolForChat);
-    let liveContextTools: AgentTool<any>[] | null = null;
-    const pendingUnlock: AgentTool<any>[] = [];
+    let liveContextTools: AgentTool[] | null = null;
+    const pendingUnlock: AgentTool[] = [];
 
     const searchTool = createSearchToolsTool(allTools, routedTools, (unlocked) => {
       const compactUnlocked = unlocked.map(compactToolForChat);
@@ -385,7 +390,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     routedTools.push(searchTool);
     tools = routedTools;
 
-    syncLiveTools = (contextTools: AgentTool<any>[]) => {
+    syncLiveTools = (contextTools: AgentTool[]) => {
       liveContextTools = contextTools;
       while (pendingUnlock.length > 0) {
         const next = pendingUnlock.shift()!;

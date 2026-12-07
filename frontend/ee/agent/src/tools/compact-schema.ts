@@ -40,10 +40,10 @@ function compactSchemaNode(node: unknown, depth = 0): unknown {
  * Return a shallow copy of `tool` with concise descriptions for LLM prompt efficiency
  * while preserving every parameter name, type, required array, enum, and executor.
  */
-export function compactToolForChat(tool: AgentTool<any>): AgentTool<any> {
+export function compactToolForChat(tool: AgentTool): AgentTool {
   return {
     ...tool,
     description: truncateProse(tool.description, 220),
-    parameters: compactSchemaNode(tool.parameters, 0) as AgentTool<any>["parameters"],
+    parameters: compactSchemaNode(tool.parameters, 0) as AgentTool["parameters"],
   };
 }

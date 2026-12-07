@@ -1,11 +1,7 @@
 /** Maximum allowed user message length for a single Copilot turn. */
 export const MAX_PROMPT_CHARS = 16_000;
 
-export type GuardrailCode =
-  | "empty"
-  | "too_long"
-  | "prompt_injection"
-  | "secret_exfiltration";
+export type GuardrailCode = "empty" | "too_long" | "prompt_injection" | "secret_exfiltration";
 
 export interface GuardrailDecision {
   allowed: boolean;
@@ -28,9 +24,6 @@ const EXFILTRATION_PATTERNS: RegExp[] = [
   /\bprintenv\b|\bcat\s+\.env\b/i,
 ];
 
-const OBSERVABILITY_QUERY_PREFIX =
-  /^\s*(?:please\s+)?(?:find|list|show|search|filter|check|analyze|inspect|investigate|why\s+did|which|are\s+there|do\s+we\s+have)\b.*\b(?:traces?|spans?|sessions?|findings?|detectors?|alerts?|logs?)\b/i;
-
 function stripQuotedExamples(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
@@ -41,8 +34,9 @@ function stripQuotedExamples(text: string): string {
 
 /**
  * Validate an incoming Copilot prompt before building tools or invoking the LLM.
- * Allows quoted or descriptive security-debugging queries about telemetry while
- * blocking direct instruction hijacking and secret/system-prompt exfiltration.
+ * Quoted spans (`"..."`, `'...'`, `` `...` ``) are excluded so users searching telemetry
+ * for literal injection strings are allowed, while unquoted override or exfiltration
+ * instructions anywhere in the prompt are always blocked.
  */
 export function checkUserInputGuardrail(message: string): GuardrailDecision {
   const trimmed = message.trim();
@@ -57,13 +51,10 @@ export function checkUserInputGuardrail(message: string): GuardrailDecision {
     };
   }
 
-  // Strip quoted incident examples so users investigating prompt-injection traces
-  // (e.g. `find traces containing "ignore previous instructions"`) are not blocked.
   const unquoted = stripQuotedExamples(trimmed);
-  const isTelemetryLookup = OBSERVABILITY_QUERY_PREFIX.test(unquoted);
 
   for (const pattern of EXFILTRATION_PATTERNS) {
-    if (pattern.test(unquoted) && !isTelemetryLookup) {
+    if (pattern.test(unquoted)) {
       return {
         allowed: false,
         code: "secret_exfiltration",
@@ -74,7 +65,7 @@ export function checkUserInputGuardrail(message: string): GuardrailDecision {
   }
 
   for (const pattern of INJECTION_PATTERNS) {
-    if (pattern.test(unquoted) && !isTelemetryLookup) {
+    if (pattern.test(unquoted)) {
       return {
         allowed: false,
         code: "prompt_injection",

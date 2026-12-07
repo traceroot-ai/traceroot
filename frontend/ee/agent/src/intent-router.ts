@@ -14,7 +14,7 @@ export type QueryIntent = "simple_qa" | "trace_debug" | "domain_query";
 
 export interface TurnRoutingPlan {
   intent: QueryIntent;
-  tools: AgentTool<any>[];
+  tools: AgentTool[];
   domains: Set<PromptDomain>;
 }
 
@@ -30,7 +30,8 @@ const TELEMETRY_OR_ACTION_SIGNAL =
 const TRACE_DEBUG_SIGNAL =
   /\b(?:trace|span|session|error|fail|exception|bug|slow|latency|timeout|rca|finding|download|logs?|grep|bash|json)\b/i;
 
-const GITHUB_SIGNAL = /\b(?:github|repo|repository|commit|branch|pr|pull\s+request|source\s+code|git)\b/i;
+const GITHUB_SIGNAL =
+  /\b(?:github|repo|repository|commit|branch|pr|pull\s+request|source\s+code|git)\b/i;
 
 const ACTION_OR_DOMAIN_EXTRA_SIGNAL =
   /\b(?:detector|model|template|dashboard|widget|chart|graph|alert|threshold|notify|dataset|eval|evaluation|create|add|update|edit|delete|remove|pause|resume)\b/i;
@@ -49,7 +50,7 @@ const TRACE_CORE_NAMES = [
 const GENERAL_CORE_NAMES = ["list_traces", "get_session", "get_finding_by_trace"];
 
 /** Map the actually-attached tools to minimal required system prompt sections. */
-export function inferDomainsFromTools(tools: readonly AgentTool<any>[]): Set<PromptDomain> {
+export function inferDomainsFromTools(tools: readonly AgentTool[]): Set<PromptDomain> {
   const domains = new Set<PromptDomain>();
   for (const tool of tools) {
     const n = tool.name;
@@ -65,10 +66,7 @@ export function inferDomainsFromTools(tools: readonly AgentTool<any>[]): Set<Pro
     ) {
       domains.add("traces_sandbox");
     }
-    if (
-      n.includes("detector") ||
-      n.includes("finding")
-    ) {
+    if (n.includes("detector") || n.includes("finding")) {
       domains.add("detectors");
     }
     if (n.includes("dashboard") || n.includes("widget")) {
@@ -129,8 +127,8 @@ function classifyIntent(
  */
 export function routeTurnTools(params: {
   message: string;
-  allTools: readonly AgentTool<any>[];
-  searchTool?: AgentTool<any>;
+  allTools: readonly AgentTool[];
+  searchTool?: AgentTool;
   traceId?: string;
   traceSessionId?: string;
   bm25TopK?: number;
@@ -138,7 +136,7 @@ export function routeTurnTools(params: {
   const { message, allTools, searchTool, traceId, traceSessionId, bm25TopK = 6 } = params;
   const intent = classifyIntent(message, { traceId, traceSessionId });
   const byName = new Map(allTools.map((t) => [t.name, t]));
-  const selected: AgentTool<any>[] = [];
+  const selected: AgentTool[] = [];
   const added = new Set<string>();
 
   const pushIfExists = (name: string) => {

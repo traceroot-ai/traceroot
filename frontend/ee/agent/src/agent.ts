@@ -105,7 +105,7 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
 const sessionAgents = new Map<string, Agent>();
 const sessionManagers = new Map<string, SessionManager>();
 const sessionModels = new Map<string, string>();
-const sessionLiveToolSyncs = new Map<string, (contextTools: AgentTool<any>[]) => void>();
+const sessionLiveToolSyncs = new Map<string, (contextTools: AgentTool[]) => void>();
 
 export interface AgentRunnerConfig {
   sessionId: string;
@@ -113,8 +113,8 @@ export interface AgentRunnerConfig {
   workspaceId: string;
   userId: string;
   systemPrompt: string;
-  tools: AgentTool<any>[];
-  syncLiveTools?: (contextTools: AgentTool<any>[]) => void;
+  tools: AgentTool[];
+  syncLiveTools?: (contextTools: AgentTool[]) => void;
   model?: string;
   providerName?: string; // BYOK provider name
   source?: ModelSource; // where the model comes from
@@ -196,7 +196,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     // live run channel and wait for the user's decision, and dynamic BM25
     // tool-discovery can inject unlocked tools into the current context.
     beforeToolCall: async (context, signal) => {
-      const liveTools = (context as { context?: { tools?: AgentTool<any>[] } }).context?.tools;
+      const liveTools = (context as { context?: { tools?: AgentTool[] } }).context?.tools;
       if (liveTools) {
         sessionLiveToolSyncs.get(config.sessionId)?.(liveTools);
       }

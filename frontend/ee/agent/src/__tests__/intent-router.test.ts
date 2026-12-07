@@ -4,7 +4,7 @@ import type { Executor } from "../executors/interface.js";
 import { createTools } from "../tools/index.js";
 import { routeTurnTools } from "../intent-router.js";
 
-const fakeAllTools = (): AgentTool<any>[] =>
+const fakeAllTools = (): AgentTool[] =>
   createTools({
     projectId: "p1",
     userId: "u1",

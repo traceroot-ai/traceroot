@@ -69,12 +69,12 @@ export function tokenizeForBm25(text: string): string[] {
 }
 
 interface IndexedTool {
-  tool: AgentTool<any>;
+  tool: AgentTool;
   tf: Map<string, number>;
   length: number;
 }
 
-function buildToolDocumentText(tool: AgentTool<any>): string {
+function buildToolDocumentText(tool: AgentTool): string {
   const props =
     tool.parameters &&
     typeof tool.parameters === "object" &&
@@ -101,7 +101,7 @@ export class ToolBm25Index {
   private readonly k1 = 1.5;
   private readonly b = 0.75;
 
-  constructor(tools: readonly AgentTool<any>[]) {
+  constructor(tools: readonly AgentTool[]) {
     let totalLen = 0;
     for (const tool of tools) {
       const tokens = tokenizeForBm25(buildToolDocumentText(tool));
@@ -123,14 +123,14 @@ export class ToolBm25Index {
   search(
     query: string,
     opts?: { limit?: number; exclude?: ReadonlySet<string> },
-  ): Array<{ tool: AgentTool<any>; score: number }> {
+  ): Array<{ tool: AgentTool; score: number }> {
     const queryTokens = tokenizeForBm25(query);
     if (queryTokens.length === 0 || this.docs.length === 0) return [];
 
     const limit = opts?.limit ?? 6;
     const exclude = opts?.exclude;
     const n = this.docs.length;
-    const scored: Array<{ tool: AgentTool<any>; score: number }> = [];
+    const scored: Array<{ tool: AgentTool; score: number }> = [];
 
     for (const doc of this.docs) {
       if (exclude?.has(doc.tool.name)) continue;
@@ -173,10 +173,10 @@ export const SEARCH_TOOLS_TOOL_NAME = "search_tools";
  * so the model can call them on the next ReAct step.
  */
 export function createSearchToolsTool(
-  allTools: readonly AgentTool<any>[],
-  activeTools: AgentTool<any>[],
-  onUnlock?: (unlocked: AgentTool<any>[]) => void,
-): AgentTool<any> {
+  allTools: readonly AgentTool[],
+  activeTools: AgentTool[],
+  onUnlock?: (unlocked: AgentTool[]) => void,
+): AgentTool {
   const index = new ToolBm25Index(allTools);
 
   return {
@@ -185,10 +185,7 @@ export function createSearchToolsTool(
     description:
       "Discover and unlock specialized traceroot tools not currently loaded (dashboards, widgets, alerts, detectors, datasets, evaluations, GitHub, write actions). Call this whenever you need a capability outside your current tools.",
     parameters: searchToolsParams,
-    execute: async (
-      _id: string,
-      rawParams: unknown,
-    ): Promise<AgentToolResult<undefined>> => {
+    execute: async (_id: string, rawParams: unknown): Promise<AgentToolResult<undefined>> => {
       const { query, limit: rawLimit } = rawParams as Static<typeof searchToolsParams>;
       const limit = Math.max(1, Math.min(10, Math.floor(rawLimit ?? 6)));
       const loaded = new Set(activeTools.map((t) => t.name));
@@ -201,9 +198,7 @@ export function createSearchToolsTool(
         .slice(0, limit);
 
       if (matches.length === 0) {
-        const remaining = allTools
-          .filter((t) => !loaded.has(t.name))
-          .map((t) => t.name);
+        const remaining = allTools.filter((t) => !loaded.has(t.name)).map((t) => t.name);
         const alreadyNote =
           alreadyLoaded.length > 0
             ? `Matching tool(s) already loaded and ready to call directly: ${alreadyLoaded.join(", ")}. `
@@ -232,9 +227,7 @@ export function createSearchToolsTool(
         .map((t) => `- ${t.name}: ${t.description.split("\n")[0]?.slice(0, 140)}`)
         .join("\n");
       const alreadyNote =
-        alreadyLoaded.length > 0
-          ? `Already loaded: ${alreadyLoaded.join(", ")}.\n`
-          : "";
+        alreadyLoaded.length > 0 ? `Already loaded: ${alreadyLoaded.join(", ")}.\n` : "";
       return {
         content: [
           {

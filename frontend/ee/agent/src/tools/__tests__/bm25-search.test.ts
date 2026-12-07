@@ -2,14 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../../executors/interface.js";
 import { createTools } from "../index.js";
-import {
-  ToolBm25Index,
-  createSearchToolsTool,
-  SEARCH_TOOLS_TOOL_NAME,
-} from "../bm25-search.js";
+import { ToolBm25Index, createSearchToolsTool, SEARCH_TOOLS_TOOL_NAME } from "../bm25-search.js";
 import { compactToolForChat } from "../compact-schema.js";
 
-const buildAllTools = (): AgentTool<any>[] =>
+const buildAllTools = (): AgentTool[] =>
   createTools({
     projectId: "p1",
     userId: "u1",

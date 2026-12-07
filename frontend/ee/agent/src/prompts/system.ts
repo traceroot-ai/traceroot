@@ -169,7 +169,6 @@ function buildFullSystemPrompt(
   windowContext: string,
   currentDate: string,
 ): string {
-
   return `You are a debugging assistant for traceroot, an observability platform for AI agents.
 You help users analyze telemetry data (traces and spans) from their AI agent systems.
 
