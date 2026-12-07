@@ -19,13 +19,13 @@ traceroot doesn't sit in front of your provider, so Helicone's gateway features 
 
 ## 1. Export your Helicone history
 
-Helicone's [export tool](https://docs.helicone.ai/tools/export) saves your request data as JSON or CSV:
+Helicone's [export tool](https://docs.helicone.ai/tools/export) saves your request data as JSON, JSONL or CSV. It reads your existing Helicone API key:
 
 ```bash
-npx @helicone/export
+HELICONE_API_KEY="your-helicone-api-key" npx @helicone/export --include-body
 ```
 
-traceroot doesn't import Helicone exports, so keep the file as your archive.
+Add `--region eu` if your account is on Helicone's EU region. traceroot doesn't import Helicone exports, so keep the file as your archive.
 
 ## 2. Set up traceroot
 
@@ -35,7 +35,7 @@ Run setup from the root of the service you're moving:
 npx -y traceroot-cli@latest setup
 ```
 
-It signs you in, creates a project, sets `TRACEROOT_API_KEY` and waits for your first trace. To do it by hand, follow [Set up manually](/tracing/get-started#set-up-manually).
+It signs you in, picks or creates a project, writes a project API key (`TRACEROOT_API_KEY`) into your env file, has Claude Code or Codex add the SDK, and waits for your first trace. Using another coding agent? Pass `--no-instrument` and setup writes the change out as a task for it to run. To do it by hand, follow [Set up manually](/tracing/get-started#set-up-manually).
 
 ## 3. Take Helicone out of the client
 
