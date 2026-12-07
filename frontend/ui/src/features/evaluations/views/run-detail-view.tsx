@@ -209,9 +209,9 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   const notFound =
     !!realTraceId && realTrace.error instanceof ApiError && realTrace.error.status === 404;
   // Fetching a trace that never loaded again (Try again, stepping back to its result,
-  // refocusing the window) clears its 404 and leaves it loading until the answer
-  // arrives. A trace already found missing keeps its saved result and the button
-  // through that check, instead of dropping to the panel's loading state. Any other
+  // refocusing the window) clears its 404 and leaves it pending until the answer
+  // arrives, or paused while offline. A trace already found missing keeps its saved
+  // result and the button through that check, instead of dropping to the panel. Any other
   // answer (the trace, or another failure) forgets it, so the real panel takes over
   // for good: the panel's refetch of a failed trace must not bring the saved result back.
   const [missingTraceIds, setMissingTraceIds] = React.useState<ReadonlySet<string>>(
@@ -231,7 +231,7 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
     }
   }, [notFound, realTraceId, missingTraceIds, realTrace.isPending]);
   const traceMissing =
-    notFound || (!!realTraceId && missingTraceIds.has(realTraceId) && realTrace.isLoading);
+    notFound || (!!realTraceId && missingTraceIds.has(realTraceId) && realTrace.isPending);
   const useRealTrace = !!realTraceId && !traceMissing;
 
   // Reconstructed eval-shaped trace — the labeled fallback.

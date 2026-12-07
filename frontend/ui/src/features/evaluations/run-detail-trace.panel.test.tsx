@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
 
 vi.mock("next/navigation", () => ({
@@ -230,6 +230,26 @@ describe("a result whose trace is missing, with the real trace viewer", () => {
     expect(traceRequests).toBe(after);
     expect(settled()).toBeTruthy();
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  it("keeps the saved result when Try again runs offline", async () => {
+    await openMissingResult();
+    const before = traceRequests;
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await tick(50);
+      // Offline, React Query pauses the check instead of sending it.
+      expect(traceRequests).toBe(before);
+      expect(screen.getByText(UNAVAILABLE)).toBeTruthy();
+      expect(screen.queryByText("Error loading trace")).toBeNull();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    // Back online, the paused check runs and, still a 404, keeps the saved result.
+    await waitFor(() => expect(traceRequests).toBeGreaterThan(before));
+    expect(await screen.findByText(UNAVAILABLE)).toBeTruthy();
+    expect(screen.queryByText("Error loading trace")).toBeNull();
   });
 
   it("opens the trace in place once a check finds it", async () => {
