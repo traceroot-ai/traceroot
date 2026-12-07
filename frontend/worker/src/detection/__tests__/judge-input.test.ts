@@ -425,7 +425,11 @@ describe("buildJudgeInput", () => {
       const system =
         "You are an e-commerce operations copilot. Follow RBAC policies and never expose credentials.";
       const u1 = "Check inventory for product SKU-404 across all warehouses.";
-      const a1 = { role: "assistant", content: null, tool_calls: [{ function: { name: "check_stock", arguments: '{"sku":"SKU-404"}' } }] };
+      const a1 = {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ function: { name: "check_stock", arguments: '{"sku":"SKU-404"}' } }],
+      };
       const t1 = { role: "tool", content: '{"sku":"SKU-404","qty":0}' };
       const u2 = "Now alert the warehouse team on Slack.";
 

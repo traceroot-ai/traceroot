@@ -413,10 +413,7 @@ function collapsePrefixRepeats(blocks: SpanBlock[]): number {
     for (let prevIdx = 0; prevIdx < curIdx; prevIdx++) {
       const prevMsgs = inputMsgSnapshots[prevIdx];
       if (prevMsgs.length === 0) continue;
-      if (
-        isAncestorBlock(blocks, prevIdx, curIdx) ||
-        isAncestorBlock(blocks, curIdx, prevIdx)
-      ) {
+      if (isAncestorBlock(blocks, prevIdx, curIdx) || isAncestorBlock(blocks, curIdx, prevIdx)) {
         continue;
       }
 
@@ -435,8 +432,7 @@ function collapsePrefixRepeats(blocks: SpanBlock[]): number {
       if (
         shared >= 1 &&
         sharedChars >= MIN_PREFIX_REPEAT_CHARS &&
-        (shared > bestPrefixCount ||
-          (shared === bestPrefixCount && sharedChars >= bestSavedChars))
+        (shared > bestPrefixCount || (shared === bestPrefixCount && sharedChars >= bestSavedChars))
       ) {
         bestPrevIdx = prevIdx;
         bestPrefixCount = shared;

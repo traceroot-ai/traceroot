@@ -1024,14 +1024,19 @@ describe("runDetectionForTrace", () => {
           content: [],
           usage: ZERO_USAGE,
           stopReason: "error",
-          errorMessage: "413 Request too large for model `qwen/qwen3.8-27b`: Limit 7000, Requested 21105",
+          errorMessage:
+            "413 Request too large for model `qwen/qwen3.8-27b`: Limit 7000, Requested 21105",
         })
         .mockResolvedValueOnce({
           content: [
             {
               type: "toolCall",
               name: "submit_result",
-              arguments: { identified: true, summary: "Detected issue", data: { category: "tool_error" } },
+              arguments: {
+                identified: true,
+                summary: "Detected issue",
+                data: { category: "tool_error" },
+              },
             },
           ],
           usage: ZERO_USAGE,
