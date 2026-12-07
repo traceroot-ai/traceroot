@@ -239,7 +239,8 @@ async def write_detector_finding(body: DetectorFindingPayload):
 async def list_detector_runs(
     project_id: str,
     detector_id: str,
-    page: int = Query(0, ge=0, description="Page number (0-indexed)"),
+    # Rejects only absurd input: page * limit binds as a UInt64 OFFSET, so deep pages work.
+    page: int = Query(0, ge=0, le=1_000_000_000, description="Page number (0-indexed)"),
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
     start_after: datetime | None = Query(
         None, description="Filter runs at/after this timestamp (inclusive)"
@@ -336,7 +337,7 @@ async def list_detector_runs(
           ON r.finding_id = f.finding_id AND r.project_id = f.project_id
         WHERE {where_clause}
         ORDER BY r.timestamp DESC, r.run_id DESC
-        LIMIT {{limit:Int32}} OFFSET {{offset:Int32}}
+        LIMIT {{limit:Int32}} OFFSET {{offset:UInt64}}
     """
     data_params = {**params, "limit": limit, "offset": offset}
     result = ch.query(data_query, parameters=data_params)

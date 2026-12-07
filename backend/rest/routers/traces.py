@@ -89,7 +89,8 @@ async def list_traces(
     response: Response,
     project_id: str,
     _access: RateLimitedProjectAccess,  # Validates access + sets rate-limit identity
-    page: int = Query(0, ge=0, description="Page number (0-indexed)"),
+    # Rejects only absurd input: page * limit binds as a UInt64 OFFSET, so deep pages work.
+    page: int = Query(0, ge=0, le=1_000_000_000, description="Page number (0-indexed)"),
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
     name: str | None = Query(None, description="Filter by trace name (partial match)"),
     user_id: str | None = Query(None, description="Filter by user ID (exact match)"),
