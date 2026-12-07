@@ -17,6 +17,20 @@ Automatically capture all Groq chat completion calls, including tool/function ca
 
 ## Set up
 
+You need two keys before traces will appear:
+
+- `TRACEROOT_API_KEY`: your traceroot project key. See [Get an API key](/tracing/get-started) to create one.
+- `GROQ_API_KEY`: your Groq API key.
+
+```bash
+export TRACEROOT_API_KEY=your_traceroot_api_key
+export GROQ_API_KEY=your_groq_api_key
+```
+
+Without `TRACEROOT_API_KEY`, your code still runs, but the SDK disables tracing and no traces are sent.
+
+Then initialize traceroot with the Groq integration:
+
 <Tabs>
   <Tab title="Python">
     ```python
@@ -57,7 +71,7 @@ print(response.choices[0].message.content)
 ## Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace containing an LLM span for the Groq chat completion call.
+1. **In the traceroot UI**: Run the example, open your project's **Traces** page in [traceroot Cloud](https://app.traceroot.ai), and look for a trace named `Completions`. Its root span should have kind `LLM` and model `llama-3.3-70b-versatile`.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured
