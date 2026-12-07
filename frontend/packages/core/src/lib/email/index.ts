@@ -35,3 +35,8 @@ export {
   type AudienceSettings,
   type Exclusion,
 } from "./newsletter.ts";
+export {
+  deletedAlertEmailFingerprint,
+  metricAlertEmail,
+  metricAlertClosedEmail,
+} from "../metric-alert-email.ts";

@@ -1,4 +1,5 @@
 import { prisma } from "@traceroot/core";
+import { digestEmails } from "@traceroot/core/detectors";
 
 export interface DigestRecipients {
   projectName: string;
@@ -27,7 +28,14 @@ export async function resolveRecipients(projectId: string): Promise<DigestRecipi
       rcaModel: true,
       rcaProvider: true,
       rcaSource: true,
-      alertConfig: { select: { emailAddresses: true, slackChannelId: true } },
+      alertConfig: {
+        select: {
+          emailAddresses: true,
+          autoRecipientMemberId: true,
+          autoRecipientEmail: true,
+          slackChannelId: true,
+        },
+      },
       workspace: {
         select: {
           id: true,
@@ -43,7 +51,7 @@ export async function resolveRecipients(projectId: string): Promise<DigestRecipi
   const slack = project.workspace?.slackIntegration ?? null;
   const slackChannelId = project.alertConfig?.slackChannelId ?? slack?.channelId ?? null;
   const slackReady = Boolean(slackChannelId && slack?.botToken);
-  const emailAddresses = project.alertConfig?.emailAddresses ?? [];
+  const emailAddresses = digestEmails(project.alertConfig);
   if (!slackReady && emailAddresses.length === 0) return null; // nowhere to send
 
   return {

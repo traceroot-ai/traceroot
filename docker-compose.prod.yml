@@ -591,6 +591,17 @@ services:
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}
+      # --- Trace TTL config ---
+      # Once a day, deletes the trace data of every project that sets
+      # trace_ttl_days once it is older than that many days (30 at least),
+      # except in Free workspaces while ENABLE_BILLING is on (its default here).
+      # Off unless "true"; deleted data cannot be recovered.
+      TRACE_TTL_SCHEDULER_ENABLED: ${TRACE_TTL_SCHEDULER_ENABLED:-false}
+      # --- Trace deletion config ---
+      # Every five minutes, moves requests to delete one user's trace data
+      # forward. Requests are accepted while this is off and wait. Off unless
+      # "true"; deleted data cannot be recovered.
+      TRACE_DELETION_SCHEDULER_ENABLED: ${TRACE_DELETION_SCHEDULER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -644,8 +655,9 @@ services:
         condition: service_completed_successfully
 
   # MCP server: serves the read-only tool set to MCP clients. It forwards the
-  # caller's API key to rest, which validates it, so it holds no secret and
-  # needs no database: deliberately no INTERNAL_API_SECRET and no DATABASE_URL.
+  # caller's API key to rest, which validates it, so it holds no TraceRoot secret
+  # and needs no database: deliberately no INTERNAL_API_SECRET and no DATABASE_URL.
+  # Its optional credentials are the telemetry API key and the feedback webhook below.
   mcp:
     build:
       context: .
@@ -676,6 +688,8 @@ services:
       # TraceRoot SDK to the project that owns this API key. Blank key: stdout only.
       TRACEROOT_API_KEY: ${MCP_TELEMETRY_API_KEY:-}
       TRACEROOT_HOST_URL: ${MCP_TELEMETRY_HOST_URL:-http://rest:8000}
+      # Where submit_feedback delivers (see .env.example); blank turns Slack delivery off.
+      MCP_FEEDBACK_SLACK_WEBHOOK_URL: ${MCP_FEEDBACK_SLACK_WEBHOOK_URL:-}
       # Where the web app answers inside this network. With OAuth on, the server
       # advertises the issuer the web app's metadata names.
       TRACEROOT_UI_URL: http://web:3000

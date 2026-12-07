@@ -318,6 +318,17 @@ class ClickHouseClient:
         merged = {**(settings or {}), **self._default_settings}
         return self._client.query(query, parameters=parameters, settings=merged or None)
 
+    def command(self, sql: str, parameters: dict[str, Any] | None = None) -> None:
+        """Run a statement that returns no rows, such as ``ALTER TABLE ... DELETE``.
+
+        Args:
+            sql (str): SQL text, optionally with ``{name:Type}`` server-side
+                parameter bindings.
+            parameters (dict[str, Any] | None): Values for the server-side
+                bindings.
+        """
+        self._client.command(sql, parameters=parameters)
+
     def close(self) -> None:
         """Close the client connection."""
         self._client.close()

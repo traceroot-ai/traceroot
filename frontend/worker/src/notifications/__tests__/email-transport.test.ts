@@ -71,4 +71,14 @@ describe("createTransport URL-scheme handling", () => {
     const opts = await transportOptsFor("smtps://res%2Bend:p%40ss@mail.example.com");
     expect(opts.auth).toEqual({ user: "res+end", pass: "p@ss" });
   });
+
+  it("sends without authentication when the relay URL has no credentials", async () => {
+    expect(await transportOptsFor("smtp://localhost:1025")).not.toHaveProperty("auth");
+    expect(sendMail).toHaveBeenCalledOnce();
+  });
+
+  it("rejects explicit port zero before opening a connection", async () => {
+    await expect(transportOptsFor("smtp://localhost:0")).rejects.toThrow("SMTP port");
+    expect(createTransportSpy).not.toHaveBeenCalled();
+  });
 });
