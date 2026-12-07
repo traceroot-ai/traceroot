@@ -164,7 +164,7 @@ of `spans`. Known categories, and how each shows:
 - **Deletes**: the retention sweep or a project deletion removed the stored rows, and the
   log still holds them. `ledger = 1` and `stored_at` is null. A delete-by-user shows the
   same way in the query, which reads only stored rows, but its applied records count on
-  metering's side, so it adds no difference to the daily line.
+  metering's side, so it adds no difference to the daily line, apart from the next three cases.
 - **Deleted-usage records not applied yet**: a delete-by-user had removed the rows when the day
   was compared, but its records were still `pending`, so metering's side counted neither.
   The difference clears once the records are `applied`, but a compared day is never logged
@@ -172,6 +172,11 @@ of `spans`. Known categories, and how each shows:
   show `ledger = 1` with `stored_at` null. Then, in Postgres, the project's
   `deleted_usage_hours` records for the day's hours are `applied`, with an `applied_time`
   after the day's `done` line, and their quantities add up to the difference.
+- **Data sent during a deletion**: a delete-by-user records the rows it finds when it counts
+  them. An id first stored after that count, while the deletion runs, is deleted without a
+  record: `ledger = 1` with `stored_at` null, and the difference stays. An id resent after
+  the count, while its new row is stored, counts on metering's side twice, by its record and
+  by that row, so metering's side is one higher.
 - **A deletion across midnight**: a deleted-usage record counts each id at the hour of its
   newest stored row, while the ledger counts it at the hour it was first logged. When the
   two fall on different days, such as a span resent after midnight or a trace whose spans
