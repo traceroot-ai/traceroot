@@ -451,6 +451,7 @@ KIMI_K3_1_PRO_HIGHSPEED_NON_MATCHES = [
 KIMI_K26_MODEL_CASES = [
     ("kimi-k2.6", "kimi-k2.6"),
     ("moonshot/kimi-k2.6", "kimi-k2.6"),
+    ("moonshotai/kimi-k2.6", "kimi-k2.6"),
     ("kimi-k2.6-20260420", "kimi-k2.6"),
 ]
 
