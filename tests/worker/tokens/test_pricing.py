@@ -112,6 +112,7 @@ OPENAI_MODEL_CASES = [
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
+    ("global.openai.gpt-6.2-astra", "gpt-6.2-astra"),
     ("gpt-6-2-astra", "gpt-6.2-astra"),
     ("gpt-6.2-astra-2026-11-01", "gpt-6.2-astra"),
     ("gpt-6.1-sol", "gpt-6.1-sol"),
