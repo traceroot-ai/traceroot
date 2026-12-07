@@ -195,6 +195,8 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-1", "gpt-5.1"),
     ("gpt-5", "gpt-5"),
     ("gpt-5-2025-08-07", "gpt-5"),
+    ("gpt-5-search-api", "gpt-5-search-api"),
+    ("openai/gpt-5-search-api", "gpt-5-search-api"),
     *CODEX_MODEL_CASES,
     ("gpt-5-mini", "gpt-5-mini"),
     ("gpt-5-nano", "gpt-5-nano"),
@@ -597,6 +599,8 @@ GPT_5_NON_MATCHES = [
     ("gpt-5", "gpt-5-4"),
     ("gpt-5", "gpt-5-5"),
     ("gpt-5", "gpt-5-6"),
+    ("gpt-5-search-api", "gpt-5"),
+    ("gpt-5-search-api", "gpt-4o-search-preview"),
 ]
 
 
@@ -608,6 +612,20 @@ class TestGpt5PointReleaseIds:
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
             f"the {owner} pattern must not absorb {model_id}"
         )
+
+
+class TestGpt5SearchApiPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://developers.openai.com/api/docs/pricing).
+
+    Standard tier: $1.25 input, $10 output and $0.125 cache read per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-5-search-api")
+        assert entry["prices"]["input"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.25e-07)  # $0.125 / 1M tokens
 
 
 class TestGpt56CyberPublishedPrices:

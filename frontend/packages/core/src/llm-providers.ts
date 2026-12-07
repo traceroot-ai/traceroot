@@ -225,6 +225,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gpt-5.2", label: "gpt-5.2" },
     { id: "gpt-5.2-pro", label: "gpt-5.2-pro" },
     { id: "gpt-5", label: "gpt-5" },
+    { id: "gpt-5-search-api", label: "gpt-5-search-api" },
     { id: "gpt-5-mini", label: "gpt-5-mini" },
     // See the o-series note on SYSTEM_MODELS.
     { id: "o3", label: "o3", apiProtocol: "openai-completions" },
