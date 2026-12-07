@@ -293,6 +293,14 @@ jobs:
       - name: Migrate ClickHouse
         run: docker compose run --rm migrate-clickhouse up
 
+      - name: Check delete-by-user against Postgres and ClickHouse
+        env:
+          TRACE_DELETION_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          SQL_GATEWAY_IT_CLICKHOUSE_HOST: localhost
+          SQL_GATEWAY_IT_CLICKHOUSE_USER: clickhouse
+          SQL_GATEWAY_IT_CLICKHOUSE_PASSWORD: clickhouse
+        run: uv run pytest tests/integration/test_trace_deletion.py tests/integration/test_trace_deletion_requests.py -v
+
       - name: Start the key-resolution stub and REST
         run: |
           set -euo pipefail

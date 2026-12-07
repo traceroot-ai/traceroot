@@ -64,6 +64,8 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/projects/{project_id}/first-trace"),
     # The detector service's daily sweep of trace data past each project's TTL.
     ("POST", "/api/v1/internal/trace-ttl/sweep"),
+    # The detector service's five-minute tick that moves trace deletion requests forward.
+    ("POST", "/api/v1/internal/trace-deletions/tick"),
 }
 
 

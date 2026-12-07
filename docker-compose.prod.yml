@@ -597,6 +597,11 @@ services:
       # except in Free workspaces while ENABLE_BILLING is on (its default here).
       # Off unless "true"; deleted data cannot be recovered.
       TRACE_TTL_SCHEDULER_ENABLED: ${TRACE_TTL_SCHEDULER_ENABLED:-false}
+      # --- Trace deletion config ---
+      # Every five minutes, moves requests to delete one user's trace data
+      # forward. Requests are accepted while this is off and wait. Off unless
+      # "true"; deleted data cannot be recovered.
+      TRACE_DELETION_SCHEDULER_ENABLED: ${TRACE_DELETION_SCHEDULER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully

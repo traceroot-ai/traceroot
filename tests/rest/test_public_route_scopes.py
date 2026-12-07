@@ -109,6 +109,8 @@ EXPECTED_ROUTE_SCOPES = (
     ("PATCH", "/api/v1/public/signals/{signal_id}/status", "user", "n/a"),
     ("POST", "/api/v1/public/sql", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/sql/schema", "key-or-user", "ingest"),
+    ("POST", "/api/v1/public/trace-deletions", "key", "admin"),
+    ("GET", "/api/v1/public/trace-deletions/{deletion_id}", "key", "admin"),
     ("GET", "/api/v1/public/traces", "key-or-user", "ingest"),
     ("POST", "/api/v1/public/traces", "key", "ingest"),
     ("GET", "/api/v1/public/traces/filter-values/{field}", "key-or-user", "ingest"),

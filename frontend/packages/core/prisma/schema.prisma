@@ -114,6 +114,7 @@ model Workspace {
   aiMessages          AIMessage[]
   slackIntegration    SlackIntegration?
   usageNotifications  WorkspaceUsageNotification[]
+  deletedUsageHours   DeletedUsageHour[]
 
   // Backs the idempotent create: two concurrent create_workspace calls by the
   // same user with the same name cannot both insert.
@@ -121,6 +122,63 @@ model Workspace {
   @@index([billingCustomerId])
   @@index([billingSubscriptionId])
   @@map("workspaces")
+}
+
+// Usage that a trace deletion removed, per hour, so billing keeps counting it:
+// the hourly billing run recounts usage from the rows still stored. Written by
+// the trace deletion job: `pending` while the rows may still be stored, `applied`
+// once they are gone. Billing adds only
+// applied rows. No project relation, so a deleted project's history stays.
+model DeletedUsageHour {
+  requestId   String    @map("request_id") @db.VarChar
+  workspaceId String    @map("workspace_id") @db.VarChar
+  projectId   String    @map("project_id") @db.VarChar
+  meter       String    @db.VarChar // "traces" | "spans" | "detector_runs" | "rca_runs"
+  source      String    @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime  @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  state       String    @db.VarChar // "pending" | "applied"
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  appliedTime DateTime? @map("applied_time") @db.Timestamp(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([requestId, projectId, meter, source, hourStart])
+  @@index([workspaceId, state, hourStart], map: "ix_deleted_usage_hours_workspace_state_hour")
+  @@map("deleted_usage_hours")
+}
+
+// A request to delete one user's trace data in one project
+// (backend/rest/services/trace_deletion.py). The user id is kept only until the
+// request's traces are fixed; the hash keeps one open request per user. A
+// partial unique index uq_trace_deletion_open_user on (project_id,
+// user_id_sha256) WHERE status <> 'done' lives in the migration as raw SQL.
+model TraceDeletion {
+  id           String    @id @db.VarChar
+  projectId    String    @map("project_id") @db.VarChar
+  workspaceId  String    @map("workspace_id") @db.VarChar
+  userId       String?   @map("user_id") @db.VarChar
+  userIdSha256 String    @map("user_id_sha256") @db.VarChar
+  status       String    @db.VarChar // "pending" | "deleting" | "done"
+  traceCount   Int?      @map("trace_count") // the user's traces it covers, once fixed
+  traceIds     String[]  @default([]) @map("trace_ids") // the user's traces, then their agent traces too
+  findingIds   String[]  @default([]) @map("finding_ids")
+  sessionIds   String[]  @default([]) @map("session_ids") // the RCA sessions to blank
+  requestedAt  DateTime  @default(now()) @map("requested_at") @db.Timestamp(6)
+  fixedAt      DateTime? @map("fixed_at") @db.Timestamp(6)
+  countedAt    DateTime? @map("counted_at") @db.Timestamp(6)
+  postgresAt   DateTime? @map("postgres_at") @db.Timestamp(6) // RCAs, hits and labels deleted
+  completedAt  DateTime? @map("completed_at") @db.Timestamp(6)
+  /// When the deletion tick last looked at the request; each tick takes the requests it
+  /// looked at longest ago first.
+  updateTime   DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId], map: "ix_trace_deletion_project")
+  // A partial index ix_trace_deletion_open_queue on (update_time, requested_at, id)
+  // WHERE status <> 'done' backs the tick's queue; it lives in the migration as raw SQL.
+  @@map("trace_deletions")
 }
 
 // Per-(workspace, meter) state for free-plan usage-quota emails (80% warn,
@@ -206,6 +264,7 @@ model Project {
   dashboards            Dashboard[]
   alerts                Alert[]
   datasets              Dataset[]
+  traceDeletions        TraceDeletion[]
   evaluations           Evaluation[]
   labels                ProjectLabel[]
   sdkLabelReceipts      SdkLabelReceipt[]
