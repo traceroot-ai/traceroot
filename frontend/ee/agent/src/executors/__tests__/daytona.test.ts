@@ -46,7 +46,8 @@ describe("DaytonaExecutor", () => {
     // Default mock returns
     mockSandbox.getWorkDir.mockResolvedValue("/home/daytona");
     mockSandbox.state = "started";
-    mockSandbox.refreshData.mockResolvedValue(undefined);
+    // Reset, not only cleared: a failing test can leave answers queued.
+    mockSandbox.refreshData.mockReset().mockResolvedValue(undefined);
     mockSandbox.process.executeCommand.mockResolvedValue({
       exitCode: 0,
       result: "",
@@ -458,6 +459,77 @@ describe("DaytonaExecutor", () => {
         await expect(waiting).resolves.toBe(true);
         expect(mockSandbox.refreshData).toHaveBeenCalledTimes(1);
         expect(executor.isReady()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("starts its own lookup once the pending one has hung for two minutes", async () => {
+      vi.useFakeTimers();
+      try {
+        await executor.init();
+        mockSandbox.refreshData.mockReturnValueOnce(new Promise(() => {}));
+        for (let turn = 0; turn < 2; turn++) {
+          const dropped = executor.dropIfGone();
+          await vi.advanceTimersByTimeAsync(5_000);
+          await expect(dropped).resolves.toBe(false);
+        }
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(110_000);
+        mockSandbox.refreshData.mockRejectedValueOnce(new MockNotFoundError("Sandbox not found"));
+        const own = executor.dropIfGone();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(own).resolves.toBe(true);
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("goes on sharing a lookup when the hung one before it answers late", async () => {
+      vi.useFakeTimers();
+      try {
+        await executor.init();
+        let answerLate!: () => void;
+        mockSandbox.refreshData
+          .mockReturnValueOnce(new Promise<void>((resolve) => (answerLate = resolve)))
+          .mockReturnValueOnce(new Promise(() => {}));
+        const first = executor.dropIfGone();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(first).resolves.toBe(false);
+
+        await vi.advanceTimersByTimeAsync(115_000);
+        const second = executor.dropIfGone();
+        answerLate();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(second).resolves.toBe(false);
+
+        const third = executor.dropIfGone();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(third).resolves.toBe(false);
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("looks up the sandbox it holds, not one it replaced while a lookup was pending", async () => {
+      vi.useFakeTimers();
+      try {
+        await executor.init();
+        mockSandbox.refreshData.mockReturnValueOnce(new Promise(() => {}));
+        const gaveUp = executor.dropIfGone();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(gaveUp).resolves.toBe(false);
+
+        const replacement = { ...mockSandbox, refreshData: vi.fn().mockResolvedValue(undefined) };
+        mockDaytona.create.mockResolvedValueOnce(replacement);
+        await executor.destroy();
+        await executor.init();
+
+        await expect(executor.dropIfGone()).resolves.toBe(false);
+        expect(replacement.refreshData).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }

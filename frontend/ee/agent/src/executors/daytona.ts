@@ -14,6 +14,9 @@ const GONE_STATES: ReadonlySet<string> = new Set([
 // The SDK's own request timeout is a day; a lookup this slow must not hold up a turn.
 const LOOKUP_TIMEOUT_MS = 5_000;
 
+// A lookup pending this long is taken to be stuck, so the next turn starts its own.
+const LOOKUP_SHARE_MS = 2 * 60_000;
+
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
   private sandbox: Sandbox | null = null;
@@ -25,7 +28,7 @@ export class DaytonaExecutor implements Executor {
   // The lookup in flight, which every turn that asks before it finishes shares.
   // The SDK can't cancel it and lets it run for a day, so one per turn would
   // pile up while Daytona isn't answering.
-  private pendingLookup: { sandbox: Sandbox; done: Promise<void> } | null = null;
+  private pendingLookup: { sandbox: Sandbox; done: Promise<void>; startedAt: number } | null = null;
 
   async init(): Promise<void> {
     console.log("[DaytonaExecutor] Creating sandbox...");
@@ -138,8 +141,11 @@ export class DaytonaExecutor implements Executor {
   }
 
   private refresh(sandbox: Sandbox): Promise<void> {
-    if (this.pendingLookup?.sandbox === sandbox) return this.pendingLookup.done;
-    const lookup = { sandbox, done: sandbox.refreshData() };
+    const pending = this.pendingLookup;
+    if (pending?.sandbox === sandbox && Date.now() - pending.startedAt < LOOKUP_SHARE_MS) {
+      return pending.done;
+    }
+    const lookup = { sandbox, done: sandbox.refreshData(), startedAt: Date.now() };
     this.pendingLookup = lookup;
     const finish = () => {
       if (this.pendingLookup === lookup) this.pendingLookup = null;
