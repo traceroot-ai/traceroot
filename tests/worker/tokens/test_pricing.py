@@ -282,6 +282,9 @@ GLM_MODEL_CASES = [
     ("glm-4.6v", "glm-4.6v"),
     ("zai/glm-4.6v", "glm-4.6v"),
     ("z-ai/glm-4.6v", "glm-4.6v"),
+    ("glm-4.6v-flash", "glm-4.6v-flash"),
+    ("glm-4-6v-flash", "glm-4.6v-flash"),
+    ("zai/glm-4.6v-flash", "glm-4.6v-flash"),
     ("glm-4.6v-flashx", "glm-4.6v-flashx"),
     ("glm-4-6v-flashx", "glm-4.6v-flashx"),
     ("zai/glm-4.6v-flashx", "glm-4.6v-flashx"),
@@ -320,6 +323,8 @@ GLM_NON_MATCHES = [
     ("glm-4-32b-0414-128k", "glm-4-32b-0414"),
     ("glm-4.6v", "glm-4.6"),
     ("glm-4.6v", "glm-4.6v-flash"),
+    ("glm-4.6v-flash", "glm-4.6v-flashx"),
+    ("glm-4.6v-flash", "glm-4.6v"),
     ("glm-4.6v-flashx", "glm-4.6v-flash"),
     ("glm-4.6v-flashx", "glm-4.6v"),
     ("glm-4.5v", "glm-4.5"),
@@ -1500,6 +1505,20 @@ class TestGlm46vFlashxPublishedPrices:
         assert entry["prices"]["input"] == pytest.approx(4e-08)  # $0.04 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(4e-07)  # $0.4 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(4e-09)  # $0.004 / 1M tokens
+
+
+class TestGlm46vFlashPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+
+    Free: the page lists every rate as Free.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.6v-flash")
+        assert entry["prices"]["input"] == pytest.approx(0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0)  # $0 / 1M tokens
 
 
 class TestGlm45vPublishedPrices:
