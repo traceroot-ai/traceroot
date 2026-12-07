@@ -1469,6 +1469,18 @@
     }
   },
   {
+    "id": "tr-gemini-robotics-er-2-streaming-preview",
+    "modelName": "gemini-robotics-er-2-streaming-preview",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-streaming-preview$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000001,
+      "output": 0.000005,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gemini-robotics-er-1-6-preview",
     "modelName": "gemini-robotics-er-1.6-preview",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-1\\.6-preview(-[\\d-]+)?$",
