@@ -1,0 +1,76 @@
+---
+title: Daytona
+description: 在 Daytona 上运行 traceroot Agent 的沙箱，不需要自己托管任何东西
+---
+
+在托管沙箱服务 [Daytona](https://www.daytona.io) 上运行 traceroot Agent 的沙箱。agent 会把你的仓库克隆到沙箱里，读取出错 span 背后的代码，并在里面运行命令。设置 `SANDBOX_PROVIDER=daytona` 后，每个会话的沙箱都会创建在你的 Daytona 账户里，运行 traceroot 的机器不需要为此提供 Docker 访问。
+
+<Note>
+  本页适用于从仓库运行的自托管 traceroot。默认的沙箱提供方仍然是 `docker`，在你设置 `SANDBOX_PROVIDER` 之前什么都不会变。请先参照[自托管](/zh/developer/self-hosting)把 traceroot 运行起来。
+</Note>
+
+## 前提条件
+
+- 用 `make dev` 或 Docker Compose 部署（`make prod`）从仓库运行的 traceroot，以及给 agent 用的模型提供商 key。
+- 一个 Daytona 账户和一个 API key。创建方法见 Daytona 的 [API keys](https://www.daytona.io/docs/en/api-keys/) 页面。
+- agent 可以通过 HTTPS 访问 `app.daytona.io`。
+
+## 设置
+
+把这两项设置加到仓库根目录的 `.env` 里：
+
+```bash
+SANDBOX_PROVIDER=daytona
+DAYTONA_API_KEY=your-api-key
+```
+
+这两行在 `make dev` 和 Docker Compose 部署下都适用。agent 在启动时读取它们。启动 traceroot；如果它已经在运行，请重启。
+
+## 验证
+
+1. **在 traceroot 界面中**：打开 agent，让它在沙箱里运行 `cat /etc/os-release`。返回的结果是 Ubuntu 24.04。
+2. **在 Daytona 控制台里**：会话进行期间，会出现一个带 `traceroot.session` 标签的沙箱。
+3. **在 agent 的日志里**：沙箱准备好后，日志会打印 `[DaytonaExecutor] Sandbox ready, workDir: /workspace`。使用 Docker Compose 时，用下面的命令查看：
+
+   ```bash
+   docker compose -f docker-compose.prod.yml logs -f agent
+   ```
+
+## agent 会创建什么
+
+会话第一次需要沙箱时，agent 会创建它。
+
+| 设置 | 值 |
+|---------|-------|
+| 基础镜像 | `ubuntu:24.04` |
+| 安装的工具 | Git、jq、curl 和 CA 证书，尽力安装：安装失败不会报告 |
+| 工作目录 | `/workspace`，包含 `repos`、`traces` 和 `notes` 文件夹 |
+| 区域 | Daytona 的 `us` target |
+| 闲置停止 | agent 15 分钟没有调用后停止，即使沙箱里仍有进程在运行 |
+| 生命周期 | 临时沙箱，停止后由 Daytona 删除 |
+
+仓库凭证通过环境变量传给 `git`，不会出现在命令行里。会话的沙箱被拆除或 agent 关闭时，agent 会删除这个沙箱。
+
+## 限制
+
+- agent 连接的是 Daytona 托管服务 `app.daytona.io` 上的 `us` target。自行部署的 Daytona 或其他区域无法通过 `.env` 设置。
+- 闲置 15 分钟后停止的沙箱会被删除，里面克隆的仓库和笔记也会一起删除。
+- `SANDBOX_IDLE_TTL_MINUTES` 和 `SANDBOX_RECLAIM_ON_START` 只对 `docker` 提供方生效。Daytona 会自己停止和删除沙箱。
+- 如果 Daytona 创建沙箱超过 60 秒，这次会话的沙箱调用会失败。
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card title="根因分析" icon="magnifying-glass" href="/zh/ai-agent/root-cause-analysis">
+    trace 出错时，agent 在沙箱里做什么。
+  </Card>
+  <Card title="GitHub 集成" icon="github" href="/zh/ai-agent/github-integration">
+    连接仓库，让 agent 能把它克隆到沙箱里。
+  </Card>
+  <Card title="自托管" icon="server" href="/zh/developer/self-hosting">
+    从仓库运行 traceroot。
+  </Card>
+  <Card title="Daytona 沙箱" icon="cube" href="https://www.daytona.io/docs/en/sandboxes/">
+    Daytona 关于沙箱如何工作的文档。
+  </Card>
+</CardGroup>
