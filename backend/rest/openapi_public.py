@@ -706,7 +706,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "description": (
             "List the memory notes the project's Loops share, newest first: what "
             "past runs chose to remember, with the Loop that last wrote each "
-            "note. Expired notes are left out unless include_expired is true."
+            "note, or null if that Loop was deleted. Expired notes are left out "
+            "unless include_expired is true."
         ),
         "enabled": True,
     },

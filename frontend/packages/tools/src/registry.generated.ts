@@ -1615,7 +1615,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "list_loop_memory",
     description:
-      "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note. Expired notes are left out unless include_expired is true.",
+      "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note, or null if that Loop was deleted. Expired notes are left out unless include_expired is true.",
     method: "get",
     path: "/api/v1/public/loop-memory",
     inputSchema: {
