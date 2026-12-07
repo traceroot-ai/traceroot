@@ -71,7 +71,7 @@ print(response.choices[0].message.content)
 ## Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Run the example, open your project's **Traces** page in [traceroot Cloud](https://app.traceroot.ai), and look for a trace named `Completions`. Its root span should have kind `LLM` and model `llama-3.3-70b-versatile`.
+1. **In the traceroot UI**: Run the example, navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai), and look for a trace named `Completions`. Its root span should have kind `LLM` and model `llama-3.3-70b-versatile`.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured
