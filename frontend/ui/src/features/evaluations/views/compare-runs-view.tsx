@@ -9,6 +9,7 @@ import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { EmptyState } from "@/features/offline-eval/components";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { pctFraction, changeSentiment, SENTIMENT_CLASS } from "@/features/offline-eval/utils";
+import type { ScorerDirection } from "@/lib/eval/comparison";
 import { cn } from "@/lib/utils";
 import { useEvaluationRunDetails } from "../hooks";
 import type { ResultRow, RunDetail, ScoreRow } from "../types";
@@ -76,7 +77,19 @@ function meanNumeric(vals: (number | null)[]): number | null {
   return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
 }
 
-type Bundle = { run: RunDetail; results: ResultRow[]; byCase: Map<string, ResultRow> };
+type Bundle = {
+  run: RunDetail;
+  results: ResultRow[];
+  byCase: Map<string, ResultRow>;
+  directions: Map<string, ScorerDirection>;
+};
+
+function scorerDirection(name: string, baseline: Bundle, candidate: Bundle): ScorerDirection {
+  const from = baseline.directions.get(name);
+  const to = candidate.directions.get(name);
+  if (from && to && from !== to) return "none";
+  return from ?? to ?? "higher_is_better";
+}
 
 // ── Cell primitives ───────────────────────────────────────────────────────
 
@@ -89,15 +102,17 @@ function Dot({ color }: { color: string }) {
 function Delta({
   value,
   fmt,
-  higherIsBetter,
+  direction,
 }: {
   value: number;
   fmt: (n: number) => string;
-  higherIsBetter: boolean;
+  direction: ScorerDirection;
 }) {
   if (value === 0) return null;
+  const sentiment =
+    direction === "none" ? "neutral" : changeSentiment(value, direction === "higher_is_better");
   return (
-    <span className={cn("ml-1", SENTIMENT_CLASS[changeSentiment(value, higherIsBetter)])}>
+    <span className={cn("ml-1", SENTIMENT_CLASS[sentiment])}>
       {value > 0 ? "+" : "−"}
       {fmt(Math.abs(value))}
     </span>
@@ -155,7 +170,7 @@ function NumericStack({
   get,
   fmt,
   fmtDelta,
-  higherIsBetter,
+  getDirection,
 }: {
   ordered: Bundle[];
   baseline: Bundle;
@@ -164,7 +179,7 @@ function NumericStack({
   fmt: (n: number) => string;
   /** Formats a change against the baseline; defaults to `fmt`. */
   fmtDelta?: (delta: number, value: number, base: number) => string;
-  higherIsBetter: boolean;
+  getDirection: (b: Bundle) => ScorerDirection;
 }) {
   const base = get(baseline);
   return (
@@ -184,7 +199,7 @@ function NumericStack({
                 <Delta
                   value={delta}
                   fmt={fmtDelta ? (d) => fmtDelta(d, v!, base!) : fmt}
-                  higherIsBetter={higherIsBetter}
+                  direction={getDirection(b)}
                 />
               )}
             </span>
@@ -229,6 +244,7 @@ export function CompareRunsView({
         run: d.run,
         results: d.results,
         byCase: new Map(d.results.map((r) => [r.testCaseId, r])),
+        directions: new Map((d.run.comparison?.scorers ?? []).map((s) => [s.name, s.direction])),
       }));
     return bundles.sort((a, b) => {
       if (a.run.id === baselineId) return -1;
@@ -263,25 +279,19 @@ export function CompareRunsView({
     return [...names].sort();
   }, [ordered]);
 
-  // Per-scorer semantics: its direction (so a lower-is-better scorer colours its
-  // deltas correctly) and whether it's categorical (rendered as text, no delta).
-  // Direction comes from the run's declared scorer aggregate; categorical is detected
-  // from the raw values so runs without a comparison block are still covered.
-  const scorerMeta = React.useMemo(() => {
-    const higher = new Map<string, boolean>();
-    const categorical = new Set<string>();
+  // Raw string values also identify categorical scorers when a run has no comparison metadata.
+  const categorical = React.useMemo(() => {
+    const names = new Set<string>();
     for (const b of ordered) {
       for (const s of b.run.comparison?.scorers ?? []) {
-        if (!higher.has(s.name)) higher.set(s.name, s.direction !== "lower_is_better");
-        if (s.valueType === "categorical") categorical.add(s.name);
+        if (s.valueType === "categorical") names.add(s.name);
       }
       for (const r of b.results)
-        for (const s of r.scores) if (isCategoricalScore(s)) categorical.add(s.scorerName);
+        for (const s of r.scores) if (isCategoricalScore(s)) names.add(s.scorerName);
     }
-    return { higher, categorical };
+    return names;
   }, [ordered]);
-  const higherFor = (name: string) => scorerMeta.higher.get(name) ?? true;
-  const isCategorical = (name: string) => scorerMeta.categorical.has(name);
+  const isCategorical = (name: string) => categorical.has(name);
 
   // A run whose returned results fall short of its declared case count was truncated
   // by the run-detail API cap, so its aggregates/deltas are computed on a partial set.
@@ -459,7 +469,7 @@ export function CompareRunsView({
                           get={(b) => agg.scorer.get(name)?.get(b.run.id) ?? null}
                           fmt={fmtScoreNumber}
                           fmtDelta={fmtScoreDelta}
-                          higherIsBetter={higherFor(name)}
+                          getDirection={(b) => scorerDirection(name, baseline, b)}
                         />
                       </Td>
                     ))}
@@ -470,7 +480,7 @@ export function CompareRunsView({
                         dotFor={dotFor}
                         get={(b) => agg.duration.get(b.run.id) ?? null}
                         fmt={fmtMs}
-                        higherIsBetter={false}
+                        getDirection={() => "lower_is_better"}
                       />
                     </Td>
                     <Td className="text-[12px] tabular-nums">
@@ -480,7 +490,7 @@ export function CompareRunsView({
                         dotFor={dotFor}
                         get={(b) => agg.cost.get(b.run.id) ?? null}
                         fmt={fmtCost}
-                        higherIsBetter={false}
+                        getDirection={() => "lower_is_better"}
                       />
                     </Td>
                   </tr>
@@ -501,7 +511,6 @@ export function CompareRunsView({
                         baseline={baseline}
                         dotFor={dotFor}
                         scorerNames={scorerNames}
-                        higherFor={higherFor}
                         isCategorical={isCategorical}
                       />
                     ))
@@ -527,7 +536,6 @@ function CaseRow({
   baseline,
   dotFor,
   scorerNames,
-  higherFor,
   isCategorical,
 }: {
   caseId: string;
@@ -535,7 +543,6 @@ function CaseRow({
   baseline: Bundle;
   dotFor: (runId: string) => string;
   scorerNames: string[];
-  higherFor: (name: string) => boolean;
   isCategorical: (name: string) => boolean;
 }) {
   const rowOf = (b: Bundle) => b.byCase.get(caseId);
@@ -601,7 +608,7 @@ function CaseRow({
               get={(b) => scoreNumeric(rowOf(b)?.scores.find((s) => s.scorerName === name))}
               fmt={fmtScoreNumber}
               fmtDelta={fmtScoreDelta}
-              higherIsBetter={higherFor(name)}
+              getDirection={(b) => scorerDirection(name, baseline, b)}
             />
           </Td>
         ),
@@ -613,7 +620,7 @@ function CaseRow({
           dotFor={dotFor}
           get={(b) => rowOf(b)?.durationMs ?? null}
           fmt={fmtMs}
-          higherIsBetter={false}
+          getDirection={() => "lower_is_better"}
         />
       </Td>
       <Td className="align-top text-[12px] tabular-nums">
@@ -623,7 +630,7 @@ function CaseRow({
           dotFor={dotFor}
           get={(b) => rowOf(b)?.cost ?? null}
           fmt={fmtCost}
-          higherIsBetter={false}
+          getDirection={() => "lower_is_better"}
         />
       </Td>
     </TR>

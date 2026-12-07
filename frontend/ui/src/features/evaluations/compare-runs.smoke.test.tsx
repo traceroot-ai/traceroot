@@ -17,6 +17,7 @@ vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null
 const hooks = vi.hoisted(() => ({ useEvaluationRunDetails: vi.fn() }));
 vi.mock("./hooks", () => hooks);
 
+import type { ScorerDirection } from "@/lib/eval/comparison";
 import { CompareRunsView } from "./views/compare-runs-view";
 
 const SCORERS = ["routing_accuracy", "is_known_category"];
@@ -159,6 +160,46 @@ describe("CompareRunsView — N-run diff table", () => {
     // sonnet routes ticket-05 wrong: routing_accuracy 0% vs baseline 100% → −100.0%.
     expect(within(row).getByText("−100.0%")).toBeTruthy();
   });
+
+  it.each([
+    ["higher_is_better", "none", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
+    ["none", "lower_is_better", 0.8, 0.4, "−40.0%", "text-muted-foreground"],
+    ["none", "none", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
+    ["higher_is_better", "lower_is_better", 0.4, 0.8, "+40.0%", "text-muted-foreground"],
+    ["lower_is_better", "lower_is_better", 0.4, 0.8, "+40.0%", "text-red-600"],
+    [undefined, undefined, 0.4, 0.8, "+40.0%", "text-emerald-600"],
+  ] as const)(
+    "colours the signed delta for %s vs %s in both rows",
+    (baseDir, dir, from, to, label, colour) => {
+      const query = (
+        fixture: typeof OPUS,
+        direction: ScorerDirection | undefined,
+        value: number,
+      ) => ({
+        data: {
+          run: {
+            ...fixture.run,
+            comparison: {
+              scorers: direction ? [{ name: "quality", direction, valueType: "numeric" }] : [],
+            },
+          },
+          results: [{ ...fixture.results[0], scores: [score("quality", value)] }],
+        },
+      });
+      hooks.useEvaluationRunDetails.mockReturnValue([
+        query(OPUS, baseDir, from),
+        query(SONNET, dir, to),
+      ]);
+      mount();
+      const deltas = screen.getAllByText(label);
+      expect(deltas).toHaveLength(2); // aggregate and individual case
+      for (const delta of deltas) {
+        expect(delta.classList.contains(colour)).toBe(true);
+        if (colour === "text-muted-foreground")
+          expect(delta.className).not.toMatch(/text-(emerald|red)-/);
+      }
+    },
+  );
 
   it("shows a rubric score's change in points, not as a percentage", () => {
     // routing_accuracy on a 1–5 rubric: opus scores ticket-05 a 4, sonnet a 5.
