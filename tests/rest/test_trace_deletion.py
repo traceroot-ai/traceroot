@@ -618,6 +618,26 @@ class TestDeletePostgres:
 
         assert self._postgres_at(conn) == datetime(2099, 1, 1)
 
+    def test_deletes_the_labels_and_hits_of_the_rca_traces_it_adds(self, monkeypatch):
+        conn = self._conn()
+        r = _request()
+        monkeypatch.setattr(
+            trace_deletion, "_rca_traces", lambda *_args: ({"rcaattemptsincecount"}, [])
+        )
+
+        trace_deletion._delete_postgres(conn, r, NOW)
+
+        deletes = {
+            c.args[0].split()[2]: set(c.args[1][1])
+            for c in _pg_cursor(conn).execute.call_args_list
+            if c.args[0].startswith("DELETE FROM signal_hits")
+            or c.args[0].startswith("DELETE FROM labels")
+        }
+        assert set(deletes) == {"signal_hits", "labels"}
+        for trace_ids in deletes.values():
+            assert "rcaattemptsincecount" in trace_ids
+        assert "rcaattemptsincecount" in r.trace_ids
+
 
 class FakePostgres:
     """A connection and cursor over the requests in memory, for ``_count``.
@@ -896,11 +916,20 @@ class TestTick:
         assert "lock_timeout" in PG_CONNECT_OPTIONS["options"]
 
     def test_a_broken_connection_raises_its_own_error_not_a_cleanup_one(self, pg, monkeypatch):
+        def leave_like_psycopg2(exc_type, exc, tb):
+            # psycopg2 rolls back when an error leaves `with conn:`, and that rollback
+            # raises InterfaceError on a closed connection.
+            if exc is not None and pg.closed:
+                raise psycopg2.InterfaceError("connection already closed")
+            return False
+
         def advance(conn, *_args):
-            conn.closed = 2  # what psycopg2 sets when the server side is gone
-            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+            with conn:
+                conn.closed = 2  # what psycopg2 sets when the server side is gone
+                raise psycopg2.OperationalError("server closed the connection unexpectedly")
 
         monkeypatch.setattr(trace_deletion, "_advance", advance)
+        pg.__exit__.side_effect = leave_like_psycopg2
         pg.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
 
         with pytest.raises(psycopg2.OperationalError, match="server closed"):
