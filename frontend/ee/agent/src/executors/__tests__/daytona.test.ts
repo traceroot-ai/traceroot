@@ -412,6 +412,57 @@ describe("DaytonaExecutor", () => {
       }
     });
 
+    it("makes one lookup for every turn that gives up waiting on it", async () => {
+      vi.useFakeTimers();
+      try {
+        await executor.init();
+        let answer!: () => void;
+        mockSandbox.refreshData.mockReturnValueOnce(
+          new Promise<void>((resolve) => (answer = resolve)),
+        );
+
+        for (let turn = 0; turn < 3; turn++) {
+          const dropped = executor.dropIfGone();
+          await vi.advanceTimersByTimeAsync(5_000);
+          await expect(dropped).resolves.toBe(false);
+        }
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(1);
+
+        // Once it has finished, the next turn asks again.
+        answer();
+        await vi.advanceTimersByTimeAsync(0);
+        await expect(executor.dropIfGone()).resolves.toBe(false);
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("acts on the answer to a lookup an earlier turn gave up on", async () => {
+      vi.useFakeTimers();
+      try {
+        await executor.init();
+        let fail!: () => void;
+        mockSandbox.refreshData.mockReturnValueOnce(
+          new Promise<void>((_, reject) => {
+            fail = () => reject(new MockNotFoundError("Sandbox not found"));
+          }),
+        );
+
+        const gaveUp = executor.dropIfGone();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(gaveUp).resolves.toBe(false);
+
+        const waiting = executor.dropIfGone();
+        fail();
+        await expect(waiting).resolves.toBe(true);
+        expect(mockSandbox.refreshData).toHaveBeenCalledTimes(1);
+        expect(executor.isReady()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("leaves alone a sandbox created while it was asking", async () => {
       await executor.init();
       const replacement = { ...mockSandbox, refreshData: vi.fn() };

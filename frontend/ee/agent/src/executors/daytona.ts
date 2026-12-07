@@ -22,6 +22,10 @@ export class DaytonaExecutor implements Executor {
   // outlives the call that dropped it, since that turn may fail before the
   // model is told.
   private lost = false;
+  // The lookup in flight, which every turn that asks before it finishes shares.
+  // The SDK can't cancel it and lets it run for a day, so one per turn would
+  // pile up while Daytona isn't answering.
+  private pendingLookup: { sandbox: Sandbox; done: Promise<void> } | null = null;
 
   async init(): Promise<void> {
     console.log("[DaytonaExecutor] Creating sandbox...");
@@ -112,7 +116,7 @@ export class DaytonaExecutor implements Executor {
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        sandbox.refreshData(),
+        this.refresh(sandbox),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
         }),
@@ -131,6 +135,17 @@ export class DaytonaExecutor implements Executor {
     this.sandbox = null;
     this.lost = true;
     return true;
+  }
+
+  private refresh(sandbox: Sandbox): Promise<void> {
+    if (this.pendingLookup?.sandbox === sandbox) return this.pendingLookup.done;
+    const lookup = { sandbox, done: sandbox.refreshData() };
+    this.pendingLookup = lookup;
+    const finish = () => {
+      if (this.pendingLookup === lookup) this.pendingLookup = null;
+    };
+    lookup.done.then(finish, finish);
+    return lookup.done;
   }
 
   async destroy(): Promise<void> {
