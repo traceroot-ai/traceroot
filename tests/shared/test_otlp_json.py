@@ -1,6 +1,7 @@
 """Converting OTLP/HTTP JSON request bodies to protobuf."""
 
 import json
+from unittest.mock import MagicMock
 
 import pytest
 from google.protobuf.json_format import MessageToDict
@@ -127,3 +128,83 @@ class TestSchema:
     def test_a_body_that_does_not_parse_is_refused(self, body):
         with pytest.raises(InvalidOtlpJsonError):
             otlp_json_to_protobuf(body)
+
+
+class TestSecurity:
+    """Each case is an attack found while auditing this converter."""
+
+    def test_utf16_is_refused(self):
+        """json.loads accepts UTF-16; OTLP/JSON is UTF-8, and only UTF-8 is accepted."""
+        with pytest.raises(InvalidOtlpJsonError, match="UTF-8"):
+            otlp_json_to_protobuf(_body(_span()).decode().encode("utf-16"))
+
+    @pytest.mark.parametrize(
+        "keys",
+        [
+            {"trace_id": TRACE_ID, "span_id": SPAN_ID},
+            {"traceId": TRACE_ID, "spanId": SPAN_ID, "parent_span_id": PARENT_ID},
+        ],
+    )
+    def test_proto_field_names_are_converted_too(self, keys):
+        """ParseDict accepts trace_id as well as traceId; both spellings are rewritten."""
+        span = _parsed_span(_body({"name": "x", **keys}))
+
+        assert span.trace_id.hex() == TRACE_ID
+        assert span.span_id.hex() == SPAN_ID
+
+    def test_proto_names_for_the_containers_are_walked(self):
+        body = json.dumps({"resource_spans": [{"scope_spans": [{"spans": [_span()]}]}]})
+
+        span = _parsed_span(body.encode())
+
+        assert span.trace_id.hex() == TRACE_ID
+
+    def test_an_invalid_id_under_a_proto_name_is_refused(self):
+        with pytest.raises(InvalidOtlpJsonError, match="traceId must be 16 bytes"):
+            otlp_json_to_protobuf(_body({"trace_id": "abcd", "span_id": SPAN_ID}))
+
+    def test_an_id_the_rewrite_missed_is_still_refused(self, monkeypatch):
+        """The length check after ParseDict catches any spelling the rewrite skips."""
+        monkeypatch.setattr("shared.otlp._rewrite_ids", lambda entry, names: None)
+
+        with pytest.raises(InvalidOtlpJsonError, match="traceId must be 16 bytes"):
+            otlp_json_to_protobuf(_body(_span()))
+
+    def test_errors_never_quote_the_body(self):
+        """ParseError's text quotes the value; a span's content can be a secret."""
+        body = _body(_span(startTimeUnixNano="sk-live-SECRET-123"))
+
+        with pytest.raises(InvalidOtlpJsonError) as raised:
+            otlp_json_to_protobuf(body)
+        assert "SECRET" not in str(raised.value)
+
+    def test_spans_over_the_budget_are_refused_before_parse_dict(self, monkeypatch):
+        parse = MagicMock(side_effect=AssertionError("ParseDict ran"))
+        monkeypatch.setattr("shared.otlp.ParseDict", parse)
+
+        with pytest.raises(InvalidOtlpJsonError, match="more than 2 spans"):
+            otlp_json_to_protobuf(_body(_span(), _span(), _span()), max_spans=2)
+        parse.assert_not_called()
+
+    def test_entries_over_the_budget_are_refused_before_parse_dict(self, monkeypatch):
+        """An entry is an array element, as check_batch_budget counts repeated entries."""
+        parse = MagicMock(side_effect=AssertionError("ParseDict ran"))
+        monkeypatch.setattr("shared.otlp.ParseDict", parse)
+        attributes = [{"key": "k", "value": {"stringValue": ""}}] * 10
+
+        with pytest.raises(InvalidOtlpJsonError, match="more than 12 objects"):
+            otlp_json_to_protobuf(_body(_span(attributes=attributes)), max_entries=12)
+        parse.assert_not_called()
+
+    def test_a_body_at_the_budgets_converts(self):
+        attributes = [{"key": "k", "value": {"stringValue": ""}}] * 10
+        body = _body(_span(attributes=attributes))  # 1 + 1 + 1 + 10 entries
+
+        assert otlp_json_to_protobuf(body, max_spans=1, max_entries=13)
+
+    def test_entries_in_any_array_are_counted(self):
+        """Empty arrays and scalars inside unknown fields cost memory too."""
+        body = _body(_span(futureField=[[], [], [], 0, ""]))
+
+        with pytest.raises(InvalidOtlpJsonError, match="objects"):
+            otlp_json_to_protobuf(body, max_entries=7)

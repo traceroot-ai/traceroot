@@ -3,10 +3,10 @@
 The suffix of a batch's key names its format, whatever prefix the batch is
 stored under:
 
-- ``.otlp.json.gz``: a gzip-encoded OTLP/HTTP JSON request body, stored as received.
-- ``.otlp.json``: an uncompressed OTLP/HTTP JSON request body, stored as received.
 - ``.pb.gz``: a gzip-encoded OTLP protobuf request body, stored as received.
 - ``.pb``: an uncompressed OTLP protobuf request body, stored as received.
+- ``.otlp.json.gz``: a gzip-encoded OTLP/HTTP JSON request body, stored as received.
+- ``.otlp.json``: an uncompressed OTLP/HTTP JSON request body, stored as received.
 - ``.json``: legacy, the request already decoded by an older API.
 
 Every format loads to the same dict, so the transform cannot tell them apart.
@@ -49,11 +49,22 @@ def _decode_body(body: bytes, gzipped: bool) -> dict[str, Any]:
 
 
 def _decode_json_body(body: bytes, gzipped: bool) -> dict[str, Any]:
-    """Convert a raw OTLP/JSON body to protobuf, then decode it as a ``.pb`` body."""
+    """Convert a raw OTLP/JSON body to protobuf, then decode it as a ``.pb`` body.
+
+    A JSON body has its own size cap, ``max_json_bytes``, and the span and object
+    budgets are checked before ParseDict, so they bound the work JSON adds.
+    """
+    cap = settings.ingest.max_json_bytes
     try:
         if gzipped:
-            body = gunzip(body, settings.ingest.max_unzipped_bytes)
-        protobuf = otlp_json_to_protobuf(body)
+            body = gunzip(body, cap)
+        elif len(body) > cap:
+            raise InvalidOtlpJsonError(f"JSON body exceeds {cap} bytes")
+        protobuf = otlp_json_to_protobuf(
+            body,
+            max_spans=settings.ingest.max_spans,
+            max_entries=settings.ingest.max_objects,
+        )
     except (InvalidOtlpJsonError, GzipTooLargeError, zlib.error, EOFError) as e:
         raise UndecodableBatchError(f"{type(e).__name__}: {e}") from e
     return _decode_body(protobuf, gzipped=False)

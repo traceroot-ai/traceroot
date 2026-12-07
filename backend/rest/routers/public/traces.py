@@ -120,7 +120,7 @@ async def ingest_traces(
     ``.otlp.json.gz`` for a JSON body)
 
     Size limits: by default the body may be at most 16 MiB as sent and 32 MiB
-    once unzipped. A larger request gets 413.
+    once unzipped, or 8 MiB once unzipped for JSON. A larger request gets 413.
 
     Headers:
         Authorization: Bearer <api_key>
@@ -174,20 +174,26 @@ async def ingest_traces(
 
     # 2. A gzip body must unzip cleanly within the cap. The output is only
     #    counted, never kept: the worker decodes the batch from the body as sent.
+    #    JSON has a smaller cap than protobuf (see IngestSettings.max_json_bytes).
+    unzipped_cap = (
+        settings.ingest.max_json_bytes
+        if mime == "application/json"
+        else settings.ingest.max_unzipped_bytes
+    )
     if gzipped:
         try:
-            for _ in iter_gunzip(body, settings.ingest.max_unzipped_bytes):
+            for _ in iter_gunzip(body, unzipped_cap):
                 pass
         except GzipTooLargeError as e:
-            raise _body_too_large(
-                f"Decompressed request body exceeds {settings.ingest.max_unzipped_bytes} bytes"
-            ) from e
+            raise _body_too_large(f"Decompressed request body exceeds {unzipped_cap} bytes") from e
         except Exception as e:
             logger.warning(f"Failed to decompress gzip: {e}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid gzip payload",
             ) from e
+    elif len(body) > unzipped_cap:
+        raise _body_too_large(f"Request body exceeds {unzipped_cap} bytes")
 
     # 3. Generate S3 key (time-partitioned); the suffix tells the worker the format
     file_id = str(uuid.uuid4())

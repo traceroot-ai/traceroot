@@ -17,6 +17,7 @@ from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
 from rest.main import app
 from rest.routers.public.traces import AuthResult, authenticate_api_key
 from rest.services.s3 import S3Service
+from shared.config import settings
 from worker.otel_transform import transform_otel_to_clickhouse
 from worker.staged_batch import load_staged_batch
 
@@ -341,3 +342,28 @@ class TestOtlpJsonIngest:
         assert response.status_code == 400
         s3.upload_bytes.assert_not_called()
         task.delay.assert_not_called()
+
+    @pytest.mark.parametrize("headers", [JSON, GZIP_JSON], ids=["json", "json.gz"])
+    def test_json_over_its_cap_gets_413_before_staging(self, ingest, monkeypatch, headers):
+        """A JSON body is capped at a quarter of max_unzipped_bytes; protobuf keeps the full cap."""
+        client, s3, task = ingest
+        raw = _otlp_json(make_request())
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * (len(raw) - 1))
+        body = gzip.compress(raw) if headers is GZIP_JSON else raw
+
+        response = client.post(INGEST_URL, content=body, headers=headers)
+
+        assert response.status_code == 413
+        s3.upload_bytes.assert_not_called()
+        task.delay.assert_not_called()
+
+    def test_protobuf_of_the_same_size_is_still_accepted(self, ingest, monkeypatch):
+        client, _, _ = ingest
+        raw = _otlp_json(make_request())
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * (len(raw) - 1))
+
+        response = client.post(
+            INGEST_URL, content=make_request().SerializeToString(), headers=PROTOBUF
+        )
+
+        assert response.status_code == 200

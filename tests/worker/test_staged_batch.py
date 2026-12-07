@@ -425,9 +425,57 @@ class TestOtlpJsonBatches:
             load_staged_batch(s3, f"{KEY}.otlp.json.gz")
 
     def test_the_span_budget_applies_to_json(self, monkeypatch):
+        """Checked on the parsed JSON, before ParseDict, with the protobuf budget's limit."""
         monkeypatch.setattr(settings.ingest, "max_spans", 1)
         s3 = FakeS3({f"{KEY}.otlp.json": as_otlp_json(make_request())})
 
         with pytest.raises(UndecodableBatchError, match="more than 1 spans") as raised:
             load_staged_batch(s3, f"{KEY}.otlp.json")
-        assert isinstance(raised.value.__cause__, BudgetExceededError)
+        assert isinstance(raised.value.__cause__, InvalidOtlpJsonError)
+
+    def test_trace_ids_span_ids_and_parent_links_match_protobuf(self):
+        """The same trace sent as JSON and as protobuf is stored with the same IDs and links."""
+        s3 = staged_three_ways(make_request())
+        s3.objects[f"{KEY}.otlp.json"] = as_otlp_json(make_request())
+
+        def links(key: str) -> set[tuple]:
+            _, spans = transform_otel_to_clickhouse(load_staged_batch(s3, key), "proj-1")
+            return {(s["trace_id"], s["span_id"], s["parent_span_id"]) for s in spans}
+
+        expected = {
+            (TRACE_ID.hex(), ROOT_SPAN.hex(), None),
+            (TRACE_ID.hex(), CHILD_SPAN.hex(), ROOT_SPAN.hex()),
+        }
+        assert links(f"{KEY}.pb") == expected
+        assert links(f"{KEY}.otlp.json") == expected
+
+    def test_a_json_batch_over_the_object_budget_never_reaches_parse_dict(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_objects", 1_000)
+        body = (
+            b'{"resourceSpans":[{"scopeSpans":[{"spans":[' + b",".join([b"{}"] * 5_000) + b"]}]}]}"
+        )
+        s3 = FakeS3({f"{KEY}.otlp.json": body})
+        parse = MagicMock(side_effect=AssertionError("ParseDict ran"))
+        monkeypatch.setattr("shared.otlp.ParseDict", parse)
+
+        with pytest.raises(UndecodableBatchError, match="more than 1000 objects"):
+            load_staged_batch(s3, f"{KEY}.otlp.json")
+        parse.assert_not_called()
+
+    @pytest.mark.parametrize("suffix", [".otlp.json", ".otlp.json.gz"])
+    def test_a_json_body_over_its_cap_is_refused(self, monkeypatch, suffix):
+        """JSON's cap is a quarter of the protobuf one: json.loads builds everything first."""
+        body = as_otlp_json(make_request())
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * (len(body) - 1))
+        staged = gzip.compress(body) if suffix.endswith(".gz") else body
+        s3 = FakeS3({f"{KEY}{suffix}": staged})
+
+        with pytest.raises(UndecodableBatchError):
+            load_staged_batch(s3, f"{KEY}{suffix}")
+
+    def test_a_json_body_at_its_cap_loads(self, monkeypatch):
+        body = as_otlp_json(make_request())
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * len(body))
+        s3 = FakeS3({f"{KEY}.otlp.json.gz": gzip.compress(body)})
+
+        assert load_staged_batch(s3, f"{KEY}.otlp.json.gz") == MessageToDict(make_request())

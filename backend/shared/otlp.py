@@ -1,4 +1,4 @@
-"""Decode OTLP trace requests from protobuf."""
+"""Decode OTLP trace requests from protobuf, and convert OTLP/JSON ones to it."""
 
 import base64
 import json
@@ -35,7 +35,16 @@ class InvalidOtlpJsonError(ValueError):
 
 
 # OTLP/JSON writes these bytes fields as hex; protobuf's JSON reader wants base64.
+# ParseDict accepts each field under its JSON name and its proto name, so every
+# spelling is listed: a spelling left out would be read as base64, unchecked.
 _ID_LENGTHS = {"traceId": 16, "spanId": 8, "parentSpanId": 8}
+_PROTO_NAMES = {
+    "resourceSpans": "resource_spans",
+    "scopeSpans": "scope_spans",
+    "traceId": "trace_id",
+    "spanId": "span_id",
+    "parentSpanId": "parent_span_id",
+}
 _HEX = re.compile(r"[0-9a-fA-F]*")
 
 
@@ -60,17 +69,77 @@ def _rewrite_ids(entry: Any, names: tuple[str, ...]) -> None:
     if not isinstance(entry, dict):
         return
     for name in names:
-        if name in entry:
-            entry[name] = _hex_id_to_base64(name, entry[name])
+        for key in (name, _PROTO_NAMES[name]):
+            if key in entry:
+                entry[key] = _hex_id_to_base64(name, entry[key])
 
 
 def _list(container: Any, key: str) -> list:
-    """``container[key]`` when it is a list, else an empty list (ParseDict reports the type)."""
-    value = container.get(key) if isinstance(container, dict) else None
-    return value if isinstance(value, list) else []
+    """The items listed under ``key`` or its proto name; [] for anything else.
+
+    A value of the wrong type is skipped here and left for ParseDict to report.
+    """
+    if not isinstance(container, dict):
+        return []
+    names = (key, _PROTO_NAMES[key]) if key in _PROTO_NAMES else (key,)
+    return [
+        item for name in names if isinstance(container.get(name), list) for item in container[name]
+    ]
 
 
-def otlp_json_to_protobuf(body: bytes) -> bytes:
+def _check_id_lengths(request: ExportTraceServiceRequest) -> None:
+    """Refuse any ID of the wrong length that reached the parsed request.
+
+    The rewrite above already checks every ID it finds. This is the backstop:
+    an ID it missed was read as base64, which gives 24 or 12 bytes, never 16 or 8.
+    """
+    for resource_spans in request.resource_spans:
+        for scope_spans in resource_spans.scope_spans:
+            for span in scope_spans.spans:
+                ids = [("traceId", span.trace_id, 16), ("spanId", span.span_id, 8)]
+                ids.append(("parentSpanId", span.parent_span_id, 8))
+                for link in span.links:
+                    ids += [("traceId", link.trace_id, 16), ("spanId", link.span_id, 8)]
+                for name, value, size in ids:
+                    if len(value) not in (0, size):
+                        raise InvalidOtlpJsonError(f"{name} must be {size} bytes of hex")
+
+
+def _check_budget(data: dict, max_spans: int | None, max_entries: int | None) -> None:
+    """Refuse a parsed body over the span or entry budget, before ParseDict sees it.
+
+    These are the budgets ``check_batch_budget`` applies to protobuf on the wire:
+    an entry is one element of a repeated field, which in OTLP/JSON is one element
+    of a JSON array. ParseDict is the slow step (several microseconds an entry),
+    so a body over budget is refused here instead of after it.
+    """
+    entries = 0
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            entries += len(node)
+            if max_entries is not None and entries > max_entries:
+                raise InvalidOtlpJsonError(
+                    f"Batch has more than {max_entries} objects (INGEST_MAX_OBJECTS)"
+                )
+            stack.extend(node)
+    if max_spans is None:
+        return
+    spans = sum(
+        len(_list(scope_spans, "spans"))
+        for resource_spans in _list(data, "resourceSpans")
+        for scope_spans in _list(resource_spans, "scopeSpans")
+    )
+    if spans > max_spans:
+        raise InvalidOtlpJsonError(f"Batch has more than {max_spans} spans (INGEST_MAX_SPANS)")
+
+
+def otlp_json_to_protobuf(
+    body: bytes, max_spans: int | None = None, max_entries: int | None = None
+) -> bytes:
     """Convert an OTLP/HTTP JSON trace request to its binary protobuf encoding.
 
     The JSON form differs from protobuf's own JSON mapping only in its IDs, which
@@ -79,22 +148,34 @@ def otlp_json_to_protobuf(body: bytes) -> bytes:
     are rewritten first, then the rest is parsed by ``ParseDict``. Unknown fields
     are ignored, as the spec requires of receivers.
 
+    Error messages name the problem but never quote the body: a span's content
+    can hold secrets, and the message ends up in the worker's logs.
+
     Args:
-        body (bytes): The request body, UTF-8 JSON.
+        body (bytes): The request body, UTF-8 JSON. The caller bounds its size.
+        max_spans (int | None): Refuse a body with more spans than this.
+        max_entries (int | None): Refuse a body with more array elements (repeated
+            entries) than this.
 
     Returns:
         bytes: The same request as a serialized ``ExportTraceServiceRequest``.
 
     Raises:
-        InvalidOtlpJsonError: If the body isn't JSON, nests too deeply, has an ID
-            that isn't hex of the right length, or doesn't fit the schema.
+        InvalidOtlpJsonError: If the body isn't UTF-8 JSON, nests too deeply, is
+            over a budget, has an ID that isn't hex of the right length, or
+            doesn't fit the schema.
     """
+    # OTLP/JSON is UTF-8, and valid UTF-8 JSON never holds a NUL byte, while
+    # UTF-16 and UTF-32, which json.loads would also accept, always do.
+    if b"\x00" in body:
+        raise InvalidOtlpJsonError("Body must be UTF-8 JSON")
     try:
         data = json.loads(body)
     except (ValueError, RecursionError) as e:
         raise InvalidOtlpJsonError(f"Body is not valid JSON: {type(e).__name__}") from e
     if not isinstance(data, dict):
         raise InvalidOtlpJsonError("Body must be a JSON object")
+    _check_budget(data, max_spans, max_entries)
 
     for resource_spans in _list(data, "resourceSpans"):
         for scope_spans in _list(resource_spans, "scopeSpans"):
@@ -107,5 +188,9 @@ def otlp_json_to_protobuf(body: bytes) -> bytes:
     try:
         ParseDict(data, request, ignore_unknown_fields=True)
     except (ParseError, RecursionError) as e:
-        raise InvalidOtlpJsonError(f"Body does not match the OTLP schema: {e}") from e
+        # ParseError's text quotes the offending value, so only its type is kept.
+        raise InvalidOtlpJsonError(
+            f"Body does not match the OTLP schema: {type(e).__name__}"
+        ) from e
+    _check_id_lengths(request)
     return request.SerializeToString()
