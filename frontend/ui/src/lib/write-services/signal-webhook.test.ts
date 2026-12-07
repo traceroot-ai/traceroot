@@ -4,7 +4,13 @@ const { tx, root, send, resolvePublic } = vi.hoisted(() => ({
   tx: {
     workspaceMember: { findUnique: vi.fn() },
     project: { findUnique: vi.fn() },
-    detectorAlertConfig: { upsert: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
+    detectorAlertConfig: {
+      upsert: vi.fn(),
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+    },
+    $queryRaw: vi.fn(),
   },
   root: { auditLog: { create: vi.fn() } },
   send: vi.fn(),
@@ -38,6 +44,8 @@ const base = { actorUserId: "u1", projectId: "p1", workspaceId: "w1", provenance
 
 function project(alertConfig: Record<string, unknown> | null) {
   tx.project.findUnique.mockResolvedValue({ workspaceId: "w1", deleteTime: null, alertConfig });
+  // The row as a transaction that has locked the project reads it.
+  tx.detectorAlertConfig.findUnique.mockResolvedValue(alertConfig);
 }
 
 beforeEach(() => {
@@ -292,6 +300,78 @@ describe("saveSignalWebhook", () => {
     const r = await saveSignalWebhook({ ...base, enabled: true, url: URL_OK });
     expect(r).toMatchObject({ ok: false, status: 503 });
     expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
+  });
+});
+
+const CONFIGURED = {
+  webhookEnabled: false,
+  webhookUrl: URL_OK,
+  webhookSecretEncrypted: "cipher",
+  webhookSecretLast4: "beef",
+};
+const REMOVED = {
+  webhookEnabled: false,
+  webhookUrl: null,
+  webhookSecretEncrypted: null,
+  webhookSecretLast4: null,
+};
+
+describe("enabling and removing at the same time", () => {
+  it("answers a save that started before a removal with 409 and writes nothing", async () => {
+    // Admin A starts enabling the existing webhook and reads it as configured ...
+    project(CONFIGURED);
+    // ... admin B removes it, and by the time A's write takes the lock the row is cleared.
+    tx.detectorAlertConfig.findUnique.mockResolvedValue(REMOVED);
+    const r = await saveSignalWebhook({ ...base, enabled: true });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    // Never the broken state: enabled with a URL and no signing secret.
+    expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
+    expect(tx.detectorAlertConfig.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("answers a save that started before another admin changed the url with 409", async () => {
+    project(CONFIGURED);
+    tx.detectorAlertConfig.findUnique.mockResolvedValue({
+      ...CONFIGURED,
+      webhookUrl: "https://changed.example.com/in",
+    });
+    expect(await saveSignalWebhook({ ...base, enabled: true })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+    expect(tx.detectorAlertConfig.upsert).not.toHaveBeenCalled();
+  });
+
+  it("takes the project lock before it reads or writes the config", async () => {
+    project(CONFIGURED);
+    await saveSignalWebhook({ ...base, enabled: true });
+    const order = (m: { mock: { invocationCallOrder: number[] } }) => m.mock.invocationCallOrder[0];
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$queryRaw.mock.calls[0][0])).toContain("FOR NO KEY UPDATE");
+    expect(order(tx.$queryRaw)).toBeLessThan(order(tx.detectorAlertConfig.findUnique));
+    expect(order(tx.$queryRaw)).toBeLessThan(order(tx.detectorAlertConfig.upsert));
+  });
+
+  it("makes a removal wait for the same lock", async () => {
+    project(CONFIGURED);
+    await clearSignalWebhook(base);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.detectorAlertConfig.updateMany.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("decides on the secret from the locked row, so a fresh secret is made when none is stored", async () => {
+    // Snapshot says configured, the locked row (same url) has lost its secret: still not enabled without one.
+    project(CONFIGURED);
+    tx.detectorAlertConfig.findUnique.mockResolvedValue({
+      ...CONFIGURED,
+      webhookSecretEncrypted: null,
+    });
+    expect(await saveSignalWebhook({ ...base, enabled: true })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
   });
 });
 

@@ -101,7 +101,27 @@ export async function getSignalWebhook(input: Target): Promise<Result<SignalWebh
   return r.ok ? { ok: true, data: r.value } : r;
 }
 
+const STALE_SAVE =
+  "This webhook was changed or removed while you were saving. Reload the page and try again.";
+
+/**
+ * Saves and removals of one project's webhook take this row lock first, so they run
+ * one after another and each reads the row it is about to change.
+ */
+async function lockProject(tx: Prisma.TransactionClient, projectId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM projects WHERE id = ${projectId} FOR NO KEY UPDATE`;
+}
+
+/** Whether the webhook's URL or its secret's presence differs between two reads of the row. */
+function webhookChanged(a: StoredWebhook | null, b: StoredWebhook | null): boolean {
+  return (
+    (a?.webhookUrl ?? null) !== (b?.webhookUrl ?? null) ||
+    Boolean(a?.webhookSecretEncrypted) !== Boolean(b?.webhookSecretEncrypted)
+  );
+}
+
 type SaveStep =
+  | { kind: "stale" }
   | { kind: "refused"; message: string }
   | { kind: "unavailable" }
   | { kind: "saved"; row: StoredWebhook; changed: string[] };
@@ -139,7 +159,16 @@ export async function saveSignalWebhook(
   let newSecret: string | undefined;
   let outcome: Awaited<ReturnType<typeof withAdmin<SaveStep>>>;
   try {
-    outcome = await withAdmin(input, async (tx, existing): Promise<SaveStep> => {
+    outcome = await withAdmin(input, async (tx): Promise<SaveStep> => {
+      // Take the lock, then read the row again: what is checked and written below is
+      // what is stored now, not what this request read before it validated the URL.
+      // A save that raced a removal, or another save, is refused rather than applied
+      // to a row it did not see (which could enable a webhook that has no secret).
+      await lockProject(tx, input.projectId);
+      const existing = await tx.detectorAlertConfig.findUnique({
+        where: { projectId: input.projectId },
+      });
+      if (webhookChanged(current.value, existing)) return { kind: "stale" } as const;
       const enabled = input.enabled ?? existing?.webhookEnabled ?? false;
       const url = input.url ?? existing?.webhookUrl ?? null;
       if (input.enabled === undefined && input.url === undefined) {
@@ -205,6 +234,7 @@ export async function saveSignalWebhook(
 
   if (!outcome.ok) return outcome;
   const v = outcome.value;
+  if (v.kind === "stale") return { ok: false, status: 409, error: STALE_SAVE };
   if (v.kind === "refused") return { ok: false, status: 400, error: v.message };
   if (v.kind === "unavailable") return { ok: false, status: 503, error: NO_ENCRYPTION };
   if (v.changed.length > 0) {
@@ -228,6 +258,7 @@ export async function clearSignalWebhook(
   input: Target & { provenance: Provenance },
 ): Promise<Result<SignalWebhookConfig>> {
   const outcome = await withAdmin(input, async (tx) => {
+    await lockProject(tx, input.projectId);
     await tx.detectorAlertConfig.updateMany({
       where: { projectId: input.projectId },
       data: {

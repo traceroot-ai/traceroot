@@ -52,10 +52,10 @@ A `POST` with a JSON body:
 - `kind` is `new` or `reopened`.
 - `type` is `signals.test` for the test button; it carries one example signal.
 - `id` is different for every request.
-- A window with more than 50 signals is sent as several requests numbered by `part` and `parts`.
+- A window with more than 50 signals is sent as several requests numbered by `part` and `parts`. All the requests of one window share a 15-second budget, and each request is limited to 5 seconds. Even if your endpoint answers every request within 5 seconds, a window with several parts can use up the budget, and the parts not yet sent are skipped and never retried.
 - Titles and summaries are text written from your traces. Treat them as untrusted text.
 
-Nothing else leaves traceroot: no trace content, no email addresses.
+Raw traces and the notification recipient list are not sent. Text that appears in a signal's title or summary is sent as it is, so an email address that appears in that text is included.
 
 ## Verify the signature
 
@@ -86,4 +86,4 @@ The `id` is unique per request, so you can also drop a request whose `id` you ha
 
 ## If your endpoint is down
 
-traceroot does not retry. If a request fails or times out, the failure is logged, email and Slack are still sent, and that window's signals are not sent to the webhook again. Signals are always available on the Signals page.
+traceroot does not retry. If a request fails or times out, the failure is logged, email and Slack are still sent, and that window's signals are not sent to the webhook again. The same applies to the parts of a window that are skipped when its 15-second budget runs out. Signals are always available on the Signals page.

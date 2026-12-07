@@ -80,6 +80,13 @@ export function SignalWebhookSection({ workspaceId, projectId }: Props) {
         // Only a changed URL is sent, so switching the webhook off never depends on its host name resolving.
         ...(url.trim() !== (data?.url ?? "") && { url: url.trim() }),
       }),
+    // A 409 means the webhook changed under this save (another admin saved or removed it):
+    // show what is stored now, next to the message.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+    },
     onSuccess: (saved) => {
       if (saved.secret) setSecret(saved.secret);
       setTestResult(null);

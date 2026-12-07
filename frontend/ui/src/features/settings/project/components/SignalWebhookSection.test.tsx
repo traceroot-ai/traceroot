@@ -293,6 +293,27 @@ describe("SignalWebhookSection", () => {
     });
   });
 
+  it("reloads what is stored when a save is answered with 409 (removed meanwhile)", async () => {
+    api.getSignalWebhook.mockResolvedValueOnce({
+      enabled: false,
+      url: "https://hooks.example.com/in",
+      secret_last4: "beef",
+    });
+    renderIt();
+    const input = (await screen.findByLabelText("Webhook URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("https://hooks.example.com/in"));
+    // Another admin removes the webhook; this admin's save is then answered with 409.
+    api.getSignalWebhook.mockResolvedValue({ enabled: false, url: null, secret_last4: null });
+    api.saveSignalWebhook.mockRejectedValue(
+      new ApiError(409, "This webhook was changed or removed while you were saving."),
+    );
+    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getByLabelText("Save webhook"));
+    expect((await screen.findByRole("alert")).textContent).toContain("changed or removed");
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(api.getSignalWebhook).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a server refusal of the url", async () => {
     api.saveSignalWebhook.mockRejectedValue(
       new ApiError(400, "The URL must be a public https address without a username or password."),
