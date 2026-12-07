@@ -1,4 +1,4 @@
-"""Integration tests for the public PATCH routes (six resources + alert status).
+"""Integration tests for the public PATCH routes (seven resources + alert and Loop status).
 
 Same harness as the create tests: the REAL account-scope dependency plus the
 write-path liveness dependency, internal routes mocked with ``respx``. The
@@ -93,6 +93,29 @@ ALERT_DETAIL = {
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "ZERO",
 }
+LOOP_ROW = {
+    "id": "loop-1",
+    "name": "Nightly triage",
+    "template": None,
+    "schedule": {"kind": "daily", "hour": 9, "timezone": "UTC"},
+    "status": "active",
+    "dryRun": False,
+    "model": None,
+    "provider": None,
+    "source": None,
+    "lookbackHours": 24,
+    "detectorId": "loop-det-1",
+    "nextRunAt": None,
+    "lastRunAt": None,
+    "failureStreak": 0,
+    "createTime": "2026-10-01T00:00:00Z",
+    "updateTime": "2026-10-02T00:00:00Z",
+    "lastRun": None,
+    "runCount": 0,
+    "avgCostUsd": None,
+    "signalCount": 0,
+    "instructions": "Flag failed tool calls",
+}
 
 # Canonical query-dialect spec (mirrors WidgetSpecSchema in
 # frontend/ui/src/features/dashboards/types.ts).
@@ -176,6 +199,18 @@ _UPDATE_ROUTES = [
         {"project_id": "proj-1", "status": "PAUSED"},
         f"{INTERNAL}/alerts/alr-1/status",
         {"alert": ALERT_ROW},
+    ),
+    (
+        "/loops/loop-1",
+        {"project_id": "proj-1", "name": "Nightly triage"},
+        f"{INTERNAL}/loops/loop-1",
+        {"loop": LOOP_ROW},
+    ),
+    (
+        "/loops/loop-1/status",
+        {"project_id": "proj-1", "status": "paused"},
+        f"{INTERNAL}/loops/loop-1/status",
+        {"loop": LOOP_ROW},
     ),
 ]
 
@@ -816,6 +851,116 @@ def test_set_alert_status_rejects_bad_shapes_with_422(body):
     write = _mock_patch(f"{INTERNAL}/alerts/alr-1/status", {"updated": True, "changed": []})
 
     resp = _patch("/alerts/alr-1/status", body)
+
+    assert resp.status_code == 422
+    assert write.call_count == 0
+
+
+# ── loop ────────────────────────────────────────────────────────────────
+
+
+@respx.mock
+def test_update_loop_remaps_the_schedule_and_sends_null_model_settings():
+    """Schedule crosses camelCased; null model settings cross; unsent stays out."""
+    _mock_account_auth()
+    write = _mock_patch(
+        f"{INTERNAL}/loops/loop-1",
+        {"updated": True, "changed": ["schedule", "model"], "loop": LOOP_ROW},
+    )
+
+    resp = _patch(
+        "/loops/loop-1",
+        {
+            "project_id": "proj-1",
+            "schedule": {"kind": "interval", "interval_hours": 12},
+            "model": None,
+            "provider": None,
+            "source": None,
+        },
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["changed"] == ["schedule", "model"]
+    assert resp.json()["loop"]["schedule"] == {
+        "kind": "daily",
+        "interval_hours": None,
+        "hour": 9,
+        "weekday": None,
+        "timezone": "UTC",
+    }
+    assert _sent(write) == {
+        **PROJECT_ENVELOPE,
+        "schedule": {"kind": "interval", "intervalHours": 12},
+        "model": None,
+        "provider": None,
+        "source": None,
+    }
+
+
+@respx.mock
+def test_update_loop_forwards_only_the_sent_field():
+    _mock_account_auth()
+    write = _mock_patch(
+        f"{INTERNAL}/loops/loop-1", {"updated": True, "changed": ["dry_run"], "loop": LOOP_ROW}
+    )
+
+    resp = _patch("/loops/loop-1", {"project_id": "proj-1", "dry_run": True})
+
+    assert resp.status_code == 200
+    assert _sent(write) == {**PROJECT_ENVELOPE, "dryRun": True}
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": None},
+        {"instructions": None},
+        {"schedule": None},
+        {"schedule": {"kind": "daily", "hour": 9}},
+        {"source": "mine"},
+        {"status": "paused"},  # status has its own route
+        {"dry_run": "no"},  # a string is not coerced to a boolean
+        {"lookback_hours": "30"},  # nor to a number
+        {"lookback_hours": True},  # nor a boolean, which would read 1 hour
+        {"schedule": {"kind": "interval", "interval_hours": True}},
+        {"schedule": {"kind": "weekly", "weekday": 1, "hour": "9", "timezone": "UTC"}},
+    ],
+)
+def test_update_loop_rejects_null_on_non_nullable_fields_and_bad_shapes_with_422(body):
+    _mock_account_auth()
+    write = _mock_patch(f"{INTERNAL}/loops/loop-1", {"updated": True, "changed": []})
+
+    resp = _patch("/loops/loop-1", {"project_id": "proj-1", **body})
+
+    assert resp.status_code == 422
+    assert write.call_count == 0
+
+
+@respx.mock
+def test_set_loop_status_sends_the_status_and_translates_the_loop():
+    _mock_account_auth()
+    write = _mock_patch(
+        f"{INTERNAL}/loops/loop-1/status",
+        {"updated": True, "changed": ["status"], "loop": {**LOOP_ROW, "status": "paused"}},
+    )
+
+    resp = _patch("/loops/loop-1/status", {"project_id": "proj-1", "status": "paused"})
+
+    assert resp.status_code == 200
+    assert resp.json()["updated"] is True
+    assert resp.json()["loop"]["status"] == "paused"
+    assert resp.json()["loop"]["detector_id"] == "loop-det-1"
+    assert _sent(write) == {**PROJECT_ENVELOPE, "status": "paused"}
+
+
+@respx.mock
+def test_set_loop_status_refuses_paused_by_system_with_422():
+    """paused_by_system is the scheduler's verdict only."""
+    _mock_account_auth()
+    write = _mock_patch(f"{INTERNAL}/loops/loop-1/status", {"updated": True, "changed": []})
+
+    resp = _patch("/loops/loop-1/status", {"project_id": "proj-1", "status": "paused_by_system"})
 
     assert resp.status_code == 422
     assert write.call_count == 0
