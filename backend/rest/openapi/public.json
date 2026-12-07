@@ -3460,23 +3460,8 @@
         "type": "object"
       },
       "LoopRun": {
-        "description": "One run of a Loop.",
+        "description": "One run of a Loop.\n\nA ``quiet`` run finished without recording any findings. ``slot_at`` is the\nscheduled time the run was for, null for a manual run. ``trace_reads`` counts\neach time the run read a trace or a session, repeats and failed reads included.",
         "properties": {
-          "agent_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Status"
-          },
-          "attempts": {
-            "title": "Attempts",
-            "type": "integer"
-          },
           "cost_usd": {
             "anyOf": [
               {
@@ -3606,8 +3591,8 @@
             ],
             "title": "Tool Calls"
           },
-          "traces_read": {
-            "title": "Traces Read",
+          "trace_reads": {
+            "title": "Trace Reads",
             "type": "integer"
           },
           "trigger": {
@@ -3622,14 +3607,12 @@
           "trigger",
           "slot_at",
           "status",
-          "attempts",
           "started_at",
           "finished_at",
           "summary",
           "finding_keys",
-          "traces_read",
+          "trace_reads",
           "tool_calls",
-          "agent_status",
           "model_used",
           "cost_usd",
           "error",
@@ -3684,7 +3667,7 @@
         "type": "object"
       },
       "LoopSchedule": {
-        "description": "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.\n\nA field the kind does not use is null.",
+        "description": "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.\n\nA field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.",
         "properties": {
           "hour": {
             "anyOf": [
@@ -13311,7 +13294,7 @@
           "Loops"
         ],
         "x-tool": {
-          "description": "List a Loop's runs, newest first, each with its status, summary, finding keys, traces read, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+          "description": "List a Loop's runs, newest first, each with its status, summary, finding keys, trace reads, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
           "enabled": true,
           "name": "list_loop_runs"
         }
@@ -13421,7 +13404,7 @@
           "Loops"
         ],
         "x-tool": {
-          "description": "Fetch one run of a Loop by id: status, summary, finding keys, traces read, tool calls, model and cost, or the error it failed with.",
+          "description": "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
           "enabled": true,
           "name": "get_loop_run"
         }

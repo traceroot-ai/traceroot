@@ -64,16 +64,15 @@ export function runToDto(run: LoopRun): LoopRunDto {
   };
 }
 
-/** A run as the public API answers it: no session id, no raw metadata (it holds pendingFindings). */
+/** A run as the public API answers it: no session id, retry count or raw metadata (it holds pendingFindings). */
 export function runToPublic(run: LoopRunDto) {
-  const { sessionId: _sessionId, metadata, ...rest } = run;
+  const { sessionId: _sessionId, attempts: _attempts, metadata, ...rest } = run;
   const meta = metadata ?? {};
   const pick = (key: string) => (typeof meta[key] === "string" ? (meta[key] as string) : null);
   const [model, provider, source] = [pick("model"), pick("provider"), pick("source")];
   return {
     ...rest,
     toolCalls: typeof meta.toolCalls === "number" ? meta.toolCalls : null,
-    agentStatus: pick("agentStatus"),
     modelUsed:
       model === null && provider === null && source === null ? null : { model, provider, source },
   };
