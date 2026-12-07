@@ -36,7 +36,14 @@ from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
 from rest.schemas.eval import JsonBool, JsonInt
-from rest.schemas.public import AlertDetail, AlertFilterItem, LoopDetail, LoopRun, LoopSchedule
+from rest.schemas.public import (
+    AlertChannels,
+    AlertDetail,
+    AlertFilterItem,
+    LoopDetail,
+    LoopRun,
+    LoopSchedule,
+)
 from rest.services.filters.translate import MAX_FILTERS, MAX_KEY_LENGTH, MAX_VALUE_LENGTH
 
 # Per-field byte ceiling for JSON payloads persisted verbatim into Postgres
@@ -451,6 +458,9 @@ class CreateAlertRequest(BaseModel):
     threshold_operator: AlertThresholdOperator
     threshold: float = Field(allow_inf_nan=False)
     renotify: AlertRenotifyRequest
+    channels: AlertChannels | MISSING = Field(
+        MISSING, description="Delivery channels; omitted on create uses Slack only"
+    )
     no_data_mode: AlertNoDataMode | None = Field(
         None, description="What a window that measured nothing means; column default when omitted"
     )
@@ -647,6 +657,9 @@ class UpdateAlertRequest(_UpdateRequest):
     threshold_operator: AlertThresholdOperator | MISSING = MISSING
     threshold: Annotated[float, Field(allow_inf_nan=False)] | MISSING = MISSING
     renotify: AlertRenotifyRequest | MISSING = MISSING
+    channels: AlertChannels | MISSING = Field(
+        MISSING, description="Replace the alert's delivery channels"
+    )
     no_data_mode: AlertNoDataMode | MISSING = Field(
         MISSING, description="What a window that measured nothing means"
     )

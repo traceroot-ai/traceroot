@@ -506,6 +506,7 @@ describe("create_alert", () => {
     ]);
     expect(Object.keys(tool.parameters.properties).sort()).toEqual([
       "aggregation",
+      "channels",
       "filters",
       "label",
       "measure",
@@ -545,6 +546,7 @@ describe("create_alert", () => {
       ],
       renotify: { mode: "EVERY", interval_minutes: 30 },
       no_data_mode: "ZERO",
+      channels: { email: "oncall@example.com", slack: true },
     });
     expect(request).toHaveBeenCalledWith("post", "/api/internal/write/alerts", {
       body: {
@@ -565,6 +567,7 @@ describe("create_alert", () => {
         ],
         renotify: { mode: "EVERY", intervalMinutes: 30 },
         noDataMode: "ZERO",
+        channels: { email: "oncall@example.com", slack: true },
       },
       signal: undefined,
     });

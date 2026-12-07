@@ -66,6 +66,7 @@ ALERT_ROW = {
     "filters": [{"field": "model_name", "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "intervalMinutes": 60},
     "noDataMode": "ZERO",
+    "channels": {"slack": True, "email": None},
 }
 ALERT_DETAIL = {
     "id": "alr-1",
@@ -92,6 +93,7 @@ ALERT_DETAIL = {
     "filters": [{"field": "model_name", "key": None, "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "ZERO",
+    "channels": {"slack": True, "email": None},
 }
 LOOP_ROW = {
     "id": "loop-1",
@@ -702,6 +704,7 @@ def test_update_alert_translates_the_full_rule():
             "threshold": 900,
             "renotify": {"mode": "EVERY", "interval_minutes": 60},
             "no_data_mode": "ZERO",
+            "channels": {"slack": True, "email": None},
         },
     )
 
@@ -722,6 +725,7 @@ def test_update_alert_translates_the_full_rule():
         "threshold": 900.0,
         "renotify": {"mode": "EVERY", "intervalMinutes": 60},
         "noDataMode": "ZERO",
+        "channels": {"slack": True, "email": None},
     }
 
 

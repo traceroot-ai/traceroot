@@ -16,6 +16,22 @@ export const REGISTRY: readonly RegistryEntry[] = [
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
         },
+        channels: {
+          additionalProperties: false,
+          description: "Delivery channels; omitted on create uses Slack only",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
+        },
         filters: {
           description: "Row predicates the measure is evaluated over",
           items: {
@@ -104,6 +120,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
@@ -2679,7 +2696,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "update_alert",
     description:
-      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field (everything but name) resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
+      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode, channels. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
     method: "patch",
     path: "/api/v1/public/alerts/{alert_id}",
     inputSchema: {
@@ -2691,6 +2708,22 @@ export const REGISTRY: readonly RegistryEntry[] = [
         aggregation: {
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
+        },
+        channels: {
+          additionalProperties: false,
+          description: "Replace the alert's delivery channels",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
         },
         filters: {
           description: "Row predicates the measure is evaluated over",
@@ -2770,6 +2803,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
