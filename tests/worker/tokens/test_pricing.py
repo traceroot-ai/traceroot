@@ -462,6 +462,9 @@ GEMINI_MODEL_CASES = [
     ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite"),
     ("gemini-2.5-flash-lite-preview-09-2025", "gemini-2.5-flash-lite-preview-09-2025"),
     ("gemini-2.5-computer-use-preview-10-2025", "gemini-2.5-computer-use-preview-10-2025"),
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
+    ("google/gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
+    ("models/gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
     ("gemini-robotics-er-1.6-preview", "gemini-robotics-er-1.6-preview"),
     ("gemini-2.0-flash", "gemini-2.0-flash"),
     ("gemini-2.0-flash-lite", "gemini-2.0-flash-lite"),
@@ -1148,6 +1151,37 @@ class TestGeminiModelIds:
     def test_unpriced_gemini_ids_do_not_inherit_a_price(self, real_cache, model_id):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
+
+
+# (pattern owner, id it must not absorb): sibling models with their own price rows.
+GEMINI_ROBOTICS_ER_2_NON_MATCHES = [
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-2-streaming-preview"),
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-1.6-preview"),
+]
+
+
+class TestGeminiRoboticsEr2ModelIds:
+    @pytest.mark.parametrize("owner,model_id", GEMINI_ROBOTICS_ER_2_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+class TestGeminiRoboticsEr2PreviewPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier through December 31, 2026: $1 input and $5 output, $0.10 cache read per 1M tokens;
+    the page lists $2, $10 and $0.20 from January 1, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-preview")
+        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
 
 
 GEMINI_4_ARGON_NON_MATCHES = [
