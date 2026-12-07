@@ -322,6 +322,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-2-sol-healthcare",
+    "modelName": "gpt-6.2-sol-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-sol-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000001,
+      "cacheWrite": 0.0000025
+    }
+  },
+  {
     "id": "tr-gpt-6-sol",
     "modelName": "gpt-6-sol",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",

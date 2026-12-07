@@ -158,6 +158,10 @@ OPENAI_MODEL_CASES = [
     ("global.openai.gpt-6.2-sol", "gpt-6.2-sol"),
     ("gpt-6-2-sol", "gpt-6.2-sol"),
     ("gpt-6.2-sol-2026-11-01", "gpt-6.2-sol"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("openai/gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("azure/gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("gpt-6-2-sol-healthcare", "gpt-6.2-sol-healthcare"),
     ("gpt-6-sol", "gpt-6-sol"),
     ("openai/gpt-6-sol", "gpt-6-sol"),
     ("azure/gpt-6-sol", "gpt-6-sol"),
@@ -685,6 +689,9 @@ GPT_6_2_SOL_NON_MATCHES = [
     ("gpt-6.2-sol", "gpt-6.2-astra"),
     ("gpt-6.2-sol", "gpt-6.1-sol"),
     ("gpt-6.2-sol", "gpt-6.2-sol-pro"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.1-sol-healthcare"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-astra-healthcare"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-sol"),
 ]
 
 
@@ -695,6 +702,22 @@ class TestGpt62SolModelIds:
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
             f"the {owner} pattern must not absorb {model_id}"
         )
+
+
+class TestGpt62SolHealthcarePublishedPrices:
+    """Assert the provider-published rates directly
+    (https://developers.openai.com/api/docs/pricing).
+
+    Standard tier: $2 input, $10 output, $0.10 cache read and $2.50 30-minute cache
+    write per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.2-sol-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(2.5e-06)  # $2.5 / 1M tokens
 
 
 class TestGpt56LunaPublishedPrices:

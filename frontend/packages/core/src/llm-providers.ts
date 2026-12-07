@@ -199,6 +199,7 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
     { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
     { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
