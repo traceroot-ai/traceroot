@@ -107,27 +107,27 @@ describe("the public API's shapes", () => {
   const meta = {
     pendingFindings: [{ key: "k" }],
     toolCalls: 4,
-    agentStatus: "done",
+    agentStatus: "submitted",
     model: "m1",
     provider: "openai",
     source: "byok",
   };
 
-  it("drops a run's session id and raw metadata, and lifts its tool calls and model", () => {
+  it("drops a run's internals, and lifts its tool calls and model out of the metadata", () => {
     const shaped = runToPublic(runToDto(run({ sessionId: "s1", metadata: meta })));
     expect(shaped).not.toHaveProperty("sessionId");
+    expect(shaped).not.toHaveProperty("attempts");
     expect(shaped).not.toHaveProperty("metadata");
+    expect(shaped).not.toHaveProperty("agentStatus");
     expect(shaped).toMatchObject({
       toolCalls: 4,
-      agentStatus: "done",
       modelUsed: { model: "m1", provider: "openai", source: "byok" },
     });
   });
 
-  it("leaves tool calls, status and model null when the metadata has none", () => {
+  it("leaves tool calls and model null when the metadata has none", () => {
     expect(runToPublic(runToDto(run()))).toMatchObject({
       toolCalls: null,
-      agentStatus: null,
       modelUsed: null,
     });
     expect(runToPublic(runToDto(run({ metadata: { model: "m1" } }))).modelUsed).toEqual({
