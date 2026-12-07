@@ -759,6 +759,18 @@ def test_update_alert_rejects_values_outside_the_stable_vocabulary_with_422(body
             {"project_id": "proj-1", "renotify": {"mode": "EVERY", "interval_minutes": "5"}},
             "renotify.interval_minutes",
         ),
+        # A rejected key keeps its brackets: only pydantic's own labels are dropped.
+        ("/projects/proj-1", {"trace_ttl_days[0]": 30}, "trace_ttl_days[0]"),
+        (
+            "/alerts/alr-1",
+            {
+                "project_id": "proj-1",
+                "filters": [
+                    {"field": "model_name", "op": "=", "value": "gpt-5", "metadata[tenant]": "a"}
+                ],
+            },
+            "filters.0.metadata[tenant]",
+        ),
     ],
 )
 def test_a_422_names_the_field_without_validator_internals(path, body, field):

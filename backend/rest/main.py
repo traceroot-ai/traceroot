@@ -7,6 +7,7 @@ This server handles:
 
 import math
 import os
+import re
 from typing import Any
 
 from dotenv import load_dotenv
@@ -85,6 +86,9 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 
+_VALIDATOR_LABEL = re.compile(r"function-(?:before|after|wrap|plain)\[.*\]")
+
+
 def _validation_message(exc: RequestValidationError) -> str:
     """Collapse a pydantic error list into one human-readable sentence."""
     errors = exc.errors()
@@ -94,12 +98,12 @@ def _validation_message(exc: RequestValidationError) -> str:
     # loc[0] is the source ("body"/"query"/"path"); the rest is the field path.
     # A union also adds the label of the branch that failed, and for a field with a
     # validator that label is its schema, e.g. `function-before[_json_bool(), bool]`.
-    # Those are pydantic internals rather than a path the caller can act on, and a
-    # field name never contains a bracket, so they are left out.
+    # Those are pydantic internals rather than a path the caller can act on, so they
+    # are left out. A key the caller sent (`metadata[tenant]`) is kept.
     location = ".".join(
         str(part)
         for part in tuple(first.get("loc") or ())[1:]
-        if not (isinstance(part, str) and "[" in part)
+        if not (isinstance(part, str) and _VALIDATOR_LABEL.fullmatch(part))
     )
     message = str(first.get("msg") or "Invalid request")
     detail = f"{location}: {message}" if location else message

@@ -794,6 +794,22 @@ def test_create_alert_rejects_values_outside_the_stable_vocabulary_with_422(over
 
 
 @respx.mock
+def test_create_alert_422_names_a_rejected_filter_key():
+    _mock_account_auth()
+    write = _mock_write(ALERT_WRITE_URL, {"created": True, "alert": ALERT_ROW})
+    body = {
+        **ALERT_BODY,
+        "filters": [{"field": "model_name", "op": "=", "value": "gpt-5", "metadata[tenant]": "a"}],
+    }
+
+    resp = _client().post("/api/v1/public/alerts", json=body, headers=USER_HEADER)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"].startswith("filters.0.metadata[tenant]: ")
+    assert write.call_count == 0
+
+
+@respx.mock
 def test_create_alert_malformed_upstream_body_is_503():
     _mock_account_auth()
     _mock_write(ALERT_WRITE_URL, {"created": True, "alert": {"id": "alr-new"}})
