@@ -2605,9 +2605,14 @@ class TestLongContextTiers:
 
     def test_gpt_5_6_sol_over_272k_is_double_input_and_one_and_a_half_output(self, real_cache):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            # $10/MTok input and $45/MTok output: 2x and 1.5x the $5/$30 card.
+            # The old long card was $8/$30, from the promotional $4/$20 rate.
             assert _priced("gpt-5.6-sol", input_uncached=300_000, output=10_000) == pytest.approx(
-                2.70
+                3.45
             )
+            assert _priced(
+                "gpt-5.6-sol", input_uncached=300_000, cache_read=1_000, cache_write=1_000
+            ) == pytest.approx(300_000 * 0.00001 + 1_000 * 0.000001 + 1_000 * 0.0000125)
 
     @pytest.mark.parametrize(
         "model",

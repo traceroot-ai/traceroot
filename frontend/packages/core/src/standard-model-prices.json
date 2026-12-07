@@ -386,10 +386,10 @@
     "longContext": {
       "thresholdTokens": 272000,
       "prices": {
-        "input": 0.000008,
-        "output": 0.00003,
-        "cacheRead": 0.0000008,
-        "cacheWrite": 0.00001
+        "input": 0.00001,
+        "output": 0.000045,
+        "cacheRead": 0.000001,
+        "cacheWrite": 0.0000125
       }
     },
     "prices": {
