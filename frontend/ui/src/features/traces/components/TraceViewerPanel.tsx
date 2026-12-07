@@ -449,31 +449,36 @@ export function TraceViewerPanel({
               {headerStatus}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onNavigate("up")}
-                    disabled={!canNavigateUp}
-                    className="h-7 w-7 p-0"
-                    aria-label="Previous trace"
-                  >
-                    <ArrowUp className="h-4 w-4" />
-                  </Button>
+                  {/* A disabled button swallows pointer events, so the wrapper hosts the tooltip. */}
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onNavigate("up")}
+                      disabled={!canNavigateUp}
+                      className="h-7 w-7 p-0"
+                      aria-label="Previous trace"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </Button>
+                  </span>
                 </TooltipTrigger>
                 <TooltipContent>Previous trace</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onNavigate("down")}
-                    disabled={!canNavigateDown}
-                    className="h-7 w-7 p-0"
-                    aria-label="Next trace"
-                  >
-                    <ArrowDown className="h-4 w-4" />
-                  </Button>
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onNavigate("down")}
+                      disabled={!canNavigateDown}
+                      className="h-7 w-7 p-0"
+                      aria-label="Next trace"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </Button>
+                  </span>
                 </TooltipTrigger>
                 <TooltipContent>Next trace</TooltipContent>
               </Tooltip>
@@ -513,6 +518,7 @@ export function TraceViewerPanel({
                               : { ...newTabParams, traceId: traceId, fullscreen: "1" },
                           }),
                           "_blank",
+                          "noopener,noreferrer",
                         )
                       }
                       className="h-7 w-7 p-0"

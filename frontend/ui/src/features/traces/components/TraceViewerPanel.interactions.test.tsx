@@ -201,6 +201,7 @@ describe("TraceViewerPanel header actions", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][2]).toBe("noopener,noreferrer");
     const url = open.mock.calls[0][0] as string;
     expect(url).toContain("/projects/proj-1/detectors");
     expect(url).toContain("traceId=trace-1");
@@ -262,8 +263,9 @@ describe("TraceViewerPanel header actions", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("names every icon-only header action", () => {
+  it("names the migrated icon-only header actions", () => {
     renderPanel({ traceOverride: undefined });
+    // Fullscreen keeps its native title and close is outside this slice (#3632).
     for (const name of ["Previous trace", "Next trace", "Open in new tab", "AI Assistant"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
