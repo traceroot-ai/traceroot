@@ -102,7 +102,7 @@ def test_a_span_written_twice_is_logged_twice(gateway):
 
 
 def test_deleting_spans_leaves_the_log_unchanged(gateway):
-    """The retention sweep deletes with ALTER TABLE ... DELETE; so will delete-by-user."""
+    """The retention sweep and delete-by-user both delete with ALTER TABLE ... DELETE."""
     project = "it_usage_log_delete"
     _insert(
         gateway.admin,
