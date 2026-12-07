@@ -1111,6 +1111,53 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "get_loop",
+    description:
+      "Fetch one Loop by id with its instructions, schedule, status and roll-ups. detector_id is the Loop's hidden detector: pass it to list_signals to read the Loop's signals. Resolve the id by listing Loops — never guess an id.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_loop_run",
+    description:
+      "Fetch one run of a Loop by id: status, summary, finding keys, traces read, tool calls, model and cost, or the error it failed with.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs/{run_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        run_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id", "run_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_session",
     description:
       "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
@@ -1554,6 +1601,130 @@ export const REGISTRY: readonly RegistryEntry[] = [
         trace_id: {
           type: "string",
           description: "Filter to a single trace",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loop_memory",
+    description:
+      "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note. Expired notes are left out unless include_expired is true.",
+    method: "get",
+    path: "/api/v1/public/loop-memory",
+    inputSchema: {
+      type: "object",
+      properties: {
+        include_expired: {
+          default: false,
+          description: "Include notes past their expiry",
+          type: "boolean",
+        },
+        limit: {
+          default: 50,
+          description: "Most notes to return",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loop_runs",
+    description:
+      "List a Loop's runs, newest first, each with its status, summary, finding keys, traces read, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        status: {
+          enum: [
+            "pending",
+            "running",
+            "succeeded",
+            "quiet",
+            "failed",
+            "timed_out",
+            "skipped_blocked",
+            "skipped_paused",
+            "skipped_no_traces",
+          ],
+          type: "string",
+          description: "Only runs with this status",
+        },
+        signal_id: {
+          type: "string",
+          description: "Only runs that recorded this signal",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loops",
+    description:
+      "List the project's Loops, oldest first: scheduled agents that read recent traces with their own instructions and raise signals. Each has its schedule, status, model, last run, run count, mean run cost and signal count, plus the project's Loop capacity. search_query matches the name. To resolve a Loop by name, list here and match its name — never guess a Loop id.",
+    method: "get",
+    path: "/api/v1/public/loops",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        search_query: {
+          maxLength: 200,
+          type: "string",
+          description: "Case-insensitive substring match on the Loop name",
         },
         project_id: {
           type: "string",
