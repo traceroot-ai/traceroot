@@ -103,6 +103,7 @@ interface Agg {
   version: string;
   total: number;
   errored: number;
+  missing: number;
   numSum: number;
   numMin: number;
   numMax: number;
@@ -127,6 +128,7 @@ function newAgg(name: string, version: string): Agg {
     version,
     total: 0,
     errored: 0,
+    missing: 0,
     numSum: 0,
     numMin: Infinity,
     numMax: -Infinity,
@@ -339,7 +341,7 @@ export function aggregateScorers(
     if (at > a.lastUsed) a.lastUsed = at;
     if (s.runId) a.runIds.add(s.runId);
     if (s.evaluationId) a.evaluationIds.add(s.evaluationId);
-    if (s.error) {
+    if (s.error !== null) {
       // A scorer error contributes to error stats but is never a 0 score.
       a.errored += 1;
       a.recentErrors.push({ message: s.error, at: s.createTime.toISOString() });
@@ -356,6 +358,8 @@ export function aggregateScorers(
     } else if (s.stringValue !== null) {
       a.seenString = true;
       a.categories.set(s.stringValue, (a.categories.get(s.stringValue) ?? 0) + 1);
+    } else {
+      a.missing += 1;
     }
     if (s.passed !== null) {
       a.passedTotal += 1;
@@ -399,9 +403,7 @@ export function aggregateScorers(
         // Semantic identity from the manifest (key ?? name); a score-only metric row that
         // no manifest declared keeps its own name as the key.
         key: semanticKeyByRow.get(key) ?? a.name,
-        // Rows that actually produced a value — an all-errored scorer reports 0,
-        // never `total`, so it doesn't read as having "scored" anything.
-        scoreCount: a.total - a.errored,
+        scoreCount: a.total - a.errored - a.missing,
         errorCount: a.errored,
         errorRate: a.total > 0 ? a.errored / a.total : 0,
         valueType: inferValueType(a),
