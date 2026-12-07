@@ -298,6 +298,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-1-sol-healthcare",
+    "modelName": "gpt-6.1-sol-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-sol-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000001,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-6-2-sol",
     "modelName": "gpt-6.2-sol",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
@@ -394,6 +406,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-cyber",
+    "modelName": "gpt-6-cyber",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-cyber)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00002,
+      "output": 0.0001,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.000025
+    }
+  },
+  {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
@@ -406,9 +430,93 @@
     }
   },
   {
+    "id": "tr-gpt-6-rosalind",
+    "modelName": "gpt-6-rosalind",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-rosalind)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": 0.0000125
+    }
+  },
+  {
+    "id": "tr-gpt-rosalind-research",
+    "modelName": "gpt-rosalind-research",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-rosalind-research)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000005,
+      "output": 0.000025,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-rosalind-discovery",
+    "modelName": "gpt-rosalind-discovery",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-rosalind-discovery)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000005,
+      "output": 0.000025,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-astra-law",
+    "modelName": "gpt-6-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-astra-healthcare",
+    "modelName": "gpt-6-astra-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-astra-law",
+    "modelName": "gpt-6.2-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-astra-healthcare",
+    "modelName": "gpt-6.2-astra-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-healthcare)$",
     "provider": "openai",
     "prices": {
       "input": 0.000008,
@@ -438,6 +546,18 @@
       "input": 0.00003,
       "output": 0.00018,
       "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-5-5-cyber-preview",
+    "modelName": "gpt-5.5-cyber-preview",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5[.-]5-cyber-preview)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.0000125,
+      "output": 0.000075,
+      "cacheRead": 0.00000125,
       "cacheWrite": null
     }
   },
