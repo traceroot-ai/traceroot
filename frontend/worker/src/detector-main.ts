@@ -1,30 +1,58 @@
 /**
- * TraceRoot Detector Worker
+ * traceroot Detector Worker
  *
  * Background job processor for:
  * - Detector runs: BullMQ worker for evaluating detectors against traces
  * - Detector RCA: BullMQ worker for root cause analysis of findings
+ * - Signal assignment: BullMQ worker grouping detector hits into signals
+ * - Web tick: BullMQ scheduler that runs the web app's periodic work
+ * - Loops: the Loop tick and the BullMQ worker running Loop runs (LOOP_SCHEDULER_ENABLED)
  */
 
 import { prisma } from "@traceroot/core";
 import { startDetectorRunWorker } from "./processors/detector-run-processor.js";
 import { startDetectorRcaWorker } from "./processors/detector-rca-processor.js";
 import { startDetectorDigestWorker } from "./processors/detector-digest-processor.js";
+import { startSignalAssignWorker } from "./ee/signals/worker.js";
 import { initSelfTraceEmitter, shutdownSelfTraceEmitter } from "./detection/self-trace-emitter.js";
 import { isAlertsSchedulerEnabled, startAlertScheduler } from "./alerts/scheduler.js";
 import { logInfo } from "./alerts/log.js";
 import { startAlertNotificationWorker } from "./notifications/alert-slack.js";
+import { closeWebTickWorker, startWebTickWorker } from "./web-tick/web-tick.js";
+import {
+  closeTraceTtlWorker,
+  isTraceTtlSchedulerEnabled,
+  removeTraceTtlScheduler,
+  startTraceTtlWorker,
+} from "./trace-ttl/trace-ttl.js";
+import {
+  closeTraceDeletionWorker,
+  isTraceDeletionSchedulerEnabled,
+  removeTraceDeletionScheduler,
+  startTraceDeletionWorker,
+} from "./trace-deletions/trace-deletions.js";
+import { drainCronTicks } from "./scheduling/cron-tick.js";
+import { isLoopSchedulerEnabled } from "./loops/config.js";
+import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
+import { startLoopRunWorker } from "./processors/loop-run-processor.js";
 
 // Graceful shutdown handling
 let isShuttingDown = false;
 let detectorRunWorker: ReturnType<typeof startDetectorRunWorker> | undefined;
 let detectorRcaWorker: ReturnType<typeof startDetectorRcaWorker> | undefined;
 let detectorDigestWorker: ReturnType<typeof startDetectorDigestWorker> | undefined;
+let signalAssignWorker: ReturnType<typeof startSignalAssignWorker> | undefined;
 let alertNotificationWorker: ReturnType<typeof startAlertNotificationWorker> | undefined;
 let alertScheduler: ReturnType<typeof startAlertScheduler> | undefined;
+let webTickWorker: ReturnType<typeof startWebTickWorker> | undefined;
+let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
+let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
+let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
+let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
 
-// A tick can run tens of seconds but compose's stop grace is 10s: an unbounded drain is a SIGKILL.
-const ALERT_TICK_DRAIN_TIMEOUT_MS = 5_000;
+// An alert or Loop tick can run tens of seconds but compose's stop grace is 10s: an
+// unbounded drain is a SIGKILL.
+const TICK_DRAIN_TIMEOUT_MS = 5_000;
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
@@ -33,14 +61,24 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`\n[Detector Worker] Received ${signal}, shutting down gracefully...`);
 
   try {
-    if (alertScheduler) {
-      alertScheduler.stop();
-      const isDrained = await alertScheduler.waitForIdle(ALERT_TICK_DRAIN_TIMEOUT_MS);
-      if (!isDrained) {
-        console.log(
-          `[Detector Worker] alert tick still running after ${ALERT_TICK_DRAIN_TIMEOUT_MS}ms, continuing shutdown`,
-        );
-      }
+    await drainCronTicks(
+      [alertScheduler, loopScheduler].filter((tick) => tick !== undefined),
+      TICK_DRAIN_TIMEOUT_MS,
+    );
+    if (webTickWorker) {
+      await closeWebTickWorker(webTickWorker);
+    }
+    if (traceTtlWorker) {
+      await closeTraceTtlWorker(traceTtlWorker);
+    }
+    if (traceDeletionWorker) {
+      await closeTraceDeletionWorker(traceDeletionWorker);
+    }
+    await closeLoopRunQueue();
+    if (loopRunWorker) {
+      // A run can take twenty minutes, far past the stop grace, so do not wait for
+      // it: a run cut short stays "running" until a tick reclaims it.
+      await loopRunWorker.close(true);
     }
     if (alertNotificationWorker) {
       await alertNotificationWorker.close();
@@ -53,6 +91,9 @@ async function shutdown(signal: string): Promise<void> {
     }
     if (detectorDigestWorker) {
       await detectorDigestWorker.close();
+    }
+    if (signalAssignWorker) {
+      await signalAssignWorker.close();
     }
     // Flush batched self-trace spans; shutdownSelfTraceEmitter catches
     // internally so an export failure cannot crash shutdown.
@@ -93,6 +134,40 @@ async function main(): Promise<void> {
   detectorDigestWorker = startDetectorDigestWorker();
   console.log("[Detector Worker] Detector digest worker started");
 
+  // Assigns detector hits to signals, one job per (project, detector).
+  signalAssignWorker = startSignalAssignWorker();
+  console.log("[Detector Worker] Signal assignment worker started");
+
+  // Every 15 minutes, asks the web app to run its periodic work.
+  webTickWorker = startWebTickWorker();
+  console.log("[Detector Worker] Web tick worker started");
+
+  // Once a day, asks the backend to delete trace data older than each project's
+  // trace_ttl_days. Off unless TRACE_TTL_SCHEDULER_ENABLED is set; while off, a
+  // schedule left in Redis by an earlier start is removed, so no sweep runs.
+  if (isTraceTtlSchedulerEnabled()) {
+    traceTtlWorker = startTraceTtlWorker();
+    console.log("[Detector Worker] Trace TTL sweep scheduled");
+  } else {
+    void removeTraceTtlScheduler();
+    console.log(
+      '[Detector Worker] Trace TTL sweep off (set TRACE_TTL_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
+
+  // Every five minutes, asks the backend to move trace deletion requests forward.
+  // Off unless TRACE_DELETION_SCHEDULER_ENABLED is set; while off, requests are
+  // accepted and wait, and a schedule left in Redis by an earlier start is removed.
+  if (isTraceDeletionSchedulerEnabled()) {
+    traceDeletionWorker = startTraceDeletionWorker();
+    console.log("[Detector Worker] Trace deletion tick scheduled");
+  } else {
+    void removeTraceDeletionScheduler();
+    console.log(
+      '[Detector Worker] Trace deletion tick off (set TRACE_DELETION_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
+
   // Alert delivery consumer and the once-a-minute evaluation tick. Both live
   // here rather than in a process of their own (ruling B5), and the flag gates
   // both at boot: a consumer started when alerting is off would page from a
@@ -105,6 +180,16 @@ async function main(): Promise<void> {
     alertScheduler = startAlertScheduler();
   } else {
     logInfo('alerts disabled (set ALERTS_SCHEDULER_ENABLED="true" to run them)');
+  }
+
+  // Loops: the tick that claims and enqueues runs, and the worker that runs them.
+  // Off unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED only shows the UI).
+  if (isLoopSchedulerEnabled()) {
+    loopRunWorker = startLoopRunWorker();
+    loopScheduler = startLoopScheduler();
+    console.log("[Detector Worker] Loop run worker and tick started");
+  } else {
+    console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
   }
 
   // Construct the self-trace emitter up front so the first detector run does

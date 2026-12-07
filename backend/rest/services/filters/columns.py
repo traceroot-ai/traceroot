@@ -22,6 +22,8 @@ class FilterLevel(StrEnum):
     SPAN_MEMBERSHIP = "SPAN_MEMBERSHIP"  # trace_id IN (SELECT … FROM spans WHERE …)
     SPAN_AGGREGATE = "SPAN_AGGREGATE"  # trace_id IN (SELECT … GROUP BY trace_id HAVING …)
     KEYED_MAP = "KEYED_MAP"  # inline traces-row Map match OR the span semi-join, by key
+    SIGNAL = "SIGNAL"  # trace_id IN (SELECT … FROM signal_assignments WHERE …)
+    LABEL = "LABEL"  # app-only match resolved through Postgres before the ClickHouse query
 
 
 class FilterType(StrEnum):
@@ -151,6 +153,20 @@ FILTER_COLUMNS: tuple[FilterColumn, ...] = (
         value_source=ValueSource.FREE_TEXT,
         # Detectors evaluate live traces as they complete: pinning one known
         # trace id is not a meaningful trigger.
+        detector_trigger=False,
+    ),
+    # Signal tier — the traces holding a hit of one signal (a signal semi-join), so a
+    # signal can link to its traces in the list. Exact match only: a signal id is
+    # copied, never typed in part.
+    FilterColumn(
+        name="signal_id",
+        label="Signal ID",
+        ch_type="String",
+        level=FilterLevel.SIGNAL,
+        type=FilterType.TEXT,
+        operators=(FilterOperator.EQ,),
+        value_source=ValueSource.FREE_TEXT,
+        # A signal exists only after detectors ran on the trace.
         detector_trigger=False,
     ),
     # Membership tier — "trace has ≥1 span where …" (span semi-join).
@@ -292,6 +308,19 @@ FILTER_COLUMNS: tuple[FilterColumn, ...] = (
 )
 
 FILTER_COLUMNS_BY_NAME: dict[str, FilterColumn] = {c.name: c for c in FILTER_COLUMNS}
+
+# App trace lists can resolve labels from the project catalog. Keep this out of the
+# ClickHouse/public registry, which also drives SQL and detector trigger validation.
+LABEL_FILTER_COLUMN = FilterColumn(
+    name="label",
+    label="Label",
+    ch_type="String",
+    level=FilterLevel.LABEL,
+    type=FilterType.CATEGORICAL,
+    operators=(FilterOperator.IN,),
+    value_source=ValueSource.DISTINCT_QUERY,
+    detector_trigger=False,
+)
 
 
 def get_column(name: str) -> FilterColumn | None:

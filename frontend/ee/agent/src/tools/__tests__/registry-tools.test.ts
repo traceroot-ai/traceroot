@@ -496,6 +496,78 @@ describe("createRegistryReadTools", () => {
     expect(result.content[0]!.text).toContain("Cost over time");
   });
 
+  it("cards the widget and dashboard reads: the definition reads over the page's window", async () => {
+    stubFetch({
+      id: "dash-1",
+      name: "Overview",
+      widgets: [{ id: "w-1", title: "Cost", type: "query", spec: { view: "spans" } }],
+      layout: [{ i: "w-1", x: 0, y: 0, w: 6, h: 4 }],
+    });
+    const tools = createRegistryReadTools("p1", "u1", { range: "7d" });
+    const dashboard = await tools
+      .find((t) => t.name === "get_dashboard")!
+      .execute("id", { label: "x", dashboard_id: "dash-1" });
+    expect(dashboard.details).toMatchObject({
+      kind: "dashboard_read",
+      dashboard: { id: "dash-1", name: "Overview" },
+      window: { range: "7d", start_time: null, end_time: null },
+      widgets: [{ id: "w-1", spec: { view: "spans" }, status: null }],
+      layout: [{ i: "w-1", x: 0, y: 0, w: 6, h: 4 }],
+    });
+
+    stubFetch({
+      id: "w-1",
+      title: "Cost",
+      type: "query",
+      spec: { view: "spans" },
+      dashboard_id: "dash-1",
+      dashboard_name: "Overview",
+    });
+    const widget = await tools
+      .find((t) => t.name === "get_widget")!
+      .execute("id", { label: "x", widget_id: "w-1" });
+    expect(widget.details).toMatchObject({
+      kind: "widget_read",
+      widget: { id: "w-1", dashboard_id: "dash-1", dashboard_name: "Overview" },
+      window: { range: "7d" },
+    });
+  });
+
+  it("cards the data reads over the window the server answered for", async () => {
+    const window = {
+      start_time: "2026-09-01T00:00:00Z",
+      end_time: "2026-09-02T00:00:00Z",
+      range: null,
+      clamped: false,
+    };
+    stubFetch({
+      widget: { id: "w-1", dashboard_id: "dash-1", title: "Cost", type: "query", spec: {} },
+      window,
+      status: "ok",
+      columns: ["value"],
+      rows: [[1]],
+    });
+    const tools = createRegistryReadTools("p1", "u1", { range: "1d" });
+    const widget = await tools
+      .find((t) => t.name === "get_widget_data")!
+      .execute("id", { label: "x", widget_id: "w-1" });
+    expect(widget.details).toMatchObject({ kind: "widget_read", window, widget: { status: "ok" } });
+
+    stubFetch({
+      dashboard: { id: "dash-1", name: "Overview" },
+      window,
+      widgets: [{ id: "w-1", title: "Cost", type: "query", status: "ok", spec: {}, rows: [[1]] }],
+      layout: [],
+      queried: 1,
+      skipped: 0,
+      failed: 0,
+    });
+    const dashboard = await tools
+      .find((t) => t.name === "get_dashboard_data")!
+      .execute("id", { label: "x", dashboard_id: "dash-1" });
+    expect(dashboard.details).toMatchObject({ kind: "dashboard_read", window, layout: [] });
+  });
+
   it("list_alerts hits the internal alerts route with paging and runs the formatter", async () => {
     const impl = stubFetch({
       data: [
@@ -715,6 +787,49 @@ describe("createRegistryReadTools", () => {
     const result = await tool.execute("id", { label: "x" });
     expect(result.content[0]!.text).toContain("Error calling list_traces");
     expect(result.content[0]!.text).toContain("Forbidden");
+  });
+
+  it("renders get_finding_by_trace 404 as 'no finding' instead of a tool error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ detail: "Finding not found" }), { status: 404 }),
+      ),
+    );
+    const findingTool = createRegistryReadTools("p1", "u1").find(
+      (t) => t.name === "get_finding_by_trace",
+    )!;
+    const result404 = await findingTool.execute("id", { label: "x", trace_id: "t1" });
+    expect(result404.content[0]!.text).toBe("No detector finding is attached to trace.");
+    expect(result404.content[0]!.text).not.toContain("Error calling");
+
+    // Non-404 status still renders as an error
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "Internal server error" }), { status: 500 }),
+      ),
+    );
+    const result500 = await findingTool.execute("id", { label: "x", trace_id: "t1" });
+    expect(result500.content[0]!.text).toBe(
+      "Error calling get_finding_by_trace: API error 500: Internal server error",
+    );
+
+    // 404 on other tools (e.g. get_detector) still renders as an error
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ detail: "Detector not found" }), { status: 404 }),
+      ),
+    );
+    const detectorTool = createRegistryReadTools("p1", "u1").find(
+      (t) => t.name === "get_detector",
+    )!;
+    const detectorResult = await detectorTool.execute("id", { label: "x", detector_id: "d1" });
+    expect(detectorResult.content[0]!.text).toBe(
+      "Error calling get_detector: API error 404: Detector not found",
+    );
   });
 });
 
@@ -1003,6 +1118,7 @@ describe("formatters", () => {
         threshold: 2000,
         renotify: { mode: "EVERY", interval_minutes: 60 },
         no_data_mode: "HOLD",
+        channels: { slack: true, email: "oncall@example.com" },
         status: "ACTIVE",
         severity: "ALERT",
         severity_changed_at: "2026-09-11T20:00:00Z",
@@ -1023,6 +1139,7 @@ describe("formatters", () => {
         'Filters: [{"field":"model_name","op":"=","value":"gpt-5"}]\n' +
         "State: ACTIVE | severity: ALERT (since 2026-09-11T20:00:00Z) | alerted 2026-09-11T20:00:00Z | last evaluated 2026-09-11T20:10:00Z\n" +
         "Created by Ada Lovelace | created 2026-08-01T00:00:00Z | updated 2026-08-02T00:00:00Z\n" +
+        "Notification channels: Slack on | Email oncall@example.com\n" +
         "Last error: query timed out (2026-09-11T19:00:00Z)\n" +
         "Last notification: FAILED at 2026-09-11T20:00:00Z — channel missing",
     );

@@ -9,7 +9,8 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
-import { seedDefaultDashboard } from "@/lib/dashboard-seed";
+import { createProjectWithDefaults } from "@/lib/create-project-with-defaults";
+import { captureServerEvent } from "@/lib/posthog-server";
 
 const createProjectSchema = z.object({
   name: z.string().min(1, "Name is required").max(100, "Name too long"),
@@ -82,8 +83,6 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
 
   const { name, trace_ttl_days } = result.data;
 
-  const projectId = crypto.randomUUID();
-
   // No duplicate pre-check: uq_project_workspace_live_name is the check, and
   // the only race-free one. One transaction: every project ships with its
   // Default dashboard, so a failure to seed rolls the project back rather than
@@ -91,22 +90,23 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   // created.
   let project;
   try {
-    project = await prisma.$transaction(async (tx) => {
-      const created = await tx.project.create({
-        data: {
-          id: projectId,
-          workspaceId,
-          name,
-          traceTtlDays: trace_ttl_days ?? null,
-        },
-      });
-      await seedDefaultDashboard(tx, { projectId, actorUserId: user.id });
-      return created;
-    });
+    project = await prisma.$transaction((tx) =>
+      createProjectWithDefaults(tx, {
+        workspaceId,
+        name,
+        traceTtlDays: trace_ttl_days ?? null,
+        actorUserId: user.id,
+      }),
+    );
   } catch (e) {
     if (!isPrismaKnownError(e, "P2002")) throw e;
     return errorResponse("A project with this name already exists", 409);
   }
+
+  captureServerEvent(user.id, "project_created", {
+    workspace_id: workspaceId,
+    project_id: project.id,
+  });
 
   return NextResponse.json(
     {

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
+
 const fetchProviderConfigMock = vi.fn();
 const resolvePiModelMock = vi.fn();
 const modelProviderFindMany = vi.fn().mockResolvedValue([]);
@@ -12,6 +14,8 @@ const allocateExecutionMock = vi
   .fn()
   .mockResolvedValue({ executionId: "exec-1", attempt: 1, traceId: "f".repeat(32) });
 const detectorRcaExecutionUpdateMock = vi.fn().mockResolvedValue({});
+// No trace deletion request holds the finding unless a test says so.
+const traceDeletionFindFirstMock = vi.fn().mockResolvedValue(null);
 // Default true: every test in this file has a single attempt, which is always
 // the latest. The older-attempt cases live in rca-execution-allocation.test.ts.
 const finishFindingIfLatestMock = vi.fn().mockResolvedValue(true);
@@ -20,7 +24,10 @@ const markFindingRunningIfLatestMock = vi.fn().mockResolvedValue(true);
 // runRcaSession calls below supply the same.
 const EXEC = { executionId: "exec-1", attempt: 1, executionTraceId: "f".repeat(32) };
 
-vi.mock("@traceroot/core/model-resolver", async () => ({
+vi.mock("@traceroot/core/model-resolver", async (importOriginal) => ({
+  byokProviderMissingMessage: (
+    await importOriginal<typeof import("@traceroot/core/model-resolver")>()
+  ).byokProviderMissingMessage,
   fetchProviderConfig: (...args: any[]) => fetchProviderConfigMock(...args),
   resolvePiModel: (...args: any[]) => resolvePiModelMock(...args),
 }));
@@ -29,6 +36,20 @@ vi.mock("../../queues/digest-queue.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../queues/digest-queue.js")>();
   return { ...actual, createDetectorDigestQueue: () => ({ add: digestAddMock }) };
 });
+
+const loadSignalRcaContextMock = vi.fn();
+const hasUncoveredOpeningsMock = vi.fn().mockResolvedValue(false);
+const closeEmptySignalRcaMock = vi.fn().mockResolvedValue(true);
+const settledFindingsMock = vi.fn();
+vi.mock("../../ee/signals/rca.js", async (importOriginal) => ({
+  // The section parsing is pure: the real one shows what the finish receives.
+  rootCausesByOpening: (await importOriginal<typeof import("../../ee/signals/rca.js")>())
+    .rootCausesByOpening,
+  loadSignalRcaContext: (...a: any[]) => loadSignalRcaContextMock(...a),
+  hasUncoveredOpenings: (...a: any[]) => hasUncoveredOpeningsMock(...a),
+  closeEmptySignalRca: (...a: any[]) => closeEmptySignalRcaMock(...a),
+  settledFindings: (...a: any[]) => settledFindingsMock(...a),
+}));
 
 vi.mock("@traceroot/core/rca-executions", () => ({
   allocateExecution: (...a: any[]) => allocateExecutionMock(...a),
@@ -45,6 +66,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
         ...actual.prisma.modelProvider,
         findMany: (...a: any[]) => modelProviderFindMany(...a),
       },
+      traceDeletion: { findFirst: (...a: any[]) => traceDeletionFindFirstMock(...a) },
       detectorRcaExecution: {
         ...actual.prisma.detectorRcaExecution,
         update: (...a: any[]) => detectorRcaExecutionUpdateMock(...a),
@@ -66,8 +88,14 @@ afterEach(() => {
     .mockReset()
     .mockResolvedValue({ executionId: "exec-1", attempt: 1, traceId: "f".repeat(32) });
   detectorRcaExecutionUpdateMock.mockReset().mockResolvedValue({});
+  traceDeletionFindFirstMock.mockReset().mockResolvedValue(null);
   finishFindingIfLatestMock.mockReset().mockResolvedValue(true);
   markFindingRunningIfLatestMock.mockReset().mockResolvedValue(true);
+  loadSignalRcaContextMock.mockReset();
+  hasUncoveredOpeningsMock.mockReset().mockResolvedValue(false);
+  closeEmptySignalRcaMock.mockReset().mockResolvedValue(true);
+  // Every hit of the trace is settled unless a test says otherwise.
+  settledFindingsMock.mockReset().mockImplementation(async (_db, _b, _p, ids) => new Set(ids));
 });
 
 describe("resolveProjectModel", () => {
@@ -80,7 +108,7 @@ describe("resolveProjectModel", () => {
     });
     resolvePiModelMock.mockReturnValue({ id: "gpt-5.3", provider: "openai" });
 
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("gpt-5.3", "my-openai", "byok", "ws-123");
 
     expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws-123", "my-openai");
@@ -88,20 +116,22 @@ describe("resolveProjectModel", () => {
     expect(res).toEqual({ model: "gpt-5.3", providerName: "my-openai", source: "byok" });
   });
 
-  it("returns null when BYOK provider is not found or disabled", async () => {
+  it("reports a BYOK provider that is not found or disabled", async () => {
     fetchProviderConfigMock.mockResolvedValue(null);
 
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("gpt-5.3", "missing-provider", "byok", "ws-123");
 
-    expect(res).toBeNull();
+    expect(res).toEqual({
+      error: 'BYOK provider "missing-provider" not found or disabled in workspace settings',
+    });
     expect(resolvePiModelMock).not.toHaveBeenCalled();
   });
 
   it("resolves a system model via resolvePiModel", async () => {
     resolvePiModelMock.mockReturnValue({ id: "claude-sonnet-4-5", provider: "anthropic" });
 
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("claude-sonnet-4-5", null, null, "ws-123");
 
     expect(resolvePiModelMock).toHaveBeenCalledWith("claude-sonnet-4-5", null);
@@ -111,6 +141,35 @@ describe("resolveProjectModel", () => {
       source: "system",
     });
   });
+
+  it.each([
+    ["gpt-5.6-terra", "openai", "OpenAI"],
+    ["claude-opus-5-5", "anthropic", "Anthropic"],
+  ])(
+    "honors the source for %s, in both hosted and BYOK catalogs",
+    async (model, adapter, label) => {
+      const config = { adapter, key: "sk-xxx", baseUrl: null, config: null };
+      modelProviderFindMany.mockResolvedValue([{ provider: "my-byok", customModels: [model] }]);
+      fetchProviderConfigMock.mockResolvedValue(config);
+      resolvePiModelMock.mockReturnValue({ id: model, provider: adapter });
+
+      const { resolveProjectModel } = await import("../../agent/resolve-model.js");
+      expect(await resolveProjectModel(model, label, "system", "ws-123")).toEqual({
+        model,
+        providerName: adapter,
+        source: "system",
+      });
+      expect(resolvePiModelMock).toHaveBeenLastCalledWith(model, null);
+      expect(modelProviderFindMany).not.toHaveBeenCalled();
+
+      expect(await resolveProjectModel(model, null, null, "ws-123")).toEqual({
+        model,
+        providerName: "my-byok",
+        source: "byok",
+      });
+      expect(resolvePiModelMock).toHaveBeenLastCalledWith(model, config);
+    },
+  );
 
   it("resolves legacy BYOK via model provider lookup when rcaSource is null", async () => {
     modelProviderFindMany.mockResolvedValue([
@@ -124,7 +183,7 @@ describe("resolveProjectModel", () => {
     });
     resolvePiModelMock.mockReturnValue({ id: "deepseek-chat", provider: "openai" });
 
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("deepseek-chat", null, null, "ws-123");
 
     expect(modelProviderFindMany).toHaveBeenCalled();
@@ -133,7 +192,7 @@ describe("resolveProjectModel", () => {
   });
 
   it("returns null for unknown models not in system catalog", async () => {
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("unknown-model", null, null, "ws-123");
 
     expect(res).toBeNull();
@@ -141,7 +200,7 @@ describe("resolveProjectModel", () => {
   });
 
   it("returns null for empty or undefined models", async () => {
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     expect(await resolveProjectModel(null, null, null, "ws-123")).toBeNull();
     expect(await resolveProjectModel(undefined, null, null, "ws-123")).toBeNull();
   });
@@ -149,7 +208,7 @@ describe("resolveProjectModel", () => {
   it("handles errors in legacy BYOK provider lookup gracefully", async () => {
     modelProviderFindMany.mockRejectedValue(new Error("DB down"));
 
-    const { resolveProjectModel } = await import("../detector-rca-processor.js");
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
     const res = await resolveProjectModel("unknown-custom-model", null, null, "ws-123");
 
     expect(res).toBeNull();
@@ -237,6 +296,64 @@ describe("runRcaSession", () => {
 
     expect(result.sessionId).toBe("s1");
     expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws1", "my-openai");
+  });
+
+  it("falls back to the default model when the BYOK provider is missing", async () => {
+    fetchProviderConfigMock.mockResolvedValue(null);
+    mockFetch.mockReset();
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(sseBody([textDeltaFrame]));
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await runRcaSession({
+      findingId: "f1",
+      projectId: "p1",
+      workspaceId: "ws1",
+      traceId: "t1",
+      findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      hasGitHub: false,
+      ...EXEC,
+      rcaModel: "gpt-5.3",
+      rcaProvider: "gone",
+      rcaSource: "byok",
+    });
+
+    const body = JSON.parse(mockFetch.mock.calls[1]![1].body);
+    expect(body).not.toHaveProperty("model");
+    expect(body).not.toHaveProperty("providerName");
+    expect(body).not.toHaveProperty("source");
+  });
+
+  it("calls the agent service with the internal credential, as a system call", async () => {
+    mockFetch.mockReset();
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(sseBody([textDeltaFrame]));
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await runRcaSession({
+      findingId: "f1",
+      projectId: "p1",
+      workspaceId: "ws1",
+      traceId: "t1",
+      findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      hasGitHub: false,
+      ...EXEC,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of mockFetch.mock.calls) {
+      const headers = new Headers(init.headers);
+      expect(headers.get("X-Internal-Secret")).toBe("unit-test-internal-secret-0123456789abcdef");
+      expect(headers.get("x-agent-system-call")).toBe("1");
+      expect(headers.get("x-workspace-id")).toBe("ws1");
+      expect(headers.get("x-user-id")).toBeNull();
+    }
   });
 
   it("throws with the agent's message when the stream carries an `event: error` frame", async () => {
@@ -523,6 +640,59 @@ describe("runRcaSession", () => {
 });
 
 describe("processRcaJob", () => {
+  describe("a finding held by a trace deletion request", () => {
+    const legacyJob = {
+      data: {
+        findingId: "f1",
+        projectId: "p1",
+        traceId: "t1",
+        workspaceId: "ws1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      },
+    } as any;
+    const signalJob = { data: { kind: "signals", findingId: "f1", projectId: "p1" } } as any;
+
+    it.each([
+      ["legacy", legacyJob],
+      ["signal", signalJob],
+    ])("skips a %s job without writing anything", async (_name, job) => {
+      const { prisma: p } = await import("@traceroot/core");
+      const upsert = vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+      mockFetch.mockClear();
+      traceDeletionFindFirstMock.mockResolvedValue({ id: "del-1" });
+
+      const { processRcaJob } = await import("../detector-rca-processor.js");
+      await expect(processRcaJob(job)).resolves.toBeUndefined();
+
+      expect(traceDeletionFindFirstMock).toHaveBeenCalledWith({
+        where: { projectId: "p1", findingIds: { has: "f1" } },
+        select: { id: true },
+      });
+      expect(upsert).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(closeEmptySignalRcaMock).not.toHaveBeenCalled();
+      expect(settledFindingsMock).not.toHaveBeenCalled();
+      expect(loadSignalRcaContextMock).not.toHaveBeenCalled();
+      expect(allocateExecutionMock).not.toHaveBeenCalled();
+    });
+
+    it("runs a finding no request holds as before", async () => {
+      const { prisma: p } = await import("@traceroot/core");
+      const upsert = vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+      vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
+        billingPlan: "free",
+        rcaBlocked: true,
+      } as any);
+
+      const { processRcaJob } = await import("../detector-rca-processor.js");
+      await processRcaJob(legacyJob);
+
+      expect(traceDeletionFindFirstMock).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalled();
+      expect(allocateExecutionMock).toHaveBeenCalled();
+    });
+  });
+
   it("reads rcaProvider and rcaSource from project select", async () => {
     const { prisma: p } = await import("@traceroot/core");
     vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
@@ -874,5 +1044,215 @@ describe("processRcaJob — digest scheduling at the flush seam", () => {
     const statuses = finishFindingIfLatestMock.mock.calls.map((c) => c[1].status);
     expect(statuses).toEqual(["done"]);
     expect(updateSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("signal RCAs", () => {
+  beforeEach(() => mockFetch.mockReset());
+
+  const context = {
+    traceId: "trace-9",
+    workspaceId: "ws1",
+    findingTimestamp: 1_700_000_000_000,
+    findings: [
+      {
+        detectorId: "d1",
+        detectorName: "Failure",
+        summary: "tool timed out",
+        signalTitle: "Timeout swallowed",
+      },
+      {
+        detectorId: "d2",
+        detectorName: "Logic",
+        summary: "wrong city",
+        signalTitle: "Wrong destination",
+      },
+    ],
+    covered: ["s1:0", "s2:1"],
+    coveredDetectors: { "s1:0": "d1", "s2:1": "d2" },
+  };
+
+  async function stubRun() {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
+      billingPlan: "pro",
+      rcaBlocked: false,
+    } as any);
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+    vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(0);
+    vi.spyOn(p.project, "findUnique").mockResolvedValue({
+      rcaModel: null,
+      rcaProvider: null,
+      rcaSource: null,
+      alertConfig: null,
+    } as any);
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(sseBody([textDeltaFrame]));
+  }
+
+  const signalJob = (over: Record<string, unknown> = {}) =>
+    ({
+      data: { kind: "signals", findingId: "f1", projectId: "p1" },
+      moveToDelayed: vi.fn(),
+      ...over,
+    }) as any;
+
+  it("runs nothing while a hit of the trace is still being assigned", async () => {
+    settledFindingsMock.mockResolvedValue(new Set());
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await processRcaJob(signalJob(), "tok");
+    expect(settledFindingsMock).toHaveBeenCalledWith(expect.anything(), expect.anything(), "p1", [
+      "f1",
+    ]);
+    // Left pending, and no rerun scheduled: the round that settles the last hit starts it.
+    expect(loadSignalRcaContextMock).not.toHaveBeenCalled();
+    expect(closeEmptySignalRcaMock).not.toHaveBeenCalled();
+    expect(allocateExecutionMock).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("runs nothing when no signal of the finding needs an RCA, and closes a pending row", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(null);
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await processRcaJob(signalJob());
+    expect(closeEmptySignalRcaMock).toHaveBeenCalledWith(expect.anything(), "f1", "p1");
+    expect(allocateExecutionMock).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("retries if an opening arrived after the empty-context read", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(null);
+    closeEmptySignalRcaMock.mockResolvedValue(false);
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    const { DelayedError } = await import("bullmq");
+    const job = signalJob();
+    await expect(processRcaJob(job, "tok")).rejects.toBeInstanceOf(DelayedError);
+    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "tok");
+    expect(allocateExecutionMock).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(digestAddMock).not.toHaveBeenCalled();
+  });
+
+  it("analyses the hits whose signals the trace opened, one section per hit", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(context);
+    await stubRun();
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await processRcaJob(signalJob(), "tok");
+
+    expect(loadSignalRcaContextMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "f1",
+      "p1",
+    );
+    const body = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(body.traceId).toBe("trace-9");
+    expect(body.message).toContain(
+      'Detector "Failure" fired (recurring problem: "Timeout swallowed")',
+    );
+    expect(body.message).toContain(
+      'Detector "Logic" fired (recurring problem: "Wrong destination")',
+    );
+    expect(body.message).toContain("Output one section per hit");
+    expect(body.message).toContain('"Insufficient evidence"');
+    expect(body.message).not.toContain("shared across these findings");
+    expect(finishFindingIfLatestMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        findingId: "f1",
+        status: "done",
+        coveredOpenings: ["s1:0", "s2:1"],
+        // The stub answer has no section per hit: no opening gets a misaligned root cause.
+        openingResults: [
+          { opening: "s1:0", rootCause: null },
+          { opening: "s2:1", rootCause: null },
+        ],
+        sessionId: expect.any(String),
+      }),
+    );
+  });
+
+  it("runs again when another hit of the trace opened a signal during the run", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(context);
+    hasUncoveredOpeningsMock.mockResolvedValue(true);
+    await stubRun();
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    const { DelayedError } = await import("bullmq");
+    const job = signalJob();
+    await expect(processRcaJob(job, "tok")).rejects.toBeInstanceOf(DelayedError);
+    expect(hasUncoveredOpeningsMock).toHaveBeenCalledWith(expect.anything(), "f1", [
+      "s1:0",
+      "s2:1",
+    ]);
+    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "tok");
+  });
+
+  it("keeps a failed attempt pending, without a digest, while BullMQ will retry it", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(context);
+    await stubRun();
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.project, "findUnique").mockRejectedValue(new Error("Prisma error"));
+    const updateMany = vi.spyOn(p.detectorRca, "updateMany").mockResolvedValue({ count: 1 } as any);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await expect(
+      processRcaJob(signalJob({ attemptsMade: 1, opts: { attempts: 3 } }), "tok"),
+    ).rejects.toThrow("Prisma error");
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { findingId: "f1", executions: { none: { attempt: { gt: 1 } } } },
+      data: { status: "pending" },
+    });
+    expect(finishFindingIfLatestMock).not.toHaveBeenCalled();
+    expect(digestAddMock).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("fails the RCA on the last attempt without scheduling a digest", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(context);
+    await stubRun();
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.project, "findUnique").mockRejectedValue(new Error("Prisma error"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await expect(
+      processRcaJob(signalJob({ attemptsMade: 2, opts: { attempts: 3 } }), "tok"),
+    ).rejects.toThrow("Prisma error");
+    expect(finishFindingIfLatestMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ findingId: "f1", status: "failed" }),
+    );
+    // The signal digest goes out on the project's window whatever the RCA's
+    // state; an RCA finishing, or failing, never sends another notification.
+    expect(digestAddMock).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("keeps a final failed job alive when a new opening was added", async () => {
+    loadSignalRcaContextMock.mockResolvedValue(context);
+    hasUncoveredOpeningsMock.mockResolvedValue(true);
+    await stubRun();
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.project, "findUnique").mockRejectedValue(new Error("Prisma error"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    const { DelayedError } = await import("bullmq");
+    const job = signalJob({ attemptsMade: 2, opts: { attempts: 3 } });
+    await expect(processRcaJob(job, "tok")).rejects.toBeInstanceOf(DelayedError);
+    expect(finishFindingIfLatestMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: "failed", coveredOpenings: ["s1:0", "s2:1"] }),
+    );
+    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "tok");
+    expect(digestAddMock).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("builds a prompt for a single hit", async () => {
+    const { signalRcaPrompt } = await import("../detector-rca-processor.js");
+    const prompt = signalRcaPrompt([context.findings[0]], "t", "");
+    expect(prompt).toMatch(/^A detector fired on this trace/);
+    expect(prompt).toContain("### <number>. <detector name>");
   });
 });

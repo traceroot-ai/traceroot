@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   makeEvalStore,
   prismaFacade,
@@ -8,10 +8,10 @@ import {
 } from "@/app/api/public/__tests__/eval-store";
 
 let store: EvalStore;
-const requireApiKeyProjectMock = vi.fn();
+const requireEvalApiKeyProjectMock = vi.fn();
 
 vi.mock("@/lib/eval/auth", () => ({
-  requireApiKeyProject: (...args: unknown[]) => requireApiKeyProjectMock(...args),
+  requireEvalApiKeyProject: (...args: unknown[]) => requireEvalApiKeyProjectMock(...args),
 }));
 
 vi.mock("@traceroot/core", async (importOriginal) => ({
@@ -50,6 +50,10 @@ function storedResult(): Row {
   return store.evaluationResult.rows[0];
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
   store = makeEvalStore();
   store.evaluationRun.rows.push({
@@ -58,8 +62,8 @@ beforeEach(() => {
     evaluationId: "eval-1",
     status: "running",
   });
-  requireApiKeyProjectMock.mockReset();
-  requireApiKeyProjectMock.mockResolvedValue({ projectId: "proj-1" });
+  requireEvalApiKeyProjectMock.mockReset();
+  requireEvalApiKeyProjectMock.mockResolvedValue({ projectId: "proj-1" });
 });
 
 describe("POST /api/public/evaluation-runs/[runId]/results — first report", () => {
@@ -102,7 +106,7 @@ describe("POST /api/public/evaluation-runs/[runId]/results — first report", ()
   });
 
   it("rejects a run owned by another project", async () => {
-    requireApiKeyProjectMock.mockResolvedValue({ projectId: "proj-2" });
+    requireEvalApiKeyProjectMock.mockResolvedValue({ projectId: "proj-2" });
 
     const res = await POST(makeRequest(firstReport()), params);
 
@@ -248,6 +252,7 @@ describe("POST … /results — concurrency and failure", () => {
 
   it("returns a JSON 500 rather than leaking a database error", async () => {
     store.evaluationResult.failNextWrite(new Error("connection terminated unexpectedly"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await POST(makeRequest(firstReport()), params);
 
@@ -255,6 +260,236 @@ describe("POST … /results — concurrency and failure", () => {
     expect(await res.json()).toEqual({ error: "Failed to record result" });
   });
 });
+
+describe("POST … /results — the run's counts", () => {
+  it("counts a result stored after its run completed", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+
+    const res = await POST(
+      makeRequest({
+        ...firstReport(),
+        scores: [
+          { scorer_name: "exact_match", scorer_version: "1", numeric_value: 1 },
+          { scorer_name: "judge", scorer_version: "1", error: "judge timed out" },
+        ],
+      }),
+      params,
+    );
+
+    expect(res.status).toBe(200);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 1,
+    });
+  });
+
+  it("changes a finished run's counts by what a new or replaced result changed", async () => {
+    // Counts that include results this test doesn't store: a late write adds only its own
+    // change to them, without counting the run again.
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 7,
+      taskErrorCount: 2,
+      scorerErrorCount: 3,
+    });
+
+    await POST(makeRequest(firstReport()), params);
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 8,
+      taskErrorCount: 2,
+      scorerErrorCount: 3,
+    });
+
+    // The same case reported again with a task error: no longer scored, now a task error.
+    await POST(
+      makeRequest({
+        ...firstReport(),
+        status: "errored",
+        candidate_output: null,
+        task_error: "TimeoutError: lookup_invoice timed out",
+      }),
+      params,
+    );
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 7,
+      taskErrorCount: 3,
+      scorerErrorCount: 3,
+    });
+  });
+
+  it("leaves a finished run's counts alone when a result is reported again unchanged", async () => {
+    store.evaluationResult.rows.push({
+      id: "result-1",
+      runId: "run-1",
+      projectId: "proj-1",
+      testCaseId: "case-1",
+      taskError: null,
+    });
+    store.score.rows.push({
+      resultId: "result-1",
+      projectId: "proj-1",
+      scorerName: "exact_match",
+      scorerVersion: "1",
+      error: null,
+    });
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    const update = vi.spyOn(store.evaluationRun, "update");
+
+    const res = await POST(makeRequest(firstReport()), params);
+
+    expect(res.status).toBe(200);
+    expect(update).not.toHaveBeenCalled();
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 1,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+  });
+
+  it("counts the whole run again when a late result would take a count below zero", async () => {
+    // Counts no full count has set, as a run that finished before its counts came from its
+    // stored results can have them: they leave out case-1, which is stored and scored.
+    store.evaluationResult.rows.push({
+      id: "result-1",
+      runId: "run-1",
+      projectId: "proj-1",
+      testCaseId: "case-1",
+      taskError: null,
+    });
+    store.score.rows.push({
+      resultId: "result-1",
+      projectId: "proj-1",
+      scorerName: "exact_match",
+      scorerVersion: "1",
+      error: null,
+    });
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+
+    // case-1's task now fails: taking it off the scored count would leave -1.
+    const res = await POST(
+      makeRequest({
+        ...firstReport(),
+        status: "errored",
+        candidate_output: null,
+        task_error: "TimeoutError: lookup_invoice timed out",
+      }),
+      params,
+    );
+
+    expect(res.status).toBe(200);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      scoredCount: 0,
+      taskErrorCount: 1,
+      scorerErrorCount: 0,
+    });
+  });
+
+  it("leaves a running run's counts to its completion", async () => {
+    Object.assign(store.evaluationRun.rows[0], { scoredCount: 0 });
+    const locks = recordLocks();
+
+    await POST(makeRequest(firstReport()), params);
+
+    expect(store.evaluationRun.rows[0]).toMatchObject({ status: "running", scoredCount: 0 });
+    // A shared lock: the run's other results still write alongside this one, while its
+    // completion's status write waits for this one to commit.
+    expect(locks).toEqual([{ lock: "FOR SHARE", resultsStored: 0 }]);
+  });
+
+  it("writes again under the exclusive lock when the run finishes between the read and the write", async () => {
+    const read = store.evaluationRun.findFirst;
+    vi.spyOn(store.evaluationRun, "findFirst").mockImplementationOnce(async (args) => {
+      // The route reads the run while it is running, and the completion commits right after.
+      const run = { ...(await read(args)) };
+      Object.assign(store.evaluationRun.rows[0], {
+        status: "completed",
+        scoredCount: 0,
+        taskErrorCount: 0,
+        scorerErrorCount: 0,
+      });
+      return run;
+    });
+    const transaction = vi.spyOn(store, "$transaction");
+    const upsert = vi.spyOn(store.evaluationResult, "upsert");
+    const locks = recordLocks();
+
+    const res = await POST(makeRequest(firstReport()), params);
+
+    expect(res.status).toBe(200);
+    // The shared-lock transaction finds the run finished and writes nothing; a second
+    // transaction takes the exclusive lock, writes the result and counts it.
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(locks).toEqual([
+      { lock: "FOR SHARE", resultsStored: 0 },
+      { lock: "FOR UPDATE", resultsStored: 0 },
+    ]);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(store.evaluationResult.rows).toHaveLength(1);
+    expect(store.evaluationRun.rows[0]).toMatchObject({ status: "completed", scoredCount: 1 });
+  });
+
+  it("rolls the result back when the count's final write fails", async () => {
+    Object.assign(store.evaluationRun.rows[0], {
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    // The run's only write in this request is the update of its counts.
+    store.evaluationRun.failNextWrite(new Error("lock timeout"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(makeRequest(firstReport()), params);
+
+    // The SDK records this case's upload as failed, and nothing of it is stored.
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to record result" });
+    expect(store.evaluationResult.rows).toHaveLength(0);
+    expect(store.score.rows).toHaveLength(0);
+    expect(store.evaluationRun.rows[0]).toMatchObject({
+      status: "completed",
+      scoredCount: 0,
+      taskErrorCount: 0,
+      scorerErrorCount: 0,
+    });
+    expect(log).toHaveBeenCalledWith(
+      "Failed to record a result of evaluation run run-1 (project proj-1)",
+      expect.objectContaining({ message: "lock timeout" }),
+    );
+  });
+});
+
+/** Record the row lock each raw query takes, in order, and how many results were stored then. */
+function recordLocks() {
+  const locks: { lock: string | undefined; resultsStored: number }[] = [];
+  const queryRaw = store.$queryRaw;
+  vi.spyOn(store, "$queryRaw").mockImplementation((sql, ...values) => {
+    locks.push({
+      lock: sql.join("?").match(/FOR (SHARE|UPDATE)/)?.[0],
+      resultsStored: store.evaluationResult.rows.length,
+    });
+    return queryRaw(sql, ...values);
+  });
+  return locks;
+}
 
 describe("POST … /results — validation", () => {
   it("rejects a body that reports the same scorer twice", async () => {

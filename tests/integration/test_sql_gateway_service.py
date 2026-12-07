@@ -37,6 +37,7 @@ from .conftest import (
     PROJECT_A,
     PROJECT_B,
     PROJECT_CAP,
+    PROJECT_ERR,
     Gateway,
     Seeded,
 )
@@ -47,7 +48,8 @@ SQL_URL = "/api/v1/public/sql"
 AUTH_HEADER = {"Authorization": "Bearer tr_integration"}
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1970-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3)"
+    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 #: Nothing a caller receives may contain these. The raw ClickHouse errors do, which is
@@ -133,6 +135,51 @@ def test_the_service_reports_columns_as_the_view_defines_them(gateway, service):
     assert [c.name for c in result.columns] == [c.name for c in PUBLIC_TABLES["spans"].columns]
 
 
+def test_error_type_groups_errors_and_reports_the_contract_type(service):
+    """The breakdown the column was exposed for, run as the read-only account. The type
+    is asserted as well as the rows: the contract declares what the view surfaces, and a
+    CAST added to either side alone would leave the query working and the two disagreeing."""
+    result = service.run(
+        "SELECT error_type, count() FROM spans WHERE status = 'ERROR' "
+        "GROUP BY error_type ORDER BY error_type",
+        PROJECT_ERR,
+    )
+    assert result.rows == [["KeyError", 1], ["TimeoutError", 2]]
+    declared = {c.name: c.type for c in PUBLIC_TABLES["spans"].columns}["error_type"]
+    assert result.columns[0].name == "error_type"
+    assert result.columns[0].type == declared == "LowCardinality(String)"
+
+
+def test_select_star_returns_error_type_in_its_contract_position(service):
+    """Last, after every column that existed before it. `SELECT *` expands in contract
+    order, so a caller reading by position sees nothing it already read move."""
+    result = service.run("SELECT * FROM spans ORDER BY span_start_time", PROJECT_ERR)
+    names = [c.name for c in result.columns]
+    position = [c.name for c in PUBLIC_TABLES["spans"].columns].index("error_type")
+    assert position == len(names) - 1
+    assert names[position] == "error_type"
+    assert [row[position] for row in result.rows] == [
+        "",
+        "TimeoutError",
+        "TimeoutError",
+        "KeyError",
+    ]
+
+
+def test_the_route_answers_error_type_for_the_credential_s_project(http):
+    resp = http(PROJECT_ERR).post(
+        SQL_URL,
+        json={
+            "query": "SELECT error_type, count() FROM spans WHERE status = 'ERROR' "
+            "GROUP BY error_type ORDER BY error_type"
+        },
+        headers=AUTH_HEADER,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["rows"] == [["KeyError", 1], ["TimeoutError", 2]]
+    _assert_no_leak(resp.text)
+
+
 @pytest.mark.parametrize("project", [PROJECT_A, PROJECT_B])
 def test_the_route_answers_only_for_the_credential_s_project(http, gateway, project):
     seeded: Seeded = gateway.seeded
@@ -144,6 +191,26 @@ def test_the_route_answers_only_for_the_credential_s_project(http, gateway, proj
     assert traces.status_code == 200 and count.status_code == 200
     assert {row[0] for row in traces.json()["rows"]} == seeded.traces[project]
     assert count.json()["rows"] == [[len(seeded.spans[project])]]
+
+
+@pytest.mark.parametrize(
+    "table,time_column", [("spans", "span_start_time"), ("traces", "trace_start_time")]
+)
+@pytest.mark.parametrize(
+    "predicate",
+    ["", " WHERE {time_column} >= now() - INTERVAL 1 DAY", " WHERE name = 'zzz-nonexistent-zzz'"],
+)
+def test_an_empty_project_cannot_read_shared_scan_statistics(
+    http, gateway, table, time_column, predicate
+):
+    assert gateway.seeded.spans[PROJECT_B]
+    query = f"SELECT count() FROM {table}" + predicate.format(time_column=time_column)
+    response = http("proj_empty_sql").post(SQL_URL, json={"query": query}, headers=AUTH_HEADER)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rows"] == [[0]]
+    assert body["row_count"] == 1
+    assert "statistics" not in body
 
 
 # ---------------------------------------------------------------------------

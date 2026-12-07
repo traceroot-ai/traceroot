@@ -1,4 +1,5 @@
-import nodemailer from "nodemailer";
+import { createTransport, sendEmail, SMTP_FROM } from "@traceroot/core/smtp";
+export { sendEmail };
 import {
   detectorFindingsUrl,
   DIGEST_SUMMARY_RENDER_CAP,
@@ -6,10 +7,14 @@ import {
   traceUrl,
   type DigestEntry,
 } from "@traceroot/slack";
-import { escapeHtml, renderEmailCard, type UsageMeter } from "@traceroot/core";
+import {
+  EMAIL_COLORS as C,
+  emailHeaderLines,
+  escapeHtml,
+  renderEmailCard,
+  type UsageMeter,
+} from "@traceroot/core";
 
-const SMTP_URL = process.env.TRACEROOT_SMTP_URL;
-const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 // Mirror the Slack digest's overflow behavior (its 50-block ceiling caps it at
@@ -18,25 +23,6 @@ const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 // messages over ~102 KB. An overflow row names how many were omitted, and the
 // View-findings button leads to the full list.
 const MAX_DIGEST_ROWS = 45;
-
-function createTransport() {
-  if (!SMTP_URL) return null;
-  const url = new URL(SMTP_URL);
-  // smtps:// means implicit TLS (default port 465); smtp:// means plaintext /
-  // STARTTLS (default 587). An explicit port always wins, and port 465
-  // implies implicit TLS regardless of scheme.
-  const secureScheme = url.protocol === "smtps:";
-  const port = parseInt(url.port) || (secureScheme ? 465 : 587);
-  return nodemailer.createTransport({
-    host: url.hostname,
-    port,
-    secure: secureScheme || port === 465,
-    auth: {
-      user: decodeURIComponent(url.username),
-      pass: decodeURIComponent(url.password),
-    },
-  });
-}
 
 /**
  * Send a windowed digest email summarizing all findings in a time window:
@@ -95,20 +81,29 @@ export async function sendDigestAlertEmail(params: {
   }
   if (omitted > 0) textParts.push(`+${omitted} more detector${omitted === 1 ? "" : "s"}`);
 
+  // One table row per detector: name (links to its findings) with the latest
+  // trace underneath, and the finding count right-aligned so the list scans
+  // like a table. Rows are separated by hairlines rather than boxed. On narrow
+  // screens, names like "hallucination_detector" break after an underscore
+  // (<wbr>) and the count may wrap under itself, leaving the name its width.
   const htmlRows = shown
-    .map((e) => {
+    .map((e, i) => {
       const findingNoun = e.findingCount === 1 ? "finding" : "findings";
       // Trace IDs come from SDK-submitted telemetry, so escape the displayed
       // prefix like the detector name; the href is already URL-encoded.
       const latest = e.latestTraceId
-        ? ` · latest <a href="${traceUrlFor(e.latestTraceId)}" style="color: #888;">${escapeHtml(e.latestTraceId.slice(0, 8))}</a>`
+        ? `<br/><span style="color: ${C.muted}; font-size: 12px;">Latest trace <a href="${traceUrlFor(e.latestTraceId)}" style="color: ${C.muted}; font-family: 'Geist Mono', SFMono-Regular, Menlo, Consolas, monospace;">${escapeHtml(e.latestTraceId.slice(0, 8))}</a></span>`
         : "";
-      return `<p style="margin: 6px 0; color: #333; font-size: 14px; line-height: 1.6;"><a href="${findingsUrlFor(e.detectorId)}" style="color: #000; font-weight: 500;">${escapeHtml(e.detectorName)}</a> <span style="color: #888;">— ${e.findingCount} ${findingNoun}${latest}</span></p>`;
+      const rule = i === 0 ? "" : `border-top: 1px solid ${C.border};`;
+      return `<tr>
+              <td style="padding: 12px 8px 12px 12px; ${rule} font-size: 14px; line-height: 1.5;"><a href="${findingsUrlFor(e.detectorId)}" style="color: ${C.ink}; font-weight: 600; text-decoration: none;">${escapeHtml(e.detectorName).replace(/_/g, "_<wbr>")}</a>${latest}</td>
+              <td align="right" style="padding: 12px 12px 12px 4px; ${rule} vertical-align: top; word-break: normal; overflow-wrap: normal; font-size: 14px; line-height: 1.5;"><strong style="color: ${C.ink};">${e.findingCount}</strong> <span style="color: ${C.muted};">${findingNoun}</span></td>
+            </tr>`;
     })
     .concat(
       omitted > 0
         ? [
-            `<p style="margin: 6px 0; color: #888; font-size: 14px; line-height: 1.6;">+${omitted} more detector${omitted === 1 ? "" : "s"}</p>`,
+            `<tr><td colspan="2" style="padding: 12px; border-top: 1px solid ${C.border}; color: ${C.muted}; font-size: 13px;">+${omitted} more detector${omitted === 1 ? "" : "s"}</td></tr>`,
           ]
         : [],
     )
@@ -116,12 +111,17 @@ export async function sendDigestAlertEmail(params: {
 
   const safeProjectName = escapeHtml(projectName);
   const html = renderEmailCard({
+    header: emailHeaderLines.detector(
+      total,
+      entries.length,
+      windowEnd.getTime() - windowStart.getTime(),
+    ),
     title: "New detector findings",
     bodyHtml: `
       <!-- Body -->
       <tr>
-        <td style="padding: 0 40px 8px 40px; text-align: center;">
-          <p style="margin: 0; color: #333; font-size: 15px; line-height: 1.6;">
+        <td style="padding: 0 40px 4px 40px;">
+          <p style="margin: 0; color: ${C.ink}; font-size: 15px; line-height: 1.6;">
             <strong>${total} ${noun}</strong> in project <strong>${safeProjectName}</strong>.
           </p>
         </td>
@@ -129,16 +129,22 @@ export async function sendDigestAlertEmail(params: {
 
       <!-- Window subline -->
       <tr>
-        <td style="padding: 0 40px 24px 40px; text-align: center;">
-          <p style="margin: 0; color: #888; font-size: 12px;">${windowRange} · ${entries.length} detector${entries.length === 1 ? "" : "s"}</p>
+        <td style="padding: 0 40px 24px 40px;">
+          <p style="margin: 0; color: ${C.muted}; font-size: 13px;">${windowRange} · ${entries.length} detector${entries.length === 1 ? "" : "s"}</p>
         </td>
       </tr>${
         summaryText
           ? `
       <!-- AI summary -->
       <tr>
-        <td style="padding: 0 40px 20px 40px;">
-          <p style="margin: 0; color: #333; font-size: 14px; line-height: 1.6;">${escapeHtml(summaryText)}</p>
+        <td style="padding: 0 40px 24px 40px;">
+          <table cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: ${C.surface}; border-left: 3px solid ${C.accent};">
+            <tr>
+              <td style="padding: 14px 16px;">
+                <p style="margin: 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;">${escapeHtml(summaryText)}</p>
+              </td>
+            </tr>
+          </table>
         </td>
       </tr>`
           : ""
@@ -147,24 +153,20 @@ export async function sendDigestAlertEmail(params: {
       <!-- Per-detector rows -->
       <tr>
         <td style="padding: 0 40px 32px 40px;">
-          <table cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: #fafafa; border: 1px solid #e5e5e5;">
-            <tr>
-              <td style="padding: 12px 16px;">
+          <table cellpadding="0" cellspacing="0" border="0" width="100%" style="border: 1px solid ${C.border}; border-radius: 6px; border-collapse: separate;">
 ${htmlRows}
-              </td>
-            </tr>
           </table>
         </td>
       </tr>`,
     buttonLabel: "View findings",
     buttonUrl: `${APP_BASE_URL}/projects/${projectId}/detectors`,
-    footerText: `You are receiving this because detector email alerts are enabled for the ${safeProjectName} project on TraceRoot.`,
+    footerText: `You are receiving this because detector email alerts are enabled for the ${safeProjectName} project on traceroot.`,
   });
 
   await transport.sendMail({
     from: SMTP_FROM,
     to: params.to.join(", "),
-    subject: `[TraceRoot Alert] ${total} ${noun} — ${projectName}`,
+    subject: `[traceroot Alert] ${total} ${noun} — ${projectName}`,
     text: textParts.join("\n"),
     html,
   });
@@ -227,8 +229,8 @@ export async function sendUsageQuotaEmail(params: {
 
   const subject =
     kind === "warning"
-      ? `[TraceRoot] ${workspaceName}: approaching your free plan ${copy.label} limit`
-      : `[TraceRoot] ${workspaceName}: free plan ${copy.label} limit reached`;
+      ? `[traceroot] ${workspaceName}: approaching your free plan ${copy.label} limit`
+      : `[traceroot] ${workspaceName}: free plan ${copy.label} limit reached`;
   const cta =
     kind === "warning"
       ? "Upgrade your plan to avoid interruption once the limit is reached."
@@ -251,6 +253,7 @@ export async function sendUsageQuotaEmail(params: {
 
   const html = buildUsageQuotaHtml({
     kind,
+    meter,
     workspaceName,
     meterLabel: copy.label,
     consequence,
@@ -290,6 +293,7 @@ export async function sendUsageQuotaEmail(params: {
 
 function buildUsageQuotaHtml(params: {
   kind: "warning" | "blocked";
+  meter: UsageMeter;
   workspaceName: string;
   meterLabel: string;
   consequence: string;
@@ -302,6 +306,7 @@ function buildUsageQuotaHtml(params: {
 }): string {
   const {
     kind,
+    meter,
     workspaceName,
     meterLabel,
     consequence,
@@ -316,12 +321,13 @@ function buildUsageQuotaHtml(params: {
 
   const title = kind === "warning" ? "Approaching your free plan limit" : "Free plan limit reached";
   return renderEmailCard({
+    header: emailHeaderLines.usage(kind, meter, pctStr),
     title,
     bodyHtml: `
       <!-- Body -->
       <tr>
         <td style="padding: 0 40px 24px 40px;">
-          <p style="margin: 0; color: #333; font-size: 15px; line-height: 1.6; text-align: center;">
+          <p style="margin: 0; color: ${C.ink}; font-size: 15px; line-height: 1.6;">
             ${
               kind === "warning"
                 ? `<strong>${safeWorkspaceName}</strong> has used <strong>${usedStr}</strong> of <strong>${capStr}</strong> free plan ${meterLabel} (${pctStr}) — ${remainingStr} remaining.`
@@ -335,10 +341,10 @@ function buildUsageQuotaHtml(params: {
            pause at the limit (warning, regular weight). -->
       <tr>
         <td style="padding: 0 40px 24px 40px;">
-          <table cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: #fafafa; border: 1px solid #e5e5e5;">
+          <table cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: ${C.surface}; border-left: 3px solid ${C.accent};">
             <tr>
-              <td style="padding: 12px 16px;">
-                <p style="margin: 0; color: #333; font-size: 14px; line-height: 1.6; text-align: center;">
+              <td style="padding: 14px 16px;">
+                <p style="margin: 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;">
                   ${kind === "blocked" ? `<strong>${consequence}</strong>` : consequence}
                 </p>
               </td>
@@ -350,13 +356,13 @@ function buildUsageQuotaHtml(params: {
       <!-- CTA note -->
       <tr>
         <td style="padding: 0 40px 32px 40px;">
-          <p style="margin: 0; color: #333; font-size: 15px; line-height: 1.6; text-align: center;">
+          <p style="margin: 0; color: ${C.ink}; font-size: 15px; line-height: 1.6;">
             ${cta}
           </p>
         </td>
       </tr>`,
     buttonLabel: "Manage your plan",
     buttonUrl: billingUrl,
-    footerText: `You are receiving this because you are an admin of the ${safeWorkspaceName} workspace on TraceRoot.`,
+    footerText: `You are receiving this because you are an admin of the ${safeWorkspaceName} workspace on traceroot.`,
   });
 }

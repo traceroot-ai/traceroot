@@ -4,9 +4,11 @@ import {
   ApiError,
   INTERNAL_WRITE_BINDINGS,
   REGISTRY,
+  humanizeName,
   type ParamSchema,
   type RegistryEntry,
 } from "@traceroot-ai/tools";
+import { SpanKind, SpanStatus } from "@traceroot/core";
 import { publicUiUrl } from "./origins.js";
 
 /**
@@ -240,7 +242,9 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       "total_tokens_per_second (numeric: sum, avg, min, max, p50, p75, p90, p95, p99); " +
       "trace_id, unique_user_ids, unique_session_ids (aggregation uniq only). The threshold " +
       "is in the measure's unit, so 2 seconds of latency is 2000. Filters are row predicates " +
-      "on model_name, environment, status, span_kind, name, is_root or metadata (with a key). " +
+      "on model_name, environment, status, span_kind, name, is_root or metadata (with a key); " +
+      `span_kind is one of ${Object.values(SpanKind).join(", ")} (LLM calls are LLM), and ` +
+      `status is ${Object.values(SpanStatus).join(" or ")}. ` +
       "renotify {mode: OFF} unless the user asks to be reminded while it stays breached. Strict " +
       "create, never idempotent: alerts share names freely, so to avoid a duplicate list the " +
       "project's alerts first and match the name.",
@@ -255,6 +259,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     // The public schema defaults an omitted filters list; the write service
@@ -305,6 +310,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     resourceKey: "alert",
@@ -360,12 +366,6 @@ function requireWriteEntry(name: string): RegistryEntry & {
     throw new Error(`registry entry missing policy: ${name}`);
   }
   return { ...entry, policy };
-}
-
-/** "create_widget" -> "Create widget" for the tool's human-readable label. */
-function humanizeName(name: string): string {
-  const words = name.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** A receipt for a payload the tool cannot read a resource out of: verbatim, never guessed. */

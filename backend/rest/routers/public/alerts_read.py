@@ -27,7 +27,7 @@ from rest.routers.alert_read_common import get_alert_detail, list_alerts_page
 from rest.routers.public.deps import DualStampedAuth
 from rest.schemas.public import AlertDetail, PublicAlertListResponse
 
-router = APIRouter(prefix="/public/alerts", tags=["Alerts (Public)"])
+router = APIRouter(prefix="/public/alerts", tags=["Alerts"])
 
 
 @router.get("", response_model=PublicAlertListResponse, operation_id="list_alerts")
@@ -63,7 +63,7 @@ async def get_alert(
     alert_id: str,
 ) -> AlertDetail:
     """Get one alert with its full rule for the caller's project."""
-    detail = await get_alert_detail(auth.project_id, alert_id)
+    detail = await get_alert_detail(auth.project_id, alert_id, auth.user_id)
     if auth.kind == "api_key":
         detail.creator = None
     return detail

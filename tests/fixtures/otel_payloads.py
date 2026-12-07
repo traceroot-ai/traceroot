@@ -63,19 +63,14 @@ def make_exception_event(
 
 
 def make_otel_payload(
-    spans: list[dict],
-    scope_name: str = "openinference.instrumentation.test",
-    scope_version: str | None = None,
+    spans: list[dict], scope_name: str = "openinference.instrumentation.test"
 ) -> dict:
     """Wrap span dicts into a full OTEL resourceSpans payload."""
-    scope: dict = {"name": scope_name}
-    if scope_version is not None:
-        scope["version"] = scope_version
     return {
         "resourceSpans": [
             {
                 "resource": {"attributes": []},
-                "scopeSpans": [{"scope": scope, "spans": spans}],
+                "scopeSpans": [{"scope": {"name": scope_name}, "spans": spans}],
             }
         ]
     }

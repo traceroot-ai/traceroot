@@ -3,7 +3,7 @@
 Unit tests prove the validator and rewriter in isolation. These prove that what the
 rewriter renders is accepted by a real ClickHouse, and that the guarantees hold where
 they have to hold: every gateway query below runs as the read-only account, against
-migrations 001 to 012 applied as written and accounts provisioned from the repository's
+every migration applied as written and accounts provisioned from the repository's
 own bootstrap SQL. See ``conftest.py`` for the environment the suite needs; without it
 every test here skips.
 
@@ -23,6 +23,7 @@ from clickhouse_connect.driver.exceptions import DatabaseError
 from rest.services.sql import rewriter
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import PUBLIC_TABLES, TABLE_VIEW_MAP
+from rest.services.sql.service import _DESCRIBE, SqlQueryService, _described_columns
 
 from .conftest import (
     DATABASE,
@@ -40,15 +41,18 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
+# `trace_ids` is declared by the spans view only. The traces view ignores it, as
+# ClickHouse does any argument a view does not declare, so one constant serves both.
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3)"
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 
 def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, dict]:
     """Render as the gateway would. ``open_bounds`` renders the same query without the
-    time window, which is the reference a bounded query must agree with."""
+    time window or the trace IDs, which is the reference a bounded query must agree with."""
     if not open_bounds:
         return rewriter.scope_and_render(sql, project)
     with pytest.MonkeyPatch.context() as mp:
@@ -484,6 +488,54 @@ def test_a_window_spelled_either_way_resolves_the_same_row(gateway, label, predi
     assert rows == [("sem-dedup", "v1")], label
 
 
+#: One window each, spelled as sugar and as the pair of comparisons it expands to.
+#: BETWEEN closes both ends, so the pair it is measured against ends on the same
+#: instant rather than on the exclusive end the half-open cases above use.
+SUGARED_WINDOW = [
+    (
+        "BETWEEN",
+        "span_start_time BETWEEN '2026-09-01 00:00:00' AND '2026-09-04 23:59:59.999'",
+        "span_start_time >= '2026-09-01 00:00:00' AND span_start_time <= '2026-09-04 23:59:59.999'",
+    ),
+    (
+        "equality",
+        "span_start_time = '2026-09-01 00:00:00'",
+        "span_start_time >= '2026-09-01 00:00:00' AND span_start_time <= '2026-09-01 00:00:00'",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "label,sugared,expanded", SUGARED_WINDOW, ids=[s[0] for s in SUGARED_WINDOW]
+)
+def test_sugar_reads_the_rows_its_expansion_reads(gateway, label, sugared, expanded):
+    """Two spellings of one window, so the gateway has to answer them alike.
+
+    Measured against production on 2026-09-19, the sugared spelling was refused
+    outright while the pair ran. The expected rows are read live from the pair
+    rather than written down here, so the two spellings cannot agree by being
+    wrong together.
+    """
+    rows = _values(_rows(gateway, f"SELECT span_id FROM spans WHERE {sugared}", PROJECT_SEM))
+    assert rows, label
+    assert rows == _values(
+        _rows(gateway, f"SELECT span_id FROM spans WHERE {expanded}", PROJECT_SEM)
+    )
+    # And through a view told nothing about the window: the bounds prune the scan,
+    # they never change the answer.
+    assert (
+        _values(
+            _rows(
+                gateway,
+                f"SELECT span_id FROM spans WHERE {sugared}",
+                PROJECT_SEM,
+                open_bounds=True,
+            )
+        )
+        == rows
+    ), label
+
+
 @pytest.mark.parametrize(
     "label,sql",
     [
@@ -511,8 +563,12 @@ def test_bounded_query_matches_its_unbounded_form(gateway, label, sql):
         "SELECT s.span_id FROM spans AS s INNER JOIN traces AS t ON s.trace_id = t.trace_id "
         "WHERE s.span_start_time >= t.trace_start_time",
         "SELECT span_id FROM spans WHERE span_start_time >= (SELECT min(span_start_time) FROM spans)",
+        # Scopeable on its lower side and not on its upper: the expansion has to
+        # account for each half on its own, or the good half answers for the one
+        # left open and the view resolves rows over a window nobody asked for.
+        "SELECT span_id FROM spans WHERE span_start_time BETWEEN '2026-09-01' AND span_end_time",
     ],
-    ids=["column reference bound", "scalar subquery bound"],
+    ids=["column reference bound", "scalar subquery bound", "half-scopeable BETWEEN"],
 )
 def test_a_non_constant_bound_is_refused(gateway, sql):
     # These used to run with that side left open, which agreed with the open-bounds
@@ -520,6 +576,93 @@ def test_a_non_constant_bound_is_refused(gateway, sql):
     # straddle the window, and then it is wrong silently.
     with pytest.raises(SqlValidationError, match="cannot be scoped"):
         _rows(gateway, sql, PROJECT_A)
+
+
+@pytest.mark.parametrize(
+    "project,sql",
+    [
+        (PROJECT_SEM, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'"),
+        (PROJECT_A, "SELECT span_id, name FROM spans WHERE trace_id IN ('a-t1', 'a-t2', 'b-t1')"),
+    ],
+    ids=["equality", "IN list"],
+)
+def test_a_trace_filter_reads_the_rows_it_reads_unhoisted(gateway, project, sql):
+    """The trace IDs prune the scan; they never change the answer.
+
+    The reference is the same query through a view handed no trace IDs and no window,
+    so the caller's own filter alone decides which rows come back.
+    """
+    rendered, _ = _render(sql, project)
+    assert "trace_ids = []" not in rendered, "the filter was not hoisted, so this proves nothing"
+    rows = sorted(_rows(gateway, sql, project))
+    assert rows, sql
+    assert rows == sorted(_rows(gateway, sql, project, open_bounds=True)), sql
+
+
+def test_a_self_join_reads_every_trace_on_the_side_its_filter_does_not_name(gateway):
+    """``spans.`` names the unaliased side only. Narrowing ``other`` to the same trace
+    would leave the join only the matches inside it."""
+    sql = (
+        "SELECT other.trace_id FROM spans JOIN spans AS other"
+        " ON other.span_kind = spans.span_kind WHERE spans.trace_id = 'a-t1'"
+    )
+    rows = sorted(_rows(gateway, sql, PROJECT_A))
+    assert len(_values(rows)) > 1, "every match came from the filtered trace"
+    assert rows == sorted(_rows(gateway, sql, PROJECT_A, open_bounds=True))
+
+
+def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
+    """``sem-retract``'s newest version is internal traffic. Narrowing the dedup to its
+    trace must still resolve it to that version, so its older ``source = 'user'`` version
+    cannot answer for it; the corrected ``sem-dedup`` in the same trace still reads as v2."""
+    rows = dict(
+        _rows(gateway, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'", PROJECT_SEM)
+    )
+    assert "sem-retract" not in rows
+    assert rows["sem-dedup"] == "v2"
+
+
+def _index_columns(gw: Gateway, sql: str, project: str) -> list[tuple[str, set[str]]]:
+    """Each table read in the query's plan, with the primary-key columns its index
+    lookup uses. ``EXPLAIN indexes = 1`` lists only the key columns a condition
+    actually constrains."""
+    rendered, binds = _render(sql, project)
+    plan = gw.ro.query(f"EXPLAIN indexes = 1 {rendered}", parameters=binds or None).result_rows
+    reads: list[tuple[str, set[str]]] = []
+    index = keys_depth = None
+    for (line,) in plan:
+        text, depth = line.strip(), len(line) - len(line.lstrip())
+        if text.startswith("ReadFromMergeTree"):
+            reads.append((text, set()))
+            index = keys_depth = None
+        elif text in ("MinMax", "Partition", "PrimaryKey", "Skip"):
+            index, keys_depth = text, None
+        elif text == "Keys:" and index == "PrimaryKey":
+            keys_depth = depth
+        elif keys_depth is not None and depth > keys_depth:
+            reads[-1][1].add(text)
+        else:
+            keys_depth = None
+    return reads
+
+
+@pytest.mark.parametrize(
+    "project,sql,narrowed",
+    [
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE trace_id = 'sem-user'", True),
+        (PROJECT_A, "SELECT span_id FROM spans WHERE trace_id IN ('a-t1', 'a-t2')", True),
+        # A function of the column is not hoisted, so it filters after the dedup.
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE lower(trace_id) = 'sem-user'", False),
+    ],
+    ids=["equality", "IN list", "not hoisted"],
+)
+def test_a_hoisted_trace_filter_reaches_every_scan_s_primary_key(gateway, project, sql, narrowed):
+    """The dedup and both evaluation-exclusion sub-selects look ``trace_id`` up in the
+    primary key. Reading fewer granules than the table holds is no evidence of that,
+    because the project ID prunes as well, with or without a trace filter."""
+    reads = _index_columns(gateway, sql, project)
+    assert all(("trace_id" in columns) == narrowed for _, columns in reads), reads
+    assert len(reads) == 3, reads
 
 
 # ---------------------------------------------------------------------------
@@ -543,3 +686,116 @@ def test_view_columns_and_types_match_the_contract(gateway, table, view):
     got = [(name, canonical(type_name)) for name, type_name, *_ in described]
     want = [(c.name, canonical(c.type)) for c in PUBLIC_TABLES[table].columns]
     assert got == want
+
+
+# ---------------------------------------------------------------------------
+# 8. A result with no rows is described by the server that answered it
+# ---------------------------------------------------------------------------
+
+#: A project nothing was ever seeded for, so every query over it is scoped to
+#: nothing and comes back empty. That is the ordinary shape of a time-windowed
+#: query over a quiet day, and the only path on which the driver reports no
+#: column metadata at all.
+EMPTY_PROJECT = "proj_never_seeded"
+
+#: Shapes the gateway allows whose answer can be empty, and whose names or types
+#: a reader of the statement gets wrong. The repeated alias is two columns both
+#: called `a`, an unaliased expression is named by its canonical form rather than
+#: the text written, a column taken from a joined alias keeps that qualifier, and
+#: the two ARRAY JOIN shapes put an alias of their own in the row.
+#:
+#: An aggregate with no GROUP BY is deliberately absent: `SELECT count()` answers
+#: one row whatever the scope matches, so the driver always describes it and this
+#: path is never reached. `count()` is covered through the grouped and windowed
+#: forms, whose answers do go empty.
+DESCRIBED: list[tuple[str, str]] = [
+    ("star", "SELECT * FROM spans"),
+    ("explicit", "SELECT span_id, name FROM spans"),
+    ("aliased", "SELECT span_id AS a, name AS b FROM spans"),
+    ("repeated alias", "SELECT span_id AS a, a FROM spans"),
+    ("unaliased expression", "SELECT duration_ms * 2 FROM spans"),
+    ("window", "SELECT span_id, count() OVER () FROM spans"),
+    ("group by", "SELECT name, count() AS hits FROM spans GROUP BY name"),
+    (
+        "array join over a map",
+        "SELECT span_id, k FROM spans AS s ARRAY JOIN mapKeys(s.metadata) AS k",
+    ),
+    ("array join beside a star", "SELECT * FROM spans AS s ARRAY JOIN mapKeys(s.metadata) AS k"),
+    ("cte", "WITH x AS (SELECT span_id FROM spans) SELECT span_id FROM x"),
+    ("scalar cte", "WITH 1 AS one SELECT one, span_id FROM spans"),
+    (
+        "join of both views",
+        "SELECT s.span_id, t.name FROM spans AS s INNER JOIN traces AS t "
+        "ON s.trace_id = t.trace_id",
+    ),
+    (
+        "star over a join",
+        "SELECT * FROM spans AS s INNER JOIN traces AS t ON s.trace_id = t.trace_id",
+    ),
+    ("union", "SELECT span_id AS id FROM spans UNION ALL SELECT trace_id AS id FROM traces"),
+    ("mixed-case table", "SELECT span_id FROM SPANS"),
+]
+
+
+def _run(gw: Gateway, sql: str, project: str):
+    return SqlQueryService(gw.ro, max_rows_ceiling=200).run(sql, project)
+
+
+def test_describing_an_empty_result_needs_no_privilege_the_gateway_lacks(gateway, scoping_mode):
+    """The assumption the whole design rests on, asserted rather than assumed.
+
+    The account runs `DESCRIBE` over the same wrapped statement, on the same
+    connection, with the scope bind supplied, holding nothing but SELECT on the
+    two curated views. If that ever needs a privilege the bootstrap does not
+    grant, an empty answer silently loses its column list and only this fails.
+    """
+    scoped, binds = rewriter.scope_and_render("SELECT span_id, name FROM spans", EMPTY_PROJECT)
+    wrapped = f"SELECT * FROM (\n{scoped}\n) LIMIT 101"
+    # The service's own helper, so a change to the statement it sends is a change
+    # to what this asserts the account may run.
+    described = _described_columns(gateway.ro, wrapped, binds)
+    assert [(c.name, c.type) for c in described] == [("span_id", "String"), ("name", "String")]
+
+
+@pytest.mark.parametrize("label,sql", DESCRIBED, ids=[case[0] for case in DESCRIBED])
+def test_an_empty_result_is_described_as_a_full_one_would_be(gateway, label, sql):
+    """The same statement over a seeded project and over an empty one must agree.
+
+    Exact equality of names AND types, against the driver's own metadata from a
+    run that had rows behind it. That reference is the whole point: it is what
+    the caller would have received, so a describe that merely returns something
+    plausible fails here.
+    """
+    answered = _run(gateway, sql, PROJECT_A)
+    empty = _run(gateway, sql, EMPTY_PROJECT)
+    assert answered.rows, f"{label} returned no rows for a seeded project, so it proves nothing"
+    assert empty.rows == []
+    assert [(c.name, c.type) for c in empty.columns] == [(c.name, c.type) for c in answered.columns]
+
+
+def test_describing_an_empty_result_reads_none_of_its_rows(gateway):
+    """The describe is a question about the shape, not a second execution.
+
+    Measured on the capped project, where a run of the same statement reads every
+    row: the describe selects no marks at all. A describe that started reading
+    parts would double the cost of every empty answer.
+    """
+    scoped, binds = rewriter.scope_and_render("SELECT span_id, name FROM spans", PROJECT_CAP)
+    wrapped = f"SELECT * FROM (\n{scoped}\n) LIMIT 101"
+    # The statement the service sends, not a copy of it, so a change to that
+    # statement is measured here rather than silently left unmeasured.
+    describe_id = gateway.ro.query(_DESCRIBE.format(sql=wrapped), parameters=binds or None).summary[
+        "query_id"
+    ]
+    select_id = gateway.ro.query(wrapped, parameters=binds or None).summary["query_id"]
+
+    gateway.admin.command("SYSTEM FLUSH LOGS")
+    costs = dict(
+        gateway.admin.query(
+            "SELECT query_id, ProfileEvents['SelectedMarks'] FROM system.query_log "
+            "WHERE type = 'QueryFinish' AND query_id IN ({d:String}, {s:String})",
+            parameters={"d": describe_id, "s": select_id},
+        ).result_rows
+    )
+    assert costs[describe_id] == 0
+    assert costs[select_id] > 0, "the reference query read no parts, so the comparison is empty"

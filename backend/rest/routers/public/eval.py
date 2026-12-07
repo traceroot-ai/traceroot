@@ -88,7 +88,7 @@ from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/public", tags=["Offline Eval (Public)"])
+router = APIRouter(prefix="/public", tags=["Offline Eval"])
 
 # One path segment: an opaque cuid/slug. Deliberately narrow — no `/`, `%`, `\`,
 # `:` or whitespace can pass, so percent-encoded traversal (`..%2F`, which uvicorn
@@ -255,6 +255,7 @@ async def _forward(request: Request, subpath: str) -> Response:
     url = f"{settings.traceroot_ui_url.rstrip('/')}/api/public/{subpath}"
     body = await _read_capped_body(request)
     headers = {k: v for k, v in request.headers.items() if k.lower() in _FORWARD_REQUEST_HEADERS}
+    headers["X-Internal-Secret"] = settings.internal_api_secret
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             upstream = await client.request(

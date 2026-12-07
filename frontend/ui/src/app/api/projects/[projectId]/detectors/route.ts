@@ -1,7 +1,10 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, Role, detectorModelProblem, listWorkspaceModels } from "@traceroot/core";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
+import { captureDetectorCreated } from "@/lib/detector-created-event";
+import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { DEFAULT_DETECTOR_SAMPLE_RATE } from "@/features/detectors/templates";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
 import {
@@ -32,16 +35,18 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
   const searchQuery = searchParams.get("search_query")?.trim() || null;
 
+  // A Loop's hidden detector is not a detector the user manages.
   const where = searchQuery
     ? {
         projectId,
+        ...USER_DETECTOR_WHERE,
         OR: [
           { name: { contains: searchQuery, mode: "insensitive" as const } },
           { template: { contains: searchQuery, mode: "insensitive" as const } },
           { prompt: { contains: searchQuery, mode: "insensitive" as const } },
         ],
       }
-    : { projectId };
+    : { projectId, ...USER_DETECTOR_WHERE };
 
   const [data, total] = await prisma.$transaction([
     prisma.detector.findMany({
@@ -92,6 +97,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     detectionProvider,
     detectionSource,
     enableRca,
+    enableSignals,
   } = body as Record<string, unknown>;
 
   // Required fields must be non-empty strings (trim catches whitespace-only).
@@ -127,8 +133,12 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     const conditionsError = validateTriggerConditions(triggerConditions);
     if (conditionsError) return errorResponse(conditionsError, 400);
   }
-  if (outputSchema !== undefined && !Array.isArray(outputSchema)) {
-    return errorResponse("outputSchema must be an array", 400);
+  // Validated against the types the detection worker builds, as the write
+  // service does: an unknown type or a repeated name would be stored and then
+  // screened wrong.
+  if (outputSchema !== undefined) {
+    const schemaError = validateOutputSchema(outputSchema);
+    if (schemaError) return errorResponse(schemaError, 400);
   }
 
   // detectionSource: only "system" / "byok" / null are valid. Reject anything
@@ -160,12 +170,18 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     if (problem !== null) return errorResponse(problem, 400);
   }
 
-  // enableRca: optional boolean, defaults true (RCA on). Reject non-booleans
-  // so "false"/0 can't silently coerce.
+  // enableRca: optional boolean, defaults true (Automatic RCA, as the UI's
+  // create form starts). Reject non-booleans so "false"/0 can't silently coerce.
   if (enableRca !== undefined && typeof enableRca !== "boolean") {
     return errorResponse("enableRca must be a boolean", 400);
   }
   const resolvedEnableRca = enableRca ?? true;
+
+  // enableSignals: optional boolean, defaults true (group hits into signals).
+  if (enableSignals !== undefined && typeof enableSignals !== "boolean") {
+    return errorResponse("enableSignals must be a boolean", 400);
+  }
+  const resolvedEnableSignals = enableSignals ?? true;
 
   // enabled: optional boolean. Defaults to true, but a detector created at 0%
   // sampling should not show as "enabled but never fires" — fall back to
@@ -189,6 +205,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
         sampleRate: resolvedSampleRate,
         enabled: resolvedEnabled,
         enableRca: resolvedEnableRca,
+        enableSignals: resolvedEnableSignals,
         detectionModel: resolvedModel,
         detectionProvider: resolvedProvider,
         detectionSource: sourceStr,
@@ -204,6 +221,20 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     if (!isPrismaKnownError(e, "P2002")) throw e;
     return errorResponse("A detector with this name already exists", 409);
   }
+
+  captureDetectorCreated(user.id, "ui", {
+    projectId,
+    workspaceId,
+    template,
+    prompt,
+    detectionSource: sourceStr,
+    detectionModel: resolvedModel,
+    triggerConditions,
+    sampleRate: resolvedSampleRate,
+    enabled: resolvedEnabled,
+    enableRca: resolvedEnableRca,
+    enableSignals: resolvedEnableSignals,
+  });
 
   return successResponse({ detector }, 201);
 }

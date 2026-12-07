@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   useAlertList: vi.fn(),
   capacity: undefined as AlertCapacity | undefined,
+  role: "MEMBER",
+  optionsFailed: false,
+  retryOptions: vi.fn(),
   keyword: "",
   deleteMutate: vi.fn(),
   statusMutate: vi.fn(),
@@ -20,19 +23,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "proj-1" }),
   useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 // Controlled list state so the empty-project and empty-search branches are
-// separable: only a keyword tells them apart.
-vi.mock("@/lib/hooks/use-list-page-state", () => ({
-  useListPageState: () => ({
-    state: { keyword: mocks.keyword },
-    queryOptions: { page: 0, limit: 50, search_query: mocks.keyword || undefined },
-    updateKeyword: vi.fn(),
-    updateLimit: vi.fn(),
-    goToPage: vi.fn(),
-  }),
-}));
+// separable: only a keyword tells them apart. The page is real state, so a page
+// change re-renders the list as it would in the app.
+vi.mock("@/lib/hooks/use-list-page-state", async () => {
+  const { useState } = await import("react");
+  return {
+    useListPageState: () => {
+      const [page, setPage] = useState(0);
+      return {
+        state: { keyword: mocks.keyword, page, limit: 50 },
+        queryOptions: { page, limit: 50, search_query: mocks.keyword || undefined },
+        updateKeyword: vi.fn(),
+        updateLimit: vi.fn(),
+        goToPage: setPage,
+      };
+    },
+  };
+});
 
 const alertRow = {
   id: "alert-1",
@@ -77,10 +88,20 @@ vi.mock("@/features/alerts/hooks/use-alerts", () => ({
   useSetAlertStatus: () => mocks.useSetAlertStatus(),
 }));
 
+vi.mock("@/features/alerts/hooks/use-alert-channel-options", () => ({
+  useAlertChannelOptions: () => ({
+    data: mocks.optionsFailed
+      ? undefined
+      : mocks.role === "VIEWER"
+        ? { readOnly: true }
+        : { workspaceId: "ws-1" },
+    isError: mocks.optionsFailed,
+    refetch: mocks.retryOptions,
+  }),
+}));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 // The page resolves the workspace per row badge. Unresolved here: reason shows, link does not.
 vi.mock("@/features/projects/hooks", () => ({ useProject: () => ({ data: undefined }) }));
-vi.mock("@/components/list-pagination", () => ({ ListPagination: () => null }));
 vi.mock("@/features/alerts/components/delete-alert-dialog", () => ({
   // The stub surfaces whatever failure it is handed, wherever the page reports it.
   DeleteAlertDialog: ({
@@ -146,6 +167,9 @@ afterEach(() => {
   mocks.push.mockClear();
   mocks.deleteMutate.mockClear();
   mocks.statusMutate.mockClear();
+  mocks.role = "MEMBER";
+  mocks.optionsFailed = false;
+  mocks.retryOptions.mockClear();
   mocks.keyword = "";
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
@@ -171,7 +195,17 @@ describe("AlertsPage", () => {
     expect(screen.getByTestId("onboarding").textContent).toBe("proj-1");
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByPlaceholderText("Search...")).toBeNull();
-    expect(screen.queryByRole("button", { name: "New Alert" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+  });
+
+  it("lets viewers open the rule without offering writes", () => {
+    mocks.role = "VIEWER";
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" }).getAttribute("href")).toBe(
+      "/projects/proj-1/alerts/alert-1",
+    );
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
   });
 
   it("shows the table and the list chrome once the project has an alert", () => {
@@ -181,8 +215,17 @@ describe("AlertsPage", () => {
     expect(screen.getByText("P95 latency")).toBeTruthy();
     expect(screen.getByPlaceholderText("Search...")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "New Alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "New alert" }));
     expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/alerts/new");
+  });
+
+  it("keeps the list readable and allows retrying an unavailable permissions check", () => {
+    mocks.optionsFailed = true;
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.retryOptions).toHaveBeenCalledOnce();
   });
 
   it("shows a no-match message rather than onboarding when a search empties the list", () => {
@@ -305,7 +348,7 @@ describe("AlertsPage", () => {
   });
 
   describe("the per-project cap", () => {
-    const newAlertButton = () => screen.getByRole("button", { name: "New Alert" });
+    const newAlertButton = () => screen.getByRole("button", { name: "New alert" });
     const notice = (used: number, max: number) =>
       `This project has ${used} of ${max} alerts. Delete one to make room — paused alerts still count toward the limit.`;
 
@@ -358,5 +401,45 @@ describe("AlertsPage", () => {
 
       expect(screen.queryByText(/alerts used/)).toBeNull();
     });
+  });
+
+  it("opens the next page at the top of the list, not at the old scroll offset", () => {
+    // More alerts than one page holds, so the real control offers a next page.
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [alertRow], meta: { page: 0, limit: 50, total: 51 } },
+      isLoading: false,
+      error: null,
+    });
+    render(<AlertsPage />);
+    const scroller = screen.getByRole("table").closest(".overflow-auto") as HTMLElement;
+    scroller.scrollTop = 600;
+
+    const next = screen.getByRole("button", { name: "Next page" });
+    expect(next.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(next);
+
+    expect(mocks.useAlertList).toHaveBeenLastCalledWith(
+      "proj-1",
+      expect.objectContaining({ page: 1 }),
+    );
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("pages from the page it is on, not the page the server echoed", () => {
+    // Two pages of alerts (the project cap is 100). The server echo stays at page 0
+    // here, as a placeholder echo does mid-flight. After Next the pager must show the
+    // last page, with Next disabled, rather than offering page 1 again off the echo.
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [alertRow], meta: { page: 0, limit: 50, total: 100 } },
+      isLoading: false,
+      error: null,
+    });
+    render(<AlertsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(mocks.useAlertList).toHaveBeenLastCalledWith(
+      "proj-1",
+      expect.objectContaining({ page: 1 }),
+    );
+    expect(screen.getByRole("button", { name: "Next page" })).toHaveProperty("disabled", true);
   });
 });

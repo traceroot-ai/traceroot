@@ -102,6 +102,12 @@ const alertCreate = vi.fn(async ({ data }: { data: Where }) => {
 
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
+// The close a delete sends for a rule it took with its page open; Slack is not this suite's.
+const postDeletedAlertClose = vi.fn(async () => {});
+vi.mock("@/lib/alerts/post-deleted-close", () => ({
+  postDeletedAlertClose: () => postDeletedAlertClose(),
+}));
+
 const auditCreate = vi.fn(async () => ({}));
 
 vi.mock("@traceroot/core", async (importOriginal) => {
@@ -125,6 +131,8 @@ vi.mock("@traceroot/core", async (importOriginal) => {
       findUnique: async () => ({ name: "Ada", email: "ada@example.com" }),
     },
     auditLog: { create: auditCreate },
+    // The row lock an edit, a resume and a delete take before reading the rule.
+    $queryRaw: async () => [],
     $transaction: (operations: Promise<unknown>[] | ((tx: unknown) => unknown)) =>
       typeof operations === "function" ? operations(client) : Promise.all(operations),
   };
@@ -192,7 +200,9 @@ beforeEach(() => {
   // handler must miss it.
   store.set("other-1", alertRow({ id: "other-1", projectId: "proj-other", name: "Elsewhere" }));
   requireAuthMock.mockResolvedValue({ user: { id: "user-1" }, error: null });
-  requireProjectAccessMock.mockResolvedValue({ error: null });
+  requireProjectAccessMock.mockResolvedValue({
+    membership: { workspaceId: "team", role: "MEMBER" },
+  });
 });
 
 describe("an alert id from another project", () => {
@@ -219,6 +229,43 @@ describe("an alert id from another project", () => {
     expect(body.data.map((row) => row.id)).toEqual(["alert-1"]);
     expect(body.meta.total).toBe(1);
   });
+});
+
+it("keeps the rule readable while hiding delivery settings from public demo viewers", async () => {
+  vi.stubEnv("DEMO_WORKSPACE_ID", "demo");
+  try {
+    store.set(
+      "alert-1",
+      Object.assign(alertRow(), { slackEnabled: true, emailRecipient: "on-call@example.com" }),
+    );
+    requireProjectAccessMock.mockResolvedValue({
+      membership: { workspaceId: "demo", role: "VIEWER" },
+    });
+    const demo = await (await read()).json();
+    expect(demo).toMatchObject({ alert: { name: "P95 latency", threshold: 500 } });
+    expect(JSON.stringify(demo)).not.toContain("on-call@example.com");
+    requireProjectAccessMock.mockResolvedValue({
+      membership: { workspaceId: "team", role: "VIEWER" },
+    });
+    expect(await (await read()).json()).toMatchObject({
+      alert: { channels: { slack: true, email: "on-call@example.com" } },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("refuses a new alert from a demo Member through the cookie route", async () => {
+  vi.stubEnv("DEMO_WORKSPACE_ID", "demo");
+  try {
+    requireProjectAccessMock.mockResolvedValue({
+      membership: { workspaceId: "demo", role: "MEMBER" },
+    });
+    expect((await post(validRule)).status).toBe(403);
+    expect(alertCreate).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("demands MEMBER on every mutating handler, not mere membership", async () => {

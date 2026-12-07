@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
+from rest.services.usage_counts import QUALIFYING_RUN, detector_run_versions
 from rest.sql_utils import to_utc_naive
 
 router = APIRouter()
@@ -143,17 +144,17 @@ async def get_usage_details(
     traces = sum(b.traces for b in by_source.values())
     spans = sum(b.spans for b in by_source.values())
 
-    # Detector runs: count every scan attempt recorded by the detector worker
-    # (BYOK + system source both count toward Free-plan hard cap).
-    # uniqExact on run_id dedups pre-merge duplicates in the ReplacingMergeTree —
-    # same pattern as the traces / spans queries above.
+    # Detector runs: count scans recorded by the detector worker (BYOK + system
+    # source both count toward Free-plan hard cap).
+    # How a run counts: `rest/services/usage_counts.py`.
+    run_versions = detector_run_versions("project_id IN {project_ids:Array(String)}")
     detector_runs_result = ch.query(
-        """
-        SELECT uniqExact(run_id) as total
-        FROM detector_runs
-        WHERE project_id IN {project_ids:Array(String)}
-          AND timestamp >= {start:String}
-          AND timestamp < {end:String}
+        f"""
+        SELECT count() AS total
+        FROM ({run_versions})
+        WHERE ts >= {{start:String}}
+          AND ts < {{end:String}}
+          AND {QUALIFYING_RUN}
         """,
         parameters={
             "project_ids": project_id_list,

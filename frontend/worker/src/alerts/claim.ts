@@ -1,7 +1,9 @@
 import {
   ALERT_WINDOWS,
   Prisma,
+  parseAlertPendingClose,
   prisma,
+  type AlertPendingClose,
   type AlertSeverity,
   type AlertStatus,
 } from "@traceroot/core";
@@ -12,6 +14,7 @@ import { alertNextRunAt, type AlertTick } from "./tick.js";
 
 const ACTIVE: AlertStatus = "ACTIVE";
 const PARKED: AlertStatus = "PARKED";
+const FAILED: AlertNotifyStatus = "FAILED";
 
 /**
  * Per tick. The claim deals its cap across projects depth-first, so a project's
@@ -24,6 +27,13 @@ export interface ClaimedAlert {
   readonly rule: AlertRule;
   /** The `lastClaimedAt` this tick wrote; the write-back CAS matches on it. */
   readonly claimStamp: Date;
+  /**
+   * Whether the rule carried a close marker in the row this claim read. Read by the
+   * claim itself rather than beside it, so the tick that evaluates a rule knows of
+   * its close from the same snapshot it evaluates from: read apart, an edit landing
+   * between the two reads has its new page sent ahead of the close it owes.
+   */
+  readonly hasPendingClose: boolean;
 }
 
 /** Says what the owner can do about it: nothing else on the row will. */
@@ -128,6 +138,8 @@ function claimStatement(tick: AlertTick): Prisma.Sql {
       id,
       project_id AS "projectId",
       name,
+      email_recipient AS "emailRecipient",
+      slack_enabled AS "slackEnabled",
       "view",
       measure,
       aggregation,
@@ -139,7 +151,18 @@ function claimStatement(tick: AlertTick): Prisma.Sql {
       no_data_mode AS "noDataMode",
       severity,
       severity_changed_at AS "severityChangedAt",
-      alerted_at AS "alertedAt"
+      alerted_at AS "alertedAt",
+      last_notify_status AS "lastNotifyStatus",
+      last_notify_error AS "lastNotifyError",
+      last_notify_at AS "lastNotifyAt",
+      last_notify_severity AS "lastNotifySeverity",
+      pending_close IS NOT NULL AS "hasPendingClose",
+      CASE WHEN last_notify_status = ${FAILED} OR last_notify_error = 'partial-slack-failed' THEN (
+        SELECT s.update_time
+        FROM projects sp
+        JOIN slack_integrations s ON s.workspace_id = sp.workspace_id
+        WHERE sp.id = alerts.project_id
+      ) END AS "slackUpdatedAt"
   `;
 }
 
@@ -190,8 +213,11 @@ async function parkUnevaluable(ids: readonly string[], tick: AlertTick): Promise
   }
 }
 
+/** The claimed row: the rule's columns plus what the claim reads about the row itself. */
+type ClaimedRow = AlertRowLike & { readonly hasPendingClose?: boolean };
+
 export async function claimDueAlerts(tick: AlertTick): Promise<ClaimedAlert[]> {
-  const claimed = await prisma.$queryRaw<AlertRowLike[]>(claimStatement(tick));
+  const claimed = await prisma.$queryRaw<ClaimedRow[]>(claimStatement(tick));
 
   // Claim before parse: an unevaluable row still needs `nextRunAt` advanced, or it
   // stays due. The statement above advances it off the raw `window` column for that
@@ -204,7 +230,7 @@ export async function claimDueAlerts(tick: AlertTick): Promise<ClaimedAlert[]> {
       logError(`unevaluable rule parked alert=${row.id} project=${row.projectId}`);
       unevaluable.push(row.id);
     } else {
-      claims.push({ rule, claimStamp: tick.now });
+      claims.push({ rule, claimStamp: tick.now, hasPendingClose: row.hasPendingClose === true });
     }
   }
   if (unevaluable.length > 0) await parkUnevaluable(unevaluable, tick);
@@ -213,6 +239,7 @@ export async function claimDueAlerts(tick: AlertTick): Promise<ClaimedAlert[]> {
 }
 
 export interface AlertCompletion {
+  readonly startsPage?: boolean;
   readonly alertId: string;
   readonly claimStamp: Date;
   /**
@@ -242,8 +269,14 @@ export const ALERT_NOTIFY_STATUSES = ["DELIVERED", "COMPENSATED", "FAILED", "SUP
 export type AlertNotifyStatus = (typeof ALERT_NOTIFY_STATUSES)[number];
 
 export interface AlertNotifyOutcome {
+  /** Restrict a late partial-delivery report to its original emission. */
+  readonly emittedAt?: Date;
+  /** A late SMTP failure must not re-arm a replacement address. */
+  readonly pendingEmail?: string;
   readonly alertId: string;
   readonly status: AlertNotifyStatus;
+  /** What the attempt announced, which the rule's own severity may since have left. */
+  readonly severity: AlertSeverity;
   readonly error: string | null;
   readonly at: Date;
   /**
@@ -284,6 +317,9 @@ export async function completeAlertEvaluation(completion: AlertCompletion): Prom
       alertedAt: completion.previousAlertedAt,
     },
     data: {
+      ...(completion.startsPage
+        ? { pageDeliveredAt: null, pageEmailRecipient: null, pageSlackChannelId: null }
+        : {}),
       severity: completion.state.severity,
       severityChangedAt: completion.state.severityChangedAt,
       alertedAt: completion.state.alertedAt,
@@ -335,6 +371,19 @@ export interface AlertEmissionRevert {
   readonly error: AlertErrorRecord;
 }
 
+function withoutEmissionReceipt(emittedAt: Date): Prisma.AlertWhereInput {
+  return {
+    AND: [
+      {
+        OR: [{ slackDeliveredEmissionAt: null }, { slackDeliveredEmissionAt: { not: emittedAt } }],
+      },
+      {
+        OR: [{ emailDeliveredEmissionAt: null }, { emailDeliveredEmissionAt: { not: emittedAt } }],
+      },
+    ],
+  };
+}
+
 /**
  * The CAS is the pair of fields the emission moved, not the claim token: every tick
  * re-claims every ACTIVE rule, so that token goes stale within the minute while
@@ -348,6 +397,8 @@ export async function revertAlertEmissionState(revert: AlertEmissionRevert): Pro
       status: ACTIVE,
       severity: revert.emittedSeverity,
       alertedAt: revert.emittedAt,
+      // A queue acknowledgement can be lost after a consumer already delivered.
+      ...withoutEmissionReceipt(revert.emittedAt),
     },
     data: {
       severity: revert.priorState.severity,
@@ -369,6 +420,8 @@ export async function recordAlertNotifyOutcome(outcome: AlertNotifyOutcome): Pro
     const { count } = await prisma.alert.updateMany({
       where: {
         id: outcome.alertId,
+        ...(outcome.emittedAt ? { alertedAt: outcome.emittedAt } : {}),
+        ...(outcome.pendingEmail ? { emailRecipient: outcome.pendingEmail } : {}),
         ...(outcome.notAfter === undefined
           ? {}
           : { OR: [{ lastNotifyAt: null }, { lastNotifyAt: { lt: outcome.notAfter } }] }),
@@ -377,6 +430,7 @@ export async function recordAlertNotifyOutcome(outcome: AlertNotifyOutcome): Pro
         lastNotifyStatus: outcome.status,
         lastNotifyError: outcome.error === null ? null : truncate(outcome.error),
         lastNotifyAt: outcome.at,
+        lastNotifySeverity: outcome.severity,
       },
     });
     // Either the rule is gone, or a newer notification already reported: do not
@@ -390,4 +444,160 @@ export async function recordAlertNotifyOutcome(outcome: AlertNotifyOutcome): Pro
       error,
     );
   }
+}
+
+/** A delivered emission, placed against the row by the `alertedAt` it stamped. */
+export interface AlertPageDelivery {
+  readonly pageEmailRecipient?: string;
+  readonly pageSlackChannelId?: string;
+  readonly alertId: string;
+  /** The emission's `evaluatedAt`, which is also the `alertedAt` it wrote. */
+  readonly emittedAt: Date;
+  readonly at: Date;
+}
+
+function emissionReceipt(delivery: AlertPageDelivery) {
+  return {
+    emailDeliveredEmissionAt:
+      delivery.pageEmailRecipient === undefined ? undefined : delivery.emittedAt,
+    slackDeliveredEmissionAt:
+      delivery.pageSlackChannelId === undefined ? undefined : delivery.emittedAt,
+  };
+}
+
+/**
+ * Marks the current breach as seen by the channel, after Slack accepted its page. The
+ * close an edit or a resume leaves is gated on this. Never throws, for the same reason
+ * the notify outcome does not.
+ *
+ * Only while the row still carries this emission's `alertedAt`, so a page that settles
+ * after the rule moved on, was reset by an edit or resume, or was deleted writes
+ * nothing. `alertedAt` alone places it: every emission stamps the boundary it evaluated,
+ * a reset nulls it and a rollback restores an earlier one. The severity is left out on
+ * purpose, since a gap that carries the page open moves it to NO_DATA without ending
+ * the breach the channel saw.
+ */
+export async function recordAlertPageDelivered(delivery: AlertPageDelivery): Promise<void> {
+  try {
+    const { count } = await prisma.alert.updateMany({
+      where: { id: delivery.alertId, alertedAt: delivery.emittedAt },
+      data: {
+        pageDeliveredAt: delivery.at,
+        ...emissionReceipt(delivery),
+        pageEmailRecipient: delivery.pageEmailRecipient,
+        pageSlackChannelId: delivery.pageSlackChannelId,
+      },
+    });
+    if (count === 0) logInfo(`page delivery not recorded alert=${delivery.alertId}, row moved on`);
+  } catch (error) {
+    logError(`page delivery write failed alert=${delivery.alertId}`, error);
+  }
+}
+
+/**
+ * Ends the breach the channel saw, once its recovery has been delivered. Cleared on the
+ * delivery rather than the emission: a recovery that is rolled back puts the rule back
+ * in ALERT, where the [ALERT] the channel saw is still open. Only while the row still
+ * reads as that recovery left it, so a recovery that settles late cannot clear the flag
+ * of a breach that has started since.
+ */
+export async function clearAlertPageDelivered(delivery: AlertPageDelivery): Promise<void> {
+  try {
+    const { count } = await prisma.alert.updateMany({
+      where: { id: delivery.alertId, severity: "OK", alertedAt: delivery.emittedAt },
+      data: {
+        pageDeliveredAt: null,
+        ...emissionReceipt(delivery),
+        pageEmailRecipient: delivery.pageEmailRecipient ? null : undefined,
+        pageSlackChannelId: delivery.pageSlackChannelId ? null : undefined,
+      },
+    });
+    if (count === 0) logInfo(`page delivery not cleared alert=${delivery.alertId}, row moved on`);
+  } catch (error) {
+    logError(`page delivery clear failed alert=${delivery.alertId}`, error);
+  }
+}
+
+/** A rule whose open page an edit or a resume discarded, and whose close is still owed. */
+export interface AlertCloseTarget {
+  readonly alertId: string;
+  readonly projectId: string;
+  readonly name: string;
+}
+
+interface StoppedCloseRow {
+  readonly id: string;
+  readonly projectId: string;
+  readonly name: string;
+}
+
+/**
+ * The rules that owe a close and that no claim will ever reach: paused or parked. An
+ * ACTIVE rule is left out on purpose. Its close belongs to the tick that claims it,
+ * which is the only one that can tell whether a new page is about to follow and so
+ * has to carry the close ahead of it. Oldest first under the claim's cap.
+ */
+export async function readStoppedAlertCloses(): Promise<AlertCloseTarget[]> {
+  const rows = await prisma.$queryRaw<StoppedCloseRow[]>(Prisma.sql`
+    SELECT a.id, a.project_id AS "projectId", a.name
+    FROM alerts a
+    -- Deletion is soft, so no cascade fires: a deleted project has no channel to tell.
+    JOIN projects p ON p.id = a.project_id AND p.delete_time IS NULL
+    WHERE a.pending_close IS NOT NULL
+      AND a.status <> ${ACTIVE}
+    ORDER BY a.update_time ASC
+    LIMIT ${ALERT_CLAIM_LIMIT}
+  `);
+  return rows.map((row) => ({ alertId: row.id, projectId: row.projectId, name: row.name }));
+}
+
+/**
+ * Takes the close a rule owes, and is the only thing that may: reading the marker and
+ * clearing it are one statement under the row's lock, so of two ticks one gets it and
+ * the other gets nothing. What comes back is the marker as it stood at the take, never
+ * one read earlier, so a caller cannot send a close older than the one it cleared.
+ * Null means there was nothing to take. No status in the guard: a close is owed on a
+ * paused rule too.
+ */
+export async function takeAlertPendingClose(alertId: string): Promise<AlertPendingClose | null> {
+  const rows = await prisma.$queryRaw<{ pendingClose: unknown }[]>(Prisma.sql`
+    WITH taken AS (
+      SELECT id, pending_close FROM alerts
+      WHERE id = ${alertId} AND pending_close IS NOT NULL
+      FOR UPDATE
+    )
+    UPDATE alerts SET pending_close = NULL
+    FROM taken
+    WHERE alerts.id = taken.id
+    RETURNING taken.pending_close AS "pendingClose"
+  `);
+  const [row] = rows;
+  if (row === undefined) return null;
+
+  const pendingClose = parseAlertPendingClose(row.pendingClose);
+  // Cleared either way: a value this build cannot read would otherwise be found,
+  // and skipped, by every tick from here on.
+  if (pendingClose === null) logError(`unreadable close marker cleared alert=${alertId}`);
+  return pendingClose;
+}
+
+/**
+ * Puts a taken close back when it provably reached nobody, for a later tick to send.
+ * Only into an empty marker, the same rule the write services leave one under: a
+ * marker written since is for a page of its own.
+ */
+export async function restoreAlertPendingClose(
+  alertId: string,
+  pendingClose: AlertPendingClose,
+  unlessDeliveredAt?: Date,
+): Promise<boolean> {
+  const { count } = await prisma.alert.updateMany({
+    where: {
+      id: alertId,
+      pendingClose: { equals: Prisma.DbNull },
+      ...(unlessDeliveredAt && withoutEmissionReceipt(unlessDeliveredAt)),
+    },
+    data: { pendingClose: { ...pendingClose } },
+  });
+  return count === 1;
 }

@@ -21,12 +21,12 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { getTrace } from "@/lib/api";
 import type { TraceDetail } from "@/types/api";
-import type { TraceSource } from "@/lib/api/traces";
+import { isCustomerTraffic, type TraceSource } from "@/lib/api/traces";
 import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
 import { SpanTreeView, type SpanTreeViewHandle } from "./SpanTreeView";
 import { SpanInfoPanel } from "./SpanInfoPanel";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
 import { traceQueryKey } from "../hooks";
@@ -51,6 +51,11 @@ interface TraceViewerPanelProps {
   autoOpenRca?: boolean;
   /** When true, the panel mounts already expanded to full width (e.g. opened in a new tab). */
   initialFullscreen?: boolean;
+  /**
+   * Width of the overlay when not fullscreen; defaults to 70% of the viewport. A
+   * narrower value lets the panel the trace was opened from show beneath it.
+   */
+  overlayWidthClassName?: string;
   /** Span to select once the trace loads — the deep link behind a chat tool step's "Open span". */
   initialSpanId?: string;
   /**
@@ -69,6 +74,11 @@ interface TraceViewerPanelProps {
    * detector tab.
    */
   newTabPath?: string;
+  /**
+   * More query parameters the new tab keeps, such as the list's filters and
+   * page, so the page it reopens still holds the row this trace came from.
+   */
+  newTabParams?: Record<string, string>;
   /**
    * When provided, this trace is used directly instead of fetching it, and the
    * live SSE stream + detector-findings lookups are disabled. Lets the
@@ -98,6 +108,8 @@ interface TraceViewerPanelProps {
    * — e.g. offline-eval's "Dataset:" chip. Unset in production.
    */
   spanExtraTags?: (selection: TraceSelection) => ReactNode;
+  /** Saved labels for the current trace or span selection. */
+  spanLabels?: (selection: TraceSelection) => ReactNode;
   /**
    * Notified whenever the selected span (or the trace root) changes, so an open
    * side panel can follow the tree — e.g. offline-eval's "Save as test case"
@@ -105,15 +117,15 @@ interface TraceViewerPanelProps {
    */
   onSelectionChange?: (selection: TraceSelection) => void;
   /**
-   * Replaces the main header's "Trace" label + trace id (offline-eval), so an
-   * evaluation trace leads with its test case (e.g. label "Test case", value the
-   * test-case id). Unset in production, where the header shows "Trace" + traceId.
+   * Replaces the main header's "Trace" label + id. The evaluation run page sets it
+   * on a result whose trace is missing, so the header names the trace the result
+   * reported rather than the reconstruction's own id. Unset, the header shows
+   * "Trace" + traceId.
    */
   headerIdentity?: { label: string; value: string };
   /**
    * A badge rendered in the main header, immediately left of the navigation
-   * buttons — the same spot the findings "Alert" tag uses. offline-eval puts the
-   * test case's outcome (Passed / Did not pass / Errored) here. Unset in production.
+   * buttons. offline-eval puts the test case's outcome (Passed / Did not pass / Errored) here. Unset in production.
    */
   headerStatus?: ReactNode;
   /**
@@ -178,14 +190,17 @@ export function TraceViewerPanel({
   customEndDate,
   autoOpenRca,
   initialFullscreen,
+  overlayWidthClassName,
   embedded,
   initialSpanId,
   newTabPath,
+  newTabParams,
   traceOverride,
   hideDetectors,
   spanActions,
   spanHeaderAction,
   spanExtraTags,
+  spanLabels,
   onSelectionChange,
   headerIdentity,
   headerStatus,
@@ -207,14 +222,8 @@ export function TraceViewerPanel({
   // intentionally persists while navigating between traces, since the panel
   // instance stays mounted across ↑/↓ navigation.
   const [isFullscreen, setIsFullscreen] = useState(initialFullscreen ?? false);
-  const {
-    aiPanelOpen,
-    setAiPanelOpen,
-    setAiContext,
-    setAiInitialSessionId,
-    registerAiHost,
-    sidebarCollapsed,
-  } = useLayout();
+  const { aiPanelOpen, setAiPanelOpen, setAiContext, setAiInitialSessionId, registerAiHost } =
+    useLayout();
 
   // Claim the AI slot for this viewer so AppLayout's project rail steps aside.
   // `registerAiHost()` returns its own cleanup, which we return from the effect
@@ -239,32 +248,26 @@ export function TraceViewerPanel({
 
   const [hoveredSpanId, setHoveredSpanId] = useState<string | null>(null);
 
-  // Detector findings → Alert button + auto-open RCA chat when entered from
-  // the findings page. The trace-level finding (at most one per trace) carries
-  // the RCA session the worker already populated. The Alert button opens that
-  // analysis, so it only renders when an RCA record exists — a finding from an
-  // RCA-disabled detector has no analysis to open (gate on the record, not the
-  // sessionId, so the button doesn't flicker while the RCA is still pending).
-  // With an override we render hardcoded data and touch no network: disable the
-  // findings lookup (empty id), the trace fetch, and the live SSE stream. The
-  // lookup is also skipped for an internal trace opened directly (a detector
+  // Detector findings → auto-open the RCA chat when entered from the findings
+  // page. The trace-level finding (at most one per trace) carries the RCA
+  // session the worker already populated. With an override we render hardcoded
+  // data and touch no network: disable the findings lookup (empty id), the
+  // trace fetch, and the live SSE stream. The lookup is also skipped for an internal trace opened directly (a detector
   // self-trace, an agent trace): detectors never target those, so the answer
   // is always empty.
   const { data: traceFindingsData } = useTraceFindings(
     projectId,
-    traceOverride || source === "detector" || source === "agent" ? "" : traceId,
+    traceOverride || !isCustomerTraffic(source) ? "" : traceId,
   );
   const traceFinding = traceFindingsData?.findings?.[0];
   const { data: rcaData } = useRca(projectId, traceFinding?.finding_id ?? "");
-  const hasRca = !!traceFinding && !!rcaData?.rca;
   const rcaSessionId = rcaData?.rca?.sessionId ?? undefined;
 
   // Detectors never target internal traces (the judge's read asserts
   // source = 'user' server-side), so a detector self-trace or an agent (RCA)
   // trace can never carry findings — the tab would only ever render empty.
   // Also hidden under an eval override, whose synthetic id backs no rows.
-  const detectorsHidden =
-    !!traceOverride || !!hideDetectors || source === "detector" || source === "agent";
+  const detectorsHidden = !!traceOverride || !!hideDetectors || !isCustomerTraffic(source);
   // If the tab disappears while active (the detectors page keeps one panel
   // mounted and re-points it from an original trace to a self/agent trace),
   // fall back to the tree view instead of a blank pane.
@@ -302,6 +305,7 @@ export function TraceViewerPanel({
   const trace = traceOverride ?? fetchedTrace;
 
   const isLoading = traceOverride ? false : isFetching;
+  const notFound = error instanceof ApiError && error.status === 404;
 
   // source must match the query key above, or SSE span merging silently no-ops.
   useTraceStream(projectId, traceId, !traceOverride, source);
@@ -411,31 +415,27 @@ export function TraceViewerPanel({
         embedded
           ? "flex h-full w-full flex-col border-l border-border bg-background"
           : cn(
-              "animate-slide-in-right fixed bottom-0 right-0 z-50 border-l border-border bg-background shadow-xl transition-[width,top] duration-200",
-              // Fullscreen stays clear of the chrome it would otherwise cover: it
-              // starts below the top breadcrumb/header bar (h-14) and to the right of
-              // the left navbar. Width = 100% minus the sidebar's width, which differs
-              // when the sidebar is collapsed.
+              "animate-slide-in-right fixed bottom-0 right-0 z-50 border-l border-border bg-background shadow-[0_4px_12px_rgba(11,16,21,0.08)] transition-[width,top] duration-200",
+              // Fullscreen stays clear of the header and sidebar; AppLayout sets their sizes.
               isFullscreen
-                ? sidebarCollapsed
-                  ? "top-14 w-[calc(100%-3.5rem)]"
-                  : "top-14 w-[calc(100%-12rem)]"
-                : "top-0 w-[70%]",
+                ? "top-[var(--app-header-h)] w-[calc(100%-var(--app-nav-w))] border-l-0 shadow-none max-md:w-full"
+                : cn("top-0", overlayWidthClassName ?? "w-[70%]"),
             ),
       )}
     >
       <div className="flex h-full flex-col bg-background">
         {/* ── MAIN HEADER ── */}
-        <div className="flex h-12 items-center justify-between border-b border-border bg-muted/30 px-4">
+        <div className="flex h-11 items-center justify-between border-b border-border px-4">
           <div className="flex min-w-0 items-center gap-1.5">
             <DOMAIN_ICONS.trace className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-sm font-medium">{headerIdentity?.label ?? "Trace"}</span>
-            <span className="truncate font-mono text-xs text-muted-foreground">
+            <span className="shrink-0 text-[13px] font-medium">
+              {headerIdentity?.label ?? "Trace"}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
               {headerIdentity?.value ?? traceId}
             </span>
             {/* Copy affordance for the header id. Only offered when an identity is
-                supplied (offline-eval's test case); the standard trace header is
-                unchanged. */}
+                supplied; the standard trace header is unchanged. */}
             {headerIdentity && (
               <CopyButton
                 value={headerIdentity.value}
@@ -446,24 +446,8 @@ export function TraceViewerPanel({
           </div>
           <div className="flex items-center gap-1">
             {headerStatus}
-            {hasRca && (
-              <button
-                type="button"
-                onClick={() => {
-                  // The customer trace: the assistant's tools read customer
-                  // traffic only, and the RCA chat is about the analyzed trace.
-                  setAiContext(traceOverride ? null : { traceId });
-                  setAiInitialSessionId(rcaSessionId);
-                  setAiPanelOpen(true);
-                }}
-                className="rounded-md border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-400 dark:hover:bg-red-950/60"
-                title="Findings detected — open root cause analysis"
-              >
-                Alert
-              </button>
-            )}
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => onNavigate("up")}
               disabled={!canNavigateUp}
@@ -473,7 +457,7 @@ export function TraceViewerPanel({
               <ArrowUp className="h-4 w-4" />
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => onNavigate("down")}
               disabled={!canNavigateDown}
@@ -483,7 +467,7 @@ export function TraceViewerPanel({
               <ArrowDown className="h-4 w-4" />
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => setIsFullscreen((v) => !v)}
               className="h-7 w-7 p-0"
@@ -495,7 +479,7 @@ export function TraceViewerPanel({
                 which nothing downstream can resolve from a URL. */}
             {!traceOverride && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() =>
                   window.open(
@@ -506,10 +490,9 @@ export function TraceViewerPanel({
                       // A self-trace or agent trace's id matches no list row's
                       // trace_id, so the receiving page needs the source to
                       // reopen it as one instead of looking it up as an original.
-                      extraParams:
-                        source === "detector" || source === "agent"
-                          ? { traceId: traceId, fullscreen: "1", source: source }
-                          : { traceId: traceId, fullscreen: "1" },
+                      extraParams: !isCustomerTraffic(source)
+                        ? { ...newTabParams, traceId: traceId, fullscreen: "1", source: source }
+                        : { ...newTabParams, traceId: traceId, fullscreen: "1" },
                     }),
                     "_blank",
                   )
@@ -528,10 +511,11 @@ export function TraceViewerPanel({
                 container. */}
             {!embedded && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => {
-                  // The customer trace id on purpose (see the Alert button).
+                  // The customer trace: the assistant's tools read customer
+                  // traffic only.
                   setAiContext(traceOverride ? null : { traceId });
                   // Bot button always opens a fresh chat; an active RCA session
                   // would otherwise hijack the next message into the worker's
@@ -552,15 +536,15 @@ export function TraceViewerPanel({
         </div>
 
         {/* ── VIEW TOGGLE SUB-HEADER ── */}
-        <div className="flex h-10 items-center border-b border-border">
-          <div className="flex items-center rounded-lg px-2 py-1">
+        <div className="flex h-11 items-center border-b border-border">
+          <div className="flex items-center gap-1 px-4">
             <button
               onClick={() => setViewMode("tree")}
               className={cn(
-                "flex items-center gap-2 rounded-md px-3 py-1 text-xs font-medium transition-all",
+                "flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[13px] font-medium transition-colors",
                 viewMode === "tree"
-                  ? "bg-muted text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               <ListTree className="h-3.5 w-3.5" /> Trace
@@ -568,10 +552,10 @@ export function TraceViewerPanel({
             <button
               onClick={() => setViewMode("timeline")}
               className={cn(
-                "flex items-center gap-2 rounded-md px-3 py-1 text-xs font-medium transition-all",
+                "flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[13px] font-medium transition-colors",
                 viewMode === "timeline"
-                  ? "bg-muted text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               <SquareGanttChart className="h-3.5 w-3.5" /> Timeline
@@ -580,10 +564,10 @@ export function TraceViewerPanel({
               <button
                 onClick={() => setViewMode("detectors")}
                 className={cn(
-                  "flex items-center gap-2 rounded-md px-3 py-1 text-xs font-medium transition-all",
+                  "flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[13px] font-medium transition-colors",
                   viewMode === "detectors"
-                    ? "bg-muted text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 <DOMAIN_ICONS.detector className="h-3.5 w-3.5" /> Detectors
@@ -606,13 +590,13 @@ export function TraceViewerPanel({
                   defaultSize="32%"
                   minSize="260px"
                   maxSize="50%"
-                  className="flex min-w-0 flex-col bg-muted/30"
+                  className="flex min-w-0 flex-col"
                 >
                   <div
-                    className="flex flex-shrink-0 items-center border-b border-border bg-muted/10 px-3"
-                    style={{ height: TREE_LAYOUT.ROW_HEIGHT }}
+                    className="flex flex-shrink-0 items-center border-b border-border px-3"
+                    style={{ height: TREE_LAYOUT.HEADER_HEIGHT }}
                   >
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-[12px] font-medium text-muted-foreground">
                       Trace Tree
                     </span>
                   </div>
@@ -663,11 +647,10 @@ export function TraceViewerPanel({
                     />
                   ) : error || !trace ? (
                     <div className="flex h-full items-center justify-center">
-                      {(source === "detector" || source === "agent") &&
-                      (!error || (error instanceof ApiError && error.status === 404)) ? (
+                      {!isCustomerTraffic(source) && (!error || notFound) ? (
                         source === "agent" ? (
-                          // Every way into an agent trace — the Alert chip, a Finding ID
-                          // cell, a tool step's Open span — gates on the execution's
+                          // Every way into an agent trace — a Finding ID cell, a tool
+                          // step's Open span — gates on the execution's
                           // traceStatus being "available", i.e. the agent already reported
                           // a successful export. So a 404 here is ingest lag, never a
                           // failed export, and the detector run's timestamp window below
@@ -677,24 +660,38 @@ export function TraceViewerPanel({
                             This analysis trace has been exported but isn&rsquo;t ingested yet.
                             Check back in a moment.
                           </p>
-                        ) : // self_traced is set optimistically at emit time, and the SDK
-                        // export is batched, so the trace may not be ingested yet and a
-                        // 404 miss here is expected, not an error. A non-404 failure
-                        // still surfaces as a real error below. Once the export window
-                        // has passed, the stamp is stale: the export failed and nothing
-                        // will arrive, so say so instead of telling the user to keep
-                        // waiting.
-                        isSelfTracePending(runTimestamp) ? (
-                          <p className="text-sm text-muted-foreground">
-                            This detector run&rsquo;s trace is still being recorded. Check back in a
-                            moment.
-                          </p>
+                        ) : source === "detector" ? (
+                          // self_traced is set optimistically at emit time, and the SDK
+                          // export is batched, so the trace may not be ingested yet and a
+                          // 404 miss here is expected, not an error. A non-404 failure
+                          // still surfaces as a real error below. Once the export window
+                          // has passed, the stamp is stale: the export failed and nothing
+                          // will arrive, so say so instead of telling the user to keep
+                          // waiting.
+                          isSelfTracePending(runTimestamp) ? (
+                            <p className="text-sm text-muted-foreground">
+                              This detector run&rsquo;s trace is still being recorded. Check back in
+                              a moment.
+                            </p>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              No trace was recorded for this run — the self-trace export
+                              didn&rsquo;t reach the backend.
+                            </p>
+                          )
                         ) : (
-                          <p className="text-sm text-muted-foreground">
-                            No trace was recorded for this run — the self-trace export didn&rsquo;t
-                            reach the backend.
-                          </p>
+                          // Only the internal kinds above know why their trace can be
+                          // missing; any other internal source gets the plain error
+                          // rather than borrowing a detector run's copy.
+                          <p className="text-sm text-destructive">Error loading trace</p>
                         )
+                      ) : isCustomerTraffic(source) && notFound ? (
+                        // Links to a trace outlive it once the project's trace retention
+                        // deletes it (alerts, digests, dataset items), so a missing trace
+                        // is not an error; it may also simply not have arrived yet.
+                        <p className="text-sm text-muted-foreground">
+                          This trace has expired or isn&rsquo;t ingested yet.
+                        </p>
                       ) : (
                         <p className="text-sm text-destructive">Error loading trace</p>
                       )}
@@ -711,6 +708,7 @@ export function TraceViewerPanel({
                       spanActions={spanActions?.(selection)}
                       headerAction={spanHeaderAction?.(selection)}
                       extraTags={spanExtraTags?.(selection)}
+                      labels={spanLabels?.(selection)}
                       isEvalShaped={!!traceOverride}
                     />
                   ) : (

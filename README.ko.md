@@ -1,13 +1,13 @@
 <div align="center">
-  <a href="https://traceroot.ai/">
-    <img src="frontend/ui/public/images/traceroot_logo.png" alt="TraceRoot Logo">
+  <a href="https://traceroot.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=github-navigation&amp;utm_content=readme-logo-ko">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="frontend/ui/public/images/traceroot_logo_dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="frontend/ui/public/images/traceroot_logo_light.png">
+      <img src="frontend/ui/public/images/traceroot_logo_light.png" alt="traceroot Logo" width="560">
+    </picture>
   </a>
 
-### AI 에이전트를 위한 오픈소스 자기 개선 레이어
-
-[TraceRoot](https://traceroot.ai/)는 프로덕션 트레이스를 실행 가능한 피드백과 평가로 전환하고, 코딩 에이전트와 함께 자기 개선 루프를 완성합니다.
-
-**[클라우드 시작하기](https://app.traceroot.ai) · [시작하기](#시작하기) · [CLI](#cli-빠른-시작) · [셀프 호스팅](#셀프-호스팅) · [문서](https://traceroot.ai/docs)**
+traceroot: 여러분의 AI 에이전트를 지속적으로 개선하는 오픈 소스 플랫폼.
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
@@ -17,6 +17,12 @@
   [![PyPI SDK Downloads][pypi-sdk-downloads-image]][pypi-sdk-downloads-url]
   [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-5562EA)](https://deepwiki.com/traceroot-ai/traceroot)
 
+  <p>
+    <a href="https://traceroot.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=github-navigation&amp;utm_content=readme-website-ko">Website</a> ·
+    <a href="https://app.traceroot.ai">Cloud</a> ·
+    <a href="https://traceroot.ai/docs/getting-started/introduction?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=github-navigation&amp;utm_content=readme-docs-ko">Documentation</a> ·
+    <a href="https://discord.gg/TM2m3CtKuC">Community</a>
+  </p>
 </div>
 
 <p align="center">
@@ -25,135 +31,76 @@
   <a href="./README.ko.md"><img alt="한국어 README" src="https://img.shields.io/badge/한국어-f8f8f8"></a>
 </p>
 
-## 기능
+<p align="center">⭐ 더 많은 개발자에게 traceroot를 알리고 커뮤니티를 키울 수 있도록 이 저장소에 Star를 남겨 주세요!</p>
 
-<p align="center">
-  <a href="https://traceroot.ai/docs/detectors/get-started">
-    <img src="docs/images/detector_findings_v1.png" alt="TraceRoot 탐지 결과 목록과 선택한 결과의 트레이스 컨텍스트" width="100%">
-  </a>
-</p>
-<p align="center"><em>Detectors는 프로덕션 트레이스에서 문제를 찾아 다음 개선 방향을 정할 수 있도록 돕습니다.</em></p>
+## traceroot
 
-| 기능 | 설명 |
-| ---------- | --------------- |
-| [트레이싱](https://traceroot.ai/docs/tracing/get-started) | OpenTelemetry 호환 Python 및 TypeScript SDK로 LLM 호출, 툴 사용, 에이전트 실행 단계를 수집합니다. 입력, 출력, 지연 시간, 토큰 사용량, 비용을 확인할 수 있습니다. |
-| [Detectors](https://traceroot.ai/docs/detectors/get-started) | 프로덕션 트레이스에서 탐지할 동작을 정의하고, 샘플링과 평가 모델을 설정한 뒤 탐지 결과를 검토합니다. |
-| [데이터셋](https://traceroot.ai/docs/evals/datasets) | 에이전트가 잘 처리해야 하는 테스트 케이스를 작성하고, 버전을 관리하고, 게시합니다. |
-| [평가](https://traceroot.ai/docs/evals/get-started) | 데이터셋을 대상으로 시스템을 실행하고, 각 케이스를 채점하며, 후보 버전을 비교합니다. 각 케이스는 확인 가능한 트레이스로도 남습니다. |
-| [CLI](https://github.com/traceroot-ai/traceroot-cli) | 트레이스를 조회하고 내보내며, 탐지기와 탐지 결과를 확인하고, 그 컨텍스트를 코딩 워크플로우에 활용합니다. |
-| 대시보드 및 알림 | 품질, 지연 시간, 비용을 모니터링하고 임계값 알림을 설정합니다. |
-| 앱 내 AI 어시스턴트 | 소스 코드와 GitHub 컨텍스트에 접근할 수 있는 에이전트로 트레이스를 탐색합니다. 호스팅 모델을 사용하거나 자체 API 키를 연결할 수 있습니다. |
+오픈소스 Braintrust 대안. 에이전트의 프로덕션 문제에서 패턴을 찾아내고, 코딩 에이전트와 함께 검증된 수정을 배포하세요.
 
-## Why TraceRoot?
+https://github.com/user-attachments/assets/e6e4bcb9-8415-4dc8-a534-3ed257c98552
 
-- **트레이스만으로는 확장성이 없습니다.**
+## 핵심 기능
 
-  AI 에이전트 시스템이 복잡해질수록 모든 트레이스를 사람이 직접 분석하는 방식은 한계가 있습니다. TraceRoot의 Detectors는 유입되는 트레이스를 선별적으로 분석해 hallucination, 툴 실패, 로직 오류, 안전성 이슈를 자동으로 탐지합니다. 문제를 찾는 데 시간을 쓰는 대신, 문제를 해결하는 데 집중할 수 있습니다.
+### 프로덕션 실패를 검증된 개선으로 전환하세요
 
-- **프로덕션에서 AI 에이전트 시스템을 디버깅하는 일은 고통스럽습니다.**
+프로덕션 실행을 추적하고, 탐지기로 동작을 평가하며, 반복되는 패턴을 개선 신호로 도출합니다. 코딩 에이전트는 traceroot CLI로 신호를 분석하고 로컬에서 코드를 수정한 뒤 오프라인 평가로 변경 사항을 검증합니다. 배포 후에는 새로운 프로덕션 트레이스가 다음 탐지, 신호 분석, 검증으로 이어져 지속적인 개선 루프를 이룹니다.
 
-  Hallucination, 툴 호출 불안정성, 버전 변경 등 다양한 원인으로 발생하는 장애의 root cause를 추적하는 일은 쉽지 않습니다. TraceRoot의 AI는 프로덕션 소스 코드가 실행되는 샌드박스에 연결되어 정확한 실패 지점을 식별하고, GitHub 커밋·PR·오픈 이슈와 교차 분석해 수정용 PR까지 생성합니다.
+| 단계 | 설명 |
+| ---- | ----------- |
+| **[추적](https://traceroot.ai/docs/tracing/get-started)** | 각 모델 호출, 도구 호출, 응답과 함께 입력, 출력, 지연 시간, 비용을 확인하세요. |
+| **[탐지](https://traceroot.ai/docs/detectors/get-started)** | 기대하는 동작을 정의하고, 기준에 미치지 못하는 프로덕션 실행을 자동으로 표시하세요. |
+| **[신호](https://traceroot.ai/docs/signals/introduction)** | 평가 모델의 출력을 클러스터링해 신호를 만듭니다. 백그라운드 코딩 에이전트가 샌드박스에서 트레이스와 연결된 GitHub 코드를 조사해 수정안을 제안합니다. |
+| **[검증](https://traceroot.ai/docs/evals/get-started)** | 데이터셋으로 평가를 실행하고 버전을 비교해 개선 효과를 측정하고 회귀를 발견하세요. |
 
-- **에이전트 개선은 임기응변이 아니라 체계적이어야 합니다.**
+## ⭐ 저장소에 Star를 남겨 주세요
 
-  대부분의 팀은 프로덕션 이슈를 디버깅하고 그냥 넘어갑니다 — 그 과정에서 얻은 교훈은 사라집니다. TraceRoot는 온라인과 오프라인 평가를 하나의 루프로 연결합니다. Detectors가 라이브 트래픽을 평가하고, 확인된 실패는 golden dataset이 되며, 오프라인 eval이 모든 수정을 검증합니다. 릴리스를 거듭할수록 에이전트는 측정 가능한 수준으로 더 견고해지고 성능이 향상됩니다 — 개선이 일회성 대응이 아닌 반복 가능한 프로세스가 됩니다.
-
-- **완전한 오픈소스. 벤더 락인 없음.**
-
-  옵저버빌리티 플랫폼과 AI 디버깅 레이어 모두 오픈소스로 제공됩니다. OpenAI, Anthropic, Gemini, xAI, DeepSeek, OpenRouter, Kimi, GLM 등 모든 모델 프로바이더에 대해 BYOK를 지원합니다.
-
-## TraceRoot에 Star 남기기
-
-TraceRoot가 마음에 드신다면 Star ⭐를 남겨 더 많은 개발자가 발견할 수 있도록 도와주세요.
+traceroot가 마음에 드신다면 Star ⭐를 남겨 더 많은 개발자가 발견할 수 있도록 도와주세요.
 
 <p align="center">
   <a href="https://github.com/traceroot-ai/traceroot">
-    <img src="docs/images/github-star-demo.gif" alt="GitHub에서 TraceRoot 저장소에 Star를 남기는 방법" width="100%">
+    <img src="docs/images/github-star-demo.gif" alt="GitHub에서 traceroot 저장소에 Star를 남기는 방법" width="100%">
   </a>
 </p>
 
-## 시작하기
+## traceroot 설정하기
 
-### TraceRoot Cloud
+첫 트레이스를 [traceroot Cloud](https://app.traceroot.ai) 또는 직접 운영하는 [traceroot 인스턴스](#traceroot-시작하기)로 전송하세요. 명령어 하나를 실행해 코딩 에이전트가 계측을 추가하도록 하거나, SDK를 직접 설정할 수 있습니다.
 
-가장 빠르게 시작하는 방법입니다. [TraceRoot Cloud에 가입하세요](https://app.traceroot.ai)!
+### 코딩 에이전트로 설정하기
 
-### 셀프 호스팅
+<a id="cli-quickstart"></a>
 
-Docker로 로컬에서 실행하세요:
-
-```bash
-git clone https://github.com/traceroot-ai/traceroot.git
-cd traceroot
-cp .env.example .env
-make prod-lite
-```
-
-[localhost:3000](http://localhost:3000)을 여세요. 자세한 내용은 [셀프 호스팅 가이드](https://traceroot.ai/docs/developer/self-hosting)를 참고하세요.
-
-## CLI 빠른 시작
-
-코딩 에이전트와 함께 [TraceRoot CLI](https://github.com/traceroot-ai/traceroot-cli#readme)를 사용하세요.
+추적하려는 저장소의 루트에서 다음을 실행하세요:
 
 ```bash
-npm install -g traceroot-cli
-traceroot login
+npx -y traceroot-cli@latest setup
 ```
 
-## 통합
+Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity 등과 함께 사용할 수 있습니다.
 
-### 네이티브 SDK
+[traceroot CLI](https://github.com/traceroot-ai/traceroot-cli#readme)는 브라우저로 로그인하고(무료 계정도 여기서 만들 수 있습니다), 프로젝트 API 키를 애플리케이션의 env 파일에 기록한 뒤, Claude Code 또는 Codex가 SDK를 추가하도록 하고 첫 트레이스가 도착할 때까지 기다립니다. Node.js 20.12 이상이 필요합니다.
 
-| 언어 | 저장소 |
-| -------- | ---------- |
-| Python | [traceroot-py](https://github.com/traceroot-ai/traceroot-py) |
-| TypeScript | [traceroot-ts](https://github.com/traceroot-ai/traceroot-ts) |
+- 다른 코딩 에이전트를 쓰시나요? setup은 변경 사항을 에이전트가 실행할 작업으로 내보낼 수 있습니다.
+- 셀프 호스팅인가요? `--host`(API 오리진)와 `--auth-host`(웹 앱 오리진)로 setup이 인스턴스를 가리키게 하세요.
 
-<details open>
-<summary>지원하는 프레임워크 및 모델 프로바이더</summary>
+각 단계와 셀프 호스팅, 문제 해결은 [설정 가이드](https://traceroot.ai/docs/tracing/get-started)를 참고하세요.
 
-### 에이전트 프레임워크
+### SDK로 직접 설정하기
 
-| 통합 | 지원 언어 | 설명 |
-| ----------- | -------- | ----------- |
-| [Agno](https://traceroot.ai/docs/integrations/agno) | Python | 에이전트 실행, 툴 호출, multi-step reasoning에 대한 instrumentation을 자동으로 수집합니다. |
-| [AutoGen](https://traceroot.ai/docs/integrations/autogen) | Python | 멀티 에이전트 대화, agent loop, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
-| [Claude Agent SDK](https://traceroot.ai/docs/integrations/claude-agent-sdk) | Python, JS/TS | 에이전트 호출, subagent delegation, 툴 호출, 토큰 사용량에 대한 instrumentation을 자동으로 수집합니다. |
-| [CrewAI](https://traceroot.ai/docs/integrations/crewai) | Python | 멀티 에이전트 협업 워크플로우 및 task execution에 대한 instrumentation을 자동으로 수집합니다. |
-| [DSPy](https://traceroot.ai/docs/integrations/dspy) | Python | 모듈 실행, signature prediction, 내부 LLM 호출에 대한 instrumentation을 자동으로 수집합니다. |
-| [Google ADK](https://traceroot.ai/docs/integrations/google-adk) | Python | 에이전트 실행, 툴 실행, multi-turn agent loop에 대한 instrumentation을 자동으로 수집합니다. |
-| [LangChain & LangGraph](https://traceroot.ai/docs/integrations/langchain) | Python, JS/TS | callback handler를 LangChain 애플리케이션에 전달해 instrumentation을 자동으로 수집합니다. |
-| [LangChain DeepAgents](https://traceroot.ai/docs/integrations/langchain-deepagents) | Python, JS/TS | callback handler를 DeepAgents 파이프라인에 전달해 instrumentation을 자동으로 수집합니다. |
-| [LlamaIndex](https://traceroot.ai/docs/integrations/llamaindex) | Python | RAG 파이프라인, 문서 ingestion, retrieval, LLM synthesis에 대한 instrumentation을 자동으로 수집합니다. |
-| [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | Agent Framework의 내장 OpenTelemetry를 통해 agent 실행, 모델 호출, 툴 실행에 대한 instrumentation을 자동으로 수집합니다. |
-| [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | TraceRoot OTLP exporter를 통한 자동 instrumentation을 지원합니다. |
-| [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 에이전트 실행, 툴 실행, handoff transition에 대한 instrumentation을 자동으로 수집합니다. |
-| [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | pydantic-ai의 네이티브 OpenTelemetry 지원을 통해 에이전트 실행, LLM 호출, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
-| [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 네이티브 OpenTelemetry tracing을 지원합니다. 별도의 `instrumentModules` 설정이 필요하지 않습니다. AI SDK 7은 `@ai-sdk/otel`이 필요하고, AI SDK 6(레거시)은 `experimental_telemetry`를 사용합니다. |
+직접 계측을 설정하고 싶으신가요? **[Python SDK](https://github.com/traceroot-ai/traceroot-py#readme)** 또는 **[TypeScript SDK](https://github.com/traceroot-ai/traceroot-ts#readme)**를 사용하세요. 아래 예제는 TypeScript 애플리케이션에서 모델 호출 한 건의 트레이스를 전송합니다.
 
-### 모델 프로바이더
+<details>
+<summary>최소 TypeScript 예제 실행하기</summary>
 
-| 통합 | 지원 언어 | 설명 |
-| ----------- | -------- | ----------- |
-| [Anthropic](https://traceroot.ai/docs/integrations/anthropic) | Python, JS/TS | Messages API에 대한 instrumentation을 자동으로 수집합니다. |
-| [Google Gemini](https://traceroot.ai/docs/integrations/gemini) | Python | Google GenAI SDK 기반 instrumentation을 자동으로 수집합니다. |
-| [Mistral](https://traceroot.ai/docs/integrations/mistral) | Python | Mistral chat completions, 툴 호출, streaming response에 대한 instrumentation을 자동으로 수집합니다. |
-| [OpenAI](https://traceroot.ai/docs/integrations/openai) | Python, JS/TS | Chat Completions 및 Responses API에 대한 instrumentation을 자동으로 수집합니다. |
-| [OpenRouter](https://traceroot.ai/docs/integrations/openrouter) | Python, JS/TS | OpenAI SDK의 OpenRouter base URL로 호환 tracing을 수집합니다. [Python](./examples/python/openrouter-tool-agent) 및 [TypeScript](./examples/typescript/openrouter) 예제를 참고하세요. |
+Node.js와 npm, traceroot 프로젝트 API 키, OpenAI API 키가 필요합니다. 셀프 호스팅을 사용하는 경우 아래 클라우드 호스트 URL을 인스턴스의 API 오리진(예: `http://localhost:8000`)으로 바꾸세요.
 
-</details>
-
-> 사용하는 프레임워크나 프로바이더가 없나요? [통합을 요청해주세요](https://github.com/traceroot-ai/traceroot/issues).
-
-## TypeScript SDK 빠른 시작
-
-**1. TypeScript 프로젝트에 SDK를 설치하세요:**
+**1. SDK 설치:** TypeScript 프로젝트에서 실행하세요:
 
 ```sh
 npm install @traceroot-ai/traceroot openai
 ```
 
-**2. API 키를 설정하세요:**
+**2. API 키 설정:**
 
 ```bash
 export TRACEROOT_API_KEY="your-project-api-key"
@@ -161,7 +108,7 @@ export TRACEROOT_HOST_URL="https://app.traceroot.ai"
 export OPENAI_API_KEY="your-openai-api-key"
 ```
 
-**3. 에이전트 호출을 추적하세요.** 다음 코드를 `example.ts`로 저장하세요:
+**3. 에이전트 호출 추적:** 다음 코드를 `example.ts`로 저장하세요:
 
 ```typescript
 import OpenAI from 'openai';
@@ -189,7 +136,83 @@ async function main() {
 main().catch(console.error);
 ```
 
-**4. `npx tsx example.ts`로 실행한 뒤**, 프로젝트의 **Traces** 페이지에서 에이전트 실행 기록을 확인하세요. 이 예제는 OpenAI API를 한 번 호출합니다.
+**4. 실행:** `npx tsx example.ts`를 실행한 뒤 프로젝트의 **Traces** 페이지에서 에이전트 실행을 확인하세요. 이 예제는 OpenAI API를 한 번 호출합니다.
+
+</details>
+
+## traceroot 시작하기
+
+### traceroot Cloud
+
+[계정을 만들고](https://app.traceroot.ai) 직접 플랫폼을 운영할 필요 없이 시작하세요.
+
+### 셀프 호스팅
+
+Git, Docker Compose, Make를 설치한 뒤 로컬에서 실행하세요:
+
+```bash
+git clone https://github.com/traceroot-ai/traceroot.git
+cd traceroot
+cp .env.example .env
+make prod-lite
+```
+
+[localhost:3000](http://localhost:3000)을 여세요. 설정과 배포에 관한 자세한 내용은 [셀프 호스팅 가이드](https://traceroot.ai/docs/developer/self-hosting)를 참고하세요.
+
+프로덕션 환경에서는 [Helm 차트](https://github.com/traceroot-ai/traceroot-k8s)로 Kubernetes에 배포하거나, AWS에서는 인프라를 프로비저닝하고 차트까지 설치해 주는 [Terraform 모듈](https://github.com/traceroot-ai/traceroot-terraform-aws)을 사용하세요.
+
+## 통합
+
+### 네이티브 SDK
+
+| 언어 | 저장소 |
+| -------- | ---------- |
+| Python | [traceroot-py](https://github.com/traceroot-ai/traceroot-py) |
+| TypeScript | [traceroot-ts](https://github.com/traceroot-ai/traceroot-ts) |
+
+<details open>
+<summary>지원하는 프레임워크, 모델 프로바이더 및 코딩 에이전트</summary>
+
+### 에이전트 프레임워크
+
+| 통합 | 지원 언어 | 설명 |
+| ----------- | -------- | ----------- |
+| [Agno](https://traceroot.ai/docs/integrations/agno) | Python | 에이전트 실행, 툴 호출, multi-step reasoning에 대한 instrumentation을 자동으로 수집합니다. |
+| [AutoGen](https://traceroot.ai/docs/integrations/autogen) | Python | 멀티 에이전트 대화, agent loop, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
+| [Claude Agent SDK](https://traceroot.ai/docs/integrations/claude-agent-sdk) | Python, JS/TS | 에이전트 호출, subagent delegation, 툴 호출, 토큰 사용량에 대한 instrumentation을 자동으로 수집합니다. |
+| [CrewAI](https://traceroot.ai/docs/integrations/crewai) | Python | 멀티 에이전트 협업 워크플로우 및 task execution에 대한 instrumentation을 자동으로 수집합니다. |
+| [DSPy](https://traceroot.ai/docs/integrations/dspy) | Python | 모듈 실행, signature prediction, 내부 LLM 호출에 대한 instrumentation을 자동으로 수집합니다. |
+| [Google ADK](https://traceroot.ai/docs/integrations/google-adk) | Python | 에이전트 실행, 툴 실행, multi-turn agent loop에 대한 instrumentation을 자동으로 수집합니다. |
+| [LangChain & LangGraph](https://traceroot.ai/docs/integrations/langchain) | Python, JS/TS | callback handler를 LangChain 애플리케이션에 전달해 instrumentation을 자동으로 수집합니다. |
+| [LangChain DeepAgents](https://traceroot.ai/docs/integrations/langchain-deepagents) | Python, JS/TS | callback handler를 DeepAgents 파이프라인에 전달해 instrumentation을 자동으로 수집합니다. |
+| [LlamaIndex](https://traceroot.ai/docs/integrations/llamaindex) | Python | RAG 파이프라인, 문서 ingestion, retrieval, LLM synthesis에 대한 instrumentation을 자동으로 수집합니다. |
+| [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | Agent Framework의 내장 OpenTelemetry를 통해 agent 실행, 모델 호출, 툴 실행에 대한 instrumentation을 자동으로 수집합니다. |
+| [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | traceroot OTLP exporter를 통한 자동 instrumentation을 지원합니다. |
+| [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 에이전트 실행, 툴 실행, handoff transition에 대한 instrumentation을 자동으로 수집합니다. |
+| [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | pydantic-ai의 네이티브 OpenTelemetry 지원을 통해 에이전트 실행, LLM 호출, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
+| [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 네이티브 OpenTelemetry tracing을 지원합니다. 별도의 `instrumentModules` 설정이 필요하지 않습니다. AI SDK 7은 `@ai-sdk/otel`이 필요하고, AI SDK 6(레거시)은 `experimental_telemetry`를 사용합니다. |
+
+### 모델 프로바이더
+
+| 통합 | 지원 언어 | 설명 |
+| ----------- | -------- | ----------- |
+| [Anthropic](https://traceroot.ai/docs/integrations/anthropic) | Python, JS/TS | Messages API에 대한 instrumentation을 자동으로 수집합니다. |
+| [Google Gemini](https://traceroot.ai/docs/integrations/gemini) | Python | Google GenAI SDK 기반 instrumentation을 자동으로 수집합니다. |
+| [Mistral](https://traceroot.ai/docs/integrations/mistral) | Python | Mistral chat completions, 툴 호출, streaming response에 대한 instrumentation을 자동으로 수집합니다. |
+| [OpenAI](https://traceroot.ai/docs/integrations/openai) | Python, JS/TS | Chat Completions 및 Responses API에 대한 instrumentation을 자동으로 수집합니다. |
+| [OpenRouter](https://traceroot.ai/docs/integrations/openrouter) | Python, JS/TS | OpenAI SDK의 OpenRouter base URL로 호환 tracing을 수집합니다. [Python](./examples/python/openrouter-tool-agent) 및 [TypeScript](./examples/typescript/openrouter) 예제를 참고하세요. |
+
+### 코딩 에이전트
+
+| 통합 | 지원 언어 | 설명 |
+| ----------- | -------- | ----------- |
+| [Claude Code](https://traceroot.ai/docs/integrations/claude-code) | 플러그인 | traceroot 플러그인으로 Claude Code의 요청, 툴 호출, subagent, 토큰 사용량을 수집합니다. |
+| [Codex](https://traceroot.ai/docs/integrations/codex) | 플러그인 | traceroot 플러그인으로 Codex의 turn, 툴 호출, subagent, 토큰 사용량을 실시간으로 수집합니다. |
+| [pi CLI](https://traceroot.ai/docs/integrations/pi-cli) | Extension | traceroot extension으로 대화형 pi CLI 세션의 turn, 툴 호출, 토큰 사용량을 수집합니다. |
+
+</details>
+
+> 사용하는 프레임워크나 프로바이더가 없나요? [통합을 요청해주세요](https://github.com/traceroot-ai/traceroot/issues).
 
 ## Security & Privacy
 
@@ -205,7 +228,7 @@ main().catch(console.error);
 
 ## License
 
-TraceRoot는 `ee` 디렉터리 외부의 코드에 [Apache 2.0](LICENSE) 라이선스를 적용합니다. `ee` 디렉터리에는 [Enterprise 라이선스](ee/LICENSE)가 적용됩니다.
+traceroot는 `ee` 디렉터리 외부의 코드에 [Apache 2.0](LICENSE) 라이선스를 적용합니다. `ee` 디렉터리에는 [Enterprise 라이선스](ee/LICENSE)가 적용됩니다.
 
 ## Star History
 
@@ -223,13 +246,13 @@ TraceRoot는 `ee` 디렉터리 외부의 코드에 [Apache 2.0](LICENSE) 라이�
 
 <p align="center">
 <a href="https://github.com/traceroot-ai/traceroot/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=traceroot-ai/traceroot" alt="TraceRoot 기여자" />
+  <img src="https://contrib.rocks/image?repo=traceroot-ai/traceroot" alt="traceroot 기여자" />
 </a>
 </p>
 
 <br>
 
-<p align="center">⭐ <b>GitHub에서 Star를 눌러</b> TraceRoot를 응원해 주세요!</p>
+<p align="center">⭐ <b>GitHub에서 Star를 눌러</b> traceroot를 응원해 주세요!</p>
 
 <!-- Links -->
 [discord-image]: https://img.shields.io/discord/1395844148568920114?logo=discord&labelColor=%235462eb&logoColor=%23f5f5f5&color=%235462eb

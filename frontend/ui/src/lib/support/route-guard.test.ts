@@ -100,6 +100,11 @@ describe("support policy", () => {
       ["/api/workspaces/w/model-providers/p", "PATCH"],
       ["/api/workspaces/w/model-providers/p", "DELETE"],
       ["/api/workspaces/w/model-providers", "POST"],
+      // Connecting an assistant hands a project's data to another system.
+      ["/api/oauth/select-project", "POST"],
+      ["/api/oauth/select-project", "GET"],
+      ["/api/oauth/connections", "GET"],
+      ["/api/oauth/connections/c1", "DELETE"],
     ])
       expect(impersonationDenial(path, method, role)).toBeTruthy();
   });
@@ -187,7 +192,10 @@ describe("support policy", () => {
           if (
             /^(auth|internal|public|cli|support)\//.test(relative) ||
             relative === "billing/webhook/route.ts" ||
-            relative === "health/route.ts"
+            relative === "email/unsubscribe/route.ts" || // token-authenticated, reached from email links
+            relative === "health/route.ts" ||
+            // Browsers post policy violation reports without the session.
+            relative === "csp-report/route.ts"
           )
             continue;
           const source = readFileSync(path, "utf8");

@@ -17,13 +17,16 @@ import {
   detectorModelProblem,
   listWorkspaceModels,
 } from "@traceroot/core";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { z } from "zod";
-import { isPrismaKnownError, prismaErrorTarget } from "@/lib/eval/prisma-errors";
+import { isNameCollision, isPrismaKnownError } from "@/lib/eval/prisma-errors";
+import { captureDetectorCreated, type CreatedDetector } from "@/lib/detector-created-event";
 import {
   DEFAULT_DETECTOR_SAMPLE_RATE,
   DETECTOR_TEMPLATES,
   getTemplate,
 } from "@/features/detectors/templates";
+import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
 import { writeAudit, type AuditEntry } from "./audit";
 import { requireProjectMember } from "./project-access";
@@ -54,11 +57,26 @@ const sampleRateSchema = z
 // Validated against the trigger-field registry — an unknown field or
 // operator would be stored fine but never match at evaluation time,
 // silently disabling the detector.
-const triggerConditionsSchema = z.unknown().superRefine((value, ctx) => {
-  if (value === undefined) return;
-  const error = validateTriggerConditions(value);
-  if (error) ctx.addIssue({ code: "custom", message: error });
-});
+// .optional(): zod 4.4+ rejects a missing key on a bare z.unknown() field.
+const triggerConditionsSchema = z
+  .unknown()
+  .superRefine((value, ctx) => {
+    if (value === undefined) return;
+    const error = validateTriggerConditions(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  })
+  .optional();
+
+// Validated against the types the detection worker builds: an unknown type
+// would be screened as a string and a repeated name would keep only the last
+// declaration, so both are refused here rather than stored.
+const outputSchemaSchema = z
+  .array(z.unknown(), "outputSchema must be an array")
+  .superRefine((value, ctx) => {
+    const error = validateOutputSchema(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  })
+  .optional();
 
 // Templates whose canonical instructions a caller may adopt by omitting
 // prompt. Derived from the template data so the set cannot drift; blank is
@@ -75,7 +93,7 @@ const inputSchema = z
     template: nonEmptyString("template"),
     prompt: nonEmptyString("prompt").optional(),
     sampleRate: sampleRateSchema.optional(),
-    outputSchema: z.array(z.unknown(), "outputSchema must be an array").optional(),
+    outputSchema: outputSchemaSchema,
     triggerConditions: triggerConditionsSchema,
     detectionSource: z
       .union(
@@ -86,6 +104,7 @@ const inputSchema = z
     detectionModel: z.string().nullable().optional(),
     detectionProvider: z.string().nullable().optional(),
     enableRca: z.boolean("enableRca must be a boolean").optional(),
+    enableSignals: z.boolean("enableSignals must be a boolean").optional(),
     enabled: z.boolean("enabled must be a boolean").optional(),
   })
   .superRefine((value, ctx) => {
@@ -101,6 +120,7 @@ const inputSchema = z
 type TxOutcome = Promise<{
   result: ServiceResult<DetectorCreated>;
   audit?: AuditEntry;
+  created?: CreatedDetector;
 }>;
 
 export async function createDetector(input: {
@@ -116,6 +136,7 @@ export async function createDetector(input: {
   detectionModel?: string | null;
   detectionProvider?: string | null;
   enableRca?: boolean;
+  enableSignals?: boolean;
   enabled?: boolean;
   provenance: Provenance;
 }): Promise<ServiceResult<DetectorCreated>> {
@@ -162,7 +183,7 @@ export async function createDetector(input: {
           result: { ok: false, status: 400, error: parsed.error.issues[0].message },
         };
       }
-      const { name, template, detectionSource, enableRca, enabled } = parsed.data;
+      const { name, template, detectionSource, enableRca, enableSignals, enabled } = parsed.data;
       let prompt = parsed.data.prompt;
       let outputSchema = parsed.data.outputSchema;
       if (prompt === undefined) {
@@ -200,7 +221,7 @@ export async function createDetector(input: {
       // findFirst is the fast path; uq_detector_project_name is the backstop
       // that makes the idempotency atomic under concurrency.
       const existing = await tx.detector.findFirst({
-        where: { projectId: input.projectId, name },
+        where: { projectId: input.projectId, name, ...USER_DETECTOR_WHERE },
         select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
       });
       if (existing) {
@@ -217,6 +238,8 @@ export async function createDetector(input: {
           sampleRate: resolvedSampleRate,
           enabled: resolvedEnabled,
           enableRca: enableRca ?? true,
+          // signalsEnabledAt defaults to now: a new detector groups from its first hit.
+          enableSignals: enableSignals ?? true,
           detectionModel: parsed.data.detectionModel || null,
           detectionProvider: parsed.data.detectionProvider || null,
           detectionSource: detectionSource ?? null,
@@ -244,25 +267,47 @@ export async function createDetector(input: {
           transport: input.provenance.transport,
           agentSessionId: input.provenance.agentSessionId ?? null,
         },
+        created: {
+          projectId: input.projectId,
+          workspaceId: project.workspaceId,
+          template,
+          prompt,
+          detectionSource: detectionSource ?? null,
+          detectionModel: parsed.data.detectionModel || null,
+          triggerConditions,
+          sampleRate: resolvedSampleRate,
+          enabled: resolvedEnabled,
+          enableRca: enableRca ?? true,
+          enableSignals: enableSignals ?? true,
+        },
       };
     });
   } catch (e) {
     if (!isPrismaKnownError(e, "P2002")) throw e;
-    // A concurrent identical create won the race on the unique index.
-    // Postgres aborts the losing transaction, so re-read after rollback and
-    // answer idempotently, exactly as the fast path would have. The create
-    // only ran after validation, so the parsed name is the raw input name.
+    // The unique name index refused the create: either a concurrent
+    // identical create won the race, or a Loop's hidden detector holds the
+    // name. Postgres aborts the losing transaction, so re-read after
+    // rollback; a user detector found here is the race, answered
+    // idempotently as the fast path would have. The create only ran after
+    // validation, so the parsed name is the raw input name.
     const raced = await prisma.detector.findFirst({
-      where: { projectId: input.projectId, name: input.name },
+      where: { projectId: input.projectId, name: input.name, ...USER_DETECTOR_WHERE },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
-    if (!raced) throw e;
-    return { ok: true, created: false, data: raced };
+    if (raced) return { ok: true, created: false, data: raced };
+    // No user detector holds the name, yet the name index refused it: a
+    // Loop's hidden detector holds it. That detector is never handed back as
+    // the caller's, so the name is simply taken.
+    if (isNameCollision(e)) return DETECTOR_NAME_TAKEN;
+    throw e;
   }
 
-  const { result, audit } = outcome;
+  const { result, audit, created } = outcome;
   if (audit) {
     await writeAudit(prisma, audit);
+    // Only a detector this call created: a retry answered with the existing one,
+    // a lost name race and a refused request all return without an audit entry.
+    if (created) captureDetectorCreated(audit.actorUserId, audit.transport, created);
   }
   return result;
 }
@@ -275,10 +320,11 @@ const detectionSourceMessage = 'detectionSource must be "system" or "byok"';
 const patchSchema = z.object({
   name: nonEmptyString("name").optional(),
   prompt: nonEmptyString("prompt").optional(),
-  outputSchema: z.array(z.unknown(), "outputSchema must be an array").optional(),
+  outputSchema: outputSchemaSchema,
   sampleRate: sampleRateSchema.optional(),
   enabled: z.boolean("enabled must be a boolean").optional(),
   enableRca: z.boolean("enableRca must be a boolean").optional(),
+  enableSignals: z.boolean("enableSignals must be a boolean").optional(),
   triggerConditions: triggerConditionsSchema,
   detectionModel: z.string("detectionModel must be a string").nullable().optional(),
   detectionProvider: z.string("detectionProvider must be a string").nullable().optional(),
@@ -298,6 +344,7 @@ export interface DetectorPatch {
   sampleRate?: number;
   enabled?: boolean;
   enableRca?: boolean;
+  enableSignals?: boolean;
   triggerConditions?: unknown[];
   detectionModel?: string | null;
   detectionProvider?: string | null;
@@ -313,16 +360,6 @@ const DETECTOR_NAME_TAKEN = {
   status: 409,
   error: "A detector with this name already exists",
 } as const;
-
-/**
- * Whether a P2002 is the per-project name index. The trigger upsert can raise
- * its own P2002 (racing a concurrent first insert on the trigger's
- * detector-id key) even when the patch carries a name, so discriminate by
- * the violated constraint: Prisma reports it as the index name or as the
- * (projectId, name) fields, and only the name index mentions "name".
- */
-const isNameCollision = (e: unknown) =>
-  isPrismaKnownError(e, "P2002") && prismaErrorTarget(e).includes("name");
 
 /**
  * Partially update a detector for a MEMBER of its project. Trigger conditions
@@ -362,7 +399,11 @@ export async function updateDetector(input: {
       }
 
       const existing = await tx.detector.findFirst({
-        where: { id: input.detectorId, projectId: input.projectId },
+        where: {
+          id: input.detectorId,
+          projectId: input.projectId,
+          ...USER_DETECTOR_WHERE,
+        },
         include: { trigger: true },
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
@@ -378,6 +419,9 @@ export async function updateDetector(input: {
         where: { id: existing.id },
         data: {
           ...(columns as Omit<typeof columns, "outputSchema"> & { outputSchema?: object }),
+          // Turning signals on groups hits from now on, never the ones detected
+          // while it was off.
+          ...(columns.enableSignals === true ? { signalsEnabledAt: new Date() } : {}),
           ...(conditions === undefined
             ? {}
             : conditions.length > 0
@@ -411,6 +455,8 @@ export async function updateDetector(input: {
   } catch (e) {
     // Deleted concurrently between the scoped read and the write.
     if (isPrismaKnownError(e, "P2025")) return DETECTOR_NOT_FOUND;
+    // The trigger upsert can raise its own P2002 (racing a concurrent first
+    // insert on the trigger's detector-id key), so only the name index counts.
     if (isNameCollision(e)) return DETECTOR_NAME_TAKEN;
     throw e;
   }
@@ -439,7 +485,11 @@ export async function deleteDetector(input: {
       if (!access.ok) return { result: access };
 
       const existing = await tx.detector.findFirst({
-        where: { id: input.detectorId, projectId: input.projectId },
+        where: {
+          id: input.detectorId,
+          projectId: input.projectId,
+          ...USER_DETECTOR_WHERE,
+        },
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
 

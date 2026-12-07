@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from pydantic import ValidationError
+from pydantic.experimental.missing_sentinel import MISSING
 
 from rest.rate_limit import (
     BUCKET_WRITE,
@@ -50,7 +51,7 @@ from rest.schemas.public_write import (
     UpdateAlertResponse,
 )
 
-router = APIRouter(prefix="/public", tags=["Alerts (Public)"])
+router = APIRouter(prefix="/public", tags=["Alerts"])
 
 
 def _renotify_body(renotify: AlertRenotifyRequest) -> dict[str, Any]:
@@ -157,6 +158,8 @@ async def create_alert(
     # An unset no-data mode stays out of the body entirely: the write service
     # reads absent as "take the column default", which is what a caller that
     # said nothing about gaps expects.
+    if payload.channels is not MISSING:
+        body["channels"] = payload.channels.model_dump()
     if payload.no_data_mode is not None:
         body["noDataMode"] = payload.no_data_mode
     data = await _send_internal_write("POST", "/api/internal/write/alerts", body)

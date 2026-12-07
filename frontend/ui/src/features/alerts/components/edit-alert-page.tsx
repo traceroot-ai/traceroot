@@ -1,8 +1,10 @@
 "use client";
 
+import { hasOutstandingAlertPage } from "@traceroot/core";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
+import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { AlertForm, type AlertDraft } from "./alert-form";
 import { isAlertGone, useAlert, type AlertRecord } from "../hooks/use-alerts";
 
@@ -20,6 +22,7 @@ function toDraft(alert: AlertRecord): AlertDraft {
     operator: alert.thresholdOperator,
     threshold: String(alert.threshold),
     window: alert.window,
+    noDataMode: alert.noDataMode,
     renotify: alert.renotify,
     name: alert.name,
   };
@@ -31,7 +34,7 @@ function toDraft(alert: AlertRecord): AlertDraft {
  * metric the user is not editing.
  */
 export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
-  const listHref = `/projects/${projectId}/alerts`;
+  const listHref = useListReturnHref(`alerts:${projectId}`, `/projects/${projectId}/alerts`);
   const { data: alert, isPending, error } = useAlert(projectId, alertId);
 
   return (
@@ -39,11 +42,7 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
       <ProjectBreadcrumb projectId={projectId} />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <PageBackHeader
-          backHref={listHref}
-          backLabel="Alerts"
-          title={alert ? `Edit Alert - ${alert.name}` : "Edit Alert"}
-        />
+        <PageBackHeader backHref={listHref} backLabel="Alerts" title={alert?.name ?? "Alert"} />
 
         <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
           {isPending ? (
@@ -53,7 +52,7 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
           ) : error ? (
             <div className="flex h-64 flex-col items-center justify-center gap-3">
               <p className="text-[13px] text-destructive">
-                {isAlertGone(error) ? "Alert not found" : "Alert could not be edited"}
+                {isAlertGone(error) ? "Alert not found" : "Alert could not be loaded"}
               </p>
               <p className="max-w-md text-center text-[12px] text-muted-foreground">
                 {isAlertGone(error)
@@ -67,6 +66,8 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
               projectId={projectId}
               alertId={alertId}
               initialDraft={toDraft(alert)}
+              initialChannels={alert.channels}
+              hasOpenPage={hasOutstandingAlertPage(alert)}
             />
           )}
         </div>

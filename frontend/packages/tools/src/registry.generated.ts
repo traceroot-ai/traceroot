@@ -16,10 +16,27 @@ export const REGISTRY: readonly RegistryEntry[] = [
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
         },
+        channels: {
+          additionalProperties: false,
+          description: "Delivery channels; omitted on create uses Slack only",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
+        },
         filters: {
           description: "Row predicates the measure is evaluated over",
           items: {
             additionalProperties: false,
+            description: "A row predicate an alert's measure is evaluated over.",
             properties: {
               field: {
                 description: "A span field, e.g. model_name or metadata",
@@ -103,6 +120,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
@@ -327,11 +345,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
                         type: "string",
                       },
                       op: {
-                        enum: ["=", "contains", ">", ">=", "<", "<="],
+                        enum: ["=", "contains", "in", ">", ">=", "<", "<="],
                         type: "string",
                       },
                       value: {
-                        type: ["string", "number"],
+                        type: ["string", "number", "array"],
                         anyOf: [
                           {
                             minLength: 1,
@@ -339,6 +357,15 @@ export const REGISTRY: readonly RegistryEntry[] = [
                           },
                           {
                             type: "number",
+                          },
+                          {
+                            items: {
+                              minLength: 1,
+                              type: "string",
+                            },
+                            maxItems: 100,
+                            minItems: 1,
+                            type: "array",
                           },
                         ],
                       },
@@ -443,11 +470,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
                         type: "string",
                       },
                       op: {
-                        enum: ["=", "contains", ">", ">=", "<", "<="],
+                        enum: ["=", "contains", "in", ">", ">=", "<", "<="],
                         type: "string",
                       },
                       value: {
-                        type: ["string", "number"],
+                        type: ["string", "number", "array"],
                         anyOf: [
                           {
                             minLength: 1,
@@ -455,6 +482,15 @@ export const REGISTRY: readonly RegistryEntry[] = [
                           },
                           {
                             type: "number",
+                          },
+                          {
+                            items: {
+                              minLength: 1,
+                              type: "string",
+                            },
+                            maxItems: 100,
+                            minItems: 1,
+                            type: "array",
                           },
                         ],
                       },
@@ -1094,7 +1130,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "get_session",
     description:
-      "Fetch one session with all its traces (ids, names, status, I/O summaries). Use before deep-diving individual traces of a conversation.",
+      "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
     method: "get",
     path: "/api/v1/public/sessions/{session_id}",
     inputSchema: {
@@ -1120,6 +1156,28 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
       },
       required: ["session_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_signal",
+    description:
+      "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals — never guess an id.",
+    method: "get",
+    path: "/api/v1/public/signals/{signal_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        signal_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["signal_id"],
       additionalProperties: false,
     },
   },
@@ -1583,6 +1641,48 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "list_signals",
+    description:
+      "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
+    method: "get",
+    path: "/api/v1/public/signals",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        status: {
+          enum: ["open", "resolved", "dismissed"],
+          type: "string",
+          description: "Only signals with this status",
+        },
+        detector_id: {
+          type: "string",
+          description: "Only signals of this detector",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_trace_filter_values",
     description:
       "Discover the current values of a categorical trace filter field (e.g. model_name, environment) for the project — use before filtering the trace list by that field.",
@@ -1671,6 +1771,27 @@ export const REGISTRY: readonly RegistryEntry[] = [
                   },
                   op: {
                     enum: ["eq", "contains"],
+                    type: "string",
+                  },
+                  value: {
+                    maxLength: 1024,
+                    minLength: 1,
+                    type: "string",
+                  },
+                },
+                required: ["field", "op", "value"],
+                type: "object",
+              },
+              {
+                additionalProperties: false,
+                properties: {
+                  field: {
+                    const: "signal_id",
+                    title: "Signal ID",
+                    type: "string",
+                  },
+                  op: {
+                    enum: ["eq"],
                     type: "string",
                   },
                   value: {
@@ -1967,7 +2088,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "run_sql",
     description:
-      "Run one read-only SQL query over the project's own spans and traces and return the rows. Use get_sql_schema first to see the columns available; the query may only read the curated spans and traces tables, and results are capped and may be truncated.",
+      "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
     method: "post",
     path: "/api/v1/public/sql",
     inputSchema: {
@@ -2006,11 +2127,12 @@ export const REGISTRY: readonly RegistryEntry[] = [
       minRole: "VIEWER",
       tenancy: "project",
     },
+    readOnly: true,
   },
   {
     name: "run_widget_query",
     description:
-      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes the same spec shape as create_widget (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
     method: "post",
     path: "/api/v1/public/widgets/query",
     inputSchema: {
@@ -2068,11 +2190,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
                     type: "string",
                   },
                   op: {
-                    enum: ["=", "contains", ">", ">=", "<", "<="],
+                    enum: ["=", "contains", "in", ">", ">=", "<", "<="],
                     type: "string",
                   },
                   value: {
-                    type: ["string", "number"],
+                    type: ["string", "number", "array"],
                     anyOf: [
                       {
                         minLength: 1,
@@ -2080,6 +2202,15 @@ export const REGISTRY: readonly RegistryEntry[] = [
                       },
                       {
                         type: "number",
+                      },
+                      {
+                        items: {
+                          minLength: 1,
+                          type: "string",
+                        },
+                        maxItems: 100,
+                        minItems: 1,
+                        type: "array",
                       },
                     ],
                   },
@@ -2138,6 +2269,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
       minRole: "VIEWER",
       tenancy: "project",
     },
+    readOnly: true,
   },
   {
     name: "set_alert_status",
@@ -2170,9 +2302,55 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "set_signal_status",
+    description:
+      "Resolve or reopen a signal. Resolving needs a reason (fixed_elsewhere, fixed_by_pr, already_fixed_before, other); 'other' also needs a note. A resolved signal opens again by itself when its detector finds the problem in a trace that started after the resolve. Dismissing is not possible here: a dismissed signal never reopens, so a person dismisses in the web app. Send expected_status to refuse the change when the status changed since you read it (a conflict). Setting the current status changes nothing.",
+    method: "patch",
+    path: "/api/v1/public/signals/{signal_id}/status",
+    inputSchema: {
+      type: "object",
+      properties: {
+        signal_id: {
+          type: "string",
+        },
+        expected_status: {
+          description:
+            "The status the caller last read. When the signal's current status differs, nothing is written and the answer is a 409.",
+          enum: ["open", "resolved", "dismissed"],
+          type: "string",
+        },
+        note: {
+          description: 'A free-text note; required when reason is "other"',
+          maxLength: 4000,
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+        },
+        reason: {
+          description: 'Why the signal is resolved; required when status is "resolved"',
+          enum: ["fixed_elsewhere", "fixed_by_pr", "already_fixed_before", "other"],
+          type: "string",
+        },
+        status: {
+          enum: ["resolved", "open"],
+          type: "string",
+        },
+      },
+      required: ["signal_id", "project_id", "status"],
+      additionalProperties: false,
+    },
+    bodyParams: ["expected_status", "note", "project_id", "reason", "status"],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
     name: "update_alert",
     description:
-      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field (everything but name) resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
+      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode, channels. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
     method: "patch",
     path: "/api/v1/public/alerts/{alert_id}",
     inputSchema: {
@@ -2185,10 +2363,27 @@ export const REGISTRY: readonly RegistryEntry[] = [
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
         },
+        channels: {
+          additionalProperties: false,
+          description: "Replace the alert's delivery channels",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
+        },
         filters: {
           description: "Row predicates the measure is evaluated over",
           items: {
             additionalProperties: false,
+            description: "A row predicate an alert's measure is evaluated over.",
             properties: {
               field: {
                 description: "A span field, e.g. model_name or metadata",
@@ -2262,6 +2457,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
@@ -2495,11 +2691,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
                         type: "string",
                       },
                       op: {
-                        enum: ["=", "contains", ">", ">=", "<", "<="],
+                        enum: ["=", "contains", "in", ">", ">=", "<", "<="],
                         type: "string",
                       },
                       value: {
-                        type: ["string", "number"],
+                        type: ["string", "number", "array"],
                         anyOf: [
                           {
                             minLength: 1,
@@ -2507,6 +2703,15 @@ export const REGISTRY: readonly RegistryEntry[] = [
                           },
                           {
                             type: "number",
+                          },
+                          {
+                            items: {
+                              minLength: 1,
+                              type: "string",
+                            },
+                            maxItems: 100,
+                            minItems: 1,
+                            type: "array",
                           },
                         ],
                       },
@@ -2611,11 +2816,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
                         type: "string",
                       },
                       op: {
-                        enum: ["=", "contains", ">", ">=", "<", "<="],
+                        enum: ["=", "contains", "in", ">", ">=", "<", "<="],
                         type: "string",
                       },
                       value: {
-                        type: ["string", "number"],
+                        type: ["string", "number", "array"],
                         anyOf: [
                           {
                             minLength: 1,
@@ -2623,6 +2828,15 @@ export const REGISTRY: readonly RegistryEntry[] = [
                           },
                           {
                             type: "number",
+                          },
+                          {
+                            items: {
+                              minLength: 1,
+                              type: "string",
+                            },
+                            maxItems: 100,
+                            minItems: 1,
+                            type: "array",
                           },
                         ],
                       },

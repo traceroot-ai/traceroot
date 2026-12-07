@@ -1,5 +1,5 @@
 /**
- * Shared API types for TraceRoot UI
+ * Shared API types for traceroot UI
  */
 
 import type { Role, SpanKind, SpanStatus } from "@traceroot/core";
@@ -18,6 +18,7 @@ export interface UsageStats {
   ai?: AIUsageData;
   rca?: RcaUsageData;
   detector?: DetectorUsageData;
+  loop?: LoopUsageData;
 }
 
 // Workspace types
@@ -25,16 +26,24 @@ export interface Workspace {
   id: string;
   name: string;
   role: Role;
+  // Public demo: new memberships are VIEWER; existing members retain their roles.
+  // It is not one of the user's own workspaces.
+  is_demo?: boolean;
   member_count?: number;
   project_count?: number;
   create_time: string;
   update_time?: string;
+  last_ingested_at?: string | null;
+  // Effective read window, including when billing details are hidden. Null means unlimited.
+  retention_days?: number | null;
   // Billing fields
   billingPlan?: string;
   billingCustomerId?: string | null;
   billingSubscriptionId?: string | null;
   billingStatus?: string | null;
   currentUsage?: UsageStats | null;
+  /** True when the Free plan has used up its Loop runs. */
+  loopBlocked?: boolean;
 }
 
 export interface WorkspaceWithProjects extends Workspace {
@@ -56,6 +65,7 @@ export interface Project {
   delete_time?: string | null;
   create_time: string;
   update_time?: string;
+  last_ingested_at?: string | null;
 }
 
 // Member types
@@ -344,6 +354,18 @@ export interface DetectorUsageData {
   systemInputTokens: number;
   systemOutputTokens: number;
   byModel: AIUsageByModel[];
+  lastReportedUnits?: number;
+  lastReportedPeriodStart?: string | null;
+}
+
+// Loop run usage (nested in UsageStats.loop). Same shape and rules as detector scans:
+// runsUsed counts runs in which the agent replied (BYOK + system); the Free plan caps it.
+export interface LoopUsageData {
+  runsUsed: number;
+  systemTokenCost: number;
+  systemInputTokens: number;
+  systemOutputTokens: number;
+  byModel?: AIUsageByModel[];
   lastReportedUnits?: number;
   lastReportedPeriodStart?: string | null;
 }

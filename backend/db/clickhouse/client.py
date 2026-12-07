@@ -82,7 +82,9 @@ class ClickHouseClient:
         Args:
             traces (list[dict[str, Any]]): Trace records; an optional
                 "source" field distinguishes detector self-traces from
-                customer traffic and defaults to "user".
+                customer traffic and defaults to "user". An optional
+                "ch_update_time" field sets the record's ReplacingMergeTree
+                version; it defaults to the insert time.
         """
         if not traces:
             return
@@ -105,7 +107,7 @@ class ClickHouseClient:
                     t.get("output"),
                     t.get("metadata"),
                     now,  # ch_create_time
-                    now,  # ch_update_time
+                    t.get("ch_update_time") or now,  # ch_update_time
                     t.get("environment"),
                     1 if t.get("is_evaluation") else 0,
                 ]
@@ -134,13 +136,68 @@ class ClickHouseClient:
             ],
         )
 
+    def insert_signal_assignments(self, rows: list[dict[str, Any]]) -> None:
+        """Insert signal assignment rows (the query copy of Postgres signal_hits).
+
+        Args:
+            rows (list[dict[str, Any]]): One dict per hit with project_id,
+                detector_id, run_id, trace_id, signal_id, embedding (list of
+                floats, empty when the hit has none), score and
+                criteria_version (either may be None), and assigned_at (an
+                aware datetime).
+        """
+        if not rows:
+            return
+        columns = [
+            "project_id",
+            "detector_id",
+            "run_id",
+            "trace_id",
+            "signal_id",
+            "embedding",
+            "score",
+            "criteria_version",
+            "assigned_at",
+        ]
+        self._client.insert(
+            "signal_assignments",
+            [[r[c] for c in columns] for r in rows],
+            column_names=columns,
+        )
+
+    def delete_given_up_signal_assignments(self, project_id: str, run_ids: list[str]) -> None:
+        """Delete the give-up rows (empty ``signal_id``) of these runs, so the
+        signal assignment worker reads the hits as waiting again.
+
+        Args:
+            project_id (str): Project of the runs.
+            run_ids (list[str]): Runs whose give-up rows are deleted; rows that
+                place a hit in a signal are never touched.
+        """
+        if not run_ids:
+            return
+        self._client.command(
+            """
+            DELETE FROM signal_assignments
+            WHERE project_id = {project_id:String}
+              AND signal_id = ''
+              AND run_id IN {run_ids:Array(String)}
+            """,
+            parameters={"project_id": project_id, "run_ids": run_ids},
+            # Wait until the rows are gone on every replica before returning,
+            # so a hit is waiting again by the time the sweeper reads it.
+            settings={"lightweight_deletes_sync": 2},
+        )
+
     def insert_spans_batch(self, spans: list[dict[str, Any]]) -> None:
         """Insert multiple span records.
 
         Args:
             spans (list[dict[str, Any]]): Span records; an optional
                 "source" field distinguishes detector self-traces from
-                customer traffic and defaults to "user".
+                customer traffic and defaults to "user". An optional
+                "ch_update_time" field sets the record's ReplacingMergeTree
+                version; it defaults to the insert time.
         """
         if not spans:
             return
@@ -175,7 +232,7 @@ class ClickHouseClient:
                     s.get("git_source_line"),
                     s.get("git_source_function"),
                     now,  # ch_create_time
-                    now,  # ch_update_time
+                    s.get("ch_update_time") or now,  # ch_update_time
                     s.get("environment"),
                     1 if s.get("is_evaluation") else 0,
                 ]
@@ -256,6 +313,17 @@ class ClickHouseClient:
         # lower the configured cap rather than pass a per-query override.
         merged = {**(settings or {}), **self._default_settings}
         return self._client.query(query, parameters=parameters, settings=merged or None)
+
+    def command(self, sql: str, parameters: dict[str, Any] | None = None) -> None:
+        """Run a statement that returns no rows, such as ``ALTER TABLE ... DELETE``.
+
+        Args:
+            sql (str): SQL text, optionally with ``{name:Type}`` server-side
+                parameter bindings.
+            parameters (dict[str, Any] | None): Values for the server-side
+                bindings.
+        """
+        self._client.command(sql, parameters=parameters)
 
     def close(self) -> None:
         """Close the client connection."""

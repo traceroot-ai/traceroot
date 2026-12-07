@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { PageHeader } from "@/components/layout/page-header";
+import { useRef, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { hasOutstandingAlertPage } from "@traceroot/core";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ListPagination } from "@/components/list-pagination";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { ProjectBreadcrumb } from "@/features/projects/components";
-import { useProject } from "@/features/projects/hooks";
+import { useAlertChannelOptions } from "@/features/alerts/hooks/use-alert-channel-options";
 import { AlertsOnboarding } from "@/features/alerts/components/alerts-onboarding";
+import { AlertChannelLoadState } from "@/features/alerts/components/alert-channels";
 import { AlertsCapacityNotice } from "@/features/alerts/components/alerts-capacity-notice";
 import { AlertsTable } from "@/features/alerts/components/alerts-table";
 import { DeleteAlertDialog } from "@/features/alerts/components/delete-alert-dialog";
@@ -21,15 +24,25 @@ import {
   type AlertSummary,
 } from "@/features/alerts/hooks/use-alerts";
 import { useListPageState } from "@/lib/hooks/use-list-page-state";
+import { useRememberListQuery } from "@/lib/hooks/use-list-return";
+import { useScrollToTopOnChange } from "@/lib/hooks/use-scroll-to-top-on-change";
 
 export default function AlertsPage() {
   const params = useParams();
   const router = useRouter();
   const projectId = params.projectId as string;
 
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+    hasOpenPage: boolean;
+  } | null>(null);
 
   const { state, queryOptions, updateKeyword, updateLimit, goToPage } = useListPageState();
+  // The page lives in the URL; recorded so an alert's Back, Cancel and Save
+  // return to this page instead of the first one.
+  const searchParams = useSearchParams();
+  useRememberListQuery(`alerts:${projectId}`, searchParams.toString());
 
   const { data, isLoading, error } = useAlertList(projectId, {
     page: queryOptions.page,
@@ -37,8 +50,20 @@ export default function AlertsPage() {
     search_query: queryOptions.search_query,
   });
 
+  // Every new page of rows, or a new search, starts at the top of the list.
+  const listRef = useRef<HTMLDivElement>(null);
+  useScrollToTopOnChange(
+    listRef,
+    JSON.stringify([queryOptions.page, queryOptions.limit, queryOptions.search_query]),
+  );
+
   const { data: capacity } = useAlertCapacity(projectId);
-  const { data: project } = useProject(projectId);
+  const {
+    data: options,
+    isError: optionsFailed,
+    refetch: retryOptions,
+  } = useAlertChannelOptions(projectId);
+  const canEdit = !!options && !("readOnly" in options);
 
   const deleteMutation = useDeleteAlert(projectId);
   const statusMutation = useSetAlertStatus(projectId);
@@ -71,41 +96,45 @@ export default function AlertsPage() {
       <ProjectBreadcrumb projectId={projectId} />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border px-4 py-2">
-          <h1 className="text-[13px] font-medium">Alerts</h1>
-          {showListChrome && (
-            <div className="flex items-center gap-3">
-              {capacity && isAlertCapacityLow(capacity) && (
-                <span className="text-[12px] text-muted-foreground">
-                  {capacity.used} of {capacity.max} alerts used
-                </span>
-              )}
-              <Button
-                size="sm"
-                className="h-7 text-[12px]"
-                disabled={isAtAlertCapacity(capacity)}
-                onClick={() => router.push(`/projects/${projectId}/alerts/new`)}
-              >
-                New Alert
-              </Button>
-            </div>
-          )}
-        </div>
+        <PageHeader
+          title="Alerts"
+          actions={
+            showListChrome && canEdit ? (
+              <>
+                {capacity && isAlertCapacityLow(capacity) && (
+                  <span className="text-[12px] text-muted-foreground">
+                    {capacity.used} of {capacity.max} alerts used
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  disabled={isAtAlertCapacity(capacity)}
+                  onClick={() => router.push(`/projects/${projectId}/alerts/new`)}
+                >
+                  New alert
+                </Button>
+              </>
+            ) : undefined
+          }
+        />
 
         {/* No date filter: an alert is configuration, and the list endpoint
             takes no time range. */}
         {showListChrome && (
           <SearchFilterBar searchValue={state.keyword} onSearchChange={updateKeyword} />
         )}
+        {showListChrome && !options && optionsFailed && (
+          <AlertChannelLoadState retry={() => void retryOptions()} />
+        )}
 
-        {showListChrome && (
+        {showListChrome && canEdit && (
           <AlertsCapacityNotice
             capacity={capacity}
-            className="border-b border-border bg-muted/50 px-4 py-2 text-muted-foreground"
+            className="border-b border-border px-4 py-2 text-muted-foreground"
           />
         )}
 
-        <div className="flex-1 overflow-auto bg-background">
+        <div ref={listRef} className="flex-1 overflow-auto bg-background">
           {isLoading ? (
             <div className="flex h-64 items-center justify-center">
               <LoadingState label="Loading alerts..." />
@@ -143,9 +172,16 @@ export default function AlertsPage() {
               <AlertsTable
                 alerts={alerts}
                 projectId={projectId}
-                workspaceId={project?.workspace_id}
+                readOnly={!canEdit}
+                workspaceId={canEdit ? options.workspaceId : undefined}
                 onToggleStatus={handleToggleStatus}
-                onDelete={(alert) => setDeleteTarget({ id: alert.id, name: alert.name })}
+                onDelete={(alert) =>
+                  setDeleteTarget({
+                    id: alert.id,
+                    name: alert.name,
+                    hasOpenPage: hasOutstandingAlertPage(alert),
+                  })
+                }
                 isStatusPending={statusMutation.isPending}
               />
             </>
@@ -154,8 +190,8 @@ export default function AlertsPage() {
 
         {meta && (
           <ListPagination
-            page={meta.page}
-            limit={meta.limit}
+            page={state.page}
+            limit={state.limit}
             total={meta.total}
             onPageChange={goToPage}
             onLimitChange={updateLimit}
@@ -163,9 +199,10 @@ export default function AlertsPage() {
         )}
       </div>
 
-      {deleteTarget && (
+      {deleteTarget && canEdit && (
         <DeleteAlertDialog
           alertName={deleteTarget.name}
+          hasOpenPage={deleteTarget.hasOpenPage}
           isOpen={true}
           onClose={() => setDeleteTarget(null)}
           onConfirm={handleDeleteConfirm}

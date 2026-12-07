@@ -288,6 +288,35 @@ def test_get_finding_rca_lookup_failure_still_returns_finding(reader, monkeypatc
     assert detail.results[0].template is None
 
 
+DETECTORS_ONLY = "source = 'detector'"
+
+
+def _finding_queries(reader) -> list[str]:
+    return [q for q, _ in reader._client.calls if "from detector_findings" in q.lower()]
+
+
+def test_get_finding_by_trace_and_by_id_skip_loop_rows(reader, monkeypatch):
+    """A Loop's rows (source 'loop') sit next to the trace's detector finding and
+    can be newer, so the newest-first fetch must exclude them or it returns the Loop's."""
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])
+    reader.get_finding_by_trace("p1", "t9")
+    reader.get_finding("p1", "f1")
+    queries = _finding_queries(reader)
+    assert len(queries) == 2
+    assert all(DETECTORS_ONLY in q for q in queries)
+
+
+def test_list_findings_skips_loop_rows_before_the_dedup(reader):
+    reader.list_findings(
+        project_id="p1", limit=50, start_after=None, end_before=None, detector=None, trace_id=None
+    )
+    queries = _finding_queries(reader)
+    assert len(queries) == 2  # count + page
+    for q in queries:
+        inner = q.split("FROM detector_findings", 1)[1].split("LIMIT 1 BY", 1)[0]
+        assert DETECTORS_ONLY in inner
+
+
 def test_get_finding_by_trace_is_project_and_trace_scoped(reader, monkeypatch):
     payload = json.dumps([{"detectorId": "d1", "detectorName": "x", "summary": "s", "data": None}])
     reader._client.rows = [("f1", "p1", "t9", "sum", payload, datetime(2026, 6, 29))]
@@ -301,6 +330,21 @@ def test_get_finding_by_trace_is_project_and_trace_scoped(reader, monkeypatch):
     _, params = next((q, p) for q, p in reader._client.calls if p and "trace_id" in p)
     assert params["project_id"] == "p1"
     assert params["trace_id"] == "t9"
+
+
+def test_get_finding_by_id_is_project_scoped_and_detector_only(reader, monkeypatch):
+    """A finding id, a Loop's included, resolves only inside the caller's project and
+    only for a detector's own row."""
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])
+
+    assert reader.get_finding("p2", "loop-finding-1") is None
+
+    query, params = next(
+        (q, p) for q, p in reader._client.calls if p and p.get("finding_id") == "loop-finding-1"
+    )
+    assert params["project_id"] == "p2"
+    assert "project_id = {project_id:String}" in query
+    assert DETECTORS_ONLY in query
 
 
 def test_list_detectors_returns_items_and_total(reader, monkeypatch):
@@ -374,6 +418,24 @@ def test_list_detectors_applies_create_time_window(reader, monkeypatch):
         assert "create_time < %s" in sql
 
 
+def test_list_detectors_leaves_out_hidden_loop_detectors(reader, monkeypatch):
+    captured: list[tuple] = []
+
+    def fake_pg(sql, params):
+        captured.append((sql.lower(), params))
+        return [(0,)] if "count(" in sql.lower() else []
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+
+    reader.list_detectors(project_id="p1", limit=50)
+
+    # Both the count and the page skip Loop detectors, so the total matches the page.
+    assert len(captured) == 2
+    for sql, params in captured:
+        assert "owner = 'user'" in sql
+        assert params[:1] == ("p1",)
+
+
 def test_get_detector_reader_service_is_singleton(monkeypatch):
     import rest.services.detector_reader as mod
 
@@ -410,6 +472,7 @@ def test_get_detector_returns_full_config_with_trigger(reader, monkeypatch):
     detail = reader.get_detector("proj-A", "det-1")
 
     assert captured["params"] == ("proj-A", "det-1")
+    assert "d.owner = 'user'" in captured["sql"]
     assert "LEFT JOIN detector_triggers" in captured["sql"]
     assert detail.detector_id == "det-1"
     assert detail.prompt == "Flag traces with elevated error rates"
@@ -450,3 +513,203 @@ def test_get_detector_without_trigger_has_none_conditions(reader, monkeypatch):
     assert detail.trigger_conditions is None
     assert detail.enabled is False
     assert detail.detection_model is None
+
+
+# --------------------------------------------------------------------------- #
+# signals
+# --------------------------------------------------------------------------- #
+def _two_detector_finding(reader):
+    payload = json.dumps(
+        [
+            {"detectorId": "d1", "detectorName": "Failure", "summary": "timeout", "data": {}},
+            {"detectorId": "d2", "detectorName": "Logic", "summary": "wrong city", "data": {}},
+        ]
+    )
+    reader._client.rows = [("f1", "p1", "t1", "sum", payload, datetime(2026, 9, 30))]
+
+
+def _signals_pg(own_rca=None, inherited=None, fail=None, calls=None):
+    """Fake Postgres for the signal lookups; ``fail`` names a query to raise on.
+
+    Rows come back only for project p1 and its finding f1 / signal sig-1, so a
+    lookup that loses its project or finding filter finds nothing. ``calls``
+    collects (sql, params) for assertions.
+    """
+
+    def fake_pg(sql, params):
+        s = sql.lower()
+        if calls is not None:
+            calls.append((s, params))
+        if fail and fail in s:
+            raise RuntimeError("postgres down")
+        if "from signal_hits sh join signals" in s:
+            if "sh.project_id = %s" in s and params == ("p1", ["f1"]):
+                return [("f1", "d1", "sig-1", "Timeout swallowed", "open")]
+            return []
+        if "from signal_rcas" in s:
+            if "dr.project_id = %s" in s and params[:2] == (["sig-1"], "p1"):
+                return inherited or []
+            return []
+        if "from detector_rcas" in s:
+            return own_rca or []
+        return []
+
+    return fake_pg
+
+
+def test_get_finding_attaches_the_signal_of_each_grouped_hit(reader, monkeypatch):
+    _two_detector_finding(reader)
+    calls = []
+    monkeypatch.setattr(
+        reader,
+        "_pg_rows",
+        _signals_pg(
+            own_rca=[("done", "own")],
+            inherited=[("sig-1", "- Root cause: the signal's", "trace-first")],
+            calls=calls,
+        ),
+    )
+    detail = reader.get_finding("p1", "f1")
+    signal_lookups = [p for sql, p in calls if "from signal_hits sh join signals" in sql]
+    assert signal_lookups == [("p1", ["f1"])]
+    first, second = detail.results
+    assert (first.signal_id, first.signal_title, first.signal_status) == (
+        "sig-1",
+        "Timeout swallowed",
+        "open",
+    )
+    # Not grouped (signals off, or not assigned yet): no signal.
+    assert (second.signal_id, second.signal_title, second.signal_status) == (None, None, None)
+    assert [s.signal_id for s in detail.signals] == ["sig-1"]
+    # The finding's own RCA wins over the signal's, which is not even read.
+    assert detail.rca.result == "own" and detail.rca.inherited is False
+    assert not any("from signal_rcas" in sql for sql, _ in calls)
+
+
+def test_get_finding_inherits_the_signal_rca_when_it_ran_none(reader, monkeypatch):
+    _two_detector_finding(reader)
+    calls = []
+    monkeypatch.setattr(
+        reader,
+        "_pg_rows",
+        _signals_pg(
+            inherited=[("sig-1", "- Root cause: swallowed timeout", "trace-first")], calls=calls
+        ),
+    )
+    detail = reader.get_finding("p1", "f1")
+    assert [p for sql, p in calls if "from signal_rcas" in sql] == [(["sig-1"], "p1")]
+    assert detail.rca.status == "done"
+    assert detail.rca.inherited is True
+    assert detail.rca.result.startswith('## Failure: signal "Timeout swallowed"')
+    assert "The signal's RCA, from trace trace-first:" in detail.rca.result
+    assert detail.rca.result.endswith("- Root cause: swallowed timeout")
+
+
+def test_inherited_rca_reads_the_answer_kept_on_the_opening(reader, monkeypatch):
+    """The signal's answer is the one kept on its opening, not the shared finding's
+    latest attempt, which a later signal on the same trace resets and may fail."""
+    _two_detector_finding(reader)
+    calls = []
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(inherited=[], calls=calls))
+    reader.get_finding("p1", "f1")
+    sql = next(sql for sql, _ in calls if "from signal_rcas" in sql)
+    assert "sr.result is not null" in sql
+    assert "dr.status" not in sql
+    assert "sr.signal_id, sr.result," in sql
+
+
+@pytest.mark.parametrize("status", ["failed", "pending"])
+def test_get_finding_keeps_the_last_successful_answer_while_a_later_attempt_is_not_done(
+    reader, monkeypatch, status
+):
+    """A later signal on the same trace resets the finding's RCA, and that attempt
+    may fail; the answer kept on the finding's openings still stands for it."""
+    _two_detector_finding(reader)
+    calls = []
+
+    def fake_pg(sql, params):
+        s = sql.lower()
+        calls.append((s, params))
+        if "from signal_rcas sr join detector_rcas" in s and "sr.finding_id = %s" in s:
+            return [("- Root cause: kept answer",)] if params == ("p1", "f1") else []
+        if "from detector_rcas" in s:
+            return [(status, None)]
+        return []
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+    detail = reader.get_finding("p1", "f1")
+    assert (detail.rca.status, detail.rca.result) == ("done", "- Root cause: kept answer")
+    assert detail.rca.inherited is False
+    kept_sql = next(s for s, _ in calls if "sr.finding_id = %s" in s)
+    assert "dr.project_id = %s" in kept_sql and "sr.result is not null" in kept_sql
+    assert "order by sr.create_time desc" in kept_sql
+
+
+def test_get_finding_reports_the_latest_attempt_when_the_kept_answer_lookup_fails(
+    reader, monkeypatch
+):
+    _two_detector_finding(reader)
+    monkeypatch.setattr(
+        reader,
+        "_pg_rows",
+        _signals_pg(own_rca=[("pending", None)], fail="from signal_rcas sr join detector_rcas"),
+    )
+    detail = reader.get_finding("p1", "f1")
+    assert (detail.rca.status, detail.rca.result) == ("pending", None)
+
+
+def test_get_finding_reports_a_failed_attempt_when_no_answer_was_kept(reader, monkeypatch):
+    _two_detector_finding(reader)
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(own_rca=[("failed", None)]))
+    detail = reader.get_finding("p1", "f1")
+    assert (detail.rca.status, detail.rca.result) == ("failed", None)
+
+
+@pytest.mark.parametrize("plan", [None, "enterprise"])
+def test_inherited_rca_reads_any_age_without_a_retention_limit(reader, monkeypatch, plan):
+    _two_detector_finding(reader)
+    calls = []
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(inherited=[], calls=calls))
+    reader.get_finding("p1", "f1", plan)
+    sql, params = next((sql, p) for sql, p in calls if "from signal_rcas" in sql)
+    assert "rh.seen_at >= %s" not in sql
+    assert params == (["sig-1"], "p1")
+
+
+def test_inherited_rca_is_read_only_from_findings_inside_the_plans_retention(reader, monkeypatch):
+    """The answer comes from another trace; a plan sees it only while that trace's
+    finding is inside its retention window, as for the finding itself."""
+    _two_detector_finding(reader)
+    calls = []
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(inherited=[], calls=calls))
+    reader.get_finding_by_trace("p1", "t1", "free")
+    sql, params = next((sql, p) for sql, p in calls if "from signal_rcas" in sql)
+    assert "exists (select 1 from signal_hits rh" in sql and "rh.seen_at >= %s" in sql
+    assert params[:2] == (["sig-1"], "p1")
+    cutoff = params[2]
+    assert isinstance(cutoff, datetime)
+    assert abs((datetime.utcnow() - cutoff).days - 15) <= 1
+
+
+def test_get_finding_has_no_rca_when_the_signal_has_no_finished_one(reader, monkeypatch):
+    _two_detector_finding(reader)
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(inherited=[]))
+    assert reader.get_finding("p1", "f1").rca is None
+
+
+def test_signal_lookup_failures_degrade_to_null(reader, monkeypatch):
+    _two_detector_finding(reader)
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(fail="from signal_hits sh join signals"))
+    detail = reader.get_finding("p1", "f1")
+    assert detail.results[0].signal_id is None and detail.signals == []
+
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg(fail="from signal_rcas"))
+    assert reader.get_finding("p1", "f1").rca is None
+
+
+def test_list_findings_lists_each_findings_signals(reader, monkeypatch):
+    _two_detector_finding(reader)
+    reader._client.count_rows = [(1,)]
+    monkeypatch.setattr(reader, "_pg_rows", _signals_pg())
+    items, _ = reader.list_findings("p1", 10, None, None, None, None)
+    assert [(s.detector_id, s.signal_id) for s in items[0].signals] == [("d1", "sig-1")]

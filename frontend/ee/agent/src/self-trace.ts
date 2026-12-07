@@ -13,8 +13,13 @@ import { TraceRoot, observe } from "@traceroot-ai/traceroot";
 import { capText } from "@traceroot/core/capture-policy";
 import { agentInternalSecret } from "./internal-secret.js";
 
-export type AgentTraceKind = "rca" | "followup" | "chat";
-const AGENT_TRACE_KINDS: ReadonlySet<string> = new Set<AgentTraceKind>(["rca", "followup", "chat"]);
+export type AgentTraceKind = "rca" | "followup" | "chat" | "loop";
+const AGENT_TRACE_KINDS: ReadonlySet<string> = new Set<AgentTraceKind>([
+  "rca",
+  "followup",
+  "chat",
+  "loop",
+]);
 /**
  * `available` is optimistic: it means this turn's flush resolved, and flushes
  * are serialised per process so a rejection lands on the turn whose spans were
@@ -158,6 +163,9 @@ function initOnce(): boolean {
   try {
     TraceRoot.initialize({
       baseUrl: process.env.BACKEND_INTERNAL_URL || "http://localhost:8000",
+      // SDK defaults can capture raw provider I/O outside our capture policy.
+      // Disable them; agent.ts explicitly instruments pi with capture callbacks.
+      instrumentModules: {},
       // The agent's own ingest path: the source a trace is stored under is the
       // route's, not the credential's — one internal secret, two paths, and
       // nothing the exporter sends can relabel what it wrote (design: decision 2).
