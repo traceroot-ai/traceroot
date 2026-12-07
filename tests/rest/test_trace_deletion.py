@@ -618,6 +618,26 @@ class TestDeletePostgres:
 
         assert self._postgres_at(conn) == datetime(2099, 1, 1)
 
+    def test_deletes_the_labels_and_hits_of_the_rca_traces_it_adds(self, monkeypatch):
+        conn = self._conn()
+        r = _request()
+        monkeypatch.setattr(
+            trace_deletion, "_rca_traces", lambda *_args: ({"rcaattemptsincecount"}, [])
+        )
+
+        trace_deletion._delete_postgres(conn, r, NOW)
+
+        deletes = {
+            c.args[0].split()[2]: set(c.args[1][1])
+            for c in _pg_cursor(conn).execute.call_args_list
+            if c.args[0].startswith("DELETE FROM signal_hits")
+            or c.args[0].startswith("DELETE FROM labels")
+        }
+        assert set(deletes) == {"signal_hits", "labels"}
+        for trace_ids in deletes.values():
+            assert "rcaattemptsincecount" in trace_ids
+        assert "rcaattemptsincecount" in r.trace_ids
+
 
 class FakePostgres:
     """A connection and cursor over the requests in memory, for ``_count``.

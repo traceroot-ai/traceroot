@@ -737,12 +737,12 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
         rcas = cur.rowcount
         cur.execute(
             "DELETE FROM signal_hits WHERE project_id = %s AND trace_id = ANY(%s)",
-            (r.project_id, r.trace_ids),
+            (r.project_id, trace_ids),
         )
         hits = cur.rowcount
         cur.execute(
             "DELETE FROM labels WHERE project_id = %s AND trace_id = ANY(%s)",
-            (r.project_id, r.trace_ids),
+            (r.project_id, trace_ids),
         )
         labels = cur.rowcount
 
