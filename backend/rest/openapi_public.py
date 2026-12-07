@@ -405,19 +405,23 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     },
     "ingest_traces": {"enabled": False},
     "write_label": {"enabled": False},
+    "request_trace_deletion": {"enabled": False},
+    "get_trace_deletion": {"enabled": False},
     "run_sql": {
         "name": "run_sql",
         "description": (
-            "Run one read-only SQL query over the project's own spans and traces "
-            "and return the rows. Use get_sql_schema first to see the columns "
-            "available; the query may only read the curated spans and traces "
-            "tables, and results are capped and may be truncated."
+            "Run one read-only query on TraceRoot's SQL API: a single SELECT, "
+            "UNION or WITH query over the project's documented spans and traces "
+            "tables, nothing else. Call "
+            "get_sql_schema first to see their columns. Rows are capped and may be "
+            "truncated. SQL reference: https://traceroot.ai/docs/cli/sql"
         ),
         "enabled": True,
         # A read that happens to arrive by POST, because the query travels in the
         # body. VIEWER and no approval match the other read operations; the
         # method is what forces a policy entry here at all.
         "policy": {"approvalClass": "none", "minRole": "VIEWER", "tenancy": "project"},
+        "readOnly": True,
     },
     "get_sql_schema": {
         "name": "get_sql_schema",
@@ -474,7 +478,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     "get_session": {
         "name": "get_session",
         "description": (
-            "Fetch one session with all its traces (ids, names, status, I/O summaries). "
+            "Fetch one session with all its traces (ids, names, status). "
             "Use before deep-diving individual traces of a conversation."
         ),
         "enabled": True,
@@ -535,8 +539,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "description": (
             "Run a widget query and return its rows — the way to answer a "
             "metric question (error counts, p95 latency, cost by model) without "
-            "a dashboard existing. Takes the same spec shape as create_widget "
-            "(view, metric, breakdown, display, filters) plus a window: a "
+            "a dashboard existing. Takes a widget spec (view, metric, "
+            "breakdown, display, filters) plus a window: a "
             "range preset by the site picker's id (1h, 1d, 7d, 30d, …) or "
             "explicit start_time/end_time; neither means the site's default "
             "24-hour window. The response echoes the window it was answered "
@@ -545,6 +549,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         ),
         "enabled": True,
         "policy": {"approvalClass": "none", "minRole": "VIEWER", "tenancy": "project"},
+        "readOnly": True,
     },
     "get_dashboard_data": {
         "name": "get_dashboard_data",
@@ -619,8 +624,9 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "list_signals",
         "description": (
             "List the project's signals, newest first: the recurring problems "
-            "that detector findings are grouped into, with status (open, "
-            "resolved, dismissed), detector, hit count, reopen count and the "
+            "that detector and Loop findings are grouped into, with status (open, "
+            "resolved, dismissed), source (a detector, a Loop or a deleted Loop), "
+            "hit count, reopen count and the "
             "state of the current root cause analysis. Filter by status or "
             "detector_id. Merged signals are left out. Returns 50 results by default; "
             "increment page to fetch subsequent pages until all needed signals are found."
@@ -636,8 +642,11 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "trace_start_time; only traces that started inside the plan's "
             "retention window are listed, so each trace_id can be fetched with "
             "get_trace. A merged signal names the signal its findings moved to "
-            "in merged_into_id. Resolve the signal id by listing signals — never "
-            "guess an id."
+            "in merged_into_id. source names what raised the signal: a detector, "
+            "a Loop or a deleted Loop. A detector's hit names its finding, read "
+            "with get_finding; a Loop's findings are not detector findings, so "
+            "its hits have a null finding_id and open with get_trace. Resolve "
+            "the signal id by listing signals — never guess an id."
         ),
         "enabled": True,
     },
@@ -1053,8 +1062,21 @@ def _validate_curation_policy(
         ValueError: If a GET entry carries a ``policy`` key (the vocabulary is
             write-only), or if an enabled non-GET entry's ``policy`` is not a
             dict with exactly the keys ``{approvalClass, minRole, tenancy}``
-            and legal values.
+            and legal values, or if ``readOnly`` appears anywhere but as true
+            on a POST whose policy ``approvalClass`` is ``none``.
     """
+    if "readOnly" in entry:
+        policy = entry.get("policy")
+        if (
+            method != "post"
+            or entry["readOnly"] is not True
+            or not isinstance(policy, dict)
+            or policy.get("approvalClass") != "none"
+        ):
+            raise ValueError(
+                f"tool {method.upper()} {path} ({op_id}): readOnly is only legal as "
+                "true on a POST whose policy approvalClass is none"
+            )
     if method == "get":
         if "policy" in entry:
             raise ValueError(
@@ -1259,6 +1281,12 @@ DOCS_SERVERS: list[dict[str, Any]] = [
 
 #: Page summaries used by Mintlify for search snippets, keyed by operation ID.
 _DOCS_DESCRIPTIONS: dict[str, str] = {
+    "request_trace_deletion": (
+        "Request deletion of one user's traces in a traceroot project with an admin API key. It starts after 6 hours with no writes or pending detector or RCA work."
+    ),
+    "get_trace_deletion": (
+        "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
+    ),
     "write_label": (
         "Apply an existing project label to a production trace or span with a project API key. "
         "Use the same idempotency key when retrying the request."
@@ -1495,6 +1523,8 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
 
 #: Caller-facing details that do not fit in the search snippet.
 _DOCS_USAGE_NOTES = {
+    "request_trace_deletion": "Use an admin API key.",
+    "get_trace_deletion": "Use an admin API key.",
     "write_label": "Use a project API key. Create the label in Project Settings before applying it.",
     "list_alerts": "Alerts are ordered oldest first.",
     "create_alert": "Each call creates a new alert, even when its name matches an existing one.",

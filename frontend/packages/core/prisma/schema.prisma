@@ -63,6 +63,7 @@ model WorkspaceMember {
   updateTime  DateTime   @default(now()) @map("update_time") @db.Timestamp(6)
   workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  automaticDigestRecipients DetectorAlertConfig[]
 
   @@unique([workspaceId, userId], map: "uq_workspace_user")
   @@index([workspaceId], map: "ix_workspace_member_workspace_id")
@@ -95,11 +96,13 @@ model Workspace {
   aiBlocked             Boolean           @default(false) @map("ai_blocked") // true when free plan exceeds AI token allowance
   rcaBlocked            Boolean           @default(false) @map("rca_blocked") // true when free plan exceeds 30 RCA runs (mirrors aiBlocked)
   detectorBlocked       Boolean           @default(false) @map("detector_blocked") // true when free plan exceeds 100 detector runs (any source)
+  loopBlocked           Boolean           @default(false) @map("loop_blocked") // true when free plan exceeds 30 Loop runs (any source)
   // currentUsage shape:
   //   { traces, spans, tokens, updatedAt,
   //     ai:       { runsUsed, systemUsage, byokUsage, byModel, lastReportedUnits, lastReportedPeriodStart },
   //     rca:      { runsUsed, systemTokenCost, systemInputTokens, systemOutputTokens, lastReportedUnits, lastReportedPeriodStart },
-  //     detector: { scansRun, systemTokenCost, systemInputTokens, systemOutputTokens, lastReportedUnits, lastReportedPeriodStart } }
+  //     detector: { scansRun, systemTokenCost, systemInputTokens, systemOutputTokens, lastReportedUnits, lastReportedPeriodStart },
+  //     loop:     { runsUsed, systemTokenCost, systemInputTokens, systemOutputTokens } }
   // rca.systemTokenCost and detector.systemTokenCost are raw USD inference costs on
   // system-source agent/scan calls (BYOK skipped). The hourly billing job bills each
   // at 1.05× pass-through via STRIPE_PRICE_ID_RCA_USAGE / STRIPE_PRICE_ID_DETECTOR_USAGE.
@@ -111,6 +114,7 @@ model Workspace {
   aiMessages          AIMessage[]
   slackIntegration    SlackIntegration?
   usageNotifications  WorkspaceUsageNotification[]
+  deletedUsageHours   DeletedUsageHour[]
 
   // Backs the idempotent create: two concurrent create_workspace calls by the
   // same user with the same name cannot both insert.
@@ -118,6 +122,63 @@ model Workspace {
   @@index([billingCustomerId])
   @@index([billingSubscriptionId])
   @@map("workspaces")
+}
+
+// Usage that a trace deletion removed, per hour, so billing keeps counting it:
+// the hourly billing run recounts usage from the rows still stored. Written by
+// the trace deletion job: `pending` while the rows may still be stored, `applied`
+// once they are gone. Billing adds only
+// applied rows. No project relation, so a deleted project's history stays.
+model DeletedUsageHour {
+  requestId   String    @map("request_id") @db.VarChar
+  workspaceId String    @map("workspace_id") @db.VarChar
+  projectId   String    @map("project_id") @db.VarChar
+  meter       String    @db.VarChar // "traces" | "spans" | "detector_runs" | "rca_runs"
+  source      String    @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime  @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  state       String    @db.VarChar // "pending" | "applied"
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  appliedTime DateTime? @map("applied_time") @db.Timestamp(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([requestId, projectId, meter, source, hourStart])
+  @@index([workspaceId, state, hourStart], map: "ix_deleted_usage_hours_workspace_state_hour")
+  @@map("deleted_usage_hours")
+}
+
+// A request to delete one user's trace data in one project
+// (backend/rest/services/trace_deletion.py). The user id is kept only until the
+// request's traces are fixed; the hash keeps one open request per user. A
+// partial unique index uq_trace_deletion_open_user on (project_id,
+// user_id_sha256) WHERE status <> 'done' lives in the migration as raw SQL.
+model TraceDeletion {
+  id           String    @id @db.VarChar
+  projectId    String    @map("project_id") @db.VarChar
+  workspaceId  String    @map("workspace_id") @db.VarChar
+  userId       String?   @map("user_id") @db.VarChar
+  userIdSha256 String    @map("user_id_sha256") @db.VarChar
+  status       String    @db.VarChar // "pending" | "deleting" | "done"
+  traceCount   Int?      @map("trace_count") // the user's traces it covers, once fixed
+  traceIds     String[]  @default([]) @map("trace_ids") // the user's traces, then their agent traces too
+  findingIds   String[]  @default([]) @map("finding_ids")
+  sessionIds   String[]  @default([]) @map("session_ids") // the RCA sessions to blank
+  requestedAt  DateTime  @default(now()) @map("requested_at") @db.Timestamp(6)
+  fixedAt      DateTime? @map("fixed_at") @db.Timestamp(6)
+  countedAt    DateTime? @map("counted_at") @db.Timestamp(6)
+  postgresAt   DateTime? @map("postgres_at") @db.Timestamp(6) // RCAs, hits and labels deleted
+  completedAt  DateTime? @map("completed_at") @db.Timestamp(6)
+  /// When the deletion tick last looked at the request; each tick takes the requests it
+  /// looked at longest ago first.
+  updateTime   DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId], map: "ix_trace_deletion_project")
+  // A partial index ix_trace_deletion_open_queue on (update_time, requested_at, id)
+  // WHERE status <> 'done' backs the tick's queue; it lives in the migration as raw SQL.
+  @@map("trace_deletions")
 }
 
 // Per-(workspace, meter) state for free-plan usage-quota emails (80% warn,
@@ -194,12 +255,16 @@ model Project {
   accessKeys            AccessKey[]
   aiSessions            AISession[]
   detectors             Detector[]
+  loops                 Loop[]
+  loopRuns              LoopRun[]
+  loopMemories          LoopMemory[]
   alertConfig           DetectorAlertConfig?
   detectorRcas          DetectorRca[]
   signals               Signal[]
   dashboards            Dashboard[]
   alerts                Alert[]
   datasets              Dataset[]
+  traceDeletions        TraceDeletion[]
   evaluations           Evaluation[]
   labels                ProjectLabel[]
   sdkLabelReceipts      SdkLabelReceipt[]
@@ -255,6 +320,7 @@ model Label {
   // SDK assignments are deduplicated by their project-scoped idempotency key.
   @@index([projectId, value, traceId], map: "ix_label_project_value_trace")
   @@index([projectId, traceId, spanId], map: "ix_label_target")
+  @@index([projectId, createTime], map: "ix_label_project_create_time")
   @@map("labels")
 }
 
@@ -276,24 +342,28 @@ model SdkLabelReceipt {
 
 // Users - Authentication and identity
 model User {
-  id            String            @id @default(cuid()) @db.VarChar
-  email         String            @unique @db.VarChar
-  emailVerified Boolean           @default(false) @map("email_verified")
-  name          String?           @db.VarChar
-  image         String?           @db.VarChar
-  password      String?           @db.VarChar
-  role          String?           @db.VarChar
-  banned        Boolean?
-  banReason     String?           @map("ban_reason") @db.VarChar
-  banExpires    DateTime?         @map("ban_expires") @db.Timestamp(6)
-  createdAt     DateTime          @default(now()) @db.Timestamp(6)
-  updatedAt     DateTime          @updatedAt @db.Timestamp(6)
-  invites       Invite[]
-  memberships   WorkspaceMember[]
-  accounts      Account[]
-  sessions      Session[]
-  emailSends    EmailSend[]
-  onboarding    UserOnboarding?
+  id                 String              @id @default(cuid()) @db.VarChar
+  email              String              @unique @db.VarChar
+  emailVerified      Boolean             @default(false) @map("email_verified")
+  name               String?             @db.VarChar
+  image              String?             @db.VarChar
+  password           String?             @db.VarChar
+  role               String?             @db.VarChar
+  banned             Boolean?
+  banReason          String?             @map("ban_reason") @db.VarChar
+  banExpires         DateTime?           @map("ban_expires") @db.Timestamp(6)
+  createdAt          DateTime            @default(now()) @db.Timestamp(6)
+  updatedAt          DateTime            @updatedAt @db.Timestamp(6)
+  invites            Invite[]
+  memberships        WorkspaceMember[]
+  accounts           Account[]
+  sessions           Session[]
+  emailSends         EmailSend[]
+  onboarding         UserOnboarding?
+  oauthClients       OauthClient[]
+  oauthConsents      OauthConsent[]
+  oauthAccessTokens  OauthAccessToken[]
+  oauthRefreshTokens OauthRefreshToken[]
 
   @@map("users")
 }
@@ -438,7 +508,9 @@ model Session {
   createdAt      DateTime @default(now()) @db.Timestamp(6)
   updatedAt      DateTime @updatedAt @db.Timestamp(6)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  oauthAccessTokens  OauthAccessToken[]
+  oauthRefreshTokens OauthRefreshToken[]
 
   @@index([userId], map: "ix_session_user_id")
   @@map("sessions")
@@ -562,6 +634,7 @@ model AISession {
   // Executions that recorded this session as theirs once they completed (see
   // DetectorRcaExecution.sessionId) — the reverse of `execution` above.
   rcaExecutions DetectorRcaExecution[] @relation("executionSession")
+  loopRuns      LoopRun[]
 
   @@index([projectId], map: "ix_ai_session_project_id")
   @@index([workspaceId], map: "ix_ai_session_workspace_id")
@@ -576,6 +649,7 @@ enum TurnKind {
   chat
   detector
   digest
+  loop_execution
 }
 
 // AI Messages - Individual messages within an AI session
@@ -583,7 +657,7 @@ model AIMessage {
   id           String     @id @default(cuid()) @db.VarChar
   workspaceId  String     @map("workspace_id") @db.VarChar // direct workspace pointer for per-kind aggregation (detector scans have no session)
   sessionId    String?    @map("session_id") @db.VarChar // nullable: detector scans have no chat session
-  kind         String     @default("chat") @db.VarChar // "chat" | "rca" | "detector" | "digest-summary" — categorical tag; usage metering aggregates only chat|rca|detector (digest-summary is recorded, not metered)
+  kind         String     @default("chat") @db.VarChar // "chat" | "rca" | "detector" | "loop" | "digest-summary" — categorical tag; usage metering aggregates only chat|rca|detector|loop (digest-summary is recorded, not metered)
   // Per-turn attribution. `kind` is kept one release for old readers and is
   // derived from turnKind at write time; metering will move to turnKind (E-09 follow-up).
   turnKind     TurnKind   @default(chat) @map("turn_kind")
@@ -632,10 +706,17 @@ model StandardModelPrice {
 
 // Detectors — automatic production monitoring for AI agents
 
+// Who manages a detector: a user, or a Loop (its hidden detector, never listed).
+enum DetectorOwner {
+  user
+  loop
+}
+
 model Detector {
   id                  String    @id @default(cuid()) @db.VarChar
   projectId           String    @map("project_id") @db.VarChar
   name                String    @db.VarChar
+  owner               DetectorOwner @default(user)
   template            String    @db.VarChar // "failure"|"hallucination"|"logic"|"task"|"safety"|"intent"|"blank"
   prompt              String    @db.Text
   outputSchema        Json      @map("output_schema") @db.JsonB
@@ -663,12 +744,117 @@ model Detector {
 
   project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   trigger DetectorTrigger?
+  loop    Loop?
 
   // Backs the idempotent create; detectors have no soft delete, so the
   // unique is unconditional.
   @@unique([projectId, name], map: "uq_detector_project_name")
   @@index([projectId], map: "ix_detector_project_id")
   @@map("detectors")
+}
+
+// A per-project agent that runs on a schedule, reads many traces and records
+// findings that land in Signals. Each Loop owns one hidden detector row
+// (owner "loop", never enabled) so every signal it creates carries the
+// Loop's detectorId. The detector outlives the Loop, so its signals still read
+// as a deleted Loop's.
+model Loop {
+  id                String    @id @default(cuid()) @db.VarChar
+  projectId         String    @map("project_id") @db.VarChar
+  detectorId        String    @unique(map: "uq_loop_detector") @map("detector_id") @db.VarChar
+  name              String    @db.VarChar
+  template          String?   @db.VarChar // null = custom instructions
+  // The full prompt the runner uses. A template pre-fills it at create time;
+  // the runner adds no template text of its own.
+  instructions      String    @db.Text
+  // "interval" | "daily" | "weekly". Interval is UTC arithmetic (intervalHours);
+  // daily and weekly fire at `hour` in `timezone` (weekday is ISO, 1 = Monday).
+  scheduleKind      String    @map("schedule_kind") @db.VarChar
+  intervalHours     Int?      @map("interval_hours")
+  weekday           Int?
+  hour              Int?
+  timezone          String?   @db.VarChar // canonical IANA name
+  // "active" | "paused" | "paused_by_system" (after LOOP_LIMITS.failureStreakToPause failed runs).
+  status            String    @default("active") @db.VarChar
+  dryRun            Boolean   @default(false) @map("dry_run") // runs and records a summary, writes no findings
+  // Same types and meanings as Detector.detection*; null = the project's Agent model.
+  model             String?   @db.VarChar
+  provider          String?   @db.VarChar
+  source            String?   @db.VarChar // "system" | "byok" | null
+  lookbackHours     Int       @default(720) @map("lookback_hours")
+  nextRunAt         DateTime? @map("next_run_at") @db.Timestamp(6)
+  lastRunAt         DateTime? @map("last_run_at") @db.Timestamp(6)
+  failureStreak     Int       @default(0) @map("failure_streak")
+  createdBy         String    @map("created_by") @db.VarChar
+  createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  updateTime        DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project  Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  detector Detector     @relation(fields: [detectorId], references: [id], onDelete: Restrict)
+  runs     LoopRun[]
+  memories LoopMemory[]
+
+  @@unique([projectId, name], map: "uq_loop_project_name")
+  @@index([projectId], map: "ix_loop_project_id")
+  // A partial index ix_loop_next_run on (next_run_at) WHERE status = 'active'
+  // backs the scheduler's claim query; it lives in the migration as raw SQL.
+  @@map("loops")
+}
+
+// One execution of a Loop. Append-only, like DetectorRcaExecution: a run is
+// created, finished once, and never edited after.
+model LoopRun {
+  id          String    @id @default(cuid()) @db.VarChar
+  loopId      String    @map("loop_id") @db.VarChar
+  projectId   String    @map("project_id") @db.VarChar
+  seq         Int // per-Loop, from 1
+  trigger     String    @db.VarChar // "schedule" | "manual"
+  slotAt      DateTime? @map("slot_at") @db.Timestamp(6) // the claimed slot; null for manual
+  // "pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces"
+  status      String    @default("pending") @db.VarChar
+  attempts    Int       @default(1)
+  sessionId   String?   @map("session_id") @db.VarChar
+  startedAt   DateTime? @map("started_at") @db.Timestamp(6)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamp(6)
+  summary     String?   @db.Text
+  findingKeys String[]  @default([]) @map("finding_keys")
+  tracesRead  Int       @default(0) @map("traces_read")
+  error       String?   @db.Text
+  metadata    Json?     @db.JsonB
+  costUsd     Decimal?  @map("cost_usd") @db.Decimal(10, 6)
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+
+  loop    Loop       @relation(fields: [loopId], references: [id], onDelete: Cascade)
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  session AISession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@unique([loopId, seq], map: "uq_loop_run_loop_seq")
+  // One run per claimed slot: a second tick or replica cannot insert the same slot twice.
+  @@unique([loopId, slotAt], map: "uq_loop_run_loop_slot")
+  @@index([projectId, createTime], map: "ix_loop_run_project_time")
+  @@map("loop_runs")
+}
+
+// Short notes Loops keep between runs, keyed by topic. Every note is shared by
+// the project's Loops: any Loop writing a key updates that note. loopId is the
+// Loop that last wrote it (provenance, not an owner); null = writer unknown (the
+// Loop was deleted, or the note was seeded).
+model LoopMemory {
+  id             String    @id @default(cuid()) @db.VarChar
+  projectId      String    @map("project_id") @db.VarChar
+  loopId         String?   @map("loop_id") @db.VarChar
+  key            String    @db.VarChar(200)
+  content        String    @db.Text // at most 8 KB, enforced by the writer
+  expiresAt      DateTime? @map("expires_at") @db.Timestamp(6)
+  updatedByRunId String?   @map("updated_by_run_id") @db.VarChar
+  createTime     DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  updateTime     DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  loop    Loop?   @relation(fields: [loopId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, key], map: "uq_loop_memory_project_key")
+  @@map("loop_memories")
 }
 
 model DetectorTrigger {
@@ -692,6 +878,11 @@ model DetectorAlertConfig {
   projectId      String   @unique @map("project_id") @db.VarChar
   emailAddresses String[] @default([]) @map("email_addresses")
 
+  // A creation-time address is eligible only while its original membership exists.
+  autoRecipientMemberId String?          @map("auto_recipient_member_id") @db.VarChar
+  autoRecipientEmail    String?          @map("auto_recipient_email") @db.VarChar
+  autoRecipientMember   WorkspaceMember? @relation(fields: [autoRecipientMemberId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
   // Per-project Slack channel override (no UI in v1).
   // When set, takes precedence over SlackIntegration.channelId.
   slackChannelId   String? @map("slack_channel_id") @db.VarChar
@@ -703,6 +894,7 @@ model DetectorAlertConfig {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
+  @@index([autoRecipientMemberId])
   @@map("detector_alert_configs")
 }
 
@@ -728,7 +920,7 @@ model DetectorRca {
   executions DetectorRcaExecution[]
   signalRcas SignalRca[]
 
-  @@index([projectId], map: "ix_detector_rcas_project_id")
+  @@index([projectId, createTime], map: "ix_detector_rcas_project_create_time")
   @@map("detector_rcas")
 }
 
@@ -811,8 +1003,10 @@ model Signal {
   firstSeenAt       DateTime  @map("first_seen_at") @db.Timestamp(6)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamp(6)
   // Digest state. notifiedReopenSeq: the opening last announced (null = never);
-  // notifiedHitCount: number of hits with reportedAt; notifiedAt: last digest that
-  // included this signal (rate-limits ongoing-only digests).
+  // notifiedHitCount: hitCount minus the hits without reportedAt, so hits that
+  // trace_ttl_days deleted stay in both until a merge or move recounts them;
+  // notifiedAt: last digest that included this signal (rate-limits ongoing-only
+  // digests).
   notifiedReopenSeq Int?      @map("notified_reopen_seq")
   notifiedHitCount  Int       @default(0) @map("notified_hit_count")
   notifiedAt        DateTime? @map("notified_at") @db.Timestamp(6)
@@ -869,6 +1063,7 @@ model SignalHit {
   @@index([signalId, traceStartTime], map: "ix_signal_hit_signal_trace_start")
   @@index([findingId], map: "ix_signal_hit_finding")
   @@index([projectId, traceId], map: "ix_signal_hit_project_trace")
+  @@index([projectId, seenAt], map: "ix_signal_hit_project_seen")
   // The pending-copy partial index is defined in the signals migration.
   @@map("signal_hits")
 }
@@ -1338,4 +1533,192 @@ model AuditLog {
   @@index([actorUserId], map: "ix_audit_actor_user_id")
   @@index([impersonationSessionId], map: "ix_audit_impersonation_session_id")
   @@map("audit_logs")
+}
+
+// ── OAuth provider (better-auth oauthProvider plugin) ────────────────────────
+// Lets an assistant (an MCP client) connect to a user's project: the client
+// registers itself, the user signs in and consents on the web app, and the
+// client receives a short-lived access token for the MCP resource. Field names
+// are the plugin's own; only the column and table names follow our convention.
+
+// A registered client application (assistants register themselves dynamically).
+model OauthClient {
+  id                               String    @id @default(cuid()) @db.VarChar
+  clientId                         String    @unique @map("client_id") @db.VarChar
+  clientSecret                     String?   @map("client_secret") @db.VarChar
+  clientDiscoveryId                String?   @map("client_discovery_id") @db.VarChar
+  disabled                         Boolean?  @default(false)
+  skipConsent                      Boolean?  @map("skip_consent")
+  enableEndSession                 Boolean?  @map("enable_end_session")
+  subjectType                      String?   @map("subject_type") @db.VarChar
+  scopes                           String[]
+  clientCredentialsScopes          String[]  @default([]) @map("client_credentials_scopes")
+  userId                           String?   @map("user_id") @db.VarChar
+  createdAt                        DateTime? @map("created_at") @db.Timestamp(6)
+  updatedAt                        DateTime? @map("updated_at") @db.Timestamp(6)
+  name                             String?   @db.VarChar
+  uri                              String?   @db.VarChar
+  icon                             String?   @db.VarChar
+  contacts                         String[]
+  tos                              String?   @db.VarChar
+  policy                           String?   @db.VarChar
+  softwareId                       String?   @map("software_id") @db.VarChar
+  softwareVersion                  String?   @map("software_version") @db.VarChar
+  softwareStatement                String?   @map("software_statement")
+  redirectUris                     String[]  @map("redirect_uris")
+  postLogoutRedirectUris           String[]  @map("post_logout_redirect_uris")
+  backchannelLogoutUri             String?   @map("backchannel_logout_uri") @db.VarChar
+  backchannelLogoutSessionRequired Boolean?  @map("backchannel_logout_session_required")
+  tokenEndpointAuthMethod          String?   @map("token_endpoint_auth_method") @db.VarChar
+  applicationType                  String?   @map("application_type") @db.VarChar
+  jwks                             String?
+  jwksUri                          String?   @map("jwks_uri") @db.VarChar
+  grantTypes                       String[]  @map("grant_types")
+  responseTypes                    String[]  @map("response_types")
+  requirePKCE                      Boolean?  @map("require_pkce")
+  dpopBoundAccessTokens            Boolean?  @default(false) @map("dpop_bound_access_tokens")
+  referenceId                      String?   @map("reference_id") @db.VarChar
+  metadata                         Json?
+
+  user          User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resources     OauthClientResource[]
+  accessTokens  OauthAccessToken[]
+  refreshTokens OauthRefreshToken[]
+  consents      OauthConsent[]
+
+  @@index([userId], map: "ix_oauth_client_user_id")
+  @@map("oauth_clients")
+}
+
+// A protected resource tokens are issued for (the MCP server).
+model OauthResource {
+  id                            String    @id @default(cuid()) @db.VarChar
+  identifier                    String    @unique @db.VarChar
+  name                          String    @db.VarChar
+  accessTokenTtl                Int?      @map("access_token_ttl")
+  refreshTokenTtl               Int?      @map("refresh_token_ttl")
+  signingAlgorithm              String?   @map("signing_algorithm") @db.VarChar
+  signingKeyId                  String?   @map("signing_key_id") @db.VarChar
+  allowedScopes                 String[]  @map("allowed_scopes")
+  customClaims                  Json?     @map("custom_claims")
+  dpopBoundAccessTokensRequired Boolean?  @default(false) @map("dpop_bound_access_tokens_required")
+  disabled                      Boolean?  @default(false)
+  createdAt                     DateTime? @map("created_at") @db.Timestamp(6)
+  updatedAt                     DateTime? @map("updated_at") @db.Timestamp(6)
+  policyVersion                 Int?      @default(1) @map("policy_version")
+  metadata                      Json?
+
+  clients OauthClientResource[]
+
+  @@map("oauth_resources")
+}
+
+// Which client may request which resource.
+model OauthClientResource {
+  id         String    @id @default(cuid()) @db.VarChar
+  clientId   String    @map("client_id") @db.VarChar
+  resourceId String    @map("resource_id") @db.VarChar
+  metadata   Json?
+  createdAt  DateTime? @map("created_at") @db.Timestamp(6)
+
+  client   OauthClient   @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  resource OauthResource @relation(fields: [resourceId], references: [identifier], onDelete: Cascade)
+
+  @@unique([clientId, resourceId], map: "uq_oauth_client_resource")
+  @@index([clientId], map: "ix_oauth_client_resource_client_id")
+  @@index([resourceId], map: "ix_oauth_client_resource_resource_id")
+  @@map("oauth_client_resources")
+}
+
+// Refresh tokens (opaque), linked to the signed-in session.
+model OauthRefreshToken {
+  id                      String    @id @default(cuid()) @db.VarChar
+  token                   String    @unique @db.VarChar
+  clientId                String    @map("client_id") @db.VarChar
+  sessionId               String?   @map("session_id") @db.VarChar
+  userId                  String    @map("user_id") @db.VarChar
+  referenceId             String?   @map("reference_id") @db.VarChar
+  authorizationCodeId     String?   @map("authorization_code_id") @db.VarChar
+  resources               String[]
+  requestedUserInfoClaims String[]  @map("requested_user_info_claims")
+  expiresAt               DateTime  @map("expires_at") @db.Timestamp(6)
+  createdAt               DateTime  @map("created_at") @db.Timestamp(6)
+  revoked                 DateTime? @db.Timestamp(6)
+  rotatedAt               DateTime? @map("rotated_at") @db.Timestamp(6)
+  rotationReplayResponse  String?   @map("rotation_replay_response")
+  rotationReplayExpiresAt DateTime? @map("rotation_replay_expires_at") @db.Timestamp(6)
+  authTime                DateTime? @map("auth_time") @db.Timestamp(6)
+  confirmation            Json?
+  scopes                  String[]
+
+  client       OauthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  session      Session?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessTokens OauthAccessToken[]
+
+  @@index([clientId], map: "ix_oauth_refresh_token_client_id")
+  @@index([sessionId], map: "ix_oauth_refresh_token_session_id")
+  @@index([userId], map: "ix_oauth_refresh_token_user_id")
+  @@index([authorizationCodeId], map: "ix_oauth_refresh_token_code_id")
+  @@map("oauth_refresh_tokens")
+}
+
+// Opaque access tokens (used when no resource audience is requested).
+model OauthAccessToken {
+  id                      String    @id @default(cuid()) @db.VarChar
+  token                   String?   @unique @db.VarChar
+  clientId                String    @map("client_id") @db.VarChar
+  sessionId               String?   @map("session_id") @db.VarChar
+  userId                  String?   @map("user_id") @db.VarChar
+  referenceId             String?   @map("reference_id") @db.VarChar
+  authorizationCodeId     String?   @map("authorization_code_id") @db.VarChar
+  resources               String[]
+  requestedUserInfoClaims String[]  @map("requested_user_info_claims")
+  refreshId               String?   @map("refresh_id") @db.VarChar
+  expiresAt               DateTime  @map("expires_at") @db.Timestamp(6)
+  createdAt               DateTime  @map("created_at") @db.Timestamp(6)
+  revoked                 DateTime? @db.Timestamp(6)
+  confirmation            Json?
+  scopes                  String[]
+
+  client  OauthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  session Session?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  user    User?              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refresh OauthRefreshToken? @relation(fields: [refreshId], references: [id], onDelete: Cascade)
+
+  @@index([clientId], map: "ix_oauth_access_token_client_id")
+  @@index([sessionId], map: "ix_oauth_access_token_session_id")
+  @@index([userId], map: "ix_oauth_access_token_user_id")
+  @@index([authorizationCodeId], map: "ix_oauth_access_token_code_id")
+  @@index([refreshId], map: "ix_oauth_access_token_refresh_id")
+  @@map("oauth_access_tokens")
+}
+
+// A user's consent for a client; referenceId is the project they chose.
+model OauthConsent {
+  id                      String   @id @default(cuid()) @db.VarChar
+  clientId                String   @map("client_id") @db.VarChar
+  userId                  String?  @map("user_id") @db.VarChar
+  referenceId             String?  @map("reference_id") @db.VarChar
+  resources               String[]
+  requestedUserInfoClaims String[] @map("requested_user_info_claims")
+  scopes                  String[]
+  createdAt               DateTime @map("created_at") @db.Timestamp(6)
+  updatedAt               DateTime @map("updated_at") @db.Timestamp(6)
+
+  client OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clientId], map: "ix_oauth_consent_client_id")
+  @@index([userId], map: "ix_oauth_consent_user_id")
+  @@map("oauth_consents")
+}
+
+// Replay protection for signed client assertions.
+model OauthClientAssertion {
+  id        String   @id @default(cuid()) @db.VarChar
+  expiresAt DateTime @map("expires_at") @db.Timestamp(6)
+
+  @@index([expiresAt], map: "ix_oauth_client_assertion_expires_at")
+  @@map("oauth_client_assertions")
 }

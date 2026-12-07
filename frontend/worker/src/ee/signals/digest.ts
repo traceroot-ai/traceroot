@@ -1,5 +1,5 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
-import { lockSignalPartition } from "@traceroot/core/signals";
+import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
@@ -140,6 +140,7 @@ type DigestDb = Pick<
   | "$executeRaw"
   | "$transaction"
   | "detector"
+  | "loop"
   | "signal"
   | "signalHit"
   | "detectorAlertConfig"
@@ -159,13 +160,26 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
       AND (notified_reopen_seq IS DISTINCT FROM reopen_seq OR hit_count <> notified_hit_count)
     ORDER BY create_time
     LIMIT 1000`;
-  const detectors = await db.detector.findMany({
-    where: { id: { in: [...new Set(signals.map((s) => s.detectorId))] } },
-    select: { id: true, name: true, enableSignals: true },
-  });
+  const detectorIds = [...new Set(signals.map((s) => s.detectorId))];
+  const [detectors, sources] = await Promise.all([
+    db.detector.findMany({
+      where: { id: { in: detectorIds } },
+      select: { id: true, name: true, enableSignals: true },
+    }),
+    Promise.all(detectorIds.map((id) => readSignalSource(db, id))),
+  ]);
+  const sourceById = new Map(detectorIds.map((id, i) => [id, sources[i].source]));
+  // Named as the signal page names the source: a Loop's signals by their Loop.
+  const sourceName = (detectorId: string, name: string) => {
+    const source = sourceById.get(detectorId);
+    if (source?.kind === "loop") return `Found by loop ${source.loopName}`;
+    return source?.kind === "deleted_loop" ? "Found by a deleted loop" : name;
+  };
   const grouping = signalsAvailable();
   const groupingDetectors = new Map(
-    detectors.filter((d) => d.enableSignals && grouping).map((d) => [d.id, d.name]),
+    detectors
+      .filter((d) => d.enableSignals && grouping)
+      .map((d) => [d.id, sourceName(d.id, d.name)]),
   );
   return { signals, groupingDetectors };
 }
@@ -203,9 +217,11 @@ export async function recordDigest(db: DigestDb, plan: DigestPlan, sentAt: Date)
         WHERE id = ${c.id}`;
     }
     const affected = [...new Set([...ids, ...owners.map((h) => h.signalId)])];
+    // Counted down from hit_count, which still includes hits trace_ttl_days has
+    // deleted: every hit not still waiting to be reported counts as reported.
     await tx.$executeRaw`
-      UPDATE signals SET notified_hit_count = (
-        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NOT NULL
+      UPDATE signals SET notified_hit_count = signals.hit_count - (
+        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NULL
       ) WHERE id = ANY(${affected})`;
   });
 }

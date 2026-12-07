@@ -312,7 +312,7 @@
   {
     "id": "tr-gpt-6-2-sol",
     "modelName": "gpt-6.2-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-sol)$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -351,10 +351,10 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
-      "input": 0.000004,
-      "output": 0.00002,
-      "cacheRead": 0.0000004,
-      "cacheWrite": 0.000005
+      "input": 0.000005,
+      "output": 0.00003,
+      "cacheRead": 0.0000005,
+      "cacheWrite": 0.00000625
     }
   },
   {
@@ -372,7 +372,7 @@
   {
     "id": "tr-gpt-6-1-terra",
     "modelName": "gpt-6.1-terra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]1-terra)$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000001,
@@ -396,7 +396,7 @@
   {
     "id": "tr-gpt-5-6-cyber",
     "modelName": "gpt-5.6-cyber",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.6-cyber)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5\\.6-cyber)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000125,
@@ -492,7 +492,7 @@
   {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra)$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000008,
@@ -1073,11 +1073,11 @@
     "matchPattern": "(?i)^(anthropic\\/)?(claude-3-opus(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-opus(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
-      "input": 0.000005,
-      "output": 0.000025,
-      "cacheRead": 0.0000005,
-      "cacheWrite": 0.00000625,
-      "cacheWrite1h": 0.00001
+      "input": 0.000015,
+      "output": 0.000075,
+      "cacheRead": 0.0000015,
+      "cacheWrite": 0.00001875,
+      "cacheWrite1h": 0.00003
     }
   },
   {
@@ -1282,9 +1282,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-argon$",
     "provider": "google",
     "prices": {
-      "input": 0.000002,
-      "output": 0.00001,
-      "cacheRead": 0.0000001,
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1306,9 +1306,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-carbon$",
     "provider": "google",
     "prices": {
-      "input": 0.000002,
-      "output": 0.00001,
-      "cacheRead": 0.0000001,
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1529,6 +1529,42 @@
     }
   },
   {
+    "id": "tr-glm-5-3-flash",
+    "modelName": "glm-5.3-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]3-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000015,
+      "output": 0.0000005,
+      "cacheRead": 0.00000003,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx",
+    "modelName": "glm-5.3-flashx",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx-legal",
+    "modelName": "glm-5.3-flashx-legal",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx-legal$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-5-2",
     "modelName": "glm-5.2",
     "matchPattern": "(?i)^(zai\\/)?glm-5[.-]2(-[\\d-]+)?$",
@@ -1589,6 +1625,30 @@
     }
   },
   {
+    "id": "tr-glm-4-7-flashx",
+    "modelName": "glm-4.7-flashx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000007,
+      "output": 0.0000004,
+      "cacheRead": 0.00000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-7-flash",
+    "modelName": "glm-4.7-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-6",
     "modelName": "glm-4.6",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.6(-[\\d-]+)?$",
@@ -1601,6 +1661,18 @@
     }
   },
   {
+    "id": "tr-glm-4-6v",
+    "modelName": "glm-4.6v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.6v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000003,
+      "output": 0.0000009,
+      "cacheRead": 0.00000005,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5",
     "modelName": "glm-4.5",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5(-[\\d-]+)?$",
@@ -1608,6 +1680,30 @@
     "prices": {
       "input": 0.0000006,
       "output": 0.0000022,
+      "cacheRead": 0.00000011,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5-x",
+    "modelName": "glm-4.5-x",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-x$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000022,
+      "output": 0.0000089,
+      "cacheRead": 0.00000045,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5v",
+    "modelName": "glm-4.5v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.5v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000006,
+      "output": 0.0000018,
       "cacheRead": 0.00000011,
       "cacheWrite": null
     }
@@ -1625,6 +1721,18 @@
     }
   },
   {
+    "id": "tr-glm-4-5-airx",
+    "modelName": "glm-4.5-airx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-airx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000011,
+      "output": 0.0000045,
+      "cacheRead": 0.00000022,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5-flash",
     "modelName": "glm-4.5-flash",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-flash(-[\\d-]+)?$",
@@ -1633,6 +1741,18 @@
       "input": 0,
       "output": 0,
       "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-32b-0414-128k",
+    "modelName": "glm-4-32b-0414-128k",
+    "matchPattern": "(?i)^(zai\\/)?glm-4-32b-0414-128k$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0.0000001,
+      "cacheRead": null,
       "cacheWrite": null
     }
   },
@@ -1665,7 +1785,7 @@
   {
     "id": "tr-grok-4-3",
     "modelName": "grok-4.3",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3(-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,
@@ -1677,7 +1797,7 @@
   {
     "id": "tr-grok-4-5",
     "modelName": "grok-4.5",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5(-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1689,7 +1809,7 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1701,7 +1821,7 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1713,7 +1833,7 @@
   {
     "id": "tr-kimi-k2-6",
     "modelName": "kimi-k2.6",
-    "matchPattern": "(?i)^(moonshot\\/)?kimi-k2\\.6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.6(-[\\d-]+)?$",
     "provider": "moonshot",
     "prices": {
       "input": 0.00000095,
