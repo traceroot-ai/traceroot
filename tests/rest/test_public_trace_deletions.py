@@ -14,6 +14,8 @@ from rest.main import app
 from rest.routers.public.deps import AuthResult, authenticate_api_key
 from rest.services import trace_deletion_requests
 from rest.services.trace_deletion_requests import DeletionView, get_deletion, request_deletion
+from rest.services.trace_ttl import PG_CONNECT_OPTIONS
+from shared.config import settings
 
 PATH = "/api/v1/public/trace-deletions"
 HEADERS = {"Authorization": "Bearer tr-caller"}
@@ -237,6 +239,19 @@ class TestService:
         assert "id = %s AND project_id = %s" in sql
         assert params == ("tdel_1", "proj-A")
         assert view == DeletionView("tdel_1", "done", REQUESTED, DONE, 5)
+
+    def test_both_calls_connect_with_the_statement_and_lock_timeouts(self):
+        row = ("tdel_1", "pending", naive(REQUESTED), None, 2)
+        with patch.object(
+            trace_deletion_requests.psycopg2, "connect", return_value=FakeConn([row])
+        ) as connect:
+            request_deletion("proj-A", "ws-1", "u1", CH)
+        connect.assert_called_once_with(settings.database_url, **PG_CONNECT_OPTIONS)
+        with patch.object(
+            trace_deletion_requests.psycopg2, "connect", return_value=FakeConn([row])
+        ) as connect:
+            get_deletion("proj-A", "tdel_1")
+        connect.assert_called_once_with(settings.database_url, **PG_CONNECT_OPTIONS)
 
     def test_get_returns_none_when_missing(self):
         conn = FakeConn([None])

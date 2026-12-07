@@ -13,6 +13,7 @@ import psycopg2
 
 from db.clickhouse.client import ClickHouseClient
 from rest.services.trace_deletion import snapshot_user_traces
+from rest.services.trace_ttl import PG_CONNECT_OPTIONS
 from shared.config import settings
 
 
@@ -66,7 +67,7 @@ def request_deletion(
     this call is still covered. Only a hash of the user id is stored.
     """
     digest = hashlib.sha256(user_id.encode()).hexdigest()
-    conn = psycopg2.connect(settings.database_url)
+    conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         # A second pass covers an open request that finished between a conflicting
         # insert and the select that reads it.
@@ -108,7 +109,7 @@ def request_deletion(
 
 def get_deletion(project_id: str, deletion_id: str) -> DeletionView | None:
     """The request, if it belongs to ``project_id``."""
-    conn = psycopg2.connect(settings.database_url)
+    conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
             cur.execute(
