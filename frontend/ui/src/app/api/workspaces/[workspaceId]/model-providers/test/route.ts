@@ -105,6 +105,25 @@ function adapterBaseUrl(adapter: string, baseUrl?: string): string {
   return (baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]).replace(/\/$/, "");
 }
 
+// Same Azure base URL rewrite pi-ai applies at runtime.
+function azureBaseUrl(baseUrl: string): string {
+  const base = adapterBaseUrl(LLMAdapter.AZURE, baseUrl);
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return base;
+  }
+  const isAzureHost = [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"].some(
+    (suffix) => url.hostname.endsWith(suffix),
+  );
+  const path = url.pathname.replace(/\/+$/, "");
+  if (isAzureHost && ["", "/openai", "/openai/v1/responses"].includes(path)) {
+    return `${url.origin}/openai/v1`;
+  }
+  return base;
+}
+
 // POST /api/workspaces/[workspaceId]/model-providers/test
 async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
@@ -204,9 +223,7 @@ async function testProvider(request: NextRequest, workspaceId: string) {
             error: "Base URL is required for Azure OpenAI",
           });
         }
-        const apiVersion = "2024-06-01";
-        const azureBase = adapterBaseUrl(adapter, baseUrl);
-        const check = await checkEndpoint(`${azureBase}/models?api-version=${apiVersion}`, {
+        const check = await checkEndpoint(`${azureBaseUrl(baseUrl)}/models?api-version=v1`, {
           "api-key": apiKey || "",
         });
         if (!check.ok)

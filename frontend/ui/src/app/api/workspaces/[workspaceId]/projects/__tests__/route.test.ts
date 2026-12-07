@@ -45,14 +45,16 @@ vi.mock("@traceroot/core", async (orig) => {
       $transaction: (fn: (t: unknown) => unknown) => {
         mockTransaction();
         return fn({
-          user: { findUnique: async () => ({ email: "creator@example.com" }) },
           project: {
             create: (...a: any[]) => mockTxProjectCreate(...a),
             findUnique: (...a: unknown[]) => mockFindFirst(...a),
             update: (...a: unknown[]) => mockProjectUpdate(...a),
           },
           dashboard: { create: (...a: any[]) => mockTxDashboardCreate(...a) },
-          workspaceMember: { findUnique: async () => ({ role: "ADMIN" }) },
+          workspaceMember: {
+            findUnique: async () => ({ role: "ADMIN" }),
+            findFirst: async () => ({ id: "m1", user: { email: "creator@example.com" } }),
+          },
         });
       },
       auditLog: { create: async () => ({}) },

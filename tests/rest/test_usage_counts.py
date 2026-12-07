@@ -5,7 +5,7 @@ def test_the_collapse_keeps_detectors_rows_and_groups_by_run():
     sql = detector_run_versions("project_id = {p:String}")
     assert "argMax(status, (timestamp, status)) AS latest_status" in sql
     assert (
-        "argMax(used_inference, (timestamp, status, used_inference)) AS latest_used_inference"
+        "argMax(used_inference, (timestamp, used_inference, status)) AS latest_used_inference"
         in sql
     )
     assert "max(timestamp) AS ts" in sql
