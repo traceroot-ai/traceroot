@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import urlencode
 
+import psycopg2
 import pytest
 from clickhouse_connect.driver.binding import bind_query
 from fastapi.testclient import TestClient
@@ -28,7 +29,7 @@ from rest.services.trace_deletion import (
     _naive,
     chunks,
 )
-from rest.services.trace_ttl import TTL_TABLES
+from rest.services.trace_ttl import PG_CONNECT_OPTIONS, TTL_TABLES
 from shared.config import settings
 
 COUNTED_AT = datetime(2026, 12, 1, 3, 0, 0)
@@ -819,8 +820,15 @@ class TestTick:
     @pytest.fixture()
     def pg(self, monkeypatch):
         conn = MagicMock()
+        conn.closed = 0
         conn.cursor.return_value.__enter__.return_value.fetchone.return_value = (True,)
-        monkeypatch.setattr(trace_deletion.psycopg2, "connect", lambda _url: conn)
+        conn.connect_kwargs = {}
+
+        def connect(_url, **kwargs):
+            conn.connect_kwargs = kwargs
+            return conn
+
+        monkeypatch.setattr(trace_deletion.psycopg2, "connect", connect)
         monkeypatch.setattr(trace_deletion, "busy_tables", lambda _ch, _tables: {})
         monkeypatch.setattr(
             trace_deletion,
@@ -877,6 +885,43 @@ class TestTick:
         assert order[:3] == [("rollback",), (NAIVE_NOW, "broken"), (NAIVE_NOW, "fine")]
         # Each stamp is committed as the request's step ends.
         assert pg.__exit__.call_count == 2
+
+    def test_connects_with_the_sweeps_statement_and_lock_timeouts(self, pg, monkeypatch):
+        monkeypatch.setattr(trace_deletion, "_advance", lambda *_args: "settling")
+
+        trace_deletion.tick(FakeClickHouse())
+
+        assert pg.connect_kwargs == PG_CONNECT_OPTIONS
+        assert "statement_timeout" in PG_CONNECT_OPTIONS["options"]
+        assert "lock_timeout" in PG_CONNECT_OPTIONS["options"]
+
+    def test_a_broken_connection_raises_its_own_error_not_a_cleanup_one(self, pg, monkeypatch):
+        def advance(conn, *_args):
+            conn.closed = 2  # what psycopg2 sets when the server side is gone
+            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(trace_deletion, "_advance", advance)
+        pg.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
+
+        with pytest.raises(psycopg2.OperationalError, match="server closed"):
+            trace_deletion.tick(FakeClickHouse())
+
+        statements = [c.args[0] for c in _pg_cursor(pg).execute.call_args_list]
+        assert "SELECT pg_advisory_unlock(%s)" not in statements
+        pg.close.assert_called_once()
+
+    def test_an_unlock_that_fails_is_logged_and_the_connection_still_closes(
+        self, pg, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(trace_deletion, "_advance", lambda *_args: "settling")
+        pg.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
+
+        with caplog.at_level("ERROR", logger="rest.services.trace_deletion"):
+            report = trace_deletion.tick(FakeClickHouse())
+
+        assert [s.step for s in report.requests] == ["settling", "settling"]
+        assert "could not release its lock" in caplog.text
+        pg.close.assert_called_once()
 
     def test_does_nothing_while_another_tick_holds_the_lock(self, pg, monkeypatch):
         _pg_cursor(pg).fetchone.return_value = (False,)

@@ -67,7 +67,7 @@ from typing import Literal
 import psycopg2
 
 from db.clickhouse.client import ClickHouseClient
-from rest.services.trace_ttl import TTL_TABLES, busy_tables
+from rest.services.trace_ttl import PG_CONNECT_OPTIONS, TTL_TABLES, busy_tables
 from rest.services.usage_counts import QUALIFYING_RUN, detector_run_versions
 from shared.config import settings
 
@@ -191,7 +191,9 @@ def _looked_at(conn, r: Request, now: datetime) -> None:
 def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
     """Move the open requests this tick takes one step forward, unless another tick is running."""
     now = _aware(now or datetime.now(UTC))
-    conn = psycopg2.connect(settings.database_url)
+    # The TTL sweep's limits: a statement that waits on a lock for 5 seconds, or runs for
+    # 60, fails instead of holding the tick's lock while the worker's request times out.
+    conn = psycopg2.connect(settings.database_url, **PG_CONNECT_OPTIONS)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,))
@@ -213,18 +215,35 @@ def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
                     logger.exception(
                         "trace deletion %s failed; it is tried again next tick", request.id
                     )
+                    if conn.closed:
+                        # The connection is gone, so no other request can run this tick.
+                        raise
                     conn.rollback()
                     step = "error"
                 _looked_at(conn, request, now)
                 report.requests.append(RequestStep(request.id, step))
             return report
         finally:
-            conn.rollback()
-            with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
-            conn.commit()
+            _unlock(conn)
     finally:
         conn.close()
+
+
+def _unlock(conn) -> None:
+    """Release the tick's lock without hiding an error already on its way out.
+
+    Closing the connection releases the lock too, so a connection that is already gone,
+    or that fails here, needs nothing more than the log line.
+    """
+    if conn.closed:
+        return
+    try:
+        conn.rollback()
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+        conn.commit()
+    except psycopg2.Error:
+        logger.exception("trace deletion could not release its lock; closing the connection does")
 
 
 def _advance(conn, ch, r: Request, now, busy, submitted, warned) -> Step:
