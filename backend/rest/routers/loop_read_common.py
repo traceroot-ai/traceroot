@@ -39,14 +39,12 @@ def loop_run_from_internal(run: Any) -> LoopRun:
         trigger=run["trigger"],
         slot_at=run["slotAt"],
         status=run["status"],
-        attempts=run["attempts"],
         started_at=run["startedAt"],
         finished_at=run["finishedAt"],
         summary=run["summary"],
         finding_keys=run["findingKeys"],
-        traces_read=run["tracesRead"],
+        trace_reads=run["tracesRead"],
         tool_calls=run["toolCalls"],
-        agent_status=run["agentStatus"],
         model_used=None
         if model_used is None
         else LoopRunModel(

@@ -665,7 +665,7 @@ LoopRunStatus = Literal[
 class LoopSchedule(BaseModel):
     """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
 
-    A field the kind does not use is null.
+    A field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.
     """
 
     kind: Literal["interval", "daily", "weekly"]
@@ -684,7 +684,12 @@ class LoopRunModel(BaseModel):
 
 
 class LoopRun(BaseModel):
-    """One run of a Loop."""
+    """One run of a Loop.
+
+    A ``quiet`` run finished without recording any findings. ``slot_at`` is the
+    scheduled time the run was for, null for a manual run. ``trace_reads`` counts
+    each time the run read a trace or a session, repeats and failed reads included.
+    """
 
     id: str
     loop_id: str
@@ -692,14 +697,12 @@ class LoopRun(BaseModel):
     trigger: str
     slot_at: datetime | None
     status: LoopRunStatus
-    attempts: int
     started_at: datetime | None
     finished_at: datetime | None
     summary: str | None
     finding_keys: list[str]
-    traces_read: int
+    trace_reads: int
     tool_calls: int | None
-    agent_status: str | None
     model_used: LoopRunModel | None
     cost_usd: float | None
     error: str | None

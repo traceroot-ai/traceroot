@@ -688,7 +688,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "list_loop_runs",
         "description": (
             "List a Loop's runs, newest first, each with its status, summary, "
-            "finding keys, traces read, model and cost. Filter by status, or by "
+            "finding keys, trace reads, model and cost. Filter by status, or by "
             "signal_id to find the runs that recorded that signal."
         ),
         "enabled": True,
@@ -697,7 +697,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "get_loop_run",
         "description": (
             "Fetch one run of a Loop by id: status, summary, finding keys, "
-            "traces read, tool calls, model and cost, or the error it failed with."
+            "trace reads, tool calls, model and cost, or the error it failed with."
         ),
         "enabled": True,
     },
@@ -1516,7 +1516,7 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
     ),
     "get_loop_run": (
         "Fetch one run of a traceroot Loop by id: its status, summary, finding keys, "
-        "traces read, tool calls, the model it ran on, and its cost."
+        "trace reads, tool calls, the model it ran on, and its cost."
     ),
     "list_loop_memory": (
         "List the memory notes shared by the Loops in a traceroot project, newest "

@@ -1135,7 +1135,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "get_loop_run",
     description:
-      "Fetch one run of a Loop by id: status, summary, finding keys, traces read, tool calls, model and cost, or the error it failed with.",
+      "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
     method: "get",
     path: "/api/v1/public/loops/{loop_id}/runs/{run_id}",
     inputSchema: {
@@ -1646,7 +1646,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "list_loop_runs",
     description:
-      "List a Loop's runs, newest first, each with its status, summary, finding keys, traces read, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+      "List a Loop's runs, newest first, each with its status, summary, finding keys, trace reads, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
     method: "get",
     path: "/api/v1/public/loops/{loop_id}/runs",
     inputSchema: {
