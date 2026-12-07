@@ -916,11 +916,20 @@ class TestTick:
         assert "lock_timeout" in PG_CONNECT_OPTIONS["options"]
 
     def test_a_broken_connection_raises_its_own_error_not_a_cleanup_one(self, pg, monkeypatch):
+        def leave_like_psycopg2(exc_type, exc, tb):
+            # psycopg2 rolls back when an error leaves `with conn:`, and that rollback
+            # raises InterfaceError on a closed connection.
+            if exc is not None and pg.closed:
+                raise psycopg2.InterfaceError("connection already closed")
+            return False
+
         def advance(conn, *_args):
-            conn.closed = 2  # what psycopg2 sets when the server side is gone
-            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+            with conn:
+                conn.closed = 2  # what psycopg2 sets when the server side is gone
+                raise psycopg2.OperationalError("server closed the connection unexpectedly")
 
         monkeypatch.setattr(trace_deletion, "_advance", advance)
+        pg.__exit__.side_effect = leave_like_psycopg2
         pg.rollback.side_effect = psycopg2.InterfaceError("connection already closed")
 
         with pytest.raises(psycopg2.OperationalError, match="server closed"):

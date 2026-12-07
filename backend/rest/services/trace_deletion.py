@@ -210,14 +210,14 @@ def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
             for request in _open_requests(conn):
                 try:
                     step = _advance(conn, ch, request, now, busy, submitted, warned)
-                except Exception:
+                except Exception as exc:
                     # One request that keeps failing must not hold back the others.
                     logger.exception(
                         "trace deletion %s failed; it is tried again next tick", request.id
                     )
                     if conn.closed:
                         # The connection is gone, so no other request can run this tick.
-                        raise
+                        raise _breaking_error(exc) from None
                     conn.rollback()
                     step = "error"
                 _looked_at(conn, request, now)
@@ -227,6 +227,17 @@ def tick(ch: ClickHouseClient, now: datetime | None = None) -> TickReport:
             _unlock(conn)
     finally:
         conn.close()
+
+
+def _breaking_error(exc: BaseException) -> BaseException:
+    """The error that broke the connection, not the InterfaceError raised over it.
+
+    Leaving ``with conn:`` on an error rolls back, and on a closed connection that rollback
+    raises InterfaceError, with the error that closed the connection as its context.
+    """
+    while isinstance(exc, psycopg2.InterfaceError) and isinstance(exc.__context__, psycopg2.Error):
+        exc = exc.__context__
+    return exc
 
 
 def _unlock(conn) -> None:
