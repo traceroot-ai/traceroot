@@ -141,7 +141,14 @@ describe("GET", () => {
 
   it("caps a huge page so `skip` stays a small offset", async () => {
     const b = await body(await GET(getReq("page=99999999999999999999"), params));
-    expect(listArgs()).toMatchObject({ take: 50, skip: MAX_PAGE * 50 });
+    expect(prismaMock.dataset.findMany).toHaveBeenCalledWith({
+      where: { projectId: "p1" },
+      orderBy: { updateTime: "desc" },
+      skip: MAX_PAGE * 50,
+      take: 50,
+      include: { _count: { select: { versions: true } } },
+    });
+    expect(prismaMock.dataset.count).toHaveBeenCalledWith({ where: { projectId: "p1" } });
     expect(b.meta).toMatchObject({ page: MAX_PAGE, limit: 50 });
   });
 

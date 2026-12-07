@@ -467,9 +467,17 @@ it("caps a huge page so `skip` stays a small offset", async () => {
 
   const res = await GET(nextUrl("page=99999999999999999999") as never, params);
 
-  expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledWith(
-    expect.objectContaining({ take: 50, skip: MAX_PAGE * 50 }),
-  );
+  expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledWith({
+    where: { projectId: "p1" },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    skip: MAX_PAGE * 50,
+    take: 50,
+    include: {
+      evaluation: { select: { name: true } },
+      datasetVersion: { select: { label: true, createTime: true, versionNumber: true } },
+    },
+  });
+  expect(prismaMock.evaluationRun.count).toHaveBeenCalledWith({ where: { projectId: "p1" } });
   expect(((await res.json()) as { meta: { page: number } }).meta.page).toBe(MAX_PAGE);
 });
 
