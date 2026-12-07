@@ -185,6 +185,7 @@ describe("committed registry", () => {
     });
     expect(create.bodyParams).toEqual([
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
