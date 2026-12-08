@@ -164,11 +164,29 @@ class TestFormatsAreEquivalent:
         assert load_staged_batch(s3, f"{KEY}.pb.gz") == from_json
 
     def test_every_format_transforms_identically(self):
-        s3 = staged_three_ways(make_request())
+        request = make_request()
+        request.resource_spans[0].resource.attributes.extend(
+            [
+                _kv("service.namespace", string_value="store"),
+                _kv("service.version", string_value="1.4.2"),
+                _kv("deployment.environment.name", string_value="staging"),
+                _kv("deployment.environment", string_value="legacy"),
+                _kv("host.name", string_value="internal-host"),
+            ]
+        )
+        s3 = staged_three_ways(request)
         expected = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}.json"), "proj-1")
         traces, spans = expected
         assert len(traces) == 1
         assert len(spans) == 2
+        assert traces[0]["environment"] == "staging"
+        assert all(span["environment"] == "staging" for span in spans)
+        assert json.loads(spans[1]["metadata"]) == {
+            "service.name": "checkout",
+            "service.namespace": "store",
+            "service.version": "1.4.2",
+        }
+        assert json.loads(spans[0]["metadata"])["service.name"] == "checkout"
         for suffix in (".pb", ".pb.gz"):
             got = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}{suffix}"), "proj-1")
             assert got == expected, suffix

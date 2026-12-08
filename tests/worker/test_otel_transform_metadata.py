@@ -99,6 +99,127 @@ def test_extra_attributes_become_metadata():
     assert meta["another.thing"] == "world"
 
 
+@pytest.mark.parametrize(
+    "span_attributes",
+    [
+        [_attr("service.name", "worker")],
+        [_attr("traceroot.span.metadata", {"service.name": "worker", "tier": "premium"})],
+    ],
+    ids=["span_attribute", "explicit_metadata"],
+)
+def test_span_attributes_override_resource_defaults(span_attributes):
+    payload = _otel_payload([*span_attributes, _attr("traceroot.environment", "production")])
+    payload["resourceSpans"][0]["resource"]["attributes"] = [
+        _attr("service.name", "checkout"),
+        _attr("service.version", "1.4.2"),
+        _attr("deployment.environment.name", "staging"),
+    ]
+
+    [trace], [span] = transform_otel_to_clickhouse(payload, "proj-1")
+
+    assert trace["environment"] == span["environment"] == "production"
+    metadata = json.loads(span["metadata"])
+    assert metadata["service.name"] == "worker"
+    assert metadata["service.version"] == "1.4.2"
+
+
+@pytest.mark.parametrize("resource_name", ["checkout", "unknown_service", None])
+def test_service_precedence_does_not_depend_on_resource_presence(resource_name):
+    payload = _otel_payload(
+        [
+            _attr("traceroot.span.metadata", {"service.version": "2.0", "tier": "premium"}),
+            _attr("service.version", "1.5"),
+            _attr("service.name", "worker"),
+        ]
+    )
+    resource_attrs = [_attr("service.namespace", "shop"), _attr("service.version", "1.0")]
+    if resource_name is not None:
+        resource_attrs.append(_attr("service.name", resource_name))
+    payload["resourceSpans"][0]["resource"]["attributes"] = resource_attrs
+
+    _, [span] = transform_otel_to_clickhouse(payload, "proj-1")
+
+    assert json.loads(span["metadata"]) == {
+        "service.name": "worker",
+        "service.namespace": "shop",
+        "service.version": "2.0",
+        "tier": "premium",
+    }
+
+
+def test_oversized_resource_values_do_not_replace_usable_defaults():
+    valid = "x" * 1024
+    oversized = valid + "x"
+    payload = _otel_payload([])
+    payload["resourceSpans"][0]["resource"]["attributes"] = [
+        _attr("service.name", valid),
+        _attr("service.version", oversized),
+        _attr("deployment.environment.name", oversized),
+        _attr("deployment.environment", "staging"),
+    ]
+
+    [trace], [span] = transform_otel_to_clickhouse(payload, "proj-1")
+
+    assert json.loads(span["metadata"]) == {"service.name": valid}
+    assert trace["environment"] == span["environment"] == "staging"
+
+
+def test_resource_byte_budget_counts_all_spans_and_resources(monkeypatch):
+    service = "shop 🛒"
+    metadata = {"service.name": service}
+    env = "staging"
+    bytes_per_span = len(json.dumps(metadata)) + 2 * len(json.dumps(env))
+    monkeypatch.setattr("worker.otel_transform._MAX_EXPANDED_RESOURCE_BYTES", 3 * bytes_per_span)
+
+    payload = {"resourceSpans": []}
+    for batch in range(3):
+        resource = _otel_payload([])["resourceSpans"][0]
+        resource["resource"]["attributes"] = [
+            _attr("service.name", service),
+            _attr("deployment.environment.name", env),
+        ]
+        scope = resource["scopeSpans"][0]
+        root = scope["spans"][0]
+        root["spanId"] = _make_span_id(2 * batch + 1)
+        if batch < 2:
+            child = {**root, "spanId": _make_span_id(2 * batch + 2), "parentSpanId": root["spanId"]}
+            resource["scopeSpans"].append({**scope, "spans": [child]})
+        payload["resourceSpans"].append(resource)
+
+    _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+    for span in (spans[0], spans[1], spans[4]):
+        assert json.loads(span["metadata"]) == metadata
+        assert span["environment"] == env
+    for span in spans[2:4]:
+        assert "metadata" not in span
+        assert "environment" not in span
+
+
+@pytest.mark.parametrize("default_name", ["unknown_service", "unknown_service:python"])
+def test_resource_defaults_are_scoped_and_root_environment_wins(default_name):
+    root_id = _make_span_id(0x03)
+    payload = _otel_payload([_attr("traceroot.environment", "production")], parent_span_id=root_id)
+    payload["resourceSpans"][0]["resource"]["attributes"] = [_attr("service.name", "worker")]
+    root_resource = _otel_payload([])["resourceSpans"][0]
+    root_resource["scopeSpans"][0]["spans"][0]["spanId"] = root_id
+    root_resource["resource"]["attributes"] = [
+        _attr("service.name", default_name),
+        _attr("service.namespace", ""),
+        _attr("service.version", 42),
+        _attr("deployment.environment.name", 42),
+        _attr("deployment.environment", "canary"),
+    ]
+    payload["resourceSpans"].append(root_resource)
+
+    [trace], [child, root] = transform_otel_to_clickhouse(payload, "proj-1")
+
+    assert trace["environment"] == root["environment"] == "canary"
+    assert child["environment"] == "production"
+    assert json.loads(child["metadata"]) == {"service.name": "worker"}
+    assert "metadata" not in root
+
+
 def test_known_attributes_excluded_from_metadata():
     """Known attributes (traceroot.span.input, gen_ai.*, etc.) do NOT leak into metadata."""
     payload = _otel_payload(
@@ -462,19 +583,21 @@ def test_capture_markers_survive_without_explicit_metadata():
     assert json.loads(spans[0]["metadata"])[TRUNCATED] is True
 
 
-def test_non_object_explicit_metadata_is_stored_verbatim():
+@pytest.mark.parametrize("metadata", ["just a note", '["a", "b"]'])
+def test_non_object_explicit_metadata_is_stored_verbatim(metadata):
     """Free-text explicit metadata has nothing to merge into; store it as given
     rather than mangling it (such a span simply has no paths)."""
     payload = _otel_payload(
         [
-            _attr("traceroot.span.metadata", "just a note"),
+            _attr("traceroot.span.metadata", metadata),
             _array_attr(SPAN_IDS_PATH, ["root-id"]),
         ],
         parent_span_id=_make_span_id(0x03),
     )
+    payload["resourceSpans"][0]["resource"]["attributes"] = [_attr("service.name", "checkout")]
 
     _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
-    assert spans[0]["metadata"] == "just a note"
+    assert spans[0]["metadata"] == metadata
 
 
 def test_deeply_nested_explicit_metadata_does_not_fail_the_batch():
