@@ -106,7 +106,7 @@ describe("buildContentSecurityPolicy", () => {
       expect(sources(policy, "script-src")).not.toContain("https://evil.example");
     });
 
-    it.each(["/some/path", "/path;script-src=https://evil.example", "/%2e"])(
+    it.each(["/screenshots/", "/path;script-src=https://evil.example", "/%2e"])(
       "ignores a configured origin with path %s",
       (path) => {
         const policy = buildContentSecurityPolicy({
