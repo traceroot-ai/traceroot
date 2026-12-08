@@ -24,11 +24,42 @@ logger = logging.getLogger(__name__)
 PLACEHOLDER_TRACE_VERSION = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+# Characters of text one live message may hold. JSON escaping can make it up to 12 times
+# longer, and Redis and every reader of the message hold it whole.
+_MAX_LIVE_MESSAGE_CHARS = 4_000_000
+
+
 def _json_serializer(obj: object) -> str:
     """JSON serializer for datetime objects in span dicts."""
     if isinstance(obj, datetime):
         return obj.isoformat()
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
+
+
+def _fit_live_message(spans: list[dict]) -> list[dict]:
+    """Return a trace's spans with the text that would make its live message too long left out.
+
+    The trace page loads a span's text when it is opened, and the whole trace once it
+    completes, so it shows what is left out here then. Metadata is the last text to go:
+    it holds the paths that place a span in the tree before its parents arrive.
+
+    Args:
+        spans (list[dict]): The trace's spans. They are not changed.
+
+    Returns:
+        list[dict]: The spans that fit, in order, some without their text.
+    """
+    left = _MAX_LIVE_MESSAGE_CHARS
+    fitted = []
+    for span in spans:
+        for left_out in ((), ("input", "output"), ("input", "output", "metadata")):
+            candidate = {**span, **dict.fromkeys(left_out)}
+            size = sum(len(value) for value in candidate.values() if isinstance(value, str))
+            if size <= left:
+                left -= size
+                fitted.append(candidate)
+                break
+    return fitted
 
 
 def _publish_live_spans(spans: list[dict], project_id: str) -> None:
@@ -57,7 +88,7 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
 
             # Publish spans
             payload = json.dumps(
-                {"type": "spans", "spans": trace_spans},
+                {"type": "spans", "spans": _fit_live_message(trace_spans)},
                 default=_json_serializer,
             )
             redis_client.publish(channel, payload)
