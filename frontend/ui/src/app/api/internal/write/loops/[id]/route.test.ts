@@ -19,11 +19,10 @@ vi.mock("@/lib/write-services/loops", () => ({
   deleteLoop: (...args: unknown[]) => deleteLoopMock(...args),
 }));
 
-const getLoopSummaryMock = vi.fn();
+const getPublicLoopMock = vi.fn();
 vi.mock("@traceroot/core", () => ({ prisma: {} }));
 vi.mock("@traceroot/core/loops", () => ({
-  getLoopSummary: (...args: unknown[]) => getLoopSummaryMock(...args),
-  loopToPublic: (loop: object) => ({ ...loop, public: true }),
+  getPublicLoop: (...args: unknown[]) => getPublicLoopMock(...args),
 }));
 
 const verifyInternalSecretMock = vi.fn();
@@ -45,7 +44,7 @@ beforeEach(() => {
   env.LOOPS_ENABLED = "true";
   updateLoopMock.mockReset();
   deleteLoopMock.mockReset();
-  getLoopSummaryMock.mockReset();
+  getPublicLoopMock.mockReset();
   verifyInternalSecretMock.mockReset();
   verifyInternalSecretMock.mockReturnValue(true);
 });
@@ -87,7 +86,7 @@ describe("PATCH /api/internal/write/loops/[id]", () => {
 
   it("forwards the whole body as the patch and answers with the public Loop", async () => {
     updateLoopMock.mockResolvedValue({ ok: true, data: { id: "loop-1" }, changed: ["dry_run"] });
-    getLoopSummaryMock.mockResolvedValue({ id: "loop-1", dryRun: true });
+    getPublicLoopMock.mockResolvedValue({ id: "loop-1", dryRun: true });
 
     const res = await PATCH(makeRequest(patchBody), params);
 
@@ -102,7 +101,7 @@ describe("PATCH /api/internal/write/loops/[id]", () => {
     expect(await res.json()).toEqual({
       updated: true,
       changed: ["dry_run"],
-      loop: { id: "loop-1", dryRun: true, public: true },
+      loop: { id: "loop-1", dryRun: true },
     });
   });
 });

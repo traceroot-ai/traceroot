@@ -17,11 +17,10 @@ vi.mock("@/lib/write-services/loops", () => ({
   createLoop: (...args: unknown[]) => createLoopMock(...args),
 }));
 
-const getLoopSummaryMock = vi.fn();
+const getPublicLoopMock = vi.fn();
 vi.mock("@traceroot/core", () => ({ prisma: {} }));
 vi.mock("@traceroot/core/loops", () => ({
-  getLoopSummary: (...args: unknown[]) => getLoopSummaryMock(...args),
-  loopToPublic: (loop: object) => ({ ...loop, public: true }),
+  getPublicLoop: (...args: unknown[]) => getPublicLoopMock(...args),
 }));
 
 const verifyInternalSecretMock = vi.fn();
@@ -47,7 +46,7 @@ function makeRequest(body: unknown) {
 beforeEach(() => {
   env.LOOPS_ENABLED = "true";
   createLoopMock.mockReset();
-  getLoopSummaryMock.mockReset();
+  getPublicLoopMock.mockReset();
   verifyInternalSecretMock.mockReset();
   verifyInternalSecretMock.mockReturnValue(true);
 });
@@ -99,7 +98,7 @@ describe("POST /api/internal/write/loops", () => {
 
   it("passes the whole body to the service and answers with the public Loop", async () => {
     createLoopMock.mockResolvedValue({ ok: true, data: { id: "loop-1" } });
-    getLoopSummaryMock.mockResolvedValue({ id: "loop-1", name: "Nightly triage" });
+    getPublicLoopMock.mockResolvedValue({ id: "loop-1", name: "Nightly triage" });
 
     const body = { ...validBody, agentSessionId: "as1" };
     const res = await POST(makeRequest(body));
@@ -110,11 +109,11 @@ describe("POST /api/internal/write/loops", () => {
       body,
       provenance: { transport: "public-api", agentSessionId: "as1" },
     });
-    expect(getLoopSummaryMock).toHaveBeenCalledWith({}, "p1", "loop-1");
+    expect(getPublicLoopMock).toHaveBeenCalledWith({}, "p1", "loop-1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       created: true,
-      loop: { id: "loop-1", name: "Nightly triage", public: true },
+      loop: { id: "loop-1", name: "Nightly triage" },
     });
   });
 });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@traceroot/core";
-import { LOOP_LIMITS, getLoopSummary, listLoops, loopToPublic } from "@traceroot/core/loops";
+import { LOOP_LIMITS, getPublicLoop, listLoops, loopToPublic } from "@traceroot/core/loops";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
 import { MAX_PAGE } from "@/lib/route-helpers";
@@ -41,11 +41,11 @@ export async function POST(request: NextRequest) {
   const { projectId, loopId } = result.data;
 
   if (loopId !== undefined) {
-    const loop = await getLoopSummary(prisma, projectId, loopId);
+    const loop = await getPublicLoop(prisma, projectId, loopId);
     if (!loop) {
       return NextResponse.json({ error: "Loop not found" }, { status: 404 });
     }
-    return NextResponse.json({ loop: loopToPublic(loop) });
+    return NextResponse.json({ loop });
   }
 
   const limit = Math.min(Math.max(result.data.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
