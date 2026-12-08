@@ -35,7 +35,7 @@ from tests.fixtures.images import (
     make_webp_vp8x,
 )
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
-from worker import attachment_extraction
+from worker import attachment_extraction, bounded_json
 from worker.attachment_extraction import (
     _MIN_IMAGE_BYTES,
     TRUNCATION_MARKER,
@@ -706,12 +706,12 @@ class TestKnownJsonShapes:
         # Every value but the first follows "[", "," or ":".
         values = text.count(",") + text.count(":") + text.count("[")
 
-        monkeypatch.setattr(attachment_extraction, "_MAX_JSON_VALUES", values)
+        monkeypatch.setattr(bounded_json, "MAX_JSON_VALUES", values)
         at_bound = span(input=text)
         extract_attachments(FakeS3(), PROJECT, [], [at_bound])
         assert json.loads(at_bound["input"])["data"] == ref_for(image, "image/png")
 
-        monkeypatch.setattr(attachment_extraction, "_MAX_JSON_VALUES", values - 1)
+        monkeypatch.setattr(bounded_json, "MAX_JSON_VALUES", values - 1)
         over = span(input=text)
         extract_attachments(FakeS3(), PROJECT, [], [over])
         assert over["input"] is text

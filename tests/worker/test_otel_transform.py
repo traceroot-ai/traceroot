@@ -2207,6 +2207,9 @@ class TestManualUsageAttribute:
         # Deeply-nested JSON raises RecursionError inside json.loads; it must
         # degrade to "no usage", not crash the ingest task.
         assert parse_manual_usage("[" * 200_000 + "]" * 200_000) == {}
+        # JSON with too many values to parse safely also degrades to "no usage".
+        too_many = '{"input_tokens": 10, "x": [' + "0," * 1_000_000 + "0]}"
+        assert parse_manual_usage(too_many) == {}
 
     def test_unrecognized_usage_fields_are_reported(self, caplog):
         """A provider token type we do not model yet (audio, image, a new cache

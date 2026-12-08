@@ -487,3 +487,15 @@ def test_deeply_nested_explicit_metadata_does_not_fail_the_batch():
     _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
 
     assert spans[0]["metadata"] == deep
+
+
+def test_explicit_metadata_with_too_many_json_values_is_stored_as_given():
+    """Parsing it would take far more memory than its text does, so it isn't parsed."""
+    text = '{"a":[' + "0," * 1_000_000 + "0]}"
+    payload = _otel_payload([_attr("traceroot.span.metadata", text)])
+
+    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    # Compared outside the assert, so a failure doesn't make pytest diff 2 MB of text.
+    stored_as_given = spans[0]["metadata"] == text
+    assert stored_as_given

@@ -46,6 +46,7 @@ from shared.span_attributes import (
     SPAN_PATH,
     SPAN_TREE_ATTRIBUTES,
 )
+from worker.bounded_json import loads_bounded
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
@@ -431,7 +432,7 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     """
     if isinstance(raw, str):
         try:
-            raw = json.loads(raw)
+            raw = loads_bounded(raw)
         # RecursionError: json.loads raises it on deeply-nested payloads, which
         # would otherwise fail the whole ingest task instead of this one attribute.
         except (TypeError, ValueError, RecursionError):
@@ -1289,7 +1290,7 @@ def transform_otel_to_clickhouse(
                     parsed_explicit = explicit_metadata
                     if isinstance(parsed_explicit, str):
                         try:
-                            parsed_explicit = json.loads(parsed_explicit)
+                            parsed_explicit = loads_bounded(parsed_explicit)
                         # RecursionError: deeply-nested JSON, as in parse_manual_usage.
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
