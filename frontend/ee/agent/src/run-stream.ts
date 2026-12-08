@@ -268,7 +268,7 @@ export async function runAgentStream(
             console.error(`[Agent] ERROR:`, error);
             // A dead run can never deliver a decision — unpark before anything else.
             decisions.releaseSession(sessionId, RUN_ERROR_SKIP_REASON);
-            const safeMessage = publicErrorMessage(error);
+            const safeMessage = publicErrorMessage(error) || "unknown error";
             // Awaited so the terminal event is flushed before the stream closes.
             await stream.writeSSE({
               event: "error",
@@ -307,7 +307,8 @@ export async function runAgentStream(
           // who can open the trace, so the raw provider/agent error stays in
           // the server log and only the sanitised form the SSE frame carries
           // is recorded here.
-          runError: ({ error }) => (error ? new Error(publicErrorMessage(error)) : undefined),
+          runError: ({ error }) =>
+            error ? new Error(publicErrorMessage(error) || "unknown error") : undefined,
           // A user is waiting on a chat/followup turn: its `done` must not
           // sit behind the trace upload (process-wide queue, 30 s timeout).
           // The row lands as `pending` and is stamped once the flush settles.
@@ -367,7 +368,10 @@ export async function runAgentStream(
         });
       });
     }
-    return { error: error ? publicErrorMessage(error) : modelError, usage };
+    return {
+      error: error ? publicErrorMessage(error) || "unknown error" : modelError,
+      usage,
+    };
   } finally {
     decisions.unregisterChannel(sessionId, channel);
     releaseRun(sessionId);

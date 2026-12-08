@@ -405,14 +405,15 @@ describe("StreamPersister", () => {
 
   it("sanitises raw credentials and stack lines on persisted runError", async () => {
     const { persister, calls } = makePersister();
+    // Made-up scheme avoids tripping secret scanners on real database URL shapes.
     persister.recordError(
-      "connect postgres://admin:s3cr3tpass@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42:11)",
+      "connect svc://app:hunter2xx@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42:11)",
     );
     await persister.finish();
 
     const persisted = calls[0].metadata?.runError as string;
-    expect(persisted).toBe("connect postgres://admin:[REDACTED]@db.internal:5432/app");
-    expect(persisted).not.toContain("s3cr3tpass");
+    expect(persisted).toBe("connect svc://app:[REDACTED]@db.internal:5432/app");
+    expect(persisted).not.toContain("hunter2xx");
     expect(persisted).not.toContain("Pool.query");
   });
 

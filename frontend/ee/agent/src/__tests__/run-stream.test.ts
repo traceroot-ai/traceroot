@@ -483,8 +483,9 @@ describe("runAgentStream — what the run resolves with", () => {
   });
 
   it("sanitises persisted runError to match the SSE error frame on run failures", async () => {
+    // Made-up scheme avoids tripping secret scanners on real database URL shapes.
     const raw =
-      "connect postgres://admin:s3cr3tpass@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42)";
+      "connect svc://app:hunter2xx@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42)";
     mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
       handler.onError(new Error(raw));
     });
@@ -495,13 +496,35 @@ describe("runAgentStream — what the run resolves with", () => {
     const sseMessage = (
       JSON.parse(stream.events.find((e) => e.event === "error")!.data) as { message: string }
     ).message;
-    expect(sseMessage).toBe("connect postgres://admin:[REDACTED]@db.internal:5432/app");
+    expect(sseMessage).toBe("connect svc://app:[REDACTED]@db.internal:5432/app");
     expect(result.error).toBe(sseMessage);
     expect(opts.sessionManager.appendMessage).toHaveBeenCalledWith(
       "assistant",
       "",
       ATTRIBUTION,
       expect.objectContaining({ runError: sseMessage }),
+      undefined,
+    );
+  });
+
+  it("uses the same unknown-error fallback across SSE, persisted row, and result on a blank first line", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onError(new Error("\n  at internal (/app/dist/db.js:1)"));
+    });
+    const stream = fakeStream();
+    const opts = options("rs-blank-first-line", new PendingDecisions());
+    const result = await runAgentStream(stream, opts);
+
+    const sseMessage = (
+      JSON.parse(stream.events.find((e) => e.event === "error")!.data) as { message: string }
+    ).message;
+    expect(sseMessage).toBe("unknown error");
+    expect(result.error).toBe("unknown error");
+    expect(opts.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.objectContaining({ runError: "unknown error" }),
       undefined,
     );
   });
