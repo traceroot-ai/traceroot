@@ -165,12 +165,39 @@ class TestExtractAttributeValue:
                         {"key": "missing_val"},
                         {"key": "none_val", "value": None},
                         {"value": {"stringValue": "empty_key"}},
+                        {"key": None, "value": {"stringValue": "null_key"}},
                         {"key": "ok", "value": {"intValue": "7"}},
                     ]
                 }
             }
         )
-        assert result == {"missing_val": None, "none_val": None, "": "empty_key", "ok": 7}
+        assert result == {"missing_val": None, "none_val": None, "": "null_key", "ok": 7}
+
+    @pytest.mark.parametrize(
+        "payload,expected",
+        [
+            (None, None),
+            ("not-a-dict", None),
+            ({"arrayValue": None}, []),
+            ({"arrayValue": "not-a-dict"}, []),
+            ({"arrayValue": {"values": None}}, []),
+            ({"arrayValue": {"values": "not-a-list"}}, []),
+            ({"kvlistValue": None}, {}),
+            ({"kvlistValue": ["not-a-dict"]}, {}),
+            ({"kvlistValue": {"values": None}}, {}),
+            ({"kvlistValue": {"values": 123}}, {}),
+            (
+                {
+                    "kvlistValue": {
+                        "values": ["not-a-kv-dict", {"key": "a", "value": {"boolValue": False}}]
+                    }
+                },
+                {"a": False},
+            ),
+        ],
+    )
+    def test_malformed_container_payloads_do_not_raise(self, payload, expected):
+        assert extract_attribute_value(payload) == expected
 
     def test_unknown_returns_none(self):
         assert extract_attribute_value({}) is None

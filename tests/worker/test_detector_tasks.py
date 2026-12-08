@@ -599,3 +599,25 @@ class TestRedisCleanup:
         it._publish_live_spans([], PROJECT)
 
         from_url_mock.assert_not_called()
+
+    def test_enqueue_detector_runs_ignores_close_error(self, fake_redis, mock_add_job, monkeypatch):
+        _patch_detectors(monkeypatch, [_detector("d1")])
+        _patch_summaries(monkeypatch, {TRACE: {}})
+        fake_redis.close = MagicMock(side_effect=RuntimeError("close failed"))
+
+        dt.enqueue_detector_runs(PROJECT, {TRACE})
+
+        fake_redis.close.assert_called_once()
+
+    def test_publish_live_spans_ignores_close_error(self, monkeypatch):
+        import redis as redis_lib
+
+        import worker.ingest_tasks as it
+
+        fake_client = MagicMock()
+        fake_client.close.side_effect = RuntimeError("close failed")
+        monkeypatch.setattr(redis_lib, "from_url", lambda *args, **kwargs: fake_client)
+
+        it._publish_live_spans([{"trace_id": TRACE}], PROJECT)
+
+        fake_client.close.assert_called_once()
