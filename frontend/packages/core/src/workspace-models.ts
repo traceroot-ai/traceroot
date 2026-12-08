@@ -124,19 +124,18 @@ function describeSystemModels(models: WorkspaceModels): string {
   return ids.length > 0 ? `System models: ${ids.join(", ")}.` : "No system models are available.";
 }
 
-/** What a resource calls its model fields, and what it runs on with none set. */
+/** What a resource calls its model fields, and what it runs on with none set (else the detector default). */
 export interface ModelFieldNames {
   source: string;
   model: string;
   provider: string;
-  unset: string;
+  unset?: string;
 }
 
 const DETECTOR_MODEL_FIELDS: ModelFieldNames = {
   source: "detection_source",
   model: "detection_model",
   provider: "detection_provider",
-  unset: `the default (${DETECTOR_SYSTEM_DEFAULT_MODEL_ID})`,
 };
 
 export const LOOP_MODEL_FIELDS: ModelFieldNames = {
@@ -186,7 +185,7 @@ export function detectorModelProblem(
     return (
       `${fields.model} ${quoted(model)} is not a system model this workspace can use. ` +
       `${describeSystemModels(models)} ${describeByokProviders(models, fields)} ` +
-      `Leave ${fields.model} unset for ${fields.unset}.`
+      `Leave ${fields.model} unset for ${fields.unset ?? `the default (${DETECTOR_SYSTEM_DEFAULT_MODEL_ID})`}.`
     );
   }
 
