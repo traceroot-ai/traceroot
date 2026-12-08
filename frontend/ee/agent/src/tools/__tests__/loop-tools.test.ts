@@ -4,6 +4,7 @@ import type { ApiClient } from "@traceroot-ai/tools";
 import { UNTRUSTED_TAG } from "../../untrusted.js";
 import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
+import { plainFindingText } from "../loop/findings.js";
 import { utcInstant } from "../formatters.js";
 import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
@@ -558,6 +559,41 @@ describe("loop_record_finding", () => {
       summary: "14 of 220 traces timed out.",
       traceIds: ["t1", "t2"],
     });
+  });
+
+  it.each([
+    [
+      "spaced comparisons",
+      "latency < 500ms on cache hit vs > 3s on miss",
+      "latency < 500ms on cache hit vs > 3s on miss",
+    ],
+    [
+      "comparisons against words",
+      "p95 < baseline when retries > max",
+      "p95 < baseline when retries > max",
+    ],
+    [
+      "numeric and currency bounds",
+      "cost <$0.01 vs >$1.00 (<0.5% to >5%)",
+      "cost <$0.01 vs >$1.00 (<0.5% to >5%)",
+    ],
+    [
+      "compound operators",
+      "status <> 'ok' when x <= 10 and y >= 20",
+      "status <> 'ok' when x <= 10 and y >= 20",
+    ],
+    [
+      "special token literals",
+      "prompt contained <|endoftext|> marker",
+      "prompt contained <|endoftext|> marker",
+    ],
+    [
+      "HTML tags, comments, and autolinks still stripped",
+      '<!-- note --><b>Slow</b> <a href="https://x.test">calls</a> <https://evil.test/x> (< 2s vs > 5s)',
+      "Slow calls (< 2s vs > 5s)",
+    ],
+  ])("plainFindingText preserves non-tag angle brackets (%s)", (_label, input, expected) => {
+    expect(plainFindingText(input)).toBe(expected);
   });
 
   it.each([
