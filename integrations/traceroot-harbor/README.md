@@ -5,8 +5,18 @@ evaluation run per agent, model and dataset, one result per trial with its verif
 trace per trial. It reads the job directory and talks only to TraceRoot's public API. It never re-runs
 an agent.
 
+Install from the TraceRoot checkout with Python 3.12+, pip and access to a Python
+package index for build and runtime dependencies. From the checkout root:
+
 ```bash
-pip install traceroot-harbor            # Python 3.12+, same environment as Harbor is fine
+python -m pip install ./integrations/traceroot-harbor
+```
+
+Use a checkout that includes the importer to run the CLI. For import and verification,
+set your TraceRoot host and project API key:
+
+```bash
+traceroot-harbor --help
 export TRACEROOT_HOST_URL="https://app.traceroot.ai"   # or your self-hosted URL
 export TRACEROOT_API_KEY="tr-..."
 
@@ -70,14 +80,15 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
   TraceRoot shows is unaffected (trace readback, result cost, run summary and `verify` still
   reconcile); only raw, unmerged table counts are temporarily higher.
 * Retired-attempt spend (`job_retired_attempt_spend` in run metadata) is the Harbor job's cost minus
-  every trial's cost. It is one job-level number: with several agents in one job each run records the
+  every trial's cost. If fewer trial results are readable than Harbor recorded as completed,
+  the plan warns and leaves the spend unknown. It is one job-level number: with several agents in one job each run records the
   same value and `retired_attempt_spend` is left empty because it cannot be split per run.
 * TraceRoot reads token counts from a span only when the span names a model. A trial whose Harbor
   record has no model name keeps its cost on its trace and its token usage on the result's
   candidate output, but its trace span has no token columns. Inventing a model name would be
   wrong, so closing this gap needs a backend change that has not been proposed.
-* A dataset version is published with at most 1000 changes. A job with more cases is refused before
-  anything is written; the count also includes deletions of cases left by an earlier job, which
+* A dataset version is published with at most 1000 changes. All partition case counts are checked before
+  any API write; the count also includes deletions of cases left by an earlier job, which
   is checked just before publishing. The dataset's current version mirrors the job imported last; every run keeps its own
   pinned, unchanged version.
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
@@ -93,3 +104,69 @@ They need Docker, a Harbor install (`HBR_HARBOR_BIN`), a running local stack wit
 (`HBR_E2E_SEED`) and `HBR_E2E_WORK` for generated jobs. Jobs are produced by real Harbor runs
 with a scripted test agent; one test uses a real Codex run and needs an OpenAI key in the
 environment. A few fixtures are derived from real jobs and are labelled as such in the evidence.
+
+### Reproduce J2 with Harbor and Codex
+
+Use a clean checkout containing this acceptance suite, Python 3.12+, Docker, and Harbor
+0.28.0 (the tested version). Start the local TraceRoot stack with the shared e2e seed
+script. Set `HBR_E2E_SEED` to its absolute path, `HBR_HARBOR_BIN` to the Harbor executable,
+and `HBR_E2E_WORK` to a fresh absolute scratch directory outside the checkout. Set
+`TRACEROOT_E2E_OPENAI_KEY` in your environment to a test-grade credential with access to
+`gpt-5-mini`. The Harbor command maps it to `OPENAI_API_KEY` for that process. If your
+network requires a TLS proxy, set `HBR_PROXY_CA_CERT` to the trusted proxy CA file so
+the Codex container can trust it.
+
+From the checkout root, with your Python environment active:
+
+```bash
+cd integrations/traceroot-harbor
+python -m pip install -e '.[dev]'
+```
+
+Generate the task and run one real trial from the package directory:
+
+```bash
+: "${HBR_E2E_WORK:?set an absolute scratch directory}"
+: "${HBR_HARBOR_BIN:?set the Harbor executable path}"
+: "${TRACEROOT_E2E_OPENAI_KEY:?set a test-grade OpenAI key}"
+
+python - <<'PY'
+import os
+import shutil
+from pathlib import Path
+
+from tests.e2e.tasks import make_task
+
+root = Path(os.environ["HBR_E2E_WORK"]) / "fixtures" / "J2"
+env_dir = make_task(root / "tasks", "t_codex", "hello") / "environment"
+dockerfile = """FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends bash curl ca-certificates git
+"""
+if ca := os.environ.get("HBR_PROXY_CA_CERT"):
+    shutil.copyfile(ca, env_dir / "proxy-ca.crt")
+    dockerfile += """COPY proxy-ca.crt /usr/local/share/ca-certificates/proxy-ca.crt
+RUN update-ca-certificates
+ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/proxy-ca.crt
+"""
+(env_dir / "Dockerfile").write_text(dockerfile + "WORKDIR /app\n")
+PY
+
+j2_root="$HBR_E2E_WORK/fixtures/J2"
+OPENAI_API_KEY="$TRACEROOT_E2E_OPENAI_KEY" "$HBR_HARBOR_BIN" run \
+  -p "$j2_root/tasks/t_codex" -a codex -m openai/gpt-5-mini \
+  --jobs-dir "$j2_root/jobs" --job-name J2 -k 1 -n 1 -r 0 \
+  --cpus ignore --memory ignore
+```
+
+The saved job goes to `$HBR_E2E_WORK/fixtures/J2/jobs/J2`. With the local stack
+running, check the generated job from the same package directory:
+
+```bash
+python -m pytest -m e2e -rs tests/e2e/test_acceptance.py::test_R9_real_codex_job
+```
+
+`1 passed` confirms that the import reconciled, the trace and result costs matched the
+Harbor trial, and the trace included cached-token usage. `1 skipped` with
+`J2 not generated` means the saved-job directory was absent and the real-provider check
+did not run. J1 (idempotent reimport) and J4c (billed retry spend) remain separate
+acceptance cases generated with the scripted agent.
