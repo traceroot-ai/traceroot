@@ -2945,12 +2945,14 @@ export const REGISTRY: readonly RegistryEntry[] = [
           type: "string",
         },
         dry_run: {
+          description: "Run and record a summary, but write no findings",
           type: "boolean",
         },
         instructions: {
           type: "string",
         },
         lookback_hours: {
+          description: "How far back each run reads traces, in hours (1-720)",
           type: "integer",
         },
         model: {
