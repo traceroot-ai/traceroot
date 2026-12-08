@@ -131,7 +131,7 @@ describe("AITab", () => {
   it("leads with the one command that does the whole setup", () => {
     const { container } = render(<AITab {...PROJECT} />);
     expect(screen.getByText("Run this in your project")).toBeDefined();
-    expect(container.textContent ?? "").toContain("npx -y traceroot-cli@0.6.1 setup");
+    expect(container.textContent ?? "").toContain("npx -y traceroot-cli@0.8.0 setup");
   });
 
   it("writes the project this panel is showing into the command", () => {
@@ -239,7 +239,7 @@ describe("AITab", () => {
     const { container } = await renderTabWith("https://app.traceroot.ai/api/v1");
     const text = container.textContent ?? "";
 
-    expect(text).toContain("npx -y traceroot-cli@0.6.1 setup --project proj_1");
+    expect(text).toContain("npx -y traceroot-cli@0.8.0 setup --project proj_1");
     expect(text).not.toContain("NEXT_PUBLIC_API_URL");
     expect(container.querySelector("pre")).not.toBeNull();
   });
@@ -248,9 +248,7 @@ describe("AITab", () => {
 describe("AITab, after the command", () => {
   it("says what the first trace will show, under the command", () => {
     const { container } = render(<AITab {...PROJECT} />);
-    const line = screen.getByText(
-      "When your first trace arrives, you can open it and see every step your agent took.",
-    );
+    const line = screen.getByText("Open a trace to see every step your agent took.");
     expect(
       container.querySelector("pre")!.compareDocumentPosition(line) &
         Node.DOCUMENT_POSITION_FOLLOWING,

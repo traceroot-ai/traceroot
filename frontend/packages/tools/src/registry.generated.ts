@@ -16,6 +16,22 @@ export const REGISTRY: readonly RegistryEntry[] = [
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
         },
+        channels: {
+          additionalProperties: false,
+          description: "Delivery channels; omitted on create uses Slack only",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
+        },
         filters: {
           description: "Row predicates the measure is evaluated over",
           items: {
@@ -104,6 +120,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
@@ -1111,9 +1128,56 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "get_loop",
+    description:
+      "Fetch one Loop by id with its instructions, schedule, status and roll-ups. detector_id is the Loop's hidden detector: pass it to list_signals to read the Loop's signals. Resolve the id by listing Loops — never guess an id.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_loop_run",
+    description:
+      "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs/{run_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        run_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id", "run_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_session",
     description:
-      "Fetch one session with all its traces (ids, names, status, I/O summaries). Use before deep-diving individual traces of a conversation.",
+      "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
     method: "get",
     path: "/api/v1/public/sessions/{session_id}",
     inputSchema: {
@@ -1145,7 +1209,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "get_signal",
     description:
-      "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. Resolve the signal id by listing signals — never guess an id.",
+      "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals — never guess an id.",
     method: "get",
     path: "/api/v1/public/signals/{signal_id}",
     inputSchema: {
@@ -1566,6 +1630,130 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "list_loop_memory",
+    description:
+      "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note, or null if that Loop was deleted. Expired notes are left out unless include_expired is true.",
+    method: "get",
+    path: "/api/v1/public/loop-memory",
+    inputSchema: {
+      type: "object",
+      properties: {
+        include_expired: {
+          default: false,
+          description: "Include notes past their expiry",
+          type: "boolean",
+        },
+        limit: {
+          default: 50,
+          description: "Most notes to return",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loop_runs",
+    description:
+      "List a Loop's runs, newest first, each with its status, summary, finding keys, trace reads, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        status: {
+          enum: [
+            "pending",
+            "running",
+            "succeeded",
+            "quiet",
+            "failed",
+            "timed_out",
+            "skipped_blocked",
+            "skipped_paused",
+            "skipped_no_traces",
+          ],
+          type: "string",
+          description: "Only runs with this status",
+        },
+        signal_id: {
+          type: "string",
+          description: "Only runs that recorded this signal",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loops",
+    description:
+      "List the project's Loops, oldest first: scheduled agents that read recent traces with their own instructions and raise signals. Each has its schedule, status, model, last run, run count, mean run cost and signal count, plus the project's Loop capacity. search_query matches the name. To resolve a Loop by name, list here and match its name — never guess a Loop id.",
+    method: "get",
+    path: "/api/v1/public/loops",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        search_query: {
+          maxLength: 200,
+          type: "string",
+          description: "Case-insensitive substring match on the Loop name",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_projects",
     description:
       "List the projects the logged-in user can access, across workspaces (id, name, workspace). User-credential-only account discovery: use it to resolve the project_id a project-scoped request needs. Optionally filter by workspace_id.",
@@ -1626,7 +1814,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "list_signals",
     description:
-      "List the project's signals, newest first: the recurring problems that detector findings are grouped into, with status (open, resolved, dismissed), detector, hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
+      "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
     method: "get",
     path: "/api/v1/public/signals",
     inputSchema: {
@@ -2071,7 +2259,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "run_sql",
     description:
-      "Run one read-only SQL query over the project's own spans and traces and return the rows. Use get_sql_schema first to see the columns available; the query may only read the curated spans and traces tables, and results are capped and may be truncated.",
+      "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
     method: "post",
     path: "/api/v1/public/sql",
     inputSchema: {
@@ -2110,11 +2298,12 @@ export const REGISTRY: readonly RegistryEntry[] = [
       minRole: "VIEWER",
       tenancy: "project",
     },
+    readOnly: true,
   },
   {
     name: "run_widget_query",
     description:
-      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes the same spec shape as create_widget (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+      "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
     method: "post",
     path: "/api/v1/public/widgets/query",
     inputSchema: {
@@ -2251,6 +2440,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
       minRole: "VIEWER",
       tenancy: "project",
     },
+    readOnly: true,
   },
   {
     name: "set_alert_status",
@@ -2331,7 +2521,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "update_alert",
     description:
-      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field (everything but name) resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
+      "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode, channels. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field resets the alert's evaluation state and clears any open page — the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
     method: "patch",
     path: "/api/v1/public/alerts/{alert_id}",
     inputSchema: {
@@ -2343,6 +2533,22 @@ export const REGISTRY: readonly RegistryEntry[] = [
         aggregation: {
           enum: ["sum", "avg", "count", "max", "min", "p50", "p75", "p90", "p95", "p99", "uniq"],
           type: "string",
+        },
+        channels: {
+          additionalProperties: false,
+          description: "Replace the alert's delivery channels",
+          properties: {
+            email: {
+              description: "One recipient address, or null to turn email off",
+              format: "email",
+              type: ["string", "null"],
+            },
+            slack: {
+              type: "boolean",
+            },
+          },
+          required: ["slack", "email"],
+          type: "object",
         },
         filters: {
           description: "Row predicates the measure is evaluated over",
@@ -2422,6 +2628,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
     bodyParams: [
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",

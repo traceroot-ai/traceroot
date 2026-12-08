@@ -20,6 +20,31 @@
         "title": "AlertCapacity",
         "type": "object"
       },
+      "AlertChannels": {
+        "additionalProperties": false,
+        "description": "The notification destinations for a single alert rule.",
+        "properties": {
+          "email": {
+            "description": "One recipient address, or null to turn email off",
+            "format": "email",
+            "title": "Email",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slack": {
+            "title": "Slack",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slack",
+          "email"
+        ],
+        "title": "AlertChannels",
+        "type": "object"
+      },
       "AlertDetail": {
         "description": "One alert with its full rule: the summary plus filters and gap handling.",
         "properties": {
@@ -38,6 +63,10 @@
               }
             ],
             "title": "Alerted At"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Rule destinations. The email address is null for project API keys and demo viewers."
           },
           "create_time": {
             "format": "date-time",
@@ -214,6 +243,7 @@
           "create_time",
           "update_time",
           "creator",
+          "channels",
           "filters",
           "renotify",
           "no_data_mode"
@@ -727,6 +757,11 @@
             ],
             "title": "Aggregation",
             "type": "string"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Delivery channels; omitted on create uses Slack only",
+            "title": "Channels"
           },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
@@ -3156,6 +3191,746 @@
         "title": "ListEvaluationsResponse",
         "type": "object"
       },
+      "LoopCapacity": {
+        "description": "How many Loops the project holds against its per-project cap.",
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "max"
+        ],
+        "title": "LoopCapacity",
+        "type": "object"
+      },
+      "LoopDetail": {
+        "description": "One Loop with its instructions.",
+        "properties": {
+          "avg_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Usd"
+          },
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "detector_id": {
+            "title": "Detector Id",
+            "type": "string"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failure_streak": {
+            "title": "Failure Streak",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoopRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "lookback_hours": {
+            "title": "Lookback Hours",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/LoopSchedule"
+          },
+          "signal_count": {
+            "title": "Signal Count",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template"
+          },
+          "update_time": {
+            "format": "date-time",
+            "title": "Update Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "template",
+          "schedule",
+          "status",
+          "dry_run",
+          "model",
+          "provider",
+          "source",
+          "lookback_hours",
+          "detector_id",
+          "next_run_at",
+          "last_run_at",
+          "failure_streak",
+          "create_time",
+          "update_time",
+          "last_run",
+          "run_count",
+          "avg_cost_usd",
+          "signal_count",
+          "instructions"
+        ],
+        "title": "LoopDetail",
+        "type": "object"
+      },
+      "LoopListMeta": {
+        "description": "Pagination plus the project's Loop capacity.",
+        "properties": {
+          "capacity": {
+            "$ref": "#/components/schemas/LoopCapacity"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "limit",
+          "total",
+          "capacity"
+        ],
+        "title": "LoopListMeta",
+        "type": "object"
+      },
+      "LoopMemoryNote": {
+        "description": "A memory note the project's Loops share. ``loop_id`` is the Loop that last wrote it.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "loop_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loop Id"
+          },
+          "loop_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loop Name"
+          },
+          "update_time": {
+            "format": "date-time",
+            "title": "Update Time",
+            "type": "string"
+          },
+          "updated_by_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Run Id"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "content",
+          "loop_id",
+          "loop_name",
+          "expires_at",
+          "expired",
+          "updated_by_run_id",
+          "update_time"
+        ],
+        "title": "LoopMemoryNote",
+        "type": "object"
+      },
+      "LoopRun": {
+        "description": "One run of a Loop.\n\nA ``quiet`` run finished without recording any findings. ``slot_at`` is the\nscheduled time the run was for, null for a manual run. ``trace_reads`` counts\neach time the run read a trace or a session, repeats and failed reads included.",
+        "properties": {
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finding_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Finding Keys",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "loop_id": {
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoopRunModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "slot_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "quiet",
+              "failed",
+              "timed_out",
+              "skipped_blocked",
+              "skipped_paused",
+              "skipped_no_traces"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "trace_reads": {
+            "title": "Trace Reads",
+            "type": "integer"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "loop_id",
+          "seq",
+          "trigger",
+          "slot_at",
+          "status",
+          "started_at",
+          "finished_at",
+          "summary",
+          "finding_keys",
+          "trace_reads",
+          "tool_calls",
+          "model_used",
+          "cost_usd",
+          "error",
+          "create_time"
+        ],
+        "title": "LoopRun",
+        "type": "object"
+      },
+      "LoopRunModel": {
+        "description": "The model a Loop run ran on.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "model",
+          "provider",
+          "source"
+        ],
+        "title": "LoopRunModel",
+        "type": "object"
+      },
+      "LoopSchedule": {
+        "description": "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.\n\nA field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.",
+        "properties": {
+          "hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hour"
+          },
+          "interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Hours"
+          },
+          "kind": {
+            "enum": [
+              "interval",
+              "daily",
+              "weekly"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "weekday": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekday"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "LoopSchedule",
+        "type": "object"
+      },
+      "LoopSummary": {
+        "description": "A Loop with its roll-ups: last run, run count, mean run cost and signal count.\n\n``detector_id`` is the Loop's hidden detector; the signals it raises carry it.",
+        "properties": {
+          "avg_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Usd"
+          },
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "detector_id": {
+            "title": "Detector Id",
+            "type": "string"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failure_streak": {
+            "title": "Failure Streak",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoopRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "lookback_hours": {
+            "title": "Lookback Hours",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/LoopSchedule"
+          },
+          "signal_count": {
+            "title": "Signal Count",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template"
+          },
+          "update_time": {
+            "format": "date-time",
+            "title": "Update Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "template",
+          "schedule",
+          "status",
+          "dry_run",
+          "model",
+          "provider",
+          "source",
+          "lookback_hours",
+          "detector_id",
+          "next_run_at",
+          "last_run_at",
+          "failure_streak",
+          "create_time",
+          "update_time",
+          "last_run",
+          "run_count",
+          "avg_cost_usd",
+          "signal_count"
+        ],
+        "title": "LoopSummary",
+        "type": "object"
+      },
       "PaginationMeta": {
         "description": "Pagination metadata for list responses.",
         "properties": {
@@ -3577,6 +4352,65 @@
           "meta"
         ],
         "title": "PublicFindingListResponse",
+        "type": "object"
+      },
+      "PublicLoopListResponse": {
+        "description": "Paginated list of the project's Loops (oldest first).",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LoopSummary"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/LoopListMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "PublicLoopListResponse",
+        "type": "object"
+      },
+      "PublicLoopMemoryResponse": {
+        "description": "The project's Loop memory notes, newest first.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LoopMemoryNote"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "PublicLoopMemoryResponse",
+        "type": "object"
+      },
+      "PublicLoopRunListResponse": {
+        "description": "Paginated list of a Loop's runs (newest first).",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LoopRun"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "PublicLoopRunListResponse",
         "type": "object"
       },
       "PublicProjectListResponse": {
@@ -5260,6 +6094,28 @@
             "title": "Signal Id",
             "type": "string"
           },
+          "source": {
+            "discriminator": {
+              "mapping": {
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
+                "detector": "#/components/schemas/SignalSourceDetector",
+                "loop": "#/components/schemas/SignalSourceLoop"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignalSourceDetector"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceLoop"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceDeletedLoop"
+              }
+            ],
+            "title": "Source"
+          },
           "status": {
             "enum": [
               "open",
@@ -5278,6 +6134,7 @@
           "signal_id",
           "detector_id",
           "detector_name",
+          "source",
           "title",
           "status",
           "hit_count",
@@ -5293,11 +6150,18 @@
         "type": "object"
       },
       "SignalHit": {
-        "description": "One trace a signal hit, with the finding its detector produced on it.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
+        "description": "One trace a signal hit.\n\nOn a detector's signal, ``finding_id`` is the finding the detector produced\non the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.\nOn a Loop's or a deleted Loop's signal it is null: a Loop's findings are not\ndetector findings, so the hit opens with its trace,\n``GET /api/v1/public/traces/{trace_id}``.\n\n``trace_start_time`` is when the trace started: the time the hits are sorted\nand bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks\nagainst the retention window.",
         "properties": {
           "finding_id": {
-            "title": "Finding Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
           },
           "trace_id": {
             "title": "Trace Id",
@@ -5315,6 +6179,61 @@
           "trace_start_time"
         ],
         "title": "SignalHit",
+        "type": "object"
+      },
+      "SignalSourceDeletedLoop": {
+        "description": "A signal raised by a Loop that has since been deleted.",
+        "properties": {
+          "kind": {
+            "const": "deleted_loop",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SignalSourceDeletedLoop",
+        "type": "object"
+      },
+      "SignalSourceDetector": {
+        "description": "A signal raised by a detector, the one ``detector_id`` names.",
+        "properties": {
+          "kind": {
+            "const": "detector",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SignalSourceDetector",
+        "type": "object"
+      },
+      "SignalSourceLoop": {
+        "description": "A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,\nnot one the detector reads return; the Loop's findings open with their trace.",
+        "properties": {
+          "kind": {
+            "const": "loop",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop_id": {
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "loop_name": {
+            "title": "Loop Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "loop_id",
+          "loop_name"
+        ],
+        "title": "SignalSourceLoop",
         "type": "object"
       },
       "SignalStatusRequest": {
@@ -5452,7 +6371,7 @@
         "type": "object"
       },
       "SignalSummary": {
-        "description": "A signal: a recurring problem that one detector's findings are grouped into.\n\n``reopen_count`` counts the automatic reopens (a new finding after the\nsignal was resolved). ``rca_state`` is the state of the root cause analysis\nof the current opening, null when none ran for it.",
+        "description": "A signal: a recurring problem that one detector's or Loop's findings are grouped into.\n\n``source`` names what raised the signal: a detector, a Loop, or a deleted\nLoop. ``detector_name`` names detectors only and is null for a Loop's\nsignal. ``reopen_count`` counts the automatic reopens (a new finding after\nthe signal was resolved). ``rca_state`` is the state of the root cause\nanalysis of the current opening, null when none ran for it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -5507,6 +6426,28 @@
             "title": "Signal Id",
             "type": "string"
           },
+          "source": {
+            "discriminator": {
+              "mapping": {
+                "deleted_loop": "#/components/schemas/SignalSourceDeletedLoop",
+                "detector": "#/components/schemas/SignalSourceDetector",
+                "loop": "#/components/schemas/SignalSourceLoop"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignalSourceDetector"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceLoop"
+              },
+              {
+                "$ref": "#/components/schemas/SignalSourceDeletedLoop"
+              }
+            ],
+            "title": "Source"
+          },
           "status": {
             "enum": [
               "open",
@@ -5525,6 +6466,7 @@
           "signal_id",
           "detector_id",
           "detector_name",
+          "source",
           "title",
           "status",
           "hit_count",
@@ -5851,11 +6793,6 @@
             "title": "Rows",
             "type": "array"
           },
-          "statistics": {
-            "additionalProperties": true,
-            "title": "Statistics",
-            "type": "object"
-          },
           "truncated": {
             "description": "True when more rows matched than were returned",
             "title": "Truncated",
@@ -5928,6 +6865,111 @@
           "columns"
         ],
         "title": "SqlSchemaTable",
+        "type": "object"
+      },
+      "TraceDeletion": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the deletion finished, in UTC; null until then.",
+            "title": "Completed At"
+          },
+          "id": {
+            "description": "The request id. Use it to read the request's progress.",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "When the request was made, in UTC.",
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.",
+            "enum": [
+              "pending",
+              "deleting",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "traces": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many of the user's traces the request covers; null until they are found.",
+            "title": "Traces"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_at"
+        ],
+        "title": "TraceDeletion",
+        "type": "object"
+      },
+      "TraceDeletionAccepted": {
+        "properties": {
+          "id": {
+            "description": "The request id. Use it to read the request's progress.",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "When the request was made, in UTC.",
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.",
+            "enum": [
+              "pending",
+              "deleting",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_at"
+        ],
+        "title": "TraceDeletionAccepted",
+        "type": "object"
+      },
+      "TraceDeletionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "description": "The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.",
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "TraceDeletionRequest",
         "type": "object"
       },
       "TraceFeedInPredicate": {
@@ -6094,6 +7136,11 @@
             ],
             "title": "Aggregation",
             "type": "string"
+          },
+          "channels": {
+            "$ref": "#/components/schemas/AlertChannels",
+            "description": "Replace the alert's delivery channels",
+            "title": "Channels"
           },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
@@ -8378,7 +9425,7 @@
           "Alerts"
         ],
         "x-tool": {
-          "description": "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field (everything but name) resets the alert's evaluation state and clears any open page \u2014 the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
+          "description": "Edit an alert's rule: name, view, measure, aggregation, filters, window, threshold_operator, threshold, renotify, no_data_mode, channels. Fields left out are untouched; the patch is validated against the stored rule, so an aggregation edit must fit the stored measure. Any edit to an evaluated field resets the alert's evaluation state and clears any open page \u2014 the response reports state_reset and page_cleared, and lists the fields that actually changed. To pause or resume, use set_alert_status instead.",
           "enabled": true,
           "name": "update_alert",
           "policy": {
@@ -11864,6 +12911,650 @@
         }
       }
     },
+    "/api/v1/public/loop-memory": {
+      "get": {
+        "description": "List the memory notes the project's Loops share (newest first).",
+        "operationId": "list_loop_memory",
+        "parameters": [
+          {
+            "description": "Include notes past their expiry",
+            "in": "query",
+            "name": "include_expired",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include notes past their expiry",
+              "title": "Include Expired",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Most notes to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Most notes to return",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLoopMemoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Loops are not enabled on this deployment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Loop Memory",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note, or null if that Loop was deleted. Expired notes are left out unless include_expired is true.",
+          "enabled": true,
+          "name": "list_loop_memory"
+        }
+      }
+    },
+    "/api/v1/public/loops": {
+      "get": {
+        "description": "List the Loops in the caller's project (oldest first) with its capacity.",
+        "operationId": "list_loops",
+        "parameters": [
+          {
+            "description": "Items per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "0-based page index",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "0-based page index",
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Case-insensitive substring match on the Loop name",
+            "in": "query",
+            "name": "search_query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring match on the Loop name",
+              "title": "Search Query"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLoopListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Loops are not enabled on this deployment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Loops",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "List the project's Loops, oldest first: scheduled agents that read recent traces with their own instructions and raise signals. Each has its schedule, status, model, last run, run count, mean run cost and signal count, plus the project's Loop capacity. search_query matches the name. To resolve a Loop by name, list here and match its name \u2014 never guess a Loop id.",
+          "enabled": true,
+          "name": "list_loops"
+        }
+      }
+    },
+    "/api/v1/public/loops/{loop_id}": {
+      "get": {
+        "description": "Get one Loop of the caller's project with its instructions.",
+        "operationId": "get_loop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Loop not found, or Loops are not enabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Loop",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Fetch one Loop by id with its instructions, schedule, status and roll-ups. detector_id is the Loop's hidden detector: pass it to list_signals to read the Loop's signals. Resolve the id by listing Loops \u2014 never guess an id.",
+          "enabled": true,
+          "name": "get_loop"
+        }
+      }
+    },
+    "/api/v1/public/loops/{loop_id}/runs": {
+      "get": {
+        "description": "List a Loop's runs (newest first).",
+        "operationId": "list_loop_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items per page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Items per page",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "0-based page index",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "0-based page index",
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only runs with this status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "running",
+                    "succeeded",
+                    "quiet",
+                    "failed",
+                    "timed_out",
+                    "skipped_blocked",
+                    "skipped_paused",
+                    "skipped_no_traces"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs with this status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only runs that recorded this signal",
+            "in": "query",
+            "name": "signal_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs that recorded this signal",
+              "title": "Signal Id"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLoopRunListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Loop not found, or Loops are not enabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Loop Runs",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "List a Loop's runs, newest first, each with its status, summary, finding keys, trace reads, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+          "enabled": true,
+          "name": "list_loop_runs"
+        }
+      }
+    },
+    "/api/v1/public/loops/{loop_id}/runs/{run_id}": {
+      "get": {
+        "description": "Get one run of a Loop of the caller's project.",
+        "operationId": "get_loop_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Loop or run not found, or Loops are not enabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Loop Run",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
+          "enabled": true,
+          "name": "get_loop_run"
+        }
+      }
+    },
     "/api/v1/public/projects": {
       "get": {
         "description": "List the projects the authenticated user can access, across workspaces.\n\nA user-credential-only discovery op (no ``project_id``). Projects are\nflattened across the user's workspaces and tagged with their owning\nworkspace; the answer is what you pass as ``project_id`` to a project-scoped\nrequest.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or CLI\n        access JWT); carries the resolved ``user_id`` and stamps the per-user\n        rate-limit identity.\n    workspace_id (str | None): Optional filter; when given, only projects in\n        that workspace are returned.\n\nReturns:\n    PublicProjectListResponse: The accessible projects (id, name,\n        workspace_id, workspace_name, workspace_is_demo).",
@@ -12609,7 +14300,7 @@
           "Sessions"
         ],
         "x-tool": {
-          "description": "Fetch one session with all its traces (ids, names, status, I/O summaries). Use before deep-diving individual traces of a conversation.",
+          "description": "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation.",
           "enabled": true,
           "name": "get_session"
         }
@@ -12760,7 +14451,7 @@
           "Signals"
         ],
         "x-tool": {
-          "description": "List the project's signals, newest first: the recurring problems that detector findings are grouped into, with status (open, resolved, dismissed), detector, hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
+          "description": "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found.",
           "enabled": true,
           "name": "list_signals"
         }
@@ -12768,7 +14459,7 @@
     },
     "/api/v1/public/signals/{signal_id}": {
       "get": {
-        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A merged signal names the signal it moved to.",
+        "description": "Get one signal of the caller's project.\n\nLists up to 20 of the signal's recent traces inside the plan's retention\nwindow, latest trace start first. A hit of a detector's signal names its\nfinding; a Loop's findings are not detector findings, so their hits carry a\nnull ``finding_id`` and open with their trace. A merged signal names the\nsignal it moved to.",
         "operationId": "get_signal",
         "parameters": [
           {
@@ -12861,7 +14552,7 @@
           "Signals"
         ],
         "x-tool": {
-          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. Resolve the signal id by listing signals \u2014 never guess an id.",
+          "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals \u2014 never guess an id.",
           "enabled": true,
           "name": "get_signal"
         }
@@ -13131,14 +14822,15 @@
           "SQL"
         ],
         "x-tool": {
-          "description": "Run one read-only SQL query over the project's own spans and traces and return the rows. Use get_sql_schema first to see the columns available; the query may only read the curated spans and traces tables, and results are capped and may be truncated.",
+          "description": "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
           "enabled": true,
           "name": "run_sql",
           "policy": {
             "approvalClass": "none",
             "minRole": "VIEWER",
             "tenancy": "project"
-          }
+          },
+          "readOnly": true
         }
       }
     },
@@ -13251,6 +14943,177 @@
           "description": "List the tables and columns available to run_sql, with their types. Read this before writing a query: it is the whole surface a query may reference.",
           "enabled": true,
           "name": "get_sql_schema"
+        }
+      }
+    },
+    "/api/v1/public/trace-deletions": {
+      "post": {
+        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
+        "operationId": "request_trace_deletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceDeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceDeletionAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key is not admin-scoped"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Request deletion of a user's traces",
+        "tags": [
+          "Traces"
+        ],
+        "x-tool": {
+          "enabled": false
+        }
+      }
+    },
+    "/api/v1/public/trace-deletions/{deletion_id}": {
+      "get": {
+        "description": "Report a deletion request's status and how many traces it covers. Needs an `admin` API key.",
+        "operationId": "get_trace_deletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deletion_id",
+            "required": true,
+            "schema": {
+              "title": "Deletion Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceDeletion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key is not admin-scoped"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such deletion in this project"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get the progress of a trace deletion",
+        "tags": [
+          "Traces"
+        ],
+        "x-tool": {
+          "enabled": false
         }
       }
     },
@@ -14695,14 +16558,15 @@
           "Widgets"
         ],
         "x-tool": {
-          "description": "Run a widget query and return its rows \u2014 the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes the same spec shape as create_widget (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, \u2026) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+          "description": "Run a widget query and return its rows \u2014 the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, \u2026) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
           "enabled": true,
           "name": "run_widget_query",
           "policy": {
             "approvalClass": "none",
             "minRole": "VIEWER",
             "tenancy": "project"
-          }
+          },
+          "readOnly": true
         }
       }
     },

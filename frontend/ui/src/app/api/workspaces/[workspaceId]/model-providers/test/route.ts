@@ -1,7 +1,7 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { Role, LLMAdapter, ADAPTER_DEFAULT_BASE_URL, prisma, decryptKey } from "@traceroot/core";
+import { Role, LLMAdapter, ADAPTER_DEFAULT_BASE_URL } from "@traceroot/core";
 import {
   requireAuth,
   requireWorkspaceMembership,
@@ -13,6 +13,7 @@ import {
 // this handler hanging. `withTimeout` keeps the deadline armed across the whole
 // provider check (including the error-body reads below).
 import { TimeoutError, withTimeout } from "./timeout";
+import { withWorkspaceRateLimit } from "@/lib/workspace-rate-limit";
 
 const ADAPTER_VALUES = [
   LLMAdapter.OPENAI,
@@ -30,8 +31,7 @@ const ADAPTER_VALUES = [
 
 const testSchema = z.object({
   adapter: z.enum(ADAPTER_VALUES),
-  apiKey: z.string().optional(),
-  providerId: z.string().optional(), // use stored key from DB
+  apiKey: z.string().trim().optional(),
   baseUrl: z.string().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Bedrock-specific
@@ -70,7 +70,7 @@ async function checkEndpoint(
   headers: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; error: string; detail?: string }> {
   return withTimeout(async (signal) => {
-    const res = await fetch(url, { headers, signal });
+    const res = await fetch(url, { headers, signal, redirect: "error" });
     if (res.ok) return { ok: true as const };
 
     // Check status before reading the body — 401/403 never need the provider's message.
@@ -105,6 +105,25 @@ function adapterBaseUrl(adapter: string, baseUrl?: string): string {
   return (baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]).replace(/\/$/, "");
 }
 
+// Same Azure base URL rewrite pi-ai applies at runtime.
+function azureBaseUrl(baseUrl: string): string {
+  const base = adapterBaseUrl(LLMAdapter.AZURE, baseUrl);
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return base;
+  }
+  const isAzureHost = [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"].some(
+    (suffix) => url.hostname.endsWith(suffix),
+  );
+  const path = url.pathname.replace(/\/+$/, "");
+  if (isAzureHost && ["", "/openai", "/openai/v1/responses"].includes(path)) {
+    return `${url.origin}/openai/v1`;
+  }
+  return base;
+}
+
 // POST /api/workspaces/[workspaceId]/model-providers/test
 async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
@@ -119,6 +138,10 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   );
   if (membershipResult.error) return membershipResult.error;
 
+  return withWorkspaceRateLimit(workspaceId, () => testProvider(request, workspaceId));
+}
+
+async function testProvider(request: NextRequest, workspaceId: string) {
   let body: unknown;
   try {
     body = await request.json();
@@ -134,16 +157,13 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { adapter, baseUrl, awsAccessKeyId, awsSecretAccessKey, useDefaultCredentials } =
     result.data;
 
-  // Resolve API key: use provided key, or fetch from DB via providerId
-  let apiKey = result.data.apiKey;
-  if (!apiKey && result.data.providerId) {
-    const provider = await prisma.modelProvider.findFirst({
-      where: { id: result.data.providerId, workspaceId },
-      select: { keyCipher: true },
+  // A connectivity check must not turn a write-only stored key into an outbound credential.
+  const apiKey = result.data.apiKey;
+  if (adapter !== "amazon-bedrock" && !apiKey) {
+    return successResponse({
+      success: false,
+      error: "Re-enter the API key to test this connection.",
     });
-    if (provider?.keyCipher) {
-      apiKey = decryptKey(provider.keyCipher);
-    }
   }
 
   try {
@@ -164,6 +184,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
         const check = await withTimeout(async (signal) => {
           const res = await fetch(`${anthropicBase}/v1/messages`, {
             method: "POST",
+            redirect: "error",
             headers: {
               "x-api-key": apiKey || "",
               "anthropic-version": "2023-06-01",
@@ -202,9 +223,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
             error: "Base URL is required for Azure OpenAI",
           });
         }
-        const apiVersion = "2024-06-01";
-        const azureBase = adapterBaseUrl(adapter, baseUrl);
-        const check = await checkEndpoint(`${azureBase}/models?api-version=${apiVersion}`, {
+        const check = await checkEndpoint(`${azureBaseUrl(baseUrl)}/models?api-version=v1`, {
           "api-key": apiKey || "",
         });
         if (!check.ok)
