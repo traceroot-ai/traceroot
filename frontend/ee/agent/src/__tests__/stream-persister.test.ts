@@ -403,6 +403,55 @@ describe("StreamPersister", () => {
     expect(calls[0].metadata).toBeUndefined();
   });
 
+  it("sanitises raw credentials and stack lines on persisted runError", async () => {
+    const { persister, calls } = makePersister();
+    persister.recordError(
+      "connect postgres://admin:s3cr3tpass@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42:11)",
+    );
+    await persister.finish();
+
+    const persisted = calls[0].metadata?.runError as string;
+    expect(persisted).toBe("connect postgres://admin:[REDACTED]@db.internal:5432/app");
+    expect(persisted).not.toContain("s3cr3tpass");
+    expect(persisted).not.toContain("Pool.query");
+  });
+
+  it("caps oversized runError messages to the public error byte limit", async () => {
+    const { persister, calls } = makePersister();
+    persister.recordError("x".repeat(500));
+    await persister.finish();
+
+    const persisted = calls[0].metadata?.runError as string;
+    expect(Buffer.byteLength(persisted, "utf8")).toBeLessThanOrEqual(200);
+    expect(persisted.endsWith("…")).toBe(true);
+  });
+
+  it("sanitises a raw message_end errorMessage before persisting runError", async () => {
+    const { persister, calls } = makePersister();
+    persister.onEvent({
+      type: "message_end",
+      message: {
+        stopReason: "error",
+        errorMessage:
+          "401 Authorization: Bearer sk-1234567890abcdef123456\n  at client (/app/dist/ai.js:9)",
+      },
+    } as unknown as AgentEvent);
+    await persister.finish();
+
+    const persisted = calls[0].metadata?.runError as string;
+    expect(persisted).toBe("401 Authorization: Bearer sk-[REDACTED]");
+    expect(persisted).not.toContain("sk-1234567890abcdef123456");
+    expect(persisted).not.toContain("dist/ai.js");
+  });
+
+  it("falls back to unknown error when the first line of an error is blank", async () => {
+    const { persister, calls } = makePersister();
+    persister.recordError("\n  at secretInternal (/app/dist/db.js:1)");
+    await persister.finish();
+
+    expect(calls[0].metadata).toEqual({ runError: "unknown error" });
+  });
+
   it("bounds oversized tool args and result values, keeping their small siblings", async () => {
     const big = "x".repeat(10 * 1024);
     const { persister, calls } = makePersister();

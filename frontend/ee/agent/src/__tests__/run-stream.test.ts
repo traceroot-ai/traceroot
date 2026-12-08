@@ -481,4 +481,59 @@ describe("runAgentStream — what the run resolves with", () => {
     expect(result.error).toBe((JSON.parse(frame!.data) as { message: string }).message);
     expect(result.usage).toBeUndefined();
   });
+
+  it("sanitises persisted runError to match the SSE error frame on run failures", async () => {
+    const raw =
+      "connect postgres://admin:s3cr3tpass@db.internal:5432/app\n  at Pool.query (/app/dist/db.js:42)";
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onError(new Error(raw));
+    });
+    const stream = fakeStream();
+    const opts = options("rs-sanitise-run-err", new PendingDecisions());
+    const result = await runAgentStream(stream, opts);
+
+    const sseMessage = (
+      JSON.parse(stream.events.find((e) => e.event === "error")!.data) as { message: string }
+    ).message;
+    expect(sseMessage).toBe("connect postgres://admin:[REDACTED]@db.internal:5432/app");
+    expect(result.error).toBe(sseMessage);
+    expect(opts.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.objectContaining({ runError: sseMessage }),
+      undefined,
+    );
+  });
+
+  it("sanitises message_end errorMessage on the SSE stream, persisted row, and result", async () => {
+    const raw =
+      "401 Authorization: Bearer sk-1234567890abcdef123456\n  at call (/app/dist/provider.js:18)";
+    const event = priced({ stopReason: "error", errorMessage: raw });
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(event);
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const opts = options("rs-sanitise-model-err", new PendingDecisions());
+    const result = await runAgentStream(stream, opts);
+
+    const expected = "401 Authorization: Bearer sk-[REDACTED]";
+    const sseFrame = JSON.parse(stream.events.find((e) => e.event === "message_end")!.data) as {
+      message: { errorMessage: string };
+    };
+    expect(sseFrame.message.errorMessage).toBe(expected);
+    expect(result.error).toBe(expected);
+    expect(opts.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.objectContaining({ runError: expected }),
+      expect.anything(),
+    );
+    // Original event passed to onEvent is not mutated in place.
+    expect((event as unknown as { message: { errorMessage: string } }).message.errorMessage).toBe(
+      raw,
+    );
+  });
 });

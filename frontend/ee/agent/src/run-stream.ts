@@ -204,6 +204,7 @@ export async function runAgentStream(
             // Skip noisy message_start, log other event types
             console.log(`[Agent] Event: ${event.type}`);
           }
+          let outbound = event;
           // Log error details from message_end
           if (event.type === "message_end") {
             const msg = (event as any).message;
@@ -218,14 +219,21 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              const safeError =
+                publicErrorMessage(msg.errorMessage || "model call failed") || "model call failed";
+              modelError = safeError;
+              if (msg.errorMessage) {
+                outbound = {
+                  ...event,
+                  message: { ...msg, errorMessage: safeError },
+                } as typeof event;
+              }
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
           // details (the block path only carries text) — stamp the recorded
           // decline onto the surfaced result so the panel and reloaded
           // history can label the outcome without inference.
-          let outbound = event;
           if (event.type === "tool_execution_end") {
             const declined = decisions.takeDecline(sessionId, event.toolCallId);
             if (declined !== undefined) {
@@ -260,15 +268,16 @@ export async function runAgentStream(
             console.error(`[Agent] ERROR:`, error);
             // A dead run can never deliver a decision — unpark before anything else.
             decisions.releaseSession(sessionId, RUN_ERROR_SKIP_REASON);
+            const safeMessage = publicErrorMessage(error);
             // Awaited so the terminal event is flushed before the stream closes.
             await stream.writeSSE({
               event: "error",
-              data: JSON.stringify({ message: publicErrorMessage(error) }),
+              data: JSON.stringify({ message: safeMessage }),
             });
             // A durable error marker, so reloaded history shows the failure
             // instead of a silent non-answer; the rows themselves are
             // flushed once, below, whatever the outcome.
-            persister.recordError(error.message);
+            persister.recordError(safeMessage);
           } catch (cleanupError) {
             console.error("[Agent] Error while reporting a failed run:", cleanupError);
           } finally {

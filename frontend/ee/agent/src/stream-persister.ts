@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
+import { publicErrorMessage } from "@traceroot/core/public-error";
 import { persistedCaptureInput } from "./capture-input.js";
 import type { TokenUsageData } from "./session.js";
 import type { AgentTraceOutcome } from "./self-trace.js";
@@ -157,10 +158,13 @@ export class StreamPersister {
   /**
    * Record a run-level failure so it persists with the final segment. The
    * first recorded message wins: a message_end's specific API error beats the
-   * generic run-failed wrapper that follows it.
+   * generic run-failed wrapper that follows it. Sanitised through
+   * publicErrorMessage so reloaded history never exposes raw credentials,
+   * connection strings, or stack frames.
    */
   recordError(message: string): void {
-    this.runError ??= message || "unknown error";
+    if (this.runError !== undefined) return;
+    this.runError = publicErrorMessage(message) || "unknown error";
   }
 
   /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */
