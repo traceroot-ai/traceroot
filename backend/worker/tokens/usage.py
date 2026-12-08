@@ -32,7 +32,9 @@ def count_tokens(text: str | None, model: str) -> int:
         encoding = tiktoken.get_encoding("cl100k_base")
 
     try:
-        return len(encoding.encode(text))
+        # Span text is user content, so "<|endoftext|>" in a prompt is plain text here.
+        # encode() raises on special tokens by default, which would fail the whole batch.
+        return len(encoding.encode(text, disallowed_special=()))
     except ValueError:
-        # Span text is untrusted, and one span's estimate must not fail its whole ingest batch.
+        # It still raises on some text, such as a very long run of spaces.
         return len(text) // FALLBACK_CHARS_PER_TOKEN
