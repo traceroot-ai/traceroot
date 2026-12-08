@@ -323,12 +323,14 @@ def test_anthropic_count_tokens_spans_get_no_estimated_tokens():
         [
             _count_tokens_span("messages.count_tokens", "00f067aa0ba902b7"),
             _count_tokens_span("beta.messages.count_tokens", "00f067aa0ba902b8"),
+            _count_tokens_span("Anthropic Count Tokens", "00f067aa0ba902b9"),
         ],
         scope_name="openinference.instrumentation.anthropic",
     )
     assert [span["name"] for span in spans] == [
         "messages.count_tokens",
         "beta.messages.count_tokens",
+        "Anthropic Count Tokens",
     ]
     for span in spans:
         _assert_no_fabricated_tokens(span)

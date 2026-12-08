@@ -54,9 +54,11 @@ logger = logging.getLogger(__name__)
 # ("@traceroot-ai/claude-agent-sdk") reports real per-turn usage and is excluded.
 _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
 
-# openinference-anthropic records Anthropic's free token-counting endpoint as an LLM
-# span with the model and the prompt, but it generates nothing and costs nothing.
-_TOKEN_COUNTING_SPAN_NAMES = frozenset({"messages.count_tokens", "beta.messages.count_tokens"})
+# The Anthropic instrumentations record the free token-counting endpoint as an LLM span
+# with the model and the prompt, but it generates nothing and costs nothing.
+_TOKEN_COUNTING_SPAN_NAMES = frozenset(
+    {"messages.count_tokens", "beta.messages.count_tokens", "Anthropic Count Tokens"}
+)
 
 
 def _has_recorded_response(output: Any) -> bool:
