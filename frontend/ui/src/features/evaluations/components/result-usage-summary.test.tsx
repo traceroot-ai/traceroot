@@ -143,7 +143,7 @@ describe("ResultUsageSummary", () => {
 
     cleanup();
 
-    // A judge that genuinely cost zero (cost reported as 0) reads as $0, not Unknown.
+    // A judge that genuinely cost zero (cost reported as 0) reads as $0.00, not Unknown.
     renderUsage([
       span("r", null, "EVALUATION"),
       span("t", "r", "TASK"),
@@ -151,7 +151,46 @@ describe("ResultUsageSummary", () => {
       span("s", "r", "SCORER"),
       span("jl", "s", "LLM", { total_tokens: 30, cost: 0, model_name: "judge" }),
     ]);
-    expect(rowText("Judge cost")).toMatch(/\$0\.0000/);
+    expect(rowText("Judge cost")).toMatch(/\$0\.00$/);
+  });
+
+  it("keeps tiny positive costs visible with significant digits", () => {
+    renderUsage(
+      [
+        span("r", null, "EVALUATION"),
+        span("t", "r", "TASK"),
+        span("tl", "t", "LLM", { total_tokens: 10, cost: 0.000012, model_name: "m" }),
+        span("s", "r", "SCORER"),
+        span("jl", "s", "LLM", { total_tokens: 5, cost: 0.0000034, model_name: "judge" }),
+      ],
+      { taskCost: 0.000012 },
+    );
+    expect(rowText("Task cost")).toMatch(/\$0\.000012$/);
+    expect(rowText("Judge cost")).toMatch(/\$0\.0000034$/);
+  });
+
+  it("keeps a zero candidate task cost distinct from a tiny one", () => {
+    renderUsage(
+      [
+        span("r", null, "EVALUATION"),
+        span("t", "r", "TASK"),
+        span("tl", "t", "LLM", { total_tokens: 10, cost: 0, model_name: "m" }),
+      ],
+      { taskCost: 0 },
+    );
+    expect(rowText("Task cost")).toMatch(/\$0\.00$/);
+  });
+
+  it("shows two decimals for costs of a cent or more", () => {
+    renderUsage(
+      [
+        span("r", null, "EVALUATION"),
+        span("t", "r", "TASK"),
+        span("tl", "t", "LLM", { total_tokens: 10, cost: 1.5, model_name: "m" }),
+      ],
+      { taskCost: 1.5 },
+    );
+    expect(rowText("Task cost")).toMatch(/\$1\.50$/);
   });
 
   it("shows Unknown for a candidate task cost the read model does not have", () => {
