@@ -4,13 +4,12 @@ import { prisma } from "@traceroot/core";
 import { getPublicLoop } from "@traceroot/core/loops";
 import { LOOP_DELETED_MID_WRITE } from "@traceroot/core/loops/pure";
 import {
-  parseInternalWrite,
   projectEnvelopeShape,
   provenanceOf,
   requiredId,
   serviceErrorResponse,
 } from "@/lib/internal-write-route";
-import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
+import { parseLoopWrite } from "@/lib/loop-write-route";
 import { deleteLoop, updateLoop } from "@/lib/write-services/loops";
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -24,9 +23,8 @@ const deleteSchema = z.object({ ...projectEnvelopeShape, reason: requiredId("rea
 // PATCH /api/internal/write/loops/[id] — trusted-caller partial update.
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  const parsed = await parseInternalWrite(request, patchSchema);
+  const parsed = await parseLoopWrite(request, patchSchema);
   if (!parsed.ok) return parsed.response;
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   const result = await updateLoop({
     actorUserId,
@@ -44,9 +42,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/internal/write/loops/[id] — trusted-caller delete.
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  const parsed = await parseInternalWrite(request, deleteSchema);
+  const parsed = await parseLoopWrite(request, deleteSchema);
   if (!parsed.ok) return parsed.response;
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId, reason } = parsed.data;
   const result = await deleteLoop({
     actorUserId,

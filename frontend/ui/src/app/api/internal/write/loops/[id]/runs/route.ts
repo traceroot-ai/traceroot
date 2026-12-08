@@ -2,12 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { runToPublic } from "@traceroot/core/loops";
 import {
-  parseInternalWrite,
   projectEnvelopeShape,
   provenanceOf,
   serviceErrorResponse,
 } from "@/lib/internal-write-route";
-import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
+import { parseLoopWrite } from "@/lib/loop-write-route";
 import { requestLoopRun } from "@/lib/write-services/loops";
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -17,9 +16,8 @@ const bodySchema = z.object(projectEnvelopeShape);
 // POST /api/internal/write/loops/[id]/runs — trusted-caller "Run now".
 export async function POST(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  const parsed = await parseInternalWrite(request, bodySchema);
+  const parsed = await parseLoopWrite(request, bodySchema);
   if (!parsed.ok) return parsed.response;
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   const result = await requestLoopRun({
     actorUserId,

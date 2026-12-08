@@ -63,10 +63,10 @@ describe("POST /api/internal/write/loops", () => {
     expect(createLoopMock).not.toHaveBeenCalled();
   });
 
-  it("answers 404 while Loops are off", async () => {
+  it("answers 404 while Loops are off, whatever the body", async () => {
     env.LOOPS_ENABLED = "false";
 
-    const res = await POST(makeRequest(validBody));
+    const res = await POST(makeRequest({}));
 
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "Loops are not enabled on this deployment" });

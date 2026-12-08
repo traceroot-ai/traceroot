@@ -124,10 +124,32 @@ function describeSystemModels(models: WorkspaceModels): string {
   return ids.length > 0 ? `System models: ${ids.join(", ")}.` : "No system models are available.";
 }
 
-function describeByokProviders(models: WorkspaceModels): string {
+/** What a resource calls its model fields, and what it runs on with none set. */
+export interface ModelFieldNames {
+  source: string;
+  model: string;
+  provider: string;
+  unset: string;
+}
+
+const DETECTOR_MODEL_FIELDS: ModelFieldNames = {
+  source: "detection_source",
+  model: "detection_model",
+  provider: "detection_provider",
+  unset: `the default (${DETECTOR_SYSTEM_DEFAULT_MODEL_ID})`,
+};
+
+export const LOOP_MODEL_FIELDS: ModelFieldNames = {
+  source: "source",
+  model: "model",
+  provider: "provider",
+  unset: "the project's Agent model",
+};
+
+function describeByokProviders(models: WorkspaceModels, fields: ModelFieldNames): string {
   if (models.byokProviders.length === 0) return "No BYOK providers are configured.";
   const entries = models.byokProviders.map((p) => `${quoted(p.provider)}: ${idList(p.models)}`);
-  return `BYOK providers (detection_source "byok", detection_provider set to the name): ${entries.join("; ")}.`;
+  return `BYOK providers (${fields.source} "byok", ${fields.provider} set to the name): ${entries.join("; ")}.`;
 }
 
 /**
@@ -142,6 +164,7 @@ function describeByokProviders(models: WorkspaceModels): string {
  * Args:
  *   choice: The source, model and provider the write carries.
  *   models: The workspace's models, from `listWorkspaceModels`.
+ *   fields: The caller's names for the fields, which the message uses.
  *
  * Returns:
  *   A message naming the problem and the models the workspace can use, or
@@ -150,6 +173,7 @@ function describeByokProviders(models: WorkspaceModels): string {
 export function detectorModelProblem(
   choice: DetectorModelChoice,
   models: WorkspaceModels,
+  fields: ModelFieldNames = DETECTOR_MODEL_FIELDS,
 ): string | null {
   const source = choice.detectionSource ?? ModelSource.SYSTEM;
   const model = choice.detectionModel || null;
@@ -160,34 +184,34 @@ export function detectorModelProblem(
     const known = models.systemModels.some((p) => p.models.some((m) => m.id === model));
     if (known) return null;
     return (
-      `detection_model ${quoted(model)} is not a system model this workspace can use. ` +
-      `${describeSystemModels(models)} ${describeByokProviders(models)} ` +
-      `Leave detection_model unset for the default (${DETECTOR_SYSTEM_DEFAULT_MODEL_ID}).`
+      `${fields.model} ${quoted(model)} is not a system model this workspace can use. ` +
+      `${describeSystemModels(models)} ${describeByokProviders(models, fields)} ` +
+      `Leave ${fields.model} unset for ${fields.unset}.`
     );
   }
 
   if (provider === null) {
     return (
-      `detection_provider is required when detection_source is "byok". ` +
-      describeByokProviders(models)
+      `${fields.provider} is required when ${fields.source} is "byok". ` +
+      describeByokProviders(models, fields)
     );
   }
   const row = models.byokProviders.find((p) => p.provider === provider);
   if (!row) {
     return (
-      `detection_provider ${quoted(provider)} is not an enabled model provider in this workspace. ` +
-      describeByokProviders(models)
+      `${fields.provider} ${quoted(provider)} is not an enabled model provider in this workspace. ` +
+      describeByokProviders(models, fields)
     );
   }
   if (model === null) {
     return (
-      `detection_model is required when detection_source is "byok". ` +
+      `${fields.model} is required when ${fields.source} is "byok". ` +
       `Models on ${quoted(provider)}: ${idList(row.models)}.`
     );
   }
   if (row.models.some((m) => m.id === model)) return null;
   return (
-    `detection_model ${quoted(model)} is not configured on provider ${quoted(provider)}. ` +
+    `${fields.model} ${quoted(model)} is not configured on provider ${quoted(provider)}. ` +
     `Models on ${quoted(provider)}: ${idList(row.models)}.`
   );
 }

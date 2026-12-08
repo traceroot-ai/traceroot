@@ -10,6 +10,7 @@
  */
 import {
   prisma,
+  LOOP_MODEL_FIELDS,
   PlanType,
   detectorModelProblem,
   isBillingEnabled,
@@ -82,6 +83,7 @@ export async function createLoop(input: {
         const problem = detectorModelProblem(
           modelChoice(v),
           await listWorkspaceModels(access.workspaceId, { db: tx }),
+          LOOP_MODEL_FIELDS,
         );
         if (problem !== null) return { result: { ok: false, status: 400, error: problem } };
       }
@@ -178,6 +180,7 @@ export async function updateLoop(input: {
             provider: patch.provider === undefined ? existing.provider : patch.provider,
           }),
           await listWorkspaceModels(access.workspaceId, { db: tx }),
+          LOOP_MODEL_FIELDS,
         );
         if (problem !== null) return { result: { ok: false, status: 400, error: problem } };
       }
