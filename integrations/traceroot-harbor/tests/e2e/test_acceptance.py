@@ -704,7 +704,7 @@ def test_R9_real_codex_job(ev: dict) -> None:
     job = H.WORK / "fixtures" / "J2" / "jobs" / "J2"
     if not job.exists():
         pytest.skip(
-            "J2 not generated: requires TRACEROOT_E2E_OPENAI_KEY and the proxy CA task image"
+            "J2 not generated. Follow 'Reproduce J2 with Harbor and Codex' in the integration README."
         )
     trial = read_job(job).trials[0]
     p = H.new_project("r9j2")

@@ -98,75 +98,130 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
 
 ## Acceptance tests
 
-`pytest` runs the unit tests only. The end-to-end tests (`pytest -m e2e tests/e2e`) import real
-Harbor jobs into a local TraceRoot stack and read the result back from Postgres and ClickHouse.
-They need Docker, a Harbor install (`HBR_HARBOR_BIN`), a running local stack with its seed script
-(`HBR_E2E_SEED`) and `HBR_E2E_WORK` for generated jobs. Jobs are produced by real Harbor runs
-with a scripted test agent; one test uses a real Codex run and needs an OpenAI key in the
-environment. A few fixtures are derived from real jobs and are labelled as such in the evidence.
+Unit tests run with `pytest`. The `e2e` suite uses a local TraceRoot stack with Postgres,
+ClickHouse and the shared project seed script (`HBR_E2E_SEED`). Most fixtures use a scripted
+agent. J2 uses a saved job from a real Codex run. Only generating J2 calls OpenAI.
 
 ### Reproduce J2 with Harbor and Codex
 
-Use a clean checkout containing this acceptance suite, Python 3.12+, Docker, and Harbor
-0.28.0 (the tested version). Start the local TraceRoot stack with the shared e2e seed
-script. Set `HBR_E2E_SEED` to its absolute path, `HBR_HARBOR_BIN` to the Harbor executable,
-and `HBR_E2E_WORK` to a fresh absolute scratch directory outside the checkout. Set
-`TRACEROOT_E2E_OPENAI_KEY` in your environment to a test-grade credential with access to
-`gpt-5-mini`. The Harbor command maps it to `OPENAI_API_KEY` for that process. If your
-network requires a TLS proxy, set `HBR_PROXY_CA_CERT` to the trusted proxy CA file so
-the Codex container can trust it.
-
-From the checkout root, with your Python environment active:
+Use Python 3.12, Docker with Linux containers, and `jq`. Run the blocks in the same Bash
+or zsh shell, starting at the checkout root. Keep the scratch directory to reuse the job.
 
 ```bash
 cd integrations/traceroot-harbor
+export HBR_E2E_WORK="$(mktemp -d)"
+python3.12 -m venv "$HBR_E2E_WORK/importer"
+. "$HBR_E2E_WORK/importer/bin/activate"
 python -m pip install -e '.[dev]'
+python -m venv "$HBR_E2E_WORK/harbor"
+"$HBR_E2E_WORK/harbor/bin/python" -m pip install 'harbor==0.28.0'
+export HBR_HARBOR_BIN="$HBR_E2E_WORK/harbor/bin/harbor"
 ```
 
-Generate the task and run one real trial from the package directory:
+Build the [J2 image](tests/e2e/codex/Dockerfile) once. It contains the official Linux Codex
+CLI and its tools. Harbor can then skip installing Codex during each trial, including on
+a Mac with Docker Desktop. If the model endpoint requires a trusted proxy CA, set
+`HBR_PROXY_CA_CERT` to a public CA certificate before preparing the task. Do not use a file
+that contains a private key.
 
 ```bash
-: "${HBR_E2E_WORK:?set an absolute scratch directory}"
-: "${HBR_HARBOR_BIN:?set the Harbor executable path}"
-: "${TRACEROOT_E2E_OPENAI_KEY:?set a test-grade OpenAI key}"
-
-python - <<'PY'
+docker build -t traceroot-harbor-j2:local tests/e2e/codex
+j2_root="$HBR_E2E_WORK/fixtures/J2"
+job_dir="$j2_root/jobs/J2"
+python - "$j2_root" <<'PY'
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from tests.e2e.tasks import make_task
 
-root = Path(os.environ["HBR_E2E_WORK"]) / "fixtures" / "J2"
-env_dir = make_task(root / "tasks", "t_codex", "hello") / "environment"
-dockerfile = """FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends bash curl ca-certificates git
-"""
+task = make_task(Path(sys.argv[1]) / "tasks", "t_codex", "hello")
+env_dir = task / "environment"
+dockerfile = "FROM traceroot-harbor-j2:local\n"
 if ca := os.environ.get("HBR_PROXY_CA_CERT"):
     shutil.copyfile(ca, env_dir / "proxy-ca.crt")
-    dockerfile += """COPY proxy-ca.crt /usr/local/share/ca-certificates/proxy-ca.crt
-RUN update-ca-certificates
-ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/proxy-ca.crt
-"""
-(env_dir / "Dockerfile").write_text(dockerfile + "WORKDIR /app\n")
+    dockerfile += "COPY proxy-ca.crt /usr/local/share/ca-certificates/proxy-ca.crt\nRUN update-ca-certificates\n"
+(env_dir / "Dockerfile").write_text(dockerfile)
 PY
-
-j2_root="$HBR_E2E_WORK/fixtures/J2"
-OPENAI_API_KEY="$TRACEROOT_E2E_OPENAI_KEY" "$HBR_HARBOR_BIN" run \
-  -p "$j2_root/tasks/t_codex" -a codex -m openai/gpt-5-mini \
-  --jobs-dir "$j2_root/jobs" --job-name J2 -k 1 -n 1 -r 0 \
-  --cpus ignore --memory ignore
+j2_args=(-p "$j2_root/tasks/t_codex" -a codex -m openai/gpt-5-mini
+  --ak skip_install=true -k 1 -n 1 -r 0 --cpus ignore --memory ignore)
+"$HBR_HARBOR_BIN" run "${j2_args[@]}" --install-only \
+  --jobs-dir "$HBR_E2E_WORK/preflight" --job-name codex-setup
+jq -e 'select(.exception_info == null) | .agent_info.version' \
+  "$HBR_E2E_WORK"/preflight/codex-setup/*/result.json
 ```
 
-The saved job goes to `$HBR_E2E_WORK/fixtures/J2/jobs/J2`. With the local stack
-running, check the generated job from the same package directory:
+The preflight needs no key and makes no model calls. Continue when it prints the Codex version.
+Run the next block **once** with an OpenAI API key that can use `gpt-5-mini`. This runs one billable trial with no
+trial retries. Codex may make multiple model calls to write `hello` to `/app/hello.txt`.
+
+```bash
+(
+  if [ -e "$job_dir" ]; then
+    printf 'J2 already exists at %s. Inspect it before starting another paid run.\n' "$job_dir" >&2
+    exit 1
+  fi
+  unset CODEX_API_KEY CODEX_AUTH_JSON_PATH CODEX_FORCE_AUTH_JSON TRACEROOT_API_KEY
+  if [ -z "${TRACEROOT_E2E_OPENAI_KEY:-}" ]; then
+    printf 'OpenAI test key (input hidden): ' >&2
+    IFS= read -rs TRACEROOT_E2E_OPENAI_KEY
+    printf '\n' >&2
+  fi
+  OPENAI_API_KEY="${TRACEROOT_E2E_OPENAI_KEY:?missing OpenAI key}" OPENAI_BASE_URL=https://api.openai.com/v1 \
+    "$HBR_HARBOR_BIN" run "${j2_args[@]}" --api-key-name OPENAI_API_KEY \
+    --jobs-dir "$j2_root/jobs" --job-name J2
+)
+```
+
+Check the saved trial before importing. The command must print positive input tokens,
+output tokens and estimated cost. If it fails, stop and inspect the trial's `exception_info`.
+
+```bash
+jq -e 'select(.agent_info.model_info.name == "gpt-5-mini" and .exception_info == null
+              and .verifier_result.rewards.reward == 1)
+  | .agent_result | select(.n_input_tokens > 0 and .n_output_tokens > 0 and .cost_usd > 0)
+  | {n_input_tokens, n_cache_tokens, n_output_tokens, cost_usd}' "$job_dir"/*/result.json &&
+  traceroot-harbor plan "$job_dir"
+```
+
+### Verify the saved job on staging
+
+Use a staging **project** key. Confirm the workspace and project in the response before
+uploading. The import sends the task, scores and trajectory to that project.
+
+```bash
+export TRACEROOT_HOST_URL=https://staging.traceroot.ai
+printf 'TraceRoot staging project key (input hidden): ' >&2
+IFS= read -rs TRACEROOT_API_KEY
+printf '\n' >&2
+export TRACEROOT_API_KEY
+printf 'Authorization: Bearer %s\n' "$TRACEROOT_API_KEY" |
+  curl -fsS -H @- "$TRACEROOT_HOST_URL/api/v1/public/whoami" | jq '{workspace_name, project_name, project_id}'
+```
+
+```bash
+state="$HBR_E2E_WORK/state-staging"
+traceroot-harbor import "$job_dir" --state-dir "$state" --wait 180 --json
+traceroot-harbor verify "$job_dir" --state-dir "$state" --wait 180 --json
+```
+
+Expect `sync.complete` to be `true`, `sync.missing_traces` to be empty and `verify` to return
+`exit_code: 0`. In **Evaluations**, open the Codex run and its trace. Match the trace ID
+to `plan` and compare its tokens and cost to the saved trial. The `RealCodex01` staging run recorded
+24,610 input tokens (12,544 cached), 949 output tokens and an estimated $0.0052281.
+Counts and cost vary between runs. Reusing the saved job incurs no further model calls.
+
+### Run the local J2 acceptance test
+
+Start the local stack and set `HBR_E2E_SEED` to the absolute path of the shared e2e seed's
+`seed.py`. Run the following command from the package directory with the same `HBR_E2E_WORK`.
 
 ```bash
 python -m pytest -m e2e -rs tests/e2e/test_acceptance.py::test_R9_real_codex_job
 ```
 
-`1 passed` confirms that the import reconciled, the trace and result costs matched the
-Harbor trial, and the trace included cached-token usage. `1 skipped` with
-`J2 not generated` means the saved-job directory was absent and the real-provider check
-did not run. J1 (idempotent reimport) and J4c (billed retry spend) remain separate
-acceptance cases generated with the scripted agent.
+R9 imports the saved J2 into a fresh local project and checks its trace cost, result cost
+and cached-token usage against the local databases. `1 passed` confirms the check ran.
+`1 skipped` with `J2 not generated` means it could not find `$HBR_E2E_WORK/fixtures/J2/jobs/J2`.
+Staging verification does not require this local stack or seed script.
