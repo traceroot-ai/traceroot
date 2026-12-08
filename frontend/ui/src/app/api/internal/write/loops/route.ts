@@ -4,12 +4,11 @@ import { prisma } from "@traceroot/core";
 import { getPublicLoop } from "@traceroot/core/loops";
 import { LOOP_DELETED_MID_WRITE } from "@traceroot/core/loops/pure";
 import {
-  parseInternalWrite,
   projectEnvelopeShape,
   provenanceOf,
   serviceErrorResponse,
 } from "@/lib/internal-write-route";
-import { LOOPS_DISABLED, isLoopsEnabled } from "@/lib/loops-enabled";
+import { parseLoopWrite } from "@/lib/loop-write-route";
 import { createLoop } from "@/lib/write-services/loops";
 
 // Envelope only; createLoop validates the fields.
@@ -17,9 +16,8 @@ const bodySchema = z.object(projectEnvelopeShape);
 
 // POST /api/internal/write/loops — trusted-caller create.
 export async function POST(request: NextRequest) {
-  const parsed = await parseInternalWrite(request, bodySchema);
+  const parsed = await parseLoopWrite(request, bodySchema);
   if (!parsed.ok) return parsed.response;
-  if (!isLoopsEnabled()) return serviceErrorResponse({ status: 404, error: LOOPS_DISABLED });
   const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   const result = await createLoop({
     actorUserId,
