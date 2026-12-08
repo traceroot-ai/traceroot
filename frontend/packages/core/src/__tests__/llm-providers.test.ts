@@ -168,7 +168,7 @@ describe("ADAPTER_MODELS", () => {
   });
 
   describe("adapter coverage", () => {
-    const freeTextAdapters = new Set(["azure", "amazon-bedrock", "openrouter"]);
+    const freeTextAdapters = new Set(["azure", "amazon-bedrock", "openrouter", "orcarouter"]);
 
     it("every non-free-text adapter has a curated model list", () => {
       for (const adapter of Object.values(LLMAdapter)) {
@@ -242,6 +242,12 @@ describe("ADAPTER_MODELS", () => {
 
   it("lists grok-4.7 first, so it is the default xAI model", () => {
     expect(ADAPTER_MODELS["xai"]?.[0]?.id).toBe("grok-4.7");
+  });
+
+  it("registers OrcaRouter as an OpenAI-compatible adapter with no curated catalog", () => {
+    expect(ADAPTER_CONFIG[LLMAdapter.ORCAROUTER].label).toBe("OrcaRouter");
+    expect(ADAPTER_API_PROTOCOL[LLMAdapter.ORCAROUTER]).toBe("openai-completions");
+    expect(ADAPTER_MODELS[LLMAdapter.ORCAROUTER]).toBeUndefined();
   });
 });
 

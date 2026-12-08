@@ -23,6 +23,7 @@ const ADAPTER_VALUES = [
   LLMAdapter.AMAZON_BEDROCK,
   LLMAdapter.DEEPSEEK,
   LLMAdapter.OPENROUTER,
+  LLMAdapter.ORCAROUTER,
   LLMAdapter.XAI,
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
@@ -266,6 +267,16 @@ async function testProvider(request: NextRequest, workspaceId: string) {
       case "openrouter": {
         const openrouterBase = adapterBaseUrl(adapter, baseUrl);
         const check = await checkEndpoint(`${openrouterBase}/models`, {
+          Authorization: `Bearer ${apiKey}`,
+        });
+        if (!check.ok)
+          return successResponse({ success: false, error: check.error, detail: check.detail });
+        break;
+      }
+
+      case "orcarouter": {
+        const orcarouterBase = adapterBaseUrl(adapter, baseUrl);
+        const check = await checkEndpoint(`${orcarouterBase}/models`, {
           Authorization: `Bearer ${apiKey}`,
         });
         if (!check.ok)

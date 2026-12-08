@@ -14,6 +14,7 @@ export const LLMAdapter = {
   AMAZON_BEDROCK: "amazon-bedrock",
   DEEPSEEK: "deepseek",
   OPENROUTER: "openrouter",
+  ORCAROUTER: "orcarouter",
   XAI: "xai",
   MOONSHOT: "moonshot",
   ZAI: "zai",
@@ -30,6 +31,7 @@ export const ADAPTER_TO_PI_AI: Record<string, string> = {
   "amazon-bedrock": "amazon-bedrock",
   deepseek: "openai", // OpenAI-compatible
   openrouter: "openrouter",
+  orcarouter: "openai", // OpenAI-compatible
   xai: "openai", // OpenAI-compatible
   moonshot: "openai", // OpenAI-compatible
   zai: "openai", // OpenAI-compatible
@@ -42,6 +44,7 @@ export const ADAPTER_DEFAULT_BASE_URL: Record<string, string> = {
   google: "https://generativelanguage.googleapis.com/v1alpha",
   deepseek: "https://api.deepseek.com/v1",
   openrouter: "https://openrouter.ai/api/v1",
+  orcarouter: "https://api.orcarouter.ai/v1",
   xai: "https://api.x.ai/v1",
   moonshot: "https://api.moonshot.ai/v1",
   zai: "https://open.bigmodel.cn/api/paas/v4",
@@ -62,6 +65,7 @@ export const ADAPTER_API_PROTOCOL: Record<string, string> = {
   "amazon-bedrock": "bedrock-converse-stream",
   deepseek: "openai-completions",
   openrouter: "openai-completions",
+  orcarouter: "openai-completions",
   xai: "openai-completions",
   moonshot: "openai-completions",
   zai: "openai-completions",
@@ -190,6 +194,7 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
   LLMAdapter.ZAI,
   LLMAdapter.GOOGLE,
   LLMAdapter.OPENROUTER,
+  LLMAdapter.ORCAROUTER,
   LLMAdapter.AZURE,
   LLMAdapter.AMAZON_BEDROCK,
 ];
@@ -354,6 +359,7 @@ export const ADAPTER_AVAILABLE_PROTOCOLS: Record<string, { value: string; label:
     { value: "openai-completions", label: "Chat Completions" },
     { value: "openai-responses", label: "Responses API" },
   ],
+  orcarouter: [{ value: "openai-completions", label: "Chat Completions" }],
   xai: [{ value: "openai-completions", label: "Chat Completions" }],
   moonshot: [{ value: "openai-completions", label: "Chat Completions" }],
   zai: [{ value: "openai-completions", label: "Chat Completions" }],
@@ -400,6 +406,11 @@ export const ADAPTER_CONFIG: Record<
   },
   openrouter: {
     label: "OpenRouter",
+    requiresBaseUrl: false,
+    credentialType: "api-key",
+  },
+  orcarouter: {
+    label: "OrcaRouter",
     requiresBaseUrl: false,
     credentialType: "api-key",
   },
