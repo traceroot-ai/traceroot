@@ -1096,6 +1096,7 @@
         "type": "object"
       },
       "CreateLoopRequest": {
+        "additionalProperties": false,
         "description": "Body for creating a Loop in a project.",
         "properties": {
           "dry_run": {

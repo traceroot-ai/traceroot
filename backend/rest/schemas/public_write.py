@@ -516,6 +516,9 @@ class LoopScheduleRequest(LoopSchedule):
 class CreateLoopRequest(BaseModel):
     """Body for creating a Loop in a project."""
 
+    # A misspelt dry_run must not create a Loop that runs for real.
+    model_config = ConfigDict(extra="forbid")
+
     project_id: str
     name: str
     instructions: str = Field(description="The whole prompt each run works from")
