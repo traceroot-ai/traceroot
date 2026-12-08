@@ -64,3 +64,78 @@ class TestDeleteObject:
 
         with pytest.raises(ClientError, match="AccessDenied"):
             service.delete_object("events/otel/p/a.json")
+
+
+class TestIngestRecoveryObjects:
+    def test_upload_stores_receive_time_metadata_when_supplied(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "put_object",
+            {},
+            expected_params={
+                "Bucket": BUCKET,
+                "Key": "events/ingest/p/a.pb",
+                "Body": b"payload",
+                "ContentType": "application/x-protobuf",
+                "Metadata": {"received-at": "2026-12-08T12:00:00+00:00"},
+            },
+        )
+        service.upload_bytes(
+            "events/ingest/p/a.pb",
+            b"payload",
+            "application/x-protobuf",
+            metadata={"received-at": "2026-12-08T12:00:00+00:00"},
+        )
+
+    def test_lists_a_bounded_page_with_continuation_token(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "list_objects_v2",
+            {"IsTruncated": True, "NextContinuationToken": "next", "Contents": []},
+            expected_params={
+                "Bucket": BUCKET,
+                "Prefix": "events/ingest/",
+                "MaxKeys": 500,
+                "ContinuationToken": "previous",
+            },
+        )
+        assert service.list_objects_page("events/ingest/", "previous")["IsTruncated"]
+
+    def test_reads_received_at_metadata(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "head_object",
+            {"Metadata": {"received-at": "2026-12-08T12:00:00+00:00"}},
+            expected_params={"Bucket": BUCKET, "Key": "events/ingest/p/a.pb"},
+        )
+        assert service.object_metadata("events/ingest/p/a.pb")["received-at"].startswith("2026-")
+
+    def test_archives_copy_then_deletes_and_preserves_relative_key(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "copy_object",
+            {},
+            expected_params={
+                "Bucket": BUCKET,
+                "Key": "events/processed/p/2026/12/08/12/a.pb",
+                "CopySource": {"Bucket": BUCKET, "Key": "events/ingest/p/2026/12/08/12/a.pb"},
+            },
+        )
+        stub.add_response(
+            "delete_object",
+            {},
+            expected_params={"Bucket": BUCKET, "Key": "events/ingest/p/2026/12/08/12/a.pb"},
+        )
+        service.archive_ingest_object("events/ingest/p/2026/12/08/12/a.pb")
+
+    def test_archive_does_not_move_non_ingest_objects(self, service_and_stub):
+        service, stub = service_and_stub
+        service.archive_ingest_object("events/otel/p/a.json")
+        stub.assert_no_pending_responses()
+
+    def test_failed_archive_copy_keeps_source_and_does_not_delete(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_client_error("copy_object", service_error_code="InternalError")
+        with pytest.raises(ClientError):
+            service.archive_ingest_object("events/ingest/p/a.pb")
+        stub.assert_no_pending_responses()

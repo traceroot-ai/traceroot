@@ -115,6 +115,31 @@ class S3Service:
         client.delete_object(Bucket=self._bucket_name, Key=s3_key)
         logger.debug(f"Deleted s3://{self._bucket_name}/{s3_key}")
 
+    def list_objects_page(self, prefix: str, continuation_token: str | None = None) -> dict:
+        """List one bounded page under a prefix for recovery sweepers."""
+        params = {"Bucket": self._bucket_name, "Prefix": prefix, "MaxKeys": 500}
+        if continuation_token:
+            params["ContinuationToken"] = continuation_token
+        return self._get_client().list_objects_v2(**params)
+
+    def object_metadata(self, s3_key: str) -> dict[str, str]:
+        """Return user metadata stored with an object."""
+        response = self._get_client().head_object(Bucket=self._bucket_name, Key=s3_key)
+        return response.get("Metadata", {})
+
+    def archive_ingest_object(self, s3_key: str) -> None:
+        """Copy a successfully processed ingest object to its completion prefix."""
+        prefix = "events/ingest/"
+        if not s3_key.startswith(prefix):
+            return
+        processed_key = "events/processed/" + s3_key[len(prefix) :]
+        self.copy_object(s3_key, processed_key)
+        self.delete_object(s3_key)
+
+    def processed_key_for(self, s3_key: str) -> str | None:
+        prefix = "events/ingest/"
+        return "events/processed/" + s3_key[len(prefix) :] if s3_key.startswith(prefix) else None
+
     def _get_client(self):
         """Get or create the S3 client."""
         if self._client is None:
@@ -267,7 +292,13 @@ class S3Service:
         response = client.get_object(Bucket=self._bucket_name, Key=s3_key)
         return response["Body"].read()
 
-    def upload_bytes(self, s3_key: str, data: bytes, content_type: str) -> None:
+    def upload_bytes(
+        self,
+        s3_key: str,
+        data: bytes,
+        content_type: str,
+        metadata: dict[str, str] | None = None,
+    ) -> None:
         """Upload bytes to S3 exactly as given.
 
         No ``ContentEncoding`` is set, even for gzip data, so the object reads
@@ -279,12 +310,15 @@ class S3Service:
             content_type: MIME type stored as the object's ``ContentType``
         """
         client = self._get_client()
-        client.put_object(
+        params = dict(
             Bucket=self._bucket_name,
             Key=s3_key,
             Body=data,
             ContentType=content_type,
         )
+        if metadata:
+            params["Metadata"] = metadata
+        client.put_object(**params)
         logger.debug(f"Uploaded {len(data)} bytes to s3://{self._bucket_name}/{s3_key}")
 
 

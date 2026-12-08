@@ -70,6 +70,10 @@ app.conf.beat_schedule = {
         "task": "worker.ingest_tasks.backfill_eval_result_costs",
         "schedule": 600.0,  # every 10 minutes
     },
+    "recover-orphaned-ingest-batches": {
+        "task": "worker.ingest_tasks.recover_orphaned_ingest_batches",
+        "schedule": 60.0,
+    },
 }
 
 

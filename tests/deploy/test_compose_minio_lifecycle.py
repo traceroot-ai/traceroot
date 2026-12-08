@@ -134,8 +134,8 @@ def _run_minio_init(
     )
 
 
-def test_rules_expire_only_ingest_batches():
-    """7 days for raw batches, 30 for failed ones, and nothing else.
+def test_rules_expire_ingest_and_archived_batches_separately():
+    """Keep pending, processed, and failed batches on distinct retention windows.
 
     A rule without a prefix would apply to the whole bucket, attachments included.
     """
@@ -143,10 +143,21 @@ def test_rules_expire_only_ingest_batches():
 
     assert {r["Filter"]["Prefix"]: r["Expiration"]["Days"] for r in rules} == {
         "events/ingest/": 7,
+        "events/processed/": 1,
         "events/failed/": 30,
     }
     assert all(r["Status"] == "Enabled" for r in rules)
     assert len({r["ID"] for r in rules}) == len(rules), "rule IDs must be unique"
+
+
+def test_prod_compose_runs_celery_beat_with_worker_configuration():
+    services = _services(_ROOT / "docker-compose.prod.yml")
+    worker = services["worker"]
+    beat = services["beat"]
+
+    assert beat["command"] == ["celery", "-A", "worker.celery_app", "beat", "--loglevel=info"]
+    assert beat["environment"] == worker["environment"]
+    assert beat["depends_on"] == worker["depends_on"]
 
 
 def test_no_rule_reaches_batches_under_events_otel():

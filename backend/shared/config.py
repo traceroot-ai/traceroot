@@ -268,7 +268,7 @@ class IngestSettings(BaseSettings):
     """Size limits on a public OTLP trace ingest request, and budgets on its structure.
 
     Env vars: INGEST_MAX_REQUEST_BYTES, INGEST_MAX_UNZIPPED_BYTES, INGEST_MAX_SPANS,
-    INGEST_MAX_OBJECTS
+    INGEST_MAX_OBJECTS, INGEST_MAX_QUEUE_DEPTH
     """
 
     model_config = SettingsConfigDict(env_prefix="INGEST_")
@@ -281,6 +281,8 @@ class IngestSettings(BaseSettings):
     max_spans: int = Field(50_000, gt=0)
     # Repeated entries of any kind per batch (spans, events, attributes, ...), counted likewise.
     max_objects: int = Field(500_000, gt=0)
+    # Waiting Celery tasks. New batches are rejected above this global threshold.
+    max_queue_depth: int = Field(1_000, gt=0)
 
 
 class WorkerSettings(BaseSettings):

@@ -72,8 +72,7 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
     # Public ingestion accepts an OTLP protobuf body (read from the raw request)
     # and documents its runtime error contract: 400 (empty body, invalid gzip, or a
     # Content-Encoding other than gzip), 402 (plan limit), 413 (body over the size
-    # limits), 415 (wrong Content-Type), 500 (S3 storage failure), and 503 also
-    # when the batch cannot be queued.
+    # limits), 415 (wrong Content-Type), and 500 (S3 storage failure).
     ingest = schema["paths"].get("/api/v1/public/traces", {}).get("post")
     if ingest is not None:
         ingest["requestBody"] = {
@@ -88,16 +87,8 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
         ingest_responses.setdefault("413", _error_response("Request body too large"))
         ingest_responses.setdefault("415", _error_response("Unsupported media type"))
         ingest_responses.setdefault("500", _error_response("Storage error"))
-        ingest_responses["503"] = _error_response(
-            "Authentication service unavailable, or the batch could not be queued"
-        )
-        ingest_responses["503"]["headers"] = {
-            "Retry-After": {
-                "description": "Seconds to wait before sending the batch again. "
-                "Sent only when the batch could not be queued.",
-                "schema": {"type": "integer"},
-            }
-        }
+        # Keep the shared auth-service 503; a Redis enqueue failure is recovered
+        # from MinIO and does not make durable ingest fail.
 
     # Trace read/export error contract (matches the route code).
     list_op = schema["paths"].get("/api/v1/public/traces", {}).get("get")
@@ -1272,7 +1263,7 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
     ),
     "ingest_traces": (
         "Send OTLP trace data to traceroot as protobuf, optionally gzip-compressed. "
-        "A 200 response means the batch was stored and queued for decoding."
+        "A 200 response means the batch was stored durably for asynchronous decoding."
     ),
     "list_traces": (
         "List recent traces in a traceroot project, newest first. Offline evaluation "
