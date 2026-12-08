@@ -5,8 +5,18 @@ evaluation run per agent, model and dataset, one result per trial with its verif
 trace per trial. It reads the job directory and talks only to TraceRoot's public API. It never re-runs
 an agent.
 
+Install from the TraceRoot checkout with Python 3.12+, pip and access to a Python
+package index for build and runtime dependencies. From the checkout root:
+
 ```bash
-pip install traceroot-harbor            # Python 3.12+, same environment as Harbor is fine
+python -m pip install ./integrations/traceroot-harbor
+```
+
+Use a checkout that includes the importer to run the CLI. For import and verification,
+set your TraceRoot host and project API key:
+
+```bash
+traceroot-harbor --help
 export TRACEROOT_HOST_URL="https://app.traceroot.ai"   # or your self-hosted URL
 export TRACEROOT_API_KEY="tr-..."
 

@@ -82,6 +82,23 @@ def test_retired_spend_is_job_cost_minus_trial_costs(tmp_path):
     assert part.metadata["attempt_history"] == "unrecoverable"
 
 
+def test_missing_completed_trial_result_leaves_retired_spend_unknown(tmp_path):
+    root = write_job(
+        tmp_path, [{"task": "a", "cost": 1.0}, {"task": "b", "cost": 4.0}], job_cost=5.0
+    )
+    result_path = root / "result.json"
+    result = json.loads(result_path.read_text())
+    result["stats"]["n_completed_trials"] = 2
+    result_path.write_text(json.dumps(result))
+    (root / "b__1" / "result.json").unlink()
+
+    plan = build_plan(read_job(root))
+
+    assert any("1 readable trial results out of 2 completed trials" in w for w in plan.warnings)
+    assert plan.partitions[0].metadata["job_retired_attempt_spend"] is None
+    assert plan.partitions[0].metadata["retired_attempt_spend"] is None
+
+
 def test_classify_uses_harbor_reward_valid(tmp_path):
     job = read_job(write_job(tmp_path, [{"task": "a", "rewards": {"reward": 1}, "valid": False}]))
     assert classify(job.trials[0]) == INVALID
