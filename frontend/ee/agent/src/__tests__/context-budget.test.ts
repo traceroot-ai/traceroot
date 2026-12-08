@@ -158,6 +158,20 @@ describe("compactMessagesForBudget", () => {
     expect((last.content[0] as { text: string }).text).toContain("LATEST_ERR: HTTP 500 timeout");
     expect(compacted.filter((m) => m.role === "toolResult")).toHaveLength(3);
 
+    const staleResults = compacted.filter(
+      (message): message is ToolResultMessage => message.role === "toolResult",
+    ).slice(0, 2);
+    expect(staleResults.map((message) => message.toolCallId)).toEqual(["tc-1", "tc-2"]);
+    for (const [index, result] of staleResults.entries()) {
+      const text = result.content
+        .filter((block): block is { type: "text"; text: string } => block.type === "text")
+        .map((block) => block.text)
+        .join("");
+      expect(text.length).toBeLessThanOrEqual(budget.staleToolResultChars);
+      expect(text).toContain(index === 0 ? "SPAWN_START" : "LIST_START");
+      expect(text).toContain("chars omitted");
+    }
+
     // Verify every toolResult stays immediately paired after an assistant owning its toolCallId
     for (let i = 0; i < compacted.length; i++) {
       const m = compacted[i]!;

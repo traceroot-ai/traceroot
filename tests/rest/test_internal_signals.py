@@ -6,7 +6,9 @@ ClickHouse when the endpoints were written.
 """
 
 import json
+import sys
 from datetime import UTC, datetime
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
@@ -347,35 +349,40 @@ class TestUnsettledRuns:
 
 class TestLocalSignalEmbeddings:
     def test_embeds_texts_using_cached_local_model(self, client, mock_ch, monkeypatch):
+        constructor_calls = []
+
         class FakeEmbedder:
             def __init__(self):
+                constructor_calls.append(self)
                 self.calls = []
 
             def embed(self, texts):
                 self.calls.append(list(texts))
                 return [[0.1, 0.2, 0.3] for _ in texts]
 
-        fake = FakeEmbedder()
-        seen_models = []
+        fake_fastembed = ModuleType("fastembed")
+        fake_fastembed.TextEmbedding = FakeEmbedder
+        monkeypatch.setitem(sys.modules, "fastembed", fake_fastembed)
+        monkeypatch.setattr("rest.routers.internal.signals._EMBEDDERS", {})
 
-        def fake_get(model_name):
-            seen_models.append(model_name)
-            return fake
+        for texts in (["timeout calling inventory service", "db deadlock"], ["second request"]):
+            resp = client.post(
+                f"{BASE}/embeddings",
+                json={"texts": texts},
+                headers=HEADERS,
+            )
+            assert resp.status_code == 200
+            assert resp.json() == {
+                "model": "sentence-transformers/all-MiniLM-L6-v2",
+                "dimensions": 3,
+                "vectors": [[0.1, 0.2, 0.3] for _ in texts],
+            }
 
-        monkeypatch.setattr("rest.routers.internal.signals._get_local_embedder", fake_get)
-        resp = client.post(
-            f"{BASE}/embeddings",
-            json={"texts": ["timeout calling inventory service", "db deadlock"]},
-            headers=HEADERS,
-        )
-        assert resp.status_code == 200
-        assert resp.json() == {
-            "model": "sentence-transformers/all-MiniLM-L6-v2",
-            "dimensions": 3,
-            "vectors": [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]],
-        }
-        assert seen_models == ["sentence-transformers/all-MiniLM-L6-v2"]
-        assert fake.calls == [["timeout calling inventory service", "db deadlock"]]
+        assert len(constructor_calls) == 1
+        assert constructor_calls[0].calls == [
+            ["timeout calling inventory service", "db deadlock"],
+            ["second request"],
+        ]
         mock_ch.query.assert_not_called()
 
     def test_rejects_empty_or_oversized_batches(self, client):
