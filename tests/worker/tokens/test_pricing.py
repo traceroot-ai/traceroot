@@ -198,6 +198,7 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-2025-08-07", "gpt-5"),
     ("gpt-5-search-api", "gpt-5-search-api"),
     ("openai/gpt-5-search-api", "gpt-5-search-api"),
+    ("gpt-5-search-api-2025-10-14", "gpt-5-search-api"),
     *CODEX_MODEL_CASES,
     ("gpt-5-mini", "gpt-5-mini"),
     ("gpt-5-nano", "gpt-5-nano"),
