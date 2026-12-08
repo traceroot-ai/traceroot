@@ -19,6 +19,10 @@ class FakeRedis:
     def __init__(self):
         self.store: dict[str, bytes] = {}
         self._mutex = threading.Lock()
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def set(self, key, value, nx=False, ex=None):
         if isinstance(value, str):
@@ -549,3 +553,49 @@ class TestTraceSummaryEvaluationFlag:
         # ingest flag does not — the trace is NOT an evaluation trace.
         assert summaries[TRACE]["is_evaluation"] is False
         assert summaries[TRACE]["environment"] == ["evaluation"]
+
+
+class TestRedisCleanup:
+    def test_enqueue_detector_runs_closes_redis_on_success(
+        self, fake_redis, mock_add_job, monkeypatch
+    ):
+        _patch_detectors(monkeypatch, [_detector("d1")])
+        _patch_summaries(monkeypatch, {TRACE: {}})
+
+        dt.enqueue_detector_runs(PROJECT, {TRACE})
+
+        assert fake_redis.closed is True
+
+    def test_enqueue_detector_runs_closes_redis_on_error(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(
+            dt, "_get_active_detectors", MagicMock(side_effect=RuntimeError("db down"))
+        )
+
+        dt.enqueue_detector_runs(PROJECT, {TRACE})
+
+        assert fake_redis.closed is True
+
+    def test_publish_live_spans_closes_redis_on_publish_error(self, monkeypatch):
+        import redis as redis_lib
+
+        import worker.ingest_tasks as it
+
+        fake_client = MagicMock()
+        fake_client.publish.side_effect = RuntimeError("redis publish error")
+        monkeypatch.setattr(redis_lib, "from_url", lambda *args, **kwargs: fake_client)
+
+        it._publish_live_spans([{"trace_id": TRACE}], PROJECT)
+
+        fake_client.close.assert_called_once()
+
+    def test_publish_live_spans_skips_redis_when_empty(self, monkeypatch):
+        import redis as redis_lib
+
+        import worker.ingest_tasks as it
+
+        from_url_mock = MagicMock(side_effect=AssertionError("should not connect"))
+        monkeypatch.setattr(redis_lib, "from_url", from_url_mock)
+
+        it._publish_live_spans([], PROJECT)
+
+        from_url_mock.assert_not_called()

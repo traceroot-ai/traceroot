@@ -156,6 +156,22 @@ class TestExtractAttributeValue:
         )
         assert result == {"k1": "v1"}
 
+    def test_kvlist_value_with_unset_protobuf_fields(self):
+        # MessageToDict omits default/unset protobuf fields (empty key or unset value).
+        result = extract_attribute_value(
+            {
+                "kvlistValue": {
+                    "values": [
+                        {"key": "missing_val"},
+                        {"key": "none_val", "value": None},
+                        {"value": {"stringValue": "empty_key"}},
+                        {"key": "ok", "value": {"intValue": "7"}},
+                    ]
+                }
+            }
+        )
+        assert result == {"missing_val": None, "none_val": None, "": "empty_key", "ok": 7}
+
     def test_unknown_returns_none(self):
         assert extract_attribute_value({}) is None
 

@@ -582,6 +582,8 @@ def extract_attribute_value(attr_value: dict) -> Any:
     Returns:
         The unwrapped value
     """
+    if not isinstance(attr_value, dict):
+        return None
     if "stringValue" in attr_value:
         return attr_value["stringValue"]
     elif "intValue" in attr_value:
@@ -591,11 +593,14 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
+        array_val = attr_value.get("arrayValue") or {}
+        return [extract_attribute_value(v) for v in array_val.get("values", [])]
     elif "kvlistValue" in attr_value:
+        kv_list = attr_value.get("kvlistValue") or {}
         return {
-            kv["key"]: extract_attribute_value(kv["value"])
-            for kv in attr_value["kvlistValue"].get("values", [])
+            kv.get("key", ""): extract_attribute_value(kv.get("value") or {})
+            for kv in kv_list.get("values", [])
+            if isinstance(kv, dict)
         }
     else:
         return None
