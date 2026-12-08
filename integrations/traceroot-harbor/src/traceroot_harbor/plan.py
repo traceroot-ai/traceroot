@@ -167,10 +167,17 @@ def build_plan(job: Job) -> JobPlan:
     all_costs = [t.cost_usd for t in job.trials if t.cost_usd is not None]
     job_retired: float | None = None
     completed = job.stats.get("n_completed_trials")
-    if type(completed) is int and len(job.trials) < completed:
+    if "n_completed_trials" not in job.stats:
+        warnings.append("Missing n_completed_trials. Retired-attempt spend is unknown.")
+    elif type(completed) is not int or completed < 0:
         warnings.append(
-            f"Incomplete trial data: {len(job.trials)} readable trial results out of "
-            f"{completed} completed trials. Retired-attempt spend is unknown."
+            "Invalid n_completed_trials: expected a non-negative integer. "
+            "Retired-attempt spend is unknown."
+        )
+    elif len(job.trials) != completed:
+        warnings.append(
+            f"Trial count mismatch: {len(job.trials)} readable trial results out of "
+            f"{completed} completed trials recorded in n_completed_trials. Retired-attempt spend is unknown."
         )
     elif job.cost_usd is not None and all_costs:
         job_retired = max(0.0, job.cost_usd - float(sum(all_costs)))
