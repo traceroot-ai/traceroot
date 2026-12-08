@@ -40,6 +40,7 @@ vi.mock("@/features/ai-assistant/components/ai-assistant-panel", () => ({
 }));
 
 import { DatasetDetailView } from "./views/dataset-detail-view";
+import { displayJsonValue } from "@/lib/eval/json-value";
 
 // ---------------------------------------------------------------------------
 // Server-shaped fixtures
@@ -853,4 +854,134 @@ describe("Dataset detail — deep link", () => {
     await screen.findByText(/charged twice/);
     expect(screen.queryByTitle("Copy ID")).toBeNull();
   });
+});
+
+describe("preserving untouched test-case values", () => {
+  it.each(["  PASS\n", "   ", ""])(
+    "preserves untouched Expected %j during Input edit",
+    async (expected) => {
+      mockEditedCase({ expected });
+      mountDetail();
+      await screen.findByText(/charged twice/);
+      fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+      fireEvent.click(await screen.findByText("Edit"));
+      fireEvent.change(await screen.findByLabelText("Input"), {
+        target: { value: "edited question" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText(/Row saved/);
+      const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+      expect(patch.expected === undefined || patch.expected === expected).toBe(true);
+    },
+  );
+});
+describe("preserving null Input", () => {
+  it("does not resubmit the blank display of a native null Input during Metadata edit", async () => {
+    mockEditedCase({ input: "", expected: "PASS" });
+    mountDetail();
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Edit"));
+    fireEvent.change(await screen.findByLabelText("Metadata"), {
+      target: { value: '{"note":"edited"}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Row saved/);
+    const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+    expect(patch.input).toBeUndefined();
+  });
+});
+
+describe("deliberate Expected edits", () => {
+  it.each([
+    ["", null],
+    ["  corrected  ", "corrected"],
+  ])("saves %j as %j", async (text, persisted) => {
+    mountDetail();
+    await screen.findByText(/charged twice/);
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Edit"));
+    fireEvent.change(await screen.findByLabelText("Expected"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Row saved/);
+    const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+    expect(patch.expected).toBe(persisted);
+    expect(patch).not.toHaveProperty("input");
+  });
+});
+
+function mockEditedCase(overrides: Partial<Record<string, unknown>>) {
+  global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({
+      url: String(url),
+      method: init?.method ?? "GET",
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    const data =
+      String(url).includes("/datasets/ds1") && !init?.method
+        ? { ...detail(null), testCases: [testCase(overrides)] }
+        : payloadFor(String(url));
+    return { ok: true, status: 200, json: async () => data };
+  }) as unknown as typeof fetch;
+}
+
+describe("untouched metadata and editor lifecycle", () => {
+  it.each([null, {}])("preserves untouched Metadata %j during Input edits", async (metadata) => {
+    mockEditedCase({ metadata });
+    mountDetail();
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Edit"));
+    fireEvent.change(await screen.findByLabelText("Input"), { target: { value: "edited input" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Row saved/);
+    const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+    expect(
+      patch.metadata === undefined || JSON.stringify(patch.metadata) === JSON.stringify(metadata),
+    ).toBe(true);
+  });
+
+  it("discards local state when closing Row A and opening Row B", async () => {
+    mountDetail();
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Edit"));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(save);
+    expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(0);
+    fireEvent.change(await screen.findByLabelText("Input"), { target: { value: "unsaved Row A" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[1]);
+    fireEvent.click(await screen.findByText("Edit"));
+    expect(((await screen.findByLabelText("Input")) as HTMLTextAreaElement).value).toBe(
+      "Reset my password please",
+    );
+    expect((screen.getByLabelText("Expected") as HTMLTextAreaElement).value).toBe(
+      "account-management",
+    );
+    expect(JSON.parse((screen.getByLabelText("Metadata") as HTMLTextAreaElement).value)).toEqual({
+      channel: "email",
+      priority: "high",
+    });
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("SDK Input values during unrelated edits", () => {
+  it.each([null, 0, false, [1, "two"], { query: "hello" }, "123"])(
+    "omits untouched Input %j",
+    async (value) => {
+      mockEditedCase({ input: displayJsonValue(JSON.stringify(value)), expected: "PASS" });
+      mountDetail();
+      fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+      fireEvent.click(await screen.findByText("Edit"));
+      fireEvent.change(await screen.findByLabelText("Metadata"), {
+        target: { value: '{"note":"edited"}' },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText(/Row saved/);
+      const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+      expect(patch).not.toHaveProperty("input");
+      expect(patch).not.toHaveProperty("expected");
+      expect(patch.metadata).toEqual({ note: "edited" });
+    },
+  );
 });

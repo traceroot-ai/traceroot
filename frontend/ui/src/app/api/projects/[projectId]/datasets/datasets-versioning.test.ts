@@ -288,3 +288,38 @@ describe("deleting a dataset", () => {
     expect(fakePrisma.testCase.rows).toHaveLength(1);
   });
 });
+
+describe("partial test-case PATCH requests", () => {
+  it("accepts metadata-only edits and preserves omitted encoded Input and Expected", async () => {
+    const original = fakePrisma.testCase.rows.find((c) => c.testCaseId === "case-1")!;
+    original.input = "null";
+    original.expected = encodeJsonValue("  PASS\n");
+    const res = await editTestCase(
+      req({ metadata: { note: "edited" } }),
+      p({ testCaseId: "case-1" }),
+    );
+    expect(res.status).toBe(201);
+    const dataset = fakePrisma.dataset.rows.find((d) => d.id === "ds1")!;
+    const updated = fakePrisma.testCase.rows.find(
+      (c) => c.datasetVersionId === dataset.currentVersionId,
+    )!;
+    expect(updated.input).toBe("null");
+    expect(updated.expected).toBe(encodeJsonValue("  PASS\n"));
+    expect(updated.metadata).toEqual({ note: "edited" });
+    expect(original.input).toBe("null");
+    expect(original.expected).toBe(encodeJsonValue("  PASS\n"));
+  });
+
+  it("clears Expected on explicit null while preserving omitted Input", async () => {
+    const original = fakePrisma.testCase.rows.find((c) => c.testCaseId === "case-1")!;
+    original.input = "null";
+    const res = await editTestCase(req({ expected: null }), p({ testCaseId: "case-1" }));
+    expect(res.status).toBe(201);
+    const dataset = fakePrisma.dataset.rows.find((d) => d.id === "ds1")!;
+    const updated = fakePrisma.testCase.rows.find(
+      (c) => c.datasetVersionId === dataset.currentVersionId,
+    )!;
+    expect(updated.input).toBe("null");
+    expect(updated.expected).toBeNull();
+  });
+});

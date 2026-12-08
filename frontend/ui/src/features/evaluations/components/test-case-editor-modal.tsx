@@ -163,7 +163,15 @@ export function TestCaseEditorModal({
       update.mutate(
         {
           testCaseId: mode.testCaseId,
-          patch: { input, expected: expected.trim() || null, metadata: metadataObj },
+          // Display text is lossy (a native null Input renders blank). Leave
+          // untouched fields out so unrelated edits preserve their stored values.
+          patch: {
+            ...(input !== mode.input ? { input } : {}),
+            ...(expected !== (mode.expected ?? "") ? { expected: expected.trim() || null } : {}),
+            ...(metadataSignature(metadata) !== metadataSignature(seedMetadataText)
+              ? { metadata: metadataObj }
+              : {}),
+          },
         },
         { onSuccess, onError },
       );
