@@ -25,6 +25,61 @@ function sanitizeName(name: string): string {
   );
 }
 
+function previewValue(val: unknown, maxChars: number): string {
+  if (val === undefined || val === null || val === "") return "";
+  const raw = typeof val === "string" ? val : JSON.stringify(val);
+  const singleLine = raw.replace(/\s+/g, " ").trim();
+  if (!singleLine) return "";
+  return singleLine.length <= maxChars ? singleLine : `${singleLine.slice(0, maxChars - 1)}…`;
+}
+
+const MAX_DIGEST_CHARS = 2_400;
+
+/**
+ * Compact human/LLM-readable digest of a downloaded trace so RCA runs can
+ * immediately see error spans, messages, and key I/O without multi-turn
+ * bash/read loops over huge single-line JSONL records.
+ */
+export function formatTraceDigest(spans: readonly Record<string, any>[]): string {
+  if (!Array.isArray(spans) || spans.length === 0) return "";
+  // Put ERROR spans first so truncated long traces keep failure context.
+  const ordered = [...spans].sort((a, b) => {
+    const aErr = String(a?.status ?? "").toUpperCase() === "ERROR" ? 0 : 1;
+    const bErr = String(b?.status ?? "").toUpperCase() === "ERROR" ? 0 : 1;
+    return aErr - bErr;
+  });
+
+  const perSpanIoChars = spans.length <= 8 ? 220 : 120;
+  const lines: string[] = [];
+  let total = 0;
+
+  for (const s of ordered) {
+    const parts = [
+      `- ${s.span_id ?? "?"} | ${s.name || "(unnamed)"} | kind=${s.span_kind || "?"} | status=${s.status || "OK"}`,
+    ];
+    if (s.error_type) parts.push(`error_type=${previewValue(s.error_type, 80)}`);
+    if (s.status_message) parts.push(`msg=${previewValue(s.status_message, 320)}`);
+    if (s.model_name) parts.push(`model=${previewValue(s.model_name, 60)}`);
+    if (s.git_source_file) {
+      parts.push(`src=${s.git_source_file}${s.git_source_line ? `:${s.git_source_line}` : ""}`);
+    }
+    const inp = previewValue(s.input, perSpanIoChars);
+    const out = previewValue(s.output, perSpanIoChars);
+    if (inp) parts.push(`in=${inp}`);
+    if (out) parts.push(`out=${out}`);
+
+    const line = parts.join(" | ");
+    if (total + line.length + 1 > MAX_DIGEST_CHARS && lines.length > 0) {
+      lines.push(`… (${ordered.length - lines.length} more span(s) in spans.jsonl)`);
+      break;
+    }
+    lines.push(line);
+    total += line.length + 1;
+  }
+
+  return lines.join("\n");
+}
+
 /**
  * Core helper: fetch one trace from FastAPI and write its 3 files into targetDir.
  * Used by both download_traces (writes to /workspace/traces/) and
@@ -37,7 +92,7 @@ export async function downloadOneTrace(
   userId: string,
   executor: Executor,
   signal?: AbortSignal,
-): Promise<{ dir: string; spanCount: number; traceName: string }> {
+): Promise<{ dir: string; spanCount: number; traceName: string; digest: string }> {
   // Request the full projection so spans carry per-span input/output/metadata.
   // The dashboard read defaults to a lightweight skeleton (#1040); the agent
   // needs full fidelity for root-cause analysis.
@@ -102,7 +157,7 @@ export async function downloadOneTrace(
   const spanLines = spans.map((s: any) => JSON.stringify(s));
   await executor.writeFile(`${traceDir}/spans.jsonl`, spanLines.join("\n") + "\n");
 
-  return { dir: traceDir, spanCount: spans.length, traceName };
+  return { dir: traceDir, spanCount: spans.length, traceName, digest: formatTraceDigest(spans) };
 }
 
 export function createDownloadTracesTool(
@@ -137,10 +192,13 @@ export function createDownloadTracesTool(
         const r = results[i];
         const traceId = params.traceIds[i];
         if (r.status === "fulfilled") {
-          const { dir, spanCount } = r.value;
+          const { dir, spanCount, digest } = r.value;
           lines.push(`✓ ${traceId} → ${dir}/ (${spanCount} spans)`);
           lines.push(`    cat ${dir}/tree.json | jq .`);
           lines.push(`    grep '"span_kind":"LLM"' ${dir}/spans.jsonl`);
+          if (params.traceIds.length === 1 && digest) {
+            lines.push(`Span digest:\n${digest}`);
+          }
         } else {
           lines.push(`✗ ${traceId} — Error: ${r.reason?.message}`);
         }

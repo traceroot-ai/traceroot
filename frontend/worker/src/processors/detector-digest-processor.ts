@@ -15,7 +15,7 @@ import { sendDigestAlertEmail } from "../notifications/email.js";
 import { generateDigestSummary } from "../notifications/digest-summary.js";
 import { resolveRecipients, type DigestRecipients } from "../notifications/digest-recipients.js";
 import { flushSignalDigest } from "../ee/signals/digest.js";
-import { signalsAvailable } from "../ee/signals/config.js";
+import { anySignalsAvailable } from "../ee/signals/config.js";
 import { isSignalDigestJob, type DigestJob } from "../queues/digest-queue.js";
 
 /**
@@ -72,7 +72,7 @@ export async function flushDigest(job: DigestFlushJob): Promise<void> {
     select: { id: true, name: true, enableRca: true, enableSignals: true },
   });
   const nameById = new Map(detectors.map((d) => [d.id, d.name]));
-  const grouping = signalsAvailable();
+  const grouping = await anySignalsAvailable(prisma, recipients.workspaceId);
   const rcaEnabled = new Set(
     detectors.filter((d) => d.enableRca && !(d.enableSignals && grouping)).map((d) => d.id),
   );

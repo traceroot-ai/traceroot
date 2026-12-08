@@ -23,6 +23,7 @@ export {
   signalCountsByDetector,
   agentRunCountsByDetector,
   signalsKeyConfigured,
+  signalsGroupingConfigured,
 } from "./reads.ts";
 export {
   signalCriteriaEditSchema,

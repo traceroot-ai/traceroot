@@ -37,6 +37,7 @@ import {
 import { messageTurnAttribution, TRACE_KIND } from "./turn-attribution.js";
 import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
+import { getRcaSystemPrompt, messageMentionsGitHub, selectRcaTools } from "./context-budget.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
 import {
@@ -272,14 +273,14 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
-  const systemPrompt = getSystemPrompt({
-    projectId: ownedSession.projectId,
-    traceId: body.traceId,
-    traceSessionId: body.traceSessionId,
-    // The same window the read tools default to, stated in the prompt so the
-    // model can tell whether omitting it actually answers the question.
-    window,
-  });
+  // Attribution is computed once per turn and applied to every row it
+  // produces (the user message, and every assistant/tool_step row the
+  // persister writes below) so a turn reads as one attributed unit.
+  // A follow-up's author is recorded (the RCA session has no user of its
+  // own); a chat turn's author is the session's user, so nothing is repeated.
+  // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
+  const attribution = messageTurnAttribution(ownedSession, userId);
+  const isRcaExecution = attribution.turnKind === "rca_execution";
 
   // Get or create executor for this session (lazy — not initialized until tool
   // use). This also marks the session as active for the idle sweep.
@@ -290,7 +291,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // another workspace, and projectId/workspaceId can't name two unrelated
   // tenancies. (getSession already guarantees session.projectId matches the
   // path; deriving from the row makes that structural.)
-  const tools = createTools({
+  const allTools = createTools({
     projectId: ownedSession.projectId,
     userId,
     workspaceId: ownedSession.workspaceId,
@@ -298,6 +299,22 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     executor,
     window,
   });
+
+  const tools = isRcaExecution ? selectRcaTools(allTools, body.message) : allTools;
+  const systemPrompt = isRcaExecution
+    ? getRcaSystemPrompt({
+        projectId: ownedSession.projectId,
+        traceId: body.traceId,
+        includeGitHub: messageMentionsGitHub(body.message),
+      })
+    : getSystemPrompt({
+        projectId: ownedSession.projectId,
+        traceId: body.traceId,
+        traceSessionId: body.traceSessionId,
+        // The same window the read tools default to, stated in the prompt so the
+        // model can tell whether omitting it actually answers the question.
+        window,
+      });
 
   console.log(
     `[Agent] POST message: session=${sessionId}, model=${body.model}, provider=${body.providerName}, source=${body.source}`,
@@ -309,14 +326,6 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   if (!claimRun(sessionId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
-
-  // Attribution is computed once per turn and applied to every row it
-  // produces (the user message, and every assistant/tool_step row the
-  // persister writes below) so a turn reads as one attributed unit.
-  // A follow-up's author is recorded (the RCA session has no user of its
-  // own); a chat turn's author is the session's user, so nothing is repeated.
-  // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
-  const attribution = messageTurnAttribution(ownedSession, userId);
 
   let agent: Agent;
   let sessionManager: SessionManager;

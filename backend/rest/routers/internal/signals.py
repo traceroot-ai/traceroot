@@ -11,10 +11,12 @@ blocking ClickHouse calls do not hold up the event loop.
 
 import json
 import logging
+import os
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
 from db.clickhouse.client import get_clickhouse_client
@@ -33,6 +35,12 @@ MAX_ASSIGNMENT_ROWS = 500
 MAX_REASSIGN_RUNS = 1000
 # text-embedding-3-small is 1536-dimensional; anything much larger is a bug.
 MAX_EMBEDDING_DIMS = 4096
+# Local Sentence Transformer fallback (ONNX CPU via fastembed) when no external embedding key resolves.
+DEFAULT_LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+MAX_LOCAL_EMBED_TEXTS = 100
+MAX_LOCAL_EMBED_CHARS = 8000
+_EMBEDDER_LOCK = threading.Lock()
+_EMBEDDERS: dict[str, Any] = {}
 
 
 def _ms_to_utc(ms: int) -> datetime:
@@ -339,3 +347,53 @@ async def list_unsettled_runs(body: UnsettledRunsPayload):
             for finding_id, run_id, detector_id, timestamp_ms in result.result_rows
         ]
     }
+
+
+def _get_local_embedder(model_name: str):
+    """Lazily initialize and cache a local ONNX Sentence Transformer embedder."""
+    embedder = _EMBEDDERS.get(model_name)
+    if embedder is not None:
+        return embedder
+    with _EMBEDDER_LOCK:
+        embedder = _EMBEDDERS.get(model_name)
+        if embedder is None:
+            from fastembed import TextEmbedding
+
+            cache_dir = os.environ.get("FASTEMBED_CACHE_PATH") or None
+            embedder = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+            _EMBEDDERS[model_name] = embedder
+        return embedder
+
+
+class SignalEmbeddingsPayload(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=MAX_LOCAL_EMBED_TEXTS)
+    model: str | None = None
+
+
+@router.post("/embeddings", dependencies=[Depends(verify_internal_secret)])
+def embed_signal_texts(body: SignalEmbeddingsPayload):
+    """Compute local Sentence Transformer embeddings when no external embedding API is available."""
+    model_name = (
+        (body.model or "").strip()
+        or os.environ.get("SIGNALS_LOCAL_EMBEDDING_MODEL", "").strip()
+        or DEFAULT_LOCAL_EMBEDDING_MODEL
+    )
+    cleaned = [t[:MAX_LOCAL_EMBED_CHARS] for t in body.texts]
+    try:
+        embedder = _get_local_embedder(model_name)
+        vectors = [[float(x) for x in vec] for vec in embedder.embed(cleaned)]
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid local embedding model: {exc}"
+        ) from exc
+    if len(vectors) != len(cleaned):
+        raise HTTPException(
+            status_code=502,
+            detail=f"Local embedder returned {len(vectors)} vectors for {len(cleaned)} texts",
+        )
+    dims = len(vectors[0]) if vectors else 0
+    if dims > MAX_EMBEDDING_DIMS:
+        raise HTTPException(
+            status_code=500, detail=f"Embedding dims {dims} exceed {MAX_EMBEDDING_DIMS}"
+        )
+    return {"model": model_name, "dimensions": dims, "vectors": vectors}

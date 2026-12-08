@@ -14,13 +14,38 @@ export function isValidTimeZone(name: unknown): name is string {
   }
 }
 
+// ICU (V8 / Chrome / Node.js) resolves certain regions to legacy IANA links
+// that minimal Postgres tzdb builds (like Docker postgres:17) omit.
+const LEGACY_IANA_TIMEZONES: Record<string, string> = {
+  "Africa/Asmera": "Africa/Asmara",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Catamarca": "America/Argentina/Catamarca",
+  "America/Cordoba": "America/Argentina/Cordoba",
+  "America/Godthab": "America/Nuuk",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "America/Jujuy": "America/Argentina/Jujuy",
+  "America/Louisville": "America/Kentucky/Louisville",
+  "America/Mendoza": "America/Argentina/Mendoza",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Pacific/Enderbury": "Pacific/Kanton",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Truk": "Pacific/Chuuk",
+};
+
 /**
- * The canonical spelling of a timezone ("europe/berlin" -> "Europe/Berlin"),
- * so one zone is stored one way, or null when the name is not a timezone.
+ * The canonical spelling of a timezone ("europe/berlin" -> "Europe/Berlin",
+ * "Asia/Calcutta" -> "Asia/Kolkata"), so one zone is stored cleanly and
+ * recognized by both Postgres and ClickHouse, or null when invalid.
  */
 export function canonicalTimeZone(name: unknown): string | null {
   if (!isValidTimeZone(name)) return null;
-  return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  const resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  return LEGACY_IANA_TIMEZONES[resolved] ?? resolved;
 }
 
 /**

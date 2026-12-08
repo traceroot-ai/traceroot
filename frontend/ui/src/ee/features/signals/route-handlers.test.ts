@@ -18,6 +18,7 @@ const core = vi.hoisted(() => ({
   signalCountsByDetector: vi.fn(),
   signalIdsForTraces: vi.fn(),
   signalsKeyConfigured: vi.fn(),
+  signalsGroupingConfigured: vi.fn(async () => false),
   writeAudit: vi.fn(),
   requireAuth: vi.fn(),
   requireProjectAccess: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@traceroot/core/signals", async (importOriginal) => {
     signalCountsByDetector: core.signalCountsByDetector,
     signalIdsForTraces: core.signalIdsForTraces,
     signalsKeyConfigured: core.signalsKeyConfigured,
+    signalsGroupingConfigured: core.signalsGroupingConfigured,
   };
 });
 vi.mock("@/lib/write-services/audit", () => ({ writeAudit: core.writeAudit }));

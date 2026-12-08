@@ -10,7 +10,7 @@ import {
   SWEEP_BATCH,
   SWEEP_STALE_MS,
   WAITING_LOOKBACK_MS,
-  signalsAvailable,
+  anySignalsAvailableForProject,
 } from "./config.js";
 
 /** An assignment job names its partition; the sweeper job carries no partition. */
@@ -139,7 +139,7 @@ export async function enqueueSignalHits(params: {
   detectors: readonly { id: string; enableSignals: boolean }[];
   triggered: readonly { detectorId: string }[];
 }): Promise<number> {
-  if (!signalsAvailable()) return 0;
+  if (!(await anySignalsAvailableForProject(prisma, params.projectId))) return 0;
   const on = new Set(params.detectors.filter((d) => d.enableSignals).map((d) => d.id));
   const partitions = [...new Set(params.triggered.map((t) => t.detectorId))].filter((id) =>
     on.has(id),

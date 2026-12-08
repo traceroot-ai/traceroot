@@ -1,7 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { pickCanonicalRca } from "./canonical-rca.ts";
+import { SYSTEM_MODELS } from "../../llm-providers.ts";
 import { USER_DETECTOR_WHERE } from "../../lib/detectors.ts";
-import { tzOffsetMinutes } from "../../lib/timezone.ts";
+import { canonicalTimeZone, tzOffsetMinutes } from "../../lib/timezone.ts";
 
 type ReadDb = Pick<
   PrismaClient,
@@ -285,9 +286,10 @@ async function hitSeries(
   db: Pick<PrismaClient, "$queryRaw">,
   signalId: string,
   window: { from: Date; to: Date },
-  tz: string,
+  rawTz: string,
   granularity: HitGranularity,
 ) {
+  const tz = canonicalTimeZone(rawTz) ?? rawTz;
   const format = granularity === "hour" ? 'YYYY-MM-DD"T"HH24:00' : "YYYY-MM-DD";
   // trace_start_time is UTC without a zone: read it as UTC, then shift it to the viewer's zone.
   // For hour buckets, also compute each row's own UTC offset (not the truncated
@@ -417,7 +419,7 @@ export async function getSignal(
   const { rcas, ...rest } = signal;
   const canonical = pickCanonicalRca(rcas);
   const window = readWindow(params.from, params.to, params.now);
-  const tz = params.tz ?? "UTC";
+  const tz = canonicalTimeZone(params.tz ?? "UTC") ?? "UTC";
   const [hits, events, sourceFields, series, analysed] = await Promise.all([
     recentSignalHits(db, {
       signalId: signal.id,
@@ -608,12 +610,56 @@ export async function signalsForRuns(
   });
 }
 
+const SIGNAL_ENV_KEYS = [
+  ...new Set([
+    ...SYSTEM_MODELS.map((s) => s.envVar),
+    "GEMINI_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "XAI_API_KEY",
+    "MOONSHOT_API_KEY",
+    "ZAI_API_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "SIGNALS_CHAT_API_KEY",
+    "TYPESAFE_API_KEY",
+  ]),
+];
+
 /**
- * Whether this deployment can group hits at all: assignment runs on the
- * OpenAI key, which the worker and the web app read from the same setting.
+ * Whether the deployment environment has at least one LLM key configured that
+ * signal assignment can run on (OpenAI, Anthropic, Gemini, OpenRouter, etc.).
  */
 export function signalsKeyConfigured(env: Record<string, string | undefined> = process.env) {
-  return !!env.OPENAI_API_KEY?.trim();
+  return SIGNAL_ENV_KEYS.some((k) => Boolean(env[k]?.trim()));
+}
+
+type ProviderLookupDb = {
+  modelProvider?: {
+    findFirst(args: {
+      where: { workspaceId: string; enabled: boolean };
+      select: { id: true };
+    }): Promise<{ id: string } | null>;
+  };
+};
+
+/**
+ * Whether signals grouping can run for `workspaceId`: true when any supported
+ * system LLM key is set OR the workspace has at least one enabled BYOK provider.
+ */
+export async function signalsGroupingConfigured(
+  db: ProviderLookupDb,
+  workspaceId: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<boolean> {
+  if (signalsKeyConfigured(env)) return true;
+  if (!db.modelProvider) return false;
+  const row = await db.modelProvider.findFirst({
+    where: { workspaceId, enabled: true },
+    select: { id: true },
+  });
+  return row !== null;
 }
 
 /**

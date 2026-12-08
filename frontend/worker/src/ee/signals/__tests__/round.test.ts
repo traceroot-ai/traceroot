@@ -752,4 +752,32 @@ describe("runAssignmentRound", () => {
     });
     expect(backend.writeAssignments).not.toHaveBeenCalled();
   });
+
+  it("runs without OPENAI_API_KEY when workspace has a BYOK provider and records local embedding usage", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    const { backend, written } = fakeBackend([row(1)]);
+    const { db, aiRows } = fakeDb();
+    (db as Record<string, unknown>).modelProvider = {
+      findFirst: vi.fn(async () => ({ id: "mp-groq" })),
+    };
+    const localDeps: RoundDeps = {
+      ...deps(db, backend),
+      embed: vi.fn(async (texts: string[]) => ({
+        vectors: texts.map(() => [0.25, 0.75]),
+        inputTokens: 0,
+        model: "sentence-transformers/all-MiniLM-L6-v2",
+        provider: "local",
+        isByok: false,
+      })),
+    };
+    const stats = await runAssignmentRound(localDeps, "p", "d");
+    expect(stats.skipped).toBeUndefined();
+    expect(stats.created).toBe(1);
+    expect(written[0].embedding).toEqual([0.25, 0.75]);
+    expect(aiRows.find((r) => r.provider === "local")).toMatchObject({
+      model: "sentence-transformers/all-MiniLM-L6-v2",
+      provider: "local",
+      cost: 0,
+    });
+  });
 });

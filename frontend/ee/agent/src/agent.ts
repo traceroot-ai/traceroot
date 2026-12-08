@@ -6,7 +6,6 @@ import {
 } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
-import type { Message } from "@earendil-works/pi-ai";
 import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
@@ -24,6 +23,11 @@ import { createWritePolicyHook } from "./tools/write-policy.js";
 import { captureLlmContent, TRUNCATED_ATTRIBUTE } from "./llm-content.js";
 import { agentCaptureInput } from "./capture-input.js";
 import { recordToolSpan, currentCaptureState } from "./self-trace.js";
+import {
+  compactMessagesForBudget,
+  createRateLimitRetryStreamFn,
+  resolveInputTokenBudget,
+} from "./context-budget.js";
 
 // Process-global, idempotent: patches Agent.prototype once. Spans only land inside an
 // active withAgentTrace() context; outside one the instrumentation opens roots that
@@ -168,12 +172,29 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     }
   }
 
-  const model = resolvePiModel(config.model, providerConfig);
+  const resolvedModel = resolvePiModel(config.model, providerConfig);
+  const inputBudget = resolveInputTokenBudget({
+    model: resolvedModel,
+    source: config.source,
+    providerName: config.providerName,
+    baseUrl: providerConfig?.baseUrl,
+  });
+  const model =
+    inputBudget.maxOutputTokens !== undefined
+      ? {
+          ...resolvedModel,
+          maxTokens: Math.min(
+            resolvedModel.maxTokens || inputBudget.maxOutputTokens,
+            inputBudget.maxOutputTokens,
+          ),
+        }
+      : resolvedModel;
   console.log(
-    `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
+    `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"} maxInputTokens=${inputBudget.maxInputTokens} maxOutputTokens=${model.maxTokens}`,
     JSON.stringify(model),
   );
 
+  let agentRef: Agent | null = null;
   const agent = new Agent({
     initialState: {
       systemPrompt: config.systemPrompt,
@@ -181,8 +202,13 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
       thinkingLevel: "off",
       tools: config.tools,
     },
-    // TODO: implement proper convertToLlm instead of identity cast
-    convertToLlm: (messages: AgentMessage[]) => messages as Message[],
+    streamFn: createRateLimitRetryStreamFn(),
+    convertToLlm: (messages: AgentMessage[]) =>
+      compactMessagesForBudget(messages, {
+        systemPrompt: agentRef?.state.systemPrompt ?? config.systemPrompt,
+        tools: agentRef?.state.tools ?? config.tools,
+        budget: inputBudget,
+      }),
     // Session-bound so confirm-class writes can park against this session's
     // live run channel and wait for the user's decision.
     beforeToolCall: createWritePolicyHook(REGISTRY, { sessionId: config.sessionId }),
@@ -202,6 +228,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
       return fetchProviderKey(config.workspaceId, provider);
     },
   });
+  agentRef = agent;
 
   const sessionManager = new SessionManager(config.sessionId);
 

@@ -9,8 +9,11 @@ describe("timezone helpers", () => {
     expect(isValidTimeZone(42)).toBe(false);
   });
 
-  it("canonicalises the spelling and returns null for a non-zone", () => {
+  it("canonicalises the spelling and maps legacy ICU aliases for Postgres", () => {
     expect(canonicalTimeZone("europe/berlin")).toBe("Europe/Berlin");
+    expect(canonicalTimeZone("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(canonicalTimeZone("Asia/Kolkata")).toBe("Asia/Kolkata");
+    expect(canonicalTimeZone("Europe/Kiev")).toBe("Europe/Kyiv");
     expect(canonicalTimeZone("UTC")).toBe("UTC");
     expect(canonicalTimeZone("nope")).toBeNull();
   });

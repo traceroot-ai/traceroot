@@ -10,7 +10,7 @@ vi.mock("../../../detection/typesafe-client.js", async (orig) => ({
   callSystemOne: mockSystemOne,
 }));
 
-import { embedTexts } from "../embedding.js";
+import { embedGeminiTexts, embedTexts, embedWithTarget } from "../embedding.js";
 import {
   createChatModels,
   createJevModels,
@@ -94,6 +94,40 @@ describe("embedTexts", () => {
   it("reports a network failure", async () => {
     mockFetch.mockRejectedValueOnce(new Error("ECONNRESET"));
     await expect(embedTexts(["a"], "k")).rejects.toThrow("embedding request failed: ECONNRESET");
+  });
+
+  it("embeds with Gemini batchEmbedContents and local Sentence Transformer backend", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(200, {
+        embeddings: [{ values: [0.1, 0.2] }, { values: [0.3, 0.4] }],
+      }),
+    );
+    const gem = await embedGeminiTexts(["a", "b"], "gem-key");
+    expect(gem).toEqual({
+      vectors: [
+        [0.1, 0.2],
+        [0.3, 0.4],
+      ],
+      inputTokens: 0,
+    });
+    expect(mockFetch.mock.calls[0][0]).toContain(":batchEmbedContents");
+    expect(mockFetch.mock.calls[0][1].headers["x-goog-api-key"]).toBe("gem-key");
+
+    const localBackend = {
+      embedLocal: vi.fn(async (texts: string[]) => ({
+        model: "sentence-transformers/all-MiniLM-L6-v2",
+        dimensions: 2,
+        vectors: texts.map(() => [0.5, 0.5]),
+      })),
+    };
+    const local = await embedWithTarget(["x"], { kind: "local" }, localBackend);
+    expect(local).toEqual({
+      vectors: [[0.5, 0.5]],
+      inputTokens: 0,
+      model: "sentence-transformers/all-MiniLM-L6-v2",
+      provider: "local",
+      isByok: false,
+    });
   });
 });
 
@@ -225,6 +259,52 @@ describe("chat models", () => {
   it("treats an aborted call as a timeout", async () => {
     mockComplete.mockResolvedValueOnce({ stopReason: "aborted", content: [], usage: {} });
     await expect(createChatModels("k", []).write("hit", [])).rejects.toThrow("timed out");
+  });
+
+  it("supports BYOK non-OpenAI chat models without sending OpenAI reasoningEffort", async () => {
+    mockComplete.mockResolvedValueOnce({
+      stopReason: "toolUse",
+      content: [
+        {
+          type: "toolCall",
+          name: "submit_assignment",
+          arguments: { choice: "none", reason: "new", new_signal: null },
+        },
+      ],
+      model: "qwen/qwen3.8-27b",
+      provider: "openrouter",
+      usage: { input: 42, output: 12, cost: { total: 0 } },
+    });
+    const usage: ModelUsage[] = [];
+    const customChat = createChatModels(
+      {
+        model: {
+          id: "qwen/qwen3.8-27b",
+          name: "qwen/qwen3.8-27b",
+          api: "openai-completions",
+          provider: "openrouter",
+          baseUrl: "https://api.groq.com/openai/v1",
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 128000,
+          maxTokens: 8192,
+        },
+        apiKey: "gsk-test",
+        isByok: true,
+      },
+      usage,
+    );
+    const ans = await customChat.assign("hit", []);
+    expect(ans.choice).toBe("none");
+    const [, , opts] = mockComplete.mock.calls[0];
+    expect(opts.apiKey).toBe("gsk-test");
+    expect(opts.reasoningEffort).toBeUndefined();
+    expect(usage[0]).toMatchObject({
+      model: "qwen/qwen3.8-27b",
+      provider: "openrouter",
+      isByok: true,
+    });
   });
 });
 

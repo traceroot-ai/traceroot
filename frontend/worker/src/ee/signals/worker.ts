@@ -6,14 +6,16 @@ import {
   ASSIGN_CONCURRENCY,
   ASSIGN_DELAY_MS,
   ASSIGN_LOCK_DURATION_MS,
+  EMBEDDING_MODEL,
   SWEEP_EVERY_MS,
+  anySignalsAvailable,
   managedJevKey,
   signalsApiKey,
-  signalsAvailable,
 } from "./config.js";
 import { signalsBackend } from "./backend-client.js";
-import { embedTexts } from "./embedding.js";
+import { embedTexts, embedWithTarget } from "./embedding.js";
 import { createChatModels, createJevModels } from "./models.js";
+import { resolveSignalChatTarget, resolveSignalEmbeddingTarget } from "./provider-resolver.js";
 import {
   SWEEP_JOB_NAME,
   enqueueAssignment,
@@ -27,12 +29,12 @@ import {
 } from "./queue.js";
 import { enqueueSignalDigest, sweepSignalDigests } from "./digest.js";
 import { startSettledRcas, sweepSignalRcas } from "./rca.js";
-import { runAssignmentRound, type RoundDeps } from "./round.js";
+import { runAssignmentRound, type RoundDeps, type RoundModelContext } from "./round.js";
 
 function productionDeps(): RoundDeps {
   // Read per job so a key added to the environment takes effect on restart
-  // without code paths caching a missing key. The round drops hits when it is
-  // missing, before these are called.
+  // without code paths caching a missing key. The round drops hits when no
+  // system key or workspace BYOK provider resolves, before these are called.
   const apiKey = signalsApiKey() ?? "";
   return {
     db: prisma,
@@ -41,11 +43,29 @@ function productionDeps(): RoundDeps {
     startRcas: (projectId, findingIds) =>
       startSettledRcas(prisma, signalsBackend, projectId, findingIds),
     enqueueDigest: (projectId) => enqueueSignalDigest(projectId),
-    embed: (texts) => embedTexts(texts, apiKey),
-    models: async (usage) => {
+    embed: async (texts, ctx?: { workspaceId: string }) => {
+      if (!ctx) return embedTexts(texts, apiKey);
+      const target = await resolveSignalEmbeddingTarget(prisma, ctx.workspaceId);
+      if (target.kind === "openai" && !target.baseUrl && target.model === EMBEDDING_MODEL) {
+        const res = await embedTexts(texts, target.apiKey);
+        return { ...res, model: EMBEDDING_MODEL, provider: target.provider, isByok: target.isByok };
+      }
+      return embedWithTarget(texts, target, signalsBackend);
+    },
+    models: async (usage, ctx?: RoundModelContext) => {
       const jevKey = managedJevKey();
+      let chat: ReturnType<typeof createChatModels>;
+      if (!ctx) {
+        chat = createChatModels(apiKey, usage);
+      } else {
+        const chatTarget = await resolveSignalChatTarget({ db: prisma, ...ctx });
+        if (!chatTarget) {
+          throw new Error(`No LLM provider configured for workspace ${ctx.workspaceId}`);
+        }
+        chat = createChatModels(chatTarget, usage);
+      }
       return {
-        chat: createChatModels(apiKey, usage),
+        chat,
         jev: jevKey ? createJevModels(jevKey, usage) : null,
       };
     },
@@ -62,7 +82,8 @@ function productionDeps(): RoundDeps {
 export async function sweepPartitions(now: number = Date.now()): Promise<number> {
   // Projection repair is independent of the model key and ClickHouse's
   // waiting query. The partial index only scans unacknowledged placements.
-  const waiting = signalsAvailable() ? await partitionsToSweep(now) : [];
+  const available = await anySignalsAvailable(prisma);
+  const waiting = available ? await partitionsToSweep(now) : [];
   const waitingKeys = new Set(waiting.map((p) => `${p.projectId}:${p.detectorId}`));
   let cursor: { projectId: string; detectorId: string } | null = null;
   // First, partitions whose mark Postgres refused when their hit was detected.
@@ -92,7 +113,7 @@ export async function sweepPartitions(now: number = Date.now()): Promise<number>
     count++;
   }
   if (count > 0) console.log(`[Signals] sweeper re-enqueued ${count} partition(s)`);
-  if (signalsAvailable()) {
+  if (available) {
     await sweepSignalRcas(prisma, signalsBackend, now);
     await sweepSignalDigests(prisma, now);
   }

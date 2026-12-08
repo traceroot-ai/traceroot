@@ -14,6 +14,7 @@ import {
   detectorSignalSettings,
   signalSetup,
   signalsKeyConfigured,
+  signalsGroupingConfigured,
 } from "../ee/signals/index.ts";
 
 type SignalRow = {
@@ -1048,10 +1049,17 @@ describe("reads", () => {
     ]);
   });
 
-  it("groups only when the OpenAI key is set", () => {
+  it("groups whenever any supported LLM key or workspace BYOK provider is configured", async () => {
     expect(signalsKeyConfigured({ OPENAI_API_KEY: "sk" })).toBe(true);
+    expect(signalsKeyConfigured({ ANTHROPIC_API_KEY: "sk-ant" })).toBe(true);
+    expect(signalsKeyConfigured({ GEMINI_API_KEY: "AIza-test" })).toBe(true);
     expect(signalsKeyConfigured({ OPENAI_API_KEY: "  " })).toBe(false);
     expect(signalsKeyConfigured({})).toBe(false);
+
+    const noProviderDb = { modelProvider: { findFirst: vi.fn(async () => null) } };
+    expect(await signalsGroupingConfigured(noProviderDb, "ws1", {})).toBe(false);
+    const byokDb = { modelProvider: { findFirst: vi.fn(async () => ({ id: "mp1" })) } };
+    expect(await signalsGroupingConfigured(byokDb, "ws1", {})).toBe(true);
   });
 });
 

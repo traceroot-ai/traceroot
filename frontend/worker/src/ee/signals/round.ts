@@ -12,7 +12,7 @@ import {
   ROUND_MAX_MS,
   SHORTLIST_SIZE,
   WAITING_LOOKBACK_MS,
-  signalsAvailable,
+  anySignalsAvailable,
 } from "./config.js";
 import { decide } from "./decide.js";
 import type { EmbeddingResult } from "./embedding.js";
@@ -60,7 +60,25 @@ async function followMoves(db: Pick<PrismaClient, "signalHit">, batch: Assignmen
 export type RoundDb = Pick<
   PrismaClient,
   "$transaction" | "detector" | "signal" | "signalHit" | "aIMessage"
->;
+> &
+  Partial<Pick<PrismaClient, "modelProvider">>;
+
+export interface RoundModelContext {
+  workspaceId: string;
+  projectId: string;
+  detector: {
+    name: string;
+    owner: string;
+    detectionModel?: string | null;
+    detectionProvider?: string | null;
+    detectionSource?: string | null;
+  };
+  project: {
+    rcaModel?: string | null;
+    rcaProvider?: string | null;
+    rcaSource?: string | null;
+  };
+}
 
 /** Per-hit counts of unusable answers, so a hit that keeps getting them is eventually given up. */
 export interface HitFailures {
@@ -81,9 +99,12 @@ export interface RoundDeps {
   startRcas(projectId: string, findingIds: string[]): Promise<number>;
   /** Enqueue the project's signal digest after a round that changed signals. */
   enqueueDigest(projectId: string): Promise<void>;
-  embed(texts: string[]): Promise<EmbeddingResult>;
+  embed(
+    texts: string[],
+    context?: { workspaceId: string },
+  ): Promise<EmbeddingResult & { model?: string; provider?: string; isByok?: boolean }>;
   /** Model clients for one round; every call's usage is pushed to `usage`. */
-  models(usage: ModelUsage[]): Promise<AssignmentModels>;
+  models(usage: ModelUsage[], context?: RoundModelContext): Promise<AssignmentModels>;
   now(): number;
 }
 
@@ -192,17 +213,30 @@ export async function runAssignmentRound(
     select: {
       name: true,
       owner: true,
+      detectionModel: true,
+      detectionProvider: true,
+      detectionSource: true,
       enableSignals: true,
       enableRca: true,
       signalsEnabledAt: true,
-      project: { select: { workspaceId: true } },
+      project: {
+        select: {
+          workspaceId: true,
+          rcaModel: true,
+          rcaProvider: true,
+          rcaSource: true,
+        },
+      },
     },
   });
+  const keyAvailable = detector
+    ? await anySignalsAvailable(db, detector.project.workspaceId)
+    : false;
   stats.skipped = !detector
     ? "detector-deleted"
     : !detector.enableSignals
       ? "signals-off"
-      : !signalsAvailable()
+      : !keyAvailable
         ? "no-key"
         : undefined;
   if (stats.skipped || !detector) {
@@ -283,11 +317,14 @@ export async function runAssignmentRound(
       if (cached) return cached;
       const start = modelHits.indexOf(hit);
       const chunk = modelHits.slice(start, start + EMBED_CHUNK);
-      const embedded = await deps.embed(chunk.map((h) => embeddingText(h.summary, h.data)));
+      const embedded = await deps.embed(
+        chunk.map((h) => embeddingText(h.summary, h.data)),
+        { workspaceId },
+      );
       usage.push({
-        model: EMBEDDING_MODEL,
-        provider: "openai",
-        isByok: false,
+        model: embedded.model ?? EMBEDDING_MODEL,
+        provider: embedded.provider ?? "openai",
+        isByok: embedded.isByok ?? false,
         inputTokens: embedded.inputTokens,
         outputTokens: 0,
         cost: 0,
@@ -296,6 +333,12 @@ export async function runAssignmentRound(
       return vectors.get(hit.runId)!;
     };
     let models: AssignmentModels | null = null;
+    const modelContext: RoundModelContext = {
+      workspaceId,
+      projectId,
+      detector,
+      project: detector.project,
+    };
 
     // Every model-assigned signal in the partition, dismissed and resolved included.
     const pool: PoolEntry[] = (
@@ -339,7 +382,23 @@ export async function runAssignmentRound(
       } else {
         vector = await vectorFor(hit);
         const material = hitMaterial(detector.name, hit.summary, hit.data);
-        models ??= await deps.models(usage);
+        models ??= await deps.models(usage, modelContext);
+        // If existing signals were anchored by a different embedding model (e.g.
+        // 1536-d OpenAI vs 384-d Sentence Transformer), re-embed mismatched pool
+        // anchors so cosine shortlisting compares matching vector spaces.
+        const mismatched =
+          vector.length > 0 && pool.length > SHORTLIST_SIZE
+            ? pool.filter((p) => p.anchorEmbedding.length !== vector!.length && p.example)
+            : [];
+        if (mismatched.length > 0) {
+          const reembedded = await deps.embed(
+            mismatched.map((p) => p.example),
+            { workspaceId },
+          );
+          mismatched.forEach((p, idx) => {
+            p.anchorEmbedding = reembedded.vectors[idx] ?? [];
+          });
+        }
         const candidates = shortlist(vector, pool, SHORTLIST_SIZE).map((p, i) => ({
           ...p,
           label: `s${i + 1}`,
@@ -563,7 +622,7 @@ async function recordUsage(db: RoundDb, workspaceId: string, usage: ModelUsage[]
         inputTokens: u.inputTokens,
         outputTokens: u.outputTokens,
         cost:
-          u.cost > 0
+          u.cost > 0 || u.provider === "local"
             ? u.cost
             : await calculateCost(u.model, u.inputTokens, u.outputTokens).catch(() => 0),
       })),

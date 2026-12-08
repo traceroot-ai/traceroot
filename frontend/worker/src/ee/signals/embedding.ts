@@ -1,9 +1,38 @@
-import { EMBEDDING_MODEL, EMBEDDING_TIMEOUT_MS } from "./config.js";
+import { EMBEDDING_MODEL, EMBEDDING_TIMEOUT_MS, GEMINI_EMBEDDING_MODEL } from "./config.js";
+import type { SignalsBackend } from "./backend-client.js";
 
 export interface EmbeddingResult {
   vectors: number[][];
   inputTokens: number;
 }
+
+export interface AttributedEmbeddingResult extends EmbeddingResult {
+  model: string;
+  provider: string;
+  isByok: boolean;
+}
+
+export type SignalEmbeddingTarget =
+  | {
+      kind: "openai";
+      apiKey: string;
+      baseUrl?: string;
+      model?: string;
+      provider: string;
+      isByok: boolean;
+    }
+  | {
+      kind: "gemini";
+      apiKey: string;
+      baseUrl?: string;
+      model?: string;
+      provider: string;
+      isByok: boolean;
+    }
+  | {
+      kind: "local";
+      model?: string;
+    };
 
 /** Inputs per request; the API accepts more, this keeps one request small. */
 const MAX_BATCH = 100;
@@ -11,13 +40,13 @@ const MAX_BATCH = 100;
 const MAX_RETRIES = 2;
 
 /**
- * Embed texts with the OpenAI embeddings API, batching and keeping input order.
- * Errors carry the status and the API's message, never the key.
+ * Embed texts with an OpenAI / OpenAI-compatible embeddings API, batching and
+ * keeping input order. Errors carry the status and the API's message, never the key.
  */
 export async function embedTexts(
   texts: string[],
   apiKey: string,
-  opts: { baseUrl?: string; timeoutMs?: number } = {},
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number } = {},
 ): Promise<EmbeddingResult> {
   const vectors: number[][] = [];
   let inputTokens = 0;
@@ -30,43 +59,152 @@ export async function embedTexts(
   return { vectors, inputTokens };
 }
 
-async function embedBatch(
-  input: string[],
+/**
+ * Embed texts using the configured Stage A target: OpenAI/OpenAI-compatible API,
+ * Google Gemini embeddings API, or the backend's local Sentence Transformer.
+ */
+export async function embedWithTarget(
+  texts: string[],
+  target: SignalEmbeddingTarget,
+  backend: Pick<SignalsBackend, "embedLocal">,
+): Promise<AttributedEmbeddingResult> {
+  if (target.kind === "local") {
+    if (!backend.embedLocal) {
+      throw new Error("local Sentence Transformer embedder is not wired on backend");
+    }
+    const vectors: number[][] = [];
+    let resolvedModel = target.model ?? "sentence-transformers/all-MiniLM-L6-v2";
+    for (let i = 0; i < texts.length; i += MAX_BATCH) {
+      const batch = texts.slice(i, i + MAX_BATCH);
+      const res = await backend.embedLocal(batch, target.model);
+      vectors.push(...res.vectors);
+      if (res.model) resolvedModel = res.model;
+    }
+    return {
+      vectors,
+      inputTokens: 0,
+      model: resolvedModel,
+      provider: "local",
+      isByok: false,
+    };
+  }
+  if (target.kind === "gemini") {
+    const model = target.model ?? GEMINI_EMBEDDING_MODEL;
+    const res = await embedGeminiTexts(texts, target.apiKey, {
+      baseUrl: target.baseUrl,
+      model,
+    });
+    return { ...res, model, provider: target.provider, isByok: target.isByok };
+  }
+  const model = target.model ?? EMBEDDING_MODEL;
+  const res = await embedTexts(texts, target.apiKey, {
+    baseUrl: target.baseUrl,
+    model,
+  });
+  return { ...res, model, provider: target.provider, isByok: target.isByok };
+}
+
+export async function embedGeminiTexts(
+  texts: string[],
   apiKey: string,
-  opts: { baseUrl?: string; timeoutMs?: number },
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number } = {},
 ): Promise<EmbeddingResult> {
-  const url = `${(opts.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "")}/embeddings`;
-  const body = JSON.stringify({ model: EMBEDDING_MODEL, input });
+  const vectors: number[][] = [];
+  for (let i = 0; i < texts.length; i += MAX_BATCH) {
+    const batch = texts.slice(i, i + MAX_BATCH);
+    const res = await embedGeminiBatch(batch, apiKey, opts);
+    vectors.push(...res.vectors);
+  }
+  return { vectors, inputTokens: 0 };
+}
+
+async function fetchWithRetries(
+  url: string,
+  init: RequestInit,
+  model: string,
+  timeoutMs: number,
+): Promise<string> {
   for (let attempt = 0; ; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref?.();
     let response: Response;
     let text: string;
     try {
-      response = await fetch(url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body,
-        signal: controller.signal,
-      });
+      response = await fetch(url, { ...init, signal: controller.signal });
       text = await response.text();
     } catch (err) {
       throw new Error(
         controller.signal.aborted
-          ? `embedding request timed out (model=${EMBEDDING_MODEL})`
+          ? `embedding request timed out (model=${model})`
           : `embedding request failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       clearTimeout(timer);
     }
-    if (response.ok) return parseEmbeddings(text, input.length);
+    if (response.ok) return text;
     const retryable = response.status === 429 || response.status >= 500;
     if (!retryable || attempt >= MAX_RETRIES) {
       throw new Error(`embedding request returned ${response.status}: ${errorDetail(text)}`);
     }
     await new Promise((r) => setTimeout(r, 1_000 * 2 ** attempt));
   }
+}
+
+async function embedBatch(
+  input: string[],
+  apiKey: string,
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number },
+): Promise<EmbeddingResult> {
+  const model = opts.model ?? EMBEDDING_MODEL;
+  const url = `${(opts.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "")}/embeddings`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const text = await fetchWithRetries(
+    url,
+    { method: "POST", headers, body: JSON.stringify({ model, input }) },
+    model,
+    opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS,
+  );
+  return parseEmbeddings(text, input.length);
+}
+
+async function embedGeminiBatch(
+  input: string[],
+  apiKey: string,
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number },
+): Promise<EmbeddingResult> {
+  const model = (opts.model ?? GEMINI_EMBEDDING_MODEL).replace(/^models\//, "");
+  const root = (opts.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta")
+    .replace(/\/v1alpha\/?$/, "/v1beta")
+    .replace(/\/+$/, "");
+  const url = `${root}/models/${encodeURIComponent(model)}:batchEmbedContents`;
+  const requests = input.map((text) => ({
+    model: `models/${model}`,
+    content: { parts: [{ text }] },
+  }));
+  const text = await fetchWithRetries(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({ requests }),
+    },
+    model,
+    opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS,
+  );
+  const parsed = JSON.parse(text) as { embeddings?: { values?: unknown }[] };
+  const rows = parsed.embeddings ?? [];
+  if (rows.length !== input.length) {
+    throw new Error(`embedding response has ${rows.length} vectors for ${input.length} inputs`);
+  }
+  const vectors = rows.map((row, idx) => {
+    if (!Array.isArray(row.values) || row.values.some((x) => typeof x !== "number")) {
+      throw new Error(`embedding ${idx} is not a number array`);
+    }
+    return row.values as number[];
+  });
+  return { vectors, inputTokens: 0 };
 }
 
 function parseEmbeddings(text: string, expected: number): EmbeddingResult {

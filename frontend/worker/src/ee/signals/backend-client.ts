@@ -46,6 +46,13 @@ export interface UnsettledRunRow {
   timestamp_ms: number;
 }
 
+/** Local Sentence Transformer response from the backend internal endpoint. */
+export interface LocalEmbeddingResponse {
+  model: string;
+  dimensions: number;
+  vectors: number[][];
+}
+
 export interface SignalsBackend {
   waitingHits(
     projectId: string,
@@ -60,6 +67,7 @@ export interface SignalsBackend {
     findingIds: string[],
     sinceMs: number,
   ): Promise<UnsettledRunRow[]>;
+  embedLocal?(texts: string[], model?: string): Promise<LocalEmbeddingResponse>;
 }
 
 async function call<T>(
@@ -132,5 +140,11 @@ export const signalsBackend: SignalsBackend = {
       { body: { project_id: projectId, finding_ids: findingIds, since_ms: Math.floor(sinceMs) } },
     );
     return body.data;
+  },
+  async embedLocal(texts, model) {
+    if (texts.length === 0) return { model: model ?? "", dimensions: 0, vectors: [] };
+    return call<LocalEmbeddingResponse>("POST", "/api/v1/internal/signals/embeddings", {
+      body: { texts, ...(model ? { model } : {}) },
+    });
   },
 };

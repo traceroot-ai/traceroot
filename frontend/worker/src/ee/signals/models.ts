@@ -1,5 +1,12 @@
 import { Type } from "@earendil-works/pi-ai";
-import type { Message, Tool, ToolCall } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  Message,
+  Model,
+  ProviderStreamOptions,
+  Tool,
+  ToolCall,
+} from "@earendil-works/pi-ai";
 import { resolvePiModel } from "@traceroot/core/model-resolver";
 import { ADAPTER_DEFAULT_BASE_URL, LLMAdapter } from "@traceroot/core/llm-providers";
 import { tracedComplete } from "../../detection/traced-complete.js";
@@ -98,17 +105,37 @@ export function exactAnswers(answers: unknown, count: number): boolean[] | null 
   return answers.every((a) => typeof a === "boolean") ? answers : null;
 }
 
-/** Chat calls on the deployment's OpenAI key. Every call's usage is pushed to `usage`. */
-export function createChatModels(apiKey: string, usage: ModelUsage[]): AssignmentModels["chat"] {
-  // Built through the BYOK branch only to get an OpenAI model object with the
-  // right protocol; the key is the deployment's own, and usage is recorded as
-  // system usage.
-  const model = resolvePiModel(ASSIGN_CHAT_MODEL_ID, {
-    adapter: LLMAdapter.OPENAI,
-    key: apiKey,
-    baseUrl: null,
-    config: null,
-  });
+export interface SignalChatTarget {
+  model: Model<Api>;
+  apiKey: string;
+  isByok?: boolean;
+}
+
+/**
+ * Chat calls for signal assignment, criteria authoring, and validation.
+ * Accepts either a raw OpenAI API key (legacy callers/tests) or any resolved
+ * multi-provider `Model<Api>` target (OpenAI, Anthropic, Gemini, OpenRouter,
+ * Groq/custom OpenAI-compatible BYOK, etc.).
+ */
+export function createChatModels(
+  apiKeyOrTarget: string | SignalChatTarget,
+  usage: ModelUsage[],
+): AssignmentModels["chat"] {
+  const target: SignalChatTarget =
+    typeof apiKeyOrTarget === "string"
+      ? {
+          model: resolvePiModel(ASSIGN_CHAT_MODEL_ID, {
+            adapter: LLMAdapter.OPENAI,
+            key: apiKeyOrTarget,
+            baseUrl: null,
+            config: null,
+          }),
+          apiKey: apiKeyOrTarget,
+          isByok: false,
+        }
+      : apiKeyOrTarget;
+  const { model, apiKey } = target;
+  const isByok = Boolean(target.isByok);
 
   async function call<T>(
     systemPrompt: string,
@@ -116,20 +143,28 @@ export function createChatModels(apiKey: string, usage: ModelUsage[]): Assignmen
     tool: Tool,
     parse: (args: Record<string, unknown>) => T | null,
   ): Promise<T> {
+    const promptWithToolRule = `${systemPrompt}\n\nYou MUST call the \`${tool.name}\` tool directly with the required arguments. Do not call any other tool name and do not respond with plain text.`;
     const messages: Message[] = [{ role: "user", content: userText, timestamp: Date.now() }];
     let lastError = "no tool call";
-    // One retry when the model answers in text or with malformed arguments.
+    // One retry when the model answers in text, with malformed arguments, or names a non-existent tool.
     for (let attempt = 1; attempt <= 2; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
       timer.unref?.();
       try {
+        const streamOpts: ProviderStreamOptions & { reasoningEffort?: string } = {
+          apiKey,
+          signal: controller.signal,
+          toolChoice: "auto",
+        };
+        if (model.provider === "openai" && model.api === "openai-responses") {
+          // OpenAI gpt-5.6-luna benchmarked with medium effort; omit on non-OpenAI providers.
+          streamOpts.reasoningEffort = "medium";
+        }
         const response = await tracedComplete(
           model,
-          { systemPrompt, messages, tools: [tool] },
-          // The benchmark ran this model at the API's default effort; say so
-          // explicitly so a registry update cannot turn reasoning off.
-          { apiKey, signal: controller.signal, reasoningEffort: "medium" },
+          { systemPrompt: promptWithToolRule, messages, tools: [tool] },
+          streamOpts,
         );
         if (controller.signal.aborted || response.stopReason === "aborted") {
           throw new Error(`${tool.name} timed out after ${CHAT_TIMEOUT_MS}ms`);
@@ -137,13 +172,26 @@ export function createChatModels(apiKey: string, usage: ModelUsage[]): Assignmen
         usage.push({
           model: response.model ?? model.id,
           provider: response.provider ?? model.provider,
-          isByok: false,
+          isByok,
           inputTokens: response.usage?.input ?? 0,
           outputTokens: response.usage?.output ?? 0,
           cost: response.usage?.cost?.total ?? 0,
         });
         if (response.stopReason === "error") {
-          throw new Error(`${tool.name}: ${response.errorMessage || "provider error"}`);
+          const msg = response.errorMessage || "provider error";
+          const wrongToolValidation = /tool call validation failed|not in request\.tools/i.test(
+            msg,
+          );
+          if (wrongToolValidation && attempt < 2) {
+            lastError = msg;
+            messages.push({
+              role: "user",
+              content: `The only available tool is named \`${tool.name}\`. Call \`${tool.name}\` with every required field filled in.`,
+              timestamp: Date.now(),
+            });
+            continue;
+          }
+          throw new Error(`${tool.name}: ${msg}`);
         }
         const toolCall = response.content.find(
           (c): c is ToolCall => c.type === "toolCall" && c.name === tool.name,
@@ -161,7 +209,7 @@ export function createChatModels(apiKey: string, usage: ModelUsage[]): Assignmen
         clearTimeout(timer);
       }
     }
-    throw new UnusableAnswerError(`${ASSIGN_CHAT_MODEL_ID} ${tool.name}: ${lastError}`);
+    throw new UnusableAnswerError(`${model.id} ${tool.name}: ${lastError}`);
   }
 
   return {

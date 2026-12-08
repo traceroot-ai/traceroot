@@ -268,6 +268,13 @@ describe("enqueueSignalHits", () => {
     expect(await enqueueSignalHits(params)).toBe(0);
     expect(mockAdd).not.toHaveBeenCalled();
   });
+
+  it("enqueues when a non-OpenAI system key (e.g. ANTHROPIC_API_KEY) is set", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
+    expect(await enqueueSignalHits(params)).toBe(2);
+    expect(mockAdd.mock.calls.map((c) => c[2].jobId)).toEqual(["assign:p1:on", "assign:p1:also"]);
+  });
 });
 
 describe("partitionsToSweep", () => {

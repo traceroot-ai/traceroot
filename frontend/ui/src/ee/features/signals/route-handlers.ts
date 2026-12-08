@@ -25,10 +25,11 @@ import {
   signalSetup,
   signalCountsByDetector,
   signalsKeyConfigured,
+  signalsGroupingConfigured,
   type MovedHits,
   type SignalStatus,
 } from "@traceroot/core/signals";
-import { isValidTimeZone } from "@traceroot/core/timezone";
+import { canonicalTimeZone } from "@traceroot/core/timezone";
 import { z } from "zod";
 import { env } from "@/env";
 import {
@@ -295,8 +296,8 @@ export async function handleGetSignal(
   const { searchParams } = req.nextUrl;
   const { window, error } = parseWindow(searchParams);
   if (error) return errorResponse(error, 400);
-  const tz = searchParams.get("tz") || "UTC";
-  if (!isValidTimeZone(tz)) return errorResponse("tz must be an IANA time zone", 400);
+  const tz = canonicalTimeZone(searchParams.get("tz") || "UTC");
+  if (!tz) return errorResponse("tz must be an IANA time zone", 400);
   const effectiveWindow = await retainedWindow(window, auth.project.workspaceId);
   const result = await getSignal(prisma, {
     projectId,
@@ -314,8 +315,9 @@ export async function handleGetSignal(
       : null;
   return successResponse({
     ...result,
-    // Without the key the worker runs no signal RCA, so the panel offers none.
-    grouping: signalsKeyConfigured(),
+    // Without a key/provider the worker runs no signal RCA, so the panel offers none.
+    grouping:
+      signalsKeyConfigured() || (await signalsGroupingConfigured(prisma, auth.project.workspaceId)),
     hitSeries: result.hitSeries.map((b) => ({
       ...b,
       // The bucket's other traces; the clamp covers a hit counted before its trace lands.
@@ -446,9 +448,11 @@ export async function handleRequestSignalRca(
   if (auth.error) return auth.error;
   const denied = demoAgentWriteDenied(auth.project.workspaceId, auth.membership.role);
   if (denied) return denied;
-  // The worker starts signal RCAs only with the key; a request would wait forever.
-  if (!signalsKeyConfigured()) {
-    return errorResponse("This deployment has no OpenAI API key, which signals need", 409);
+  // The worker starts signal RCAs only when an LLM provider/key is available.
+  const canRunSignals =
+    signalsKeyConfigured() || (await signalsGroupingConfigured(prisma, auth.project.workspaceId));
+  if (!canRunSignals) {
+    return errorResponse("No LLM provider is configured for signal grouping or RCA", 409);
   }
   const result = await requestSignalRca(prisma, { projectId, signalId });
   if (!result.ok) return errorResponse(result.error, result.status);
@@ -520,11 +524,14 @@ export async function handleTraceSignals(
   if (detectorIds.length > TRACE_DETECTORS_MAX) {
     return errorResponse(`At most ${TRACE_DETECTORS_MAX} detector ids`, 400);
   }
-  const [hits, detectors] = await Promise.all([
+  const [hits, detectors, envConfigured] = await Promise.all([
     signalsForTrace(prisma, { projectId, traceId }),
     detectorSignalSettings(prisma, { projectId, detectorIds }),
+    Promise.resolve(signalsKeyConfigured()),
   ]);
-  return successResponse({ hits, detectors, grouping: signalsKeyConfigured() });
+  const grouping =
+    envConfigured || (await signalsGroupingConfigured(prisma, auth.project.workspaceId));
+  return successResponse({ hits, detectors, grouping });
 }
 
 // GET /api/projects/[projectId]/signals/setup
@@ -536,9 +543,16 @@ export async function handleSignalSetup(
   const { projectId } = await params;
   const auth = await authorize(projectId);
   if (auth.error) return auth.error;
+  const envConfigured = signalsKeyConfigured();
+  const [setup, grouping] = await Promise.all([
+    signalSetup(prisma, projectId),
+    envConfigured
+      ? Promise.resolve(true)
+      : signalsGroupingConfigured(prisma, auth.project.workspaceId),
+  ]);
   return successResponse({
-    ...(await signalSetup(prisma, projectId)),
-    grouping: signalsKeyConfigured(),
+    ...setup,
+    grouping,
   });
 }
 

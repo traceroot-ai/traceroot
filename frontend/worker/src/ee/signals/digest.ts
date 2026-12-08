@@ -9,7 +9,7 @@ import {
   buildSignalDigestEmail,
   digestHeadline,
 } from "./digest-render.js";
-import { signalsAvailable } from "./config.js";
+import { anySignalsAvailableForProject } from "./config.js";
 
 /** The project's notification window in ms (its alert window setting). */
 async function projectWindowMs(
@@ -144,7 +144,8 @@ type DigestDb = Pick<
   | "signal"
   | "signalHit"
   | "detectorAlertConfig"
->;
+> &
+  Partial<Pick<PrismaClient, "project" | "modelProvider">>;
 
 /** Read the project's signals with unreported changes and what the plan needs. */
 export async function loadDigestInput(db: DigestDb, projectId: string) {
@@ -175,7 +176,7 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     if (source?.kind === "loop") return `Found by loop ${source.loopName}`;
     return source?.kind === "deleted_loop" ? "Found by a deleted loop" : name;
   };
-  const grouping = signalsAvailable();
+  const grouping = await anySignalsAvailableForProject(db, projectId);
   const groupingDetectors = new Map(
     detectors
       .filter((d) => d.enableSignals && grouping)
