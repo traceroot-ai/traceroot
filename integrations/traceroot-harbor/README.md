@@ -1,106 +1,79 @@
 # traceroot-harbor
 
-Import a finished [Harbor](https://github.com/harbor-framework/harbor) job into TraceRoot: one
-evaluation run per agent, model and dataset, one result per trial with its verifier scores, and one
-trace per trial. It reads the job directory and talks only to TraceRoot's public API. It never re-runs
-an agent.
+Import a finished [Harbor](https://github.com/harbor-framework/harbor) job into TraceRoot
+without rerunning the agent. Each trial produces an evaluation result with its verifier scores
+and, by default, a trace.
 
-Install from the TraceRoot checkout with Python 3.12+, pip and access to a Python
-package index for build and runtime dependencies. From the checkout root:
+## Quick start
+
+With Python 3.12+ and pip, run the following from the TraceRoot checkout root.
+Export `TRACEROOT_API_KEY` with the destination project's API key before importing.
 
 ```bash
 python -m pip install ./integrations/traceroot-harbor
-```
-
-Use a checkout that includes the importer to run the CLI. For import and verification,
-set your TraceRoot host and project API key:
-
-```bash
-traceroot-harbor --help
 export TRACEROOT_HOST_URL="https://app.traceroot.ai"   # or your self-hosted URL
-export TRACEROOT_API_KEY="tr-..."
 
-traceroot-harbor plan   jobs/my-job        # offline: every id and expected count
-traceroot-harbor import jobs/my-job        # idempotent; safe to repeat or resume
-traceroot-harbor verify jobs/my-job        # read-only reconciliation against Harbor's own numbers
+traceroot-harbor plan   jobs/my-job   # preview IDs and expected counts offline
+traceroot-harbor import jobs/my-job   # upload and verify
+traceroot-harbor verify jobs/my-job   # check the saved job against TraceRoot again, read-only
 ```
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `plan JOB_DIR [--out plan.json]` | Computes dataset, version, run, result and trace ids. No network. Two plans of one job are byte-identical. |
-| `import JOB_DIR [--no-traces] [--stop-after dataset\|run\|results\|traces] [--wait S] [--json]` | Publishes the dataset version, registers the run, uploads results (carrying each trial's trace id), uploads traces, waits until every expected trace is readable, then completes the run. |
-| `verify JOB_DIR [--wait S] [--no-traces] [--json]` | Reads the run summary and traces back and compares them with Harbor's numbers. Never writes. |
+Use `plan --out plan.json` to save the preview. For results without traces, pass `--no-traces`
+to both `import` and `verify`. Use the same `--state-dir` when resuming or verifying an import.
+Run `traceroot-harbor import --help` for all import options.
 
-Exit codes: `0` reconciled, `1` sync incomplete (safe to rerun), `2` data disagrees with Harbor,
-`3` usage or configuration (malformed arguments, missing or rejected API key, a job too large for
-one dataset version). `import` always verifies after it syncs, including with `--no-traces` (results
-only), and `import --json` prints one document with the verification nested inside. The evaluation outcome (run status and counts) and the sync outcome are
-reported separately.
+With `import --json`, check `sync.complete` for delivery and `verify.exit_code` for reconciliation
+after delivery completes. The CLI exits with `0` on success, `1` for incomplete sync (resume the
+import), `2` for a data mismatch, or `3` for a usage or configuration error.
 
 ## Identity
 
-Ids are pure functions of what Harbor recorded, never of directory names or import time.
+Each job creates one run per combination of dataset version, agent name and version, model,
+and agent configuration.
+Each run stays pinned to its dataset version. Run IDs use Harbor's job ID, falling back to
+the configured job name and then the directory name. In that last case, renaming the directory
+changes the run ID.
 
-* dataset: Harbor dataset name and resolved version; the dataset version is published once with an
-  idempotency key over the task set and task digests, and a run always pins an explicit version.
-* case: the task's identity from `lock.json` (name, type, git url and commit). Without a lock the
-  identity is the task name together with its recorded checksum, so two revisions of a lockless
-  task become two cases.
-* run: one per (job id, dataset and resolved version, agent, agent version, model, agent config).
-  The job id is Harbor's recorded id; a job with neither `result.json` id nor `config.json` job name
-  falls back to the directory name, and then renaming the directory makes a new run.
-* result: the case id, plus `~<suffix>` when the job takes more than one sample per task. The suffix
-  is the first 8 hex characters of `sha256(JSON(["trial", trial_uuid]))` (compact JSON, no spaces).
-* trace: first 16 bytes of sha256 of the trial UUID. Span times come from Harbor's timestamps.
+Case IDs use the locked task identity, or the task name and checksum when no lock is available.
+Repeated samples of a case get separate result keys. The trial UUID determines the trace ID.
+See the [ID functions](src/traceroot_harbor/ids.py) for the exact hashes.
 
 ## Rewards
 
-Rewards are never rescaled and a missing reward is never turned into zero. A valid reward is stored as
-a numeric score. A missing reward has no score row. A verifier error is stored as an errored result. A
-reward Harbor marks invalid is stored as an errored score without a value, so it is left out of the
-mean, matching Harbor's own denominator.
+Valid rewards keep their original numeric values. Missing rewards have no score row.
+Verifier errors mark the result as errored. Invalid rewards are recorded as score errors
+without a numeric value and are excluded from the mean.
 
 ## Cost and tokens
 
-Each trace carries the trial's cost exactly once. When a trajectory has per-step costs, agent-level
-totals are kept as plain attributes instead of usage attributes. When only a total exists it is placed
-on the root span. A short breakdown gets one residual span; a breakdown that exceeds the trial cost is
-reported as a `cost_conflict`. A trial with no trajectory still gets a minimal trace carrying its
-recorded usage, because TraceRoot derives a result's cost from its trace.
+TraceRoot derives each result's cost from its trace. The importer uses per-step costs when
+available and puts a total-only cost on the root span. A short breakdown gets a residual span.
+If the steps exceed the recorded trial cost, verification reports `cost_conflict`.
+A trial without a trajectory still gets a minimal trace. If the model name is missing, token
+counts remain available in the result's candidate output but the trace has no token columns.
 
 ## Limits
 
-* A case's input is the task's `instruction.md`, read from the task path recorded in `lock.json`. Only a plain file in a directory that is not a symlink is read; otherwise the input is the task name.
-* Trace ingest is not idempotent on the server. The importer reads a trace back before sending it,
-  waits for one it already sent to become readable, and never resends after an ambiguous failure.
-  If the same trace is accepted twice anyway (for example the state file was lost while ingest was
-  still pending), the raw span table holds duplicate rows until ClickHouse merges them. Everything
-  TraceRoot shows is unaffected (trace readback, result cost, run summary and `verify` still
-  reconcile); only raw, unmerged table counts are temporarily higher.
-* Retired-attempt spend (`job_retired_attempt_spend` in run metadata) is the Harbor job's cost minus
-  every trial's cost. If fewer trial results are readable than Harbor recorded as completed,
-  the plan warns and leaves the spend unknown. It is one job-level number: with several agents in one job each run records the
-  same value and `retired_attempt_spend` is left empty because it cannot be split per run.
-* TraceRoot reads token counts from a span only when the span names a model. A trial whose Harbor
-  record has no model name keeps its cost on its trace and its token usage on the result's
-  candidate output, but its trace span has no token columns. Inventing a model name would be
-  wrong, so closing this gap needs a backend change that has not been proposed.
-* A dataset version is published with at most 1000 changes. All partition case counts are checked before
-  any API write; the count also includes deletions of cases left by an earlier job, which
-  is checked just before publishing. The dataset's current version mirrors the job imported last; every run keeps its own
-  pinned, unchanged version.
-* A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before
-  it retries. The job's retry count and the spend on discarded attempts are recorded in run metadata.
-* The public API returns run summaries only, so score-to-trial attribution cannot be proven from it
-  alone for a cloud project. The acceptance tests below prove it on the local stack with a direct database read.
+- **Task inputs.** The importer reads `instruction.md` from the task path in `lock.json`.
+  If the file cannot be read or the file or task directory is a symlink, it uses the task name.
+- **Resuming.** Keep the state directory until sync completes. If state is lost while a trace is
+  pending, another upload can temporarily duplicate raw span rows until ClickHouse merges them.
+- **Retries.** Saved jobs contain only the final attempt of each trial. When the costs and
+  completed-trial count are available and the count matches the readable trials, run metadata
+  reports discarded spend as `job_retired_attempt_spend`. This total is shared across the job's
+  runs. Do not add it across runs. Per-run `retired_attempt_spend` is unset for a multi-run job.
+- **Dataset size.** A version accepts at most 1,000 changes. The importer checks every partition's
+  case count before writing. Deletions of stale cases also count and are checked at publication.
+  The latest version reflects the last job imported into that dataset.
+- **Cloud verification.** The public API exposes run summaries. Verifying which individual trial
+  received each score requires the local acceptance suite's database checks.
 
 ## Acceptance tests
 
-Unit tests run with `pytest`. The `e2e` suite uses a local TraceRoot stack with Postgres,
-ClickHouse and the shared project seed script (`HBR_E2E_SEED`). Most fixtures use a scripted
-agent. J2 uses a saved job from a real Codex run. Only generating J2 calls OpenAI.
+Run `pytest` from the integration directory for the unit tests. To test a real model call, generate J2 below.
+Only the generation step calls OpenAI.
 
 ### Reproduce J2 with Harbor and Codex
 
@@ -118,11 +91,9 @@ python -m venv "$HBR_E2E_WORK/harbor"
 export HBR_HARBOR_BIN="$HBR_E2E_WORK/harbor/bin/harbor"
 ```
 
-Build the [J2 image](tests/e2e/codex/Dockerfile) once. It contains the official Linux Codex
-CLI and its tools. Harbor can then skip installing Codex during each trial, including on
-a Mac with Docker Desktop. If the model endpoint requires a trusted proxy CA, set
-`HBR_PROXY_CA_CERT` to a public CA certificate before preparing the task. Do not use a file
-that contains a private key.
+Build the [J2 image](tests/e2e/codex/Dockerfile) once so Harbor can skip Codex installation
+during the trial. If the model endpoint requires a proxy CA, set `HBR_PROXY_CA_CERT` to its
+public certificate. The file must not contain a private key.
 
 ```bash
 docker build -t traceroot-harbor-j2:local tests/e2e/codex
@@ -152,9 +123,9 @@ jq -e 'select(.exception_info == null) | .agent_info.version' \
   "$HBR_E2E_WORK"/preflight/codex-setup/*/result.json
 ```
 
-The preflight needs no key and makes no model calls. Continue when it prints the Codex version.
-Run the next block **once** with an OpenAI API key that can use `gpt-5-mini`. This runs one billable trial with no
-trial retries. Codex may make multiple model calls to write `hello` to `/app/hello.txt`.
+When the key-free preflight prints the Codex version, run the next block **once** with an
+OpenAI key for `gpt-5-mini`. This is one billable trial with no trial retries. Codex may make
+multiple calls to write `hello` to `/app/hello.txt`.
 
 ```bash
 (
@@ -206,22 +177,19 @@ traceroot-harbor import "$job_dir" --state-dir "$state" --wait 180 --json
 traceroot-harbor verify "$job_dir" --state-dir "$state" --wait 180 --json
 ```
 
-Expect `sync.complete` to be `true`, `sync.missing_traces` to be empty and `verify` to return
-`exit_code: 0`. In **Evaluations**, open the Codex run and its trace. Match the trace ID
-to `plan` and compare its tokens and cost to the saved trial. The `RealCodex01` staging run recorded
-24,610 input tokens (12,544 cached), 949 output tokens and an estimated $0.0052281.
-Counts and cost vary between runs. Reusing the saved job incurs no further model calls.
+Expect `sync.complete` to be `true`, `sync.missing_traces` to be empty, and `verify` to return
+`exit_code: 0`. In **Evaluations**, open the Codex run. Match its trace ID to your plan and
+compare its token counts and cost with your saved trial.
 
 ### Run the local J2 acceptance test
 
-Start the local stack and set `HBR_E2E_SEED` to the absolute path of the shared e2e seed's
-`seed.py`. Run the following command from the package directory with the same `HBR_E2E_WORK`.
+For local database checks, start the TraceRoot stack with Postgres and ClickHouse and set
+`HBR_E2E_SEED` to the absolute path of the shared `seed.py`. Keep the same `HBR_E2E_WORK`.
 
 ```bash
 python -m pytest -m e2e -rs tests/e2e/test_acceptance.py::test_R9_real_codex_job
 ```
 
-R9 imports the saved J2 into a fresh local project and checks its trace cost, result cost
-and cached-token usage against the local databases. `1 passed` confirms the check ran.
-`1 skipped` with `J2 not generated` means it could not find `$HBR_E2E_WORK/fixtures/J2/jobs/J2`.
-Staging verification does not require this local stack or seed script.
+`1 passed` confirms R9 checked the trace cost, result cost and cached-token usage in the
+local databases. `J2 not generated` means it skipped because `$HBR_E2E_WORK/fixtures/J2/jobs/J2`
+was missing.
