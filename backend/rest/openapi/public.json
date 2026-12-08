@@ -7657,6 +7657,7 @@
         "description": "Body for editing a Loop. Status has its own route.",
         "properties": {
           "dry_run": {
+            "description": "Run and record a summary, but write no findings",
             "title": "Dry Run",
             "type": "boolean"
           },
@@ -7665,6 +7666,7 @@
             "type": "string"
           },
           "lookback_hours": {
+            "description": "How far back each run reads traces, in hours (1-720)",
             "title": "Lookback Hours",
             "type": "integer"
           },
@@ -14453,6 +14455,16 @@
               }
             },
             "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The Loop was deleted during the write"
           },
           "422": {
             "content": {
