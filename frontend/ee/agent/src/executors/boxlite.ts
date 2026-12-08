@@ -9,6 +9,10 @@ interface LineStream {
 }
 
 const CLOUD_URL = "https://api.boxlite.ai";
+const WORKSPACE_DIR = "/workspace";
+/** Output kept per stream, as in DockerExecutor; the rest is read and dropped. */
+const MAX_OUTPUT = 10 * 1024 * 1024;
+const ME_TIMEOUT_MS = 30_000;
 
 /**
  * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
@@ -35,16 +39,26 @@ function isCloud(env: NodeJS.ProcessEnv = process.env): boolean {
 // BoxLite cloud routes boxes under the key organization, and GET /v1/me names
 // that routing prefix. A single-tenant `boxlite serve` has none, or no /v1/me.
 async function fetchPathPrefix(url: string, apiKey: string): Promise<string | undefined> {
-  const res = await fetch(`${url}/v1/me`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const res = await fetch(`${url}/v1/me`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(ME_TIMEOUT_MS),
+  });
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`BoxLite ${url}/v1/me returned HTTP ${res.status}`);
   const { path_prefix } = (await res.json()) as { path_prefix?: string | null };
   return path_prefix || undefined;
 }
 
+interface RunResult extends ExecResult {
+  /** Some output went past MAX_OUTPUT and was dropped. */
+  truncated: boolean;
+}
+
 export class BoxliteExecutor implements Executor {
   private runtime: Boxlite | null = null;
   private box: Box | null = null;
+  /** Where commands run: / until setup creates the workspace. */
+  private workingDir: string | null = null;
 
   async init(): Promise<void> {
     console.log("[BoxliteExecutor] Creating box...");
@@ -57,7 +71,10 @@ export class BoxliteExecutor implements Executor {
     const image = "ubuntu:24.04";
     this.box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
 
-    await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
+    await this.setup(
+      `mkdir -p ${WORKSPACE_DIR}/repos ${WORKSPACE_DIR}/traces ${WORKSPACE_DIR}/notes`,
+    );
+    this.workingDir = WORKSPACE_DIR;
     await this.setup(
       "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null",
     );
@@ -78,7 +95,8 @@ export class BoxliteExecutor implements Executor {
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
-    return this.run(command, options ?? {});
+    const { stdout, stderr, code } = await this.run(command, options ?? {});
+    return { stdout, stderr, code };
   }
 
   // env travels over the guest agent connection, never in argv. A timeout or
@@ -86,15 +104,23 @@ export class BoxliteExecutor implements Executor {
   private async run(
     command: string,
     options: ExecOptions & { stdin?: string },
-  ): Promise<ExecResult> {
+  ): Promise<RunResult> {
     if (!this.box) throw new Error("Box not initialized");
 
     const env = options.env ? Object.entries(options.env) : null;
-    const execution = await this.box.exec("sh", ["-c", command], env);
+    const execution = await this.box.exec(
+      "sh",
+      ["-c", command],
+      env,
+      null,
+      null,
+      null,
+      this.workingDir,
+    );
 
     let stopped: string | undefined;
     let onStopped = () => {};
-    const killed = new Promise<void>((resolve) => (onStopped = resolve));
+    const killed = new Promise<null>((resolve) => (onStopped = () => resolve(null)));
     const stop = (reason: string) => {
       stopped ??= reason;
       void execution.kill().catch(() => {});
@@ -112,25 +138,29 @@ export class BoxliteExecutor implements Executor {
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      if (options.stdin !== undefined) {
-        const stdin = await execution.stdin();
-        await stdin.writeString(options.stdin);
-        await stdin.close();
-      }
-      const stdout: string[] = [];
-      const stderr: string[] = [];
+      // Close stdin on every run, so a command that reads it gets EOF.
+      const stdin = await execution.stdin();
+      if (options.stdin !== undefined) await stdin.writeString(options.stdin);
+      await stdin.close();
+
+      const stdout = new Output();
+      const stderr = new Output();
+      const isStopped = () => stopped !== undefined;
       // The children of a killed command can hold its output open, so stop
-      // reading once it is killed.
+      // reading, and stop waiting for it to exit, once it is killed.
       await Promise.race([
         Promise.all([
-          drain(() => execution.stdout(), stdout),
-          drain(() => execution.stderr(), stderr),
+          drain(() => execution.stdout(), stdout, isStopped),
+          drain(() => execution.stderr(), stderr, isStopped),
         ]),
         killed,
       ]);
-      if (stopped) return { stdout: stdout.join(""), stderr: stopped, code: 1 };
-      const { exitCode } = await execution.wait();
-      return { stdout: stdout.join(""), stderr: stderr.join(""), code: exitCode };
+      const exited = stopped ? null : await Promise.race([execution.wait(), killed]);
+      const truncated = stdout.truncated || stderr.truncated;
+      if (stopped || !exited) {
+        return { stdout: stdout.text, stderr: stopped ?? "Command killed", code: 1, truncated };
+      }
+      return { stdout: stdout.text, stderr: stderr.text, code: exited.exitCode, truncated };
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
@@ -138,7 +168,7 @@ export class BoxliteExecutor implements Executor {
   }
 
   getWorkspacePath(): string {
-    return "/workspace";
+    return WORKSPACE_DIR;
   }
 
   // The path reaches the shell as $FILE_PATH and the content as stdin, so
@@ -152,6 +182,8 @@ export class BoxliteExecutor implements Executor {
   async readFile(path: string): Promise<string> {
     const result = await this.run(READ_FILE, { env: { FILE_PATH: path } });
     if (result.code !== 0) throw new Error(`readFile ${path} failed: ${result.stderr}`);
+    if (result.truncated)
+      throw new Error(`readFile ${path} failed: larger than ${MAX_OUTPUT} bytes`);
     return result.stdout;
   }
 
@@ -167,6 +199,7 @@ export class BoxliteExecutor implements Executor {
     if (!this.box || !this.runtime) return;
     const { id } = this.box;
     this.box = null;
+    this.workingDir = null;
     console.log(`[BoxliteExecutor] Removing box ${id}`);
     try {
       await this.runtime.remove(id, true);
@@ -195,16 +228,44 @@ export class BoxliteExecutor implements Executor {
 const WRITE_FILE = `mkdir -p "$(dirname "$FILE_PATH")" && cat > "$FILE_PATH"`;
 const READ_FILE = `cat -- "$FILE_PATH"`;
 
-// Read a stream into chunks until it ends. A command that writes nothing may
-// have no stream.
-async function drain(open: () => Promise<LineStream>, chunks: string[]): Promise<void> {
+/** One output stream, kept up to MAX_OUTPUT characters. */
+class Output {
+  private readonly chunks: string[] = [];
+  private size = 0;
+  truncated = false;
+
+  push(chunk: string): void {
+    const room = MAX_OUTPUT - this.size;
+    if (chunk.length > room) {
+      this.truncated = true;
+      chunk = chunk.slice(0, room);
+    }
+    this.chunks.push(chunk);
+    this.size += chunk.length;
+  }
+
+  get text(): string {
+    return this.chunks.join("");
+  }
+}
+
+// Read a stream until it ends or the command is stopped. Output past the cap is
+// still read, so the command never blocks on a full pipe. A command that writes
+// nothing may have no stream.
+async function drain(
+  open: () => Promise<LineStream>,
+  output: Output,
+  isStopped: () => boolean,
+): Promise<void> {
   let stream: LineStream;
   try {
     stream = await open();
   } catch {
     return;
   }
-  for (let chunk = await stream.next(); chunk !== null; chunk = await stream.next()) {
-    chunks.push(chunk);
+  while (!isStopped()) {
+    const chunk = await stream.next();
+    if (chunk === null) return;
+    output.push(chunk);
   }
 }

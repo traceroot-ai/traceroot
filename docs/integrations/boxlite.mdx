@@ -34,7 +34,7 @@ traceroot reads its settings from `.env` at the root of the repository. Choose w
     BOXLITE_API_KEY=your-api-key
     ```
 
-    To use your own `boxlite serve` server instead, also set `BOXLITE_REST_URL`, for example `BOXLITE_REST_URL=http://boxlite.internal:8100`.
+    To use your own `boxlite serve` server instead, also set `BOXLITE_REST_URL`. The agent uses port 8100, which is also the `boxlite serve` default, so start the server on another port: `boxlite serve --port 8300` and `BOXLITE_REST_URL=http://localhost:8300`.
   </Tab>
 </Tabs>
 

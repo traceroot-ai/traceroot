@@ -26,8 +26,9 @@ export function createExecutor(options: DockerExecutorOptions = {}): Executor {
       // process, so like Daytona they need no ownership labels from us.
       return new SmolExecutor();
     case "boxlite":
-      // Boxes auto-stop when idle and are removed when the session ends, so
-      // like Daytona they need no ownership labels from us.
+      // Cloud boxes auto-stop when idle and local boxes stop with this process.
+      // Both are removed when their session ends, so like Daytona they need no
+      // ownership labels from us.
       return new BoxliteExecutor();
     default:
       throw new Error(`Unknown sandbox provider: ${provider}`);

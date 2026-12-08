@@ -27,8 +27,10 @@ interface Run {
   stdout?: string;
   stderr?: string;
   exitCode?: number;
-  /** Runs until killed, and its children keep stdout and stderr open after. */
+  /** Runs until killed. */
   hang?: boolean;
+  /** Children keep stdout and stderr open, even after a kill. */
+  holdOutput?: boolean;
 }
 
 function stream(text: string, open: boolean) {
@@ -39,7 +41,13 @@ function stream(text: string, open: boolean) {
 }
 
 // A fake JsExecution. Keeps what the command received on stdin.
-function execution({ stdout = "", stderr = "", exitCode = 0, hang = false }: Run = {}) {
+function execution({
+  stdout = "",
+  stderr = "",
+  exitCode = 0,
+  hang = false,
+  holdOutput = false,
+}: Run = {}) {
   let exit: (code: number) => void = () => {};
   const exited = new Promise<number>((resolve) => (exit = resolve));
   if (!hang) exit(exitCode);
@@ -48,8 +56,8 @@ function execution({ stdout = "", stderr = "", exitCode = 0, hang = false }: Run
   return {
     stdinHandle: stdin,
     stdin: vi.fn(async () => stdin),
-    stdout: vi.fn(async () => stream(stdout, hang)),
-    stderr: vi.fn(async () => stream(stderr, hang)),
+    stdout: vi.fn(async () => stream(stdout, holdOutput)),
+    stderr: vi.fn(async () => stream(stderr, holdOutput)),
     wait: vi.fn(async () => ({ exitCode: await exited })),
     kill: vi.fn(async () => exit(-9)),
   };
@@ -130,6 +138,7 @@ describe("BoxliteExecutor", () => {
 
     expect(fetch).toHaveBeenCalledWith("https://api.boxlite.ai/v1/me", {
       headers: { Authorization: "Bearer blk_live_test" },
+      signal: expect.any(AbortSignal),
     });
     expect(sdk.rest).toHaveBeenCalledWith({
       url: "https://api.boxlite.ai",
@@ -197,7 +206,9 @@ describe("BoxliteExecutor", () => {
     );
     sdk.runtime.remove.mockRejectedValueOnce(new Error("remove failed"));
 
-    await expect(executor.init()).rejects.toThrow(new RegExp(`at "${step} .*disk full`));
+    const error = String(await executor.init().catch((e: unknown) => e));
+    expect(error).toContain(`at "${step} `);
+    expect(error).toContain("disk full");
 
     expect(sdk.runtime.remove).toHaveBeenCalledTimes(1);
     expect(sdk.runtime.remove).toHaveBeenCalledWith("box-test", true);
@@ -213,12 +224,20 @@ describe("BoxliteExecutor", () => {
     const result = await executor.exec("make test", { env: { TOKEN: "s3cret" } });
 
     expect(result).toEqual({ stdout: "out", stderr: "err", code: 3 });
-    expect(sdk.box.exec).toHaveBeenLastCalledWith("sh", ["-c", "make test"], [["TOKEN", "s3cret"]]);
+    expect(sdk.box.exec).toHaveBeenLastCalledWith(
+      "sh",
+      ["-c", "make test"],
+      [["TOKEN", "s3cret"]],
+      null,
+      null,
+      null,
+      "/workspace",
+    );
   });
 
   it("kills a command that outlives its timeout, even with its output held open", async () => {
     await executor.init();
-    const hung = execution({ hang: true, stdout: "partial" });
+    const hung = execution({ hang: true, holdOutput: true, stdout: "partial" });
     sdk.box.exec.mockImplementationOnce(async () => hung);
 
     const result = await executor.exec("sleep 600", { timeout: 0.01 });
@@ -233,7 +252,7 @@ describe("BoxliteExecutor", () => {
 
   it("kills a command when its signal aborts, even with its output held open", async () => {
     await executor.init();
-    const hung = execution({ hang: true });
+    const hung = execution({ hang: true, holdOutput: true });
     sdk.box.exec.mockImplementationOnce(async () => hung);
     const controller = new AbortController();
 
@@ -244,6 +263,62 @@ describe("BoxliteExecutor", () => {
     expect(await pending).toEqual({ stdout: "", stderr: "Command aborted", code: 1 });
     expect(hung.kill).toHaveBeenCalledTimes(1);
   });
+  it("times out a command that closed its output but has not exited", async () => {
+    await executor.init();
+    const hung = execution({ hang: true, stdout: "partial" });
+    sdk.box.exec.mockImplementationOnce(async () => hung);
+
+    const result = await executor.exec("exec sleep 600 >/dev/null", { timeout: 0.01 });
+
+    expect(hung.kill).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      stdout: "partial",
+      stderr: "Command timed out after 0.01s",
+      code: 1,
+    });
+  });
+
+  it("closes stdin on every command, so a reader gets EOF", async () => {
+    await executor.init();
+
+    await executor.exec("cat");
+
+    const run = await runs().at(-1)!.execution;
+    expect(run.stdinHandle.writeString).not.toHaveBeenCalled();
+    expect(run.stdinHandle.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates the workspace from /, then runs every command in /workspace", async () => {
+    await executor.init();
+    await executor.exec("ls repos");
+
+    const cwds = sdk.box.exec.mock.calls.map((call) => call[6]);
+    expect(runs()[0].script).toContain("mkdir -p /workspace/repos");
+    expect(cwds[0]).toBeNull();
+    expect(cwds.slice(1)).toEqual(cwds.slice(1).map(() => "/workspace"));
+    expect(executor.getWorkspacePath()).toBe("/workspace");
+  });
+
+  it("keeps at most 10 MiB of a command output", async () => {
+    await executor.init();
+    const cap = 10 * 1024 * 1024;
+    sdk.box.exec.mockImplementationOnce(async () => execution({ stdout: "x".repeat(cap + 5) }));
+
+    const result = await executor.exec("yes x");
+
+    expect(result.stdout.length).toBe(cap);
+    expect(result.code).toBe(0);
+  });
+
+  it("refuses to return a file larger than the output cap", async () => {
+    await executor.init();
+    sdk.box.exec.mockImplementationOnce(async () =>
+      execution({ stdout: "x".repeat(10 * 1024 * 1024 + 1) }),
+    );
+
+    await expect(executor.readFile("/workspace/traces/huge.json")).rejects.toThrow("larger than");
+  });
+
   it("writes a file with its path in env and its content on stdin", async () => {
     await executor.init();
     const hostile = "$(touch /pwned)\x27; rm -rf / #";

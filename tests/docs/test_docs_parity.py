@@ -104,6 +104,7 @@ def test_integrations_overview_parity() -> None:
         "docker",
         "daytona",
         "smol-machines",
+        "boxlite",
         "claude-code",
         "codex",
         "pi-cli",
