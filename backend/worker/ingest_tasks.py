@@ -455,6 +455,8 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
 
         # 2. Transform to ClickHouse format
         traces, spans = transform_otel_to_clickhouse(otel_data, project_id)
+        # Not needed once the rows are built, and it can take hundreds of megabytes.
+        del otel_data
         logger.info(f"Transformed {len(traces)} traces and {len(spans)} spans from {s3_key}")
 
         # Before anything reads the rows, so every reader sees references, not images.
