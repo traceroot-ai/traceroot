@@ -50,11 +50,6 @@ class ImportLimitError(Exception):
 
 
 def _ensure_version(client: Client, part: PartitionPlan) -> str:
-    if len(part.cases) > MAX_VERSION_CHANGES:  # refuse before any write
-        raise ImportLimitError(
-            f"{len(part.cases)} cases exceed the public limit of {MAX_VERSION_CHANGES} "
-            "changes per dataset version; import a smaller job"
-        )
     client.upsert_dataset(
         part.dataset_id, part.dataset_name, f"Harbor dataset {part.dataset_name}", part.dataset_name
     )
@@ -221,6 +216,13 @@ def import_job(
     Returns:
         A report; the run is completed only when every expected trace is readable.
     """
+    for part in plan.partitions:
+        if len(part.cases) > MAX_VERSION_CHANGES:
+            raise ImportLimitError(
+                f"Partition {part.key} has {len(part.cases)} cases, exceeding the public "
+                f"limit of {MAX_VERSION_CHANGES} changes per dataset version; import a smaller job"
+            )
+
     report = ImportReport([])
     for part in plan.partitions:
         pr = PartitionReport(part.key)

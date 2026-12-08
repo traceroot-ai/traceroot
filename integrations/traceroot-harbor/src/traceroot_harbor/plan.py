@@ -166,7 +166,13 @@ def build_plan(job: Job) -> JobPlan:
     # attempts). It is a job-level number: with several agents it cannot be split per run.
     all_costs = [t.cost_usd for t in job.trials if t.cost_usd is not None]
     job_retired: float | None = None
-    if job.cost_usd is not None and all_costs:
+    completed = job.stats.get("n_completed_trials")
+    if type(completed) is int and len(job.trials) < completed:
+        warnings.append(
+            f"Incomplete trial data: {len(job.trials)} readable trial results out of "
+            f"{completed} completed trials. Retired-attempt spend is unknown."
+        )
+    elif job.cost_usd is not None and all_costs:
         job_retired = max(0.0, job.cost_usd - float(sum(all_costs)))
     partitions: list[PartitionPlan] = []
     for (ds_name, ds_version, agent, agent_version, model, cfg_digest), trials in sorted(

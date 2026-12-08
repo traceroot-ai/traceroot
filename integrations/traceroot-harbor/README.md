@@ -5,8 +5,18 @@ evaluation run per agent, model and dataset, one result per trial with its verif
 trace per trial. It reads the job directory and talks only to TraceRoot's public API. It never re-runs
 an agent.
 
+Install from the TraceRoot checkout with Python 3.12+, pip and access to a Python
+package index for build and runtime dependencies. From the checkout root:
+
 ```bash
-pip install traceroot-harbor            # Python 3.12+, same environment as Harbor is fine
+python -m pip install ./integrations/traceroot-harbor
+```
+
+Use a checkout that includes the importer to run the CLI. For import and verification,
+set your TraceRoot host and project API key:
+
+```bash
+traceroot-harbor --help
 export TRACEROOT_HOST_URL="https://app.traceroot.ai"   # or your self-hosted URL
 export TRACEROOT_API_KEY="tr-..."
 
@@ -70,14 +80,15 @@ recorded usage, because TraceRoot derives a result's cost from its trace.
   TraceRoot shows is unaffected (trace readback, result cost, run summary and `verify` still
   reconcile); only raw, unmerged table counts are temporarily higher.
 * Retired-attempt spend (`job_retired_attempt_spend` in run metadata) is the Harbor job's cost minus
-  every trial's cost. It is one job-level number: with several agents in one job each run records the
+  every trial's cost. If fewer trial results are readable than Harbor recorded as completed,
+  the plan warns and leaves the spend unknown. It is one job-level number: with several agents in one job each run records the
   same value and `retired_attempt_spend` is left empty because it cannot be split per run.
 * TraceRoot reads token counts from a span only when the span names a model. A trial whose Harbor
   record has no model name keeps its cost on its trace and its token usage on the result's
   candidate output, but its trace span has no token columns. Inventing a model name would be
   wrong, so closing this gap needs a backend change that has not been proposed.
-* A dataset version is published with at most 1000 changes. A job with more cases is refused before
-  anything is written; the count also includes deletions of cases left by an earlier job, which
+* A dataset version is published with at most 1000 changes. All partition case counts are checked before
+  any API write; the count also includes deletions of cases left by an earlier job, which
   is checked just before publishing. The dataset's current version mirrors the job imported last; every run keeps its own
   pinned, unchanged version.
 * A saved job holds only each trial's final attempt: Harbor deletes a failed attempt's directory before

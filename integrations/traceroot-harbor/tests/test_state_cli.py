@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,7 +12,7 @@ from traceroot_harbor.client import ApiError
 from traceroot_harbor.jobdir import read_job
 from traceroot_harbor.plan import build_plan
 from traceroot_harbor.state import State
-from traceroot_harbor.upload import MAX_VERSION_CHANGES, ImportLimitError, _ensure_version
+from traceroot_harbor.upload import MAX_VERSION_CHANGES, ImportLimitError, import_job
 from traceroot_harbor.verify import DATA, SYNC, VerifyReport, verify_job, verify_partition
 
 from .conftest import write_job
@@ -178,18 +179,26 @@ def test_no_traces_import_still_verifies_results(monkeypatch, tmp_path, capsys):
     assert rc != 0 and api.posted == 0
 
 
-def test_job_with_too_many_cases_fails_before_publishing(tmp_path):
-    plan = build_plan(read_job(_job(tmp_path)))
-    part = plan.partitions[0]
-    part.cases = {f"c{i}": {"input": "x", "metadata": {}} for i in range(MAX_VERSION_CHANGES + 1)}
-    with pytest.raises(ImportLimitError):
-        _ensure_version(FakeApi(), part)  # type: ignore[arg-type]
+def test_oversized_second_partition_fails_before_any_api_write(tmp_path):
+    job = read_job(write_job(tmp_path, [{"task": "a", "agent": "a"}, {"task": "b", "agent": "b"}]))
+    plan = build_plan(job)
+    first, second = plan.partitions
+    assert len(first.cases) == 1
+    second.cases = {f"c{i}": {"input": "x", "metadata": {}} for i in range(MAX_VERSION_CHANGES + 1)}
+    api = Mock(wraps=FakeApi())
+    state = State(tmp_path / "state", FakeApi.host, FakeApi.fingerprint, job.id)
+
+    with pytest.raises(
+        ImportLimitError, match="has 1001 cases, exceeding the public limit of 1000"
+    ):
+        import_job(job, plan, api, state)
+
+    assert api.mock_calls == []
 
 
 # ---------------------------------------------------------------- import never duplicates traces
 def _import(tmp_path, api, **kw):
     from traceroot_harbor.state import State as S
-    from traceroot_harbor.upload import import_job
 
     job = read_job(_job(tmp_path))
     plan = build_plan(job)
@@ -220,7 +229,6 @@ def test_missing_trace_is_posted_once_and_marked(tmp_path):
 
 def test_trace_accepted_earlier_but_pending_is_awaited_not_reposted(tmp_path, monkeypatch):
     from traceroot_harbor.state import State as S
-    from traceroot_harbor.upload import import_job
 
     api = FakeApi(visible=False)
     job = read_job(_job(tmp_path))
