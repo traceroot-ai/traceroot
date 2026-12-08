@@ -601,6 +601,11 @@ describe("loop_record_finding", () => {
     expect(plainFindingText(input)).toBe(expected);
   });
 
+  it("plainFindingText returns empty string for nullish values", () => {
+    expect(plainFindingText(null)).toBe("");
+    expect(plainFindingText(undefined)).toBe("");
+  });
+
   it.each([
     ["an upper-case key", { key: "Checkout" }, "kebab-case"],
     ["a one-character key", { key: "a" }, "kebab-case"],
