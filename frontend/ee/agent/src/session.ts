@@ -141,7 +141,7 @@ function boundedOutcome(meta: Record<string, unknown>): string {
  * A row whose result is absent or truncated cannot claim an outcome it does
  * not know: it reports the call's error flag and says the result is missing.
  * The exception is a tool whose output is never stored (a read, a shell
- * command): the run read that output, so the call is reported as completed.
+ * command): the call did return, and it is reported as having returned.
  */
 function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   const isError = meta.isError === true;
@@ -154,18 +154,18 @@ function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   }
   const result = isTruncatedMarker(meta.result) ? undefined : asRecord(meta.result);
   if (result === undefined) {
-    // Reported as unknown, this reads as a call that returned nothing, and the
-    // rebuilt agent disowns the answer it based on it. Writes are always
-    // stored, so a declined proposal never takes this branch.
+    // Reported as unknown, such a call reads as one that returned nothing, and
+    // the rebuilt agent disowns the answer it based on it. Not "completed":
+    // most tools return a failure as text, so no error flag is not a success.
     if (meta.withheld === "not-allowlisted" && !isError) {
       return {
-        status: "completed",
+        status: "returned",
         ...(typeof meta.outputBytes === "number" ? { outputBytes: meta.outputBytes } : {}),
-        note: "the output was returned and read in that turn but is not kept after a run; call the tool again if exact values are needed",
+        note: "the output, a result or an error, was available in that turn but is not kept after a run; call the tool again if exact values are needed",
       };
     }
-    // Over the run's budget, truncated or absent. A declined write is not an
-    // error either, so without its result nothing says whether it ran.
+    // Over the run's budget, truncated or absent. This can be a write, and
+    // only the lost text said whether it failed.
     return { status: isError ? "failed" : "unknown", note: "the result was not persisted" };
   }
 

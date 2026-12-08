@@ -524,21 +524,26 @@ describe("SessionManager.buildContext", () => {
     return { outcome, stored: rows[0].metadata as Record<string, unknown> };
   }
 
-  it("restores a read whose output is never stored as completed, not as if it returned nothing", async () => {
-    for (const toolName of ["bash", "get_finding_by_trace"]) {
+  it("restores a call whose output is never stored as returned, neither empty nor a success", async () => {
+    const results = {
+      bash: "inventory.reserve_stock timed out",
+      // A registry read reports its failure as text, with no error flag.
+      get_finding_by_trace: "Error calling get_finding_by_trace: API error 503",
+    };
+    for (const [toolName, text] of Object.entries(results)) {
       const { outcome, stored } = await rebuiltOutcome({
         toolName,
         args: {},
-        result: { content: [{ type: "text", text: "inventory.reserve_stock timed out" }] },
+        result: { content: [{ type: "text", text }] },
         isError: false,
       });
 
       expect(stored).toMatchObject({ withheld: "not-allowlisted" });
       expect(stored).not.toHaveProperty("result");
       expect(outcome).toEqual({
-        status: "completed",
+        status: "returned",
         outputBytes: stored.outputBytes,
-        note: "the output was returned and read in that turn but is not kept after a run; call the tool again if exact values are needed",
+        note: "the output, a result or an error, was available in that turn but is not kept after a run; call the tool again if exact values are needed",
       });
     }
   });
@@ -554,16 +559,13 @@ describe("SessionManager.buildContext", () => {
     expect(outcome).toEqual({ status: "failed", note: "the result was not persisted" });
   });
 
-  it("never restores a declined write as completed when the run's budget dropped its result", async () => {
-    // A decline is not an error, so only the dropped result said the write never ran.
+  it("claims no outcome for a write whose result the run's budget dropped", async () => {
+    // A write reports its failure as text too, so only the dropped result said it failed.
     const { outcome, stored } = await rebuiltOutcome(
       {
         toolName: "create_widget",
         args: { title: "p95" },
-        result: {
-          content: [{ type: "text", text: "The user skipped this." }],
-          details: { kind: "proposal_declined", outcome: "skipped" },
-        },
+        result: { content: [{ type: "text", text: "Error calling create_widget: API error 503" }] },
         isError: false,
       },
       { spentBytes: DEFAULT_CAPTURE_BUDGET.perRunBytes },

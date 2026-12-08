@@ -10,7 +10,7 @@ import { REGISTRY } from "@traceroot-ai/tools";
  * stored row: the created resource's id and name, or a declined proposal.
  * Withholding it would make a reloaded chat forget what it created. The
  * registry's read tools stay under the policy's own allow-list: their output
- * is only ever shown live, and the rebuild knows only that the call completed
+ * is only ever shown live, and the rebuild knows only that the call returned
  * — except the card details a history row keeps for the reads the panel draws
  * (see persistedCaptureInput).
  */
