@@ -21,6 +21,12 @@ vi.mock("@traceroot/core", () => ({
   },
 }));
 
+// The token log records each answer as an analytics event.
+const captureMock = vi.fn();
+vi.mock("@/lib/posthog-server", () => ({
+  captureServerEvent: (...args: unknown[]) => captureMock(...args),
+}));
+
 import { mcpOAuthPlugins } from "./plugins";
 
 // Real better-auth handlers with the plugins auth.ts installs, on an
@@ -459,5 +465,56 @@ describe("the consent an access token is checked against", () => {
     expect(body.refresh_token).toBeUndefined();
     expect(tables.oauthRefreshToken).toEqual([]);
     expect(grantAccepts(body.access_token as string, clientId)).toBe(true);
+  });
+});
+
+describe("the token request log", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    captureMock.mockReset();
+  });
+
+  it("logs the request and the issued token, and records the token", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { clientId, exchanged } = await connect();
+    expect(exchanged.status).toBe(200);
+    const who = `grant_type="authorization_code" client_id=${JSON.stringify(clientId)}`;
+    expect(info).toHaveBeenCalledWith(`[oauth] token request: ${who}`);
+    expect(info).toHaveBeenCalledWith(
+      `[oauth] token issued: ${who} scope=${JSON.stringify(SCOPE)} refresh_token=yes`,
+    );
+    expect(captureMock).toHaveBeenCalledWith("oauth-token-endpoint", "oauth_token_issued", {
+      grant_type: "authorization_code",
+      client_id: clientId,
+      scope: SCOPE,
+      refresh_token: true,
+      $process_person_profile: false,
+    });
+  });
+
+  it.each([
+    ["the code exchange", { resource: "https://other.example.com/mcp" }],
+    ["client authentication", { client_id: "unknown-client" }],
+  ])("gives the reason when %s refuses the request", async (_, tokenParams) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { clientId, exchanged } = await connect({ token: tokenParams });
+    expect(exchanged.status).toBeGreaterThanOrEqual(400);
+    const { error, error_description } = exchanged.body as Record<string, string>;
+    expect(error_description).toBeTruthy();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `[oauth] token request refused: status=${exchanged.status} error=${JSON.stringify(error)} ` +
+          `error_description=${JSON.stringify(error_description)}`,
+      ),
+    );
+    const sentClient = "client_id" in tokenParams ? tokenParams.client_id : clientId;
+    expect(captureMock).toHaveBeenCalledWith("oauth-token-endpoint", "oauth_token_refused", {
+      grant_type: "authorization_code",
+      client_id: sentClient,
+      status: exchanged.status,
+      error,
+      error_description,
+      $process_person_profile: false,
+    });
   });
 });

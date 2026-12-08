@@ -5,6 +5,12 @@ vi.mock("@/lib/oauth/refresh-reuse-log", () => ({
   logRefreshTokenReuse: (...args: unknown[]) => logMock(...args),
 }));
 vi.mock("@traceroot/core", () => ({ prisma: {} }));
+const requestLogMock = vi.fn();
+const resultLogMock = vi.fn();
+vi.mock("@/lib/oauth/token-log", () => ({
+  logTokenRequest: (...args: unknown[]) => requestLogMock(...args),
+  logTokenResult: (...args: unknown[]) => resultLogMock(...args),
+}));
 
 import { mcpOAuthPlugins, oauthTokenRequest } from "./plugins";
 
@@ -24,14 +30,24 @@ describe("mcpOAuthPlugins", () => {
 
 describe("the token request hook", () => {
   const [hook] = oauthTokenRequest(RESOURCE).hooks.before;
+  const headers = new Headers();
   const run = (body: unknown) =>
-    (hook.handler as unknown as (c: unknown) => Promise<unknown>)({ body, context: {} });
+    (hook.handler as unknown as (c: unknown) => Promise<unknown>)({ body, headers, context: {} });
 
-  afterEach(() => logMock.mockReset());
+  afterEach(() => {
+    logMock.mockReset();
+    requestLogMock.mockReset();
+  });
 
   it("matches only the token endpoint", () => {
     expect(hook.matcher({ path: "/oauth2/token" } as never)).toBe(true);
     expect(hook.matcher({ path: "/oauth2/revoke" } as never)).toBe(false);
+  });
+
+  it("logs every request as it arrives", async () => {
+    const body = { grant_type: "authorization_code", resource: RESOURCE };
+    await run(body);
+    expect(requestLogMock).toHaveBeenCalledExactlyOnceWith(body, headers);
   });
 
   it("logs a refresh and names the MCP server when the request names no resource", async () => {
@@ -63,5 +79,28 @@ describe("the token request hook", () => {
     });
     expect(error).toHaveBeenCalledOnce();
     error.mockRestore();
+  });
+});
+
+describe("the token answer hook", () => {
+  const [hook] = oauthTokenRequest(RESOURCE).hooks.after;
+
+  afterEach(() => resultLogMock.mockReset());
+
+  it("matches only the token endpoint", () => {
+    expect(hook.matcher({ path: "/oauth2/token" } as never)).toBe(true);
+    expect(hook.matcher({ path: "/oauth2/revoke" } as never)).toBe(false);
+  });
+
+  it("logs what the provider answered", async () => {
+    const returned = { access_token: "a" };
+    const body = { grant_type: "authorization_code" };
+    const headers = new Headers();
+    await (hook.handler as unknown as (c: unknown) => Promise<unknown>)({
+      body,
+      headers,
+      context: { returned },
+    });
+    expect(resultLogMock).toHaveBeenCalledExactlyOnceWith(returned, body, headers);
   });
 });
