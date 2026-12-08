@@ -82,6 +82,18 @@ describe("toPiAgentTool", () => {
     expect(JSON.parse(init.body as string)).toEqual({ workspace_id: "w1", name: "P1" });
   });
 
+  it("does not let a default bring an agentHiddenParam back", async () => {
+    const fetchImpl = fakeFetch(200, { id: "p1" });
+    const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
+    const tool = toPiAgentTool(createProjectEntry, {
+      client,
+      defaults: () => ({ trace_ttl_days: 365 }),
+    });
+    await tool.execute("call-1", { label: "make it", workspace_id: "w1", name: "P1" });
+    const [, init] = fetchImpl.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ workspace_id: "w1", name: "P1" });
+  });
+
   it("injects a required label param and strips it before dispatch", async () => {
     const fetchImpl = fakeFetch(200, { data: [] });
     const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
@@ -203,6 +215,35 @@ describe("toPiAgentTool", () => {
     expect(result.content[0]!.text).toContain("list_traces");
     expect(result.content[0]!.text).toContain("Forbidden");
   });
+
+  it("customizes error rendering with formatError when defined", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      headers: {},
+      fetchImpl: fakeFetch(404, { detail: "Not found" }),
+    });
+    const tool = toPiAgentTool(listTracesEntry, {
+      client,
+      formatError: (error) => (error.status === 404 ? "Custom 404 message" : undefined),
+    });
+
+    const result404 = await tool.execute("call-1", { label: "x" });
+    expect(result404.content[0]!.text).toBe("Custom 404 message");
+
+    const client500 = new ApiClient({
+      baseUrl: "http://x",
+      headers: {},
+      fetchImpl: fakeFetch(500, { detail: "Server error" }),
+    });
+    const tool500 = toPiAgentTool(listTracesEntry, {
+      client: client500,
+      formatError: (error) => (error.status === 404 ? "Custom 404 message" : undefined),
+    });
+    const result500 = await tool500.execute("call-1", { label: "x" });
+    expect(result500.content[0]!.text).toBe(
+      "Error calling list_traces: API error 500: Server error",
+    );
+  });
 });
 
 describe("INTERNAL_BINDINGS", () => {
@@ -211,6 +252,7 @@ describe("INTERNAL_BINDINGS", () => {
       list_traces: "/api/v1/projects/{project_id}/traces",
       list_sessions: "/api/v1/projects/{project_id}/sessions",
       get_session: "/api/v1/projects/{project_id}/sessions/{session_id}",
+      get_trace: "/api/v1/projects/{project_id}/traces/{trace_id}",
       list_detectors: "/api/v1/projects/{project_id}/detectors",
       get_detector: "/api/v1/projects/{project_id}/detectors/{detector_id}",
       list_findings: "/api/v1/projects/{project_id}/detectors/findings",

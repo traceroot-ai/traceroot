@@ -1,6 +1,15 @@
-// Renders the welcome as text and HTML. Deliberately not the card template: the
-// welcome reads as a short note, so the HTML is a few paragraphs, one list and links.
-import { escapeHtml } from "@traceroot/core";
+// Renders the self-hosted welcome as text and HTML: a short note of a few
+// paragraphs, one list and links, in the product's email card under the header,
+// signed with the wordmark under the sign-off.
+import {
+  EMAIL_COLORS,
+  EMAIL_FONT_STACK,
+  EMAIL_HEADER_HEAD,
+  emailHeaderLines,
+  emailLogoImg,
+  escapeHtml,
+  renderEmailHeaderRow,
+} from "@traceroot/core";
 import { clientEnv } from "@/env.client";
 import {
   WELCOME_SUBJECT,
@@ -64,14 +73,20 @@ export function renderWelcome(input: RenderWelcomeInput): {
     `<p>${escapeHtml(greeting(input.firstName))}</p>`,
     ...body.map(toHtml),
     `<p>${WELCOME_SIGNOFF.map(escapeHtml).join("<br>")}</p>`,
-    `<p>${optOutLineHtml(escapeHtml(input.unsubscribeUrl))}</p>`,
+    // The wordmark inside the logo's plate comes out 106x20, as before the plate.
+    `<p style="margin:20px 0 0">${emailLogoImg(30)}</p>`,
+    `<p style="margin-top:32px;font-size:12px;color:${EMAIL_COLORS.muted}">${optOutLineHtml(escapeHtml(input.unsubscribeUrl))}</p>`,
   ];
 
   const html = [
     "<!doctype html>",
-    '<html><head><meta charset="utf-8"></head>',
-    '<body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#222">',
+    `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
+    `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface};font-family:${EMAIL_FONT_STACK};font-size:15px;line-height:1.6;color:${EMAIL_COLORS.ink}">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
+    renderEmailHeaderRow(emailHeaderLines.selfHostedWelcome()),
+    '<tr><td style="padding:24px 32px 28px">',
     ...htmlParts,
+    "</td></tr></table>",
     "</body></html>",
   ].join("\n");
 

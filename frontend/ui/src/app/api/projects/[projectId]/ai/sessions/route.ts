@@ -1,3 +1,5 @@
+import { agentRequestHeaders } from "@traceroot/core/agent-service";
+import { Role } from "@traceroot/core";
 import { demoAgentWriteDenied } from "@/lib/demo-agent";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
@@ -21,10 +23,10 @@ async function handleGET(_request: NextRequest, { params }: RouteParams) {
   const res = await fetch(
     `${AGENT_SERVICE_URL}/api/v1/projects/${encodeURIComponent(projectId)}/sessions`,
     {
-      headers: {
-        "x-user-id": user.id,
-        "x-workspace-id": accessResult.project.workspaceId,
-      },
+      headers: agentRequestHeaders({
+        userId: user.id,
+        workspaceId: accessResult.project.workspaceId,
+      }),
     },
   );
 
@@ -47,7 +49,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
 
   const { projectId } = await params;
 
-  const accessResult = await requireProjectAccess(user.id, projectId);
+  const accessResult = await requireProjectAccess(user.id, projectId, Role.MEMBER);
   if (accessResult.error) return accessResult.error;
   const denied = demoAgentWriteDenied(
     accessResult.project.workspaceId,
@@ -63,8 +65,10 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-user-id": user.id,
-        "x-workspace-id": accessResult.project.workspaceId,
+        ...agentRequestHeaders({
+          userId: user.id,
+          workspaceId: accessResult.project.workspaceId,
+        }),
       },
       body: JSON.stringify({
         title: body.title,

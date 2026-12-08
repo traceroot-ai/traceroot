@@ -1,9 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@traceroot/core", () => ({
+  EMAIL_COLORS: {
+    ink: "#0B1015",
+    muted: "#5F646B",
+    border: "#DFDFDF",
+    surface: "#F4F4F6",
+    white: "#FFFFFF",
+    accent: "#14B8B0",
+  },
   escapeHtml: (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
-  renderEmailCard: (p: { title: string; bodyHtml: string; buttonUrl: string }) =>
-    `<card title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}</card>`,
+  emailHeaderLines: {
+    signals: (newCount: number, reopened: number) => ({
+      line1: `${newCount + reopened} OPEN`,
+      line2: `${newCount} NEW ${reopened} REOPENED`,
+    }),
+  },
+  renderEmailCard: (p: {
+    header: { line1: string; line2: string };
+    title: string;
+    bodyHtml: string;
+    buttonUrl: string;
+  }) =>
+    `<card header="${p.header.line1} / ${p.header.line2}" title="${p.title}" button="${p.buttonUrl}">${p.bodyHtml}</card>`,
 }));
 
 import {
@@ -84,6 +103,8 @@ describe("signal digest rendering", () => {
     expect(email.text).toContain("+15 more signals");
     expect(email.html).toContain("+15 more signals");
     expect(email.html).not.toContain("signalId=o15");
+    // The header counts every signal in the digest, not only the rows listed.
+    expect(email.html).toContain('header="60 OPEN / 30 NEW 30 REOPENED"');
   });
 
   it("bounds a long summary in Slack and email", () => {
@@ -102,7 +123,7 @@ describe("signal digest rendering", () => {
 
   it("builds the email with the same content, escaped", () => {
     const email = buildSignalDigestEmail({ projectId: "p1", projectName: "Shop <x>", items });
-    expect(email.subject).toBe("[TraceRoot] Signals in Shop <x>: 2 new, 1 reopened");
+    expect(email.subject).toBe("[traceroot] Signals in Shop <x>: 2 new, 1 reopened");
     expect(email.text).toContain("New:\n- Timeout <swallowed> · Failure · 3 hits");
     expect(email.text).toContain(
       "New:\n- Timeout <swallowed> · Failure · 3 hits\n  The tool error is <returned> as data.",

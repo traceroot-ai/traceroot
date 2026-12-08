@@ -27,6 +27,10 @@ vi.mock("stripe", () => ({
 vi.mock("@traceroot/core", () => ({
   prisma: {
     workspace: { findMany: mocks.workspaceFindMany, update: mocks.workspaceUpdate },
+    deletedUsageHour: {
+      groupBy: vi.fn().mockResolvedValue([]),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
+    },
     detectorRca: { count: vi.fn().mockResolvedValue(500) },
     aIMessage: {
       count: vi.fn().mockResolvedValue(500),
@@ -75,7 +79,7 @@ beforeEach(() => {
   mocks.workspaceFindMany.mockResolvedValue([
     {
       id: "ws-demo",
-      name: "TraceRoot Demo",
+      name: "traceroot Demo",
       billingPlan: "enterprise",
       billingCustomerId: null,
       billingSubscriptionId: null,

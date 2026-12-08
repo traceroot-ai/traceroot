@@ -1,8 +1,73 @@
 [
   {
+    "id": "tr-claude-fable-5-2",
+    "modelName": "claude-fable-5-2",
+    "matchPattern": "(?i)^(anthropic[/.]|global\\.anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000002,
+      "cacheWrite": 0.00001,
+      "cacheWrite1h": 0.000016
+    }
+  },
+  {
+    "id": "tr-claude-mythos-5-2",
+    "modelName": "claude-mythos-5-2",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000002,
+      "cacheWrite": 0.00001,
+      "cacheWrite1h": 0.000016
+    }
+  },
+  {
+    "id": "tr-claude-fable-5-1",
+    "modelName": "claude-fable-5-1",
+    "matchPattern": "(?i)^(anthropic[/.]|global\\.anthropic\\.)?claude-fable-5[.-]1(\\[1m\\])?$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.00000025,
+      "cacheWrite": 0.0000125,
+      "cacheWrite1h": 0.00002
+    }
+  },
+  {
+    "id": "tr-claude-mythos-5-1",
+    "modelName": "claude-mythos-5-1",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.)?claude-mythos-5-1(\\[1m\\])?$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.00000025,
+      "cacheWrite": 0.0000125,
+      "cacheWrite1h": 0.00002
+    }
+  },
+  {
     "id": "tr-claude-fable-5",
     "modelName": "claude-fable-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-fable-5(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-fable-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-fable-5(\\[1m\\])?(-\\d{8})?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-fable-5(-\\d{8})?(-v\\d+:\\d+)?)$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": 0.0000125,
+      "cacheWrite1h": 0.00002
+    }
+  },
+  {
+    "id": "tr-claude-mythos-5",
+    "modelName": "claude-mythos-5",
+    "matchPattern": "(?i)^(anthropic\\/)?claude-mythos-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.00001,
@@ -54,7 +119,7 @@
   {
     "id": "tr-claude-opus-5",
     "modelName": "claude-opus-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-5(\\[1m\\])?(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(@[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-opus-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-5-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-5(\\[1m\\])?(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(@[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-5-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000005,
@@ -80,7 +145,7 @@
   {
     "id": "tr-claude-opus-4-8",
     "modelName": "claude-opus-4-8",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]8(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-opus-4-8(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-8-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]8(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-8(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-8-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000005,
@@ -106,7 +171,7 @@
   {
     "id": "tr-claude-opus-4-7",
     "modelName": "claude-opus-4-7",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]7(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-opus-4-7(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-7-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]7(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-7(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-7-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000005,
@@ -119,7 +184,7 @@
   {
     "id": "tr-claude-opus-4-6",
     "modelName": "claude-opus-4-6",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-6-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|global\\.anthropic\\.claude-opus-4-6-v1|claude-4-6-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000005,
@@ -137,7 +202,7 @@
     "prices": {
       "input": 2e-6,
       "output": 1e-5,
-      "cacheRead": 2e-7,
+      "cacheRead": 1e-7,
       "cacheWrite": 2.5e-6,
       "cacheWrite1h": 4e-6
     }
@@ -145,7 +210,7 @@
   {
     "id": "tr-claude-sonnet-5",
     "modelName": "claude-sonnet-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-sonnet-5(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-sonnet-5(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 2e-6,
@@ -158,7 +223,7 @@
   {
     "id": "tr-claude-sonnet-4-6",
     "modelName": "claude-sonnet-4-6",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4[.-]6(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-sonnet-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-6-sonnet(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4[.-]6(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-6-sonnet(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000003,
@@ -171,7 +236,7 @@
   {
     "id": "tr-claude-opus-4-5",
     "modelName": "claude-opus-4-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]5(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-opus-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]5(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000005,
@@ -184,7 +249,7 @@
   {
     "id": "tr-claude-sonnet-4-5",
     "modelName": "claude-sonnet-4-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-sonnet-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-sonnet(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-sonnet(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000003,
@@ -197,7 +262,7 @@
   {
     "id": "tr-claude-haiku-5-5",
     "modelName": "claude-haiku-5-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000001,
@@ -210,7 +275,7 @@
   {
     "id": "tr-claude-haiku-4-5",
     "modelName": "claude-haiku-4-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-4[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-haiku-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-haiku(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-4[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-haiku-4-5(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-5-haiku(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000001,
@@ -223,7 +288,43 @@
   {
     "id": "tr-gpt-6-1-sol",
     "modelName": "gpt-6.1-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000001,
+      "cacheWrite": 0.0000025
+    }
+  },
+  {
+    "id": "tr-gpt-6-1-sol-healthcare",
+    "modelName": "gpt-6.1-sol-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-sol-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-sol",
+    "modelName": "gpt-6.2-sol",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000001,
+      "cacheWrite": 0.0000025
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-sol-healthcare",
+    "modelName": "gpt-6.2-sol-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-sol-healthcare)$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -235,7 +336,7 @@
   {
     "id": "tr-gpt-6-sol",
     "modelName": "gpt-6-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-sol)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -247,7 +348,7 @@
   {
     "id": "tr-gpt-6-luna",
     "modelName": "gpt-6-luna",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-luna)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000001,
@@ -259,19 +360,19 @@
   {
     "id": "tr-gpt-5-6-sol",
     "modelName": "gpt-5.6-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.6-sol|gpt-5\\.6)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
-      "input": 0.000004,
-      "output": 0.00002,
-      "cacheRead": 0.0000004,
-      "cacheWrite": 0.000005
+      "input": 0.000005,
+      "output": 0.00003,
+      "cacheRead": 0.0000005,
+      "cacheWrite": 0.00000625
     }
   },
   {
     "id": "tr-gpt-5-6-terra",
     "modelName": "gpt-5.6-terra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.6-terra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5\\.6-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -281,9 +382,21 @@
     }
   },
   {
+    "id": "tr-gpt-6-1-terra",
+    "modelName": "gpt-6.1-terra",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000001,
+      "output": 0.000005,
+      "cacheRead": 0.00000005,
+      "cacheWrite": 0.00000125
+    }
+  },
+  {
     "id": "tr-gpt-5-6-luna",
     "modelName": "gpt-5.6-luna",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.6-luna)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5\\.6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000002,
@@ -295,7 +408,7 @@
   {
     "id": "tr-gpt-5-6-cyber",
     "modelName": "gpt-5.6-cyber",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.6-cyber)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5\\.6-cyber)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000125,
@@ -305,9 +418,21 @@
     }
   },
   {
+    "id": "tr-gpt-6-cyber",
+    "modelName": "gpt-6-cyber",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-cyber)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00002,
+      "output": 0.0001,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.000025
+    }
+  },
+  {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.00001,
@@ -317,9 +442,105 @@
     }
   },
   {
+    "id": "tr-gpt-6-rosalind",
+    "modelName": "gpt-6-rosalind",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-rosalind)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": 0.0000125
+    }
+  },
+  {
+    "id": "tr-gpt-rosalind-research",
+    "modelName": "gpt-rosalind-research",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-rosalind-research)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000005,
+      "output": 0.000025,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-rosalind-discovery",
+    "modelName": "gpt-rosalind-discovery",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-rosalind-discovery)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000005,
+      "output": 0.000025,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-astra-law",
+    "modelName": "gpt-6-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-astra-healthcare",
+    "modelName": "gpt-6-astra-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00001,
+      "output": 0.00005,
+      "cacheRead": 0.000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-astra",
+    "modelName": "gpt-6.2-astra",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-astra-law",
+    "modelName": "gpt-6.2-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-2-astra-healthcare",
+    "modelName": "gpt-6.2-astra-healthcare",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-healthcare)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
     "id": "tr-gpt-5-5",
     "modelName": "gpt-5.5",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.5)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5[.-]5)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000005,
@@ -341,9 +562,21 @@
     }
   },
   {
+    "id": "tr-gpt-5-5-cyber-preview",
+    "modelName": "gpt-5.5-cyber-preview",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5[.-]5-cyber-preview)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.0000125,
+      "output": 0.000075,
+      "cacheRead": 0.00000125,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gpt-5-4",
     "modelName": "gpt-5.4",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-5\\.4)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5[.-]4)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000025,
@@ -391,7 +624,7 @@
   {
     "id": "tr-gpt-5-2",
     "modelName": "gpt-5.2",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-5\\.2)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5[.-]2)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.00000175,
@@ -415,7 +648,7 @@
   {
     "id": "tr-gpt-5-1",
     "modelName": "gpt-5.1",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-5\\.1)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5[.-]1)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.00000125,
@@ -439,7 +672,19 @@
   {
     "id": "tr-gpt-5",
     "modelName": "gpt-5",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-5)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5)(-\\d{4}-\\d{2}-\\d{2})?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00000125,
+      "output": 0.00001,
+      "cacheRead": 0.000000125,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gpt-5-search-api",
+    "modelName": "gpt-5-search-api",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5-search-api)$",
     "provider": "openai",
     "prices": {
       "input": 0.00000125,
@@ -571,7 +816,7 @@
   {
     "id": "tr-gpt-4.1",
     "modelName": "gpt-4.1",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-4\\.1)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-4[.-]1)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.000002,
@@ -655,7 +900,7 @@
   {
     "id": "tr-gpt-4",
     "modelName": "gpt-4",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-4)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-4)(-\\d{4})?$",
     "provider": "openai",
     "prices": {
       "input": 0.00003,
@@ -727,7 +972,7 @@
   {
     "id": "tr-gpt-3.5-turbo-instruct",
     "modelName": "gpt-3.5-turbo-instruct",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-3\\.5-turbo-instruct)$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-3\\.5-turbo-instruct)(-[\\d-]+)?$",
     "provider": "openai",
     "prices": {
       "input": 0.0000015,
@@ -823,7 +1068,7 @@
   {
     "id": "tr-claude-3-5-sonnet",
     "modelName": "claude-3-5-sonnet",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-3[.-]5-sonnet(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-3-5-sonnet(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-5-sonnet(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-3[.-]5-sonnet(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-5-sonnet(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-5-sonnet(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000003,
@@ -836,7 +1081,7 @@
   {
     "id": "tr-claude-3-5-haiku",
     "modelName": "claude-3-5-haiku",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-3[.-]5-haiku(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-3-5-haiku(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-5-haiku(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-3[.-]5-haiku(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-5-haiku(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-5-haiku(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000008,
@@ -849,20 +1094,20 @@
   {
     "id": "tr-claude-3-opus",
     "modelName": "claude-3-opus",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-opus(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-3-opus(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-opus(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-opus(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-opus(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
-      "input": 0.000005,
-      "output": 0.000025,
-      "cacheRead": 0.0000005,
-      "cacheWrite": 0.00000625,
-      "cacheWrite1h": 0.00001
+      "input": 0.000015,
+      "output": 0.000075,
+      "cacheRead": 0.0000015,
+      "cacheWrite": 0.00001875,
+      "cacheWrite1h": 0.00003
     }
   },
   {
     "id": "tr-claude-3-sonnet",
     "modelName": "claude-3-sonnet",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-sonnet(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-3-sonnet(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-sonnet(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-sonnet(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-sonnet(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-sonnet(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000003,
@@ -875,7 +1120,7 @@
   {
     "id": "tr-claude-3-haiku",
     "modelName": "claude-3-haiku",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-haiku(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-3-haiku(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-haiku(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-3-haiku(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-3-haiku(-[\\d-]+)?(-v\\d+:\\d+)?|claude-3-haiku(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.00000025,
@@ -888,7 +1133,7 @@
   {
     "id": "tr-claude-sonnet-4",
     "modelName": "claude-sonnet-4",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.)?anthropic\\.claude-sonnet-4(-[\\d-]+)?(-v\\d+:\\d+)?|claude-4-sonnet(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-4(-0|-\\d{8})?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-4(-\\d{8})?(-v\\d+:\\d+)?|claude-4-sonnet(@[\\d-]+)?)$",
     "provider": "anthropic",
     "prices": {
       "input": 0.000003,
@@ -896,6 +1141,19 @@
       "cacheRead": 0.0000003,
       "cacheWrite": 0.00000375,
       "cacheWrite1h": 0.000006
+    }
+  },
+  {
+    "id": "tr-claude-opus-4-1",
+    "modelName": "claude-opus-4-1",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]1(-\\d{8})?(@\\d{8})?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-1(-\\d{8})?(-v\\d+:\\d+)?)$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000015,
+      "output": 0.000075,
+      "cacheRead": 0.0000015,
+      "cacheWrite": 0.00001875,
+      "cacheWrite1h": 0.00003
     }
   },
   {
@@ -983,6 +1241,30 @@
     }
   },
   {
+    "id": "tr-gemini-4-hydrogen",
+    "modelName": "gemini-4-hydrogen",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-hydrogen$",
+    "provider": "google",
+    "prices": {
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemini-3-8-live",
+    "modelName": "gemini-3.8-live",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.8-live(-extended-thinking)?(-[\\d-]+)?$",
+    "provider": "google",
+    "prices": {
+      "input": 0.00000075,
+      "output": 0.000012,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gemini-3-7-flash",
     "modelName": "gemini-3.7-flash",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.7-flash(-[\\d-]+)?$",
@@ -991,6 +1273,18 @@
       "input": 0.00000075,
       "output": 0.00000375,
       "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemini-4-neon",
+    "modelName": "gemini-4-neon",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-neon$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.00000015,
       "cacheWrite": null
     }
   },
@@ -1007,6 +1301,18 @@
     }
   },
   {
+    "id": "tr-gemini-4-argon",
+    "modelName": "gemini-4-argon",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-argon$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gemini-3-5-flash",
     "modelName": "gemini-3.5-flash",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.5-flash(-[\\d-]+)?$",
@@ -1015,6 +1321,18 @@
       "input": 0.0000015,
       "output": 0.000009,
       "cacheRead": 0.00000015,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemini-4-carbon",
+    "modelName": "gemini-4-carbon",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-carbon$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1139,6 +1457,30 @@
     }
   },
   {
+    "id": "tr-gemini-robotics-er-2-preview",
+    "modelName": "gemini-robotics-er-2-preview",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-preview$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000001,
+      "output": 0.000005,
+      "cacheRead": 0.0000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemini-robotics-er-2-streaming-preview",
+    "modelName": "gemini-robotics-er-2-streaming-preview",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-streaming-preview$",
+    "provider": "google",
+    "prices": {
+      "input": 0.000001,
+      "output": 0.000005,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gemini-robotics-er-1-6-preview",
     "modelName": "gemini-robotics-er-1.6-preview",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-1\\.6-preview(-[\\d-]+)?$",
@@ -1201,12 +1543,12 @@
   {
     "id": "tr-deepseek-v4-flash",
     "modelName": "deepseek-v4-flash",
-    "matchPattern": "(?i)^(deepseek\\/)?(deepseek-v4-flash|deepseek-chat|deepseek-reasoner)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(deepseek\\/)?(deepseek-flash|deepseek-v4-flash|deepseek-chat|deepseek-reasoner)(-[\\d-]+)?$",
     "provider": "deepseek",
     "prices": {
-      "input": 0.00000014,
-      "output": 0.00000028,
-      "cacheRead": 0.0000000028,
+      "input": 0.00000015,
+      "output": 0.0000006,
+      "cacheRead": 0.000000003,
       "cacheWrite": null
     }
   },
@@ -1216,16 +1558,76 @@
     "matchPattern": "(?i)^(deepseek\\/)?deepseek-v4-pro(-[\\d-]+)?$",
     "provider": "deepseek",
     "prices": {
-      "input": 0.000000435,
-      "output": 0.00000087,
-      "cacheRead": 0.000000003625,
+      "input": 0.00000066,
+      "output": 0.00000198,
+      "cacheRead": 0.000000022,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-4",
+    "modelName": "glm-5.4",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]4$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000014,
+      "output": 0.0000044,
+      "cacheRead": 0.00000026,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3",
+    "modelName": "glm-5.3",
+    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]3$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000014,
+      "output": 0.0000044,
+      "cacheRead": 0.00000026,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flash",
+    "modelName": "glm-5.3-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]3-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000015,
+      "output": 0.0000005,
+      "cacheRead": 0.00000003,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx",
+    "modelName": "glm-5.3-flashx",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-5-3-flashx-legal",
+    "modelName": "glm-5.3-flashx-legal",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]3-flashx-legal$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000037,
+      "output": 0.00000125,
+      "cacheRead": 0.000000075,
       "cacheWrite": null
     }
   },
   {
     "id": "tr-glm-5-2",
     "modelName": "glm-5.2",
-    "matchPattern": "(?i)^(zai\\/)?glm-5\\.2(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/)?glm-5[.-]2(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000014,
@@ -1237,7 +1639,7 @@
   {
     "id": "tr-glm-5-1",
     "modelName": "glm-5.1",
-    "matchPattern": "(?i)^(zai\\/)?glm-5\\.1(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5[.-]1(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000014,
@@ -1249,7 +1651,7 @@
   {
     "id": "tr-glm-5",
     "modelName": "glm-5",
-    "matchPattern": "(?i)^(zai\\/)?glm-5(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5(-\\d{4})?$",
     "provider": "zai",
     "prices": {
       "input": 0.000001,
@@ -1261,7 +1663,7 @@
   {
     "id": "tr-glm-5-turbo",
     "modelName": "glm-5-turbo",
-    "matchPattern": "(?i)^(zai\\/)?glm-5-turbo(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-5-turbo(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000012,
@@ -1273,12 +1675,36 @@
   {
     "id": "tr-glm-4-7",
     "modelName": "glm-4.7",
-    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/|zai\\.)?glm-4\\.7(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000006,
       "output": 0.0000022,
       "cacheRead": 0.00000011,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-7-flashx",
+    "modelName": "glm-4.7-flashx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000007,
+      "output": 0.0000004,
+      "cacheRead": 0.00000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-7-flash",
+    "modelName": "glm-4.7-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.7-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
       "cacheWrite": null
     }
   },
@@ -1295,6 +1721,42 @@
     }
   },
   {
+    "id": "tr-glm-4-6v",
+    "modelName": "glm-4.6v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.6v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000003,
+      "output": 0.0000009,
+      "cacheRead": 0.00000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-6v-flash",
+    "modelName": "glm-4.6v-flash",
+    "matchPattern": "(?i)^(zai\\/)?glm-4[.-]6v-flash$",
+    "provider": "zai",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-6v-flashx",
+    "modelName": "glm-4.6v-flashx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4[.-]6v-flashx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.00000004,
+      "output": 0.0000004,
+      "cacheRead": 0.000000004,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5",
     "modelName": "glm-4.5",
     "matchPattern": "(?i)^(zai\\/)?glm-4\\.5(-[\\d-]+)?$",
@@ -1307,14 +1769,50 @@
     }
   },
   {
+    "id": "tr-glm-4-5-x",
+    "modelName": "glm-4.5-x",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-x$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000022,
+      "output": 0.0000089,
+      "cacheRead": 0.00000045,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5v",
+    "modelName": "glm-4.5v",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.5v$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000006,
+      "output": 0.0000018,
+      "cacheRead": 0.00000011,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-glm-4-5-air",
     "modelName": "glm-4.5-air",
-    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-air(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(zai\\/|z-ai\\/)?glm-4\\.5-air(-[\\d-]+)?$",
     "provider": "zai",
     "prices": {
       "input": 0.0000002,
       "output": 0.0000011,
       "cacheRead": 0.00000003,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-glm-4-5-airx",
+    "modelName": "glm-4.5-airx",
+    "matchPattern": "(?i)^(zai\\/)?glm-4\\.5-airx$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000011,
+      "output": 0.0000045,
+      "cacheRead": 0.00000022,
       "cacheWrite": null
     }
   },
@@ -1331,6 +1829,18 @@
     }
   },
   {
+    "id": "tr-glm-4-32b-0414-128k",
+    "modelName": "glm-4-32b-0414-128k",
+    "matchPattern": "(?i)^(zai\\/)?glm-4-32b-0414-128k$",
+    "provider": "zai",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0.0000001,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-kimi-k3",
     "modelName": "kimi-k3",
     "matchPattern": "(?i)^(moonshot\\/)?kimi-k3(-[\\d-]+)?$",
@@ -1339,13 +1849,51 @@
       "input": 0.000003,
       "output": 0.000015,
       "cacheRead": 0.0000003,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.000006
+    }
+  },
+  {
+    "id": "tr-kimi-k3-1-pro",
+    "modelName": "kimi-k3.1-pro",
+    "matchPattern": "(?i)^(moonshot\\/)?kimi-k3[.-]1-pro$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000002,
+      "cacheWrite": 0.000002,
+      "cacheWrite1h": 0.000004
+    }
+  },
+  {
+    "id": "tr-grok-4-3",
+    "modelName": "grok-4.3",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3(-latest)?$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.00000125,
+      "output": 0.0000025,
+      "cacheRead": 0.0000002,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-grok-4-5",
+    "modelName": "grok-4.5",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5(-latest)?$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.000002,
+      "output": 0.000006,
+      "cacheRead": 0.0000003,
       "cacheWrite": null
     }
   },
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/)?grok-4\\.6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1357,7 +1905,7 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/)?grok-4\\.7(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|global\\.xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "prices": {
       "input": 0.000002,
@@ -1369,7 +1917,7 @@
   {
     "id": "tr-kimi-k2-6",
     "modelName": "kimi-k2.6",
-    "matchPattern": "(?i)^(moonshot\\/)?kimi-k2\\.6(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.6(-[\\d-]+)?$",
     "provider": "moonshot",
     "prices": {
       "input": 0.00000095,
@@ -1379,9 +1927,22 @@
     }
   },
   {
+    "id": "tr-kimi-k3-1-pro-highspeed",
+    "modelName": "kimi-k3.1-pro-highspeed",
+    "matchPattern": "(?i)^(moonshot\\/)?kimi-k3[.-]1-pro-highspeed$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 0.0000002,
+      "cacheWrite": 0.000004,
+      "cacheWrite1h": 0.000008
+    }
+  },
+  {
     "id": "tr-grok-4-20",
     "modelName": "grok-4.20",
-    "matchPattern": "(?i)^(xai\\/)?grok-4\\.20(-[a-z0-9-]+)?$",
+    "matchPattern": "(?i)^((xai\\/)?grok-4[.-]20(-[a-z0-9-]+)?|x-ai\\/grok-4\\.20)$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,
@@ -1393,7 +1954,7 @@
   {
     "id": "tr-grok-4",
     "modelName": "grok-4",
-    "matchPattern": "(?i)^(xai\\/)?grok-4(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(xai\\/)?grok-4(-\\d{4})?$",
     "provider": "xai",
     "prices": {
       "input": 0.00000125,

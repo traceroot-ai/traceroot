@@ -51,6 +51,8 @@ const T0 = new Date("2026-08-12T10:00:00.000Z");
 const baseRow = {
   id: "alert-1",
   projectId: "p1",
+  slackEnabled: true,
+  emailRecipient: null as string | null,
   name: "P95 latency",
   view: "SPANS",
   measure: "latency",
@@ -74,6 +76,8 @@ const baseRow = {
   nextRunAt: new Date("2026-08-12T10:31:00.000Z") as Date | null,
   lastClaimedAt: T0 as Date | null,
   pendingClose: null as Record<string, unknown> | null,
+  // Slack accepted this breach's page: the default row's page was seen.
+  pageDeliveredAt: T0 as Date | null,
   createTime: T0,
   updateTime: T0,
   createdBy: "u1",
@@ -141,10 +145,12 @@ beforeEach(() => {
     order.push("lock");
     return [];
   });
-  tx.alert.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
-    const [found] = rowsMatching(where);
-    return found === undefined ? null : { ...found };
-  });
+  tx.alert.findFirst.mockImplementation(
+    async ({ where, select }: { where: Where; select: Record<string, boolean> }) => {
+      const [found] = rowsMatching(where);
+      return found ? Object.fromEntries(Object.keys(select).map((key) => [key, found[key]])) : null;
+    },
+  );
   tx.alert.updateMany.mockImplementation(async ({ where, data }: { where: Where; data: Where }) => {
     order.push("write");
     const rows = rowsMatching(where);
@@ -158,7 +164,7 @@ beforeEach(() => {
     return { count: rows.length };
   });
   postDeletedAlertClose.mockReset();
-  slack.resolveAlertChannel.mockReset();
+  slack.resolveAlertChannel.mockReset().mockResolvedValue({ ok: true });
   slack.postMessage.mockReset();
   postDeletedAlertClose.mockImplementation(async () => {
     order.push("slack");
@@ -171,7 +177,189 @@ beforeEach(() => {
   });
 });
 
+it("protects saved recipients across demo member writes and permits the demo admin", async () => {
+  vi.stubEnv("DEMO_WORKSPACE_ID", "w1");
+  try {
+    mockAccess("MEMBER");
+    store.set("alert-1", row({ emailRecipient: "pager@example.com" }));
+    const forbidden = { ok: false, status: 403, error: "Not available in the demo workspace" };
+    expect(await update({ name: baseRow.name })).toEqual(forbidden);
+    expect(await setStatus("ACTIVE")).toEqual(forbidden);
+    expect(await remove()).toEqual(forbidden);
+    expect(tx.alert.findFirst).not.toHaveBeenCalled();
+    mockAccess("ADMIN");
+    expect(await update({ name: baseRow.name })).toMatchObject({
+      ok: true,
+      data: { channels: { email: "pager@example.com" } },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 describe("updateAlert", () => {
+  it("changes only this rule's channels, retains them on rename, and skips unchanged channel checks", async () => {
+    mockAccess();
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      const channels = { slack: false, email: "oncall@example.com" };
+      expect(await update({ channels })).toMatchObject({
+        ok: true,
+        changed: ["channels"],
+        stateReset: false,
+        data: { channels },
+      });
+      expect(current()).toMatchObject({ slackEnabled: false, emailRecipient: channels.email });
+      vi.stubEnv("TRACEROOT_SMTP_URL", "");
+      expect(await update({ name: "Renamed", channels })).toMatchObject({
+        ok: true,
+        changed: ["name"],
+      });
+      expect(await update({ name: "New name" })).toMatchObject({ ok: true, data: { channels } });
+      expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+        ok: true,
+        data: { channels: { slack: true, email: null } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("rejects an unavailable selected Slack channel when changing or resuming the rule", async () => {
+    mockAccess();
+    slack.resolveAlertChannel.mockResolvedValue({ ok: false, reason: "no-channel" });
+    store.set("alert-1", row({ slackEnabled: false, emailRecipient: "me@example.com" }));
+    expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(current().emailRecipient).toBe("me@example.com");
+    store.set("alert-1", row({ status: "PAUSED" }));
+    expect(await setStatus("ACTIVE")).toMatchObject({ ok: false, status: 400 });
+    expect(current().status).toBe("PAUSED");
+    store.set("alert-1", row({ status: "PARKED" }));
+    expect(await update({ threshold: 900 })).toMatchObject({ ok: false, status: 400 });
+    expect(current().status).toBe("PARKED");
+  });
+
+  it.each([
+    {
+      state: "after an SMTP 550",
+      lastNotifyStatus: "FAILED",
+      lastNotifyError: "permanent-email-error",
+    },
+    { state: "while the original job is in flight", lastNotifyStatus: null, lastNotifyError: null },
+  ])("re-arms a wholly undelivered breach $state when its email is corrected", async (delivery) => {
+    mockAccess();
+    store.set("alert-1", {
+      ...row({ slackEnabled: false, emailRecipient: "typo@example.com", pageDeliveredAt: null }),
+      renotify: { mode: "OFF" },
+      lastNotifyStatus: delivery.lastNotifyStatus,
+      lastNotifyError: delivery.lastNotifyError,
+    });
+    const channels = { slack: false, email: "oncall@example.com" };
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels })).toMatchObject({
+        ok: true,
+        changed: ["channels"],
+        stateReset: true,
+        pageCleared: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // The old job loses its emission stamp, and a fresh reading can open a page
+    // even with renotify off. No recipient needs a close for the discarded page.
+    expect(current()).toMatchObject({
+      severity: "UNKNOWN",
+      alertedAt: null,
+      pageDeliveredAt: null,
+      pendingClose: null,
+      lastClaimedAt: null,
+      lastNotifyError: null,
+      emailRecipient: channels.email,
+    });
+  });
+
+  it("invalidates a claim made before the first page without changing its reading", async () => {
+    mockAccess();
+    store.set(
+      "alert-1",
+      row({
+        severity: "OK",
+        alertedAt: null,
+        pageDeliveredAt: null,
+        slackEnabled: false,
+        emailRecipient: "old@example.com",
+      }),
+    );
+    const editedAt = Date.now();
+    expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+      ok: true,
+      stateReset: false,
+      pageCleared: false,
+    });
+    // The evaluation that captured the old address cannot write a breach for it.
+    expect(current()).toMatchObject({ severity: "OK", lastEvaluatedAt: T0, lastClaimedAt: null });
+    expect(current().nextRunAt!.getTime()).toBeGreaterThanOrEqual(editedAt);
+  });
+
+  it("keeps a delivered opening page and its recipient when adding a second channel", async () => {
+    mockAccess();
+    const email = "oncall@example.com";
+    store.set("alert-1", {
+      ...row({ slackEnabled: false, emailRecipient: email }),
+      pageEmailRecipient: email,
+      pageSlackChannelId: null,
+      renotify: { mode: "OFF" },
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels: { slack: true, email } })).toMatchObject({
+        ok: true,
+        stateReset: false,
+        pageCleared: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(current()).toMatchObject({
+      severity: "ALERT",
+      alertedAt: T0,
+      pageDeliveredAt: T0,
+      lastClaimedAt: null,
+      pageEmailRecipient: email,
+      pageSlackChannelId: null,
+      pendingClose: null,
+    });
+    expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({
+      pageDeliveredAt: true,
+      pageEmailRecipient: true,
+      pageSlackChannelId: true,
+    });
+  });
+
+  it("clears a pending email retry when the editor replaces that recipient", async () => {
+    mockAccess();
+    store.set("alert-1", {
+      ...row({ emailRecipient: "old@example.com" }),
+      pageSlackChannelId: "C_ONCALL",
+      lastNotifyStatus: "DELIVERED",
+      lastNotifyError: "partial-smtp-not-configured",
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels: { slack: true, email: "new@example.com" } })).toMatchObject({
+        ok: true,
+        stateReset: false,
+      });
+      expect(current()).toMatchObject({ lastNotifyError: null, pageSlackChannelId: "C_ONCALL" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns 404 for a missing project, the same 404 for a non-member, and 403 for a VIEWER", async () => {
     tx.project.findUnique.mockResolvedValue(null);
     expect(await update({ name: "New" })).toEqual({
@@ -248,6 +436,9 @@ describe("updateAlert", () => {
         threshold: 500,
       }),
     });
+    // Read for the close gate, never answered: the stored row has it set.
+    expect(current().pageDeliveredAt).not.toBeNull();
+    expect(r.ok && r.data).not.toHaveProperty("pageDeliveredAt");
     expect(tx.alert.updateMany).not.toHaveBeenCalled();
     expect(root.auditLog.create).not.toHaveBeenCalled();
   });
@@ -312,6 +503,7 @@ describe("updateAlert", () => {
         reason: "edited",
         actorUserId: "u7",
         at: expect.any(String),
+        targets: { slack: "" },
       });
       // The marker is the last write before the commit: neither lands without the other.
       expect(order.slice(-3)).toEqual(["write", "commit", "audit"]);
@@ -352,6 +544,35 @@ describe("updateAlert", () => {
         pageCleared: false,
       });
       expect(current().pendingClose).toEqual(first);
+    });
+
+    it("leaves none for a page that never reached Slack, though the page is still cleared", async () => {
+      mockAccess();
+      // Still retrying against Slack when the edit lands: the job is then dropped as
+      // superseded, so an [OK] would close an [ALERT] the channel never saw.
+      store.set("alert-1", row({ pageDeliveredAt: null }));
+
+      expect(await update({ threshold: 999 })).toMatchObject({
+        stateReset: true,
+        pageCleared: true,
+      });
+      expect(current().pendingClose).toBeNull();
+      expect(current().pageDeliveredAt).toBeNull();
+      // Read under the lock with the rest of the state it decides from.
+      expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({ pageDeliveredAt: true });
+    });
+
+    it("leaves one while a renotify retries, since an earlier page of the breach was seen", async () => {
+      mockAccess();
+      // The renotify re-stamped `alertedAt` and has not been delivered, but the
+      // breach's first page was: the channel has an [ALERT] open.
+      store.set(
+        "alert-1",
+        row({ alertedAt: new Date("2026-08-12T11:00:00.000Z"), pageDeliveredAt: T0 }),
+      );
+
+      await update({ threshold: 999 });
+      expect(current().pendingClose).toMatchObject({ reason: "edited" });
     });
 
     it("does not overwrite a marker still standing beside a page raised since", async () => {
@@ -430,6 +651,92 @@ describe("updateAlert", () => {
         changed: ["measure", "aggregation", "filters"],
       });
       expect(current().measure).toBe("unique_user_ids");
+    });
+  });
+
+  describe("the merged condition, not the patch alone, is what must be able to fire and clear", () => {
+    it("refuses a threshold-only edit below zero on the stored latency measure", async () => {
+      mockAccess();
+      expect(await update({ threshold: -5 })).toEqual({
+        ok: false,
+        status: 400,
+        error: "Threshold must be zero or more: latency can never be negative",
+      });
+      expect(tx.alert.updateMany).not.toHaveBeenCalled();
+      expect(current().threshold).toBe(500);
+    });
+
+    it("renames a rule stored with a negative threshold when the PATCH repeats its condition, as the form does", async () => {
+      mockAccess();
+      // Stored as the Decimal the column reads back, compared as the number the patch carries.
+      store.set("alert-1", { ...row(), threshold: new Prisma.Decimal(-5) });
+      expect(
+        await update({
+          name: "Renamed",
+          view: "SPANS",
+          measure: "latency",
+          thresholdOperator: ">",
+          threshold: -5,
+        }),
+      ).toMatchObject({ ok: true, changed: ["name"] });
+      expect(current().name).toBe("Renamed");
+    });
+
+    it("refuses a PATCH that moves a stored negative threshold to another negative one", async () => {
+      mockAccess();
+      store.set("alert-1", row({ threshold: -5 }));
+      expect(await update({ threshold: -6, name: "Renamed" })).toEqual({
+        ok: false,
+        status: 400,
+        error: "Threshold must be zero or more: latency can never be negative",
+      });
+      expect(tx.alert.updateMany).not.toHaveBeenCalled();
+      expect(current()).toMatchObject({ name: baseRow.name, threshold: -5 });
+    });
+
+    it("refuses a measure-only edit on a rule stored with a negative threshold, naming the new measure", async () => {
+      mockAccess();
+      store.set("alert-1", row({ threshold: -5 }));
+      expect(await update({ measure: "cost" })).toEqual({
+        ok: false,
+        status: 400,
+        error: "Threshold must be zero or more: cost can never be negative",
+      });
+      expect(tx.alert.updateMany).not.toHaveBeenCalled();
+      expect(current()).toMatchObject({ measure: "latency", threshold: -5 });
+    });
+
+    it("refuses an operator-only edit to `>=` against the stored zero threshold", async () => {
+      mockAccess();
+      // Stored as the Decimal the column reads back, which is not `=== 0`.
+      store.set("alert-1", { ...row(), threshold: new Prisma.Decimal(0) });
+      expect(await update({ thresholdOperator: ">=" })).toEqual({
+        ok: false,
+        status: 400,
+        error: "This alert would fire on every window with data: latency can never be negative",
+      });
+      expect(tx.alert.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("still renames and pauses a rule stored with a negative threshold, since neither touches its condition", async () => {
+      mockAccess();
+      store.set("alert-1", row({ threshold: -5 }));
+      expect(await update({ name: "Renamed" })).toMatchObject({ ok: true, changed: ["name"] });
+      expect(await setStatus("PAUSED")).toMatchObject({ ok: true, changed: ["status"] });
+      expect(current()).toMatchObject({ name: "Renamed", status: "PAUSED", threshold: -5 });
+    });
+
+    it("renames a stored `< -5` NOTIFY rule and accepts a threshold-only edit onto `< 0`", async () => {
+      mockAccess();
+      store.set("alert-1", row({ thresholdOperator: "<", threshold: -5, noDataMode: "NOTIFY" }));
+      expect(await update({ name: "Renamed" })).toMatchObject({ ok: true, changed: ["name"] });
+      expect(await update({ threshold: 0 })).toMatchObject({ ok: true, changed: ["threshold"] });
+      expect(current()).toMatchObject({
+        name: "Renamed",
+        thresholdOperator: "<",
+        threshold: 0,
+        noDataMode: "NOTIFY",
+      });
     });
   });
 
@@ -603,6 +910,7 @@ describe("setAlertStatus", () => {
     expect(stored.status).toBe("ACTIVE");
     expect(stored.severity).toBe("UNKNOWN");
     expect(stored.alertedAt).toBeNull();
+    expect(stored.pageDeliveredAt).toBeNull();
     expect(stored.lastClaimedAt).toBeNull();
     expect(tx.alert.updateMany.mock.calls[0][0].where).toEqual({
       id: "alert-1",
@@ -613,6 +921,15 @@ describe("setAlertStatus", () => {
     expect(stored.pendingClose).toMatchObject({ reason: "resumed", actorUserId: "u1" });
     // Read under the same row lock an edit takes, for the same reason.
     expect(order[0]).toBe("lock");
+  });
+
+  it("leaves no close when it resumes a rule whose page never reached Slack", async () => {
+    mockAccess();
+    store.set("alert-1", row({ status: "PAUSED", pageDeliveredAt: null }));
+
+    expect(await setStatus("ACTIVE")).toMatchObject({ stateReset: true, pageCleared: true });
+    expect(current().pendingClose).toBeNull();
+    expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({ pageDeliveredAt: true });
   });
 
   it("leaves no close when it pauses, or resumes a rule that held no page", async () => {
@@ -639,10 +956,17 @@ describe("setAlertStatus", () => {
 
   it("answers the status it already has with 200 and an empty changed, writing nothing", async () => {
     mockAccess();
-    expect(await setStatus("ACTIVE")).toMatchObject({ ok: true, changed: [], stateReset: false });
+    const active = await setStatus("ACTIVE");
+    expect(active).toMatchObject({ ok: true, changed: [], stateReset: false });
     expect(current()).toEqual(baseRow);
     store.set("alert-1", row({ status: "PAUSED" }));
-    expect(await setStatus("PAUSED")).toMatchObject({ ok: true, changed: [] });
+    const paused = await setStatus("PAUSED");
+    expect(paused).toMatchObject({ ok: true, changed: [] });
+    // Read for the close gate, never answered: the stored row has it set.
+    expect(baseRow.pageDeliveredAt).not.toBeNull();
+    for (const r of [active, paused]) {
+      expect(r.ok && r.data).not.toHaveProperty("pageDeliveredAt");
+    }
     expect(tx.alert.updateMany).not.toHaveBeenCalled();
     expect(root.auditLog.create).not.toHaveBeenCalled();
   });
@@ -755,9 +1079,33 @@ describe("deleteAlert", () => {
           name: "P95 latency",
           reason: "the rule was replaced by a detector",
           pageCleared: true,
+          slackEnabled: true,
         },
       }),
     });
+  });
+
+  it("keeps only the final email route fingerprint for a close already taken by a worker", async () => {
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    mockAccess();
+    const email = "oncall@example.com";
+    store.set(
+      "alert-1",
+      row({
+        severity: "UNKNOWN",
+        alertedAt: null,
+        pageDeliveredAt: null,
+        pendingClose: null,
+        emailRecipient: email,
+        slackEnabled: false,
+      }),
+    );
+    await remove();
+    expect(postDeletedAlertClose).not.toHaveBeenCalled();
+    const { summary } = root.auditLog.create.mock.lastCall![0].data;
+    expect(summary.slackEnabled).toBe(false);
+    expect(summary.emailRoute).toBe(deletedAlertEmailFingerprint("alert-1", email));
+    expect(JSON.stringify(summary)).not.toContain(email);
   });
 
   it("reports no page when none was open, and 404s a second delete of the same id", async () => {
@@ -777,6 +1125,7 @@ describe("deleteAlert", () => {
         alertId: "alert-1",
         name: "P95 latency",
         actorName: "Ada",
+        targets: { slack: "" },
       });
       // The channel's readers need not have access to the project, so the address
       // the app would fall back to is not even selected.
@@ -812,12 +1161,27 @@ describe("deleteAlert", () => {
         row({
           severity: "UNKNOWN",
           alertedAt: null,
+          // The edit's reset cleared it; the edit checked it before leaving the marker.
+          pageDeliveredAt: null,
           pendingClose: { reason: "edited", actorUserId: "u1", at: T0.toISOString() },
         }),
       );
       // The edit already discarded the page, so this delete reports none of its own.
       expect(await remove()).toMatchObject({ ok: true, pageCleared: false });
       expect(postDeletedAlertClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends nothing for a page that never reached Slack, though the page is still cleared", async () => {
+      mockAccess();
+      // Still retrying when the rule is deleted: the job then stops on alert-deleted,
+      // so an [OK] would close an [ALERT] the channel never saw.
+      store.set("alert-1", row({ pageDeliveredAt: null }));
+
+      expect(await remove()).toMatchObject({ ok: true, pageCleared: true });
+      expect(postDeletedAlertClose).not.toHaveBeenCalled();
+      expect(store.has("alert-1")).toBe(false);
+      // Read under the lock with the rest of the state it decides from.
+      expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({ pageDeliveredAt: true });
     });
 
     it("sends nothing when no page was open and no close was waiting", async () => {
