@@ -1,5 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import type { ConnectionOptions } from "node:tls";
+import { Agent } from "undici";
 import { EMBEDDING_MODEL, EMBEDDING_TIMEOUT_MS, GEMINI_EMBEDDING_MODEL } from "./config.js";
 import type { SignalsBackend } from "./backend-client.js";
 
@@ -48,7 +50,7 @@ const MAX_RETRIES = 2;
 export async function embedTexts(
   texts: string[],
   apiKey: string,
-  opts: { baseUrl?: string; model?: string; timeoutMs?: number } = {},
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number; dispatcher?: Agent } = {},
 ): Promise<EmbeddingResult> {
   const vectors: number[][] = [];
   let inputTokens = 0;
@@ -70,9 +72,6 @@ export async function embedWithTarget(
   target: SignalEmbeddingTarget,
   backend: Pick<SignalsBackend, "embedLocal">,
 ): Promise<AttributedEmbeddingResult> {
-  if (target.kind !== "local" && target.isByok && target.baseUrl) {
-    await assertPublicEmbeddingBaseUrl(target.baseUrl);
-  }
   if (target.kind === "local") {
     if (!backend.embedLocal) {
       throw new Error("local Sentence Transformer embedder is not wired on backend");
@@ -93,24 +92,76 @@ export async function embedWithTarget(
       isByok: false,
     };
   }
-  if (target.kind === "gemini") {
-    const model = target.model ?? GEMINI_EMBEDDING_MODEL;
-    const res = await embedGeminiTexts(texts, target.apiKey, {
+  const dispatcher =
+    target.isByok && target.baseUrl
+      ? await createPublicEmbeddingDispatcher(target.baseUrl)
+      : undefined;
+  try {
+    if (target.kind === "gemini") {
+      const model = target.model ?? GEMINI_EMBEDDING_MODEL;
+      const res = await embedGeminiTexts(texts, target.apiKey, {
+        baseUrl: target.baseUrl,
+        model,
+        dispatcher,
+      });
+      return { ...res, model, provider: target.provider, isByok: target.isByok };
+    }
+    const model = target.model ?? EMBEDDING_MODEL;
+    const res = await embedTexts(texts, target.apiKey, {
       baseUrl: target.baseUrl,
       model,
+      dispatcher,
     });
     return { ...res, model, provider: target.provider, isByok: target.isByok };
+  } finally {
+    if (dispatcher) await dispatcher.close();
   }
-  const model = target.model ?? EMBEDDING_MODEL;
-  const res = await embedTexts(texts, target.apiKey, {
-    baseUrl: target.baseUrl,
-    model,
-  });
-  return { ...res, model, provider: target.provider, isByok: target.isByok };
 }
 
 /** Reject workspace-controlled embedding endpoints that can reach private infrastructure. */
 export async function assertPublicEmbeddingBaseUrl(rawUrl: string): Promise<void> {
+  await resolvePublicEmbeddingBaseUrl(rawUrl);
+}
+
+/** Resolve and validate the endpoint once, then pin that DNS result for fetch. */
+export async function createPublicEmbeddingDispatcher(rawUrl: string): Promise<Agent> {
+  const { hostname, addresses } = await resolvePublicEmbeddingBaseUrl(rawUrl);
+  return new Agent({ connect: { lookup: createPinnedEmbeddingLookup(hostname, addresses) } });
+}
+
+export function createPinnedEmbeddingLookup(
+  expectedHostname: string,
+  addresses: { address: string; family: number }[],
+): NonNullable<ConnectionOptions["lookup"]> {
+  return (hostname, options, callback) => {
+    if (hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
+      const error = Object.assign(new Error("unexpected embedding endpoint hostname"), {
+        code: "ENOTFOUND",
+      });
+      callback(error, "", 0);
+      return;
+    }
+    const matches = options.family
+      ? addresses.filter((entry) => entry.family === options.family)
+      : addresses;
+    if (matches.length === 0) {
+      const error = Object.assign(new Error("no validated address for requested family"), {
+        code: "ENOTFOUND",
+      });
+      callback(error, "", 0);
+      return;
+    }
+    if (options.all) {
+      callback(null, matches);
+    } else {
+      callback(null, matches[0]!.address, matches[0]!.family);
+    }
+  };
+}
+
+async function resolvePublicEmbeddingBaseUrl(
+  rawUrl: string,
+): Promise<{ hostname: string; addresses: { address: string; family: number }[] }> {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -128,12 +179,14 @@ export async function assertPublicEmbeddingBaseUrl(rawUrl: string): Promise<void
   ) {
     throw new Error("BYOK embedding base URL must use a public HTTP(S) host");
   }
-  const addresses = isIP(url.hostname)
-    ? [{ address: url.hostname }]
-    : await lookup(url.hostname, { all: true, verbatim: true });
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(hostname)
+    ? [{ address: hostname, family: isIP(hostname) }]
+    : await lookup(hostname, { all: true, verbatim: true });
   if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) {
     throw new Error("BYOK embedding base URL resolved to a non-public address");
   }
+  return { hostname, addresses };
 }
 
 function isPublicAddress(address: string): boolean {
@@ -168,7 +221,7 @@ function isPublicAddress(address: string): boolean {
 export async function embedGeminiTexts(
   texts: string[],
   apiKey: string,
-  opts: { baseUrl?: string; model?: string; timeoutMs?: number } = {},
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number; dispatcher?: Agent } = {},
 ): Promise<EmbeddingResult> {
   const vectors: number[][] = [];
   for (let i = 0; i < texts.length; i += MAX_BATCH) {
@@ -184,6 +237,7 @@ async function fetchWithRetries(
   init: RequestInit,
   model: string,
   timeoutMs: number,
+  dispatcher?: Agent,
 ): Promise<string> {
   for (let attempt = 0; ; attempt++) {
     const controller = new AbortController();
@@ -192,7 +246,12 @@ async function fetchWithRetries(
     let response: Response;
     let text: string;
     try {
-      response = await fetch(url, { ...init, redirect: "error", signal: controller.signal });
+      response = await fetch(url, {
+        ...init,
+        dispatcher,
+        redirect: "error",
+        signal: controller.signal,
+      } as RequestInit & { dispatcher?: Agent });
       text = await response.text();
     } catch (err) {
       throw new Error(
@@ -215,7 +274,7 @@ async function fetchWithRetries(
 async function embedBatch(
   input: string[],
   apiKey: string,
-  opts: { baseUrl?: string; model?: string; timeoutMs?: number },
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number; dispatcher?: Agent },
 ): Promise<EmbeddingResult> {
   const model = opts.model ?? EMBEDDING_MODEL;
   const url = `${(opts.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "")}/embeddings`;
@@ -226,6 +285,7 @@ async function embedBatch(
     { method: "POST", headers, body: JSON.stringify({ model, input }) },
     model,
     opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS,
+    opts.dispatcher,
   );
   return parseEmbeddings(text, input.length);
 }
@@ -233,7 +293,7 @@ async function embedBatch(
 async function embedGeminiBatch(
   input: string[],
   apiKey: string,
-  opts: { baseUrl?: string; model?: string; timeoutMs?: number },
+  opts: { baseUrl?: string; model?: string; timeoutMs?: number; dispatcher?: Agent },
 ): Promise<EmbeddingResult> {
   const model = (opts.model ?? GEMINI_EMBEDDING_MODEL).replace(/^models\//, "");
   const root = (opts.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta")
@@ -253,6 +313,7 @@ async function embedGeminiBatch(
     },
     model,
     opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS,
+    opts.dispatcher,
   );
   const parsed = JSON.parse(text) as { embeddings?: { values?: unknown }[] };
   const rows = parsed.embeddings ?? [];
