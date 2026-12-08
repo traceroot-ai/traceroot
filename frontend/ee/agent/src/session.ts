@@ -141,7 +141,7 @@ function boundedOutcome(meta: Record<string, unknown>): string {
  * A row whose result is absent or truncated cannot claim an outcome it does
  * not know: it reports the call's error flag and says the result is missing.
  * The exception is a tool whose output is never stored (a read, a shell
- * command): the call did return, and it is reported as having returned.
+ * command): unless the call is flagged as an error, it is reported as returned.
  */
 function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   const isError = meta.isError === true;
@@ -154,9 +154,10 @@ function toolOutcome(meta: Record<string, unknown>): Record<string, unknown> {
   }
   const result = isTruncatedMarker(meta.result) ? undefined : asRecord(meta.result);
   if (result === undefined) {
-    // Reported as unknown, such a call reads as one that returned nothing, and
-    // the rebuilt agent disowns the answer it based on it. Not "completed":
-    // most tools return a failure as text, so no error flag is not a success.
+    // A call whose output is never stored. Reported as unknown, it reads as one
+    // that returned nothing, and the rebuilt agent disowns the answer it based
+    // on it. Not "completed": most tools return a failure as text, so no error
+    // flag is not a success.
     if (meta.withheld === "not-allowlisted" && !isError) {
       return {
         status: "returned",
