@@ -28,6 +28,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   verifyInternalSecret: (...args: unknown[]) => verifyInternalSecretMock(...args),
 }));
 
+import { prisma } from "@traceroot/core";
 import { PATCH } from "./route";
 
 const params = { params: Promise.resolve({ id: "loop-1" }) };
@@ -91,6 +92,7 @@ describe("PATCH /api/internal/write/loops/[id]/status", () => {
       action,
       provenance: { transport: "agent", agentSessionId: "as1" },
     });
+    expect(getPublicLoopMock).toHaveBeenCalledWith(prisma, "p1", "loop-1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       updated: true,
