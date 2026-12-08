@@ -293,6 +293,27 @@ class TestTransformOtelToClickhouse:
         assert spans[0]["input"] == "hello"
         assert spans[0]["output"] == "world"
 
+    def test_root_span_list_input_output_is_serialized_once(self):
+        """The trace shares its root span's JSON text, which can be many times the list's size."""
+        values = {"arrayValue": {"values": [{"stringValue": "a"}, {"stringValue": "b"}]}}
+        payload = make_otel_payload(
+            [
+                make_span(
+                    "aa" * 16,
+                    "bb" * 8,
+                    attributes=[
+                        {"key": "input.value", "value": values},
+                        {"key": "output.value", "value": values},
+                    ],
+                )
+            ]
+        )
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert spans[0]["input"] == spans[0]["output"] == '["a", "b"]'
+        assert traces[0]["input"] is spans[0]["input"]
+        assert traces[0]["output"] is spans[0]["output"]
+
     def test_user_session_from_root_span(self):
         trace_hex = "aa" * 16
         span_hex = "bb" * 8

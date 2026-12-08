@@ -1438,17 +1438,9 @@ def transform_otel_to_clickhouse(
 
                     # Root span input/output becomes trace input/output
                     if span_input is not None:
-                        traces[trace_id]["input"] = (
-                            json.dumps(span_input)
-                            if not isinstance(span_input, str)
-                            else span_input
-                        )
+                        traces[trace_id]["input"] = span_record["input"]
                     if span_output is not None:
-                        traces[trace_id]["output"] = (
-                            json.dumps(span_output)
-                            if not isinstance(span_output, str)
-                            else span_output
-                        )
+                        traces[trace_id]["output"] = span_record["output"]
 
     # Correct eager trace names: the first span processed may not be the shallowest.
     # Apply the best candidate (shortest ids_path) found across all spans in this batch.
