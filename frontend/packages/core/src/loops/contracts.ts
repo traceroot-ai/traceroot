@@ -159,6 +159,12 @@ export const loopStatusActionSchema = z.object({
   action: z.enum(["pause", "resume"], 'action must be "pause" or "resume"'),
 });
 
+// "paused_by_system" is the scheduler's verdict, not something a caller sets.
+const LOOP_STATUS_ACTIONS = { active: "resume", paused: "pause" } as const;
+export const loopStatusToActionSchema = z
+  .enum(["active", "paused"], 'status must be "active" or "paused"')
+  .transform((status) => LOOP_STATUS_ACTIONS[status]);
+
 // ---------------------------------------------------------------------------
 // Findings: agent service → worker → signals round
 // ---------------------------------------------------------------------------
