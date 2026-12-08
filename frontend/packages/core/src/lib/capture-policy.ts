@@ -33,8 +33,8 @@ const SECRET_NAME =
 // result always is; an earlier version stopped at the opening quote and let
 // `PASSWORD="…"` through.
 // An already-redacted value comes first, so it is matched whole and left alone
-// rather than redacted again (which would drop its quotes and break the JSON
-// the key walk just re-encoded).
+// rather than redacted again if free text or unparseable JSON passes through
+// more than once.
 const SECRET_VALUE = `(?:\\[REDACTED\\]|"[^"]*"|'[^']*'|[^\\s"',}]+)`;
 
 /** The marker every redaction — text-pattern or key-aware — replaces a secret with. */
@@ -158,6 +158,7 @@ function toText(value: unknown): string {
  * object or array goes through the text patterns as before.
  */
 function redactText(text: string, options: RedactOptions = {}): string {
+  if (text === REDACTED) return text;
   const trimmed = text.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     let parsed: unknown;
@@ -169,7 +170,7 @@ function redactText(text: string, options: RedactOptions = {}): string {
     if (parsed !== null && typeof parsed === "object") {
       const redacted = safeRedactStructured(parsed, options);
       if (redacted === REDACTED) return REDACTED;
-      return redactSecrets(redacted === parsed ? text : JSON.stringify(redacted), options.tally);
+      return redacted === parsed ? text : JSON.stringify(redacted);
     }
   }
   return redactSecrets(text, options.tally);
@@ -232,6 +233,13 @@ function redactTableCells(
   return changed ? { ...table, rows: redactedRows } : table;
 }
 
+/** Credential name carried by a `{key, value}` attribute-list entry, if any. */
+function credentialPairKey(object: Record<string, unknown>): string | undefined {
+  return typeof object.key === "string" && "value" in object && CREDENTIAL_KEY.test(object.key)
+    ? object.key
+    : undefined;
+}
+
 /**
  * Key-aware redaction for a structured value (a tool result that is an object
  * or array): a credential-shaped KEY blanks its whole value whatever the type
@@ -259,10 +267,7 @@ export function redactStructured(value: unknown, options: RedactOptions = {}, de
   if (value === null || typeof value !== "object") return value;
   const object = value as Record<string, unknown>;
   const source = redactTableCells(object, options);
-  const pairKey =
-    typeof source.key === "string" && "value" in source && CREDENTIAL_KEY.test(source.key)
-      ? source.key
-      : undefined;
+  const pairKey = credentialPairKey(source);
   const out: Record<string, unknown> = {};
   const redactedKeys: string[] = [];
   let changed = source !== object;
@@ -407,7 +412,7 @@ export function applyCapturePolicy(
     // A string result gets the key walk if it parses as JSON (the text
     // patterns cannot see a credential-shaped key once it is just text), and
     // the text patterns otherwise; then the cut.
-    const { text, truncated } = truncateTo(redactSecrets(redactText(input.result)), remaining);
+    const { text, truncated } = truncateTo(redactText(input.result), remaining);
     state.spentBytes += Buffer.byteLength(text, "utf8");
     return {
       args,
@@ -430,7 +435,7 @@ export function applyCapturePolicy(
     state.spentBytes += Buffer.byteLength(JSON.stringify(REDACTED), "utf8");
     return { args, result: REDACTED, outputBytes, truncated: argsTruncated, withheld: null };
   }
-  const { args: result, truncated } = capArgs(input.result, state, budget, step);
+  const { args: result, truncated } = capArgs(probe, state, budget, step);
   return {
     args,
     result: result as CapturedResult,
@@ -575,12 +580,21 @@ function capArgs(
         return { value: WITHHELD_BUDGET, exhausted: true };
       }
       spend(2); // '{' + '}'
+      const source = redactTableCells(value as Record<string, unknown>, {});
+      const pairKey = credentialPairKey(source);
       // Entries are charged smallest first, so a large field takes the cut
       // and its small siblings survive (a created resource's `details` beside
       // a long `content`); the output keeps the original key order.
-      const entries = Object.entries(value as Record<string, unknown>);
+      // Credential-shaped keys (and `{key, value}` pairs whose `key` is one)
+      // are blanked before sizing so a huge secret does not displace small
+      // siblings and empty/null values stay as they are (matching redactValue).
+      const entries = Object.entries(source);
       const bySize = entries
-        .map(([k, v], i) => ({ k, v, i, bytes: serializedBytes(v) }))
+        .map(([k, v], i) => {
+          const next =
+            CREDENTIAL_KEY.test(k) || (k === "value" && pairKey !== undefined) ? blank(v, {}) : v;
+          return { k, v: next, i, bytes: serializedBytes(next) };
+        })
         .sort((a, b) => a.bytes - b.bytes || a.i - b.i);
       const kept = new Map<string, unknown>();
       let first = true;
@@ -595,10 +609,7 @@ function capArgs(
         }
         spend(sep + keyBytes);
         first = false;
-        // A credential-shaped key is damning on its own: replace the whole
-        // value — whatever its type — rather than recursing into it. Charged
-        // like any other string leaf, via the same `cap`.
-        const capped = CREDENTIAL_KEY.test(k) ? cap(REDACTED) : cap(v);
+        const capped = cap(v);
         kept.set(k, capped.value);
         if (capped.exhausted) {
           truncated = true;
