@@ -78,8 +78,33 @@ def test_retired_spend_is_job_cost_minus_trial_costs(tmp_path):
     part = _plan(
         tmp_path, [{"task": "a", "rewards": {"reward": 1}, "cost": 0.25}], n_retries=2, job_cost=1.0
     ).partitions[0]
+    assert part.metadata["job_retired_attempt_spend"] == 0.75
     assert part.metadata["retired_attempt_spend"] == 0.75
     assert part.metadata["attempt_history"] == "unrecoverable"
+
+
+@pytest.mark.parametrize(
+    ("count_field", "warning"),
+    [
+        ({}, "Missing n_completed_trials"),
+        ({"n_completed_trials": None}, "Invalid n_completed_trials"),
+        ({"n_completed_trials": "1"}, "Invalid n_completed_trials"),
+        ({"n_completed_trials": 1.0}, "Invalid n_completed_trials"),
+        ({"n_completed_trials": True}, "Invalid n_completed_trials"),
+        ({"n_completed_trials": -1}, "Invalid n_completed_trials"),
+        ({"n_completed_trials": 0}, "Trial count mismatch"),
+    ],
+)
+def test_unverified_completed_count_leaves_retired_spend_unknown(tmp_path, count_field, warning):
+    job = read_job(write_job(tmp_path, [{"task": "a", "cost": 0.25}], job_cost=1.0))
+    job.stats.pop("n_completed_trials")
+    job.stats.update(count_field)
+
+    plan = build_plan(job)
+
+    assert any(warning in item and "spend is unknown" in item for item in plan.warnings)
+    assert plan.partitions[0].metadata["job_retired_attempt_spend"] is None
+    assert plan.partitions[0].metadata["retired_attempt_spend"] is None
 
 
 def test_missing_completed_trial_result_leaves_retired_spend_unknown(tmp_path):
