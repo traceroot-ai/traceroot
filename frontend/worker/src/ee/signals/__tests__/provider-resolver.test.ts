@@ -86,7 +86,9 @@ describe("resolveSignalChatTarget", () => {
     });
     const db = {
       modelProvider: {
-        findMany: vi.fn(async () => [{ provider: "Groq", adapter: "openrouter", config: null }]),
+        findMany: vi.fn(async () => [
+          { provider: "Groq", adapter: "openrouter", config: null, customModels: [] },
+        ]),
       },
       detector: {
         findFirst: vi.fn(async () => ({ detectionModel: "qwen/qwen3.8-27b" })),
@@ -101,6 +103,43 @@ describe("resolveSignalChatTarget", () => {
     expect(target?.model.id).toBe("qwen/qwen3.8-27b");
     expect(target?.apiKey).toBe("gsk-peer");
     expect(target?.isByok).toBe(true);
+    expect(db.modelProvider.findMany).toHaveBeenCalledWith({
+      where: { workspaceId: "ws1", enabled: true },
+      select: { provider: true, adapter: true, config: true, customModels: true },
+    });
+  });
+
+  it("uses a provider custom model and continues to system fallback after a provider scan error", async () => {
+    mocks.fetchProviderConfig.mockResolvedValueOnce({
+      adapter: "openrouter",
+      key: "custom-key",
+      baseUrl: "https://openrouter.ai/api/v1",
+      config: null,
+    });
+    const db = {
+      modelProvider: {
+        findMany: vi.fn(async () => [
+          {
+            provider: "My Router",
+            adapter: "openrouter",
+            config: null,
+            customModels: ["custom-chat-model"],
+          },
+        ]),
+      },
+    };
+    const customTarget = await resolveSignalChatTarget({ db, workspaceId: "ws1", projectId: "p1" });
+    expect(customTarget?.model.id).toBe("custom-chat-model");
+
+    vi.stubEnv("ANTHROPIC_API_KEY", "fallback-key");
+    const fallback = await resolveSignalChatTarget({
+      db: {
+        modelProvider: { findMany: vi.fn().mockRejectedValue(new Error("database unavailable")) },
+      },
+      workspaceId: "ws1",
+      projectId: "p1",
+    });
+    expect(fallback?.apiKey).toBe("fallback-key");
   });
 
   it("falls back to non-OpenAI system keys (e.g. ANTHROPIC_API_KEY)", async () => {
@@ -120,7 +159,9 @@ describe("resolveSignalEmbeddingTarget", () => {
   it("falls back to local Sentence Transformer when only Groq/chat BYOK or Anthropic exists", async () => {
     const db = {
       modelProvider: {
-        findMany: vi.fn(async () => [{ provider: "Groq", adapter: "openrouter", config: null }]),
+        findMany: vi.fn(async () => [
+          { provider: "Groq", adapter: "openrouter", config: null, customModels: [] },
+        ]),
       },
     };
     const target = await resolveSignalEmbeddingTarget(db, "ws1");
@@ -128,6 +169,16 @@ describe("resolveSignalEmbeddingTarget", () => {
       kind: "local",
       model: "sentence-transformers/all-MiniLM-L6-v2",
     });
+  });
+
+  it("falls back to local embeddings when the workspace provider scan fails", async () => {
+    const target = await resolveSignalEmbeddingTarget(
+      {
+        modelProvider: { findMany: vi.fn().mockRejectedValue(new Error("database unavailable")) },
+      },
+      "ws1",
+    );
+    expect(target.kind).toBe("local");
   });
 
   it("uses Gemini embeddings when a Google key is available without OpenAI", async () => {

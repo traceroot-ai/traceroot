@@ -153,6 +153,8 @@ export const SYSTEM_MODELS: {
     apiProtocol: "openai-responses",
     models: [
       { id: "gpt-5.5", label: "gpt-5.5" },
+      // Signals assignment uses this model for deployments with an OpenAI key.
+      { id: "gpt-5.6-luna", label: "gpt-5.6-luna" },
       { id: "gpt-6-luna", label: "gpt-6-luna" },
       { id: "gpt-5.4", label: "gpt-5.4" },
       { id: "gpt-5.4-mini", label: "gpt-5.4-mini" },

@@ -16,7 +16,8 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, model_validator
 
 from db.clickhouse.client import get_clickhouse_client
@@ -24,7 +25,41 @@ from rest.routers.internal.auth import verify_internal_secret
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/signals")
+
+class BoundedEmbeddingBodyRoute(APIRoute):
+    """Bound the embeddings body while ASGI streams it, before JSON decoding."""
+
+    def get_route_handler(self):
+        original_handler = super().get_route_handler()
+
+        async def bounded_handler(request: Request):
+            if request.url.path.endswith("/embeddings"):
+                length = request.headers.get("content-length")
+                if length is not None and int(length) > MAX_LOCAL_EMBED_BODY_BYTES:
+                    raise HTTPException(
+                        status_code=413, detail="Embedding request body is too large"
+                    )
+                receive = request._receive
+                received = 0
+
+                async def bounded_receive():
+                    nonlocal received
+                    message = await receive()
+                    if message.get("type") == "http.request":
+                        received += len(message.get("body", b""))
+                        if received > MAX_LOCAL_EMBED_BODY_BYTES:
+                            raise HTTPException(
+                                status_code=413, detail="Embedding request body is too large"
+                            )
+                    return message
+
+                request._receive = bounded_receive
+            return await original_handler(request)
+
+        return bounded_handler
+
+
+router = APIRouter(prefix="/signals", route_class=BoundedEmbeddingBodyRoute)
 
 # One assignment round takes at most 200 hits; the cap leaves room without
 # letting a caller pull a partition's whole history.
@@ -39,6 +74,8 @@ MAX_EMBEDDING_DIMS = 4096
 DEFAULT_LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MAX_LOCAL_EMBED_TEXTS = 100
 MAX_LOCAL_EMBED_CHARS = 8000
+MAX_LOCAL_EMBED_TOTAL_CHARS = 200_000
+MAX_LOCAL_EMBED_BODY_BYTES = 1_000_000
 _EMBEDDER_LOCK = threading.Lock()
 _EMBEDDERS: dict[str, Any] = {}
 
@@ -369,6 +406,27 @@ class SignalEmbeddingsPayload(BaseModel):
     texts: list[str] = Field(min_length=1, max_length=MAX_LOCAL_EMBED_TEXTS)
     model: str | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def validate_text_budget(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        texts = value.get("texts")
+        if isinstance(texts, list):
+            if len(texts) > MAX_LOCAL_EMBED_TEXTS:
+                raise ValueError(f"at most {MAX_LOCAL_EMBED_TEXTS} texts are allowed")
+            if any(not isinstance(text, str) for text in texts):
+                raise ValueError("every embedding input must be a string")
+            if any(len(text) > MAX_LOCAL_EMBED_CHARS for text in texts):
+                raise ValueError(
+                    f"each embedding input must be at most {MAX_LOCAL_EMBED_CHARS} characters"
+                )
+            if sum(map(len, texts)) > MAX_LOCAL_EMBED_TOTAL_CHARS:
+                raise ValueError(
+                    f"combined embedding inputs must be at most {MAX_LOCAL_EMBED_TOTAL_CHARS} characters"
+                )
+        return value
+
 
 @router.post("/embeddings", dependencies=[Depends(verify_internal_secret)])
 def embed_signal_texts(body: SignalEmbeddingsPayload):
@@ -378,7 +436,7 @@ def embed_signal_texts(body: SignalEmbeddingsPayload):
         or os.environ.get("SIGNALS_LOCAL_EMBEDDING_MODEL", "").strip()
         or DEFAULT_LOCAL_EMBEDDING_MODEL
     )
-    cleaned = [t[:MAX_LOCAL_EMBED_CHARS] for t in body.texts]
+    cleaned = body.texts
     try:
         embedder = _get_local_embedder(model_name)
         vectors = [[float(x) for x in vec] for vec in embedder.embed(cleaned)]

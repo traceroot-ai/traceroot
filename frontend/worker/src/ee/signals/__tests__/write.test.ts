@@ -318,6 +318,7 @@ describe("applyAssignment", () => {
         signal: { title: "T", covers: "C", excludes: "E" },
         anchorText: "material",
         anchorEmbedding: [0.1, 0.2],
+        anchorEmbeddingModel: "openai:text-embedding-3-small",
         validated: false,
       },
       NO_RCA,
@@ -335,6 +336,7 @@ describe("applyAssignment", () => {
       criteriaExcludes: "E",
       anchorText: "material",
       anchorEmbedding: [0.1, 0.2],
+      anchorEmbeddingModel: "openai:text-embedding-3-small",
       groupKey: null,
       criteriaValidated: false,
       hitCount: 1,
@@ -375,6 +377,7 @@ describe("applyAssignment", () => {
       signal: { title: "T", covers: "C", excludes: "E" },
       anchorText: "m",
       anchorEmbedding: [1],
+      anchorEmbeddingModel: "openai:text-embedding-3-small",
       validated: true,
     };
     const NOW = t("12:00:00").getTime();

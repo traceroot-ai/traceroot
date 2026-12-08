@@ -219,8 +219,32 @@ describe("chat models", () => {
       covers: "C",
       excludes: "E",
     });
-    const retryMessages = mockComplete.mock.calls[1][1].messages;
-    expect(retryMessages.at(-1).content).toContain("must call submit_signal");
+    const retryMessages = mockComplete.mock.calls[1]![1].messages as Array<{
+      role: string;
+      content: unknown;
+    }>;
+    expect(retryMessages.at(-1)?.content).toContain("must call submit_signal");
+  });
+
+  it("does not replay an unmatched malformed tool call on retry", async () => {
+    mockComplete
+      .mockResolvedValueOnce(
+        toolResponse("submit_signal", { title: 7, covers: "C", excludes: "E" }),
+      )
+      .mockResolvedValueOnce(
+        toolResponse("submit_signal", { title: "T", covers: "C", excludes: "E" }),
+      );
+    const chat = createChatModels("k", []);
+    await expect(chat.write("original user request", [])).resolves.toMatchObject({ title: "T" });
+    const retryMessages = mockComplete.mock.calls[1]![1].messages as Array<{
+      role: string;
+      content: unknown;
+    }>;
+    expect(retryMessages.filter((m) => m.role === "assistant")).toHaveLength(0);
+    expect(retryMessages.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
+      expect.stringContaining("original user request"),
+      expect.stringContaining("must call submit_signal"),
+    ]);
   });
 
   it("fails after two unusable answers, and at once on a provider error", async () => {

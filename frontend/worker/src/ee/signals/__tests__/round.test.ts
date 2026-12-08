@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockApply, mockCalculateCost } = vi.hoisted(() => ({
+const { mockApply, mockCalculateCost, mockFetchProviderConfig } = vi.hoisted(() => ({
   mockApply: vi.fn(),
   mockCalculateCost: vi.fn(),
+  mockFetchProviderConfig: vi.fn(),
 }));
 vi.mock("../write.js", () => ({ applyAssignment: mockApply }));
 vi.mock("@traceroot/core", () => ({ calculateCost: mockCalculateCost }));
+vi.mock("@traceroot/core/model-resolver", () => ({ fetchProviderConfig: mockFetchProviderConfig }));
 
 import type { AssignmentRow, SignalsBackend, WaitingHitRow } from "../backend-client.js";
 import { runAssignmentRound, type RoundDeps } from "../round.js";
@@ -95,7 +97,10 @@ function fakeDb(opts: { recorded?: string[]; detector?: unknown; current?: Curre
       ),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
-    signal: { findMany: vi.fn(async () => []) },
+    signal: {
+      findMany: vi.fn(async () => []),
+      update: vi.fn(async () => ({})),
+    },
     aIMessage: {
       createMany: vi.fn(async ({ data }: { data: Record<string, unknown>[] }) =>
         aiRows.push(...data),
@@ -212,6 +217,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("OPENAI_API_KEY", "sk-test");
   mockCalculateCost.mockResolvedValue(0.5);
+  mockFetchProviderConfig.mockResolvedValue({ key: "byok-key" });
   simulateWrites();
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -758,7 +764,7 @@ describe("runAssignmentRound", () => {
     const { backend, written } = fakeBackend([row(1)]);
     const { db, aiRows } = fakeDb();
     (db as Record<string, unknown>).modelProvider = {
-      findFirst: vi.fn(async () => ({ id: "mp-groq" })),
+      findMany: vi.fn(async () => [{ workspaceId: "ws", provider: "Groq", adapter: "openrouter" }]),
     };
     const localDeps: RoundDeps = {
       ...deps(db, backend),

@@ -392,6 +392,7 @@ describe("sweepPartitions", () => {
       expect.objectContaining({ tag: "prisma" }),
       expect.anything(),
       T0,
+      expect.any(Function),
     );
     expect(mockSweepDigests).toHaveBeenCalledWith(expect.objectContaining({ tag: "prisma" }), T0);
     expect(mockAdd).toHaveBeenCalledWith(
@@ -541,8 +542,13 @@ describe("pending copy recovery", () => {
       { projectId: "p1", detectorId: "d1" },
       expect.objectContaining({ delay: 0 }),
     );
-    expect(mockSweepRcas).not.toHaveBeenCalled();
-    expect(mockSweepDigests).not.toHaveBeenCalled();
+    expect(mockSweepRcas).toHaveBeenCalledWith(
+      expect.objectContaining({ tag: "prisma" }),
+      expect.anything(),
+      T0,
+      expect.any(Function),
+    );
+    expect(mockSweepDigests).toHaveBeenCalledWith(expect.objectContaining({ tag: "prisma" }), T0);
   });
 });
 

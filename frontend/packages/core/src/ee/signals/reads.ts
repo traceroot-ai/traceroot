@@ -610,37 +610,31 @@ export async function signalsForRuns(
   });
 }
 
-const SIGNAL_ENV_KEYS = [
-  ...new Set([
-    ...SYSTEM_MODELS.map((s) => s.envVar),
-    "GEMINI_API_KEY",
-    "GOOGLE_GENERATIVE_AI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "XAI_API_KEY",
-    "MOONSHOT_API_KEY",
-    "ZAI_API_KEY",
-    "AZURE_OPENAI_API_KEY",
-    "AWS_ACCESS_KEY_ID",
-    "SIGNALS_CHAT_API_KEY",
-    "TYPESAFE_API_KEY",
-  ]),
-];
+const SIGNAL_ENV_KEYS = [...new Set([...SYSTEM_MODELS.map((s) => s.envVar), "TYPESAFE_API_KEY"])];
 
 /**
  * Whether the deployment environment has at least one LLM key configured that
  * signal assignment can run on (OpenAI, Anthropic, Gemini, OpenRouter, etc.).
  */
 export function signalsKeyConfigured(env: Record<string, string | undefined> = process.env) {
-  return SIGNAL_ENV_KEYS.some((k) => Boolean(env[k]?.trim()));
+  const explicitChat = Boolean(
+    env.SIGNALS_CHAT_MODEL?.trim() &&
+    (env.SIGNALS_CHAT_API_KEY?.trim() || env.SIGNALS_CHAT_PROVIDER?.trim()),
+  );
+  return explicitChat || SIGNAL_ENV_KEYS.some((k) => Boolean(env[k]?.trim()));
 }
 
 type ProviderLookupDb = {
   modelProvider?: {
     findFirst(args: {
-      where: { workspaceId: string; enabled: boolean };
-      select: { id: true };
-    }): Promise<{ id: string } | null>;
+      where: {
+        workspaceId: string;
+        enabled: boolean;
+        adapter: { not: string };
+        keyCipher: { not: string };
+      };
+      select: { id: true; adapter: true; keyCipher: true };
+    }): Promise<{ id: string; adapter: string; keyCipher: string } | null>;
   };
 };
 
@@ -655,11 +649,19 @@ export async function signalsGroupingConfigured(
 ): Promise<boolean> {
   if (signalsKeyConfigured(env)) return true;
   if (!db.modelProvider) return false;
-  const row = await db.modelProvider.findFirst({
-    where: { workspaceId, enabled: true },
-    select: { id: true },
-  });
-  return row !== null;
+  try {
+    const row = await db.modelProvider.findFirst({
+      where: { workspaceId, enabled: true, adapter: { not: "typesafe" }, keyCipher: { not: "" } },
+      select: { id: true, adapter: true, keyCipher: true },
+    });
+    return Boolean(row?.keyCipher.trim());
+  } catch (error) {
+    console.warn(
+      `[Signals] provider availability lookup failed for workspace ${workspaceId}`,
+      error,
+    );
+    return false;
+  }
 }
 
 /**

@@ -28,8 +28,10 @@ export interface SignalChatLookupDb {
   modelProvider?: {
     findMany(args: {
       where: { workspaceId: string; enabled: boolean };
-      select: { provider: true; adapter: true; config: true };
-    }): Promise<Array<{ provider: string; adapter: string; config: unknown }>>;
+      select: { provider: true; adapter: true; config: true; customModels: true };
+    }): Promise<
+      Array<{ provider: string; adapter: string; config: unknown; customModels: string[] }>
+    >;
   };
   detector?: {
     findFirst(args: {
@@ -65,9 +67,11 @@ const SYSTEM_ASSIGN_MODELS: Partial<Record<string, string>> = {
   google: "gemini-2.5-flash",
 };
 
-function firstConfiguredModel(config: unknown): string | null {
-  if (!config || typeof config !== "object") return null;
-  const obj = config as Record<string, unknown>;
+function firstConfiguredModel(
+  config: unknown,
+  customModels: readonly string[] = [],
+): string | null {
+  const obj = config && typeof config === "object" ? (config as Record<string, unknown>) : {};
   if (typeof obj.defaultModel === "string" && obj.defaultModel.trim()) {
     return obj.defaultModel.trim();
   }
@@ -76,6 +80,7 @@ function firstConfiguredModel(config: unknown): string | null {
       if (typeof item === "string" && item.trim()) return item.trim();
     }
   }
+  for (const item of customModels) if (item.trim()) return item.trim();
   return null;
 }
 
@@ -133,8 +138,15 @@ export async function resolveSignalChatTarget(
     return { model, apiKey: envKey, isByok: false };
   }
   if (envModel && envProvider) {
-    const byok = await resolveByokTarget(workspaceId, envProvider, envModel);
-    if (byok) return byok;
+    try {
+      const byok = await resolveByokTarget(workspaceId, envProvider, envModel);
+      if (byok) return byok;
+    } catch (error) {
+      console.warn(
+        "[Signals] explicit workspace chat provider lookup failed; trying fallbacks",
+        error,
+      );
+    }
   }
 
   // 2. Detector's own BYOK provider (e.g. Groq / OpenRouter / Anthropic / Gemini)
@@ -170,26 +182,47 @@ export async function resolveSignalChatTarget(
 
   // 5. Any enabled workspace BYOK provider with a resolvable model ID
   if (db?.modelProvider) {
-    const rows = await db.modelProvider.findMany({
-      where: { workspaceId, enabled: true },
-      select: { provider: true, adapter: true, config: true },
-    });
+    // A transient workspace-provider lookup must not prevent system env keys
+    // later in the resolver from serving this job.
+    let rows: Awaited<ReturnType<NonNullable<SignalChatLookupDb["modelProvider"]>["findMany"]>> =
+      [];
+    try {
+      rows = await db.modelProvider.findMany({
+        where: { workspaceId, enabled: true },
+        select: { provider: true, adapter: true, config: true, customModels: true },
+      });
+    } catch (error) {
+      console.warn(
+        "[Signals] workspace chat provider lookup failed; trying system providers",
+        error,
+      );
+    }
     for (const row of rows) {
-      if (isDecisionAdapter(row.adapter)) continue;
-      let modelId = firstConfiguredModel(row.config) ?? adapterFallbackModel(row.adapter);
-      if (!modelId && db.detector) {
-        const peer = await db.detector.findFirst({
-          where: {
-            projectId,
-            detectionProvider: row.provider,
-            detectionModel: { not: null },
-          },
-          select: { detectionModel: true },
-        });
-        modelId = peer?.detectionModel ?? null;
+      try {
+        if (isDecisionAdapter(row.adapter)) continue;
+        const modelId =
+          firstConfiguredModel(row.config, row.customModels) ??
+          adapterFallbackModel(row.adapter) ??
+          (db.detector
+            ? ((
+                await db.detector.findFirst({
+                  where: {
+                    projectId,
+                    detectionProvider: row.provider,
+                    detectionModel: { not: null },
+                  },
+                  select: { detectionModel: true },
+                })
+              )?.detectionModel ?? null)
+            : null);
+        const target = await resolveByokTarget(workspaceId, row.provider, modelId);
+        if (target) return target;
+      } catch (error) {
+        console.warn(
+          `[Signals] provider ${row.provider} could not be resolved; trying fallbacks`,
+          error,
+        );
       }
-      const target = await resolveByokTarget(workspaceId, row.provider, modelId);
-      if (target) return target;
     }
   }
 
@@ -198,8 +231,10 @@ export async function resolveSignalChatTarget(
     const sys = SYSTEM_MODELS.find((s) => s.piAIProvider === adapter);
     if (!sys || sys.models.length === 0) continue;
     const preferredId = SYSTEM_ASSIGN_MODELS[sys.piAIProvider];
-    const modelId =
-      preferredId && sys.models.some((m) => m.id === preferredId) ? preferredId : sys.models[0].id;
+    // Never silently change the model chosen for assignment. A configured
+    // provider with no supported assignment model is skipped.
+    if (preferredId && !sys.models.some((m) => m.id === preferredId)) continue;
+    const modelId = preferredId ?? sys.models[0].id;
     const envVarKey = process.env[sys.envVar]?.trim() || getEnvApiKey(sys.piAIProvider);
     if (envVarKey) {
       return { model: resolvePiModel(modelId, null), apiKey: envVarKey, isByok: false };
@@ -266,36 +301,54 @@ export async function resolveSignalEmbeddingTarget(
 
   // 4. Native workspace OpenAI / Google BYOK rows (chat-only proxies like Groq are skipped -> local)
   if (db?.modelProvider) {
-    const rows = await db.modelProvider.findMany({
-      where: { workspaceId, enabled: true },
-      select: { provider: true, adapter: true, config: true },
-    });
+    let rows: Awaited<ReturnType<NonNullable<SignalChatLookupDb["modelProvider"]>["findMany"]>> =
+      [];
+    try {
+      rows = await db.modelProvider.findMany({
+        where: { workspaceId, enabled: true },
+        select: { provider: true, adapter: true, config: true, customModels: true },
+      });
+    } catch (error) {
+      // Workspace embeddings are optional; a database outage falls back to the
+      // local embedder rather than preventing signal assignment.
+      console.warn(
+        "[Signals] workspace embedding provider lookup failed; using local embeddings",
+        error,
+      );
+    }
     for (const row of rows) {
-      if (row.adapter === LLMAdapter.OPENAI) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) {
-          return {
-            kind: "openai",
-            apiKey: cfg.key,
-            baseUrl: cfg.baseUrl ?? undefined,
-            model: explicitModel || EMBEDDING_MODEL,
-            provider: row.provider,
-            isByok: true,
-          };
+      try {
+        if (row.adapter === LLMAdapter.OPENAI) {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) {
+            return {
+              kind: "openai",
+              apiKey: cfg.key,
+              baseUrl: cfg.baseUrl ?? undefined,
+              model: explicitModel || EMBEDDING_MODEL,
+              provider: row.provider,
+              isByok: true,
+            };
+          }
         }
-      }
-      if (row.adapter === LLMAdapter.GOOGLE) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) {
-          return {
-            kind: "gemini",
-            apiKey: cfg.key,
-            baseUrl: cfg.baseUrl ?? undefined,
-            model: explicitModel || GEMINI_EMBEDDING_MODEL,
-            provider: row.provider,
-            isByok: true,
-          };
+        if (row.adapter === LLMAdapter.GOOGLE) {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) {
+            return {
+              kind: "gemini",
+              apiKey: cfg.key,
+              baseUrl: cfg.baseUrl ?? undefined,
+              model: explicitModel || GEMINI_EMBEDDING_MODEL,
+              provider: row.provider,
+              isByok: true,
+            };
+          }
         }
+      } catch (error) {
+        console.warn(
+          `[Signals] embedding provider ${row.provider} could not be resolved; using local embeddings`,
+          error,
+        );
       }
     }
   }

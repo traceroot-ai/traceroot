@@ -199,7 +199,9 @@ export function createChatModels(
         const parsed = toolCall ? parse(toolCall.arguments as Record<string, unknown>) : null;
         if (parsed !== null) return parsed;
         lastError = toolCall ? "malformed tool arguments" : "no tool call";
-        messages.push(response);
+        // The response may contain toolUse blocks without a matching toolResult.
+        // Do not replay that invalid pair on the repair attempt; the original
+        // user request remains in history and the correction is appended below.
         messages.push({
           role: "user",
           content: `You must call ${tool.name} with every field filled in. Do not respond with text.`,

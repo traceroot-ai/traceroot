@@ -60,7 +60,7 @@ ${list}
 
 Trace ID: ${traceId}
 
-First call download_traces for this trace ID and wait for it to finish before reading trace files; then inspect spans.jsonl with read or bash (jq/grep). Avoid calling list_findings unless cross-trace context is needed. Analyze each hit separately: hits on one trace can have unrelated causes. If two hits share one root cause, say so in both sections. If the trace does not show enough to explain a hit, write "Insufficient evidence" as its root cause instead of guessing.
+First call download_traces for this trace ID. Use its digest first; read spans.jsonl with read or bash only when a specific detail needed to establish the cause is missing from the digest. Avoid calling list_findings unless cross-trace context is needed. Analyze each hit separately: hits on one trace can have unrelated causes. If two hits share one root cause, say so in both sections. If the trace does not show enough to explain a hit, write "Insufficient evidence" as its root cause instead of guessing.
 ${githubNote}
 
 Output one section per hit, in the order above:
@@ -149,7 +149,7 @@ ${findingsList}
 
 Trace ID: ${params.traceId}
 
-First call download_traces for this trace ID and wait for it to finish before reading trace files; then inspect spans.jsonl with read or bash (jq/grep). Identify the root cause${params.findings.length > 1 ? " shared across these findings" : ""}.
+First call download_traces for this trace ID. Use its digest first; read spans.jsonl with read or bash only if a specific detail needed to establish the cause is missing. Identify the root cause${params.findings.length > 1 ? " shared across these findings" : ""}.
 ${githubNote}
 
 Output your findings in this format:

@@ -147,6 +147,7 @@ describe("compactMessagesForBudget", () => {
     const totalEstimated =
       Math.ceil(systemPrompt.length / 2.75) +
       estimateToolSchemaTokens(tools) +
+      32 +
       compacted.reduce((acc, m) => acc + estimateMessageTokens(m), 0);
 
     expect(totalEstimated).toBeLessThanOrEqual(budget.maxInputTokens);
@@ -155,6 +156,7 @@ describe("compactMessagesForBudget", () => {
     const last = compacted[compacted.length - 1] as ToolResultMessage;
     expect(last.role).toBe("toolResult");
     expect((last.content[0] as { text: string }).text).toContain("LATEST_ERR: HTTP 500 timeout");
+    expect(compacted.filter((m) => m.role === "toolResult")).toHaveLength(3);
 
     // Verify every toolResult stays immediately paired after an assistant owning its toolCallId
     for (let i = 0; i < compacted.length; i++) {
@@ -201,6 +203,27 @@ describe("compactMessagesForBudget", () => {
     expect(text).toContain("HEAD_");
     expect(text).toContain("_TAIL");
   });
+
+  it("caps a giant latest user follow-up even when it is not the first message", () => {
+    const tools = [makeTool("read")];
+    const systemPrompt = getRcaSystemPrompt({ projectId: "p1", traceId: "trace-1" });
+    const budget = resolveInputTokenBudget({ providerName: "Groq", source: ModelSource.BYOK });
+    const messages: AgentMessage[] = [
+      userMsg("Analyze trace-1"),
+      assistantToolCall("old", "read"),
+      toolResultMsg("old", "read", "stale result"),
+      userMsg(`Follow up: ${"x".repeat(40_000)}`),
+    ];
+    const compacted = compactMessagesForBudget(messages, { systemPrompt, tools, budget });
+    const total =
+      Math.ceil(systemPrompt.length / 2.75) +
+      estimateToolSchemaTokens(tools) +
+      32 +
+      compacted.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
+    expect(total).toBeLessThanOrEqual(budget.maxInputTokens);
+    const latestUser = compacted.filter((message) => message.role === "user").at(-1);
+    expect(latestUser?.content).toContain("Follow up:");
+  });
 });
 
 describe("selectRcaTools", () => {
@@ -233,6 +256,15 @@ describe("selectRcaTools", () => {
     expect(withGh.map((t) => t.name)).toContain("check_github_access");
     expect(withGh.map((t) => t.name)).toContain("git_clone");
     expect(withGh.map((t) => t.name)).not.toContain("list_traces");
+
+    // The worker adds this note when the workspace has GitHub access; source
+    // locations only become known after download_traces inspects the trace.
+    const sourceBacked = selectRcaTools(
+      allTools,
+      "Analyze this trace. If spans contain `git_repo`/`git_ref` and `git_source_file`, call `check_github_access` then `git_clone`.",
+    );
+    expect(sourceBacked.map((t) => t.name)).toContain("check_github_access");
+    expect(sourceBacked.map((t) => t.name)).toContain("git_clone");
   });
 });
 

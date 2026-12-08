@@ -565,6 +565,21 @@ describe("reads", () => {
     expect(core.signalSetup).toHaveBeenCalledWith(expect.anything(), "p1");
   });
 
+  it("reports grouping when the workspace has a BYOK provider and no system key", async () => {
+    const setup = {
+      signalCount: 0,
+      detectorCount: 2,
+      signalDetectorCount: 1,
+      sampledSignalDetectorCount: 0,
+    };
+    core.signalSetup.mockResolvedValue(setup);
+    core.signalsKeyConfigured.mockReturnValue(false);
+    core.signalsGroupingConfigured.mockResolvedValueOnce(true);
+    const res = await handleSignalSetup(req(), params({ projectId: "p1" }));
+    expect(await res.json()).toEqual({ ...setup, grouping: true });
+    expect(core.signalsGroupingConfigured).toHaveBeenCalledWith(expect.anything(), "w1");
+  });
+
   it("returns each detector's signal count, for project members only", async () => {
     core.signalCountsByDetector.mockResolvedValue({ d1: 3 });
     const res = await handleSignalCounts(req(), params({ projectId: "p1" }));

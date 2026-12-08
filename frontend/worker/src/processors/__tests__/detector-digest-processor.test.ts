@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const readDetectorWindowSummary = vi.fn();
 const detectorFindMany = vi.fn();
+const signalHitGroupBy = vi.fn();
 const projectFindFirst = vi.fn();
 const sendDigestAlertSlack = vi.fn();
 const sendDigestAlertEmail = vi.fn();
@@ -15,6 +16,7 @@ vi.mock("../../detection/findings-reader.js", () => ({
 vi.mock("@traceroot/core", () => ({
   prisma: {
     detector: { findMany: (...a: any[]) => detectorFindMany(...a) },
+    signalHit: { groupBy: (...a: any[]) => signalHitGroupBy(...a) },
     project: { findFirst: (...a: any[]) => projectFindFirst(...a) },
     aIMessage: { create: (...a: any[]) => aiMessageCreate(...a) },
   },
@@ -63,6 +65,7 @@ beforeEach(() => {
     { id: "d1", name: "Latency", enableRca: true },
     { id: "d2", name: "Errors", enableRca: true },
   ]);
+  signalHitGroupBy.mockResolvedValue([]);
   projectFindFirst.mockResolvedValue(PROJECT);
   sendDigestAlertSlack.mockResolvedValue(undefined);
   sendDigestAlertEmail.mockResolvedValue(undefined);
@@ -98,6 +101,61 @@ describe("flushDigest", () => {
     expect(emailArg.to).toEqual(["a@example.com"]);
     expect(emailArg.entries).toHaveLength(2);
     expect(emailArg.total).toBe(5);
+  }, 30_000);
+
+  it("suppresses the detector fallback only when all findings are assigned and no assignment is pending", async () => {
+    detectorFindMany.mockResolvedValue([
+      {
+        id: "d1",
+        name: "Latency",
+        enableRca: true,
+        enableSignals: true,
+        assignmentPendingAt: null,
+      },
+      {
+        id: "d2",
+        name: "Errors",
+        enableRca: true,
+        enableSignals: true,
+        assignmentPendingAt: new Date(),
+      },
+    ]);
+    signalHitGroupBy.mockResolvedValue([
+      { detectorId: "d1", _count: { _all: 4 } },
+      { detectorId: "d2", _count: { _all: 1 } },
+    ]);
+    await run();
+    expect(
+      sendDigestAlertSlack.mock.calls[0][0].entries.map(
+        (entry: { detectorId: string }) => entry.detectorId,
+      ),
+    ).toEqual(["d2"]);
+  });
+
+  it("keeps the detector fallback when assignment is partial", async () => {
+    detectorFindMany.mockResolvedValue([
+      {
+        id: "d1",
+        name: "Latency",
+        enableRca: true,
+        enableSignals: true,
+        assignmentPendingAt: null,
+      },
+      {
+        id: "d2",
+        name: "Errors",
+        enableRca: true,
+        enableSignals: false,
+        assignmentPendingAt: null,
+      },
+    ]);
+    signalHitGroupBy.mockResolvedValue([{ detectorId: "d1", _count: { _all: 3 } }]);
+    await run();
+    expect(
+      sendDigestAlertSlack.mock.calls[0][0].entries.map(
+        (entry: { detectorId: string }) => entry.detectorId,
+      ),
+    ).toEqual(["d1", "d2"]);
   });
 
   it("drops detectors with enableRca === false from the digest", async () => {
@@ -114,25 +172,22 @@ describe("flushDigest", () => {
     expect(slackArg.total).toBe(4);
   });
 
-  it("leaves detectors grouping into signals to the signal digest", async () => {
+  it("preserves detector fallback until every finding has been assigned to a signal", async () => {
     detectorFindMany.mockResolvedValue([
       { id: "d1", name: "Latency", enableRca: true, enableSignals: true },
       { id: "d2", name: "Errors", enableRca: true, enableSignals: false },
     ]);
-    vi.stubEnv("OPENAI_API_KEY", "sk");
     await run();
     expect(
       sendDigestAlertSlack.mock.calls[0][0].entries.map(
         (e: { detectorId: string }) => e.detectorId,
       ),
-    ).toEqual(["d2"]);
+    ).toEqual(["d1", "d2"]);
 
-    // Without the signals key nothing groups, so the per-finding digest keeps both.
-    vi.stubEnv("OPENAI_API_KEY", "");
+    // Current provider availability never hides an unassigned finding.
     sendDigestAlertSlack.mockClear();
     await run();
     expect(sendDigestAlertSlack.mock.calls[0][0].entries).toHaveLength(2);
-    vi.unstubAllEnvs();
   });
 
   it("sends nothing when no detector has findings in the window", async () => {

@@ -28,6 +28,7 @@ export type Placement =
       signal: SignalText;
       anchorText: string;
       anchorEmbedding: number[];
+      anchorEmbeddingModel: string;
       /** Whether the criteria passed their check; stored with the signal. */
       validated: boolean;
     }
@@ -171,6 +172,7 @@ export async function applyAssignment(
           criteriaExcludes: placement.signal.excludes,
           anchorText: placement.anchorText,
           anchorEmbedding: placement.kind === "create" ? placement.anchorEmbedding : [],
+          anchorEmbeddingModel: placement.kind === "create" ? placement.anchorEmbeddingModel : null,
           groupKey: placement.kind === "group" ? placement.groupKey : null,
           criteriaValidated: placement.kind === "create" ? placement.validated : null,
           hitCount: 1,

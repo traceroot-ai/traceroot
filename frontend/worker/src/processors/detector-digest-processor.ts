@@ -15,7 +15,6 @@ import { sendDigestAlertEmail } from "../notifications/email.js";
 import { generateDigestSummary } from "../notifications/digest-summary.js";
 import { resolveRecipients, type DigestRecipients } from "../notifications/digest-recipients.js";
 import { flushSignalDigest } from "../ee/signals/digest.js";
-import { anySignalsAvailable } from "../ee/signals/config.js";
 import { isSignalDigestJob, type DigestJob } from "../queues/digest-queue.js";
 
 /**
@@ -65,16 +64,45 @@ export async function flushDigest(job: DigestFlushJob): Promise<void> {
     return; // nothing triggered in the window
   }
 
-  // Per-detector name + RCA-enabled flag; drop RCA-disabled detectors, and
-  // detectors grouping into signals, which the signal digest reports instead.
+  // Per-detector name + RCA-enabled flag. A Signals provider being configured
+  // is not proof that every finding in this window was assigned. Suppress a
+  // detector fallback only when every finding has a durable SignalHit and no
+  // assignment is still pending; partial assignment must keep the fallback.
   const detectors = await prisma.detector.findMany({
     where: { id: { in: triggeredIds } },
-    select: { id: true, name: true, enableRca: true, enableSignals: true },
+    select: {
+      id: true,
+      name: true,
+      enableRca: true,
+      enableSignals: true,
+      assignmentPendingAt: true,
+    },
   });
   const nameById = new Map(detectors.map((d) => [d.id, d.name]));
-  const grouping = await anySignalsAvailable(prisma, recipients.workspaceId);
+  let assignedCounts = new Map<string, number>();
+  try {
+    const assigned = await prisma.signalHit.groupBy({
+      by: ["detectorId"],
+      where: { projectId, detectorId: { in: triggeredIds }, seenAt: { gte: start, lt: end } },
+      _count: { _all: true },
+    });
+    assignedCounts = new Map(assigned.map((row) => [row.detectorId, row._count._all]));
+  } catch (error) {
+    console.warn(
+      `[Digest] signal assignment check failed for ${projectId}; preserving detector fallback`,
+      error,
+    );
+  }
   const rcaEnabled = new Set(
-    detectors.filter((d) => d.enableRca && !(d.enableSignals && grouping)).map((d) => d.id),
+    detectors
+      .filter((d) => {
+        if (!d.enableRca) return false;
+        const count = assignedCounts.get(d.id) ?? 0;
+        const fullyAssigned =
+          d.enableSignals && !d.assignmentPendingAt && count === summary[d.id].finding_count;
+        return !fullyAssigned;
+      })
+      .map((d) => d.id),
   );
   const detectorIds = triggeredIds.filter((id) => rcaEnabled.has(id));
   if (detectorIds.length === 0) {

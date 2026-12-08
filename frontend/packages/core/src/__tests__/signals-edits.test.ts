@@ -1052,14 +1052,34 @@ describe("reads", () => {
   it("groups whenever any supported LLM key or workspace BYOK provider is configured", async () => {
     expect(signalsKeyConfigured({ OPENAI_API_KEY: "sk" })).toBe(true);
     expect(signalsKeyConfigured({ ANTHROPIC_API_KEY: "sk-ant" })).toBe(true);
-    expect(signalsKeyConfigured({ GEMINI_API_KEY: "AIza-test" })).toBe(true);
+    expect(signalsKeyConfigured({ GEMINI_API_KEY: "AIza-test" })).toBe(false);
+    expect(signalsKeyConfigured({ SIGNALS_CHAT_MODEL: "m", SIGNALS_CHAT_API_KEY: "k" })).toBe(true);
+    expect(signalsKeyConfigured({ TYPESAFE_API_KEY: "jev-managed" })).toBe(true);
     expect(signalsKeyConfigured({ OPENAI_API_KEY: "  " })).toBe(false);
     expect(signalsKeyConfigured({})).toBe(false);
 
+    const args = {
+      where: {
+        workspaceId: "ws1",
+        enabled: true,
+        adapter: { not: "typesafe" },
+        keyCipher: { not: "" },
+      },
+      select: { id: true, adapter: true, keyCipher: true },
+    };
     const noProviderDb = { modelProvider: { findFirst: vi.fn(async () => null) } };
     expect(await signalsGroupingConfigured(noProviderDb, "ws1", {})).toBe(false);
-    const byokDb = { modelProvider: { findFirst: vi.fn(async () => ({ id: "mp1" })) } };
+    const byokDb = {
+      modelProvider: {
+        findFirst: vi.fn(async () => ({ id: "mp1", adapter: "openai", keyCipher: "encrypted" })),
+      },
+    };
     expect(await signalsGroupingConfigured(byokDb, "ws1", {})).toBe(true);
+    expect(byokDb.modelProvider.findFirst).toHaveBeenCalledWith(args);
+    const dbError = {
+      modelProvider: { findFirst: vi.fn().mockRejectedValue(new Error("database unavailable")) },
+    };
+    expect(await signalsGroupingConfigured(dbError, "ws1", {})).toBe(false);
   });
 });
 

@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { EMBEDDING_MODEL, EMBEDDING_TIMEOUT_MS, GEMINI_EMBEDDING_MODEL } from "./config.js";
 import type { SignalsBackend } from "./backend-client.js";
 
@@ -68,6 +70,9 @@ export async function embedWithTarget(
   target: SignalEmbeddingTarget,
   backend: Pick<SignalsBackend, "embedLocal">,
 ): Promise<AttributedEmbeddingResult> {
+  if (target.kind !== "local" && target.isByok && target.baseUrl) {
+    await assertPublicEmbeddingBaseUrl(target.baseUrl);
+  }
   if (target.kind === "local") {
     if (!backend.embedLocal) {
       throw new Error("local Sentence Transformer embedder is not wired on backend");
@@ -104,6 +109,62 @@ export async function embedWithTarget(
   return { ...res, model, provider: target.provider, isByok: target.isByok };
 }
 
+/** Reject workspace-controlled embedding endpoints that can reach private infrastructure. */
+export async function assertPublicEmbeddingBaseUrl(rawUrl: string): Promise<void> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("BYOK embedding base URL must be a valid public HTTP(S) URL");
+  }
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    !url.hostname ||
+    url.hostname === "localhost" ||
+    url.hostname.endsWith(".localhost") ||
+    url.hostname.endsWith(".local")
+  ) {
+    throw new Error("BYOK embedding base URL must use a public HTTP(S) host");
+  }
+  const addresses = isIP(url.hostname)
+    ? [{ address: url.hostname }]
+    : await lookup(url.hostname, { all: true, verbatim: true });
+  if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) {
+    throw new Error("BYOK embedding base URL resolved to a non-public address");
+  }
+}
+
+function isPublicAddress(address: string): boolean {
+  if (isIP(address) === 4) {
+    const [a, b, c] = address.split(".").map(Number);
+    return !(
+      a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b! >= 64 && b! <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b! >= 16 && b! <= 31) ||
+      (a === 192 && (b === 0 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a! >= 224
+    );
+  }
+  const lower = address.toLowerCase();
+  if (lower.startsWith("::ffff:")) return isPublicAddress(lower.slice(7));
+  return !(
+    lower === "::" ||
+    lower === "::1" ||
+    lower.startsWith("fc") ||
+    lower.startsWith("fd") ||
+    lower.startsWith("fe8") ||
+    lower.startsWith("fe9") ||
+    lower.startsWith("fea") ||
+    lower.startsWith("feb") ||
+    lower.startsWith("ff")
+  );
+}
+
 export async function embedGeminiTexts(
   texts: string[],
   apiKey: string,
@@ -131,7 +192,7 @@ async function fetchWithRetries(
     let response: Response;
     let text: string;
     try {
-      response = await fetch(url, { ...init, signal: controller.signal });
+      response = await fetch(url, { ...init, redirect: "error", signal: controller.signal });
       text = await response.text();
     } catch (err) {
       throw new Error(

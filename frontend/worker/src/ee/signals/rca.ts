@@ -354,6 +354,7 @@ export async function sweepSignalRcas(
   db: Pick<PrismaClient, "signalRca" | "detectorRca" | "signalHit" | "detector">,
   backend: Pick<SignalsBackend, "unsettledRuns">,
   now: number = Date.now(),
+  canRunProject: (projectId: string) => Promise<boolean> = async () => true,
 ): Promise<number> {
   const cutoff = new Date(now - RCA_ENQUEUE_GRACE_MS);
   const giveUpBefore = new Date(now - WAITING_LOOKBACK_MS);
@@ -362,6 +363,7 @@ export async function sweepSignalRcas(
   let failed = 0;
   let examined = 0;
   let cursor: SweepCursor | undefined;
+  const availability = new Map<string, Promise<boolean>>();
 
   while (examined < RCA_SWEEP_EXAMINE_CAP) {
     const page = await db.signalRca.findMany({
@@ -397,6 +399,12 @@ export async function sweepSignalRcas(
       // trace); they share one job and one detector_rcas row.
       if (seenFindings.has(r.findingId)) continue;
       seenFindings.add(r.findingId);
+      let available = availability.get(r.rca.projectId);
+      if (!available) {
+        available = canRunProject(r.rca.projectId);
+        availability.set(r.rca.projectId, available);
+      }
+      if (!(await available)) continue;
       if (await getRcaQueue().getJob(signalRcaJobId(r.findingId))) continue;
       if (r.createTime.getTime() < giveUpBefore.getTime()) {
         // This opening is stale, but the finding may have a newer one (asked for

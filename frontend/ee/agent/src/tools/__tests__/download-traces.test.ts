@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { createDownloadTracesTool, downloadOneTrace } from "../download-traces.js";
+import {
+  createDownloadTracesTool,
+  downloadOneTrace,
+  formatTraceDigest,
+} from "../download-traces.js";
 import type { Executor } from "../../executors/interface.js";
 
 // Only writeFile and isReady are exercised here; stub the rest of Executor.
@@ -43,6 +47,30 @@ describe("downloadOneTrace", () => {
     expect(url).toContain("/api/v1/projects/proj-1/traces/tid-1");
     expect(url).toContain("?fields=full");
     expect(result.spanCount).toBe(1);
+  });
+
+  it("keeps raw span input and output out of the digest returned to the agent", () => {
+    const digest = formatTraceDigest([
+      {
+        span_id: "s1",
+        name: "payment",
+        status: "ERROR",
+        input: { apiToken: "secret-input" },
+        output: "secret-output",
+      },
+    ]);
+
+    expect(digest).toContain("payment");
+    expect(digest).not.toContain("secret-input");
+    expect(digest).not.toContain("secret-output");
+    expect(digest).not.toContain("apiToken");
+  });
+
+  it("caps the first digest line and does not split a surrogate pair", () => {
+    const digest = formatTraceDigest([{ span_id: "s1", name: `😀${"x".repeat(5_000)}` }]);
+
+    expect(digest.length).toBeLessThanOrEqual(2_400);
+    expect(/[\uD800-\uDBFF]$/.test(digest)).toBe(false);
   });
 
   it.each([

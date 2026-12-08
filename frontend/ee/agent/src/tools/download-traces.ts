@@ -30,15 +30,25 @@ function previewValue(val: unknown, maxChars: number): string {
   const raw = typeof val === "string" ? val : JSON.stringify(val);
   const singleLine = raw.replace(/\s+/g, " ").trim();
   if (!singleLine) return "";
-  return singleLine.length <= maxChars ? singleLine : `${singleLine.slice(0, maxChars - 1)}…`;
+  return singleLine.length <= maxChars ? singleLine : truncateAtCodePoint(singleLine, maxChars);
 }
 
 const MAX_DIGEST_CHARS = 2_400;
 
+function truncateAtCodePoint(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 0) return "";
+  let end = maxChars - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${text.slice(0, end)}…`;
+}
+
 /**
  * Compact human/LLM-readable digest of a downloaded trace so RCA runs can
- * immediately see error spans, messages, and key I/O without multi-turn
- * bash/read loops over huge single-line JSONL records.
+ * immediately see span names, errors and source locations without multi-turn
+ * bash/read loops over huge single-line JSONL records. Raw span I/O stays in
+ * local workspace files and is never copied into the persisted tool result.
  */
 export function formatTraceDigest(spans: readonly Record<string, any>[]): string {
   if (!Array.isArray(spans) || spans.length === 0) return "";
@@ -49,7 +59,6 @@ export function formatTraceDigest(spans: readonly Record<string, any>[]): string
     return aErr - bErr;
   });
 
-  const perSpanIoChars = spans.length <= 8 ? 220 : 120;
   const lines: string[] = [];
   let total = 0;
 
@@ -63,18 +72,26 @@ export function formatTraceDigest(spans: readonly Record<string, any>[]): string
     if (s.git_source_file) {
       parts.push(`src=${s.git_source_file}${s.git_source_line ? `:${s.git_source_line}` : ""}`);
     }
-    const inp = previewValue(s.input, perSpanIoChars);
-    const out = previewValue(s.output, perSpanIoChars);
-    if (inp) parts.push(`in=${inp}`);
-    if (out) parts.push(`out=${out}`);
-
     const line = parts.join(" | ");
-    if (total + line.length + 1 > MAX_DIGEST_CHARS && lines.length > 0) {
-      lines.push(`… (${ordered.length - lines.length} more span(s) in spans.jsonl)`);
+    const separatorLength = lines.length > 0 ? 1 : 0;
+    if (total + separatorLength + line.length > MAX_DIGEST_CHARS) {
+      if (lines.length === 0) {
+        lines.push(truncateAtCodePoint(line, MAX_DIGEST_CHARS));
+      } else {
+        const remaining = MAX_DIGEST_CHARS - total - separatorLength;
+        if (remaining > 0) {
+          lines.push(
+            truncateAtCodePoint(
+              `… (${ordered.length - lines.length} more span(s) in spans.jsonl)`,
+              remaining,
+            ),
+          );
+        }
+      }
       break;
     }
     lines.push(line);
-    total += line.length + 1;
+    total += separatorLength + line.length;
   }
 
   return lines.join("\n");

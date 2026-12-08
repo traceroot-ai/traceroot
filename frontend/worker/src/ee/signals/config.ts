@@ -1,3 +1,6 @@
+import { SYSTEM_MODELS } from "@traceroot/core/llm-providers";
+import { fetchProviderConfig } from "@traceroot/core/model-resolver";
+
 /**
  * Settings for signal assignment. The shortlist size and the Jev acceptance
  * threshold come from the synthetic-corpus benchmark and are re-checked by the
@@ -95,22 +98,6 @@ export const DEFAULT_LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L
 /** Gemini native embedding default when using a Google key without an OpenAI key. */
 export const GEMINI_EMBEDDING_MODEL = "text-embedding-004";
 
-const SUPPORTED_SIGNAL_ENV_KEYS = [
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_GENERATIVE_AI_API_KEY",
-  "OPENROUTER_API_KEY",
-  "DEEPSEEK_API_KEY",
-  "XAI_API_KEY",
-  "MOONSHOT_API_KEY",
-  "ZAI_API_KEY",
-  "AZURE_OPENAI_API_KEY",
-  "AWS_ACCESS_KEY_ID",
-  "SIGNALS_CHAT_API_KEY",
-  "TYPESAFE_API_KEY",
-] as const;
-
 /**
  * The OpenAI key signals historically used for OpenAI embeddings & gpt-5.6-luna.
  * Returns null when absent; multi-provider signal resolution checks BYOK and
@@ -122,7 +109,15 @@ export function signalsApiKey(): string | null {
 }
 
 export function signalsAvailable(): boolean {
-  return SUPPORTED_SIGNAL_ENV_KEYS.some((k) => Boolean(process.env[k]?.trim()));
+  const override = Boolean(
+    process.env.SIGNALS_CHAT_MODEL?.trim() &&
+    (process.env.SIGNALS_CHAT_API_KEY?.trim() || process.env.SIGNALS_CHAT_PROVIDER?.trim()),
+  );
+  return (
+    override ||
+    Boolean(managedJevKey()) ||
+    SYSTEM_MODELS.some((p) => Boolean(process.env[p.envVar]?.trim()))
+  );
 }
 
 /**
@@ -133,25 +128,25 @@ export function signalsAvailable(): boolean {
 export async function anySignalsAvailable(
   db?: {
     modelProvider?: {
-      findFirst(args: {
+      findMany(args: {
         where: { workspaceId?: string; enabled: boolean };
-        select: { id: true };
-      }): Promise<{ id: string } | null>;
+        select: { workspaceId: true; provider: true; adapter: true };
+      }): Promise<Array<{ workspaceId: string; provider: string; adapter: string }>>;
     };
   },
   workspaceId?: string,
 ): Promise<boolean> {
   if (signalsAvailable()) return true;
   if (!db?.modelProvider) return false;
-  try {
-    const row = await db.modelProvider.findFirst({
-      where: workspaceId ? { workspaceId, enabled: true } : { enabled: true },
-      select: { id: true },
-    });
-    return row !== null;
-  } catch {
-    return false;
+  const rows = await db.modelProvider.findMany({
+    where: workspaceId ? { workspaceId, enabled: true } : { enabled: true },
+    select: { workspaceId: true, provider: true, adapter: true },
+  });
+  for (const row of rows) {
+    if (row.adapter === "typesafe") continue;
+    if (await fetchProviderConfig(row.workspaceId, row.provider)) return true;
   }
+  return false;
 }
 
 export async function anySignalsAvailableForProject(
@@ -164,10 +159,10 @@ export async function anySignalsAvailableForProject(
           }): Promise<{ workspaceId: string } | null>;
         };
         modelProvider?: {
-          findFirst(args: {
+          findMany(args: {
             where: { workspaceId?: string; enabled: boolean };
-            select: { id: true };
-          }): Promise<{ id: string } | null>;
+            select: { workspaceId: true; provider: true; adapter: true };
+          }): Promise<Array<{ workspaceId: string; provider: string; adapter: string }>>;
         };
       }
     | undefined,
@@ -175,16 +170,12 @@ export async function anySignalsAvailableForProject(
 ): Promise<boolean> {
   if (signalsAvailable()) return true;
   if (!db?.project?.findFirst || !db?.modelProvider) return false;
-  try {
-    const proj = await db.project.findFirst({
-      where: { id: projectId },
-      select: { workspaceId: true },
-    });
-    if (!proj) return false;
-    return await anySignalsAvailable(db, proj.workspaceId);
-  } catch {
-    return false;
-  }
+  const proj = await db.project.findFirst({
+    where: { id: projectId },
+    select: { workspaceId: true },
+  });
+  if (!proj) return false;
+  return await anySignalsAvailable(db, proj.workspaceId);
 }
 
 /**

@@ -106,6 +106,30 @@ describe("decide", () => {
     expect(m.chat.assign).not.toHaveBeenCalled();
   });
 
+  it("allows a confident Jev-only assignment when no chat provider is configured", async () => {
+    const jev = {
+      assign: vi.fn(async () => ({ choice: "s1", probabilities: { s1: 0.97 } })),
+      validate: vi.fn(async () => [true, false]),
+    };
+    const chat = {
+      assign: vi.fn(async () => {
+        throw new Error("chat should not be called");
+      }),
+      write: vi.fn(async () => {
+        throw new Error("chat should not be called");
+      }),
+      validate: vi.fn(async () => {
+        throw new Error("chat should not be called");
+      }),
+    };
+    await expect(decide("hit", [cand("s1")], { chat, jev })).resolves.toMatchObject({
+      kind: "attach",
+      decidedBy: "jev",
+      score: 0.97,
+    });
+    expect(chat.assign).not.toHaveBeenCalled();
+  });
+
   it("accepts Jev at exactly the threshold", async () => {
     const m = models({ jev: { choice: "s1", p: 0.9 } });
     expect(await decide("hit", [cand("s1")], m.all)).toMatchObject({ decidedBy: "jev" });

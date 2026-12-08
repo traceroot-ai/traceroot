@@ -231,10 +231,12 @@ describe("loadDigestInput", () => {
     expect(input.groupingDetectors.get("d1")).toBe("Failure");
   });
 
-  it("treats every detector as not grouping without the signals key", async () => {
+  it("keeps existing signal changes reportable without a currently configured key", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");
     const { db } = fakeDb([sig()]);
-    expect((await loadDigestInput(db as never, "p1")).groupingDetectors.size).toBe(0);
+    expect([...(await loadDigestInput(db as never, "p1")).groupingDetectors]).toEqual([
+      ["d1", "Failure"],
+    ]);
   });
 });
 

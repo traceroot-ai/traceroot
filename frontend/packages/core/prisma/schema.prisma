@@ -917,6 +917,7 @@ model Signal {
   // anchors' text. Kept as a plain array (no pgvector); cosine runs in memory.
   anchorText        String    @map("anchor_text") @db.Text
   anchorEmbedding   Float[]   @map("anchor_embedding") @db.Real
+  anchorEmbeddingModel String? @map("anchor_embedding_model") @db.VarChar
   // Fixed grouping key for hits that skip the assignment model (Jev-path hits:
   // their category). Null for model-assigned signals.
   groupKey          String?   @map("group_key") @db.VarChar
@@ -988,6 +989,7 @@ model SignalHit {
   @@index([signalId, traceStartTime], map: "ix_signal_hit_signal_trace_start")
   @@index([findingId], map: "ix_signal_hit_finding")
   @@index([projectId, traceId], map: "ix_signal_hit_project_trace")
+  @@index([projectId, detectorId, seenAt], map: "ix_signal_hit_project_detector_seen")
   // The pending-copy partial index is defined in the signals migration.
   @@map("signal_hits")
 }

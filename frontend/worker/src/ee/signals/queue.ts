@@ -139,7 +139,20 @@ export async function enqueueSignalHits(params: {
   detectors: readonly { id: string; enableSignals: boolean }[];
   triggered: readonly { detectorId: string }[];
 }): Promise<number> {
-  if (!(await anySignalsAvailableForProject(prisma, params.projectId))) return 0;
+  let available: boolean;
+  try {
+    available = await anySignalsAvailableForProject(prisma, params.projectId);
+  } catch (error) {
+    // Unknown availability is not the same as a definite lack of a provider.
+    // Enqueue so enqueueAssignment persists the marker and the sweeper can
+    // recover the partition after this database/provider lookup outage.
+    console.warn(
+      "[Signals] provider availability lookup failed; preserving assignment work",
+      error,
+    );
+    available = true;
+  }
+  if (!available) return 0;
   const on = new Set(params.detectors.filter((d) => d.enableSignals).map((d) => d.id));
   const partitions = [...new Set(params.triggered.map((t) => t.detectorId))].filter((id) =>
     on.has(id),

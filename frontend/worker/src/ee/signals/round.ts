@@ -134,7 +134,10 @@ export interface RoundStats {
   readAt: number;
 }
 
-type PoolEntry = Omit<Candidate, "label"> & { anchorEmbedding: number[] };
+type PoolEntry = Omit<Candidate, "label"> & {
+  anchorEmbedding: number[];
+  anchorEmbeddingModel: string | null;
+};
 
 function toWaitingHit(row: WaitingHitRow, projectId: string, detectorId: string): WaitingHit {
   const seenAt = new Date(row.timestamp_ms);
@@ -310,6 +313,7 @@ export async function runAssignmentRound(
 
     const modelHits = waiting.filter((h) => !h.groupKey && !recorded.has(h.runId));
     const vectors = new Map<string, number[]>();
+    const vectorModels = new Map<string, string>();
     // Embed in chunks as the round reaches them, so hits left for the next
     // round are not embedded twice.
     const vectorFor = async (hit: WaitingHit): Promise<number[]> => {
@@ -329,7 +333,11 @@ export async function runAssignmentRound(
         outputTokens: 0,
         cost: 0,
       });
-      chunk.forEach((h, i) => vectors.set(h.runId, embedded.vectors[i]));
+      const targetModel = `${embedded.provider ?? "openai"}:${embedded.model ?? EMBEDDING_MODEL}`;
+      chunk.forEach((h, i) => {
+        vectors.set(h.runId, embedded.vectors[i]);
+        vectorModels.set(h.runId, targetModel);
+      });
       return vectors.get(hit.runId)!;
     };
     let models: AssignmentModels | null = null;
@@ -352,6 +360,7 @@ export async function runAssignmentRound(
           criteriaVersion: true,
           anchorText: true,
           anchorEmbedding: true,
+          anchorEmbeddingModel: true,
           status: true,
           hitCount: true,
         },
@@ -367,6 +376,7 @@ export async function runAssignmentRound(
       hitCount: s.hitCount,
       criteriaVersion: s.criteriaVersion,
       anchorEmbedding: s.anchorEmbedding,
+      anchorEmbeddingModel: s.anchorEmbeddingModel,
     }));
 
     const assignOne = async (hit: WaitingHit): Promise<void> => {
@@ -383,21 +393,39 @@ export async function runAssignmentRound(
         vector = await vectorFor(hit);
         const material = hitMaterial(detector.name, hit.summary, hit.data);
         models ??= await deps.models(usage, modelContext);
-        // If existing signals were anchored by a different embedding model (e.g.
-        // 1536-d OpenAI vs 384-d Sentence Transformer), re-embed mismatched pool
-        // anchors so cosine shortlisting compares matching vector spaces.
+        const targetModel = vectorModels.get(hit.runId)!;
+        // Re-embed anchors created under another model (including same-dimension
+        // models) and persist their target identity so later rounds do not repeat it.
         const mismatched =
           vector.length > 0 && pool.length > SHORTLIST_SIZE
-            ? pool.filter((p) => p.anchorEmbedding.length !== vector!.length && p.example)
+            ? pool.filter((p) => p.anchorEmbeddingModel !== targetModel && p.example)
             : [];
         if (mismatched.length > 0) {
           const reembedded = await deps.embed(
             mismatched.map((p) => p.example),
             { workspaceId },
           );
-          mismatched.forEach((p, idx) => {
-            p.anchorEmbedding = reembedded.vectors[idx] ?? [];
+          usage.push({
+            model: reembedded.model ?? EMBEDDING_MODEL,
+            provider: reembedded.provider ?? "openai",
+            isByok: reembedded.isByok ?? false,
+            inputTokens: reembedded.inputTokens,
+            outputTokens: 0,
+            cost: 0,
           });
+          for (const [idx, p] of mismatched.entries()) {
+            const vector = reembedded.vectors[idx] ?? [];
+            if (vector.length === 0) throw new Error(`empty re-embedding for signal ${p.signalId}`);
+            await db.signal.update({
+              where: { id: p.signalId },
+              data: {
+                anchorEmbedding: vector,
+                anchorEmbeddingModel: `${reembedded.provider ?? "openai"}:${reembedded.model ?? EMBEDDING_MODEL}`,
+              },
+            });
+            p.anchorEmbedding = vector;
+            p.anchorEmbeddingModel = `${reembedded.provider ?? "openai"}:${reembedded.model ?? EMBEDDING_MODEL}`;
+          }
         }
         const candidates = shortlist(vector, pool, SHORTLIST_SIZE).map((p, i) => ({
           ...p,
@@ -424,6 +452,7 @@ export async function runAssignmentRound(
                 signal: decision.signal,
                 anchorText: material,
                 anchorEmbedding: vector,
+                anchorEmbeddingModel: targetModel,
                 validated: decision.validated,
               };
       }
@@ -580,6 +609,7 @@ function updatePool(
       hitCount: 1,
       criteriaVersion: 1,
       anchorEmbedding: vector,
+      anchorEmbeddingModel: placement.anchorEmbeddingModel,
     });
     return;
   }

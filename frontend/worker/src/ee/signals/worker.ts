@@ -8,7 +8,7 @@ import {
   ASSIGN_LOCK_DURATION_MS,
   EMBEDDING_MODEL,
   SWEEP_EVERY_MS,
-  anySignalsAvailable,
+  anySignalsAvailableForProject,
   managedJevKey,
   signalsApiKey,
 } from "./config.js";
@@ -59,10 +59,19 @@ function productionDeps(): RoundDeps {
         chat = createChatModels(apiKey, usage);
       } else {
         const chatTarget = await resolveSignalChatTarget({ db: prisma, ...ctx });
-        if (!chatTarget) {
-          throw new Error(`No LLM provider configured for workspace ${ctx.workspaceId}`);
-        }
-        chat = createChatModels(chatTarget, usage);
+        chat = chatTarget
+          ? createChatModels(chatTarget, usage)
+          : {
+              assign: async () => {
+                throw new Error(`No chat provider configured for workspace ${ctx.workspaceId}`);
+              },
+              write: async () => {
+                throw new Error(`No chat provider configured for workspace ${ctx.workspaceId}`);
+              },
+              validate: async () => {
+                throw new Error(`No chat provider configured for workspace ${ctx.workspaceId}`);
+              },
+            };
       }
       return {
         chat,
@@ -82,8 +91,17 @@ function productionDeps(): RoundDeps {
 export async function sweepPartitions(now: number = Date.now()): Promise<number> {
   // Projection repair is independent of the model key and ClickHouse's
   // waiting query. The partial index only scans unacknowledged placements.
-  const available = await anySignalsAvailable(prisma);
-  const waiting = available ? await partitionsToSweep(now) : [];
+  const waitingCandidates = await partitionsToSweep(now);
+  const availability = new Map<string, Promise<boolean>>();
+  const waiting = [];
+  for (const partition of waitingCandidates) {
+    let available = availability.get(partition.projectId);
+    if (!available) {
+      available = anySignalsAvailableForProject(prisma, partition.projectId);
+      availability.set(partition.projectId, available);
+    }
+    if (await available) waiting.push(partition);
+  }
   const waitingKeys = new Set(waiting.map((p) => `${p.projectId}:${p.detectorId}`));
   let cursor: { projectId: string; detectorId: string } | null = null;
   // First, partitions whose mark Postgres refused when their hit was detected.
@@ -113,10 +131,10 @@ export async function sweepPartitions(now: number = Date.now()): Promise<number>
     count++;
   }
   if (count > 0) console.log(`[Signals] sweeper re-enqueued ${count} partition(s)`);
-  if (available) {
-    await sweepSignalRcas(prisma, signalsBackend, now);
-    await sweepSignalDigests(prisma, now);
-  }
+  await sweepSignalRcas(prisma, signalsBackend, now, (projectId) =>
+    anySignalsAvailableForProject(prisma, projectId),
+  );
+  await sweepSignalDigests(prisma, now);
   return count;
 }
 

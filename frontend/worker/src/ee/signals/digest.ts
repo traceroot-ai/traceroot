@@ -9,7 +9,6 @@ import {
   buildSignalDigestEmail,
   digestHeadline,
 } from "./digest-render.js";
-import { anySignalsAvailableForProject } from "./config.js";
 
 /** The project's notification window in ms (its alert window setting). */
 async function projectWindowMs(
@@ -176,11 +175,8 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     if (source?.kind === "loop") return `Found by loop ${source.loopName}`;
     return source?.kind === "deleted_loop" ? "Found by a deleted loop" : name;
   };
-  const grouping = await anySignalsAvailableForProject(db, projectId);
   const groupingDetectors = new Map(
-    detectors
-      .filter((d) => d.enableSignals && grouping)
-      .map((d) => [d.id, sourceName(d.id, d.name)]),
+    detectors.filter((d) => d.enableSignals).map((d) => [d.id, sourceName(d.id, d.name)]),
   );
   return { signals, groupingDetectors };
 }

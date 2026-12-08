@@ -383,6 +383,22 @@ class TestLocalSignalEmbeddings:
             resp = client.post(f"{BASE}/embeddings", json={"texts": texts}, headers=HEADERS)
             assert resp.status_code == 422
 
+    def test_rejects_an_oversized_text_instead_of_truncating_it(self, client):
+        resp = client.post(
+            f"{BASE}/embeddings",
+            json={"texts": ["x" * 8001]},
+            headers=HEADERS,
+        )
+        assert resp.status_code == 422
+
+    def test_rejects_oversized_body_before_embedding_validation(self, client):
+        resp = client.post(
+            f"{BASE}/embeddings",
+            content='{"texts":["' + ("x" * 1_000_001) + '"]}',
+            headers={**HEADERS, "content-type": "application/json"},
+        )
+        assert resp.status_code == 413
+
 
 def test_every_signal_route_requires_the_secret(client):
     for method, path in [
