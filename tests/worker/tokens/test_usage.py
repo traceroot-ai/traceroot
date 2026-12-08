@@ -7,6 +7,7 @@ from worker.otel_transform import transform_otel_to_clickhouse
 from worker.tokens.usage import (
     CLAUDE_CHARS_PER_TOKEN,
     FALLBACK_CHARS_PER_TOKEN,
+    MAX_TIKTOKEN_CHARS,
     count_tokens,
 )
 
@@ -30,7 +31,12 @@ class TestCountTokens:
 
     def test_text_tiktoken_cannot_encode_is_estimated_from_its_length(self):
         """tiktoken raises ValueError on this text. One span's estimate must not fail its batch."""
-        text = " " * 1_100_000
+        text = " " * MAX_TIKTOKEN_CHARS
+        assert count_tokens(text, "gpt-4o") == len(text) // FALLBACK_CHARS_PER_TOKEN
+
+    def test_very_long_text_is_estimated_from_its_length(self):
+        """tiktoken can use a lot of memory on very long text, so it isn't given any."""
+        text = "a" * (MAX_TIKTOKEN_CHARS + 1)
         assert count_tokens(text, "gpt-4o") == len(text) // FALLBACK_CHARS_PER_TOKEN
 
     def test_empty_text_returns_zero(self):
