@@ -37,9 +37,13 @@ export function noteReadTraces(state: LoopRunState, data: unknown): { openedTrac
 export function plainFindingText(value: unknown): string {
   return (
     String(value ?? "")
-      // Match HTML tags, comments, declarations, and autolinks without eating
-      // prose comparisons such as "latency < 500ms vs > 3s" or "<= 10 ... >= 20".
-      .replace(/<(?:\/\s*[a-zA-Z]|[a-zA-Z]|!|\?)[^>]*>/g, " ")
+      // Match HTML tags (name + valid attribute/close boundary), comments,
+      // declarations, and autolinks without eating comparisons like
+      // "latency < 500ms vs > 3s" or "latency <p95; actual >p99".
+      .replace(
+        /<(?:[a-zA-Z][a-zA-Z0-9:-]*(?=[\s/>])[^>]*|\/\s*[a-zA-Z][a-zA-Z0-9:-]*\s*|!--[\s\S]*?--|![a-zA-Z][^>]*|\?[\s\S]*?\?)>/g,
+        " ",
+      )
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/\b(?:https?|ftp):\/\/\S+/gi, "")
       .replace(/\bwww\.\S+/gi, "")

@@ -573,6 +573,11 @@ describe("loop_record_finding", () => {
       "p95 < baseline when retries > max",
     ],
     [
+      "unspaced identifier comparisons",
+      "latency <p95; actual >p99 and range <a,b>",
+      "latency <p95; actual >p99 and range <a,b>",
+    ],
+    [
       "numeric and currency bounds",
       "cost <$0.01 vs >$1.00 (<0.5% to >5%)",
       "cost <$0.01 vs >$1.00 (<0.5% to >5%)",
