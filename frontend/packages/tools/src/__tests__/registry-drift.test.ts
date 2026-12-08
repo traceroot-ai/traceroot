@@ -38,6 +38,8 @@ describe("committed registry", () => {
       "get_evaluation_run",
       "get_finding",
       "get_finding_by_trace",
+      "get_loop",
+      "get_loop_run",
       "get_session",
       "get_signal",
       "get_sql_schema",
@@ -52,6 +54,9 @@ describe("committed registry", () => {
       "list_evaluation_runs",
       "list_evaluations",
       "list_findings",
+      "list_loop_memory",
+      "list_loop_runs",
+      "list_loops",
       "list_projects",
       "list_sessions",
       "list_signals",
@@ -180,6 +185,7 @@ describe("committed registry", () => {
     });
     expect(create.bodyParams).toEqual([
       "aggregation",
+      "channels",
       "filters",
       "measure",
       "name",
