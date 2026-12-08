@@ -165,13 +165,12 @@ class TestExtractAttributeValue:
                         {"key": "missing_val"},
                         {"key": "none_val", "value": None},
                         {"value": {"stringValue": "empty_key"}},
-                        {"key": None, "value": {"stringValue": "null_key"}},
                         {"key": "ok", "value": {"intValue": "7"}},
                     ]
                 }
             }
         )
-        assert result == {"missing_val": None, "none_val": None, "": "null_key", "ok": 7}
+        assert result == {"missing_val": None, "none_val": None, "": "empty_key", "ok": 7}
 
     @pytest.mark.parametrize(
         "payload,expected",
@@ -186,6 +185,10 @@ class TestExtractAttributeValue:
             ({"kvlistValue": ["not-a-dict"]}, {}),
             ({"kvlistValue": {"values": None}}, {}),
             ({"kvlistValue": {"values": 123}}, {}),
+            (
+                {"kvlistValue": {"values": [{"key": None, "value": {"stringValue": "null_key"}}]}},
+                {"": "null_key"},
+            ),
             (
                 {
                     "kvlistValue": {
