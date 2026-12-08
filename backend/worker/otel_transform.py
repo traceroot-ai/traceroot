@@ -637,6 +637,34 @@ def _is_embedding_span(attrs: dict[str, Any]) -> bool:
     )
 
 
+def _pricing_model_name(model_name: str, attrs: dict[str, Any]) -> str:
+    """Return the model name to look up prices for.
+
+    The request model is used when the price catalog knows it. Otherwise the
+    response model (``gen_ai.response.model``) is used when the catalog knows
+    that one: a request can name a deployment or a router alias (an Azure
+    OpenAI deployment, ``openrouter/auto``) that has no price, while the
+    response names the model that ran.
+
+    Args:
+        model_name (str): The span's model name, usually the request model.
+        attrs (dict[str, Any]): The span attributes.
+
+    Returns:
+        str: The response model when only it has a price, else ``model_name``.
+    """
+    response_model = str_or_none(attrs.get("gen_ai.response.model"))
+    # Most spans have no other response model: do no extra price lookups for them.
+    if not response_model or response_model == model_name:
+        return model_name
+
+    from worker.tokens.pricing import get_model_price
+
+    if get_model_price(model_name) is not None or get_model_price(response_model) is None:
+        return model_name
+    return response_model
+
+
 def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     """Determine the span kind from span attributes.
 
@@ -1182,7 +1210,10 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        cost = cost_from_buckets(
+                            get_model_price(_pricing_model_name(model_name, span_attrs)),
+                            buckets,
+                        )
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1235,7 +1266,7 @@ def transform_otel_to_clickhouse(
                         from worker.tokens import calculate_cost
 
                         usage = calculate_cost(
-                            model=model_name,
+                            model=_pricing_model_name(model_name, span_attrs),
                             input_text=span_record.get("input"),
                             output_text=span_record.get("output"),
                         )
