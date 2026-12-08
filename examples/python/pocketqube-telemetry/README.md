@@ -26,10 +26,11 @@ Stale and missing-timestamp packets account for both baseline failures. The
 
 ## Send the same replay to TraceRoot (optional)
 
-In a virtual environment, install the SDK. Set `TRACEROOT_API_KEY` in your
-shell with a key from your own TraceRoot project. For self-hosted TraceRoot,
-also set `TRACEROOT_HOST_URL` to your instance. Do not put the key in this folder
-or commit it.
+Trace export requires Python 3.11 or later for the pinned TraceRoot SDK.
+Install the SDK in a virtual environment. Set `TRACEROOT_API_KEY` in your shell
+with a key from your own TraceRoot project. For self-hosted TraceRoot, also set
+`TRACEROOT_HOST_URL` to your instance. Do not put the key in this folder or
+commit it.
 
 ```bash
 python -m pip install -r requirements.txt
