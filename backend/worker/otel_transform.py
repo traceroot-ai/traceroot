@@ -36,6 +36,7 @@ import dataclasses
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -182,6 +183,37 @@ def _is_known_attribute(key: str) -> bool:
     return key in _KNOWN_ATTRIBUTE_EXACT or any(
         key == prefix or key.startswith(prefix) for prefix in _KNOWN_ATTRIBUTE_PREFIXES
     )
+
+
+_MESSAGE_TEXT_KEY = re.compile(
+    r"^(?P<prefix>llm\.(?:input|output)_messages)\.(?P<msg>\d+)\.message\."
+    r"(?:(?P<content>content)"
+    r"|contents\.(?P<part>\d+)\.message_content\.text"
+    r"|tool_calls\.(?P<call>\d+)\.tool_call\.function\.(?P<field>name|arguments))$"
+)
+
+
+def _message_text(attrs: dict[str, Any], prefix: str) -> str | None:
+    """Text of the OpenInference messages under `prefix` (llm.input_messages or
+    llm.output_messages): message content, content parts and tool-call names and
+    arguments, in message order. None when the span carries none of it."""
+    found = []
+    for key, value in attrs.items():
+        match = _MESSAGE_TEXT_KEY.match(key)
+        if match is None or match["prefix"] != prefix:
+            continue
+        if not isinstance(value, str) or not value:
+            continue
+        if match["content"]:
+            order = (0, 0, 0)
+        elif match["part"] is not None:
+            order = (1, int(match["part"]), 0)
+        else:
+            order = (2, int(match["call"]), 0 if match["field"] == "name" else 1)
+        found.append(((int(match["msg"]), *order), value))
+    if not found:
+        return None
+    return "\n".join(value for _, value in sorted(found, key=lambda item: item[0]))
 
 
 def first_present(attrs: dict[str, Any], keys: list[str]) -> Any:
@@ -1234,10 +1266,16 @@ def transform_otel_to_clickhouse(
                         # on a failure is reporting real ones.
                         from worker.tokens import calculate_cost
 
+                        # OpenInference spans put the whole serialized request and
+                        # response in input.value / output.value (ids, roles, finish
+                        # reasons...). Count the message text the span also carries
+                        # when there is any, and keep the raw value as the fallback.
                         usage = calculate_cost(
                             model=model_name,
-                            input_text=span_record.get("input"),
-                            output_text=span_record.get("output"),
+                            input_text=_message_text(span_attrs, "llm.input_messages")
+                            or span_record.get("input"),
+                            output_text=_message_text(span_attrs, "llm.output_messages")
+                            or span_record.get("output"),
                         )
                         if usage["input_tokens"] is not None:
                             span_record["input_tokens"] = usage["input_tokens"]
