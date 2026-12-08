@@ -30,6 +30,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   verifyInternalSecret: (...args: unknown[]) => verifyInternalSecretMock(...args),
 }));
 
+import { prisma } from "@traceroot/core";
 import { PATCH, DELETE } from "./route";
 
 const params = { params: Promise.resolve({ id: "loop-1" }) };
@@ -97,6 +98,7 @@ describe("PATCH /api/internal/write/loops/[id]", () => {
       patch: patchBody,
       provenance: { transport: "public-api", agentSessionId: null },
     });
+    expect(getPublicLoopMock).toHaveBeenCalledWith(prisma, "p1", "loop-1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       updated: true,
@@ -107,6 +109,13 @@ describe("PATCH /api/internal/write/loops/[id]", () => {
 });
 
 describe("DELETE /api/internal/write/loops/[id]", () => {
+  it("rejects an unauthorized caller before touching the service", async () => {
+    verifyInternalSecretMock.mockReturnValue(false);
+    const res = await DELETE(makeRequest(deleteBody), params);
+    expect(res.status).toBe(401);
+    expect(deleteLoopMock).not.toHaveBeenCalled();
+  });
+
   it("answers 404 while Loops are off", async () => {
     env.LOOPS_ENABLED = "false";
     const res = await DELETE(makeRequest(deleteBody), params);
