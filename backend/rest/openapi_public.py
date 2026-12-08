@@ -1015,7 +1015,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "settings — prefer this over update_loop for pause and resume. "
             "paused_by_system is the scheduler's verdict after repeated failed "
             "runs and cannot be requested; resuming such a Loop works. Setting "
-            "the status the Loop already has changes nothing."
+            "the status the Loop already has changes nothing. Pausing does not "
+            "stop a run already in progress."
         ),
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
@@ -1026,7 +1027,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "Queue a run of a Loop now, outside its schedule. The run spends "
             "model budget. Refused (a conflict) while a run is in progress, "
             "while the Loop is paused, or when a Free plan's Loop runs are used "
-            "up. Read the result later with get_loop_run."
+            "up. A project runs at most 24 times in 24 hours: past that, the run "
+            "is queued and then skipped. Read the result later with get_loop_run."
         ),
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
@@ -1123,7 +1125,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "delete_loop",
         "description": (
             "Permanently delete a Loop together with its runs; its hidden "
-            "detector and the signals it raised stay readable. Requires a reason "
+            "detector and the signals it raised stay readable. A run already in "
+            "progress is not stopped. Requires a reason "
             "(3-500 characters) stating why — the user's actual instruction, "
             "recorded on the audit row. Resolve the id by listing the project's "
             "Loops and matching the name; never delete more than the user named."
@@ -1701,11 +1704,12 @@ _DOCS_USAGE_NOTES = {
     "update_loop": "To pause or resume a Loop, use the status endpoint.",
     "set_loop_status": (
         "You cannot request `paused_by_system`. Setting the current status again returns "
-        "200 without changing the Loop."
+        "200 without changing the Loop. Pausing does not stop a run already in progress."
     ),
     "run_loop": (
         "Returns 409 while a run is in progress, while the Loop is paused, or when a Free "
-        "plan's Loop runs are used up."
+        "plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, "
+        "the run is queued and then skipped."
     ),
     "set_signal_status": (
         "Resolving requires a reason. For `other`, include a `note`. To guard against a "

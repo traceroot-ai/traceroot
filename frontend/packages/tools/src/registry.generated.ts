@@ -253,7 +253,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
       properties: {
         dry_run: {
           type: "boolean",
-          description: "Run and record a summary, but write no findings",
+          description: "Run and record a summary, but write no findings; its runs still cost",
         },
         instructions: {
           description: "The whole prompt each run works from",
@@ -261,12 +261,14 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         lookback_hours: {
           type: "integer",
-          description: "How far back each run reads traces, in hours (1-720)",
+          description: "How far back each run reads traces, in hours (1-720, default 720)",
         },
         model: {
           type: "string",
+          description: "The model each run uses; unset follows the project's Agent model",
         },
         name: {
+          description: "The Loop's name, unique in the project",
           type: "string",
         },
         project_id: {
@@ -274,6 +276,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         provider: {
           type: "string",
+          description: "Your model provider's name; only used when source is byok",
         },
         schedule: {
           additionalProperties: false,
@@ -307,6 +310,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         source: {
           enum: ["system", "byok"],
           type: "string",
+          description: "byok to run the model on your own provider's key",
         },
       },
       required: ["project_id", "name", "instructions", "schedule"],
@@ -876,7 +880,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "delete_loop",
     description:
-      "Permanently delete a Loop together with its runs; its hidden detector and the signals it raised stay readable. Requires a reason (3-500 characters) stating why — the user's actual instruction, recorded on the audit row. Resolve the id by listing the project's Loops and matching the name; never delete more than the user named.",
+      "Permanently delete a Loop together with its runs; its hidden detector and the signals it raised stay readable. A run already in progress is not stopped. Requires a reason (3-500 characters) stating why — the user's actual instruction, recorded on the audit row. Resolve the id by listing the project's Loops and matching the name; never delete more than the user named.",
     method: "delete",
     path: "/api/v1/public/loops/{loop_id}",
     inputSchema: {
@@ -2378,7 +2382,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "run_loop",
     description:
-      "Queue a run of a Loop now, outside its schedule. The run spends model budget. Refused (a conflict) while a run is in progress, while the Loop is paused, or when a Free plan's Loop runs are used up. Read the result later with get_loop_run.",
+      "Queue a run of a Loop now, outside its schedule. The run spends model budget. Refused (a conflict) while a run is in progress, while the Loop is paused, or when a Free plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, the run is queued and then skipped. Read the result later with get_loop_run.",
     method: "post",
     path: "/api/v1/public/loops/{loop_id}/runs",
     inputSchema: {
@@ -2620,7 +2624,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "set_loop_status",
     description:
-      "Pause (paused) or resume (active) a Loop without touching its settings — prefer this over update_loop for pause and resume. paused_by_system is the scheduler's verdict after repeated failed runs and cannot be requested; resuming such a Loop works. Setting the status the Loop already has changes nothing.",
+      "Pause (paused) or resume (active) a Loop without touching its settings — prefer this over update_loop for pause and resume. paused_by_system is the scheduler's verdict after repeated failed runs and cannot be requested; resuming such a Loop works. Setting the status the Loop already has changes nothing. Pausing does not stop a run already in progress.",
     method: "patch",
     path: "/api/v1/public/loops/{loop_id}/status",
     inputSchema: {
@@ -2945,10 +2949,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
           type: "string",
         },
         dry_run: {
-          description: "Run and record a summary, but write no findings",
+          description: "Run and record a summary, but write no findings; its runs still cost",
           type: "boolean",
         },
         instructions: {
+          description: "The whole prompt each run works from",
           type: "string",
         },
         lookback_hours: {
@@ -2957,8 +2962,10 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         model: {
           type: ["string", "null"],
+          description: "The model each run uses; null follows the project's Agent model",
         },
         name: {
+          description: "The Loop's name, unique in the project",
           type: "string",
         },
         project_id: {
@@ -2966,6 +2973,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         provider: {
           type: ["string", "null"],
+          description: "Your model provider's name; only used when source is byok",
         },
         schedule: {
           additionalProperties: false,
@@ -2999,6 +3007,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         source: {
           enum: ["system", "byok", null],
           type: ["string", "null"],
+          description: "byok to run the model on your own provider's key",
         },
       },
       required: ["loop_id", "project_id"],

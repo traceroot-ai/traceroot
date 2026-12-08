@@ -516,22 +516,28 @@ class LoopScheduleRequest(LoopSchedule):
 class CreateLoopRequest(BaseModel):
     """Body for creating a Loop in a project."""
 
-    # A misspelt dry_run must not create a Loop that runs for real.
+    # A misspelt dry_run must not create a Loop that records findings.
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
-    name: str
+    name: str = Field(description="The Loop's name, unique in the project")
     instructions: str = Field(description="The whole prompt each run works from")
     schedule: LoopScheduleRequest
     dry_run: JsonBool | None = Field(
-        None, description="Run and record a summary, but write no findings"
+        None, description="Run and record a summary, but write no findings; its runs still cost"
     )
     lookback_hours: JsonInt | None = Field(
-        None, description="How far back each run reads traces, in hours (1-720)"
+        None, description="How far back each run reads traces, in hours (1-720, default 720)"
     )
-    model: str | None = None
-    provider: str | None = None
-    source: ModelSource | None = None
+    model: str | None = Field(
+        None, description="The model each run uses; unset follows the project's Agent model"
+    )
+    provider: str | None = Field(
+        None, description="Your model provider's name; only used when source is byok"
+    )
+    source: ModelSource | None = Field(
+        None, description="byok to run the model on your own provider's key"
+    )
 
 
 class CreateLoopResponse(BaseModel):
@@ -682,18 +688,24 @@ class UpdateLoopRequest(_UpdateRequest):
     """Body for editing a Loop. Status has its own route."""
 
     project_id: str
-    name: str | MISSING = MISSING
-    instructions: str | MISSING = MISSING
+    name: str | MISSING = Field(MISSING, description="The Loop's name, unique in the project")
+    instructions: str | MISSING = Field(MISSING, description="The whole prompt each run works from")
     schedule: LoopScheduleRequest | MISSING = MISSING
     dry_run: JsonBool | MISSING = Field(
-        MISSING, description="Run and record a summary, but write no findings"
+        MISSING, description="Run and record a summary, but write no findings; its runs still cost"
     )
     lookback_hours: JsonInt | MISSING = Field(
         MISSING, description="How far back each run reads traces, in hours (1-720)"
     )
-    model: str | None | MISSING = MISSING
-    provider: str | None | MISSING = MISSING
-    source: ModelSource | None | MISSING = MISSING
+    model: str | None | MISSING = Field(
+        MISSING, description="The model each run uses; null follows the project's Agent model"
+    )
+    provider: str | None | MISSING = Field(
+        MISSING, description="Your model provider's name; only used when source is byok"
+    )
+    source: ModelSource | None | MISSING = Field(
+        MISSING, description="byok to run the model on your own provider's key"
+    )
 
 
 class LoopStatusRequest(_UpdateRequest):

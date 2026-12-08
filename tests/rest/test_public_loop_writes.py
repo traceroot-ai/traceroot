@@ -179,7 +179,7 @@ def test_create_loop_omits_absent_optionals():
         {"schedule": {"kind": "interval", "interval_hours": "6"}},
         {"schedule": {"kind": "daily", "hour": True, "timezone": "UTC"}},
         {"schedule": {"kind": "weekly", "weekday": "1", "hour": 9, "timezone": "UTC"}},
-        # Unknown fields: a misspelt dry_run would otherwise create a Loop that runs for real.
+        # Unknown fields: a misspelt dry_run would otherwise create a Loop that records findings.
         {"dryRun": True},
         {"template": "coding-agents"},
     ],
