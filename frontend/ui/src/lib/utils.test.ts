@@ -6,7 +6,7 @@ process.env.TZ = "America/Los_Angeles";
 
 import { describe, it, expect } from "vitest";
 
-import { formatCost, formatDuration, parseAsUTC } from "./utils";
+import { formatCost, formatDate, formatDuration, parseAsUTC } from "./utils";
 
 // The intended UTC instant for a "2026-06-04T06:37:30" backend timestamp.
 const UTC_063730 = Date.UTC(2026, 5, 4, 6, 37, 30);
@@ -57,6 +57,24 @@ describe("parseAsUTC", () => {
   it("returns a Date instance unchanged", () => {
     const d = new Date("2026-06-04T06:37:30Z");
     expect(parseAsUTC(d)).toBe(d);
+  });
+});
+
+describe("formatDate", () => {
+  it("renders a dash for missing values", () => {
+    expect(formatDate(null)).toBe("-");
+    expect(formatDate(undefined)).toBe("-");
+    expect(formatDate("")).toBe("-");
+  });
+
+  it("renders a dash for unparseable timestamps instead of NaN-NaN-NaN", () => {
+    expect(formatDate("bad-date")).toBe("-");
+    expect(formatDate(new Date(Number.NaN))).toBe("-");
+  });
+
+  it("formats a valid UTC timestamp in local time", () => {
+    // TZ is America/Los_Angeles (UTC-8 / PST on this date), so 15:39:51Z -> 07:39:51.
+    expect(formatDate("2026-01-29T15:39:51Z")).toBe("2026-01-29 07:39:51");
   });
 });
 
