@@ -871,7 +871,7 @@ describe("preserving untouched test-case values", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText(/Row saved/);
       const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
-      expect(patch.expected === undefined || patch.expected === expected).toBe(true);
+      expect(patch).not.toHaveProperty("expected");
     },
   );
 });
@@ -934,9 +934,7 @@ describe("untouched metadata and editor lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText(/Row saved/);
     const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
-    expect(
-      patch.metadata === undefined || JSON.stringify(patch.metadata) === JSON.stringify(metadata),
-    ).toBe(true);
+    expect(patch).not.toHaveProperty("metadata");
   });
 
   it("discards local state when closing Row A and opening Row B", async () => {
@@ -982,6 +980,28 @@ describe("SDK Input values during unrelated edits", () => {
       expect(patch).not.toHaveProperty("input");
       expect(patch).not.toHaveProperty("expected");
       expect(patch.metadata).toEqual({ note: "edited" });
+    },
+  );
+});
+
+describe("Expected dirty-check and PATCH consistency", () => {
+  it.each(["", null, "billing"])(
+    "omits an Expected whitespace edit that is not dirty from %j",
+    async (expected) => {
+      mockEditedCase({ expected });
+      mountDetail();
+      fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+      fireEvent.click(await screen.findByText("Edit"));
+      fireEvent.change(await screen.findByLabelText("Expected"), {
+        target: { value: expected ? `  ${expected}  ` : "   " },
+      });
+      expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+      fireEvent.change(screen.getByLabelText("Input"), { target: { value: "edited question" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText(/Row saved/);
+      const patch = requests.find((r) => r.method === "PATCH")?.body as Record<string, unknown>;
+      expect(patch.input).toBe("edited question");
+      expect(patch).not.toHaveProperty("expected");
     },
   );
 });

@@ -133,11 +133,15 @@ export function TestCaseEditorModal({
   // and UI-authored inputs are genuine strings whose tc_ id hashes exact bytes; `expected`
   // is stored as `expected.trim() || null` so we trim editor side only; and `metadata` is
   // stored parsed so it compares canonically (see `metadataSignature`).
+  const expectedChanged =
+    mode.kind === "edit" &&
+    expected !== (mode.expected ?? "") &&
+    expected.trim() !== (mode.expected ?? "");
   const hasChanges =
     mode.kind === "create"
       ? input.trim().length > 0
       : input !== mode.input ||
-        (expected !== (mode.expected ?? "") && expected.trim() !== (mode.expected ?? "")) ||
+        expectedChanged ||
         // Both sides go through the seeded TEXT, so a case stored as `{}` (which `metadataToText`
         // renders blank) matches an untouched blank field instead of reading as an edit.
         metadataSignature(metadata) !== metadataSignature(seedMetadataText);
@@ -167,7 +171,7 @@ export function TestCaseEditorModal({
           // untouched fields out so unrelated edits preserve their stored values.
           patch: {
             ...(input !== mode.input ? { input } : {}),
-            ...(expected !== (mode.expected ?? "") ? { expected: expected.trim() || null } : {}),
+            ...(expectedChanged ? { expected: expected.trim() || null } : {}),
             ...(metadataSignature(metadata) !== metadataSignature(seedMetadataText)
               ? { metadata: metadataObj }
               : {}),
