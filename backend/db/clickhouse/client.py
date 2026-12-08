@@ -12,6 +12,32 @@ from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
+#: Most months one insert into ``traces`` or ``spans`` may touch. Both tables are
+#: partitioned by ``toYYYYMM`` of the start time, and ClickHouse refuses a whole
+#: INSERT whose rows fall in more than ``max_partitions_per_insert_block`` (default
+#: 100) partitions. Half of that, because rows are grouped by their UTC month and a
+#: server running in another timezone can put a row in the neighbouring month.
+MAX_MONTHS_PER_INSERT = 50
+
+
+def _month_chunks(rows: list[list[Any]], starts: list[datetime]) -> list[list[list[Any]]]:
+    """Split rows so no chunk has start times in more than MAX_MONTHS_PER_INSERT months.
+
+    ``starts[i]`` is the start time of ``rows[i]``.
+    """
+    by_month: dict[tuple[int, int], list[list[Any]]] = {}
+    for row, start in zip(rows, starts, strict=True):
+        if start.tzinfo is not None:
+            start = start.astimezone(UTC)
+        by_month.setdefault((start.year, start.month), []).append(row)
+    if len(by_month) <= MAX_MONTHS_PER_INSERT:
+        return [rows]
+    months = sorted(by_month)
+    return [
+        [row for month in months[i : i + MAX_MONTHS_PER_INSERT] for row in by_month[month]]
+        for i in range(0, len(months), MAX_MONTHS_PER_INSERT)
+    ]
+
 
 class ClickHouseClient:
     """ClickHouse client wrapper for trace data operations."""
@@ -113,28 +139,29 @@ class ClickHouseClient:
                 ]
             )
 
-        self._client.insert(
-            "traces",
-            rows,
-            column_names=[
-                "trace_id",
-                "project_id",
-                "trace_start_time",
-                "name",
-                "source",
-                "user_id",
-                "session_id",
-                "git_ref",
-                "git_repo",
-                "input",
-                "output",
-                "metadata",
-                "ch_create_time",
-                "ch_update_time",
-                "environment",
-                "is_evaluation",
-            ],
-        )
+        for chunk in _month_chunks(rows, [t["trace_start_time"] for t in traces]):
+            self._client.insert(
+                "traces",
+                chunk,
+                column_names=[
+                    "trace_id",
+                    "project_id",
+                    "trace_start_time",
+                    "name",
+                    "source",
+                    "user_id",
+                    "session_id",
+                    "git_ref",
+                    "git_repo",
+                    "input",
+                    "output",
+                    "metadata",
+                    "ch_create_time",
+                    "ch_update_time",
+                    "environment",
+                    "is_evaluation",
+                ],
+            )
 
     def insert_signal_assignments(self, rows: list[dict[str, Any]]) -> None:
         """Insert signal assignment rows (the query copy of Postgres signal_hits).
@@ -238,40 +265,41 @@ class ClickHouseClient:
                 ]
             )
 
-        self._client.insert(
-            "spans",
-            rows,
-            column_names=[
-                "span_id",
-                "trace_id",
-                "parent_span_id",
-                "project_id",
-                "span_start_time",
-                "span_end_time",
-                "name",
-                "span_kind",
-                "source",
-                "status",
-                "status_message",
-                "error_type",
-                "model_name",
-                "cost",
-                "input_tokens",
-                "output_tokens",
-                "total_tokens",
-                "usage_details",
-                "input",
-                "output",
-                "metadata",
-                "git_source_file",
-                "git_source_line",
-                "git_source_function",
-                "ch_create_time",
-                "ch_update_time",
-                "environment",
-                "is_evaluation",
-            ],
-        )
+        for chunk in _month_chunks(rows, [s["span_start_time"] for s in spans]):
+            self._client.insert(
+                "spans",
+                chunk,
+                column_names=[
+                    "span_id",
+                    "trace_id",
+                    "parent_span_id",
+                    "project_id",
+                    "span_start_time",
+                    "span_end_time",
+                    "name",
+                    "span_kind",
+                    "source",
+                    "status",
+                    "status_message",
+                    "error_type",
+                    "model_name",
+                    "cost",
+                    "input_tokens",
+                    "output_tokens",
+                    "total_tokens",
+                    "usage_details",
+                    "input",
+                    "output",
+                    "metadata",
+                    "git_source_file",
+                    "git_source_line",
+                    "git_source_function",
+                    "ch_create_time",
+                    "ch_update_time",
+                    "environment",
+                    "is_evaluation",
+                ],
+            )
 
     def query(
         self,
