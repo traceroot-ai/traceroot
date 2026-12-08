@@ -75,7 +75,7 @@ describe("buildContentSecurityPolicy", () => {
     it("adds each confirmed https origin to img-src and media-src only", () => {
       const policy = buildContentSecurityPolicy({
         nonce: NONCE,
-        mediaOrigins: "https://media.example, https://cdn.example:8443/some/path?x=1",
+        mediaOrigins: "https://media.example, https://cdn.example:8443/",
       });
       const added = ["https://media.example", "https://cdn.example:8443"];
       expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:", ...added]);
@@ -106,30 +106,23 @@ describe("buildContentSecurityPolicy", () => {
       expect(sources(policy, "script-src")).not.toContain("https://evil.example");
     });
 
-    it("keeps only the origin of an entry that carries a path with directive-like text", () => {
-      const policy = buildContentSecurityPolicy({
-        nonce: NONCE,
-        mediaOrigins: "https://ok.example/path;script-src=https://evil.example",
-      });
-      expect(sources(policy, "img-src")).toEqual([
-        "'self'",
-        "data:",
-        "blob:",
-        "https://ok.example",
-      ]);
-      expect(sources(policy, "media-src")).toEqual([
-        "'self'",
-        "data:",
-        "blob:",
-        "https://ok.example",
-      ]);
-      expect(policy).not.toContain("evil.example");
-      expect(sources(policy, "script-src")).toEqual([
-        "'self'",
-        `'nonce-${NONCE}'`,
-        "'strict-dynamic'",
-      ]);
-    });
+    it.each(["/some/path", "/path;script-src=https://evil.example", "/%2e"])(
+      "ignores a configured origin with path %s",
+      (path) => {
+        const policy = buildContentSecurityPolicy({
+          nonce: NONCE,
+          mediaOrigins: `https://ok.example${path}`,
+        });
+        expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(policy).not.toContain("evil.example");
+        expect(sources(policy, "script-src")).toEqual([
+          "'self'",
+          `'nonce-${NONCE}'`,
+          "'strict-dynamic'",
+        ]);
+      },
+    );
 
     it("accepts an https origin given as an IPv6 address", () => {
       const policy = buildContentSecurityPolicy({

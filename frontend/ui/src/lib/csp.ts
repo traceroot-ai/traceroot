@@ -134,7 +134,10 @@ function httpsOrigins(list: string | undefined): string[] {
   if (!list) return [];
   const origins = new Set<string>();
   for (const entry of list.split(",")) {
-    const [origin] = absoluteOrigin(entry.trim());
+    const value = entry.trim();
+    // Check the configured form before URL parsing can normalize paths.
+    if (!PLAIN_HTTPS_ORIGIN.test(value.replace(/\/$/, ""))) continue;
+    const [origin] = absoluteOrigin(value);
     if (origin && PLAIN_HTTPS_ORIGIN.test(origin)) origins.add(origin);
   }
   return [...origins];
