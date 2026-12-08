@@ -63,7 +63,16 @@ def write_job(
     ]
     (job / "lock.json").write_text(json.dumps({"trials": locks, "retry": {"max_retries": 0}}))
     (job / "result.json").write_text(
-        json.dumps({"id": job_id, "stats": {"n_retries": n_retries, "cost_usd": job_cost}})
+        json.dumps(
+            {
+                "id": job_id,
+                "stats": {
+                    "n_completed_trials": len(trials),
+                    "n_retries": n_retries,
+                    "cost_usd": job_cost,
+                },
+            }
+        )
     )
     for i, t in enumerate(trials):
         d = job / (dir_prefix + (t.get("dirname") or f"{t['task']}__{i}"))
