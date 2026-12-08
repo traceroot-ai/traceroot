@@ -682,8 +682,12 @@ class UpdateLoopRequest(_UpdateRequest):
     name: str | MISSING = MISSING
     instructions: str | MISSING = MISSING
     schedule: LoopScheduleRequest | MISSING = MISSING
-    dry_run: JsonBool | MISSING = MISSING
-    lookback_hours: JsonInt | MISSING = MISSING
+    dry_run: JsonBool | MISSING = Field(
+        MISSING, description="Run and record a summary, but write no findings"
+    )
+    lookback_hours: JsonInt | MISSING = Field(
+        MISSING, description="How far back each run reads traces, in hours (1-720)"
+    )
     model: str | None | MISSING = MISSING
     provider: str | None | MISSING = MISSING
     source: ModelSource | None | MISSING = MISSING
