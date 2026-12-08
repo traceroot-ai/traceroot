@@ -17,11 +17,10 @@ vi.mock("@/lib/write-services/loops", () => ({
   setLoopStatus: (...args: unknown[]) => setLoopStatusMock(...args),
 }));
 
-const getLoopSummaryMock = vi.fn();
+const getPublicLoopMock = vi.fn();
 vi.mock("@traceroot/core", () => ({ prisma: {} }));
 vi.mock("@traceroot/core/loops", () => ({
-  getLoopSummary: (...args: unknown[]) => getLoopSummaryMock(...args),
-  loopToPublic: (loop: object) => ({ ...loop, public: true }),
+  getPublicLoop: (...args: unknown[]) => getPublicLoopMock(...args),
 }));
 
 const verifyInternalSecretMock = vi.fn();
@@ -41,7 +40,7 @@ function makeRequest(payload: unknown) {
 beforeEach(() => {
   env.LOOPS_ENABLED = "true";
   setLoopStatusMock.mockReset();
-  getLoopSummaryMock.mockReset();
+  getPublicLoopMock.mockReset();
   verifyInternalSecretMock.mockReset();
   verifyInternalSecretMock.mockReturnValue(true);
 });
@@ -81,7 +80,7 @@ describe("PATCH /api/internal/write/loops/[id]/status", () => {
     ["paused", "pause"],
   ])("maps status %s to the %s action", async (status, action) => {
     setLoopStatusMock.mockResolvedValue({ ok: true, data: { id: "loop-1" }, changed: ["status"] });
-    getLoopSummaryMock.mockResolvedValue({ id: "loop-1", status });
+    getPublicLoopMock.mockResolvedValue({ id: "loop-1", status });
 
     const res = await PATCH(makeRequest({ ...body, status, agentSessionId: "as1" }), params);
 
@@ -96,7 +95,7 @@ describe("PATCH /api/internal/write/loops/[id]/status", () => {
     expect(await res.json()).toEqual({
       updated: true,
       changed: ["status"],
-      loop: { id: "loop-1", status, public: true },
+      loop: { id: "loop-1", status },
     });
   });
 

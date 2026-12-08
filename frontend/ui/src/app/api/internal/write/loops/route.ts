@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@traceroot/core";
-import { getLoopSummary, loopToPublic } from "@traceroot/core/loops";
+import { getPublicLoop } from "@traceroot/core/loops";
+import { LOOP_DELETED_MID_WRITE } from "@traceroot/core/loops/pure";
 import {
   parseInternalWrite,
   projectEnvelopeShape,
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
     provenance: provenanceOf({ transport, agentSessionId }),
   });
   if (!result.ok) return serviceErrorResponse(result);
-  const loop = await getLoopSummary(prisma, projectId, result.data.id);
-  if (!loop) return serviceErrorResponse({ status: 404, error: "Loop not found" });
-  return NextResponse.json({ created: true, loop: loopToPublic(loop) });
+  const loop = await getPublicLoop(prisma, projectId, result.data.id);
+  if (!loop) return serviceErrorResponse({ status: 409, error: LOOP_DELETED_MID_WRITE });
+  return NextResponse.json({ created: true, loop });
 }

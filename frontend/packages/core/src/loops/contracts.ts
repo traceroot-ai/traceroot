@@ -124,6 +124,9 @@ export const LOOP_INSTRUCTIONS_REQUIRED =
 /** Why a create or rename is refused: another Loop has the name. The form shows it under Name. */
 export const LOOP_NAME_TAKEN = "A loop with this name already exists";
 
+/** A write route's 409 when its re-read finds the Loop gone after the write. */
+export const LOOP_DELETED_MID_WRITE = "Loop was deleted while it was being written";
+
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";
 export const LOOP_RUN_PAUSED = "Resume this loop to run it.";
