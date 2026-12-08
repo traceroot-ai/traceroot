@@ -140,7 +140,10 @@ async def update_loop(
     "/loops/{loop_id}/status",
     operation_id="set_loop_status",
     response_model=UpdateLoopResponse,
-    responses=_WRITE_ERROR_RESPONSES,
+    responses={
+        **_WRITE_ERROR_RESPONSES,
+        409: {"model": ErrorResponse, "description": "The Loop was deleted during the write"},
+    },
     summary="Pause or resume a Loop",
 )
 @limiter.shared_limit(

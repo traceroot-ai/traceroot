@@ -1195,6 +1195,7 @@ def test_update_project_hides_trace_ttl_days_from_the_agent_like_create():
         ("patch", "/api/v1/public/dashboards/{dashboard_id}", "Name already in use"),
         ("patch", "/api/v1/public/alerts/{alert_id}/status", "parked"),
         ("patch", "/api/v1/public/loops/{loop_id}", "Name already in use"),
+        ("patch", "/api/v1/public/loops/{loop_id}/status", "deleted"),
         ("post", "/api/v1/public/loops", "Loop limit"),
         ("post", "/api/v1/public/loops/{loop_id}/runs", "in progress"),
         ("delete", "/api/v1/public/workspaces/{workspace_id}", "typed name"),
@@ -1215,7 +1216,6 @@ def test_edit_ops_document_their_409(method, path, fragment):
         ("delete", "/api/v1/public/detectors/{detector_id}"),
         ("delete", "/api/v1/public/widgets/{widget_id}"),
         ("delete", "/api/v1/public/alerts/{alert_id}"),
-        ("patch", "/api/v1/public/loops/{loop_id}/status"),
         ("delete", "/api/v1/public/loops/{loop_id}"),
     ],
 )
