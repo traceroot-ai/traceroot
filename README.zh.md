@@ -11,6 +11,7 @@ traceroot：持续改进你的 AI Agent 的开源平台。
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
+  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#徽章)
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
@@ -37,7 +38,7 @@ traceroot：持续改进你的 AI Agent 的开源平台。
 
 开源 Braintrust 替代方案。找出你的 Agent 在生产环境中各类问题的规律，再与你的编程 Agent 一起交付经过验证的修复。
 
-https://github.com/user-attachments/assets/2ecf21ce-93b3-41cb-8749-e02b77467357
+https://github.com/user-attachments/assets/e61e1906-ff03-4440-83b4-fe73928a54aa
 
 ## 核心功能
 
@@ -48,7 +49,7 @@ https://github.com/user-attachments/assets/2ecf21ce-93b3-41cb-8749-e02b77467357
 | 步骤 | 描述 |
 | ---- | ----------- |
 | **[追踪](https://traceroot.ai/docs/tracing/get-started)** | 查看每次模型调用、工具调用和响应，以及输入、输出、延迟和成本。 |
-| **[检测](https://traceroot.ai/docs/detectors/get-started)** | 定义符合预期的行为，自动标记未达标准的生产运行。 |
+| **[检测](https://traceroot.ai/docs/detectors/introduction)** | 定义符合预期的行为，自动标记未达标准的生产运行。 |
 | **[信号](https://traceroot.ai/docs/signals/introduction)** | 将评审输出聚类为信号。后台编程 Agent 在沙箱中结合追踪与已连接的 GitHub 代码，调查问题并提出修复建议。 |
 | **[验证](https://traceroot.ai/docs/evals/get-started)** | 基于数据集运行评测并比较版本，衡量改进效果并发现回归问题。 |
 
@@ -84,6 +85,8 @@ npx -y traceroot-cli@latest setup
 - 自托管？通过 `--host`（API 源地址）和 `--auth-host`（Web 应用源地址）将 setup 指向你的实例。
 
 各步骤、自托管与故障排查请参阅[配置指南](https://traceroot.ai/docs/tracing/get-started)。
+
+追踪开始上报后，你的编程 Agent 可以通过 [MCP server](https://traceroot.ai/docs/mcp/get-started) 或 [CLI](https://traceroot.ai/docs/cli/get-started) 读取这些追踪。
 
 ### 手动配置 SDK
 
@@ -159,6 +162,8 @@ make prod-lite
 
 打开 [localhost:3000](http://localhost:3000)。配置与部署详情请参阅[自托管指南](https://traceroot.ai/docs/developer/self-hosting)。
 
+生产环境请使用 [Helm chart](https://github.com/traceroot-ai/traceroot-k8s) 部署到 Kubernetes；在 AWS 上可使用 [Terraform 模块](https://github.com/traceroot-ai/traceroot-terraform-aws)，它会创建基础设施并自动安装该 chart。
+
 ## 集成
 
 ### 原生 SDK
@@ -187,6 +192,7 @@ make prod-lite
 | [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | 通过 Agent Framework 内置的 OpenTelemetry 自动埋点 Agent 运行、模型调用以及工具执行。 |
 | [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | 通过 traceroot OTLP exporter 自动埋点。 |
 | [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 自动埋点 Agent 运行、工具执行以及 handoff 流转。 |
+| [pi SDK](https://traceroot.ai/docs/integrations/pi) | JS/TS | 自动埋点嵌入你应用的 pi coding-agent 会话：Agent 运行、LLM 调用、工具执行以及 token 用量。 |
 | [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | 通过 pydantic-ai 原生 OpenTelemetry 支持，自动埋点 Agent 运行、LLM 调用以及工具调用。 |
 | [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 原生 OpenTelemetry 追踪，无需配置 `instrumentModules`。AI SDK 7 需要 `@ai-sdk/otel`，AI SDK 6（旧版）使用 `experimental_telemetry`。 |
 
@@ -223,6 +229,26 @@ make prod-lite
 **参与贡献** 🤝：欢迎贡献代码、文档、集成或可运行的示例。从[贡献指南](CONTRIBUTING.md)和[尚未分配且无需审批的新手任务](https://github.com/traceroot-ai/traceroot/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-label%3A%22needs%20approval%22%20no%3Aassignee)开始。
 
 **寻求支持** 💬：如果你需要任何形式的支持，我们在 [Discord 频道](https://discord.gg/TM2m3CtKuC) 通常响应最快，也欢迎给我们发邮件 `founders@traceroot.ai`！
+
+<a id="readme-徽章"></a>
+
+## 徽章
+
+将下面的 Markdown 或 HTML 复制到项目的 README 中，即可添加徽章。
+
+[![built with traceroot](docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+
+**Markdown**
+
+```markdown
+[![built with traceroot](https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+```
+
+**HTML**
+
+```html
+<a href="https://traceroot.ai/"><img src="https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg" alt="built with traceroot"></a>
+```
 
 ## 许可证
 
