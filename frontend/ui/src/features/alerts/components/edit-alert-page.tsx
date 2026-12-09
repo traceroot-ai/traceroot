@@ -42,11 +42,7 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
       <ProjectBreadcrumb projectId={projectId} />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <PageBackHeader
-          backHref={listHref}
-          backLabel="Alerts"
-          title={alert ? `Edit Alert - ${alert.name}` : "Edit Alert"}
-        />
+        <PageBackHeader backHref={listHref} backLabel="Alerts" title={alert?.name ?? "Alert"} />
 
         <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
           {isPending ? (
@@ -56,7 +52,7 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
           ) : error ? (
             <div className="flex h-64 flex-col items-center justify-center gap-3">
               <p className="text-[13px] text-destructive">
-                {isAlertGone(error) ? "Alert not found" : "Alert could not be edited"}
+                {isAlertGone(error) ? "Alert not found" : "Alert could not be loaded"}
               </p>
               <p className="max-w-md text-center text-[12px] text-muted-foreground">
                 {isAlertGone(error)
@@ -70,6 +66,7 @@ export function EditAlertPage({ projectId, alertId }: EditAlertPageProps) {
               projectId={projectId}
               alertId={alertId}
               initialDraft={toDraft(alert)}
+              initialChannels={alert.channels}
               hasOpenPage={hasOutstandingAlertPage(alert)}
             />
           )}

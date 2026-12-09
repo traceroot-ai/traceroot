@@ -3,7 +3,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { DiffLayout } from "./ValueDiff";
 
 /**
  * A collapsible box of the span detail panel in diff mode: the same chrome as the panel's
@@ -19,7 +18,7 @@ export function DiffBox({
   children,
 }: {
   title: string;
-  /** Controls in the header, right-aligned (a layout toggle, say). */
+  /** Controls in the header, right-aligned (a copy button, say). */
   actions?: ReactNode;
   defaultOpen?: boolean;
   /** The body runs to the box's edges (a table with its own cell padding). */
@@ -34,13 +33,15 @@ export function DiffBox({
       aria-labelledby={titleId}
       className="overflow-hidden rounded-md border border-border"
     >
-      <div className="flex w-full items-center justify-between gap-2 border-b border-border px-2.5 py-1.5 transition-colors hover:bg-muted">
+      {/* Controls that don't fit beside the title wrap below it. The box clips what overflows,
+          so on a narrow screen a control kept on the title's line would be cut off. */}
+      <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-2.5 py-1.5 transition-colors hover:bg-muted">
         <button
           id={titleId}
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-auto items-center gap-1.5 text-left"
         >
           {open ? (
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
@@ -49,7 +50,7 @@ export function DiffBox({
           )}
           <span className="text-xs font-medium text-foreground">{title}</span>
         </button>
-        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+        {actions && <div className="flex min-w-0 flex-wrap items-center gap-1">{actions}</div>}
       </div>
       {open && (
         <div className={cn("bg-background text-[12px]", !flush && "px-2.5 py-2")}>{children}</div>
@@ -72,7 +73,7 @@ export function DiffChoice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-0.5">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -91,20 +92,4 @@ export function DiffChoice<T extends string>({
       ))}
     </div>
   );
-}
-
-const LAYOUTS: { value: DiffLayout; label: string }[] = [
-  { value: "columns", label: "Side by side" },
-  { value: "inline", label: "Inline" },
-];
-
-/** Side by side or inline, for a box whose body is a diff. */
-export function DiffLayoutToggle({
-  layout,
-  onChange,
-}: {
-  layout: DiffLayout;
-  onChange: (layout: DiffLayout) => void;
-}) {
-  return <DiffChoice label="Diff layout" options={LAYOUTS} value={layout} onChange={onChange} />;
 }

@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
-/**
- * Reading the comparison table at N runs, on three runs of one 12-case dataset (see
- * `compare/__tests__/paired-fixture.ts`). The Display menu sets row density (compact or
- * comfortable) and whether long text clips to one line or wraps in full. The layout opens
- * as it always has, is kept per viewer and project in the browser (never in the URL), and
- * the page still works when the browser refuses storage. The same menu picks which columns
- * show: Input and Run always do; a hidden column leaves the header, the summary and every
- * case's lines, and the filters and sort keep working on it. While the table scrolls, its
- * label row stays on top and the Input and Run columns stay on the left.
- */
+/** Comparison display choices persist per project, including when older stored entries
+ *  contain retired density/text options. Columns and output word marks remain selectable.
+ *  Filters and sort still apply to hidden columns; pinned headers and columns stay put. */
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -73,8 +66,6 @@ const view = (
 
 /** Each case's first line, which holds its Input. */
 const bodyRows = () => Array.from(document.querySelectorAll<HTMLElement>("tbody tr[data-row]"));
-/** Every line of every case. */
-const allLines = () => caseGroups().flatMap(linesOf);
 const headRows = () => Array.from(document.querySelectorAll<HTMLElement>("thead tr"));
 const caseRow = (input: string) => caseGroup(input);
 /** The Display menu, opened if it isn't (it stays open while settings change). */
@@ -94,118 +85,79 @@ const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "nul
 const comfortable = (row: HTMLElement) => row.className.includes("leading-relaxed");
 
 describe("CompareRunsView — display menu", () => {
-  it("opens in today's layout: compact rows, long text clipped with its full value on hover", async () => {
+  it("keeps compact clipped rows even with retired density and wrapping preferences", async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        density: "comfortable",
+        text: "wrap",
+        hidden: [],
+        diff: "expected",
+      }),
+    );
     render(view());
     expect(bodyRows().some(comfortable)).toBe(false);
+    expect(linesOf(summaryGroup()).some(comfortable)).toBe(false);
     const input = within(caseRow("Ticket 2")).getByText("Ticket 2");
     expect(input.className).toContain("truncate");
     fireEvent.focus(input);
     expect(within(await screen.findByRole("tooltip")).getByText("Ticket 2")).toBeTruthy();
 
     const menu = await openDisplay();
-    const checked = (setting: string) =>
-      within(menu.getByRole("group", { name: setting }))
-        .getAllByRole("button")
-        .filter((b) => b.getAttribute("aria-pressed") === "true")
-        .map((b) => b.textContent);
-    expect(checked("Density")).toEqual(["Compact"]);
-    expect(checked("Text")).toEqual(["Clip"]);
+    expect(menu.queryByRole("group", { name: "Density" })).toBeNull();
+    expect(menu.queryByRole("group", { name: "Text" })).toBeNull();
+    expect(menu.getByRole("button", { name: "Expected" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 
-  it("offers each setting as toggle buttons, the one in use pressed, not as radios", async () => {
+  it("offers the diff reference as toggle buttons, with the selected reference pressed", async () => {
     render(view());
     const menu = await openDisplay();
     expect(menu.queryAllByRole("radiogroup")).toEqual([]);
     expect(menu.queryAllByRole("radio")).toEqual([]);
-    const pressed = (setting: string) =>
-      within(menu.getByRole("group", { name: setting }))
+    const pressed = () =>
+      within(menu.getByRole("group", { name: "Diff against" }))
         .getAllByRole("button")
         .map((b) => [b.textContent, b.getAttribute("aria-pressed")]);
-    expect(pressed("Density")).toEqual([
-      ["Compact", "true"],
-      ["Comfortable", "false"],
-    ]);
-    expect(pressed("Text")).toEqual([
-      ["Clip", "true"],
-      ["Wrap", "false"],
-    ]);
-    expect(pressed("Diff against")).toEqual([
+    expect(pressed()).toEqual([
       ["Baseline", "true"],
       ["Expected", "false"],
       ["Off", "false"],
     ]);
-
-    fireEvent.click(
-      within(menu.getByRole("group", { name: "Density" })).getByRole("button", {
-        name: "Comfortable",
-      }),
-    );
-    expect(pressed("Density")).toEqual([
-      ["Compact", "false"],
-      ["Comfortable", "true"],
+    await choose("Diff against", "Expected");
+    expect(pressed()).toEqual([
+      ["Baseline", "false"],
+      ["Expected", "true"],
+      ["Off", "false"],
     ]);
   });
 
-  it("spaces every line out when comfortable, and leaves the headers as they are", async () => {
-    render(view());
-    await choose("Density", "Comfortable");
-    expect(allLines()).toHaveLength(36);
-    expect(allLines().every(comfortable)).toBe(true);
-    expect(headRows().some(comfortable)).toBe(false);
-    await choose("Density", "Compact");
-    expect(allLines().some(comfortable)).toBe(false);
-  });
-
-  it("spaces the summary's lines out too", async () => {
-    render(view());
-    await choose("Density", "Comfortable");
-    expect(linesOf(summaryGroup())).toHaveLength(3);
-    expect(linesOf(summaryGroup()).every(comfortable)).toBe(true);
-  });
-
-  it("wraps long text in full, with no hover tooltip", async () => {
-    render(view());
-    await choose("Text", "Wrap");
-    const input = within(caseRow("Ticket 2")).getByText("Ticket 2");
-    expect(input.className).toContain("whitespace-pre-wrap");
-    expect(input.className).not.toContain("truncate");
-    const output = within(caseRow("Ticket 2")).getByText("run-2 output");
-    expect(output.className).toContain("whitespace-pre-wrap");
-    fireEvent.focus(input);
-    expect(screen.queryByRole("tooltip")).toBeNull();
-  });
-
-  it("keeps the viewer's layout for the project, outside the URL", async () => {
+  it("keeps the viewer's diff reference for the project, outside the URL", async () => {
     const { unmount } = render(view());
-    await choose("Density", "Comfortable");
-    await choose("Text", "Wrap");
-    expect(stored()).toEqual({
-      density: "comfortable",
-      text: "wrap",
-      hidden: [],
-      diff: "baseline",
-    });
+    await choose("Diff against", "Expected");
+    expect(stored()).toEqual({ hidden: [], diff: "expected" });
     unmount();
-
     render(view());
-    expect(bodyRows().every(comfortable)).toBe(true);
-    expect(within(caseRow("Ticket 2")).getByText("Ticket 2").className).toContain(
-      "whitespace-pre-wrap",
-    );
+    expect(
+      (await openDisplay()).getByRole("button", { name: "Expected" }).getAttribute("aria-pressed"),
+    ).toBe("true");
     cleanup();
-
-    // Another project opens in its own (default) layout.
     render(view("p2"));
-    expect(bodyRows().some(comfortable)).toBe(false);
+    expect(
+      (await openDisplay()).getByRole("button", { name: "Baseline" }).getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
-  it("opens in the default layout from a stored entry it can't read", () => {
+  it("uses the default diff reference when a stored entry cannot be read", async () => {
     window.localStorage.setItem(STORAGE_KEY, "{not json");
     render(view());
-    expect(bodyRows().some(comfortable)).toBe(false);
+    expect(
+      (await openDisplay()).getByRole("button", { name: "Baseline" }).getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
-  it("still switches layout when the browser refuses storage", async () => {
+  it("still switches diff reference when the browser refuses storage", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("SecurityError");
     });
@@ -214,8 +166,10 @@ describe("CompareRunsView — display menu", () => {
     });
     render(view());
     expect(bodyRows()).toHaveLength(12);
-    await choose("Density", "Comfortable");
-    expect(bodyRows().every(comfortable)).toBe(true);
+    await choose("Diff against", "Off");
+    expect(
+      (await openDisplay()).getByRole("button", { name: "Off" }).getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 });
 

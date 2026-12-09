@@ -108,6 +108,12 @@ describe("CompareRunsView — the Runs menu", () => {
     ]);
   });
 
+  it("keeps a run's whole name on hover, for a name the menu cuts short", async () => {
+    mount();
+    const legend = within(await runsLegend());
+    expect(legend.getByText("#2 candidate-v2").getAttribute("title")).toBe("#2 candidate-v2");
+  });
+
   it("makes a run the baseline, removes one, or opens one", async () => {
     const onChangeBaseline = vi.fn();
     const onChangeRuns = vi.fn();
@@ -162,7 +168,7 @@ describe("CompareRunsView — the coverage line", () => {
       })),
     );
     mount();
-    const note = screen.getByText("2 runs are missing cases");
+    const note = screen.getByText("2 runs have cases left out");
     expect(note.closest("p")).toBe(screen.getByText("12 cases · 10 in all runs").closest("p"));
     expect(note.querySelector("svg")).toBeTruthy();
     fireEvent.focus(note);

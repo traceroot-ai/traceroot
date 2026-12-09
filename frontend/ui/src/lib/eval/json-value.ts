@@ -83,11 +83,42 @@ export function canonicalJson(v: unknown): string {
  * keep their structural, key-order-independent canonical form. The `s:` / `o:` prefixes
  * keep a genuine string that merely looks like JSON (e.g. `"{\"a\":1}"`) from colliding
  * with the object it resembles.
+ *
+ * A bare number with more digits than a double holds keys as its text: the SDKs send a string
+ * as is, so it is likely an id or an order number, and two of them can round to one double. A
+ * number inside an object or array keys as its double, which is how the SDKs store and hash it
+ * in a dataset. They store a bare integer that long as its double too, so one run's copy of it
+ * with every digit doesn't line up with another's rounded one: nothing tells it from a string,
+ * and a case left unmatched shows, where two different ids compared as one wouldn't.
  */
 export function canonicalInputKey(input: string): string {
   const decoded = decodeJsonValue(input);
+  if (typeof decoded === "number" && losesDigits(input.trim())) {
+    return `s:${JSON.stringify(input.trim())}`;
+  }
   if (decoded === null || typeof decoded !== "object") return `s:${JSON.stringify(decoded)}`;
   return `o:${canonicalJson(decoded)}`;
+}
+
+/** Whether reading `token`, a JSON number, as a double changes its value: an id past 2^53, a
+ *  decimal with more digits than a double holds, or a number out of its range. */
+export function losesDigits(token: string): boolean {
+  const n = Number(token);
+  return !Number.isFinite(n) || decimalOf(token) !== decimalOf(String(n));
+}
+
+/** A JSON number as its significant digits and power of ten, so `1.50`, `1.5` and `15e-1`
+ *  read the same. */
+function decimalOf(token: string): string {
+  const [, sign, int, frac = "", exp = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token) ?? [];
+  const digits = `${int}${frac}`;
+  let start = 0;
+  let end = digits.length;
+  while (start < end && digits[start] === "0") start++;
+  while (end > start && digits[end - 1] === "0") end--;
+  if (start === end) return "0";
+  return `${sign}${digits.slice(start, end)}e${Number(exp) - frac.length + digits.length - end}`;
 }
 
 /** Encode a native JSON value for text storage so its type round-trips on read. */

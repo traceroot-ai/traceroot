@@ -9,6 +9,8 @@ export const INTERNAL_BINDINGS: Readonly<Record<string, string>> = {
   list_traces: "/api/v1/projects/{project_id}/traces",
   list_sessions: "/api/v1/projects/{project_id}/sessions",
   get_session: "/api/v1/projects/{project_id}/sessions/{session_id}",
+  // Bound for the Loop agent's trace reads; the chat agent does not offer it.
+  get_trace: "/api/v1/projects/{project_id}/traces/{trace_id}",
   list_detectors: "/api/v1/projects/{project_id}/detectors",
   get_detector: "/api/v1/projects/{project_id}/detectors/{detector_id}",
   list_findings: "/api/v1/projects/{project_id}/detectors/findings",
@@ -31,6 +33,9 @@ export const INTERNAL_BINDINGS: Readonly<Record<string, string>> = {
   get_dataset: "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}",
   list_dataset_versions: "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions",
   get_dataset_version: "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}",
+  // Bound for the Loop agent; the chat agent does not offer them.
+  run_sql: "/api/v1/internal/projects/{project_id}/sql",
+  get_sql_schema: "/api/v1/internal/projects/{project_id}/sql/schema",
 };
 
 /**

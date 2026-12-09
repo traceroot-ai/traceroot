@@ -13,7 +13,13 @@
  * scorer named `any` is written `%61ny`, so it never reads as any scorer.
  * Anything that can't be read is dropped, and parameters this page doesn't own are kept.
  */
-import { DATASET_ORDER, isFilterKind, sameFilter, type CaseFilter, type CaseSort } from "./filters";
+import {
+  BASELINE_ORDER,
+  isFilterKind,
+  sameFilter,
+  type CaseFilter,
+  type CaseSort,
+} from "./filters";
 
 export interface CompareUrlState {
   runs: string[];
@@ -75,7 +81,7 @@ function readFilter(text: string): CaseFilter | null {
 function readSort(text: string | null): CaseSort {
   const parts = text ? readTriple(text) : null;
   if (!parts || parts[0] !== "regression" || parts[1] === null || parts[2] === "any") {
-    return DATASET_ORDER;
+    return BASELINE_ORDER;
   }
   return { kind: "regression", scorer: parts[1], runId: parts[2] };
 }

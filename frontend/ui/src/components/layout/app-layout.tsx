@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, createContext, useContext, ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "./sidebar";
 import { Button } from "@/components/ui/button";
@@ -20,56 +20,18 @@ import { cn } from "@/lib/utils";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { AiChatProvider } from "@/features/ai-assistant/components/ai-chat-context";
 import type { AiTraceContext } from "@/features/ai-assistant/types";
-
-interface LayoutContextType {
-  sidebarCollapsed: boolean;
-  setSidebarCollapsed: (collapsed: boolean) => void;
-  headerContent: ReactNode;
-  setHeaderContent: (content: ReactNode) => void;
-  aiPanelOpen: boolean;
-  setAiPanelOpen: (open: boolean) => void;
-  aiContext: AiTraceContext | null;
-  setAiContext: (context: AiTraceContext | null) => void;
-  // Pre-load an existing chat session (e.g. RCA from the detector findings
-  // flow). Set alongside aiContext + aiPanelOpen when opening the panel into
-  // an existing session; clear when opening a fresh chat.
-  aiInitialSessionId: string | undefined;
-  setAiInitialSessionId: (sessionId: string | undefined) => void;
-  hideAiButton: boolean;
-  setHideAiButton: (hide: boolean) => void;
-  // Hosts (TraceViewerPanel / SessionDetailPanel) claim ownership of the AI
-  // visual slot on mount so AppLayout's project-wide rail steps aside and the
-  // host's own ResizablePanel renders the assistant instead. Returns an
-  // unregister callback for the host's effect cleanup.
-  viewerOwnsAiSlot: boolean;
-  registerAiHost: () => () => void;
-}
-
-const LayoutContext = createContext<LayoutContextType>({
-  sidebarCollapsed: false,
-  setSidebarCollapsed: () => {},
-  headerContent: null,
-  setHeaderContent: () => {},
-  aiPanelOpen: false,
-  setAiPanelOpen: () => {},
-  aiContext: null,
-  setAiContext: () => {},
-  aiInitialSessionId: undefined,
-  setAiInitialSessionId: () => {},
-  hideAiButton: false,
-  setHideAiButton: () => {},
-  viewerOwnsAiSlot: false,
-  registerAiHost: () => () => {},
-});
+import { LayoutContext } from "./layout-context";
 
 // Between the mobile drawer (md, 768px) and a roomy desktop the full sidebar costs too much width.
 const COMPACT_NAV_QUERY = "(max-width: 1099px)";
 
-export function useLayout() {
-  return useContext(LayoutContext);
-}
-
-export function AppLayout({ children }: { children: React.ReactNode }) {
+export function AppLayout({
+  children,
+  loopsEnabled = false,
+}: {
+  children: React.ReactNode;
+  loopsEnabled?: boolean;
+}) {
   // Three navigation stages follow the window: a permanent sidebar, an icon rail below
   // COMPACT_NAV_QUERY, and an off-canvas drawer below md (768px). An explicit toggle by the
   // user wins over the rail until the page is reloaded.
@@ -85,14 +47,30 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const [hideAiButton, setHideAiButton] = useState(true);
   const [aiHostRefCount, setAiHostRefCount] = useState(0);
   const pathname = usePathname();
+  // The path a session was opened on by openAiSession, until the next navigation reset.
+  const sessionOpenedOn = useRef<string | null>(null);
 
-  // Close the global AI panel whenever the user navigates.
+  const openAiSession = useCallback(
+    (sessionId: string) => {
+      sessionOpenedOn.current = pathname;
+      setAiContext(null);
+      setAiInitialSessionId(sessionId);
+      setAiPanelOpen(true);
+    },
+    [pathname],
+  );
+
+  // Close the global AI panel whenever the user navigates. A parent effect runs
+  // after the new page's own, so a session that page just opened is kept.
   // NOTE: do NOT reset hideAiButton here. Observability pages own that flag.
   useEffect(() => {
+    setMobileNavOpen(false);
+    const openedHere = sessionOpenedOn.current === pathname;
+    sessionOpenedOn.current = null;
+    if (openedHere) return;
     setAiPanelOpen(false);
     setAiContext(null);
     setAiInitialSessionId(undefined);
-    setMobileNavOpen(false);
   }, [pathname]);
 
   useEffect(() => {
@@ -151,10 +129,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         setAiContext,
         aiInitialSessionId,
         setAiInitialSessionId,
+        openAiSession,
         hideAiButton,
         setHideAiButton,
         viewerOwnsAiSlot,
         registerAiHost,
+        loopsEnabled,
       }}
     >
       <AiChatProvider
