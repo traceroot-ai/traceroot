@@ -5,8 +5,9 @@ founder-email.ts): ink header with two live lines, white card 560px wide,
 teal buttons, founder sign-off, opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
-  mode "cid"  -> images as cid:<name> (test send with inline attachments)
-  mode "url"  -> images at the Resend URLs in IMAGE_URL (broadcast)
+  mode "cid"   -> images as cid:<name> (test send with inline attachments)
+  mode "url"   -> images at the Resend URLs in IMAGE_URL and NEW_ASSETS (broadcast)
+  mode "local" -> new images from the files next to this script (previews only)
 Writes newsletter.html and newsletter.txt next to this file.
 """
 
@@ -19,13 +20,12 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "newsletter.md")
 
-INK, MUTED, BORDER, SURFACE, TEAL, LABEL = (
+INK, MUTED, BORDER, SURFACE, TEAL = (
     "#0B1015",
     "#5F646B",
     "#DFDFDF",
     "#F4F4F6",
     "#14B8B0",
-    "#FFFBF5",
 )
 FONT = "Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 MONO = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace"
@@ -41,18 +41,26 @@ IMAGE_SIZE = {  # displayed at 496px wide; files are 992px wide
     "loop-runs-list": 88,
 }
 R = "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ"
-HEADER_IMG = f"{R}/7a285f57-d8b9-4d8f-beae-a53ee1c04497"  # header-december.png (1120x336, with "Log in"), uploaded 2026-12-09
 HEADER_LINK = "https://app.traceroot.ai"  # the whole header image is the Log in link
-FOOT_LINKS = " &nbsp;·&nbsp; ".join(
-    f'<a href="{u}" style="color:{INK};text-decoration:none;font-weight:500">{t}</a>'
-    for t, u in [
-        ("Docs", "https://traceroot.ai/docs"),
-        ("Blog", "https://traceroot.ai/blog"),
-        ("GitHub", "https://github.com/traceroot-ai/traceroot"),
-        ("Discord", "https://discord.gg/TM2m3CtKuC"),
-        ("X", "https://x.com/TracerootAI"),
-    ]
-)
+# Images added in this revision. Upload each file in the Resend editor and replace the
+# file name with its URL; "url" and "cid" refuse to build while any is still a file name.
+NEW_ASSETS = {
+    "header": "header-december.png",  # 1120x336, "Log in" top right between the teal shapes, no arrow
+    "github": "icon-github.png",  # 112x112 each, white mark on an ink circle
+    "discord": "icon-discord.png",
+    "linkedin": "icon-linkedin.png",
+    "x": "icon-x.png",
+}
+# The product emails' footer logo (EMAIL_STOCK_LOGOS.wordmark in email-card.ts): the wordmark
+# on a white plate, 572x144, pinned to the commit that added it.
+FOOTER_LOGO = f"{IMG}/b5ba62b900f511ceece96980ad7adc5abf428674/frontend/ui/public/images/traceroot_wordmark_email.png"
+SOCIAL = [  # same set and links as the website header
+    ("GitHub", "github", "https://github.com/traceroot-ai/traceroot"),
+    ("Discord", "discord", "https://discord.gg/TM2m3CtKuC"),
+    ("LinkedIn", "linkedin", "https://www.linkedin.com/company/traceroot-ai"),
+    ("X", "x", "https://x.com/TracerootAI"),
+]
+FOOT_LINK = f"color:{MUTED};text-decoration:none"
 IMAGE_URL = {  # uploaded through the Resend broadcast editor on 2026-12-09
     "loop-signals-list": f"{R}/81cba044-c202-4189-9280-c0812ee985d2",
     "loop-signal-panel": f"{R}/312a172c-da76-4dc6-b3f0-470c8db05c9e",
@@ -86,11 +94,46 @@ def plain(s):
 
 
 def button(label, url):
+    # Ink label: iPhone Gmail in dark mode darkens the teal and inverts the label, so a
+    # light label ends up dark on dark teal, while an ink label ends up white on it.
     return (
         f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px"><tr>'
         f'<td bgcolor="{TEAL}" style="background-color:{TEAL};border:1px solid {TEAL};border-radius:6px">'
         f'<a href="{url}" style="display:inline-block;padding:11px 20px;color:{INK};text-decoration:none;'
-        f'font-weight:500;font-size:14px;border-radius:6px">{html.escape(label)}</a></td></tr></table>'
+        f'font-weight:600;font-size:14px;border-radius:6px">{html.escape(label)}</a></td></tr></table>'
+    )
+
+
+def asset(key, mode):
+    src = NEW_ASSETS[key]
+    if mode != "local" and "://" not in src:
+        sys.exit(f"Upload {src} in the Resend editor and put its URL in NEW_ASSETS first.")
+    return src
+
+
+def footer(mode, unsub):
+    icons = "".join(
+        f'<td style="padding:0 0 0 {8 if i else 0}px"><a href="{u}" style="text-decoration:none">'
+        f'<img src="{asset(key, mode)}" width="28" height="28" alt="{t}" style="display:block;border:0;width:28px;height:28px"></a></td>'
+        for i, (t, key, u) in enumerate(SOCIAL)
+    )
+    maps = (
+        "https://www.google.com/maps/search/?api=1&amp;query=989+Market+St+San+Francisco+CA+94103"
+    )
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0"><tr>'
+        f'<td style="border-top:1px solid {BORDER};padding:20px 0 0">\n'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+        f'<td align="left" valign="middle"><a href="https://traceroot.ai" style="text-decoration:none">'
+        f'<img src="{FOOTER_LOGO}" width="111" height="28" alt="traceroot" style="display:block;border:0;width:111px;height:28px"></a></td>'
+        f'<td align="right" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr>{icons}</tr></table></td>'
+        f"</tr></table>\n"
+        f'<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:{MUTED}">'
+        f'<a href="https://traceroot.ai/docs" style="{FOOT_LINK}">Docs</a> &nbsp;·&nbsp; '
+        f'<a href="https://traceroot.ai/blog" style="{FOOT_LINK}">Blog</a><br>'
+        f'traceroot, Inc.<br><a href="{maps}" style="{FOOT_LINK}">989 Market St, San Francisco, CA 94103</a><br>'
+        f'<a href="{unsub}" style="color:{MUTED};text-decoration:underline">Unsubscribe from product emails</a></p>\n'
+        f"</td></tr></table>"
     )
 
 
@@ -103,12 +146,12 @@ def image(name, alt, mode):
     )
 
 
-def header():
+def header(mode):
     # One image for the whole header: mail apps in dark mode recolour live text
     # and backgrounds but leave images alone, so the header looks the same everywhere.
     return (
         f'<!-- header:start -->\n<tr><td bgcolor="{INK}" style="padding:0;background:{INK};font-size:0;line-height:0">'
-        f'<a href="{HEADER_LINK}" style="display:block;text-decoration:none"><img src="{HEADER_IMG}" width="560" height="168" '
+        f'<a href="{HEADER_LINK}" style="display:block;text-decoration:none"><img src="{asset("header", mode)}" width="560" height="168" '
         f'alt="traceroot: {LINE1.title()}. Log in" style="display:block;border:0;width:100%;max-width:560px;height:auto"></a></td></tr>\n<!-- header:end -->'
     )
 
@@ -183,18 +226,13 @@ def build(mode, first_name):
     inner = "\n".join(out)
     doc = f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only">{HEAD}</head>
-<body style="margin:0;padding:24px 16px;background-color:{SURFACE};font-family:{FONT};font-size:15px;line-height:1.6;color:{INK}">
+<body style="margin:0;padding:24px 0;background-color:{SURFACE};font-family:{FONT};font-size:15px;line-height:1.6;color:{INK}">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">{html.escape(preview)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid {BORDER};border-radius:8px;border-collapse:separate;overflow:hidden">
-{header()}
-<tr><td style="padding:24px 32px 28px">
+{header(mode)}
+<tr><td style="padding:24px 24px 28px">
 {inner}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0"><tr><td style="border-top:1px solid {BORDER};padding:20px 0 0;font-size:12px;line-height:1.6;color:{MUTED}">
-<p style="margin:0;font-size:0;line-height:0"><a href="https://traceroot.ai" style="text-decoration:none"><img src="{R}/e86c3432-c1c5-4184-a2e5-dc57eb3ad5a7" width="112" height="40" alt="traceroot" style="display:block;border:0;width:112px;height:40px"></a></p>
-<p style="margin:0 0 12px;font-size:13px;line-height:1.6;color:{INK}">{FOOT_LINKS}</p>
-traceroot, Inc. · <a href="https://www.google.com/maps/search/?api=1&amp;query=989+Market+St+San+Francisco+CA+94103" style="color:{MUTED};text-decoration:none">989 Market St, San Francisco, CA 94103</a><br>
-<a href="{unsub}" style="color:{MUTED};text-decoration:underline">Unsubscribe from product emails</a>
-</td></tr></table>
+{footer(mode, unsub)}
 </td></tr></table>
 </body></html>
 """

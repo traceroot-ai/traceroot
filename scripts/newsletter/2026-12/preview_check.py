@@ -2,13 +2,14 @@
 
 Usage: python3 preview_check.py            (after build_email.py url)
 Writes preview/<name>.png for: desktop, mobile (390px), and each of those with
-a dark-mode simulation. Mail apps such as Gmail on iOS recolour live text and
-backgrounds in dark mode (light becomes dark, dark becomes light) and leave
-images alone; the simulation flips the lightness of every inline colour the
-same way. It is an approximation: a real phone check is still the last step.
+a dark-mode simulation. Gmail on iOS recolours live text and backgrounds in dark
+mode and leaves images alone. The simulation maps Lab lightness with the curves
+measured on an iPhone on 2026-12-09 (test send of this email): backgrounds go
+dark, text goes light, brand colours included. The teal button (L 68) became
+L 39 there, and its warm-white label became dark. A real phone check is still
+the last step.
 """
 
-import colorsys
 import os
 import re
 import subprocess
@@ -20,17 +21,73 @@ OUT = os.path.join(HERE, "preview")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 
-def flip(m):
-    h = m.group(1)
+# Lab lightness in -> out, measured from iPhone Gmail screenshots.
+BACKGROUND = [(0, 95.0), (68, 39.0), (89, 23.0), (96.4, 16.5), (100, 12.5)]
+TEXT = [(0, 100.0), (5, 100.0), (42, 74.0), (99, 22.0), (100, 21.0)]
+D65 = (0.95047, 1.0, 1.08883)
+
+
+def _interp(points, x):
+    for i in range(len(points) - 1):
+        (x0, y0), (x1, y1) = points[i], points[i + 1]
+        if x0 <= x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def _to_lab(rgb):
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
+    xyz = (
+        0.4124 * r + 0.3576 * g + 0.1805 * b,
+        0.2126 * r + 0.7152 * g + 0.0722 * b,
+        0.0193 * r + 0.1192 * g + 0.9505 * b,
+    )
+    fx, fy, fz = (
+        (v / w) ** (1 / 3) if v / w > 0.008856 else 7.787 * v / w + 16 / 116
+        for v, w in zip(xyz, D65)
+    )
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def _from_lab(lt, a, b):
+    fy = (lt + 16) / 116
+    x, y, z = (
+        (f**3 if f**3 > 0.008856 else (f - 16 / 116) / 7.787) * w
+        for f, w in zip((fy + a / 500, fy, fy - b / 200), D65)
+    )
+    lin = (
+        3.2406 * x - 1.5372 * y - 0.4986 * z,
+        -0.9689 * x + 1.8758 * y + 0.0415 * z,
+        0.0557 * x - 0.2040 * y + 1.0570 * z,
+    )
+    return [12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in lin]
+
+
+def recolour(hex_colour, is_text):
+    h = hex_colour.lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
-    r, g, b = (int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
-    hh, lt, s = colorsys.rgb_to_hls(r, g, b)
-    if s > 0.5 and 0.25 < lt < 0.75:  # saturated brand colours stay as they are
-        return m.group(0)
-    lt = 0.07 + (1 - lt) * 0.86  # flip lightness, into a dark-grey..off-white range
-    r, g, b = colorsys.hls_to_rgb(hh, lt, s)
-    return f"#{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}"
+    lt, a, b = _to_lab([int(h[i : i + 2], 16) / 255 for i in (0, 2, 4)])
+    lt = _interp(TEXT if is_text else BACKGROUND, lt)
+    for k in (1, 0.8, 0.6, 0.4, 0.2, 0):  # pull in chroma until the colour fits sRGB
+        rgb = _from_lab(lt, a * k, b * k)
+        if all(-0.001 <= c <= 1.001 for c in rgb):
+            break
+    return "#" + "".join(f"{round(min(1, max(0, c)) * 255):02X}" for c in rgb)
+
+
+HEX = r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b"
+
+
+def dark_mode(doc):
+    # `color:` is text; every other inline colour is a background or a border.
+    doc = re.sub(
+        r"(?<![-\w])(color\s*:\s*)(" + HEX + ")",
+        lambda m: m.group(1) + "\0" + recolour(m.group(2), True)[1:],
+        doc,
+    )
+    doc = re.sub(HEX, lambda m: recolour(m.group(0), False), doc)
+    return doc.replace("\0", "#")
 
 
 def shot(html_path, name, width):
@@ -76,7 +133,9 @@ if __name__ == "__main__":
     tag = os.path.splitext(src)[0].replace("newsletter", "").strip("-")
     tag = tag + "-" if tag else ""
     doc = Path(HERE, src).read_text(encoding="utf-8")
-    dark = re.sub(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", flip, doc)
+    # The previews live in preview/; images built in "local" mode sit next to this script.
+    doc = doc.replace("<head>", f'<head><base href="{Path(HERE).as_uri()}/">', 1)
+    dark = dark_mode(doc)
     for label, body in (("light", doc), ("dark", dark)):
         path = os.path.join(OUT, f"_{tag}{label}.html")
         Path(path).write_text(body, encoding="utf-8")
