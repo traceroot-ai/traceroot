@@ -29,7 +29,8 @@ vi.mock("@/components/ui/resizable", () => ({
   ResizableHandle: () => null,
 }));
 
-import { AppLayout, useLayout } from "./app-layout";
+import { AppLayout } from "./app-layout";
+import { useLayout } from "./layout-context";
 
 // Observability pages flip hideAiButton off in a layout effect (see
 // src/app/projects/[projectId]/traces/page.tsx); mirror that here so the

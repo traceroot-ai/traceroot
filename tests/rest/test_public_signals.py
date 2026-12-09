@@ -1,4 +1,4 @@
-"""Integration tests for the public signal reads and the signal status write.
+"""Integration tests for the public signal and Loop reads and the signal status write.
 
 Same harnesses as the alert tests: the REAL credential dependencies, with the
 internal Next.js routes mocked by ``respx``. Reads go to the secret-authed
@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from rest.main import app
+from rest.schemas.public import LoopRunStatus
 from rest.schemas.public_write import SIGNAL_NOTE_MAX_LENGTH, SignalResolveReason
 
 BASE_URL = "http://localhost:3000"
@@ -332,6 +333,84 @@ def test_get_signal_fails_closed_on_a_malformed_source():
         assert resp.json() == {"detail": "Signal service error"}
 
 
+LOOP_HIT = {
+    "traceId": "trace-loop",
+    "findingId": "4f1c0b4e-loop-finding",
+    "traceStartTime": "2026-10-14T07:59:00.000Z",
+}
+
+
+@respx.mock
+def test_get_signal_keeps_a_detector_hits_finding_id():
+    """A detector's hit names the finding GET /detectors/findings/{finding_id} reads."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, "recentHits": [{**LOOP_HIT, "findingId": "f-det"}]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {
+            "trace_id": "trace-loop",
+            "finding_id": "f-det",
+            "trace_start_time": "2026-10-14T07:59:00Z",
+        }
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_loop_hits_finding_id_null():
+    """A Loop's finding belongs to its hidden detector, which the detector reads never
+    return, so its id is not handed out: the hit opens with its trace."""
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [LOOP_HIT]})
+
+    assert resp.status_code == 200
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_leaves_a_deleted_loop_hits_finding_id_null():
+    upstream = {
+        **DETAIL_UPSTREAM,
+        **LOOP_UPSTREAM,
+        "source": {"kind": "deleted_loop"},
+        "recentHits": [LOOP_HIT],
+    }
+
+    resp, _ = _get_signal(upstream)
+
+    assert resp.status_code == 200
+    assert resp.json()["source"] == {"kind": "deleted_loop"}
+    assert resp.json()["recent_hits"] == [
+        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+    ]
+
+
+@respx.mock
+def test_get_signal_still_fails_closed_on_a_loop_hit_without_its_trace():
+    for hit in [
+        {"findingId": "f", "traceStartTime": "2026-10-14T07:59:00.000Z"},
+        {"traceId": "t", "findingId": "f"},
+        "trace-loop",
+    ]:
+        resp, _ = _get_signal({**DETAIL_UPSTREAM, **LOOP_UPSTREAM, "recentHits": [hit]})
+        assert resp.status_code == 503, hit
+        assert resp.json() == {"detail": "Signal service error"}
+
+
+@respx.mock
+def test_get_signal_reads_another_projects_signal_as_not_found():
+    """The read is keyed by the key's own project; a signal of another project, Loop
+    or detector, is answered 404 by the service and no hit is returned."""
+    _mock_key_auth()
+    read = respx.post(READ_URL).mock(return_value=Response(404, json={"error": "Signal not found"}))
+
+    resp = _client().get("/api/v1/public/signals/sig-of-proj-B", headers=KEY_HEADER)
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Signal not found"}
+    assert _sent(read) == {"projectId": "proj-A", "signalId": "sig-of-proj-B"}
+
+
 @respx.mock
 def test_get_signal_passes_the_404_through():
     _mock_key_auth()
@@ -341,6 +420,283 @@ def test_get_signal_passes_the_404_through():
 
     assert resp.status_code == 404
     assert resp.json() == {"detail": "Signal not found"}
+
+
+# ── Loop reads ──────────────────────────────────────────────────────────
+
+LOOPS_URL = f"{BASE_URL}/api/internal/project-loops"
+LOOP_RUNS_URL = f"{BASE_URL}/api/internal/project-loop-runs"
+LOOP_MEMORY_URL = f"{BASE_URL}/api/internal/project-loop-memory"
+
+RUN_ROW = {
+    "id": "run-1",
+    "loopId": "loop-1",
+    "seq": 3,
+    "trigger": "schedule",
+    "slotAt": "2026-10-14T06:00:00Z",
+    "status": "succeeded",
+    "startedAt": "2026-10-14T06:00:01Z",
+    "finishedAt": "2026-10-14T06:02:00Z",
+    "summary": "Two tool failures",
+    "findingKeys": ["tool-date"],
+    "tracesRead": 40,
+    "toolCalls": 12,
+    "modelUsed": {"model": "gpt-5", "provider": "openai", "source": "system"},
+    "costUsd": 0.12,
+    "error": None,
+    "createTime": "2026-10-14T06:00:00Z",
+}
+RUN_PUBLIC = {
+    "id": "run-1",
+    "loop_id": "loop-1",
+    "seq": 3,
+    "trigger": "schedule",
+    "slot_at": "2026-10-14T06:00:00Z",
+    "status": "succeeded",
+    "started_at": "2026-10-14T06:00:01Z",
+    "finished_at": "2026-10-14T06:02:00Z",
+    "summary": "Two tool failures",
+    "finding_keys": ["tool-date"],
+    "trace_reads": 40,
+    "tool_calls": 12,
+    "model_used": {"model": "gpt-5", "provider": "openai", "source": "system"},
+    "cost_usd": 0.12,
+    "error": None,
+    "create_time": "2026-10-14T06:00:00Z",
+}
+LOOP_ROW = {
+    "id": "loop-1",
+    "name": "Nightly triage",
+    "template": "tool-failures",
+    "schedule": {"kind": "weekly", "weekday": 1, "hour": 9, "timezone": "UTC"},
+    "status": "active",
+    "dryRun": False,
+    "model": "gpt-5",
+    "provider": "openai",
+    "source": "system",
+    "lookbackHours": 24,
+    "detectorId": "loop-det-1",
+    "nextRunAt": "2026-10-21T09:00:00Z",
+    "lastRunAt": "2026-10-14T06:00:00Z",
+    "failureStreak": 0,
+    "createTime": "2026-10-01T00:00:00Z",
+    "updateTime": "2026-10-02T00:00:00Z",
+    "lastRun": RUN_ROW,
+    "runCount": 5,
+    "avgCostUsd": 0.1,
+    "signalCount": 2,
+}
+LOOP_PUBLIC = {
+    "id": "loop-1",
+    "name": "Nightly triage",
+    "template": "tool-failures",
+    "schedule": {
+        "kind": "weekly",
+        "interval_hours": None,
+        "hour": 9,
+        "weekday": 1,
+        "timezone": "UTC",
+    },
+    "status": "active",
+    "dry_run": False,
+    "model": "gpt-5",
+    "provider": "openai",
+    "source": "system",
+    "lookback_hours": 24,
+    "detector_id": "loop-det-1",
+    "next_run_at": "2026-10-21T09:00:00Z",
+    "last_run_at": "2026-10-14T06:00:00Z",
+    "failure_streak": 0,
+    "create_time": "2026-10-01T00:00:00Z",
+    "update_time": "2026-10-02T00:00:00Z",
+    "last_run": RUN_PUBLIC,
+    "run_count": 5,
+    "avg_cost_usd": 0.1,
+    "signal_count": 2,
+}
+
+
+@respx.mock
+def test_list_loops_forwards_paging_and_search_and_translates_rows():
+    _mock_key_auth()
+    read = respx.post(LOOPS_URL).mock(
+        return_value=Response(
+            200,
+            json={
+                "loops": [LOOP_ROW],
+                "meta": {"page": 1, "limit": 10, "total": 11, "capacity": {"used": 11, "max": 20}},
+            },
+        )
+    )
+
+    resp = _client().get(
+        "/api/v1/public/loops",
+        params={"limit": 10, "page": 1, "search_query": "triage"},
+        headers=KEY_HEADER,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "data": [LOOP_PUBLIC],
+        "meta": {"page": 1, "limit": 10, "total": 11, "capacity": {"used": 11, "max": 20}},
+    }
+    assert _sent(read) == {"projectId": "proj-A", "limit": 10, "page": 1, "searchQuery": "triage"}
+
+
+@respx.mock
+def test_get_loop_returns_its_instructions_and_a_null_last_run():
+    _mock_key_auth()
+    upstream = {
+        **LOOP_ROW,
+        "schedule": {"kind": "interval", "intervalHours": 6},
+        "lastRun": None,
+        "instructions": "Flag failed tool calls",
+    }
+    read = respx.post(LOOPS_URL).mock(return_value=Response(200, json={"loop": upstream}))
+
+    resp = _client().get("/api/v1/public/loops/loop-1", headers=KEY_HEADER)
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        **LOOP_PUBLIC,
+        "schedule": {
+            "kind": "interval",
+            "interval_hours": 6,
+            "hour": None,
+            "weekday": None,
+            "timezone": None,
+        },
+        "last_run": None,
+        "instructions": "Flag failed tool calls",
+    }
+    assert _sent(read) == {"projectId": "proj-A", "loopId": "loop-1"}
+
+
+@respx.mock
+def test_list_loop_runs_forwards_filters_and_keeps_a_null_model():
+    _mock_key_auth()
+    read = respx.post(LOOP_RUNS_URL).mock(
+        return_value=Response(
+            200,
+            json={
+                "runs": [RUN_ROW, {**RUN_ROW, "id": "run-0", "modelUsed": None}],
+                "meta": {"page": 0, "limit": 50, "total": 2},
+            },
+        )
+    )
+
+    resp = _client().get(
+        "/api/v1/public/loops/loop-1/runs",
+        params={"status": "succeeded", "signal_id": "sig-1"},
+        headers=KEY_HEADER,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["data"] == [RUN_PUBLIC, {**RUN_PUBLIC, "id": "run-0", "model_used": None}]
+    assert _sent(read) == {
+        "projectId": "proj-A",
+        "loopId": "loop-1",
+        "limit": 50,
+        "page": 0,
+        "status": "succeeded",
+        "signalId": "sig-1",
+    }
+
+
+@respx.mock
+def test_list_loop_runs_rejects_an_unknown_status_with_422():
+    _mock_key_auth()
+    read = respx.post(LOOP_RUNS_URL).mock(return_value=Response(200, json={}))
+
+    resp = _client().get(
+        "/api/v1/public/loops/loop-1/runs", params={"status": "done"}, headers=KEY_HEADER
+    )
+
+    assert resp.status_code == 422
+    assert read.call_count == 0
+
+
+@respx.mock
+def test_get_loop_run_translates_the_run():
+    _mock_key_auth()
+    read = respx.post(LOOP_RUNS_URL).mock(return_value=Response(200, json={"run": RUN_ROW}))
+
+    resp = _client().get("/api/v1/public/loops/loop-1/runs/run-1", headers=KEY_HEADER)
+
+    assert resp.status_code == 200
+    assert resp.json() == RUN_PUBLIC
+    assert _sent(read) == {"projectId": "proj-A", "loopId": "loop-1", "runId": "run-1"}
+
+
+@respx.mock
+def test_list_loop_memory_translates_the_notes():
+    _mock_key_auth()
+    note = {
+        "id": "mem-1",
+        "key": "known-flaky-tool",
+        "content": "search_flights times out at night",
+        "loopId": "loop-1",
+        "loopName": "Nightly triage",
+        "expiresAt": None,
+        "expired": False,
+        "updatedByRunId": "run-1",
+        "updateTime": "2026-10-14T06:02:00Z",
+    }
+    read = respx.post(LOOP_MEMORY_URL).mock(return_value=Response(200, json={"notes": [note]}))
+
+    resp = _client().get(
+        "/api/v1/public/loop-memory", params={"include_expired": True}, headers=KEY_HEADER
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "data": [
+            {
+                "id": "mem-1",
+                "key": "known-flaky-tool",
+                "content": "search_flights times out at night",
+                "loop_id": "loop-1",
+                "loop_name": "Nightly triage",
+                "expires_at": None,
+                "expired": False,
+                "updated_by_run_id": "run-1",
+                "update_time": "2026-10-14T06:02:00Z",
+            }
+        ]
+    }
+    assert _sent(read) == {"projectId": "proj-A", "includeExpired": True, "limit": 50}
+
+
+@respx.mock
+def test_loop_reads_fail_closed_on_a_malformed_body():
+    page = {"page": 0, "limit": 50, "total": 1}
+    for path, url, body in [
+        ("/loops", LOOPS_URL, {"loops": [LOOP_ROW]}),
+        ("/loops", LOOPS_URL, {"loops": [LOOP_ROW], "meta": page}),
+        ("/loops/loop-1", LOOPS_URL, {"loop": LOOP_ROW}),
+        ("/loops/loop-1/runs", LOOP_RUNS_URL, {"runs": None, "meta": page}),
+        ("/loops/loop-1/runs", LOOP_RUNS_URL, {"runs": [{"id": "run-1"}], "meta": page}),
+        ("/loops/loop-1/runs/run-1", LOOP_RUNS_URL, {"run": {**RUN_ROW, "status": "done"}}),
+        ("/loops/loop-1/runs/run-1", LOOP_RUNS_URL, {"run": {**RUN_ROW, "modelUsed": "gpt-5"}}),
+        ("/loop-memory", LOOP_MEMORY_URL, {"notes": None}),
+        ("/loop-memory", LOOP_MEMORY_URL, {"notes": [{"id": "mem-1"}]}),
+    ]:
+        _mock_key_auth()
+        respx.post(url).mock(return_value=Response(200, json=body))
+        resp = _client().get(f"/api/v1/public{path}", headers=KEY_HEADER)
+        assert resp.status_code == 503, (path, body)
+        assert resp.json() == {"detail": "Loop service error"}
+
+
+@respx.mock
+def test_get_loop_passes_the_404_through():
+    _mock_key_auth()
+    respx.post(LOOPS_URL).mock(return_value=Response(404, json={"error": "Loop not found"}))
+
+    resp = _client().get("/api/v1/public/loops/loop-x", headers=KEY_HEADER)
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Loop not found"}
 
 
 # ── status write ────────────────────────────────────────────────────────
@@ -489,7 +845,7 @@ def test_set_status_fails_closed_on_a_network_error():
 
 
 def test_python_signal_constants_mirror_the_core_constants():
-    """The Python schemas mirror RESOLVE_REASONS and SIGNAL_NOTE_MAX_LENGTH."""
+    """The Python schemas mirror RESOLVE_REASONS, SIGNAL_NOTE_MAX_LENGTH and LOOP_RUN_STATUSES."""
     root = Path(__file__).resolve().parents[2]
     constants = (root / "frontend/packages/core/src/ee/signals/constants.ts").read_text()
     reasons_block = re.search(r"RESOLVE_REASONS = \[(.*?)\]", constants, re.S).group(1)
@@ -497,3 +853,6 @@ def test_python_signal_constants_mirror_the_core_constants():
     assert ts_reasons == list(SignalResolveReason.__args__)
     ts_max = int(re.search(r"SIGNAL_NOTE_MAX_LENGTH = (\d+)", constants).group(1))
     assert ts_max == SIGNAL_NOTE_MAX_LENGTH
+    contracts = (root / "frontend/packages/core/src/loops/contracts.ts").read_text()
+    run_block = re.search(r"LOOP_RUN_STATUSES = \[(.*?)\]", contracts, re.S).group(1)
+    assert re.findall(r'"([a-z_]+)"', run_block) == list(LoopRunStatus.__args__)
