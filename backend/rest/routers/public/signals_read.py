@@ -38,6 +38,32 @@ _SERVICE = "Signal"
 _INTERNAL_PATH = "/api/internal/project-signals"
 
 
+def _source(signal: Any) -> dict[str, Any]:
+    """Map the internal route's ``source`` (camelCase) to the public shape.
+
+    A route that predates ``source`` leaves it out; it predates Loops too, so
+    the signal reads as its detector's. A malformed source still fails closed.
+
+    Args:
+        signal (Any): One signal object from the internal route's body.
+
+    Returns:
+        dict[str, Any]: The source, validated by :data:`SignalSource`.
+
+    Raises:
+        KeyError: If a required field is missing (the caller fails closed).
+        TypeError: If the source is not a mapping (the caller fails closed).
+    """
+    source = signal.get("source")
+    if source is None:
+        return {"kind": "detector"}
+    if not isinstance(source, dict):
+        raise TypeError("source must be a mapping")
+    if source["kind"] == "loop":
+        return {"kind": "loop", "loop_id": source["loopId"], "loop_name": source["loopName"]}
+    return {"kind": source["kind"]}
+
+
 def _summary_fields(signal: Any) -> dict[str, Any]:
     """Map one camelCase signal from the internal route to summary kwargs.
 
@@ -55,6 +81,7 @@ def _summary_fields(signal: Any) -> dict[str, Any]:
         "signal_id": signal["id"],
         "detector_id": signal["detectorId"],
         "detector_name": signal["detectorName"],
+        "source": _source(signal),
         "title": signal["title"],
         "status": signal["status"],
         "hit_count": signal["hitCount"],
@@ -66,11 +93,17 @@ def _summary_fields(signal: Any) -> dict[str, Any]:
     }
 
 
-def _recent_hits(hits: Any) -> list[SignalHit]:
+def _recent_hits(hits: Any, source: dict[str, Any]) -> list[SignalHit]:
     """Map the internal route's recent hits (camelCase) to the public model.
+
+    Only a detector's hits carry a ``finding_id``: it is the id
+    ``GET /api/v1/public/detectors/findings/{finding_id}`` resolves. A Loop's
+    findings are not detector findings, so a hit of a Loop's (or a deleted
+    Loop's) signal names only its trace.
 
     Args:
         hits (Any): The ``recentHits`` list from the internal route.
+        source (dict[str, Any]): The signal's public source, from :func:`_source`.
 
     Returns:
         list[SignalHit]: The hits, in the route's order (latest trace start first).
@@ -82,14 +115,28 @@ def _recent_hits(hits: Any) -> list[SignalHit]:
     """
     if not isinstance(hits, list):
         raise TypeError("recentHits must be a list")
+    detector_hits = source["kind"] == "detector"
     return [
         SignalHit(
             trace_id=h["traceId"],
-            finding_id=h["findingId"],
+            finding_id=_detector_finding_id(h) if detector_hits else None,
             trace_start_time=h["traceStartTime"],
         )
         for h in hits
     ]
+
+
+def _detector_finding_id(hit: Any) -> str:
+    """A detector hit's finding id, which every detector hit has.
+
+    Raises:
+        KeyError: If the id is missing (the caller fails closed).
+        TypeError: If the id is not a string (the caller fails closed).
+    """
+    finding_id = hit["findingId"]
+    if not isinstance(finding_id, str):
+        raise TypeError("a detector hit needs its findingId")
+    return finding_id
 
 
 async def _list_signals_page(
@@ -157,11 +204,12 @@ async def _get_signal_detail(project_id: str, signal_id: str) -> SignalDetail:
         logger.error("Signal service returned a malformed detail body")
         raise service_error(_SERVICE)
     try:
+        fields = _summary_fields(signal)
         return SignalDetail(
-            **_summary_fields(signal),
+            **fields,
             resolved_at=signal["resolvedAt"],
             merged_into_id=signal["mergedIntoId"],
-            recent_hits=_recent_hits(signal.get("recentHits", [])),
+            recent_hits=_recent_hits(signal.get("recentHits", []), fields["source"]),
         )
     except (KeyError, TypeError, ValidationError) as e:
         raise service_error(_SERVICE) from e
@@ -202,6 +250,9 @@ async def get_signal(
     """Get one signal of the caller's project.
 
     Lists up to 20 of the signal's recent traces inside the plan's retention
-    window, latest trace start first. A merged signal names the signal it moved to.
+    window, latest trace start first. A hit of a detector's signal names its
+    finding; a Loop's findings are not detector findings, so their hits carry a
+    null ``finding_id`` and open with their trace. A merged signal names the
+    signal it moved to.
     """
     return await _get_signal_detail(auth.project_id, signal_id)

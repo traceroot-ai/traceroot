@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 const links = vi.hoisted(() => ({
   NEXT_PUBLIC_DOCS_URL: "https://docs.example.com",
@@ -55,9 +55,52 @@ it("renders text with the greeting, bullets and raw opt-out URL, and html with e
     `<p>traceroot is open source. Don&#39;t forget to <a href="https://github.com/example/repo" ${LINK}>star ⭐ our repo on GitHub</a>!</p>`,
   );
   expect(html).toContain("<p>Best,<br>The traceroot Devs</p>");
-  expect(html).not.toMatch(/\[|- |Discord/);
+  // The note itself, under the header: no Markdown left over.
+  const note = html.slice(html.indexOf("<!-- header:end -->") + "<!-- header:end -->".length);
+  expect(note).not.toMatch(/\[|- |Discord/);
   expect(html).toContain(
     `<a href="${base.unsubscribeUrl.replace(/&/g, "&amp;")}" ${LINK}>let us know</a>.`,
   );
-  expect(html).not.toContain("<table");
+  // A short note in the card: the note's own body is paragraphs and a list, no tables.
+  expect(note.slice(0, note.lastIndexOf("</td></tr></table>"))).not.toContain("<table");
+});
+
+it("signs off with the logo at its own proportions", () => {
+  // The default logo, whatever the environment running the tests configures.
+  vi.stubEnv("NEXT_PUBLIC_LOGO_URL", "");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { html } = renderWelcome({
+    firstName: null,
+    appUrl: "https://app",
+    unsubscribeUrl: "https://u",
+  });
+  // The last logo: the one under the sign-off (the header's wordmark comes first).
+  const logo = html.match(/<img [^>]*alt="traceroot"[^>]*>/g)?.at(-1) ?? "";
+
+  // 572x144 drawn 30px tall; a fixed 106x20 squeezed it.
+  expect(logo).toContain('width="119" height="30"');
+  expect(logo).toMatch(/height: 30px; width: auto;/);
+});
+
+it("signs off with the plated square mark where the released chart configures its icon", () => {
+  vi.stubEnv(
+    "NEXT_PUBLIC_LOGO_URL",
+    "https://raw.githubusercontent.com/traceroot-ai/traceroot/main/frontend/ui/public/images/traceroot_icon.png",
+  );
+  try {
+    const { html } = renderWelcome({
+      firstName: null,
+      appUrl: "https://app",
+      unsubscribeUrl: "https://u",
+    });
+    // The last logo: the one under the sign-off (the header's wordmark comes first).
+    const logo = html.match(/<img [^>]*alt="traceroot"[^>]*>/g)?.at(-1) ?? "";
+
+    expect(logo).toContain("/frontend/ui/public/images/traceroot_icon_email.png");
+    expect(logo).toContain('width="30" height="30"');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

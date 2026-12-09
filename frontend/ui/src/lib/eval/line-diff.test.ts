@@ -95,6 +95,26 @@ describe("normalized values, diffed", () => {
       { type: "add", text: "quoted" },
     ]);
   });
+
+  it("keeps numbers apart that differ only past what a double holds", () => {
+    const [a, b] = ["1234567890123456789", "1234567890123456790"];
+    expect(diffValues(a, b)).toEqual([
+      { type: "remove", text: a },
+      { type: "add", text: b },
+    ]);
+    expect(diffValues(`{"order_id":${a},"n":1}`, `{"n":1,"order_id":${b}}`)).toEqual([
+      { type: "context", text: "{" },
+      { type: "context", text: '  "n": 1,' },
+      { type: "remove", text: `  "order_id": ${a}` },
+      { type: "add", text: `  "order_id": ${b}` },
+      { type: "context", text: "}" },
+    ]);
+    // An SDK sends the string "1.50" as 1.50, with nothing to tell it from the number.
+    expect(diffValues("1.50", "1.5")).toEqual([
+      { type: "remove", text: "1.50" },
+      { type: "add", text: "1.5" },
+    ]);
+  });
 });
 
 describe("normalizeForDiff", () => {
@@ -119,6 +139,49 @@ describe("normalizeForDiff", () => {
     expect(normalizeForDiff(JSON.stringify("1.50"))).toBe("1.50");
     expect(normalizeForDiff("42")).toBe("42");
     expect(normalizeForDiff("null")).toBe("null");
+  });
+
+  it("writes a long number in an object or array with every digit", () => {
+    expect(normalizeForDiff("[1234567890123456789,-0.12345678901234567890,1e999]")).toBe(
+      "[\n  1234567890123456789,\n  -0.12345678901234567890,\n  1e999\n]",
+    );
+    // A double-encoded copy reads the same, and numbers a double holds are written as before.
+    const raw = '{"id":1234567890123456789,"price":1.50}';
+    expect(normalizeForDiff(JSON.stringify(raw))).toBe(normalizeForDiff(raw));
+    expect(normalizeForDiff(raw)).toBe('{\n  "id": 1234567890123456789,\n  "price": 1.5\n}');
+    // Digits inside a string, escaped quotes included, are text.
+    const text = '{"note":"say \\"1234567890123456789\\" twice"}';
+    expect(normalizeForDiff(text)).toBe('{\n  "note": "say \\"1234567890123456789\\" twice"\n}');
+  });
+
+  it("keeps a string of a null character, # and digits apart from the number", () => {
+    const withString = (id: string) => `{"big":12345678901234567890,"id":${id}}`;
+    expect(normalizeForDiff(withString('"\\u0000#123"'))).toBe(
+      '{\n  "big": 12345678901234567890,\n  "id": "\\u0000#123"\n}',
+    );
+    expect(normalizeForDiff('{"id":"\\u0000#123"}')).not.toBe(normalizeForDiff('{"id":123}'));
+  });
+
+  it("never reads a stored string as a kept number, whatever the string", () => {
+    for (const text of ["#123", "##123", "\u0000#123", "\u0000\u0000#123", "i#123", 'a"#123']) {
+      const value = { big: 1, id: text };
+      const stored = JSON.stringify(value).replace("1", "12345678901234567890");
+      expect(normalizeForDiff(stored)).toBe(
+        `{\n  "big": 12345678901234567890,\n  "id": ${JSON.stringify(text)}\n}`,
+      );
+    }
+    // The same string, its # written as an escape.
+    expect(normalizeForDiff('{"big":12345678901234567890,"id":"\\u0023123"}')).toContain(
+      '"id": "#123"',
+    );
+  });
+
+  it("normalizes any length of escapes beside a long number", () => {
+    const stored = (quotes: number) =>
+      `{"id":1234567890123456789,"text":${JSON.stringify('"'.repeat(quotes))}}`;
+    expect(normalizeForDiff(stored(500_000))).toContain('"id": 1234567890123456789');
+    // Far past what the API stores for a value, it may round the number but never throws.
+    expect(normalizeForDiff(stored(6_000_000))).toContain('"id": 1234567890123456');
   });
 
   it("lists integer-like keys first, in numeric order, whatever order they were stored in", () => {
@@ -198,6 +261,32 @@ describe("markChangedWords", () => {
       { text: '    "SSO"', changed: false },
       { text: ",", changed: true },
     ]);
+  });
+
+  it("marks a whole word when only its accent or vowel sign changed", () => {
+    // A vowel sign or an accent stored apart has no width of its own, so a mark on it
+    // alone can't be seen.
+    const cases: [string, string, string, string][] = [
+      ["वह आज आ सकते हैं", "वह आज आ सकता है", "सकते हैं", "सकता है"],
+      ["กิน ปู", "กิน ปี", "ปู", "ปี"],
+      ["paye\u0301 now", "paye now", "paye\u0301", "paye"],
+      // A mark with no letter before it stays a piece of its own.
+      ["\u0301x and y", "\u0301x or y", "and", "or"],
+    ];
+    for (const [before, after, removedMark, addedMark] of cases) {
+      const [removed, added] = marked(before, after);
+      expect(removed.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual([removedMark]);
+      expect(added.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual([addedMark]);
+      for (const l of [removed, added]) {
+        expect(l.segments?.map((s) => s.text).join("")).toBe(l.text);
+      }
+    }
+  });
+
+  it("keeps an emoji's variation selector with the emoji, not the word after it", () => {
+    const [removed, added] = marked("\u2714\uFE0FDone today", "\u2714\uFE0FFinished today");
+    expect(removed.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual(["Done"]);
+    expect(added.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual(["Finished"]);
   });
 
   it("pairs the lines of a changed stretch in order, as the two columns show them", () => {

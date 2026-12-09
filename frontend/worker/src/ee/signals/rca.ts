@@ -1,6 +1,7 @@
 import { Queue } from "bullmq";
 import type { PrismaClient } from "@traceroot/core";
 import { removeOrphanSignalRcas } from "@traceroot/core/rca-executions";
+import { signalSources, type SourceFields } from "@traceroot/core/signals";
 import {
   DETECTOR_RCA_QUEUE,
   createRedisConnection,
@@ -168,6 +169,13 @@ function summariesByDetector(payload: string): Map<string, string> {
   return out;
 }
 
+/** How the RCA names a hit's source: its Loop, a deleted Loop, or its detector. */
+function sourceName({ source, detectorName }: SourceFields): string {
+  if (source.kind === "loop") return `Loop ${source.loopName}`;
+  if (source.kind === "deleted_loop") return "Deleted loop";
+  return detectorName ?? "deleted detector";
+}
+
 /**
  * What a signal RCA job analyses: the hits of this finding whose signals it
  * started or reopened (signal_rcas rows), each with the detector's summary from
@@ -186,7 +194,7 @@ export async function loadSignalRcaContext(
     select: {
       signalId: true,
       reopenSeq: true,
-      signal: { select: { title: true, detectorId: true } },
+      signal: { select: { title: true, criteriaCovers: true, detectorId: true } },
     },
     orderBy: { createTime: "asc" },
   });
@@ -202,11 +210,10 @@ export async function loadSignalRcaContext(
   if (hits.length === 0 || !project) return null;
 
   const traceId = hits[0].traceId;
-  const detectors = await db.detector.findMany({
-    where: { id: { in: [...new Set(hits.map((h) => h.detectorId))] } },
-    select: { id: true, name: true },
-  });
-  const names = new Map(detectors.map((d) => [d.id, d.name]));
+  const sourceOf = await signalSources(
+    db,
+    hits.map((h) => h.detectorId),
+  );
   const finding = (await backend.traceFindings(projectId, traceId)).find(
     (f) => f.finding_id === findingId,
   );
@@ -219,10 +226,13 @@ export async function loadSignalRcaContext(
     // One section per hit, even if merges left two openings for it.
     if (!hit || analysed.has(hit.detectorId)) continue;
     analysed.add(hit.detectorId);
+    const fields = sourceOf(hit.detectorId);
+    // traceFindings leaves out Loop rows: a Loop hit is summarized by what its signal covers.
+    const loopCovers = fields.source.kind === "detector" ? null : o.signal.criteriaCovers || null;
     findings.push({
       detectorId: hit.detectorId,
-      detectorName: names.get(hit.detectorId) ?? "deleted detector",
-      summary: summaries.get(hit.detectorId) ?? o.signal.title,
+      detectorName: sourceName(fields),
+      summary: summaries.get(hit.detectorId) ?? loopCovers ?? o.signal.title,
       signalTitle: o.signal.title,
     });
   }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 
 // Business-handler unit tests isolate the shared policy (covered in support/route-guard.test.ts).
@@ -14,14 +14,30 @@ vi.mock("@/lib/auth-helpers", () => ({
   errorResponse: (error: string, status: number) => NextResponse.json({ error }, { status }),
 }));
 
+const usage = vi.hoisted(() => vi.fn(() => 0));
+const freeUsage = vi.hoisted(() => vi.fn());
+const enabled = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: enabled }));
+vi.mock("@traceroot/core/loops", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core/loops")>()),
+  countFreeLoopRunsUsed: freeUsage,
+  countProjectLoopRunsSince: usage,
+}));
 const db = vi.hoisted(() => ({
+  loop: vi.fn(),
+  run: vi.fn(),
+  workspace: vi.fn(),
   project: vi.fn(),
   detector: vi.fn(),
   signal: vi.fn(),
   evaluationRun: vi.fn(),
 }));
-vi.mock("@traceroot/core", () => ({
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
+    workspace: { findUniqueOrThrow: db.workspace },
+    loop: { findMany: db.loop },
+    loopRun: { findFirst: db.run },
     project: { findUnique: (...args: unknown[]) => db.project(...args) },
     detector: { findFirst: (...args: unknown[]) => db.detector(...args) },
     signal: { findFirst: (...args: unknown[]) => db.signal(...args) },
@@ -34,6 +50,7 @@ vi.mock("@/lib/first-trace-backfill", () => ({
   resolveFirstTraceReceiveTime: (...args: unknown[]) => resolveMock(...args),
 }));
 
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { GET } from "./route";
 
 const call = () =>
@@ -41,7 +58,15 @@ const call = () =>
 
 const PROJECT = { id: "proj_1", workspaceId: "ws_1", firstTraceReceiveTime: null };
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
+  enabled.mockReset().mockReturnValue(false);
+  vi.stubEnv("ENABLE_BILLING", "false");
+  freeUsage.mockReset();
+  db.workspace.mockReset();
+  db.loop.mockReset().mockResolvedValue([]);
+  db.run.mockReset().mockResolvedValue(null);
   requireAuthMock.mockReset().mockResolvedValue({ user: { id: "user_1" } });
   requireProjectAccessMock.mockReset().mockResolvedValue({
     project: { id: "proj_1", workspaceId: "ws_1", name: "p" },
@@ -81,8 +106,12 @@ describe("GET /api/projects/[projectId]/next-steps", () => {
     });
     // The first trace through the reader that fills an older project's time.
     expect(resolveMock).toHaveBeenCalledWith(PROJECT);
-    // Each of the others scoped to this project.
-    for (const find of [db.detector, db.signal, db.evaluationRun]) {
+    // Each of the others scoped to this project; a Loop's hidden detector is not the user's.
+    expect(db.detector).toHaveBeenCalledWith({
+      where: { projectId: "proj_1", ...USER_DETECTOR_WHERE },
+      select: { id: true },
+    });
+    for (const find of [db.signal, db.evaluationRun]) {
       expect(find).toHaveBeenCalledWith({ where: { projectId: "proj_1" }, select: { id: true } });
     }
   });
@@ -106,5 +135,79 @@ describe("GET /api/projects/[projectId]/next-steps", () => {
   it("answers 404 for a project that is not there", async () => {
     db.project.mockResolvedValue(null);
     expect((await call()).status).toBe(404);
+  });
+});
+
+describe("Loop progress", () => {
+  beforeEach(() => {
+    enabled.mockReturnValue(true);
+    resolveMock.mockResolvedValue(new Date());
+  });
+  it("only credits retained manual successes in this project", async () => {
+    db.run.mockResolvedValue({ id: "earlier" });
+    expect((await (await call()).json()).loop.done).toBe(true);
+    expect(db.run).toHaveBeenCalledWith({
+      where: { projectId: "proj_1", trigger: "manual", status: { in: ["succeeded", "quiet"] } },
+      select: { id: true },
+    });
+  });
+  it("credits a manual run that finishes between the two reads", async () => {
+    const readStatus = vi.fn().mockReturnValueOnce("running").mockReturnValue("quiet");
+    db.run.mockImplementation(async ({ where }) =>
+      where.status.in.includes(readStatus()) ? { id: "run_1" } : null,
+    );
+    db.loop.mockImplementation(async ({ select }) => {
+      // A concurrent success lookup would see the run before this read completes.
+      await Promise.resolve();
+      const runs = select.runs.where.status.in.includes(readStatus()) ? [{ id: "run_1" }] : [];
+      return [{ id: "one", status: "active", runs }];
+    });
+    expect((await (await call()).json()).loop).toMatchObject({ done: true, target: null });
+  });
+  it("distinguishes empty from busy and paused", async () => {
+    expect((await (await call()).json()).loop.target).toBe("new");
+    db.loop.mockResolvedValue([
+      { status: "paused", runs: [] },
+      { status: "active", runs: [{ id: "busy" }] },
+    ]);
+    expect((await (await call()).json()).loop).toEqual({ active: true, done: false, target: null });
+  });
+  it("selects runnable Loops and suppresses the action at the project limit", async () => {
+    const one = { id: "one", status: "active", runs: [] };
+    db.loop.mockResolvedValue([one, { ...one, id: "two", status: "paused" }]);
+    expect((await (await call()).json()).loop.target).toEqual({ id: "one" });
+    db.loop.mockResolvedValue([one, { ...one, id: "two" }]);
+    expect((await (await call()).json()).loop.target).toBe("list");
+    usage.mockReturnValueOnce(24);
+    expect((await (await call()).json()).loop.target).toBeNull();
+  });
+  it("hides Create and Open at the Free workspace cap without losing earned credit", async () => {
+    vi.stubEnv("ENABLE_BILLING", "true");
+    db.workspace.mockResolvedValue({ billingPlan: "free" });
+    freeUsage.mockResolvedValue(30);
+    expect((await (await call()).json()).loop.target).toBeNull();
+    expect(freeUsage).toHaveBeenCalledWith(expect.anything(), "ws_1");
+    db.loop.mockResolvedValue([{ id: "one", status: "active", runs: [] }]);
+    expect((await (await call()).json()).loop.target).toBeNull();
+    freeUsage.mockResolvedValueOnce(29);
+    expect((await (await call()).json()).loop.target).toEqual({ id: "one" });
+    db.run.mockResolvedValue({ id: "earlier" });
+    expect((await (await call()).json()).loop).toMatchObject({ done: true, target: null });
+  });
+  it("omits Loop data before trace ingestion or while disabled", async () => {
+    resolveMock.mockResolvedValueOnce(null);
+    expect((await (await call()).json()).loop).toBeUndefined();
+    enabled.mockReturnValue(false);
+    expect((await (await call()).json()).loop).toBeUndefined();
+    expect(db.loop).not.toHaveBeenCalled();
+  });
+  it("reports a temporary lookup failure separately from an ineligible viewer", async () => {
+    db.loop.mockRejectedValue(new Error("unavailable"));
+    const response = await call();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ first_trace: true, loop: null });
+    requireProjectAccessMock.mockResolvedValue({ membership: { role: "VIEWER" } });
+    expect((await (await call()).json()).loop).toBeUndefined();
+    expect(db.loop).toHaveBeenCalledTimes(1);
   });
 });
