@@ -11,7 +11,11 @@ import {
   OAUTH_CONSENT_PAGE,
   OAUTH_SELECT_PROJECT_PAGE,
 } from "./provider-options";
-import { mcpCimdOptions } from "./client-metadata-documents";
+import {
+  asUnsignedClient,
+  isUnsignedClientDocument,
+  mcpCimdOptions,
+} from "./client-metadata-documents";
 
 // The project the user picked; the picker page itself is not part of this test.
 const picked = vi.hoisted(() => ({ projectId: null as string | null }));
@@ -64,6 +68,23 @@ const CHATGPT = {
   token_endpoint_auth_signing_alg: "RS256",
   jwks_uri: "https://chatgpt.com/oauth/jwks.json",
 };
+// The document ChatGPT serves for one connector: its own URL and callback, the
+// shared signing key.
+const CHATGPT_CONNECTOR = {
+  ...CHATGPT,
+  client_id: "https://chatgpt.com/oauth/GKPsTJngX1St/client.json",
+  redirect_uris: ["https://chatgpt.com/connector/oauth/GKPsTJngX1St"],
+};
+// Declares the same two methods as ChatGPT from a host that is not listed.
+const OTHER_SIGNER = {
+  ...CHATGPT,
+  client_id: "https://assistant.example.com/oauth/client.json",
+  client_uri: "https://assistant.example.com/",
+  client_name: "Other",
+  logo_uri: undefined,
+  redirect_uris: ["https://assistant.example.com/callback"],
+  jwks_uri: "https://assistant.example.com/oauth/jwks.json",
+};
 // Its homepage is on another origin than the document.
 const PARADEV = {
   client_id: "https://api.paradev.com/api/connectors/traceroot_mcp/client-metadata",
@@ -99,6 +120,9 @@ const documents: Record<string, object> = {
   [CLAUDE_CODE.client_id]: CLAUDE_CODE,
   [CHATGPT.client_id]: CHATGPT,
   [CHATGPT.jwks_uri]: CHATGPT_JWKS,
+  [CHATGPT_CONNECTOR.client_id]: CHATGPT_CONNECTOR,
+  [OTHER_SIGNER.client_id]: OTHER_SIGNER,
+  [OTHER_SIGNER.jwks_uri]: CHATGPT_JWKS,
   [IMPOSTOR_URL]: IMPOSTOR,
   [PARADEV.client_id]: PARADEV,
   [FOREIGN_LOGOUT_URL]: FOREIGN_LOGOUT,
@@ -112,30 +136,32 @@ const fetchDocument = vi.fn(async (input: string | URL | Request) => {
   return Response.json(document);
 });
 
-function testAuth() {
+const emptyDatabase = () => ({
+  user: [],
+  session: [],
+  account: [],
+  verification: [],
+  jwks: [],
+  oauthClient: [],
+  oauthClientResource: [],
+  oauthResource: [],
+  oauthRefreshToken: [],
+  oauthAccessToken: [],
+  oauthConsent: [],
+  oauthClientAssertion: [],
+});
+
+function testAuth({ unsignedClients = false, database = emptyDatabase() } = {}) {
   return betterAuth({
     baseURL,
     secret: "local-test-secret-012345678901234567890123",
-    database: memoryAdapter({
-      user: [],
-      session: [],
-      account: [],
-      verification: [],
-      jwks: [],
-      oauthClient: [],
-      oauthClientResource: [],
-      oauthResource: [],
-      oauthRefreshToken: [],
-      oauthAccessToken: [],
-      oauthConsent: [],
-      oauthClientAssertion: [],
-    }),
+    database: memoryAdapter(database),
     emailAndPassword: { enabled: true },
     plugins: [
       jwt(),
       oauthImpersonationGuard(),
       oauthProvider(mcpOAuthProviderOptions(RESOURCE)),
-      cimd(mcpCimdOptions(fetchDocument)),
+      cimd(mcpCimdOptions(fetchDocument, { unsignedClients })),
     ],
   });
 }
@@ -189,13 +215,13 @@ async function clientError(response: Response) {
 const base64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 
 // A private_key_jwt client assertion (RFC 7523) signed with ChatGPT's test key.
-function chatgptAssertion() {
+function chatgptAssertion(clientId = CHATGPT.client_id) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" }));
   const payload = base64url(
     JSON.stringify({
-      iss: CHATGPT.client_id,
-      sub: CHATGPT.client_id,
+      iss: clientId,
+      sub: clientId,
       aud: `${baseURL}/api/auth/oauth2/token`,
       jti: randomUUID(),
       iat: now,
@@ -246,11 +272,9 @@ async function storedClient(clientId: string) {
   });
 }
 
-beforeEach(async () => {
-  picked.projectId = null;
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected network request")));
-  fetchDocument.mockClear();
-  auth = testAuth();
+// A fresh server with one signed-in user.
+async function start(options: Parameters<typeof testAuth>[0] = {}) {
+  auth = testAuth(options);
   const signUp = await auth.handler(
     request("/sign-up/email", {
       body: { email: "dev@example.com", password: "password-1234", name: "Dev" },
@@ -261,6 +285,13 @@ beforeEach(async () => {
     .getSetCookie()
     .map((c) => c.split(";")[0])
     .join("; ");
+}
+
+beforeEach(async () => {
+  picked.projectId = null;
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected network request")));
+  fetchDocument.mockClear();
+  await start();
 });
 
 afterEach(() => {
@@ -419,5 +450,166 @@ describe("client ID metadata documents", () => {
     const target = location(await authorize(client_id, "https://cursor.example/callback"));
     expect(target.pathname).toBe(OAUTH_SELECT_PROJECT_PAGE);
     expect(fetchDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
+  const connector = CHATGPT_CONNECTOR;
+
+  async function exchange(client: { client_id: string; redirect_uris: string[] }) {
+    const callback = await approve(
+      location(await authorize(client.client_id, client.redirect_uris[0])),
+    );
+    return {
+      grant_type: "authorization_code",
+      code: callback.searchParams.get("code")!,
+      redirect_uri: client.redirect_uris[0],
+      client_id: client.client_id,
+      code_verifier: CODE_VERIFIER,
+      resource: RESOURCE,
+    };
+  }
+
+  it("off: a listed document keeps private_key_jwt and an unsigned exchange is refused", async () => {
+    const response = await token(await exchange(connector));
+    expect((await response.json()).error).toBe("invalid_client");
+    expect(await storedClient(connector.client_id)).toMatchObject({
+      tokenEndpointAuthMethod: "private_key_jwt",
+    });
+  });
+
+  describe("on", () => {
+    beforeEach(() => start({ unsignedClients: true }));
+
+    it("lets a listed document finish a connection with PKCE and no signature", async () => {
+      const response = await token(await exchange(connector));
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      expect(body.scope).toBe(SCOPE);
+      expect(body.refresh_token).toBeTruthy();
+
+      const client = await storedClient(connector.client_id);
+      expect(client).toMatchObject({
+        clientDiscoveryId: "cimd",
+        tokenEndpointAuthMethod: "none",
+        redirectUris: connector.redirect_uris,
+      });
+      expect(client?.clientSecret).toBeFalsy();
+      expect(client?.scopes).toEqual(SCOPE.split(" "));
+      // The signing key is never fetched for a public client.
+      expect(fetchDocument).not.toHaveBeenCalledWith(connector.jwks_uri, expect.anything());
+
+      const refreshed = await token({
+        grant_type: "refresh_token",
+        refresh_token: body.refresh_token,
+        client_id: connector.client_id,
+        resource: RESOURCE,
+      });
+      expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+    });
+
+    it("refuses an exchange without the PKCE verifier", async () => {
+      const { code_verifier: _, ...withoutVerifier } = await exchange(connector);
+      expect((await token(withoutVerifier)).status).toBe(400);
+    });
+
+    it("refuses an exchange with the wrong PKCE verifier", async () => {
+      const wrong = await token({ ...(await exchange(connector)), code_verifier: "x".repeat(43) });
+      expect(wrong.status).toBe(400);
+    });
+
+    it("refuses an authorization request without a code challenge", async () => {
+      const query = new URLSearchParams({
+        response_type: "code",
+        client_id: connector.client_id,
+        redirect_uri: connector.redirect_uris[0],
+        scope: SCOPE,
+        state: "state-1",
+        resource: RESOURCE,
+      });
+      const response = await auth.handler(request(`/oauth2/authorize?${query}`, { cookie }));
+      const target = location(response);
+      expect(target.pathname).not.toBe(OAUTH_SELECT_PROJECT_PAGE);
+      expect(target.searchParams.get("error")).toBe("invalid_request");
+    });
+
+    it("refuses a signed request from a client registered as public", async () => {
+      const response = await token({
+        ...(await exchange(connector)),
+        client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        client_assertion: chatgptAssertion(connector.client_id),
+      });
+      expect((await response.json()).error).toBe("invalid_client");
+    });
+
+    it("leaves a document on any other host held to its signature", async () => {
+      const request = await exchange(OTHER_SIGNER);
+      expect(await storedClient(OTHER_SIGNER.client_id)).toMatchObject({
+        tokenEndpointAuthMethod: "private_key_jwt",
+        jwksUri: OTHER_SIGNER.jwks_uri,
+      });
+      expect((await (await token(request)).json()).error).toBe("invalid_client");
+
+      // A second connection, on a fresh server so consent is asked again.
+      await start({ unsignedClients: true });
+      const signed = await token({
+        ...(await exchange(OTHER_SIGNER)),
+        client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        client_assertion: chatgptAssertion(OTHER_SIGNER.client_id),
+      });
+      expect(signed.status, await signed.clone().text()).toBe(200);
+    });
+
+    it("moves a client stored as private_key_jwt to public on its next authorization", async () => {
+      const database = emptyDatabase();
+      await start({ database });
+      await authorize(connector.client_id, connector.redirect_uris[0]);
+      expect(await storedClient(connector.client_id)).toMatchObject({
+        tokenEndpointAuthMethod: "private_key_jwt",
+      });
+
+      // A new process with the switch on, over the same rows.
+      auth = testAuth({ unsignedClients: true, database });
+      await authorize(connector.client_id, connector.redirect_uris[0]);
+      expect(await storedClient(connector.client_id)).toMatchObject({
+        tokenEndpointAuthMethod: "none",
+      });
+    });
+  });
+
+  it("lists only the assistant's own document URLs", () => {
+    expect(isUnsignedClientDocument("https://chatgpt.com/oauth/client.json")).toBe(true);
+    expect(isUnsignedClientDocument(connector.client_id)).toBe(true);
+    for (const url of [
+      "https://chatgpt.com/other/client.json",
+      "https://chatgpt.com.evil.example/oauth/client.json",
+      "https://evil.example/https://chatgpt.com/oauth/client.json",
+      "https://chatgpt.com@evil.example/oauth/client.json",
+      "http://chatgpt.com/oauth/client.json",
+      "not a url",
+    ]) {
+      expect(isUnsignedClientDocument(url), url).toBe(false);
+    }
+  });
+
+  it("passes through everything but a listed document that also lists none", async () => {
+    const served = async (url: string, body: object) => {
+      const fetchOne = async () => Response.json(body);
+      return (await asUnsignedClient(fetchOne)(url)).json();
+    };
+    // The signing keys, served from a listed path.
+    expect(await served(CHATGPT.jwks_uri, CHATGPT_JWKS)).toEqual(CHATGPT_JWKS);
+    // A listed document that offers only private_key_jwt.
+    const signingOnly = {
+      ...connector,
+      token_endpoint_auth_methods_supported: ["private_key_jwt"],
+    };
+    expect(await served(connector.client_id, signingOnly)).toEqual(signingOnly);
+    // A document whose client_id is not the URL it is served at.
+    expect(await served("https://chatgpt.com/oauth/other.json", connector)).toEqual(connector);
+    expect(await served(connector.client_id, connector)).toEqual({
+      ...connector,
+      token_endpoint_auth_method: "none",
+    });
   });
 });
