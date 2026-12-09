@@ -613,6 +613,15 @@ describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
     });
   });
 
+  it("converts a listed document that starts with a byte order mark", async () => {
+    const withMark = async () =>
+      new Response("\uFEFF" + JSON.stringify(connector), {
+        headers: { "content-type": "application/json" },
+      });
+    const response = await asUnsignedClient(withMark)(connector.client_id);
+    expect(await response.json()).toEqual({ ...connector, token_endpoint_auth_method: "none" });
+  });
+
   it("stops reading a listed document that runs past the size limit with no content-length", async () => {
     const chunk = new TextEncoder().encode(" ".repeat(1024));
     let sent = 0;

@@ -44,7 +44,8 @@ async function readCapped(response: Response, limit: number): Promise<string | n
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  // TextDecoder drops a leading byte order mark, as Response.json() does.
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /**
