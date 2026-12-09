@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   queries: [] as Array<{ queryKey: unknown[]; enabled?: boolean }>,
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: false,
     setAiPanelOpen: vi.fn(),
