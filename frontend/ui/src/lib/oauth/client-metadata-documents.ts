@@ -8,7 +8,14 @@ type FetchResource = CimdOptions["fetchClientMetadataResource"];
 // unsigned token requests in practice, and the provider holds a client to the
 // one method it is registered for, so every exchange is refused. Limited to
 // these URLs; any other document keeps the method it declares.
-const UNSIGNED_CLIENT_DOCUMENTS = [{ origin: "https://chatgpt.com", pathPrefix: "/oauth/" }];
+//
+// ChatGPT serves one document per connector (/oauth/<id>/client.json), used
+// unsigned, and a shared one (/oauth/client.json) whose requests are signed.
+// Only the per-connector form is listed: registering the shared one as public
+// would refuse its signed requests.
+const UNSIGNED_CLIENT_DOCUMENTS = [
+  { origin: "https://chatgpt.com", path: /^\/oauth\/[A-Za-z0-9_-]+\/client\.json$/ },
+];
 
 export function isUnsignedClientDocument(url: string): boolean {
   let parsed: URL;
@@ -18,7 +25,7 @@ export function isUnsignedClientDocument(url: string): boolean {
     return false;
   }
   return UNSIGNED_CLIENT_DOCUMENTS.some(
-    ({ origin, pathPrefix }) => parsed.origin === origin && parsed.pathname.startsWith(pathPrefix),
+    ({ origin, path }) => parsed.origin === origin && path.test(parsed.pathname),
   );
 }
 

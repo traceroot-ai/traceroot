@@ -578,9 +578,13 @@ describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
   });
 
   it("lists only the assistant's own document URLs", () => {
-    expect(isUnsignedClientDocument("https://chatgpt.com/oauth/client.json")).toBe(true);
     expect(isUnsignedClientDocument(connector.client_id)).toBe(true);
     for (const url of [
+      // The shared document: its token requests are signed.
+      CHATGPT.client_id,
+      "https://chatgpt.com/oauth/jwks.json",
+      "https://chatgpt.com/oauth/a/b/client.json",
+      "https://chatgpt.com/oauth//client.json",
       "https://chatgpt.com/other/client.json",
       "https://chatgpt.com.evil.example/oauth/client.json",
       "https://evil.example/https://chatgpt.com/oauth/client.json",
@@ -606,7 +610,11 @@ describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
     };
     expect(await served(connector.client_id, signingOnly)).toEqual(signingOnly);
     // A document whose client_id is not the URL it is served at.
-    expect(await served("https://chatgpt.com/oauth/other.json", connector)).toEqual(connector);
+    expect(await served("https://chatgpt.com/oauth/other/client.json", connector)).toEqual(
+      connector,
+    );
+    // The shared document, which also lists none: left as declared.
+    expect(await served(CHATGPT.client_id, CHATGPT)).toEqual(CHATGPT);
     expect(await served(connector.client_id, connector)).toEqual({
       ...connector,
       token_endpoint_auth_method: "none",
