@@ -22,6 +22,7 @@ vi.mock("./alert-form", () => ({
 import { EditAlertPage } from "./edit-alert-page";
 
 const storedAlert: AlertRecord = {
+  channels: { slack: true, email: "oncall@example.com" },
   id: "alert-9",
   name: "Checkout latency",
   view: "SPANS",
@@ -68,6 +69,7 @@ describe("EditAlertPage", () => {
     expect(JSON.parse(screen.getByTestId("form").textContent ?? "")).toEqual({
       projectId: "proj-1",
       alertId: "alert-9",
+      initialChannels: storedAlert.channels,
       initialDraft: {
         view: "SPANS",
         measureId: "latency",
@@ -116,7 +118,7 @@ describe("EditAlertPage", () => {
     renderPage();
 
     // An outage is a retry, not a deletion, so it must not read as one.
-    expect(screen.getByText("Alert could not be edited")).toBeTruthy();
+    expect(screen.getByText("Alert could not be loaded")).toBeTruthy();
     expect(screen.getByText("Database is unreachable")).toBeTruthy();
   });
 });

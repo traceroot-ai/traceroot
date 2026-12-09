@@ -63,6 +63,26 @@ describe("scorerCellState", () => {
     });
   });
 
+  it("counts an errored case whose task returned nothing as the error of the scorer that failed", () => {
+    const scorerFailed = result(
+      [fixtureScore(QUALITY, null, "'NoneType' has no attribute 'lower'"), fixtureScore("len", 0)],
+      { status: "errored", candidateOutput: null },
+    );
+    expect(scorerCellState(scorerFailed, QUALITY)).toEqual({
+      kind: "scorer_error",
+      message: "'NoneType' has no attribute 'lower'",
+    });
+    expect(scorerCellState(scorerFailed, "len")).toEqual({ kind: "value", value: 0 });
+    expect(scorerCellState(scorerFailed, "route")).toEqual({ kind: "not_scored" });
+    expect(taskErrorOf(scorerFailed)).toBeNull();
+    // A scorer can fail without saying why.
+    const silent = result([fixtureScore(QUALITY, null, "")], {
+      status: "errored",
+      candidateOutput: null,
+    });
+    expect(scorerCellState(silent, QUALITY)).toEqual({ kind: "scorer_error", message: "" });
+  });
+
   it("is a scorer error when the scorer failed, with its message", () => {
     const failed = result([fixtureScore(QUALITY, null, "judge timed out")]);
     expect(scorerCellState(failed, QUALITY)).toEqual({
@@ -115,6 +135,14 @@ describe("scoreRowsOf", () => {
       expect(rows.get("route")).toBe(route);
       expect(rows.size).toBe(2);
     }
+  });
+
+  it("indexes a result's rows once, and a refetched result's rows anew", () => {
+    const r = result([older, newer, route]);
+    expect(scoreRowsOf(r)).toBe(scoreRowsOf(r));
+    const refetched = result([older, route]);
+    expect(scoreRowsOf(refetched)).not.toBe(scoreRowsOf(r));
+    expect(scoreRowsOf(refetched).get(QUALITY)).toBe(older);
   });
 
   it("picks the row the comparison compares", () => {
