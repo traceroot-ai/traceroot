@@ -182,7 +182,10 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   const reads = [
     bind("list_traces", (data) => formatTraceList(data, time), {
       defaults,
-      describe: describeWindow,
+      describe: (text) =>
+        `${describeWindow(text)} Pass start_after and end_before inside it to compare two ` +
+        "periods. Filters can match different spans of one trace, so open one with get_trace " +
+        "to check a single span matches them all.",
     }),
     bind("list_sessions", (data) => formatSessionList(data, time), {
       defaults,
