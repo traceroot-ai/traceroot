@@ -3,6 +3,7 @@
 Every read is secret-gated and scoped by project id.
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -125,8 +126,9 @@ class DetectorBackfillPayload(BaseModel):
     detector_id: str = Field(alias="detectorId")
     trace_ids: list[str] = Field(alias="traceIds", min_length=1, max_length=MAX_BACKFILL_TRACES)
     # Idempotency handle: replaying the same batch adds no jobs (see
-    # worker.detector_tasks.enqueue_detector_backfill).
-    batch_id: str | None = Field(default=None, alias="batchId")
+    # worker.detector_tasks.enqueue_detector_backfill). Required so a retried
+    # request cannot enqueue a second paid batch.
+    batch_id: str = Field(alias="batchId", min_length=1, max_length=64)
 
 
 class DetectorFindingPayload(BaseModel):
@@ -231,7 +233,12 @@ async def enqueue_detector_run_backfill(body: DetectorBackfillPayload):
     skipped is a normal outcome and only reduces ``queued``.
     """
     try:
-        queued = enqueue_detector_backfill(
+        # The enqueue helper is synchronous: it opens psycopg/ClickHouse
+        # connections and calls asyncio.run() for BullMQ. Running it directly in
+        # this async handler would raise inside a running event loop and block
+        # the loop, so hand it to a worker thread.
+        queued = await asyncio.to_thread(
+            enqueue_detector_backfill,
             body.project_id,
             body.detector_id,
             body.trace_ids,

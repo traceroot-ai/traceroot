@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from rest.main import app
 from rest.routers.internal import detectors as detectors_routes
 from rest.routers.internal.auth import verify_internal_secret
+from shared.config import settings
 
 ENDPOINT = "/api/v1/internal/detector-runs/backfill"
 
@@ -21,7 +22,7 @@ def client():
 def enqueue_spy(monkeypatch):
     calls: dict = {}
 
-    def fake(project_id, detector_id, trace_ids, batch_id=None):
+    def fake(project_id, detector_id, trace_ids, batch_id):
         calls["args"] = (project_id, detector_id, trace_ids, batch_id)
         return len(trace_ids)
 
@@ -30,7 +31,12 @@ def enqueue_spy(monkeypatch):
 
 
 def _body(**overrides):
-    body = {"projectId": "proj-1", "detectorId": "det-1", "traceIds": ["t1", "t2"]}
+    body = {
+        "projectId": "proj-1",
+        "detectorId": "det-1",
+        "traceIds": ["t1", "t2"],
+        "batchId": "b1",
+    }
     body.update(overrides)
     return body
 
@@ -40,14 +46,21 @@ def test_queues_the_requested_traces(client, enqueue_spy):
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "queued": 2}
-    assert enqueue_spy["args"] == ("proj-1", "det-1", ["t1", "t2"], None)
+    assert enqueue_spy["args"] == ("proj-1", "det-1", ["t1", "t2"], "b1")
 
 
 def test_forwards_the_batch_id(client, enqueue_spy):
-    response = client.post(ENDPOINT, json=_body(batchId="b1"))
+    response = client.post(ENDPOINT, json=_body(batchId="batch-2"))
 
     assert response.status_code == 200
-    assert enqueue_spy["args"][3] == "b1"
+    assert enqueue_spy["args"][3] == "batch-2"
+
+
+def test_missing_batch_id_is_rejected(client, enqueue_spy):
+    response = client.post(ENDPOINT, json=_body(batchId=None))
+
+    assert response.status_code == 422
+    assert enqueue_spy == {}
 
 
 def test_disabled_detector_is_404(client, monkeypatch):
@@ -71,3 +84,23 @@ def test_more_than_the_cap_is_rejected(client, enqueue_spy):
     response = client.post(ENDPOINT, json=_body(traceIds=[f"t{i}" for i in range(201)]))
 
     assert response.status_code == 422
+
+
+def test_missing_secret_is_rejected(monkeypatch):
+    monkeypatch.setattr(settings, "internal_api_secret", "test-secret")
+
+    response = TestClient(app).post(ENDPOINT, json=_body())
+
+    assert response.status_code == 403
+
+
+def test_wrong_secret_is_rejected(monkeypatch):
+    monkeypatch.setattr(settings, "internal_api_secret", "test-secret")
+
+    response = TestClient(app).post(
+        ENDPOINT,
+        json=_body(),
+        headers={"X-Internal-Secret": "wrong-secret"},
+    )
+
+    assert response.status_code == 403
