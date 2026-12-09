@@ -1,22 +1,28 @@
 # .github/workflows/docker-images.yml
 # Builds and pushes Docker images to ECR.
-# Triggered manually or on a schedule — NOT on every push.
+#
+# Images are built once, from one commit, into the staging repositories. After
+# that commit is verified on staging, promoting it copies the same image
+# manifests into the production repositories, so production runs the digest
+# staging ran instead of a second build.
+#
 # Build validation (build-test.yml) runs on every push/PR to catch errors early.
 name: Build & Push Docker Images
 
 on:
-  # schedule:
-  #   # Daily at 3am — disabled until we have a use for it
-  #   - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
-      environment:
-        description: "Target ECR repo prefix (repos are named traceroot-<environment>-<service>)"
+      action:
+        description: "build (build this ref into staging) or promote (copy a verified staging image to production)"
         type: choice
         options:
-          - staging
-          - production
-        default: staging
+          - build
+          - promote
+        default: build
+      sha:
+        description: "Commit SHA to promote (required for promote)"
+        type: string
+        required: false
 
 concurrency:
   group: docker-images-${{ github.ref }}
@@ -29,10 +35,13 @@ permissions:
 env:
   AWS_REGION: us-east-1
   ECR_REGISTRY: 965747688757.dkr.ecr.us-east-1.amazonaws.com
+  # Metadata's `type=sha` tags the short SHA, and production pins that form.
+  SHA_TAG_LENGTH: 7
 
 jobs:
-  build-and-push:
+  build:
     name: Build ${{ matrix.service }}
+    if: inputs.action == 'build'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -87,7 +96,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ${{ env.ECR_REGISTRY }}/traceroot-${{ inputs.environment }}-${{ matrix.service }}
+          images: ${{ env.ECR_REGISTRY }}/traceroot-staging-${{ matrix.service }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-
@@ -101,20 +110,65 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Per-environment build args. NEXT_PUBLIC_APP_URL and BETTER_AUTH_URL
-          # are inlined into the web client bundle at BUILD time (Next.js) and
-          # default to http://localhost:3000 in docker/Dockerfile.web — if they
-          # are not passed, login breaks in the deployed env. They are public,
-          # deterministic per-env URLs (not secrets), so derive them from the
-          # `environment` input rather than a deletable GitHub secret. PostHog
-          # is production-only (empty -> dropped by build-push-action -> the
-          # Dockerfile default of "" -> analytics disabled, as on staging).
+          # Only the release version is fixed at build time. Everything that
+          # differs between environments is read at runtime from the container.
           build-args: |
             APP_VERSION=${{ steps.app_version.outputs.value }}
-            NEXT_PUBLIC_APP_URL=${{ inputs.environment == 'production' && 'https://app.traceroot.ai' || 'https://staging.traceroot.ai' }}
-            BETTER_AUTH_URL=${{ inputs.environment == 'production' && 'https://app.traceroot.ai' || 'https://staging.traceroot.ai' }}
-            NEXT_PUBLIC_POSTHOG_KEY=${{ inputs.environment == 'production' && secrets.NEXT_PUBLIC_POSTHOG_KEY || '' }}
-            NEXT_PUBLIC_POSTHOG_HOST=${{ inputs.environment == 'production' && secrets.NEXT_PUBLIC_POSTHOG_HOST || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+
+  promote:
+    name: Promote ${{ matrix.service }}
+    if: inputs.action == 'promote'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: web
+          - service: rest
+          - service: worker
+          - service: billing
+          - service: agent
+          - service: mcp
+          - service: detector
+          - service: migrate-clickhouse
+          - service: migrate-postgres
+
+    steps:
+      - name: Verify the commit was given
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [ -z "$SHA" ]; then
+            echo "::error::Promote needs the sha of a commit that was built and verified on staging."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::965747688757:role/traceroot-build-ecr
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Copy the staging manifest to production
+        env:
+          SHA: ${{ inputs.sha }}
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          short_sha=${SHA:0:$SHA_TAG_LENGTH}
+          source="${ECR_REGISTRY}/traceroot-staging-${SERVICE}:sha-${short_sha}"
+          target="${ECR_REGISTRY}/traceroot-production-${SERVICE}:sha-${short_sha}"
+
+          digest=$(docker buildx imagetools inspect "$source" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          docker buildx imagetools create -t "$target" "${source}@${digest}"
+
+          echo "Promoted ${SERVICE} ${source}@${digest} to ${target}"

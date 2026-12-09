@@ -1,38 +1,36 @@
 #!/bin/bash
 # scripts/build_images.sh
 #
-# Trigger Docker image builds for a custom branch via GitHub Actions.
+# Trigger Docker image builds, or promote a verified build, via GitHub Actions.
 # Requires: gh CLI (https://cli.github.com/) installed and authenticated.
 #
 # Usage:
-#   ./scripts/build_images.sh <BRANCH> [staging|production]
+#   ./scripts/build_images.sh <BRANCH>
+#   ./scripts/build_images.sh --promote <SHA>
 #
 set -euo pipefail
 
-BRANCH=${1:-}
-ENVIRONMENT=${2:-staging}
+MODE=${1:-}
 
-if [ -z "$BRANCH" ]; then
+usage() {
   echo
-  echo "Usage: ./scripts/build_images.sh <BRANCH> [staging|production]"
+  echo "Usage:"
+  echo "  ./scripts/build_images.sh <BRANCH>"
+  echo "  ./scripts/build_images.sh --promote <SHA>"
   echo
-  echo "  BRANCH:      Git branch or tag to build images from, pushed to the remote."
-  echo "               A bare commit SHA will not work: gh dispatches by ref."
-  echo "               To build one, tag it first."
-  echo "  ENVIRONMENT: Which ECR repos to push to. Defaults to staging."
+  echo "  <BRANCH>        Git branch or tag to build into the staging ECR repos."
+  echo "                  A bare commit SHA will not work: gh dispatches by ref."
+  echo "                  To build one, tag it first."
+  echo "  --promote <SHA> Copy the staging image for that commit into the"
+  echo "                  production ECR repos. Run it after staging verifies."
   echo
   echo "Examples:"
   echo "  ./scripts/build_images.sh main"
   echo "  ./scripts/build_images.sh my-feature-branch"
-  echo "  ./scripts/build_images.sh main production"
+  echo "  ./scripts/build_images.sh --promote 1a2b3c4d5e6f"
   echo
   exit 1
-fi
-
-case "$ENVIRONMENT" in
-  staging|production) ;;
-  *) echo "Error: environment must be 'staging' or 'production', got '$ENVIRONMENT'"; exit 1 ;;
-esac
+}
 
 # --- Check gh CLI ---
 if ! command -v gh &> /dev/null; then
@@ -50,36 +48,34 @@ if ! gh auth status &> /dev/null; then
   exit 1
 fi
 
-# --- Get repo info ---
-REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+if [ "$MODE" = "--promote" ]; then
+  SHA=${2:-}
+  if [ -z "$SHA" ]; then
+    usage
+  fi
 
-echo "Triggering Docker image builds..."
-echo "  Repo:        $REPO"
-echo "  Branch:      $BRANCH"
-echo "  Environment: $ENVIRONMENT"
-echo "  ECR repos:   traceroot-${ENVIRONMENT}-*"
-echo
-
-if [ "$ENVIRONMENT" = "production" ]; then
-  read -r -p "Push to the PRODUCTION registry? [y/N] " reply
+  REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+  echo "Promoting the staging images for $SHA to production."
+  read -r -p "Copy them to the PRODUCTION registry? [y/N] " reply
   case "$reply" in [yY]*) ;; *) echo "Aborted."; exit 1 ;; esac
+
+  gh workflow run docker-images.yml -f action=promote -f sha="$SHA"
   echo
+  echo "Promotion triggered: https://github.com/$REPO/actions/workflows/docker-images.yml"
+  exit 0
 fi
 
-# --- Trigger the workflow ---
+BRANCH=${MODE:-}
+if [ -z "$BRANCH" ]; then
+  usage
+fi
+
 # --ref both runs and checks out BRANCH, so the sha tag matches the code in the
 # image. Do not dispatch from one ref while building another: that tags the
 # image with the dispatching ref's sha, overwriting it in a mutable-tag registry.
-gh workflow run docker-images.yml \
-  --ref "$BRANCH" \
-  -f environment="$ENVIRONMENT"
+REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+echo "Building $BRANCH into the staging ECR repos..."
+gh workflow run docker-images.yml --ref "$BRANCH" -f action=build
 
 echo
-echo "Build triggered successfully!"
-echo
-echo "Monitor progress:"
-echo "  https://github.com/$REPO/actions/workflows/docker-images.yml"
-echo
-echo "Or via CLI:"
-echo "  gh run list --workflow=docker-images.yml --limit=5"
-echo
+echo "Build triggered: https://github.com/$REPO/actions/workflows/docker-images.yml"
