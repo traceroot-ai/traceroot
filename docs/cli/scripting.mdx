@@ -50,11 +50,12 @@ traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .er
 | Exit code | JSON `code` | Meaning |
 | :- | :- | :- |
 | 0 | | Success |
-| 1 | `internal` | Internal error, a failed `doctor` check, a file in the way without `--force`, or another HTTP error, such as 409 or a 5xx |
+| 1 | `internal` | Internal error, a failed `doctor` check, a file in the way without `--force`, or another HTTP error, such as a 5xx |
 | 2 | `usage` | Usage error, including a missing `--project` after a browser login, or HTTP 400 or 422 |
 | 3 | `auth` | Not authenticated, or not allowed (HTTP 401 or 403) |
 | 4 | `not_found` | Not found (HTTP 404) |
 | 5 | `network` | Network error, timeout, or rate limit (HTTP 429), retry |
+| 6 | `conflict` | The request conflicts with the current state (HTTP 409), such as a name that's taken. Retrying fails the same way until that changes |
 | 130 | | Interrupted |
 
 `setup` can exit 0 when it's paused, hasn't seen a trace yet, or you declined a question, so check for the link. It also uses these:
