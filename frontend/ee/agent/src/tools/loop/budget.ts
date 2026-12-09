@@ -25,7 +25,10 @@ export function findingRecordCap(newKeys: number, existingKeys: number): number 
   return RECORD_CALLS_PER_KEY * Math.min(newKeys + existingKeys, LOOP_LIMITS.findingsPerRun);
 }
 
-/** Reads that open one trace's (or one session's traces') content. */
+/**
+ * Reads charged to the trace-read budget. get_session counts too, though only
+ * get_trace makes a trace citable.
+ */
 export const TRACE_READ_TOOLS: ReadonlySet<string> = new Set(["get_trace", "get_session"]);
 
 /**
@@ -46,8 +49,14 @@ export interface LoopRunState {
   summary: string | null;
   /** Findings by key, in the order first recorded. */
   findings: Map<string, LoopFinding>;
-  /** Trace ids get_trace and get_session returned this run: a finding may cite only these. */
-  readTraceIds: Set<string>;
+  /** Trace ids this run opened with get_trace: a finding may cite only these. */
+  openedTraceIds: Set<string>;
+  /**
+   * Per finding key, the traces the run compared against (healthy or baseline). Kept
+   * across calls, so a later call cannot cite one of them as an example; they never
+   * reach the worker.
+   */
+  comparisonTraceIds: Map<string, string[]>;
   /** Tool calls that ran (refused calls are not counted). */
   toolCalls: number;
   /** get_trace / get_session calls that ran. */
@@ -64,7 +73,8 @@ export function newLoopRunState(): LoopRunState {
   return {
     summary: null,
     findings: new Map(),
-    readTraceIds: new Set(),
+    openedTraceIds: new Set(),
+    comparisonTraceIds: new Map(),
     toolCalls: 0,
     tracesRead: 0,
     findingRecords: 0,

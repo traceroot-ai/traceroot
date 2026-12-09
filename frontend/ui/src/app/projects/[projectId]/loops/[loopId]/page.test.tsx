@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   useLoopRuns: vi.fn(),
   setStatus: vi.fn(),
   runNow: vi.fn(),
+  runError: null as Error | null,
+  statusError: null as Error | null,
   deleteLoop: vi.fn(),
   push: vi.fn(),
   goToPage: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
 vi.mock("@/lib/hooks/use-list-return", () => ({
   useListReturnHref: (_key: string, path: string) => `${path}?page_index=2`,
 }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => mocks.layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => mocks.layout }));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 vi.mock("@/features/projects/hooks", () => ({
   useProject: () => ({ data: { workspace_id: "ws-1" } }),
@@ -54,8 +56,8 @@ vi.mock("@/features/loops/hooks/use-loops", async (importActual) => ({
     mocks.useLoopRun(...args);
     return mocks.runById;
   },
-  useSetLoopStatus: () => ({ mutate: mocks.setStatus, isPending: false, error: null }),
-  useRunLoop: () => ({ mutate: mocks.runNow, isPending: false, isError: false, error: null }),
+  useSetLoopStatus: () => ({ mutate: mocks.setStatus, isPending: false, error: mocks.statusError }),
+  useRunLoop: () => ({ mutate: mocks.runNow, isPending: false, error: mocks.runError }),
   useDeleteLoop: () => ({
     mutate: mocks.deleteLoop,
     reset: () => {},
@@ -74,6 +76,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     status: "active",
     failureStreak: 0,
     dryRun: false,
+    lookbackHours: 720,
     model: null,
     provider: null,
     source: null,
@@ -121,6 +124,8 @@ beforeEach(() => {
   mocks.workspace = { data: { loopBlocked: false, currentUsage: { loop: { runsUsed: 5 } } } };
   mocks.search = new URLSearchParams();
   mocks.runById = { data: undefined, error: null };
+  mocks.runError = null;
+  mocks.statusError = null;
 });
 afterEach(() => {
   cleanup();
@@ -210,9 +215,14 @@ describe("Loop detail", () => {
       data: { loopBlocked: true, billingPlan: "free", currentUsage: { loop: { runsUsed: 30 } } },
     };
     render(<LoopDetailPage />);
-    expect(screen.getByText(/30 loop runs are used/)).toBeTruthy();
+    const notice = screen.getByText(/30 loop runs are used up/);
+    expect(notice.textContent).toBe(
+      "Your Free plan's 30 loop runs are used up. Runs are skipped until you upgrade.",
+    );
+    expect(notice.parentElement!.className).toContain("bg-warning-soft");
+    // The link opens the plans on the billing page.
     expect(screen.getByRole("link", { name: "upgrade" }).getAttribute("href")).toBe(
-      "/workspaces/ws-1/settings/billing",
+      "/workspaces/ws-1/settings/billing?upgrade=loop-runs",
     );
   });
 
@@ -233,7 +243,7 @@ describe("Loop detail", () => {
     expect(screen.queryByText(/loop runs are used/)).toBeNull();
   });
 
-  it("notes a dry-run loop once, in the same notice bar as the pause and plan limit", () => {
+  it("warns of the plan limit, and notes a pause and a dry run as muted lines", () => {
     mocks.loop = {
       data: loop({ dryRun: true, status: "paused", nextRunAt: null }),
       isLoading: false,
@@ -245,9 +255,26 @@ describe("Loop detail", () => {
     render(<LoopDetailPage />);
     const dry = screen.getByText(/Dry run: this loop records a summary/);
     expect(screen.getAllByText(/Dry run/)).toHaveLength(1);
-    const bar = dry.parentElement!;
-    expect(within(bar).getByText(/^Paused\./)).toBeTruthy();
-    expect(within(bar).getByText(/loop runs are used/)).toBeTruthy();
+    const paused = screen.getByText("Paused. Resume it to run on schedule again.");
+    for (const note of [dry, paused]) {
+      expect(note.className).toContain("text-muted-foreground");
+      expect(note.className).not.toContain("warning");
+    }
+    const bar = screen.getByText(/loop runs are used up/).parentElement!;
+    expect(bar.className).toContain("bg-warning-soft");
+    expect(within(bar).queryByText(/Dry run|^Paused\./)).toBeNull();
+  });
+
+  it.each([
+    [168, "Each run looks at traces from the last 7 days."],
+    [720, "Each run looks at traces from the last 30 days."],
+    [36, "Each run looks at traces from the last 36 hours."],
+  ])("notes a %ih lookback as a muted line", (lookbackHours, text) => {
+    mocks.loop = { data: loop({ lookbackHours }), isLoading: false, error: null };
+    render(<LoopDetailPage />);
+    const note = screen.getByText(text);
+    expect(note.className).toContain("text-muted-foreground");
+    expect(note.className).not.toContain("warning");
   });
 
   it("Run now queues a run, and is replaced by a disabled Run queued while one is active", () => {
@@ -272,12 +299,45 @@ describe("Loop detail", () => {
     expect(screen.queryByText(/looks again/)).toBeNull();
   });
 
+  it("shows both errors when Run now and a pause fail with the same text", () => {
+    mocks.runError = new Error("Network error");
+    mocks.statusError = new Error("Network error");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(<LoopDetailPage />);
+      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+        "Network error",
+        "Network error",
+      ]);
+      // React reports a duplicate key through console.error.
+      expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("shows a refused Run now and a failed pause as red lines above the runs, not in the header", () => {
+    mocks.runError = new Error("This loop already has a run in progress");
+    mocks.statusError = new Error("Failed to pause loop");
+    render(<LoopDetailPage />);
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.map((a) => a.textContent)).toEqual([
+      "This loop already has a run in progress",
+      "Failed to pause loop",
+    ]);
+    const header = screen.getByRole("heading", { name: "Coding agents" }).parentElement!;
+    for (const alert of alerts) {
+      expect(alert.className).toContain("text-destructive");
+      expect(header.contains(alert)).toBe(false);
+    }
+  });
+
   it("says Running once the worker has started the run", () => {
     const started = run({ id: "r2", seq: 2, status: "running", finishedAt: null });
     mocks.loop = { data: loop({ lastRun: started }), isLoading: false, error: null };
     withRuns([started, run()]);
     render(<LoopDetailPage />);
-    expect((screen.getByRole("button", { name: "Running…" }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole("button", { name: "Running..." }) as HTMLButtonElement).disabled).toBe(
       true,
     );
     expect(screen.queryByRole("button", { name: "Run queued" })).toBeNull();
@@ -311,7 +371,7 @@ describe("Loop detail", () => {
     render(<LoopDetailPage />);
     const button = screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(button.parentElement?.title).toMatch(/used its plan's loop runs/);
+    expect(button.parentElement?.title).toBe("This workspace's Free plan loop runs are used up.");
     fireEvent.click(button);
     expect(mocks.runNow).not.toHaveBeenCalled();
   });
@@ -379,8 +439,8 @@ describe("Loop detail", () => {
       mocks.search = new URLSearchParams("run=r9");
       withRuns([run({ id: "r9", seq: 9, status: "running", finishedAt: null })]);
       render(<LoopDetailPage />);
-      expect(screen.getByText("Run #9 has no transcript yet.").parentElement!.className).toContain(
-        "bg-warning-soft",
+      expect(screen.getByText("Run #9 has no transcript yet.").className).toContain(
+        "text-muted-foreground",
       );
       expect(mocks.layout.openAiSession).not.toHaveBeenCalled();
     });
@@ -416,7 +476,7 @@ describe("Loop detail", () => {
     withRuns([]);
     render(<LoopDetailPage />);
     expect(screen.getByText(/No run is scheduled while the loop is paused/)).toBeTruthy();
-    expect(screen.getByText(/Resume it to run it again/)).toBeTruthy();
+    expect(screen.queryByText(/Resume it to run it again/)).toBeNull();
     expect(screen.queryByText(/Use Run now/)).toBeNull();
   });
 

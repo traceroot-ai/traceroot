@@ -26,7 +26,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
 import { SpanTreeView, type SpanTreeViewHandle } from "./SpanTreeView";
 import { SpanInfoPanel } from "./SpanInfoPanel";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
 import { traceQueryKey } from "../hooks";
@@ -117,9 +117,10 @@ interface TraceViewerPanelProps {
    */
   onSelectionChange?: (selection: TraceSelection) => void;
   /**
-   * Replaces the main header's "Trace" label + trace id (offline-eval), so an
-   * evaluation trace leads with its test case (e.g. label "Test case", value the
-   * test-case id). Unset in production, where the header shows "Trace" + traceId.
+   * Replaces the main header's "Trace" label + id. The evaluation run page sets it
+   * on a result whose trace is missing, so the header names the trace the result
+   * reported rather than the reconstruction's own id. Unset, the header shows
+   * "Trace" + traceId.
    */
   headerIdentity?: { label: string; value: string };
   /**
@@ -304,6 +305,7 @@ export function TraceViewerPanel({
   const trace = traceOverride ?? fetchedTrace;
 
   const isLoading = traceOverride ? false : isFetching;
+  const notFound = error instanceof ApiError && error.status === 404;
 
   // source must match the query key above, or SSE span merging silently no-ops.
   useTraceStream(projectId, traceId, !traceOverride, source);
@@ -433,8 +435,7 @@ export function TraceViewerPanel({
               {headerIdentity?.value ?? traceId}
             </span>
             {/* Copy affordance for the header id. Only offered when an identity is
-                supplied (offline-eval's test case); the standard trace header is
-                unchanged. */}
+                supplied; the standard trace header is unchanged. */}
             {headerIdentity && (
               <CopyButton
                 value={headerIdentity.value}
@@ -646,8 +647,7 @@ export function TraceViewerPanel({
                     />
                   ) : error || !trace ? (
                     <div className="flex h-full items-center justify-center">
-                      {!isCustomerTraffic(source) &&
-                      (!error || (error instanceof ApiError && error.status === 404)) ? (
+                      {!isCustomerTraffic(source) && (!error || notFound) ? (
                         source === "agent" ? (
                           // Every way into an agent trace — a Finding ID cell, a tool
                           // step's Open span — gates on the execution's
@@ -685,6 +685,13 @@ export function TraceViewerPanel({
                           // rather than borrowing a detector run's copy.
                           <p className="text-sm text-destructive">Error loading trace</p>
                         )
+                      ) : isCustomerTraffic(source) && notFound ? (
+                        // Links to a trace outlive it once the project's trace retention
+                        // deletes it (alerts, digests, dataset items), so a missing trace
+                        // is not an error; it may also simply not have arrived yet.
+                        <p className="text-sm text-muted-foreground">
+                          This trace has expired or isn&rsquo;t ingested yet.
+                        </p>
                       ) : (
                         <p className="text-sm text-destructive">Error loading trace</p>
                       )}

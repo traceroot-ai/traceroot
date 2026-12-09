@@ -19,6 +19,18 @@ import { isAlertsSchedulerEnabled, startAlertScheduler } from "./alerts/schedule
 import { logInfo } from "./alerts/log.js";
 import { startAlertNotificationWorker } from "./notifications/alert-slack.js";
 import { closeWebTickWorker, startWebTickWorker } from "./web-tick/web-tick.js";
+import {
+  closeTraceTtlWorker,
+  isTraceTtlSchedulerEnabled,
+  removeTraceTtlScheduler,
+  startTraceTtlWorker,
+} from "./trace-ttl/trace-ttl.js";
+import {
+  closeTraceDeletionWorker,
+  isTraceDeletionSchedulerEnabled,
+  removeTraceDeletionScheduler,
+  startTraceDeletionWorker,
+} from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
@@ -33,6 +45,8 @@ let signalAssignWorker: ReturnType<typeof startSignalAssignWorker> | undefined;
 let alertNotificationWorker: ReturnType<typeof startAlertNotificationWorker> | undefined;
 let alertScheduler: ReturnType<typeof startAlertScheduler> | undefined;
 let webTickWorker: ReturnType<typeof startWebTickWorker> | undefined;
+let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
+let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
 
@@ -53,6 +67,12 @@ async function shutdown(signal: string): Promise<void> {
     );
     if (webTickWorker) {
       await closeWebTickWorker(webTickWorker);
+    }
+    if (traceTtlWorker) {
+      await closeTraceTtlWorker(traceTtlWorker);
+    }
+    if (traceDeletionWorker) {
+      await closeTraceDeletionWorker(traceDeletionWorker);
     }
     await closeLoopRunQueue();
     if (loopRunWorker) {
@@ -121,6 +141,32 @@ async function main(): Promise<void> {
   // Every 15 minutes, asks the web app to run its periodic work.
   webTickWorker = startWebTickWorker();
   console.log("[Detector Worker] Web tick worker started");
+
+  // Once a day, asks the backend to delete trace data older than each project's
+  // trace_ttl_days. Off unless TRACE_TTL_SCHEDULER_ENABLED is set; while off, a
+  // schedule left in Redis by an earlier start is removed, so no sweep runs.
+  if (isTraceTtlSchedulerEnabled()) {
+    traceTtlWorker = startTraceTtlWorker();
+    console.log("[Detector Worker] Trace TTL sweep scheduled");
+  } else {
+    void removeTraceTtlScheduler();
+    console.log(
+      '[Detector Worker] Trace TTL sweep off (set TRACE_TTL_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
+
+  // Every five minutes, asks the backend to move trace deletion requests forward.
+  // Off unless TRACE_DELETION_SCHEDULER_ENABLED is set; while off, requests are
+  // accepted and wait, and a schedule left in Redis by an earlier start is removed.
+  if (isTraceDeletionSchedulerEnabled()) {
+    traceDeletionWorker = startTraceDeletionWorker();
+    console.log("[Detector Worker] Trace deletion tick scheduled");
+  } else {
+    void removeTraceDeletionScheduler();
+    console.log(
+      '[Detector Worker] Trace deletion tick off (set TRACE_DELETION_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
 
   // Alert delivery consumer and the once-a-minute evaluation tick. Both live
   // here rather than in a process of their own (ruling B5), and the flag gates
