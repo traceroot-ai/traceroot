@@ -96,13 +96,15 @@ interface ScheduleSectionProps {
   onChange: (value: ScheduleDraft) => void;
   /** The instant the next run is counted from; tests pin it. */
   now?: Date;
+  /** The loop is paused: the next run comes only once it is resumed. */
+  paused?: boolean;
 }
 
 /**
  * When the loop runs: every N hours, daily or weekly at an hour in a zone,
  * with the next run shown in that zone so the choice is checkable at a glance.
  */
-export function ScheduleSection({ value, onChange, now }: ScheduleSectionProps) {
+export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectionProps) {
   const set = (patch: Partial<ScheduleDraft>) => onChange({ ...value, ...patch });
   // Radix Select inside a form can report "" while its value changes during
   // hydration; taking it would clear the zone (and crash the list) or zero the hour.
@@ -139,7 +141,7 @@ export function ScheduleSection({ value, onChange, now }: ScheduleSectionProps) 
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="interval">Every N hours</SelectItem>
+                <SelectItem value="interval">Interval</SelectItem>
                 <SelectItem value="daily">Daily</SelectItem>
                 <SelectItem value="weekly">Weekly</SelectItem>
               </SelectContent>
@@ -224,8 +226,9 @@ export function ScheduleSection({ value, onChange, now }: ScheduleSectionProps) 
             <span className="text-destructive">{problem}</span>
           ) : (
             <>
-              Next run: <span className="text-foreground">{next}</span>
-              {value.kind === "interval" ? " (counted from now, in UTC)" : ""}
+              {paused ? "Next run once resumed:" : "Next run:"}{" "}
+              <span className="text-foreground">{next}</span>
+              {value.kind === "interval" ? " (counted from now)" : ""}
             </>
           )}
         </p>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
+import { TR } from "@/components/ui/table";
 import { cn, formatCost, formatDate, formatRelativeTime } from "@/lib/utils";
 import { DETECTOR_TD, DETECTOR_TH } from "@/features/detectors/components/detector-table-cells";
 import type { Loop } from "../hooks/use-loops";
@@ -78,24 +79,25 @@ export function LoopsTable({
           const lastAt = last ? (last.startedAt ?? last.createTime) : null;
           const next = loop.status === "active" && loop.nextRunAt ? new Date(loop.nextRunAt) : null;
           return (
-            <tr
+            <TR
               key={loop.id}
+              interactive
               onClick={() => router.push(`/projects/${projectId}/loops/${loop.id}`)}
-              className={cn(
-                "cursor-pointer border-b border-border transition-colors hover:bg-muted",
-                stopped && "opacity-50",
-              )}
+              className={cn(stopped && "opacity-50")}
             >
               <td className={DETECTOR_TD}>
                 <LoopStatusBadge
-                  className="justify-start"
+                  className="min-w-0 justify-start"
                   status={loop.status}
                   failureStreak={loop.failureStreak}
                 />
               </td>
-              <td className={cn(DETECTOR_TD, "text-foreground")}>
-                {loop.name}
-                {loop.dryRun && <Badge className="ml-2">Dry run</Badge>}
+              {/* An auto-layout table ignores a cell's max-width, so a block inside caps it. */}
+              <td className={cn(DETECTOR_TD, "text-foreground")} title={loop.name}>
+                <div className="flex max-w-[20rem] items-center gap-2">
+                  <span className="truncate">{loop.name}</span>
+                  {loop.dryRun && <Badge className="shrink-0">Dry run</Badge>}
+                </div>
               </td>
               <td
                 className={cn(DETECTOR_TD, "text-muted-foreground")}
@@ -103,12 +105,12 @@ export function LoopsTable({
               >
                 {now && describeSchedule(loop.schedule, now)}
               </td>
-              {/* How soon in the cell, the exact time in its title; empty while paused. */}
+              {/* How soon in the cell, the exact time in its title; a dash while paused. */}
               <td
                 className={cn(DETECTOR_TD, "text-muted-foreground")}
                 title={next ? nextRunTitle(next, zone, viewerZone) : undefined}
               >
-                {next && now && nextRunLabel(next, now)}
+                {next ? now && nextRunLabel(next, now) : "—"}
               </td>
               {/* The time in the cell, how long ago in its title. */}
               <td
@@ -121,7 +123,7 @@ export function LoopsTable({
                 className={cn(DETECTOR_TD, "text-muted-foreground")}
                 title={last ? (last.error ?? last.summary ?? undefined) : undefined}
               >
-                {last && runOutcomeLabel(last.status, last.findingKeys.length)}
+                {last ? runOutcomeLabel(last.status, last.findingKeys.length) : "—"}
               </td>
               <td className={cn(DETECTOR_TD, "text-right tabular-nums text-muted-foreground")}>
                 {loop.runCount}
@@ -145,7 +147,7 @@ export function LoopsTable({
                   isStatusPending={isStatusPending}
                 />
               </td>
-            </tr>
+            </TR>
           );
         })}
       </tbody>

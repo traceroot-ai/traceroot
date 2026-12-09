@@ -16,15 +16,24 @@ vi.mock("@/features/projects/hooks", () => ({
 }));
 vi.mock("@/lib/api", () => ({
   updateProject: (...a: any[]) => mocks.updateProject(...a),
+  getSignalWebhook: () => Promise.resolve({ enabled: false, url: null, secret_last4: null }),
+  saveSignalWebhook: vi.fn(),
+  deleteSignalWebhook: vi.fn(),
+  testSignalWebhook: vi.fn(),
+  ApiError: class ApiError extends Error {
+    constructor(
+      public status: number,
+      message: string,
+    ) {
+      super(message);
+    }
+  },
 }));
 vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
   useSlackStatus: () => ({ data: undefined }),
 }));
 vi.mock("@/features/ai-assistant/components/model-selector", () => ({
   ModelSelector: () => null,
-}));
-vi.mock("@/features/detectors/components/alert-channels-editor", () => ({
-  AlertChannelsEditor: () => null,
 }));
 
 // Radix Select renders through a portal and is flaky in jsdom; mock it to a
@@ -57,6 +66,7 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api/errors";
 import { DetectorsTab } from "./DetectorsTab";
 
 function renderTab() {
@@ -72,6 +82,7 @@ afterEach(() => {
   cleanup();
   mocks.updateProject.mockReset().mockResolvedValue({});
   mocks.project.alert_window = "10m";
+  mocks.project.alert_emails = [];
 });
 
 describe("DetectorsTab alert window", () => {
@@ -80,6 +91,20 @@ describe("DetectorsTab alert window", () => {
     expect(
       screen.getByText("New and reopened signals are batched into one email per alert window."),
     ).toBeTruthy();
+  });
+
+  it("saves against the displayed recipient list and surfaces a stale edit", async () => {
+    const creator = "creator@example.com";
+    mocks.project.alert_emails = [creator];
+    mocks.updateProject.mockRejectedValueOnce(new ApiError(409, "Email recipients changed."));
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Remove recipient" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[1]);
+    expect((await screen.findByRole("alert")).textContent).toBe("Email recipients changed.");
+    expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
+      alert_emails: [],
+      expected_alert_emails: [creator],
+    });
   });
 
   it("hydrates the saved window from the project", () => {
