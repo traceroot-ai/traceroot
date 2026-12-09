@@ -20,3 +20,8 @@ export function formatQuotaLabel(quota: QuotaConfig, runsUsed: number): string {
 export function formatDetectorScanLabel(scansRun: number): string {
   return scansRun.toLocaleString();
 }
+
+/** Detector and loop runs: a bare count when unlimited, else used / included. */
+export function formatRunsLabel(used: number, included: number): string {
+  return included === Infinity ? formatDetectorScanLabel(used) : `${used} / ${included}`;
+}

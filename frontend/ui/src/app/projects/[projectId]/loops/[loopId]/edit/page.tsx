@@ -42,39 +42,45 @@ export default function EditLoopPage() {
           ) : !loop ? (
             // Only a loop that never loaded: once it has, a failed background refetch
             // keeps the form and its unsaved edits.
-            <p className="p-4 text-[13px] text-destructive">
-              {error instanceof Error ? error.message : "Loop not found"}
-            </p>
+            <div className="flex h-64 flex-col items-center justify-center gap-3">
+              <p className="text-[13px] text-destructive">
+                {error instanceof Error ? error.message : "Loop not found"}
+              </p>
+            </div>
           ) : (
-            <LoopForm
-              projectId={projectId}
-              loop={loop}
-              isPending={updateMutation.isPending}
-              error={updateMutation.error}
-              onCancel={() => router.push(back)}
-              onSubmit={(values) =>
-                updateMutation.mutate(values, { onSuccess: () => router.push(back) })
-              }
-            >
+            <div className="mx-auto w-full max-w-3xl">
+              <LoopForm
+                projectId={projectId}
+                loop={loop}
+                isPending={updateMutation.isPending}
+                error={updateMutation.error}
+                onErrorReset={updateMutation.reset}
+                onCancel={() => router.push(back)}
+                onSubmit={(values) =>
+                  updateMutation.mutate(values, { onSuccess: () => router.push(back) })
+                }
+              />
               {/* What the project's loops remember between runs: shown here, not edited. */}
-              <SectionBox label="Memory">
-                {memory.isLoading ? (
-                  <div className="flex h-32 items-center justify-center">
-                    <LoadingState label="Loading memory..." />
-                  </div>
-                ) : memory.error ? (
-                  <p className="p-4 text-[12px] text-destructive">{memory.error.message}</p>
-                ) : (
-                  <>
-                    <p className="px-4 py-2 text-[12px] text-muted-foreground">
-                      Read-only. The notes every loop in this project keeps between runs, each with
-                      the loop that last wrote it.
-                    </p>
-                    <LoopMemoryList notes={memory.data ?? []} />
-                  </>
-                )}
-              </SectionBox>
-            </LoopForm>
+              <div className="px-4 pb-4">
+                <SectionBox label="Memory">
+                  {memory.isLoading ? (
+                    <div className="flex h-32 items-center justify-center">
+                      <LoadingState label="Loading memory..." />
+                    </div>
+                  ) : memory.error ? (
+                    <p className="p-4 text-[12px] text-destructive">{memory.error.message}</p>
+                  ) : (
+                    <>
+                      <p className="px-4 py-2 text-[12px] text-muted-foreground">
+                        The notes every loop in this project keeps between runs, each with the loop
+                        that last wrote it.
+                      </p>
+                      <LoopMemoryList notes={memory.data ?? []} />
+                    </>
+                  )}
+                </SectionBox>
+              </div>
+            </div>
           )}
         </div>
       </div>

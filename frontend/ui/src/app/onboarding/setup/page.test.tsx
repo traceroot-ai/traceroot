@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-client", () => ({
   authClient: { useSession: () => mocks.session, signOut: vi.fn() },
 }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({ setHeaderContent: vi.fn() }),
 }));
 vi.mock("@/lib/api", () => ({ getProject: mocks.getProject }));
