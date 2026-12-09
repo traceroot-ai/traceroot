@@ -1095,6 +1095,119 @@
         "title": "CreateDetectorResponse",
         "type": "object"
       },
+      "CreateLoopRequest": {
+        "additionalProperties": false,
+        "description": "Body for creating a Loop in a project.",
+        "properties": {
+          "dry_run": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Run and record a summary, but write no findings; its runs still cost",
+            "title": "Dry Run"
+          },
+          "instructions": {
+            "description": "The whole prompt each run works from",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "lookback_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far back each run reads traces, in hours (1-720, default 720)",
+            "title": "Lookback Hours"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model each run uses; unset follows the project's Agent model",
+            "title": "Model"
+          },
+          "name": {
+            "description": "The Loop's name, unique in the project",
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your model provider's name; only used when source is byok",
+            "title": "Provider"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/LoopScheduleRequest"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "system",
+                  "byok"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "byok to run the model on your own provider's key",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "instructions",
+          "schedule"
+        ],
+        "title": "CreateLoopRequest",
+        "type": "object"
+      },
+      "CreateLoopResponse": {
+        "description": "The created Loop.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "loop": {
+            "$ref": "#/components/schemas/LoopDetail"
+          }
+        },
+        "required": [
+          "created",
+          "loop"
+        ],
+        "title": "CreateLoopResponse",
+        "type": "object"
+      },
       "CreateProjectRequest": {
         "description": "Body for creating a project inside a workspace.",
         "properties": {
@@ -2182,6 +2295,29 @@
           "detector"
         ],
         "title": "DeleteDetectorResponse",
+        "type": "object"
+      },
+      "DeleteLoopResponse": {
+        "description": "A deleted Loop (its runs go with it; its hidden detector and signals stay).",
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "loop": {
+            "$ref": "#/components/schemas/DeletedResource"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "reason",
+          "loop"
+        ],
+        "title": "DeleteLoopResponse",
         "type": "object"
       },
       "DeleteProjectResponse": {
@@ -3764,6 +3900,70 @@
         "title": "LoopSchedule",
         "type": "object"
       },
+      "LoopScheduleRequest": {
+        "additionalProperties": false,
+        "description": "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.",
+        "properties": {
+          "hour": {
+            "description": "Hour of the day (0-23); required when kind is daily or weekly",
+            "title": "Hour",
+            "type": "integer"
+          },
+          "interval_hours": {
+            "description": "Hours between runs (1-24); required when kind is interval",
+            "title": "Interval Hours",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "interval",
+              "daily",
+              "weekly"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA timezone name; required when kind is daily or weekly",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "weekday": {
+            "description": "1 (Monday) to 7 (Sunday); required when kind is weekly",
+            "title": "Weekday",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "LoopScheduleRequest",
+        "type": "object"
+      },
+      "LoopStatusRequest": {
+        "additionalProperties": false,
+        "description": "Body for pausing or resuming a Loop. paused_by_system is the scheduler's verdict.",
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "status"
+        ],
+        "title": "LoopStatusRequest",
+        "type": "object"
+      },
       "LoopSummary": {
         "description": "A Loop with its roll-ups: last run, run count, mean run cost and signal count.\n\n``detector_id`` is the Loop's hidden detector; the signals it raises carry it.",
         "properties": {
@@ -5273,6 +5473,39 @@
           "run_url"
         ],
         "title": "RegisterRunResponse",
+        "type": "object"
+      },
+      "RunLoopRequest": {
+        "additionalProperties": false,
+        "description": "Body for starting a Loop run now.",
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "RunLoopRequest",
+        "type": "object"
+      },
+      "RunLoopResponse": {
+        "description": "The queued run.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "run": {
+            "$ref": "#/components/schemas/LoopRun"
+          }
+        },
+        "required": [
+          "created",
+          "run"
+        ],
+        "title": "RunLoopResponse",
         "type": "object"
       },
       "RunMetricItem": {
@@ -7422,6 +7655,111 @@
           "detector"
         ],
         "title": "UpdateDetectorResponse",
+        "type": "object"
+      },
+      "UpdateLoopRequest": {
+        "additionalProperties": false,
+        "description": "Body for editing a Loop. Status has its own route.",
+        "properties": {
+          "dry_run": {
+            "description": "Run and record a summary, but write no findings; its runs still cost",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "instructions": {
+            "description": "The whole prompt each run works from",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "lookback_hours": {
+            "description": "How far back each run reads traces, in hours (1-720)",
+            "title": "Lookback Hours",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model each run uses; null follows the project's Agent model",
+            "title": "Model"
+          },
+          "name": {
+            "description": "The Loop's name, unique in the project",
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your model provider's name; only used when source is byok",
+            "title": "Provider"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/LoopScheduleRequest",
+            "title": "Schedule"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "system",
+                  "byok"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "byok to run the model on your own provider's key",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "UpdateLoopRequest",
+        "type": "object"
+      },
+      "UpdateLoopResponse": {
+        "description": "The Loop after the write.",
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "loop": {
+            "$ref": "#/components/schemas/LoopDetail"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "updated",
+          "changed",
+          "loop"
+        ],
+        "title": "UpdateLoopResponse",
         "type": "object"
       },
       "UpdateProjectRequest": {
@@ -13166,9 +13504,254 @@
           "enabled": true,
           "name": "list_loops"
         }
+      },
+      "post": {
+        "description": "Create a Loop in a project the authenticated user can write to (MEMBER or higher).",
+        "operationId": "create_loop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLoopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateLoopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient role or wrong credential kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Name already in use, or the project has reached its Loop limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a Loop",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Create a Loop in a project: a scheduled agent that reads recent traces with the given instructions and raises signals for what it finds. schedule is {kind: interval, interval_hours} or {kind: daily, hour, timezone} or {kind: weekly, weekday, hour, timezone}. Loop names are unique in a project and a project holds a limited number of Loops; both are conflicts.",
+          "enabled": true,
+          "name": "create_loop",
+          "policy": {
+            "approvalClass": "confirm",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
+        }
       }
     },
     "/api/v1/public/loops/{loop_id}": {
+      "delete": {
+        "description": "Delete a Loop and its runs; its hidden detector and signals stay.",
+        "operationId": "delete_loop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project the resource belongs to",
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "description": "The project the resource belongs to",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Why the resource is being deleted; recorded on the audit row",
+            "in": "query",
+            "name": "reason",
+            "required": true,
+            "schema": {
+              "description": "Why the resource is being deleted; recorded on the audit row",
+              "maxLength": 500,
+              "minLength": 3,
+              "title": "Reason",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteLoopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient role or wrong credential kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete a Loop",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Permanently delete a Loop together with its runs; its hidden detector and the signals it raised stay readable. A run already in progress is not stopped. Requires a reason (3-500 characters) stating why \u2014 the user's actual instruction, recorded on the audit row. Resolve the id by listing the project's Loops and matching the name; never delete more than the user named.",
+          "enabled": true,
+          "name": "delete_loop",
+          "policy": {
+            "approvalClass": "approval",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
+        }
+      },
       "get": {
         "description": "Get one Loop of the caller's project with its instructions.",
         "operationId": "get_loop",
@@ -13266,6 +13849,132 @@
           "description": "Fetch one Loop by id with its instructions, schedule, status and roll-ups. detector_id is the Loop's hidden detector: pass it to list_signals to read the Loop's signals. Resolve the id by listing Loops \u2014 never guess an id.",
           "enabled": true,
           "name": "get_loop"
+        }
+      },
+      "patch": {
+        "description": "Edit a Loop; fields left out are untouched.",
+        "operationId": "update_loop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLoopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateLoopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient role or wrong credential kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Name already in use"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Edit a Loop",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Edit a Loop: name, instructions, schedule, dry_run, lookback_hours, or the model settings. Fields left out are untouched; a null model/provider/source clears it. A sent schedule replaces the whole schedule. Read the Loop first so the proposal names its current values; the response lists the fields that actually changed. To pause or resume, use set_loop_status instead.",
+          "enabled": true,
+          "name": "update_loop",
+          "policy": {
+            "approvalClass": "confirm",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
         }
       }
     },
@@ -13443,6 +14152,132 @@
           "enabled": true,
           "name": "list_loop_runs"
         }
+      },
+      "post": {
+        "description": "Queue a run of a Loop now.",
+        "operationId": "run_loop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunLoopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunLoopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient role or wrong credential kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A run is already in progress, the Loop is paused, or the Free plan's Loop runs are used up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Run a Loop now",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Queue a run of a Loop now, outside its schedule. The run spends model budget. Refused (a conflict) while a run is in progress, while the Loop is paused, or when a Free plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, the run is queued and then skipped. Read the result later with get_loop_run.",
+          "enabled": true,
+          "name": "run_loop",
+          "policy": {
+            "approvalClass": "confirm",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
+        }
       }
     },
     "/api/v1/public/loops/{loop_id}/runs/{run_id}": {
@@ -13552,6 +14387,134 @@
           "description": "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
           "enabled": true,
           "name": "get_loop_run"
+        }
+      }
+    },
+    "/api/v1/public/loops/{loop_id}/status": {
+      "patch": {
+        "description": "Pause or resume a Loop; setting the status it already has changes nothing.",
+        "operationId": "set_loop_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "title": "Loop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateLoopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient role or wrong credential kind"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The Loop was deleted during the write"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Pause or resume a Loop",
+        "tags": [
+          "Loops"
+        ],
+        "x-tool": {
+          "description": "Pause (paused) or resume (active) a Loop without touching its settings \u2014 prefer this over update_loop for pause and resume. paused_by_system is the scheduler's verdict after repeated failed runs and cannot be requested; resuming such a Loop works. Setting the status the Loop already has changes nothing. Pausing does not stop a run already in progress.",
+          "enabled": true,
+          "name": "set_loop_status",
+          "policy": {
+            "approvalClass": "confirm",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
         }
       }
     },

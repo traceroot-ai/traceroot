@@ -325,6 +325,10 @@ services:
       # requests (PKCE only) when their metadata document declares private_key_jwt
       # but also lists "none". Off unless set to "true".
       MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
+      # --- Content-Security-Policy ---
+      # HTTPS origins the trace viewer may load span image and video previews
+      # from, comma-separated. Read at request time, so no rebuild is needed.
+      CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
       # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
       # For production, rebuild the image with the correct value or use
