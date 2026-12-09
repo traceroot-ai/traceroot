@@ -4,9 +4,10 @@ import { requireAuth, requireWorkspaceMembership } from "@/lib/auth-helpers";
 import { installer, SLACK_BOT_SCOPES } from "@traceroot/slack";
 import { hasEntitlement, prisma, type PlanType } from "@traceroot/core";
 import { env } from "@/env";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { slackResultUrl, slackReturnPath } from "@/lib/slack-return";
 
-const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const APP_BASE_URL = runtimeConfig().appUrl;
 
 async function handleGET(
   request: NextRequest,

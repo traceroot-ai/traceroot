@@ -3,16 +3,16 @@
 // rule to carry one, so the delete sends its own, once and best-effort.
 import { decryptKey, type AlertDeliveryTargets } from "@traceroot/core";
 import { metricAlertClosedEmail } from "@traceroot/core/email";
+import { sendEmail } from "@traceroot/core/smtp";
 import {
   buildAlertClosedBlocks,
   createSlackClient,
   resolveAlertChannel,
   type WebClient,
 } from "@traceroot/slack";
+import { runtimeConfig } from "@/lib/runtime-config";
 
-import { sendEmail } from "@traceroot/core/smtp";
-
-const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const APP_BASE_URL = runtimeConfig().appUrl;
 
 type SlackAttachments = Extract<
   NonNullable<Parameters<WebClient["chat"]["postMessage"]>[0]>,

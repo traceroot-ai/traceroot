@@ -2,15 +2,20 @@
 
 import posthog from "posthog-js";
 import { PostHogProvider } from "posthog-js/react";
+import { useState } from "react";
 import { scrubCaptureResult } from "@/lib/analytics-scrub";
+import { runtimeConfig } from "@/lib/runtime-config";
 
-if (
-  typeof window !== "undefined" &&
-  process.env.NEXT_PUBLIC_POSTHOG_KEY &&
-  process.env.NEXT_PUBLIC_POSTHOG_HOST
-) {
-  posthog.init(process.env.NEXT_PUBLIC_POSTHOG_KEY, {
-    api_host: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+let initialized = false;
+
+function initAnalytics() {
+  if (initialized) return;
+  const { posthogKey, posthogHost } = runtimeConfig();
+  if (typeof window === "undefined" || !posthogKey || !posthogHost) return;
+  initialized = true;
+
+  posthog.init(posthogKey, {
+    api_host: posthogHost,
     ui_host: "https://us.posthog.com",
     person_profiles: "identified_only",
     capture_pageview: false,
@@ -24,5 +29,8 @@ if (
 }
 
 export function PHProvider({ children }: { children: React.ReactNode }) {
+  // Runs once, during the first render, before the page-view effect below can
+  // ask the client to capture anything.
+  useState(() => initAnalytics());
   return <PostHogProvider client={posthog}>{children}</PostHogProvider>;
 }

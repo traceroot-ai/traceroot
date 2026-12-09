@@ -293,8 +293,6 @@ services:
       args:
         APP_VERSION: ${APP_VERSION:-dev}
         BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required, generate with openssl rand -hex 32}
-        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     ports:
       - "3000:3000"
     environment:
@@ -326,11 +324,17 @@ services:
       # from, comma-separated. Read at request time, so no rebuild is needed.
       CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
-      # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
-      # For production, rebuild the image with the correct value or use
-      # runtime env rewriting in next.config.js.
+      # The web app reads these at runtime, so the image is environment-agnostic.
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
+      # --- Analytics and public links ---
+      NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
+      NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-}
+      NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-https://traceroot.ai/docs}
+      NEXT_PUBLIC_GITHUB_REPO_URL: ${NEXT_PUBLIC_GITHUB_REPO_URL:-https://github.com/traceroot-ai/traceroot}
+      NEXT_PUBLIC_GITHUB_ISSUES_URL: ${NEXT_PUBLIC_GITHUB_ISSUES_URL:-https://github.com/traceroot-ai/traceroot/issues}
+      NEXT_PUBLIC_DISCORD_INVITE_URL: ${NEXT_PUBLIC_DISCORD_INVITE_URL:-https://discord.gg/TM2m3CtKuC}
+      NEXT_PUBLIC_FOUNDERS_CAL_URL: ${NEXT_PUBLIC_FOUNDERS_CAL_URL:-https://cal.com/traceroot/30min}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

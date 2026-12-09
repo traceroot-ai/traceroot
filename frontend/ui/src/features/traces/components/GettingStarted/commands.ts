@@ -4,7 +4,7 @@
 // deployment through `sdkHostUrl`, so the `TRACEROOT_HOST_URL` they print is
 // the `--host` the command carries.
 
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 
 /**
  * The published CLI the printed command resolves to.
@@ -41,14 +41,13 @@ const CLI_DEFAULT_HOST = "https://app.traceroot.ai";
 /**
  * The app origin to assume when `NEXT_PUBLIC_APP_URL` is unset.
  *
- * Not a guess, and not this file inventing a host: `lib/auth-client.ts` points
- * better-auth at this exact origin when the variable is unset, and
- * `lib/eval/run-link.ts` falls back to it too. A deployment that left it unset
- * and is served from somewhere else therefore already has a broken dashboard —
- * its own session calls go to localhost:3000 — so assuming it here describes
- * the deployment the rest of the app is configured for. The alternative is to
- * omit the flags and hand a self-hosted reader traceroot Cloud, which fails by
- * sending their first traces somewhere they will not look for them.
+ * Not a guess, and not this file inventing a host: `lib/runtime-config.ts` and
+ * `lib/eval/run-link.ts` fall back to this origin too. A deployment that left
+ * it unset and is served from somewhere else therefore already points links it
+ * sends out at localhost:3000, so assuming it here describes the deployment
+ * the rest of the app is configured for. The alternative is to omit the flags
+ * and hand a self-hosted reader traceroot Cloud, which fails by sending their
+ * first traces somewhere they will not look for them.
  */
 const DEFAULT_APP_ORIGIN = "http://localhost:3000";
 
@@ -147,10 +146,9 @@ function appOrigin(appUrl: string | undefined): string | null {
  *
  * Carried out of here rather than swallowed, because the person finishing a
  * first run, or reading an empty traces page, on a self-hosted install is
- * usually the person who sets these, and the value is already public:
- * `NEXT_PUBLIC_*` is inlined into the client bundle, so naming it on screen
- * discloses nothing a reader could not already read out of the page they are
- * on.
+ * usually the person who sets these, and the value is already public: it is
+ * served to the page at runtime, so naming it on screen discloses nothing a
+ * reader could not already read out of the page they are on.
  */
 export interface UnusableOrigin {
   /** The variable to fix, spelled the way a deployment sets it. */
@@ -205,9 +203,8 @@ export type SetupCommand =
  * `/api/v1/...` to whatever it is given, so passing `NEXT_PUBLIC_API_URL`
  * verbatim would request `/api/v1/api/v1/...`.
  *
- * Both inputs are inlined at build time, which is why this never reads
- * `window`: a value that differed between the server render and the client
- * would rewrite the command after hydration, under a copy button.
+ * Both inputs come from the runtime config the server renders into the page,
+ * so the command is the same before and after hydration.
  */
 export function cliHostFlags(input: { apiUrl: string; appUrl: string | undefined }): CliHostFlags {
   const app = appOrigin(input.appUrl);
@@ -260,14 +257,13 @@ export function cliHostFlags(input: { apiUrl: string; appUrl: string | undefined
 
 /** `cliHostFlags` for the deployment that served this page. */
 function thisDeployment(): CliHostFlags {
+  const config = runtimeConfig();
   return cliHostFlags({
     // Validated as a string, not as a URL: `NEXT_PUBLIC_API_URL` is
     // `z.string()` with the `/api/v1` default, so a value that is not an origin
     // at all reaches here rather than failing the schema.
-    apiUrl: clientEnv.NEXT_PUBLIC_API_URL,
-    // Read straight from the environment, as `lib/auth-client.ts` and
-    // `lib/eval/run-link.ts` do: the client schema does not carry it.
-    appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    apiUrl: config.apiUrl,
+    appUrl: config.appUrl,
   });
 }
 
@@ -307,6 +303,7 @@ export type SdkHostUrl =
  * value is printed inside an `export` line the reader pastes into a shell.
  */
 export function sdkHostUrl(): SdkHostUrl {
+  const { apiUrl } = runtimeConfig();
   let flags = thisDeployment();
   // `NEXT_PUBLIC_APP_URL` reaches `--host` only as the base a relative API URL
   // resolves against; otherwise it is `--auth-host`, which the SDKs have no use
@@ -317,9 +314,9 @@ export function sdkHostUrl(): SdkHostUrl {
   if (
     flags.kind === "unresolved" &&
     flags.variable === "NEXT_PUBLIC_APP_URL" &&
-    isAbsoluteUrl(clientEnv.NEXT_PUBLIC_API_URL)
+    isAbsoluteUrl(apiUrl)
   ) {
-    flags = cliHostFlags({ apiUrl: clientEnv.NEXT_PUBLIC_API_URL, appUrl: undefined });
+    flags = cliHostFlags({ apiUrl, appUrl: undefined });
   }
   if (flags.kind === "unresolved") {
     return { kind: "unresolved", variable: flags.variable, value: flags.value };
