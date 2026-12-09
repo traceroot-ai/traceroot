@@ -104,6 +104,16 @@ describe("POST detector backfill", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("rejects an oversized trace id", async () => {
+    const res = await POST(
+      makeRequest({ traceIds: ["t".repeat(257)], batchId: "b1" }),
+      makeParams(),
+    );
+
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("rejects more ids than the cap", async () => {
     const traceIds = Array.from({ length: 201 }, (_, i) => `t${i}`);
 

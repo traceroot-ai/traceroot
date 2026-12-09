@@ -8,12 +8,12 @@ import json
 import logging
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from db.clickhouse.client import ClickHouseClient, get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
@@ -124,7 +124,11 @@ class DetectorBackfillPayload(BaseModel):
 
     project_id: str = Field(alias="projectId")
     detector_id: str = Field(alias="detectorId")
-    trace_ids: list[str] = Field(alias="traceIds", min_length=1, max_length=MAX_BACKFILL_TRACES)
+    # A trace id is a short opaque token. Capping its length keeps one request
+    # from forwarding oversized strings into the query layer.
+    trace_ids: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+    ] = Field(alias="traceIds", min_length=1, max_length=MAX_BACKFILL_TRACES)
     # Idempotency handle: replaying the same batch adds no jobs (see
     # worker.detector_tasks.enqueue_detector_backfill). Required so a retried
     # request cannot enqueue a second paid batch.

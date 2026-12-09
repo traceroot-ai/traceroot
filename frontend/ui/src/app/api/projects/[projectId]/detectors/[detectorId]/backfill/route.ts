@@ -20,7 +20,7 @@ const INTERNAL_API_SECRET = env.INTERNAL_API_SECRET || "";
 const MAX_BACKFILL_TRACES = 200;
 
 const backfillSchema = z.object({
-  traceIds: z.array(z.string().trim().min(1)).min(1).max(MAX_BACKFILL_TRACES),
+  traceIds: z.array(z.string().trim().min(1).max(256)).min(1).max(MAX_BACKFILL_TRACES),
   // Idempotency key for one user action. Replaying the same request adds no
   // jobs, so a retried fetch cannot enqueue a second paid batch.
   batchId: z.string().trim().min(1).max(64),

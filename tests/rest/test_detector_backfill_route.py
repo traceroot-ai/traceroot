@@ -80,6 +80,13 @@ def test_empty_trace_list_is_rejected(client, enqueue_spy):
     assert response.status_code == 422
 
 
+def test_oversized_trace_id_is_rejected(client, enqueue_spy):
+    response = client.post(ENDPOINT, json=_body(traceIds=["t" * 257]))
+
+    assert response.status_code == 422
+    assert enqueue_spy == {}
+
+
 def test_more_than_the_cap_is_rejected(client, enqueue_spy):
     response = client.post(ENDPOINT, json=_body(traceIds=[f"t{i}" for i in range(201)]))
 
