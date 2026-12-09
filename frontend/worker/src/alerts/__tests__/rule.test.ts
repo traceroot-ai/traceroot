@@ -45,6 +45,7 @@ describe("parseAlertRule — a well-formed row", () => {
 
     expect(parseAlertRule(VALID_ROW)).toEqual({
       ...columns,
+      targets: { slack: "" },
       state: { severity, severityChangedAt, alertedAt },
       lastDelivery: {
         status: lastNotifyStatus,
