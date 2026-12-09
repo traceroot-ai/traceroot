@@ -19,10 +19,19 @@ export function withImpersonationPolicy<C, R extends Response>(
 ) {
   return async (request: NextRequest, context?: C): Promise<R | NextResponse> => {
     const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.session.impersonatedBy)
-      return supportRequest.run({ session, impersonation: null }, () =>
+    const streaming = (response: Response) =>
+      response.body && response.headers.get("content-type")?.includes("text/event-stream");
+    if (!session?.session.impersonatedBy) {
+      const response = await supportRequest.run({ session, impersonation: null }, () =>
         handler(request, context as C),
       );
+      return session && streaming(response)
+        ? guardSupportStream(response, request.signal, async () => {
+            const live = await auth.api.getSession({ headers: request.headers });
+            return live?.session.id === session.session.id;
+          })
+        : response;
+    }
     const support = await impersonationContext(session.session);
     if (!support?.valid)
       return NextResponse.json(
@@ -45,8 +54,6 @@ export function withImpersonationPolicy<C, R extends Response>(
         !!context?.valid && !impersonationDenial(url.pathname, request.method, context.actor?.role)
       );
     };
-    const streaming = (response: Response) =>
-      response.body && response.headers.get("content-type")?.includes("text/event-stream");
     if (isRead(request.method)) {
       const response = await supportRequest.run({ session, impersonation: support }, () =>
         handler(request, context as C),

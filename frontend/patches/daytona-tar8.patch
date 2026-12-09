@@ -1,0 +1,19 @@
+diff --git a/src/ObjectStorage.js b/src/ObjectStorage.js
+--- a/src/ObjectStorage.js
++++ b/src/ObjectStorage.js
+@@ -172,14 +172,12 @@
+             portable: true,
+             gzip: false,
+         }, [normalizedArchiveBasePath]);
+-        const pass = new stream.PassThrough();
+-        tarStream.pipe(pass);
+         const uploader = new lib_storage_1.Upload({
+             client: this.s3Client,
+             params: {
+                 Bucket: this.bucketName,
+                 Key: s3Key,
+-                Body: pass,
++                Body: stream.Readable.fromWeb(tarStream),
+             },
+         });
+         await uploader.done();
