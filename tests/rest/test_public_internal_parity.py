@@ -54,6 +54,7 @@ BINDINGS = {
     "/api/v1/public/dataset-versions/{version_id}": (
         "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}"
     ),
+    "/api/v1/public/sql/schema": "/api/v1/internal/projects/{project_id}/sql/schema",
 }
 
 

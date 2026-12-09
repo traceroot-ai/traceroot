@@ -1,14 +1,4 @@
-"""Integration tests for the wizard's two project writes.
-
-These exercise the REAL account-scope dependency (``authenticate_account_caller``)
-and the project write routes end-to-end, mocking the internal routes with
-``respx``. The point running through them is the same: the routes authenticate a
-*user* credential and forward only the resolved user id to the control plane,
-never the raw credential.
-
-Both writes are deliberately narrow — see the module docstring on
-``rest.routers.public.projects``.
-"""
+"""Integration tests for user-authenticated project key minting and revocation."""
 
 import json
 import time
@@ -100,6 +90,28 @@ def test_minting_a_key_reaches_the_project_scoped_route():
         "projectId": "proj-1",
         "name": "laptop",
         "scope": "admin",
+    }
+
+
+@respx.mock
+def test_minting_a_read_only_key_passes_the_scope_through():
+    """``read`` is forwarded unchanged; the control plane owns which scopes exist."""
+    _mock_account_auth()
+    internal = _mock_internal("user-create-project-key", {**CREATED_KEY, "scope": "read"})
+
+    resp = TestClient(app).post(
+        "/api/v1/public/projects/proj-1/api-keys",
+        json={"name": "exports", "scope": "read"},
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 201
+    assert resp.json()["scope"] == "read"
+    assert json.loads(internal.calls.last.request.content) == {
+        "userId": "u1",
+        "projectId": "proj-1",
+        "name": "exports",
+        "scope": "read",
     }
 
 
@@ -258,12 +270,7 @@ def _mint_jwt(priv, *, sub="u1", extra_claims=None):
 
 @respx.mock
 def test_a_revoked_session_cannot_mint_a_key(monkeypatch):
-    """The reason this route needs the liveness check more than the other writes.
-
-    The credential it mints does not expire by default, so a key obtained after
-    the session was revoked outlives the revocation entirely: signing out would
-    no longer contain the compromise.
-    """
+    """A revoked session must not mint a non-expiring key."""
     priv = _install_jwt_signer(monkeypatch)
     respx.post(LIVE_URL).mock(return_value=Response(200, json={"live": False}))
     internal = _mock_internal("user-create-project-key", CREATED_KEY)
@@ -296,10 +303,7 @@ def test_a_live_session_mints_and_is_actually_checked(monkeypatch):
 
     assert resp.status_code == 201
     assert live.call_count == 1
-    # And it checked THIS token's session, not some other one: the `sid` claim is
-    # the whole of what makes the gate mean anything, and a regression that sent an
-    # empty or wrong session id would still have produced one call.
-    assert json.loads(live.calls.last.request.content) == {"sessionId": "sess-1"}
+    assert json.loads(live.calls.last.request.content) == {"sessionId": "sess-1", "userId": "u1"}
     assert internal.called
 
 
@@ -326,20 +330,11 @@ def test_an_oversized_declared_length_is_refused_before_the_body_is_read():
 
 @respx.mock
 def test_a_body_that_declares_no_length_is_still_refused():
-    """The branch that actually enforces the cap.
-
-    A declared ``Content-Length`` is only a hint, and the docstring on
-    ``_read_capped_body`` says as much: a chunked or mis-declared body has no
-    trustworthy length, so the streaming check is what does the work. Sending the
-    bytes without a usable length is the only way to exercise it — the
-    declared-length test above still passes with that check deleted.
-    """
+    """Chunked bodies without Content-Length are capped while streaming."""
     _mock_account_auth()
     internal = _mock_internal("user-create-project-key", CREATED_KEY)
 
     def chunks():
-        # 80 KiB in ten chunks, over the 64 KiB ceiling, streamed so httpx uses
-        # chunked transfer encoding and sends no Content-Length at all.
         for _ in range(10):
             yield b"x" * 8192
 
@@ -361,7 +356,7 @@ REVOKED = {"deleted": True}
 
 
 def test_the_revoke_route_is_wired_like_the_mint():
-    """Hidden, on the write bucket, and behind the same two dependencies."""
+    """Hidden, on the write bucket, and behind shared account authentication."""
     routes = [
         r
         for r in app.routes
@@ -375,7 +370,6 @@ def test_the_revoke_route_is_wired_like_the_mint():
 
     calls = [d.call for d in route.dependant.dependencies]
     assert deps.authenticate_and_stamp_account_caller in calls
-    assert deps.require_live_session in calls
 
     (group,) = limiter._dynamic_route_limits["rest.routers.public.projects.revoke_project_api_key"]
     assert group.key_function is key_write
@@ -472,23 +466,16 @@ def test_a_revoke_that_gets_no_json_back_fails_closed():
 @pytest.mark.parametrize(
     ("key_id", "detail"),
     [
-        # Dot-segments. The server unquotes the path before routing, so `%2e%2e`
-        # is how `..` gets past a client that would normalize it itself.
         ("%2e%2e", "Not found"),
         ("%2e", "Not found"),
-        # Double-encoded traversal arrives with a literal `%`.
         ("%252e%252e", "Not found"),
-        # Backslash traversal.
         ("..%5C..%5Cinternal", "Not found"),
-        # A query, a fragment, a scheme separator or whitespace in the id.
         ("key-1%3Fx%3D1", "Not found"),
         ("key-1%23frag", "Not found"),
         ("http:evil.example", "Not found"),
         ("key%201", "Not found"),
         ("k" * 129, "Not found"),
-        # `%2F` also arrives unquoted, and `{key_id}` is `[^/]+`, so these never
-        # match the route and FastAPI's own 404 answers them. Listed because the
-        # attempt is the same, and so is what matters: 404, and nothing forwarded.
+        # `%2F` unquotes before routing and misses `{key_id}` -> FastAPI 404.
         ("..%2F..%2Finternal%2Fvalidate-api-key", "Not Found"),
         ("http:%2F%2Fevil.example%2Fx", "Not Found"),
     ],

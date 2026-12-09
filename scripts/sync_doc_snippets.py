@@ -160,6 +160,10 @@ def main() -> int:
             "tracing-get-started-python",
             "tracing-get-started-typescript",
         ],
+        DOCS_DIR / "getting-started" / "quickstart.mdx": [
+            "tracing-cost-tracking-python",
+            "tracing-cost-tracking-typescript",
+        ],
         DOCS_DIR / "tracing" / "cost-tracking.mdx": [
             "tracing-cost-tracking-python",
             "tracing-cost-tracking-typescript",

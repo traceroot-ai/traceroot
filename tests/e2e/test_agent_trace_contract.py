@@ -1,5 +1,6 @@
 """Customer-metrics contract: ingesting internal traces changes nothing a customer sees, and
-moves only the internal usage buckets. Requires a live REST (:8000), ClickHouse (:8123) and
+moves only the internal usage buckets, both in the stored-row counts and in the usage log that
+billing's hourly totals are frozen from. Requires a live REST (:8000), ClickHouse (:8123) and
 Redis; skipped unless TRACEROOT_E2E=1.
 
 Runs two ways:
@@ -15,6 +16,7 @@ Runs two ways:
 import os
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -73,6 +75,21 @@ def _snapshot() -> dict:
     }
 
 
+def _usage_log(start: datetime, end: datetime) -> dict:
+    """The test project's buckets in the usage log over [start, end): new ids per source."""
+    resp = httpx.get(
+        f"{REST}/api/v1/internal/usage/log",
+        headers={"X-Internal-Secret": SECRET},
+        params={"start": start.isoformat(), "end": end.isoformat()},
+    )
+    assert resp.status_code == 200, resp.text
+    buckets = {src: {"traces": 0, "spans": 0} for src in ("user", "detector", "agent")}
+    for row in resp.json()["counts"]:
+        if row["project_id"] == PROJECT:
+            buckets[row["source"]] = {"traces": row["traces"], "spans": row["spans"]}
+    return buckets
+
+
 def _ch(sql: str) -> str:
     return httpx.post(CH, content=sql).text.strip()
 
@@ -95,7 +112,11 @@ def _detector_jobs(r) -> int:
 def test_internal_traces_do_not_change_customer_views_and_move_only_internal_buckets():
     r = redis.from_url(REDIS)
     jobs_before = _detector_jobs(r)
+    # Hour-aligned and wide enough that both snapshots see the same window around now.
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    log_window = (hour - timedelta(hours=1), hour + timedelta(hours=2))
     before = _snapshot()
+    log_before = _usage_log(*log_window)
 
     agent_tid = uuid.uuid4().bytes
     det_tid = uuid.uuid4().bytes
@@ -112,6 +133,7 @@ def test_internal_traces_do_not_change_customer_views_and_move_only_internal_buc
         assert resp.status_code == 200, resp.text
 
     after = _snapshot()
+    log_after = _usage_log(*log_window)
 
     # Customer views: byte-identical.
     assert after["trace_list"] == before["trace_list"]
@@ -127,6 +149,11 @@ def test_internal_traces_do_not_change_customer_views_and_move_only_internal_buc
             after["usage"]["by_source"][src]["spans"]
             == before["usage"]["by_source"][src]["spans"] + 1
         )
+    # The usage log, which billing's hourly totals are frozen from, buckets them the same way.
+    assert log_after["user"] == log_before["user"]
+    for src in ("agent", "detector"):
+        assert log_after[src]["traces"] == log_before[src]["traces"] + 1
+        assert log_after[src]["spans"] == log_before[src]["spans"] + 1
     # Totals moved by the same rows (billed whoever wrote them).
     assert after["usage"]["traces"] == before["usage"]["traces"] + 2
     assert after["usage"]["spans"] == before["usage"]["spans"] + 2

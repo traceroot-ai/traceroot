@@ -18,6 +18,51 @@ const RCA_MODE_HINT: Record<RcaMode, string> = {
   automatic: "Run the agent when a signal is created or reopened.",
 };
 
+interface RcaModeFieldProps {
+  /** The select's id. */
+  id: string;
+  /** enableRca: true runs the agent automatically, false only when asked from a signal. */
+  enableRca: boolean;
+  onEnableRcaChange: (enabled: boolean) => void;
+  disabled?: boolean;
+  /** Shown in place of the mode's hint while disabled. */
+  disabledHint?: string;
+}
+
+/** The Manual/Automatic root cause analysis select, shared by the detector and Loop forms. */
+export function RcaModeField({
+  id,
+  enableRca,
+  onEnableRcaChange,
+  disabled = false,
+  disabledHint,
+}: RcaModeFieldProps) {
+  const mode: RcaMode = enableRca ? "automatic" : "manual";
+  return (
+    <div className="p-4">
+      <p className="mb-1.5 text-[13px] font-medium text-foreground">Root cause analysis</p>
+      <div className="w-40">
+        <Select
+          value={mode}
+          onValueChange={(v) => onEnableRcaChange(v === "automatic")}
+          disabled={disabled}
+        >
+          <SelectTrigger id={id} aria-label="Root cause analysis">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="manual">Manual</SelectItem>
+            <SelectItem value="automatic">Automatic</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="mt-1.5 text-[12px] text-muted-foreground">
+        {disabled && disabledHint ? disabledHint : RCA_MODE_HINT[mode]}
+      </p>
+    </div>
+  );
+}
+
 interface SignalsCardProps {
   /** Prefix for the controls' ids, unique per form. */
   idPrefix: string;
@@ -47,7 +92,6 @@ export function SignalsCard({
   rcaModel,
   workspaceId,
 }: SignalsCardProps) {
-  const mode: RcaMode = enableRca ? "automatic" : "manual";
   return (
     <div className="border border-border">
       <div className="flex h-9 items-center border-b border-border px-4">
@@ -67,29 +111,13 @@ export function SignalsCard({
             onCheckedChange={onEnableSignalsChange}
           />
         </div>
-        <div className="p-4">
-          <p className="mb-1.5 text-[13px] font-medium text-foreground">Root cause analysis</p>
-          <div className="w-40">
-            <Select
-              value={mode}
-              onValueChange={(v) => onEnableRcaChange(v === "automatic")}
-              disabled={!enableSignals}
-            >
-              <SelectTrigger id={`${idPrefix}-rca`} aria-label="Root cause analysis">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="manual">Manual</SelectItem>
-                <SelectItem value="automatic">Automatic</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">
-            {enableSignals
-              ? RCA_MODE_HINT[mode]
-              : "The agent runs from signals, so it needs Generate signals."}
-          </p>
-        </div>
+        <RcaModeField
+          id={`${idPrefix}-rca`}
+          enableRca={enableRca}
+          onEnableRcaChange={onEnableRcaChange}
+          disabled={!enableSignals}
+          disabledHint="The agent runs from signals, so it needs Generate signals."
+        />
         <div className="p-4">
           <p className="mb-1.5 text-[13px] font-medium text-foreground">Agent model</p>
           <AgentModelLink projectId={projectId} rcaModel={rcaModel} workspaceId={workspaceId} />
