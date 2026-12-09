@@ -28,11 +28,12 @@ import {
   type ResultComparison,
   type RunComparison,
   type ScorerCellComparison,
+  type ScorerAggregate,
   type ScorerDirection,
   type ScorerValueType,
 } from "@/lib/eval/comparison";
 import { parseScorers, toComparisonResults, toComparisonRun } from "@/lib/eval/comparison-db";
-import { canonicalInputKey } from "@/lib/eval/json-value";
+import { canonicalInputKey, decodeJsonValue, losesDigits } from "@/lib/eval/json-value";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow, RunDetail } from "../types";
 import { isCompared, scoreRowsOf, scorerCellState, type CellFailure } from "./cell-state";
@@ -89,9 +90,12 @@ export interface CompareModel {
   cases: CaseRow[];
   /** Cases present in every run. */
   sharedByAllCount: number;
+  /** How many results of each run on another dataset than the baseline's repeat an input the
+   *  run already has, so they aren't compared. Runs without any aren't listed. */
+  repeatedInputs: ReadonlyMap<string, number>;
   scorers: ScorerColumn[];
-  /** What the runs declared for each scorer. It holds for every pair; whatever is left
-   *  undeclared, each pair reads from its own two runs' values. */
+  /** What the runs declared for each scorer. A pair reads its own two runs' declarations
+   *  first, then these; whatever is left undeclared, it reads from its two runs' values. */
   declared: ReadonlyMap<string, DeclaredScorer>;
 }
 
@@ -109,14 +113,37 @@ export function inputKeyOf(r: ResultRow): string {
   return key;
 }
 
+/** A stored value as one key for every way it is written: the text a value diff reads
+ *  (`normalizeForDiff`), whatever the key order, the spacing or a JSON encoding, and a number
+ *  on its own by its value, since one run can store 20.0 where another stores 20. One a
+ *  double can't hold, such as a long id, keeps every digit. */
+function shownKey(stored: string): string {
+  const value = decodeJsonValue(stored);
+  return typeof value === "number" && !losesDigits(stored.trim())
+    ? String(value)
+    : normalizeForDiff(stored);
+}
+
+const shownInputKeys = new WeakMap<ResultRow, string>();
+/** Whether two results' inputs show as one: they line up as the same input (`inputKeyOf`)
+ *  and read the same. Alignment rounds a long number inside an object, so two it lines up
+ *  can still show different ids. Worked out once per result. */
+export function shownInputKeyOf(r: ResultRow): string {
+  let key = shownInputKeys.get(r);
+  if (key === undefined) {
+    key = `${inputKeyOf(r)}\n${shownKey(r.input)}`;
+    shownInputKeys.set(r, key);
+  }
+  return key;
+}
+
 const expectedKeys = new WeakMap<ResultRow, string>();
-/** Whether two results expect the same output, by the text a value diff reads
- *  (`normalizeForDiff`), so key order, spacing or a JSON-encoded copy don't split one
- *  expected output in two. None and an empty one stay apart. Worked out once per result. */
+/** Whether two results expect the same output, however each is written (`shownKey`). None and
+ *  an empty one stay apart. Worked out once per result. */
 export function expectedKeyOf(r: ResultRow): string {
   let key = expectedKeys.get(r);
   if (key === undefined) {
-    key = r.expectedOutput === null ? "" : `v:${normalizeForDiff(r.expectedOutput)}`;
+    key = r.expectedOutput === null ? "" : `v:${shownKey(r.expectedOutput)}`;
     expectedKeys.set(r, key);
   }
   return key;
@@ -136,10 +163,13 @@ export type DeclaredScorer = Pick<ComparisonScorerMeta, "valueType" | "direction
 
 /** Each scorer's declared policy, each field from the newest run that declares it: an
  *  older SDK recorded scorers as bare `{ name, version }`, which must not hide a direction
- *  a newer run declares. */
-function declaredScorers(runsOldestFirst: RunBundle[]): Map<string, DeclaredScorer> {
-  const declared = new Map<string, DeclaredScorer>();
-  for (const b of runsOldestFirst) {
+ *  a newer run declares. What none of `runs` declares comes from `rest`. */
+function declaredScorers(
+  runs: readonly RunBundle[],
+  rest?: ReadonlyMap<string, DeclaredScorer>,
+): Map<string, DeclaredScorer> {
+  const declared = new Map(rest);
+  for (const b of [...runs].sort((x, y) => oldestFirst(x.run, y.run))) {
     // A declaration that conflicts within one run falls back to an older run's field.
     for (const meta of parseScorers(b.run.scorers)) {
       const older = declared.get(meta.name);
@@ -225,6 +255,7 @@ export function buildCompareModel(
       alignment: "case_id",
       cases: [],
       sharedByAllCount: 0,
+      repeatedInputs: new Map(),
       scorers: [],
       declared: new Map(),
     };
@@ -258,8 +289,12 @@ export function buildCompareModel(
     }
   }
   // Cross-dataset runs fill every case-id row carrying the input, else an input row.
+  const repeatedInputs = new Map<string, number>();
   for (const b of runs.filter((x) => !onBaselineDataset(x))) {
-    for (const [input, r] of keepFirst(b.results, inputKeyOf)) {
+    const byInput = keepFirst(b.results, inputKeyOf);
+    const repeated = b.results.length - byInput.size;
+    if (repeated > 0) repeatedInputs.set(b.run.id, repeated);
+    for (const [input, r] of byInput) {
       for (const row of idRowsByInput.get(input) ?? [rowAt(`input:${input}`)]) {
         row.byRun.set(b.run.id, r);
       }
@@ -274,6 +309,7 @@ export function buildCompareModel(
     alignment: runs.every(onBaselineDataset) ? "case_id" : "canonical_input",
     cases,
     sharedByAllCount: cases.filter((c) => c.byRun.size === runs.length).length,
+    repeatedInputs,
     scorers: scorerColumns(cases, declared),
     declared,
   };
@@ -318,17 +354,18 @@ export function comparePairs(model: CompareModel): Map<string, PairComparison> {
   const baselineResults = resultsOf(baseline.run.id);
   for (const candidate of model.runs) {
     if (candidate === baseline) continue;
-    // One policy for both sides. What the runs declared holds for every pair, so a
-    // direction declared on only one run can't make the same column read differently from
-    // pair to pair; the rest comes from the values this pair's runs have in the comparison
-    // (every case, however the table is filtered), never another run's.
+    // One policy for both sides: what either of the pair's runs declared, else what another
+    // run did, so a pair from an older SDK still reads a direction declared elsewhere, but no
+    // other run overrides the pair's own. The rest comes from the values this pair's runs
+    // have in the comparison (every case, however the table is filtered), never another run's.
+    const declared = declaredScorers([baseline, candidate], model.declared);
     const observed = observedScores(
       keptResults(model.cases, new Set([baseline.run.id, candidate.run.id])),
     );
     const policy: ComparisonScorerMeta[] = model.scorers.map(({ name }) => ({
       name,
       version: "",
-      ...scorerPolicy(model.declared.get(name), observed.get(name)?.kinds ?? new Set()),
+      ...scorerPolicy(declared.get(name), observed.get(name)?.kinds ?? new Set()),
     }));
     const { comparison, results } = compareRuns({
       candidate: { ...toComparisonRun(candidate.run), scorers: policy },
@@ -465,4 +502,17 @@ export function countCellsByScorer(pair: PairComparison): Map<string, CountBlock
     }
   }
   return counts;
+}
+
+/** How many of the cases a scorer has no mean for changed value: a categorical scorer's own
+ *  tally, or, for one that records numbers and labels with no better or worse, its cells'
+ *  (`cells`, from `countCellsByScorer`). Undefined for a scorer with a mean, or with
+ *  improved and regressed counts instead. */
+export function scorerChanges(
+  agg: ScorerAggregate,
+  cells: CountBlock | undefined,
+): { changed: number; unchanged: number } | undefined {
+  if (agg.transitions) return agg.transitions;
+  if (!agg.mixedValueTypes || agg.direction !== "none" || !cells) return undefined;
+  return { changed: cells.changed, unchanged: cells.unchanged };
 }

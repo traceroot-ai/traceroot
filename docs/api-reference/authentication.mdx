@@ -26,15 +26,17 @@ Create a key in your project's settings in [traceroot Cloud](https://app.tracero
 
 A key belongs to one project, so requests made with it need no `project_id`. If you send one anyway, it must match the key's project, or the request fails with `400`.
 
+When you create a key, choose its access. **Ingest**, the default, sends telemetry, writes labels, datasets and evaluation runs, and reads. **Read only** reads project data, including `POST /sql` and `POST /widgets/query`, but can't send telemetry or change anything: a write fails with `403`. Use a read-only key for exports, BI tools, scripts, CI, and any integration that only needs to read. The key list in your project's settings shows each key's access. Older keys, and keys created with a signed-in user's credential, can show **Admin**, which can also delete traces and manage the project's keys.
+
 ### Session token and CLI access token
 
-Both identify you rather than a project. Sign in with the [CLI](/cli/get-started):
+Both identify you rather than a project. Sign in with the [CLI](/cli/authentication):
 
 ```bash
 traceroot login
 ```
 
-This runs a browser login and stores a session token in `~/.config/traceroot/credentials.json`. You can send that session token as the bearer directly.
+Unless an API key or a saved session [wins](/cli/authentication#what-login-does), this runs a browser login and stores a session token in `~/.config/traceroot/credentials.json`. You can send that session token as the bearer directly.
 
 The CLI itself sends a short-lived access token instead. To mint one, exchange the session token at the web app:
 
@@ -50,8 +52,8 @@ The response holds `accessToken`, valid for 10 minutes. Mint a new one when it e
 | Routes | API key | Session token or CLI access token |
 | --- | --- | --- |
 | Reads: traces, sessions, detectors and findings, dashboards, widgets (including `POST /widgets/query`), alerts, SQL (including `POST /sql`), datasets, evaluations and evaluation runs | Yes | Yes, with `project_id` |
-| Trace ingest (`POST /traces`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes | No |
-| Dataset authoring (`POST /datasets`, `PATCH /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`), used by the SDKs and not listed in this reference | Yes | No |
+| Trace ingest (`POST /traces`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes (Ingest or Admin) | No |
+| Dataset authoring (`POST /datasets`, `PATCH /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`), used by the SDKs and not listed in this reference | Yes (Ingest or Admin) | No |
 | `GET /whoami` | Yes | No |
 | Account reads: `GET /projects`, `GET /workspaces` | No (`403`) | Yes |
 | Creating, editing and deleting projects, workspaces, alerts, dashboards, detectors and widgets, and pausing or resuming alerts | No (`403`) | Yes |
@@ -83,8 +85,53 @@ The SDKs send traces and evaluation results with a project API key. These routes
 | --- | --- |
 | `400` | `project_id` is missing on a read with a user credential, or does not match the API key's project. |
 | `401` | The `Authorization` header is missing or malformed, the credential is invalid, expired or revoked, or a user credential was sent to a route that accepts only a project API key. |
-| `403` | An API key was sent to a route that needs a user login, or you have no access to the project. |
+| `403` | An API key was sent to a route that needs a user login, the API key's scope is insufficient for the request (for example, a read-only key attempting a write), or you have no access to the project. |
+| `429` | The request went over a [rate limit](#rate-limits). Wait for the number of seconds in the `Retry-After` header, then retry. |
 | `503` | traceroot could not verify the credential. Retry the request. |
+
+## Rate limits
+
+traceroot Cloud limits requests per minute for each workspace, so creating more API keys does not raise the limit. Reads made with a user login, such as from the CLI, are also counted per member, so one teammate's scripts do not use up everyone's reads.
+
+| Requests | Free | Starter | Pro |
+| --- | --: | --: | --: |
+| Ingest with a project API key: traces, evaluation runs and results, production labels | 1,000 | 5,000 | 20,000 |
+| Reads (list, get, `whoami`) | 60 | 300 | 1,000 |
+| Trace export | 30 | 100 | 1,000 |
+| Other writes (create, update, delete) | 60 | 300 | 1,000 |
+
+Enterprise workspaces currently get the Pro limits.
+
+Writes made with a user login, such as from the CLI, are counted at the Free rate on every plan for now. Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
+
+A request over the limit returns `429` with a `Retry-After` header and, when known, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. The body looks like this:
+
+```json
+{
+  "error": "too_many_requests",
+  "detail": "Rate limit exceeded. Slow down and retry after the cooldown.",
+  "retry_after": 12,
+  "limit": 60,
+  "remaining": 0
+}
+```
+
+The per-minute limits in the table are disabled on self-hosted deployments with billing disabled. Read-only SQL still limits concurrent queries and returns `429` when either its per-project or its total concurrent-query cap is full.
+
+## Idempotency
+
+These operations can be retried under the conditions shown.
+
+| Route | Retrying returns |
+| --- | --- |
+| Create a workspace, project, detector or dashboard | The existing one with the same name, with `created: false` |
+| Register an evaluation run | The run with the same `client_run_id` in that evaluation |
+| Upsert a test-case result | The one result for that run and test case, updated |
+| Apply a production label | The original assignment, when you send the same `idempotency_key` |
+
+Creating an alert or a dashboard widget creates a new resource on each retry. Creating a Loop with a name already in use returns `409`. Starting a Loop run while one is active also returns `409`. If the first run has finished, retrying can start another run. Check the Loop’s recent runs before retrying after a timeout.
+
+Deleting a detector that is already deleted returns `404`.
 
 ## Self-hosted
 

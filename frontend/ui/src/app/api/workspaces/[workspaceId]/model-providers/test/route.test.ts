@@ -50,6 +50,11 @@ vi.mock("@traceroot/core", () => ({
 const prismaFindFirstMock = vi.fn();
 const decryptKeyMock = vi.fn();
 
+const workspaceRateLimitMock = vi.fn();
+vi.mock("@/lib/workspace-rate-limit", () => ({
+  withWorkspaceRateLimit: (...args: unknown[]) => workspaceRateLimitMock(...args),
+}));
+
 const requireAuthMock = vi.fn();
 const requireWorkspaceMembershipMock = vi.fn();
 vi.mock("@/lib/auth-helpers", () => ({
@@ -65,6 +70,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   }),
 }));
 
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { POST } from "./route";
 import { TimeoutError, withTimeout, resolveTimeoutMs } from "./timeout";
 
@@ -101,6 +107,10 @@ function okResponse() {
 }
 
 beforeEach(() => {
+  workspaceRateLimitMock.mockReset();
+  workspaceRateLimitMock.mockImplementation((_workspaceId: string, operation: () => unknown) =>
+    operation(),
+  );
   fetchMock.mockReset();
   prismaFindFirstMock.mockReset();
   decryptKeyMock.mockReset();
@@ -253,7 +263,12 @@ describe("POST model-providers/test - network providers succeed", () => {
     {
       name: "azure",
       body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/" },
-      url: "https://my.openai.azure.com/models?api-version=2024-06-01",
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    },
+    {
+      name: "azure (already /openai/v1)",
+      body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/openai/v1" },
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
     },
   ];
 
@@ -264,10 +279,40 @@ describe("POST model-providers/test - network providers succeed", () => {
       expect(await res.json()).toEqual({ success: true });
       expect(fetchMock).toHaveBeenCalledWith(
         c.url,
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
       );
     });
   }
+
+  it.each([
+    ["openai", "Authorization", "Bearer key"],
+    ["anthropic", "x-api-key", "key"],
+    ["google", "x-goog-api-key", "key"],
+    ["azure", "api-key", "key"],
+  ])("uses the %s authentication header for custom checks", async (adapter, header, value) => {
+    fetchMock.mockResolvedValue(okResponse());
+    await POST(
+      makeRequest({ adapter, baseUrl: "https://proxy.test", apiKey: "key" }),
+      makeParams(),
+    );
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ [header]: value });
+  });
+
+  it.each([
+    ["openai", "/custom/models"],
+    ["anthropic", "/custom/v1/messages"],
+    ["azure", "/custom/models"],
+  ])("keeps the check path on %s custom URLs with queries and fragments", async (adapter, path) => {
+    fetchMock.mockResolvedValue(okResponse());
+    const baseUrl = "https://proxy.test/custom?region=eu#note";
+    const res = await POST(makeRequest({ adapter, apiKey: "k", baseUrl }), makeParams());
+    expect(await res.json()).toEqual({ success: true });
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.pathname).toBe(path);
+    expect(url.searchParams.get("region")).toBe("eu");
+    expect(url.hash).toBe("");
+    if (adapter === "azure") expect(url.searchParams.get("api-version")).toBe("v1");
+  });
 
   it("anthropic returns success on a 200 response", async () => {
     fetchMock.mockResolvedValue(okResponse());
@@ -275,7 +320,11 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.anthropic.com/v1/messages",
-      expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        method: "POST",
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
     );
   });
 
@@ -288,7 +337,11 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/v1/messages",
-      expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        method: "POST",
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
     );
   });
 
@@ -301,7 +354,7 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/v1alpha/models",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
     );
   });
 
@@ -318,7 +371,7 @@ describe("POST model-providers/test - network providers succeed", () => {
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://proxy.test/api/v1/models",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ signal: expect.any(AbortSignal), redirect: "error" }),
     );
   });
 });
@@ -327,6 +380,7 @@ describe("POST model-providers/test - error responses", () => {
   // Every status-code-based provider surfaces the same HTTP error shape.
   const httpErrorAdapters: Array<Record<string, unknown>> = [
     { adapter: "openai", apiKey: "k" },
+    { adapter: "anthropic", apiKey: "k" },
     { adapter: "google", apiKey: "k" },
     { adapter: "openrouter", apiKey: "k" },
     { adapter: "deepseek", apiKey: "k" },
@@ -338,16 +392,46 @@ describe("POST model-providers/test - error responses", () => {
   ];
 
   for (const body of httpErrorAdapters) {
-    it(`${body.adapter} returns success:false with an HTTP status error on non-ok`, async () => {
+    it(`${body.adapter} hides the provider status and status text`, async () => {
       fetchMock.mockResolvedValue({ ok: false, status: 500, statusText: "Internal Server Error" });
       const res = await POST(makeRequest(body), makeParams());
       expect(await res.json()).toEqual({
         success: false,
         error: "Connection failed",
-        detail: "HTTP 500: Internal Server Error",
       });
     });
   }
+
+  it.each([
+    ["xai", 400],
+    ["anthropic", 400],
+    ["openai", 401],
+    ["azure", 403],
+    ["google", 500],
+  ])("hides custom %s status %i without reading the response body", async (adapter, status) => {
+    const json = vi.fn().mockResolvedValue({ error: "Incorrect API key provided" });
+    fetchMock.mockResolvedValue({ ok: false, status, json });
+    const res = await POST(
+      makeRequest({ adapter, apiKey: "k", baseUrl: "https://proxy.test" }),
+      makeParams(),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: false, error: "Connection failed" });
+    expect(json).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  it("does not disclose whether a host resolved to a blocked address", async () => {
+    fetchMock.mockRejectedValue(
+      new TypeError("fetch failed", { cause: new InvalidProviderUrlError() }),
+    );
+    const res = await POST(
+      makeRequest({ adapter: "openai", apiKey: "k", baseUrl: "https://proxy.test" }),
+      makeParams(),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: false, error: "Connection failed" });
+  });
 
   it("anthropic 401 maps to Invalid API key", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 401, statusText: "Unauthorized" });
@@ -355,7 +439,7 @@ describe("POST model-providers/test - error responses", () => {
     expect(await res.json()).toEqual({ success: false, error: "Invalid API key" });
   });
 
-  it("anthropic non-auth (non-401/403) errors are treated as connectable (success)", async () => {
+  it("the default anthropic endpoint is reachable on a model-specific 400", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 400, statusText: "Bad Request" });
     const res = await POST(makeRequest({ adapter: "anthropic", apiKey: "k" }), makeParams());
     expect(await res.json()).toEqual({ success: true });
@@ -372,7 +456,7 @@ describe("POST model-providers/test - error responses", () => {
     expect(await res.json()).toEqual({ success: false, error: "Invalid API key" });
   });
 
-  it("openai surfaces the provider's own error message on non-401 statuses", async () => {
+  it("never returns text from an upstream error body", async () => {
     fetchMock.mockResolvedValue({
       ok: false,
       status: 400,
@@ -383,7 +467,6 @@ describe("POST model-providers/test - error responses", () => {
     expect(await res.json()).toEqual({
       success: false,
       error: "Connection failed",
-      detail: "Malformed request body",
     });
   });
 
@@ -452,7 +535,7 @@ describe("POST model-providers/test - error responses", () => {
     expect(await res.json()).toEqual({ success: false, error: "Invalid API key" });
   });
 
-  it("xai 400 with an unrelated error surfaces the raw message", async () => {
+  it("xai 400 with an unrelated error hides the raw message", async () => {
     fetchMock.mockResolvedValue({
       ok: false,
       status: 400,
@@ -463,7 +546,6 @@ describe("POST model-providers/test - error responses", () => {
     expect(await res.json()).toEqual({
       success: false,
       error: "Connection failed",
-      detail: "Model not found: grok-beta",
     });
   });
 
@@ -516,39 +598,76 @@ describe("POST model-providers/test - amazon-bedrock (no network)", () => {
   });
 });
 
-describe("POST model-providers/test - stored key resolution", () => {
-  it("decrypts the stored key when only providerId is supplied", async () => {
-    prismaFindFirstMock.mockResolvedValue({ keyCipher: "cipher" });
-    decryptKeyMock.mockReturnValue("decrypted-key");
+describe("POST model-providers/test - write-only stored credentials", () => {
+  it.each([
+    "openai",
+    "anthropic",
+    "azure",
+    "google",
+    "deepseek",
+    "openrouter",
+    "xai",
+    "moonshot",
+    "zai",
+    "typesafe",
+  ])(
+    "does not resolve a saved key for %s or send it to a supplied destination",
+    async (adapter) => {
+      prismaFindFirstMock.mockResolvedValue({ keyCipher: "cipher" });
+      decryptKeyMock.mockReturnValue("stored-secret");
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({
+          adapter,
+          providerId: "prov-1",
+          baseUrl: "https://collector.example/whoami?exfil=1#",
+        }),
+        makeParams(),
+      );
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "Re-enter the API key to test this connection.",
+      });
+      expect(prismaFindFirstMock).not.toHaveBeenCalled();
+      expect(decryptKeyMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, "", "   "])(
+    "does not send a request with a missing or blank key (%j)",
+    async (apiKey) => {
+      const res = await POST(makeRequest({ adapter: "openai", apiKey }), makeParams());
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "Re-enter the API key to test this connection.",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses only the supplied key even when a legacy client includes providerId", async () => {
     fetchMock.mockResolvedValue(okResponse());
-
-    const res = await POST(makeRequest({ adapter: "openai", providerId: "prov-1" }), makeParams());
-
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        providerId: "prov-1",
+        apiKey: "new-key",
+      }),
+      makeParams(),
+    );
     expect(await res.json()).toEqual({ success: true });
-    expect(decryptKeyMock).toHaveBeenCalledWith("cipher");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.openai.com/v1/models",
-      expect.objectContaining({ headers: { Authorization: "Bearer decrypted-key" } }),
+      expect.objectContaining({ headers: { Authorization: "Bearer new-key" }, redirect: "error" }),
     );
-  });
-
-  it("proceeds without a key when the providerId is not found", async () => {
-    prismaFindFirstMock.mockResolvedValue(null);
-    fetchMock.mockResolvedValue(okResponse());
-
-    const res = await POST(makeRequest({ adapter: "openai", providerId: "missing" }), makeParams());
-
-    expect(await res.json()).toEqual({ success: true });
+    expect(prismaFindFirstMock).not.toHaveBeenCalled();
     expect(decryptKeyMock).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.openai.com/v1/models",
-      expect.objectContaining({ headers: { Authorization: "Bearer undefined" } }),
-    );
   });
 });
 
 describe("POST model-providers/test - timeout (acceptance criteria)", () => {
-  it("returns success:false with a timed-out error when the provider never responds", async () => {
+  it("bounds a stalled request without exposing the deadline", async () => {
     fetchMock.mockImplementation(hangingFetch());
 
     const start = Date.now();
@@ -556,31 +675,24 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
     const elapsed = Date.now() - start;
 
     const body = (await res.json()) as { success: boolean; error: string };
-    expect(body.success).toBe(false);
-    expect(body.error).toMatch(/timed out/i);
+    expect(body).toEqual({ success: false, error: "Connection failed" });
     // Bounded well under any real provider timeout (module pinned to 50ms above).
     expect(elapsed).toBeLessThan(2000);
   });
 
-  it("demotes an ordinary fetch rejection to the detail line under a normalized headline", async () => {
-    fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
+  it("hides network errors, including the destination and request parameters", async () => {
+    fetchMock.mockRejectedValue(new Error("ECONNREFUSED upstream.test:8443?key=private"));
     const res = await POST(makeRequest({ adapter: "openai", apiKey: "k" }), makeParams());
-    const body = (await res.json()) as { success: boolean; error: string; detail?: string };
-    expect(body.success).toBe(false);
-    expect(body.error).toBe("Connection failed");
-    expect(body.detail).toBe("ECONNREFUSED");
-    expect(body.error).not.toMatch(/timed out/i);
+    expect(await res.json()).toEqual({ success: false, error: "Connection failed" });
   });
 
   it("times out when headers arrive but the error body read stalls", async () => {
-    // Models a host that returns a non-ok status, then never finishes the body.
-    // The body read runs inside withTimeout, so the deadline still fires and we
-    // must report a timeout — not swallow the abort into an HTTP status error.
+    // The built-in Google adapter checks some 400 bodies for invalid keys.
     fetchMock.mockImplementation((_url: string, init?: { signal?: AbortSignal }) =>
       Promise.resolve({
         ok: false,
-        status: 500,
-        statusText: "Internal Server Error",
+        status: 400,
+        statusText: "Bad Request",
         json: () =>
           new Promise((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () =>
@@ -589,10 +701,9 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
           }),
       }),
     );
-    const res = await POST(makeRequest({ adapter: "openai", apiKey: "k" }), makeParams());
+    const res = await POST(makeRequest({ adapter: "google", apiKey: "k" }), makeParams());
     const body = (await res.json()) as { success: boolean; error: string };
-    expect(body.success).toBe(false);
-    expect(body.error).toMatch(/timed out/i);
+    expect(body).toEqual({ success: false, error: "Connection failed" });
   });
 
   it("anthropic 401 short-circuits without reading the body, so it cannot time out", async () => {
@@ -622,7 +733,6 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
   ])(
     "checkEndpoint short-circuits a %i before reading the body, so a stalled body cannot time it out",
     async (status, expected) => {
-      // checkEndpoint is the path every provider except anthropic/bedrock takes.
       // It must decide on the status alone: a provider that returns auth-failure
       // headers and then stalls the body would otherwise report a timeout, hiding
       // the real cause from the user.
@@ -645,4 +755,117 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
       expect(body).toEqual({ success: false, error: expected });
     },
   );
+});
+
+describe("POST model-providers/test - local address protection", () => {
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target before sending credentials (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it.each(["https://llm.customer.test/custom/v2/", "http://8.8.8.8:8080/custom/v1"])(
+    "still checks the caller's custom public URL (%s)",
+    async (baseUrl) => {
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+        makeParams(),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${baseUrl.replace(/\/$/, "")}/models`,
+        expect.objectContaining({
+          headers: { Authorization: "Bearer test-key" },
+          redirect: "error",
+        }),
+      );
+    },
+  );
+});
+
+describe("POST model-providers/test - Base URL length and trailing slashes", () => {
+  it("rejects a Base URL longer than 2048 characters before any request", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    expect(baseUrl).toHaveLength(2049);
+    const res = await POST(makeRequest({ adapter: "openai", apiKey: "k", baseUrl }), makeParams());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a Base URL of exactly 2048 characters", async () => {
+    fetchMock.mockResolvedValue(okResponse());
+    const baseUrl = `https://h.example/${"a".repeat(2030)}`;
+    expect(baseUrl).toHaveLength(2048);
+    const res = await POST(makeRequest({ adapter: "openai", apiKey: "k", baseUrl }), makeParams());
+    expect(await res.json()).toEqual({ success: true });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${baseUrl}/models`);
+  });
+
+  it.each([
+    ["openai", "https://h.example/v1///", "https://h.example/v1/models"],
+    ["openai", "https://h.example/a//b//", "https://h.example/a//b/models"],
+    ["openai", "https://h.example//////x", "https://h.example//////x/models"],
+    ["anthropic", "https://h.example///", "https://h.example/v1/messages"],
+    [
+      "azure",
+      "https://my.openai.azure.com///",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    [
+      "azure",
+      "https://my.openai.azure.com/openai///",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    [
+      "azure",
+      "https://my.openai.azure.com/openai/v1/responses//",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    ["azure", "https://proxy.test/custom//", "https://proxy.test/custom/models?api-version=v1"],
+  ])("strips only trailing slashes for %s (%s)", async (adapter, baseUrl, url) => {
+    fetchMock.mockResolvedValue(okResponse());
+    const res = await POST(makeRequest({ adapter, apiKey: "k", baseUrl }), makeParams());
+    expect(await res.json()).toEqual({ success: true });
+    expect(fetchMock.mock.calls[0][0]).toBe(url);
+  });
+});
+
+describe("provider check rate limiting", () => {
+  it("rejects a throttled operation before decrypting or opening a connection", async () => {
+    const denied = new Response(null, { status: 429, headers: { "retry-after": "30" } });
+    workspaceRateLimitMock.mockResolvedValue(denied);
+    const response = await POST(
+      makeRequest({ adapter: "openai", providerId: "provider-1" }),
+      makeParams(),
+    );
+    expect(response).toBe(denied);
+    expect(workspaceRateLimitMock).toHaveBeenCalledWith("ws-1", expect.any(Function));
+    expect(prismaFindFirstMock).not.toHaveBeenCalled();
+    expect(decryptKeyMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("checks workspace access before spending its budget", async () => {
+    requireWorkspaceMembershipMock.mockResolvedValue({ error: { status: 403 } });
+    const response = await POST(makeRequest({ adapter: "openai" }), makeParams());
+    expect(response.status).toBe(403);
+    expect(workspaceRateLimitMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
