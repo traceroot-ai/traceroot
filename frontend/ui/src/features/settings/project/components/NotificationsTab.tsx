@@ -3,9 +3,9 @@
 import { useState, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Clock, Mail } from "lucide-react";
+import { Mail } from "lucide-react";
 import { FaSlack } from "react-icons/fa";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ALERT_WINDOWS, DEFAULT_ALERT_WINDOW, type AlertWindow } from "@traceroot/core";
+import { cn } from "@/lib/utils";
 import { updateProject } from "@/lib/api";
 import { ApiError } from "@/lib/api/errors";
 import { useProject } from "@/features/projects/hooks";
@@ -83,16 +84,16 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
 
   return (
     <div className="space-y-4">
-      <div className="-mx-4 -mt-4 flex min-h-11 flex-wrap items-center gap-x-3 border-b border-border px-4 py-2">
+      <div className="-mx-4 -mt-4 flex h-11 items-center gap-3 border-b border-border px-4">
         <h2 className="text-[15px] font-medium">Notifications</h2>
         <p className="text-[13px] text-muted-foreground">
-          Who hears about new and reopened signals from this project&apos;s detectors and loops.
+          Where signals from detectors and loops are sent.
         </p>
       </div>
 
       <div className="border">
         <div className="flex h-9 items-center border-b border-border px-4">
-          <h3 className="text-[13px] font-medium">Notifications</h3>
+          <h3 className="text-[13px] font-medium">Channels</h3>
         </div>
 
         {/* Email subsection */}
@@ -142,7 +143,7 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
           {project?.workspace_id && (
             <Link
               href={`/workspaces/${project.workspace_id}/settings/integrations`}
-              className="mt-3 inline-flex h-7 min-w-[5.5rem] items-center justify-center gap-1 rounded-[2px] bg-primary px-3 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              className={cn(buttonVariants({ size: "sm" }), "mt-3 min-w-[5.5rem]")}
             >
               {slack?.connected ? "Manage" : "Connect"}
             </Link>
@@ -151,14 +152,14 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
 
         {/* Webhook subsection */}
         <SignalWebhookSection workspaceId={project?.workspace_id} projectId={projectId} />
+      </div>
 
-        {/* Alert window subsection */}
-        <div className="border-t border-border px-4 py-3">
-          <div className="flex items-center gap-1.5">
-            <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-            <h4 className="text-[13px] font-medium">Alert window</h4>
-          </div>
-          <div className="mt-2 max-w-xs">
+      <div className="border">
+        <div className="flex h-9 items-center border-b border-border px-4">
+          <h3 className="text-[13px] font-medium">Alert window</h3>
+        </div>
+        <div className="px-4 py-3">
+          <div className="max-w-xs">
             <Select value={alertWindow} onValueChange={(v) => setAlertWindow(v as AlertWindow)}>
               <SelectTrigger aria-label="window">
                 <SelectValue />
