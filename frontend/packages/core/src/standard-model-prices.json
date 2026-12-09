@@ -684,7 +684,7 @@
   {
     "id": "tr-gpt-5-search-api",
     "modelName": "gpt-5-search-api",
-    "matchPattern": "(?i)^(openai\\/)?(gpt-5-search-api)$",
+    "matchPattern": "(?i)^(openai\\/)?(gpt-5-search-api)(-\\d{4}-\\d{2}-\\d{2})?$",
     "provider": "openai",
     "prices": {
       "input": 0.00000125,
