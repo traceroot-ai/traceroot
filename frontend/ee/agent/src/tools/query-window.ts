@@ -1,4 +1,5 @@
 import { REGISTRY } from "@traceroot-ai/tools";
+import { utcInstant } from "./formatters.js";
 
 /**
  * The window a dashboard read is answered for, as the messages route accepts
@@ -70,6 +71,53 @@ export function parseQueryWindow(input: unknown): QueryWindow | undefined | Erro
     return { start_time, end_time };
   }
   return undefined;
+}
+
+/** Bounds for the reads that take `start_after`/`end_before` (traces, sessions). */
+export interface LookbackWindow {
+  start_after: string;
+  end_before: string;
+}
+
+/**
+ * A run's fixed window: the `hours` before `now`, clamped to 1..maxHours.
+ * The Loop agent's list reads stay inside it (see narrowWindow).
+ */
+export function lookbackWindow(hours: number, now: Date, maxHours: number): LookbackWindow {
+  const clamped = Math.min(Math.max(Math.floor(hours) || 1, 1), maxHours);
+  return {
+    start_after: new Date(now.getTime() - clamped * 3_600_000).toISOString(),
+    end_before: now.toISOString(),
+  };
+}
+
+/** The run's window as the prompt, the kickoff and the tools name it: [start, end) in UTC. */
+export function describeLoopWindow(window: LookbackWindow): string {
+  return `[${window.start_after}, ${window.end_before}) UTC`;
+}
+
+/** Whether a UTC instant falls in the run's window, [start_after, end_before). */
+export function inWindow(instant: string, window: LookbackWindow): boolean | null {
+  const at = Date.parse(instant);
+  if (!Number.isFinite(at)) return null;
+  return at >= Date.parse(window.start_after) && at < Date.parse(window.end_before);
+}
+
+/**
+ * The part of `window` a call names with its own `start_after`/`end_before`, each cut to the
+ * window: a call may narrow it, never widen it. Null when a bound is not a time, or when
+ * nothing of the window is left.
+ */
+export function narrowWindow(
+  supplied: Readonly<Record<string, unknown>>,
+  window: LookbackWindow,
+): LookbackWindow | null {
+  const start = Date.parse(utcInstant(supplied.start_after ?? window.start_after));
+  const end = Date.parse(utcInstant(supplied.end_before ?? window.end_before));
+  const from = Math.max(start, Date.parse(window.start_after));
+  const to = Math.min(end, Date.parse(window.end_before));
+  if (!(from < to)) return null;
+  return { start_after: new Date(from).toISOString(), end_before: new Date(to).toISOString() };
 }
 
 /**

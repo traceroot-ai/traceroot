@@ -23,6 +23,7 @@ import rest.routers.public.sql as sql_router
 from rest.main import app
 from rest.routers.public.deps import AuthResult, authenticate_public_caller
 from rest.services.sql.service import SqlQueryService
+from shared.config import settings
 
 from .conftest import Gateway, _insert, _span, _trace
 
@@ -163,3 +164,55 @@ def test_the_service_counts_only_traces_after_a_fifteen_day_floor(gateway, seede
         "SELECT count() FROM traces", seeded_project, retention_floor=floor
     )
     assert result.rows == [[1]]
+
+
+# ---------------------------------------------------------------------------
+# 5. start_after floors every table read, on the internal route as on the public one
+# ---------------------------------------------------------------------------
+
+INTERNAL_SECRET = "it-secret"
+OLD_ONLY = "WHERE trace_start_time < now() - INTERVAL 40 DAY"
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT count() FROM traces", 2),
+        # A CTE and a UNION branch that ask only for rows before start_after see none.
+        (f"WITH old AS (SELECT trace_id FROM traces {OLD_ONLY}) SELECT count() FROM old", 0),
+        (
+            "SELECT count() FROM (SELECT trace_id FROM spans UNION ALL "
+            f"SELECT trace_id FROM traces {OLD_ONLY})",
+            2,
+        ),
+    ],
+)
+@pytest.mark.parametrize("route", ["public", "internal"])
+def test_start_after_floors_every_read(as_plan, seeded_project, monkeypatch, route, sql, expected):
+    # 30 days back on enterprise, so start_after is the only floor: day1 and day20 remain.
+    start_after = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    payload = {"query": sql, "start_after": start_after}
+    client = as_plan("enterprise")
+    if route == "internal":
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        resp = client.post(
+            f"/api/v1/internal/projects/{seeded_project}/sql",
+            json=payload,
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+    else:
+        resp = client.post(SQL_URL, json=payload, headers=AUTH_HEADER)
+    assert resp.status_code == 200, resp.text
+    _assert_no_leak(resp.text)
+    assert resp.json()["rows"][0][0] == expected
+
+
+def test_retention_wins_over_an_older_start_after(as_plan):
+    start_after = (datetime.now(UTC) - timedelta(days=100)).isoformat()
+    resp = as_plan("free").post(
+        SQL_URL,
+        json={"query": "SELECT count() FROM traces", "start_after": start_after},
+        headers=AUTH_HEADER,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["rows"][0][0] == 1

@@ -5,7 +5,9 @@ import {
   countCellsByScorer,
   expectedKeyOf,
   pairExclusions,
+  scorerChanges,
   type CompareModel,
+  type PairComparison,
   type RunBundle,
 } from "./model";
 import {
@@ -431,6 +433,28 @@ describe("comparePairs", () => {
     expect(p.comparison.duration.pairedCount).toBe(2);
   });
 
+  it("keeps a pair's own declared direction when another run declares the opposite", () => {
+    const bundle = (id: string, day: number, value: number, direction?: string) => ({
+      run: fixtureRun(id, day, id, `2026-11-0${day}T00:00:00Z`, {
+        scorers: scorerManifest([{ name: QUALITY, version: "1", ...(direction && { direction }) }]),
+      }),
+      results: [fixtureResult(id, "tc-1", "one", [fixtureScore(QUALITY, value)])],
+    });
+    const verdict = (bundles: RunBundle[], candidateId: string) =>
+      comparePairs(buildCompareModel(bundles, "a")).get(candidateId)!.byCase.get("id:tc-1")!
+        .scorerCells[0].classification;
+
+    const a = bundle("a", 1, 0.2, "higher_is_better");
+    const b = bundle("b", 2, 0.9, "higher_is_better");
+    const opposite = bundle("c", 3, 0.9, "lower_is_better");
+    expect(verdict([a, b], "b")).toBe("improved");
+    expect(verdict([a, b, opposite], "b")).toBe("improved");
+    // Where the pair's two runs disagree, the newer one decides, whatever order they came in.
+    expect(verdict([opposite, b, a], "c")).toBe("regressed");
+    // A pair that declares nothing still reads a direction declared by another run.
+    expect(verdict([bundle("a", 1, 0.2), bundle("b", 2, 0.9), opposite], "b")).toBe("regressed");
+  });
+
   it("reads an undeclared scorer type from the pair's own values, not another run's", () => {
     // Bare `{ name, version }` scorers, so each value type comes from what was recorded.
     const bundle = (id: string, day: number, value: number | string) => ({
@@ -666,5 +690,54 @@ describe("expectedKeyOf", () => {
   it("tells a different expected output, an empty one and none apart", () => {
     const keys = [expecting("Reset SSO"), expecting("Reset MFA"), expecting(""), expecting(null)];
     expect(new Set(keys.map(expectedKeyOf)).size).toBe(4);
+  });
+});
+
+describe("scorerChanges", () => {
+  /** Two runs that record a number for one case and a label for the other. */
+  const mixedPair = (direction?: string) => {
+    const scorers = scorerManifest([
+      { name: QUALITY, version: "1", ...(direction && { direction }) },
+    ]);
+    const bundles: RunBundle[] = [
+      {
+        run: { ...fixtureRun("a", 1, "a", "2026-11-01T00:00:00Z"), scorers },
+        results: [
+          fixtureResult("a", "tc-1", "one", [fixtureScore(QUALITY, 0.6)]),
+          fixtureResult("a", "tc-2", "two", [fixtureScore(QUALITY, "bad")]),
+        ],
+      },
+      {
+        run: { ...fixtureRun("b", 2, "b", "2026-11-02T00:00:00Z"), scorers },
+        results: [
+          fixtureResult("b", "tc-1", "one", [fixtureScore(QUALITY, 0.8)]),
+          fixtureResult("b", "tc-2", "two", [fixtureScore(QUALITY, "good")]),
+        ],
+      },
+    ];
+    return comparePairs(buildCompareModel(bundles, "a")).get("b")!;
+  };
+  const changesOf = (pair: PairComparison, name: string) =>
+    scorerChanges(
+      pair.comparison.scorers.find((s) => s.name === name)!,
+      countCellsByScorer(pair).get(name),
+    );
+
+  it("reads a categorical scorer's changes from its aggregate", () => {
+    const pair = comparePairs(buildCompareModel(PAIRED_FIXTURE, null)).get(CANDIDATE_RUN.id)!;
+    expect(changesOf(pair, ROUTE)).toEqual({ changed: 1, unchanged: 7 });
+  });
+
+  it("has none for a scorer with a mean", () => {
+    const pair = comparePairs(buildCompareModel(PAIRED_FIXTURE, null)).get(CANDIDATE_RUN.id)!;
+    expect(changesOf(pair, QUALITY)).toBeUndefined();
+  });
+
+  it("counts them from the cases for numbers and labels with no direction", () => {
+    expect(changesOf(mixedPair(), QUALITY)).toEqual({ changed: 2, unchanged: 0 });
+  });
+
+  it("has none for numbers and labels with a direction, which count improved and regressed", () => {
+    expect(changesOf(mixedPair("higher_is_better"), QUALITY)).toBeUndefined();
   });
 });

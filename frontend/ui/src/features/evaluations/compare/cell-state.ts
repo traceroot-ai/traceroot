@@ -14,12 +14,20 @@ import {
 } from "@/lib/eval/comparison";
 import type { ResultRow, ScoreRow } from "../types";
 
+// Every scorer's cell, count and filter on a result reads its rows; results are immutable
+// query data, so index them once per result.
+const scoreRows = new WeakMap<ResultRow, ReadonlyMap<string, ScoreRow>>();
 /** Each scorer's score row on a result, the one the comparison engine reads (the highest
  *  scorer version), by scorer name. Every value, column and count on the page picks its
  *  row here, so a value never sits beside a change the engine took from another row. */
 export function scoreRowsOf(result: ResultRow): ReadonlyMap<string, ScoreRow> {
-  // The engine picks among the rows it is given and hands them back as they are.
-  return latestScoreByName(result.scores) as Map<string, ScoreRow>;
+  let rows = scoreRows.get(result);
+  if (rows === undefined) {
+    // The engine picks among the rows it is given and hands them back as they are.
+    rows = latestScoreByName(result.scores) as Map<string, ScoreRow>;
+    scoreRows.set(result, rows);
+  }
+  return rows;
 }
 
 export type CellState =
@@ -42,11 +50,14 @@ export const CELL_STATE_LABEL: Record<CellFailure, string> = {
 };
 
 /** The task's error message when the task failed (empty when it failed without one), else
- *  null. An errored case that produced output, even an empty one, failed in a scorer, not
- *  in the task. */
+ *  null. An errored case that produced output, even an empty one, or that a scorer failed
+ *  on, failed in the scorer: a task can return nothing without failing, and scorers only run
+ *  once it has returned. */
 export function taskErrorOf(result: ResultRow): string | null {
   if (result.taskError) return result.taskError;
-  return result.status === "errored" && result.candidateOutput === null ? "" : null;
+  if (result.status !== "errored" || result.candidateOutput !== null) return null;
+  // As the comparison reads a score: an error with no message is still an error.
+  return result.scores.some((s) => readScore(s).kind === "error") ? null : "";
 }
 
 export function scorerCellState(result: ResultRow | undefined, scorerName: string): CellState {

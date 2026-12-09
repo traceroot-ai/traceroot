@@ -28,6 +28,7 @@ import {
   type ResultComparison,
   type RunComparison,
   type ScorerCellComparison,
+  type ScorerAggregate,
   type ScorerDirection,
   type ScorerValueType,
 } from "@/lib/eval/comparison";
@@ -90,8 +91,8 @@ export interface CompareModel {
   /** Cases present in every run. */
   sharedByAllCount: number;
   scorers: ScorerColumn[];
-  /** What the runs declared for each scorer. It holds for every pair; whatever is left
-   *  undeclared, each pair reads from its own two runs' values. */
+  /** What the runs declared for each scorer. A pair reads its own two runs' declarations
+   *  first, then these; whatever is left undeclared, it reads from its two runs' values. */
   declared: ReadonlyMap<string, DeclaredScorer>;
 }
 
@@ -136,10 +137,13 @@ export type DeclaredScorer = Pick<ComparisonScorerMeta, "valueType" | "direction
 
 /** Each scorer's declared policy, each field from the newest run that declares it: an
  *  older SDK recorded scorers as bare `{ name, version }`, which must not hide a direction
- *  a newer run declares. */
-function declaredScorers(runsOldestFirst: RunBundle[]): Map<string, DeclaredScorer> {
-  const declared = new Map<string, DeclaredScorer>();
-  for (const b of runsOldestFirst) {
+ *  a newer run declares. What none of `runs` declares comes from `rest`. */
+function declaredScorers(
+  runs: readonly RunBundle[],
+  rest?: ReadonlyMap<string, DeclaredScorer>,
+): Map<string, DeclaredScorer> {
+  const declared = new Map(rest);
+  for (const b of [...runs].sort((x, y) => oldestFirst(x.run, y.run))) {
     // A declaration that conflicts within one run falls back to an older run's field.
     for (const meta of parseScorers(b.run.scorers)) {
       const older = declared.get(meta.name);
@@ -318,17 +322,18 @@ export function comparePairs(model: CompareModel): Map<string, PairComparison> {
   const baselineResults = resultsOf(baseline.run.id);
   for (const candidate of model.runs) {
     if (candidate === baseline) continue;
-    // One policy for both sides. What the runs declared holds for every pair, so a
-    // direction declared on only one run can't make the same column read differently from
-    // pair to pair; the rest comes from the values this pair's runs have in the comparison
-    // (every case, however the table is filtered), never another run's.
+    // One policy for both sides: what either of the pair's runs declared, else what another
+    // run did, so a pair from an older SDK still reads a direction declared elsewhere, but no
+    // other run overrides the pair's own. The rest comes from the values this pair's runs
+    // have in the comparison (every case, however the table is filtered), never another run's.
+    const declared = declaredScorers([baseline, candidate], model.declared);
     const observed = observedScores(
       keptResults(model.cases, new Set([baseline.run.id, candidate.run.id])),
     );
     const policy: ComparisonScorerMeta[] = model.scorers.map(({ name }) => ({
       name,
       version: "",
-      ...scorerPolicy(model.declared.get(name), observed.get(name)?.kinds ?? new Set()),
+      ...scorerPolicy(declared.get(name), observed.get(name)?.kinds ?? new Set()),
     }));
     const { comparison, results } = compareRuns({
       candidate: { ...toComparisonRun(candidate.run), scorers: policy },
@@ -465,4 +470,17 @@ export function countCellsByScorer(pair: PairComparison): Map<string, CountBlock
     }
   }
   return counts;
+}
+
+/** How many of the cases a scorer has no mean for changed value: a categorical scorer's own
+ *  tally, or, for one that records numbers and labels with no better or worse, its cells'
+ *  (`cells`, from `countCellsByScorer`). Undefined for a scorer with a mean, or with
+ *  improved and regressed counts instead. */
+export function scorerChanges(
+  agg: ScorerAggregate,
+  cells: CountBlock | undefined,
+): { changed: number; unchanged: number } | undefined {
+  if (agg.transitions) return agg.transitions;
+  if (!agg.mixedValueTypes || agg.direction !== "none" || !cells) return undefined;
+  return { changed: cells.changed, unchanged: cells.unchanged };
 }

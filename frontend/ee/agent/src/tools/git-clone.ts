@@ -1,8 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
-import { setupGhCli } from "../executors/docker.js";
-import { setupGhCliDaytona } from "../executors/daytona.js";
+import { cloneInWorker } from "./isolated-clone.js";
 import { agentInternalSecret } from "../internal-secret.js";
 
 const schema = Type.Object({
@@ -52,14 +51,15 @@ export function createGitCloneTool(
   workspaceId: string,
   uiBaseUrl: string,
   executor: Executor,
+  createCloneExecutor?: () => Executor,
 ): AgentTool<typeof schema> {
   return {
     name: "git_clone",
     label: "Clone repository",
     description:
-      "Clone a GitHub repository into the sandbox. Uses the user's GitHub App installation for authentication. After cloning, use bash/read to explore the code.",
+      "Clone a GitHub repository into the sandbox. Uses the user's GitHub App installation for authentication. After cloning, use bash/read to explore the code and the github_* tools for commit and pull request history.",
     parameters: schema,
-    execute: async (_, params): Promise<AgentToolResult<undefined>> => {
+    execute: async (_, params, signal): Promise<AgentToolResult<undefined>> => {
       // Validate before touching the network or the sandbox. These values reach
       // a path on disk and (via cloneRepo) the git CLI, so reject anything
       // outside the expected character sets rather than trying to escape it.
@@ -124,16 +124,25 @@ export function createGitCloneTool(
       // 3. Ensure repos dir exists
       await executor.exec(`mkdir -p ${workDir}/repos`);
 
-      // 4. Clone. Both executors implement cloneRepo() with the same
-      // injection-safe construction (see executors/git-clone-command.ts): the
-      // URL, ref, destination and token travel via the environment, never
-      // interpolated into a shell command.
+      // 4. Authenticate only in a new private worker. The conversation sandbox
+      // receives a validated repository archive, including its Git metadata;
+      // no installation token is passed to any session executor operation.
+      let cleanupWarning: string | undefined;
       try {
-        await executor.cloneRepo(`https://github.com/${params.repo}.git`, clonePath, {
-          ref: params.ref,
-          username: "x-access-token",
-          password: token,
-        });
+        if (!createCloneExecutor) throw new Error("Isolated clone worker is unavailable");
+        const cloneResult = await cloneInWorker(
+          executor,
+          createCloneExecutor,
+          `https://github.com/${params.repo}.git`,
+          clonePath,
+          {
+            ref: params.ref,
+            username: "x-access-token",
+            password: token,
+          },
+          signal,
+        );
+        cleanupWarning = cloneResult.cleanupWarning;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
@@ -150,23 +159,22 @@ export function createGitCloneTool(
       // 5. Get commit info
       const commitInfo = await executor.exec(`cd "${clonePath}" && git log -1 --format="%h %s"`);
 
-      // 6. Set up gh CLI in sandbox (install + authenticate) so agent can query PRs/issues
-      try {
-        if (executor.hasNativeGit?.()) {
-          await setupGhCliDaytona(executor, token, github_username);
-        } else {
-          await setupGhCli(executor, token, github_username);
-        }
-      } catch {
-        // Non-fatal — clone succeeded, gh is a nice-to-have
-        console.warn("[git_clone] Failed to set up gh CLI in sandbox");
-      }
+      // 6. Commit identity for any local commits. No credential is stored in
+      // the sandbox: GitHub reads go through the host-side github_* tools.
+      const name = github_username || "TraceRoot Agent";
+      const email = github_username
+        ? `${github_username}@users.noreply.github.com`
+        : "agent@traceroot.ai";
+      await executor.exec(
+        `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
+        { env: { GIT_NAME: name, GIT_EMAIL: email } },
+      );
 
       return {
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  bash: gh pr list --repo ${params.repo} --state merged --limit 5`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${cleanupWarning ? `\n\nWarning: ${cleanupWarning}. The checkout is available; do not retry the clone.` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
           },
         ],
         details: undefined,
