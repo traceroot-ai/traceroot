@@ -142,6 +142,12 @@
             ]
           },
           {
+            "group": "MCP",
+            "pages": [
+              "mcp/get-started"
+            ]
+          },
+          {
             "group": "Detectors",
             "pages": [
               "detectors/introduction"
@@ -150,7 +156,8 @@
           {
             "group": "Signals",
             "pages": [
-              "signals/introduction"
+              "signals/introduction",
+              "signals/webhook"
             ]
           },
           {
@@ -262,9 +269,24 @@
             "group": "Tools and APIs",
             "pages": [
               "integrations/exa",
+              "integrations/notte",
               "integrations/predictleads",
               "integrations/tavily",
               "integrations/tinyfish"
+            ]
+          },
+          {
+            "group": "Sign-in",
+            "pages": [
+              "integrations/agentid"
+            ]
+          },
+          {
+            "group": "Sandboxes",
+            "pages": [
+              "integrations/docker",
+              "integrations/daytona",
+              "integrations/smol-machines"
             ]
           },
           {

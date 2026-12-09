@@ -84,46 +84,94 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-6", "gpt-5.6-sol"),
     ("openai/gpt-5.6-sol", "gpt-5.6-sol"),
     ("azure/gpt-5.6-sol", "gpt-5.6-sol"),
+    ("global.openai.gpt-5.6-sol", "gpt-5.6-sol"),
     ("gpt-5.6-sol-2026-07-09", "gpt-5.6-sol"),
     # gpt-5.6 is the provider-documented alias for gpt-5.6-sol.
     ("gpt-5.6", "gpt-5.6-sol"),
     ("gpt-5.6-terra", "gpt-5.6-terra"),
     ("openai/gpt-5.6-terra", "gpt-5.6-terra"),
     ("azure/gpt-5.6-terra", "gpt-5.6-terra"),
+    ("global.openai.gpt-5.6-terra", "gpt-5.6-terra"),
     ("gpt-6.1-terra", "gpt-6.1-terra"),
     ("openai/gpt-6.1-terra", "gpt-6.1-terra"),
     ("azure/gpt-6.1-terra", "gpt-6.1-terra"),
     ("global.openai.gpt-6.1-terra", "gpt-6.1-terra"),
     ("gpt-6-1-terra", "gpt-6.1-terra"),
+    ("gpt-6.1-terra-2026-11-01", "gpt-6.1-terra"),
     ("gpt-5.6-luna", "gpt-5.6-luna"),
     ("openai/gpt-5.6-luna", "gpt-5.6-luna"),
     ("azure/gpt-5.6-luna", "gpt-5.6-luna"),
+    ("global.openai.gpt-5.6-luna", "gpt-5.6-luna"),
     ("gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("openai/gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("azure/gpt-5.6-cyber", "gpt-5.6-cyber"),
+    ("global.openai.gpt-5.6-cyber", "gpt-5.6-cyber"),
+    ("gpt-6-cyber", "gpt-6-cyber"),
+    ("openai/gpt-6-cyber", "gpt-6-cyber"),
+    ("azure/gpt-6-cyber", "gpt-6-cyber"),
+    ("global.openai.gpt-6-cyber", "gpt-6-cyber"),
     ("gpt-6-astra", "gpt-6-astra"),
     ("openai/gpt-6-astra", "gpt-6-astra"),
     ("azure/gpt-6-astra", "gpt-6-astra"),
+    ("global.openai.gpt-6-astra", "gpt-6-astra"),
     ("gpt-6-astra-2026-07-09", "gpt-6-astra"),
+    ("gpt-6-rosalind", "gpt-6-rosalind"),
+    ("openai/gpt-6-rosalind", "gpt-6-rosalind"),
+    ("azure/gpt-6-rosalind", "gpt-6-rosalind"),
+    ("gpt-rosalind-research", "gpt-rosalind-research"),
+    ("openai/gpt-rosalind-research", "gpt-rosalind-research"),
+    ("azure/gpt-rosalind-research", "gpt-rosalind-research"),
+    ("gpt-rosalind-discovery", "gpt-rosalind-discovery"),
+    ("openai/gpt-rosalind-discovery", "gpt-rosalind-discovery"),
+    ("azure/gpt-rosalind-discovery", "gpt-rosalind-discovery"),
+    ("gpt-6-astra-law", "gpt-6-astra-law"),
+    ("openai/gpt-6-astra-law", "gpt-6-astra-law"),
+    ("azure/gpt-6-astra-law", "gpt-6-astra-law"),
+    ("gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("openai/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("azure/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
+    ("global.openai.gpt-6.2-astra", "gpt-6.2-astra"),
     ("gpt-6-2-astra", "gpt-6.2-astra"),
+    ("gpt-6.2-astra-2026-11-01", "gpt-6.2-astra"),
+    ("gpt-6.2-astra-law", "gpt-6.2-astra-law"),
+    ("openai/gpt-6.2-astra-law", "gpt-6.2-astra-law"),
+    ("azure/gpt-6.2-astra-law", "gpt-6.2-astra-law"),
+    ("gpt-6-2-astra-law", "gpt-6.2-astra-law"),
+    ("gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
+    ("openai/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
+    ("azure/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
+    ("gpt-6-2-astra-healthcare", "gpt-6.2-astra-healthcare"),
     ("gpt-6.1-sol", "gpt-6.1-sol"),
     ("openai/gpt-6.1-sol", "gpt-6.1-sol"),
     ("azure/gpt-6.1-sol", "gpt-6.1-sol"),
+    ("global.openai.gpt-6.1-sol", "gpt-6.1-sol"),
     ("gpt-6.1-sol-2026-09-29", "gpt-6.1-sol"),
+    ("gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
+    ("openai/gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
+    ("azure/gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
+    ("gpt-6-1-sol-healthcare", "gpt-6.1-sol-healthcare"),
     ("gpt-6.2-sol", "gpt-6.2-sol"),
     ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
     ("azure/gpt-6.2-sol", "gpt-6.2-sol"),
+    ("global.openai.gpt-6.2-sol", "gpt-6.2-sol"),
     ("gpt-6-2-sol", "gpt-6.2-sol"),
+    ("gpt-6.2-sol-2026-11-01", "gpt-6.2-sol"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("openai/gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("azure/gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
+    ("gpt-6-2-sol-healthcare", "gpt-6.2-sol-healthcare"),
     ("gpt-6-sol", "gpt-6-sol"),
     ("openai/gpt-6-sol", "gpt-6-sol"),
     ("azure/gpt-6-sol", "gpt-6-sol"),
+    ("global.openai.gpt-6-sol", "gpt-6-sol"),
     ("gpt-6-sol-2026-09-22", "gpt-6-sol"),
     ("gpt-6-luna", "gpt-6-luna"),
     ("openai/gpt-6-luna", "gpt-6-luna"),
     ("azure/gpt-6-luna", "gpt-6-luna"),
+    ("global.openai.gpt-6-luna", "gpt-6-luna"),
     ("gpt-6-luna-2026-09-22", "gpt-6-luna"),
     ("gpt-5.5", "gpt-5.5"),
     ("openai/gpt-5.5", "gpt-5.5"),
@@ -131,6 +179,10 @@ OPENAI_MODEL_CASES = [
     ("gpt-5.5-2026-03-15", "gpt-5.5"),
     ("gpt-5.5-pro", "gpt-5.5-pro"),
     ("azure/gpt-5.5-pro", "gpt-5.5-pro"),
+    ("gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("openai/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("azure/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
+    ("gpt-5-5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5.4", "gpt-5.4"),
     ("gpt-5-4", "gpt-5.4"),
     ("gpt-5-5", "gpt-5.5"),
@@ -144,6 +196,8 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-1", "gpt-5.1"),
     ("gpt-5", "gpt-5"),
     ("gpt-5-2025-08-07", "gpt-5"),
+    ("gpt-5-search-api", "gpt-5-search-api"),
+    ("openai/gpt-5-search-api", "gpt-5-search-api"),
     *CODEX_MODEL_CASES,
     ("gpt-5-mini", "gpt-5-mini"),
     ("gpt-5-nano", "gpt-5-nano"),
@@ -178,6 +232,7 @@ OPENAI_MODEL_CASES = [
     ("gpt-3.5-turbo-0613", "gpt-3.5-turbo-0613"),
     ("gpt-3.5-0301", "gpt-3.5-0301"),
     ("gpt-3.5-turbo-instruct", "gpt-3.5-turbo-instruct"),
+    ("gpt-3.5-turbo-instruct-0914", "gpt-3.5-turbo-instruct"),
     ("gpt-3.5-turbo-16k-0613", "gpt-3.5-turbo-16k-0613"),
     ("davinci-002", "davinci-002"),
     ("babbage-002", "babbage-002"),
@@ -190,28 +245,103 @@ GPT_4_NON_MATCHES = [
 ]
 
 GLM_MODEL_CASES = [
+    ("glm-5.4", "glm-5.4"),
+    ("glm-5-4", "glm-5.4"),
+    ("zai/glm-5.4", "glm-5.4"),
+    ("z-ai/glm-5.4", "glm-5.4"),
+    ("glm-5.3", "glm-5.3"),
+    ("glm-5-3", "glm-5.3"),
+    ("zai/glm-5.3", "glm-5.3"),
+    ("glm-5.3-flash", "glm-5.3-flash"),
+    ("glm-5-3-flash", "glm-5.3-flash"),
+    ("zai/glm-5.3-flash", "glm-5.3-flash"),
+    ("glm-5.3-flashx", "glm-5.3-flashx"),
+    ("glm-5-3-flashx", "glm-5.3-flashx"),
+    ("zai/glm-5.3-flashx", "glm-5.3-flashx"),
+    ("z-ai/glm-5.3-flashx", "glm-5.3-flashx"),
+    ("glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("glm-5-3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("zai/glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
+    ("z-ai/glm-5.3-flashx-legal", "glm-5.3-flashx-legal"),
     ("glm-5.2", "glm-5.2"),
+    ("glm-5-2", "glm-5.2"),
     ("zai/glm-5.2", "glm-5.2"),
     ("glm-5.1", "glm-5.1"),
+    ("glm-5-1", "glm-5.1"),
     ("zai/glm-5.1", "glm-5.1"),
+    ("z-ai/glm-5.1", "glm-5.1"),
     ("glm-5", "glm-5"),
     ("zai/glm-5", "glm-5"),
+    ("z-ai/glm-5", "glm-5"),
     ("glm-5-turbo", "glm-5-turbo"),
     ("zai/glm-5-turbo", "glm-5-turbo"),
+    ("z-ai/glm-5-turbo", "glm-5-turbo"),
     ("glm-4.7", "glm-4.7"),
     ("zai/glm-4.7", "glm-4.7"),
+    ("z-ai/glm-4.7", "glm-4.7"),
+    ("zai.glm-4.7", "glm-4.7"),
+    ("glm-4.7-flashx", "glm-4.7-flashx"),
+    ("zai/glm-4.7-flashx", "glm-4.7-flashx"),
+    ("glm-4.7-flash", "glm-4.7-flash"),
+    ("zai/glm-4.7-flash", "glm-4.7-flash"),
     ("glm-4.6", "glm-4.6"),
     ("zai/glm-4.6", "glm-4.6"),
+    ("glm-4.6v", "glm-4.6v"),
+    ("zai/glm-4.6v", "glm-4.6v"),
+    ("z-ai/glm-4.6v", "glm-4.6v"),
+    ("glm-4.6v-flash", "glm-4.6v-flash"),
+    ("glm-4-6v-flash", "glm-4.6v-flash"),
+    ("zai/glm-4.6v-flash", "glm-4.6v-flash"),
+    ("glm-4.6v-flashx", "glm-4.6v-flashx"),
+    ("glm-4-6v-flashx", "glm-4.6v-flashx"),
+    ("zai/glm-4.6v-flashx", "glm-4.6v-flashx"),
     ("glm-4.5", "glm-4.5"),
     ("zai/glm-4.5", "glm-4.5"),
+    ("glm-4.5-x", "glm-4.5-x"),
+    ("zai/glm-4.5-x", "glm-4.5-x"),
+    ("glm-4.5v", "glm-4.5v"),
+    ("zai/glm-4.5v", "glm-4.5v"),
+    ("z-ai/glm-4.5v", "glm-4.5v"),
     ("glm-4.5-air", "glm-4.5-air"),
     ("zai/glm-4.5-air", "glm-4.5-air"),
+    ("z-ai/glm-4.5-air", "glm-4.5-air"),
+    ("glm-4.5-airx", "glm-4.5-airx"),
+    ("zai/glm-4.5-airx", "glm-4.5-airx"),
     ("glm-4.5-flash", "glm-4.5-flash"),
+    ("glm-4-32b-0414-128k", "glm-4-32b-0414-128k"),
+    ("zai/glm-4-32b-0414-128k", "glm-4-32b-0414-128k"),
+]
+
+# (pattern owner, id it must not absorb): dash spellings of later glm-5 point releases.
+GLM_NON_MATCHES = [
+    ("glm-5", "glm-5-1"),
+    ("glm-5", "glm-5-2"),
+    ("glm-5", "glm-5-3"),
+    ("glm-5.4", "glm-5.40"),
+    ("glm-5.4", "glm-5-40"),
+    ("glm-5.3-flash", "glm-5.3-flashx"),
+    ("glm-5.3-flashx", "glm-5.3-flashx-legal"),
+    ("glm-5.3-flashx-legal", "glm-5.3-flashx"),
+    ("glm-4.7-flashx", "glm-4.7-flash"),
+    ("glm-4.7-flash", "glm-4.7-flashx"),
+    ("glm-4.5-x", "glm-4.5-air"),
+    ("glm-4.5-x", "glm-4.5-airx"),
+    ("glm-4.5-airx", "glm-4.5-air"),
+    ("glm-4-32b-0414-128k", "glm-4-32b-0414"),
+    ("glm-4.6v", "glm-4.6"),
+    ("glm-4.6v", "glm-4.6v-flash"),
+    ("glm-4.6v-flash", "glm-4.6v-flashx"),
+    ("glm-4.6v-flash", "glm-4.6v"),
+    ("glm-4.6v-flashx", "glm-4.6v-flash"),
+    ("glm-4.6v-flashx", "glm-4.6v"),
+    ("glm-4.5v", "glm-4.5"),
 ]
 
 XAI_MODEL_CASES = [
     ("grok-4.20", "grok-4.20"),
+    ("grok-4-20", "grok-4.20"),
     ("xai/grok-4.20", "grok-4.20"),
+    ("x-ai/grok-4.20", "grok-4.20"),
     ("grok-4.20-20260601", "grok-4.20"),
     ("grok-4.20-0309-reasoning", "grok-4.20"),
     ("grok-4.20-0309-non-reasoning", "grok-4.20"),
@@ -223,36 +353,101 @@ XAI_MODEL_CASES = [
     ("grok-4", "grok-4"),
     ("xai/grok-4", "grok-4"),
     ("grok-4-0709", "grok-4"),
+    ("grok-4.3", "grok-4.3"),
+    ("grok-4-3", "grok-4.3"),
+    ("xai/grok-4.3", "grok-4.3"),
+    ("x-ai/grok-4.3", "grok-4.3"),
+    ("grok-4.3-latest", "grok-4.3"),
+    ("xai/grok-4.3-latest", "grok-4.3"),
+    ("x-ai/grok-4.3-latest", "grok-4.3"),
+    ("grok-4.5", "grok-4.5"),
+    ("grok-4-5", "grok-4.5"),
+    ("xai/grok-4.5", "grok-4.5"),
+    ("x-ai/grok-4.5", "grok-4.5"),
+    ("grok-4.5-latest", "grok-4.5"),
+    ("xai/grok-4.5-latest", "grok-4.5"),
+    ("x-ai/grok-4.5-latest", "grok-4.5"),
     ("grok-4.6", "grok-4.6"),
+    ("grok-4-6", "grok-4.6"),
     ("xai/grok-4.6", "grok-4.6"),
+    ("x-ai/grok-4.6", "grok-4.6"),
+    ("global.xai.grok-4.6", "grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
+    ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
+    ("grok-4-7", "grok-4.7"),
     ("xai/grok-4.7", "grok-4.7"),
+    ("x-ai/grok-4.7", "grok-4.7"),
+    ("global.xai.grok-4.7", "grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
+    ("grok-4.7-latest", "grok-4.7"),
 ]
 
 # (pattern owner, id it must not absorb): adjacent versions, a longer version, -fast variants.
 XAI_NON_MATCHES = [
+    ("grok-4", "grok-4-5"),
+    ("grok-4", "grok-4-6"),
+    ("grok-4", "grok-4-7"),
+    ("grok-4", "grok-4-20"),
     ("grok-4.6", "grok-4"),
     ("grok-4.6", "grok-4.5"),
     ("grok-4.6", "grok-4.60"),
     ("grok-4.6", "grok-4.6-fast"),
+    ("grok-4.6", "grok-4.6-20260601-latest"),
     ("grok-4.7", "grok-4"),
     ("grok-4.7", "grok-4.6"),
     ("grok-4.7", "grok-4.70"),
     ("grok-4.7", "grok-4.7-fast"),
+    ("grok-4.7", "grok-4.7-20260601-latest"),
+]
+
+GEMINI_4_CARBON_NON_MATCHES = [
+    ("gemini-4-carbon", "gemini-4-carbon-cyber-permissive"),
 ]
 
 
+class TestGemini4CarbonPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier: $4 input, $20 output, $0.2 cache read per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-4-carbon")
+        assert entry["prices"]["input"] == pytest.approx(4e-06)  # $4 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(2e-05)  # $20 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.2 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_4_CARBON_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 GEMINI_MODEL_CASES = [
+    ("gemini-4-hydrogen", "gemini-4-hydrogen"),
+    ("google/gemini-4-hydrogen", "gemini-4-hydrogen"),
+    ("models/gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("gemini-3.8-flash", "gemini-3.8-flash"),
     ("google/gemini-3.8-flash", "gemini-3.8-flash"),
+    ("gemini-4-neon", "gemini-4-neon"),
+    ("google/gemini-4-neon", "gemini-4-neon"),
+    ("models/gemini-4-neon", "gemini-4-neon"),
     ("gemini-3.8-live", "gemini-3.8-live"),
     ("google/gemini-3.8-live", "gemini-3.8-live"),
     ("models/gemini-3.8-live", "gemini-3.8-live"),
     ("gemini-3.8-live-extended-thinking", "gemini-3.8-live"),
     ("gemini-3.7-flash", "gemini-3.7-flash"),
+    ("gemini-4-argon", "gemini-4-argon"),
+    ("google/gemini-4-argon", "gemini-4-argon"),
+    ("models/gemini-4-argon", "gemini-4-argon"),
     ("gemini-3.6-flash", "gemini-3.6-flash"),
+    ("gemini-4-carbon", "gemini-4-carbon"),
+    ("google/gemini-4-carbon", "gemini-4-carbon"),
+    ("models/gemini-4-carbon", "gemini-4-carbon"),
     ("gemini-3.5-flash-lite", "gemini-3.5-flash-lite"),
     ("gemini-3.5-flash", "gemini-3.5-flash"),
     ("google/gemini-3.5-flash", "gemini-3.5-flash"),
@@ -268,6 +463,12 @@ GEMINI_MODEL_CASES = [
     ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite"),
     ("gemini-2.5-flash-lite-preview-09-2025", "gemini-2.5-flash-lite-preview-09-2025"),
     ("gemini-2.5-computer-use-preview-10-2025", "gemini-2.5-computer-use-preview-10-2025"),
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
+    ("google/gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
+    ("models/gemini-robotics-er-2-preview", "gemini-robotics-er-2-preview"),
+    ("gemini-robotics-er-2-streaming-preview", "gemini-robotics-er-2-streaming-preview"),
+    ("google/gemini-robotics-er-2-streaming-preview", "gemini-robotics-er-2-streaming-preview"),
+    ("models/gemini-robotics-er-2-streaming-preview", "gemini-robotics-er-2-streaming-preview"),
     ("gemini-robotics-er-1.6-preview", "gemini-robotics-er-1.6-preview"),
     ("gemini-2.0-flash", "gemini-2.0-flash"),
     ("gemini-2.0-flash-lite", "gemini-2.0-flash-lite"),
@@ -313,6 +514,7 @@ KIMI_K3_1_PRO_HIGHSPEED_NON_MATCHES = [
 KIMI_K26_MODEL_CASES = [
     ("kimi-k2.6", "kimi-k2.6"),
     ("moonshot/kimi-k2.6", "kimi-k2.6"),
+    ("moonshotai/kimi-k2.6", "kimi-k2.6"),
     ("kimi-k2.6-20260420", "kimi-k2.6"),
 ]
 
@@ -404,6 +606,8 @@ GPT_5_NON_MATCHES = [
     ("gpt-5", "gpt-5-4"),
     ("gpt-5", "gpt-5-5"),
     ("gpt-5", "gpt-5-6"),
+    ("gpt-5-search-api", "gpt-5"),
+    ("gpt-5-search-api", "gpt-4o-search-preview"),
 ]
 
 
@@ -415,6 +619,20 @@ class TestGpt5PointReleaseIds:
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
             f"the {owner} pattern must not absorb {model_id}"
         )
+
+
+class TestGpt5SearchApiPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://developers.openai.com/api/docs/pricing).
+
+    Standard tier: $1.25 input, $10 output and $0.125 cache read per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-5-search-api")
+        assert entry["prices"]["input"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.25e-07)  # $0.125 / 1M tokens
 
 
 class TestGpt56CyberPublishedPrices:
@@ -478,15 +696,17 @@ class TestGpt61TerraModelIds:
 
 class TestGpt56SolPublishedPrices:
     """Ratio checks alone let a wrong base price stay internally consistent and
-    pass — gpt-5.6-sol was billed at $5/$30 per 1M tokens against a
-    published $4/$20 for months with TestGpt56CachePricing green throughout.
-    Assert the absolute, provider-published rate directly.
+    pass. Assert the absolute, provider-published rate directly
+    (OpenAI's standard tier: $5 input, $30 output, $0.50 cache read, $6.25
+    cache write per 1M tokens).
     """
 
-    def test_input_and_output_match_published_rate(self, real_cache):
+    def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gpt-5.6-sol")
-        assert entry["prices"]["input"] == pytest.approx(4e-6)  # $4 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(2e-5)  # $20 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(5e-6)  # $5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(3e-5)  # $30 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-7)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(6.25e-6)  # $6.25 / 1M tokens
 
 
 # (pattern owner, id it must not absorb): sibling ids the pattern must leave unmatched.
@@ -494,6 +714,9 @@ GPT_6_2_SOL_NON_MATCHES = [
     ("gpt-6.2-sol", "gpt-6.2-astra"),
     ("gpt-6.2-sol", "gpt-6.1-sol"),
     ("gpt-6.2-sol", "gpt-6.2-sol-pro"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.1-sol-healthcare"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-astra-healthcare"),
+    ("gpt-6.2-sol-healthcare", "gpt-6.2-sol"),
 ]
 
 
@@ -504,6 +727,22 @@ class TestGpt62SolModelIds:
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
             f"the {owner} pattern must not absorb {model_id}"
         )
+
+
+class TestGpt62SolHealthcarePublishedPrices:
+    """Assert the provider-published rates directly
+    (https://developers.openai.com/api/docs/pricing).
+
+    Standard tier: $2 input, $10 output, $0.10 cache read and $2.50 30-minute cache
+    write per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.2-sol-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(2.5e-06)  # $2.5 / 1M tokens
 
 
 class TestGpt56LunaPublishedPrices:
@@ -558,6 +797,284 @@ class TestGpt62AstraModelIds:
         )
 
 
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_CYBER_NON_MATCHES = [
+    ("gpt-6-cyber", "gpt-5.6-cyber"),
+]
+
+
+class TestGpt6CyberModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-cyber")
+        assert entry["prices"]["input"] == pytest.approx(2e-5)  # $20 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0001)  # $100 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-6)  # $2 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(2.5e-5)  # $25 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_CYBER_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_5_5_CYBER_PREVIEW_NON_MATCHES = [
+    ("gpt-5.5-cyber-preview", "gpt-5.5"),
+    ("gpt-5.5-cyber-preview", "gpt-5.5-cyber"),
+]
+
+
+class TestGpt55CyberPreviewModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-5.5-cyber-preview")
+        assert entry["prices"]["input"] == pytest.approx(1.25e-5)  # $12.50 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-5)  # $75 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.25e-6)  # $1.25 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_5_5_CYBER_PREVIEW_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_ROSALIND_NON_MATCHES = [
+    ("gpt-6-rosalind", "gpt-rosalind-research"),
+    ("gpt-6-rosalind", "gpt-rosalind-discovery"),
+]
+
+
+class TestGpt6RosalindModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-rosalind")
+        assert entry["prices"]["input"] == pytest.approx(1e-5)  # $10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-5)  # $50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-6)  # $1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1.25e-5)  # $12.50 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_ROSALIND_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_ROSALIND_RESEARCH_NON_MATCHES = [
+    ("gpt-rosalind-research", "gpt-rosalind-discovery"),
+    ("gpt-rosalind-research", "gpt-6-rosalind"),
+]
+
+
+class TestGptRosalindResearchModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-rosalind-research")
+        assert entry["prices"]["input"] == pytest.approx(5e-6)  # $5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(2.5e-5)  # $25 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-7)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_ROSALIND_RESEARCH_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_ROSALIND_DISCOVERY_NON_MATCHES = [
+    ("gpt-rosalind-discovery", "gpt-rosalind-research"),
+    ("gpt-rosalind-discovery", "gpt-6-rosalind"),
+]
+
+
+class TestGptRosalindDiscoveryModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-rosalind-discovery")
+        assert entry["prices"]["input"] == pytest.approx(5e-6)  # $5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(2.5e-5)  # $25 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-7)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_ROSALIND_DISCOVERY_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_ASTRA_LAW_NON_MATCHES = [
+    ("gpt-6-astra-law", "gpt-6-astra"),
+    ("gpt-6-astra-law", "gpt-6.2-astra-law"),
+]
+
+
+class TestGpt6AstraLawModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-astra-law")
+        assert entry["prices"]["input"] == pytest.approx(1e-5)  # $10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-5)  # $50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-6)  # $1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_ASTRA_LAW_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_2_ASTRA_LAW_NON_MATCHES = [
+    ("gpt-6.2-astra-law", "gpt-6.2-astra"),
+    ("gpt-6.2-astra-law", "gpt-6-astra-law"),
+]
+
+
+class TestGpt62AstraLawModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.2-astra-law")
+        assert entry["prices"]["input"] == pytest.approx(8e-6)  # $8 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-5)  # $40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4e-7)  # $0.40 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_2_ASTRA_LAW_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_ASTRA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6-astra-healthcare", "gpt-6-astra"),
+    ("gpt-6-astra-healthcare", "gpt-6.2-astra-healthcare"),
+]
+
+
+class TestGpt6AstraHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-astra-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(1e-5)  # $10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-5)  # $50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-6)  # $1 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_ASTRA_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_1_SOL_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6.1-sol-healthcare", "gpt-6.1-sol"),
+    ("gpt-6.1-sol-healthcare", "gpt-6.2-sol-healthcare"),
+]
+
+
+class TestGpt61SolHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.1-sol-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(2e-6)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-5)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-7)  # $0.10 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None  # the page lists no cache write rate
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_1_SOL_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_2_ASTRA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6.2-astra-healthcare", "gpt-6.2-astra"),
+    ("gpt-6.2-astra-healthcare", "gpt-6-astra-healthcare"),
+]
+
+
+class TestGpt62AstraHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.2-astra-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(8e-6)  # $8 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-5)  # $40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4e-7)  # $0.40 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_2_ASTRA_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# $ per 1M tokens: input, cached input, output
+GROK_4X_PUBLISHED_RATES = {
+    "grok-4.3": (1.25, 0.20, 2.50),
+    "grok-4.5": (2.00, 0.30, 6.00),
+}
+
+
+class TestGrok4xPublishedPrices:
+    """Assert the absolute, provider-published rate directly
+    (https://docs.x.ai/developers/models)."""
+
+    @pytest.mark.parametrize("model_name,rates", GROK_4X_PUBLISHED_RATES.items())
+    def test_published_rates(self, real_cache, model_name, rates):
+        entry = next(e for e in real_cache if e["model_name"] == model_name)
+        expected = dict(zip(("input", "cacheRead", "output"), rates))
+        for usage, per_million in expected.items():
+            assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
+
+
 class TestGemini3xPublishedPrices:
     """Assert the absolute, provider-published rate directly
     (https://ai.google.dev/gemini-api/docs/pricing).
@@ -588,6 +1105,31 @@ class TestGemini3xPublishedPrices:
         assert entry["prices"]["cacheRead"] is None
 
 
+GEMINI_4_NEON_NON_MATCHES = [
+    ("gemini-4-neon", "gemini-4-neon-fast"),
+]
+
+
+class TestGemini4NeonPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-4-neon")
+        assert entry["prices"]["input"] == pytest.approx(3e-06)  # $3 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1.5e-05)  # $15 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-07)  # $0.15 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_4_NEON_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 class TestGeminiModelIds:
     @pytest.mark.parametrize("model_id,expected_name", GEMINI_MODEL_CASES)
     def test_matches_expected_model(self, real_cache, model_id, expected_name):
@@ -615,11 +1157,110 @@ class TestGeminiModelIds:
             assert get_model_price(model_id) is None
 
 
+# (pattern owner, id it must not absorb): sibling models with their own price rows.
+GEMINI_ROBOTICS_ER_2_NON_MATCHES = [
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-2-streaming-preview"),
+    ("gemini-robotics-er-2-preview", "gemini-robotics-er-1.6-preview"),
+    ("gemini-robotics-er-2-streaming-preview", "gemini-robotics-er-2-preview"),
+    ("gemini-robotics-er-2-streaming-preview", "gemini-robotics-er-1.6-preview"),
+]
+
+
+class TestGeminiRoboticsEr2ModelIds:
+    @pytest.mark.parametrize("owner,model_id", GEMINI_ROBOTICS_ER_2_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+class TestGeminiRoboticsEr2PreviewPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier through December 31, 2026: $1 input and $5 output, $0.10 cache read per 1M tokens;
+    the page lists $2, $10 and $0.20 from January 1, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-preview")
+        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+
+
+class TestGeminiRoboticsEr2StreamingPreviewPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier through December 31, 2026: $1 input and $5 output per 1M tokens;
+    the page lists $2 and $10 from January 1, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(
+            e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-streaming-preview"
+        )
+        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
+
+
+GEMINI_4_ARGON_NON_MATCHES = [
+    ("gemini-4-argon", "gemini-4-argon-cyber-permissive"),
+]
+
+
+class TestGemini4ArgonPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier: $4 input, $20 output, $0.2 cache read per 1M tokens.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-4-argon")
+        assert entry["prices"]["input"] == pytest.approx(4e-06)  # $4 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(2e-05)  # $20 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.2 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_4_ARGON_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 # $ per 1M tokens, off-peak: input, cache hit, output
 DEEPSEEK_PUBLISHED_RATES = {
     "deepseek-v4-flash": (0.15, 0.003, 0.60),
     "deepseek-v4-pro": (0.66, 0.022, 1.98),
 }
+
+
+GEMINI_4_HYDROGEN_NON_MATCHES = [
+    ("gemini-4-hydrogen", "gemini-4-hydrogen-fast"),
+]
+
+
+class TestGemini4HydrogenPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-4-hydrogen")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_4_HYDROGEN_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 class TestDeepSeekPublishedPrices:
@@ -674,6 +1315,18 @@ class TestKimiModelIds:
         assert price[MATCHED_MODEL_NAME] == expected_name, (
             f"{model_id} matched a different entry than {expected_name}"
         )
+
+    def test_kimi_k3_absolute_rates(self):
+        # Pin the published rates (USD per token, from Moonshot's direct-API price page on
+        # platform.kimi.ai): cache writes are billed by TTL, 5 minutes and 1 hour.
+        entry = next((e for e in _standard_price_entries() if e["modelName"] == "kimi-k3"), None)
+        assert entry is not None, "kimi-k3 missing from standard-model-prices.json"
+        prices = entry["prices"]
+        assert prices["input"] == pytest.approx(0.000003)
+        assert prices["output"] == pytest.approx(0.000015)
+        assert prices["cacheRead"] == pytest.approx(0.0000003)
+        assert prices["cacheWrite"] == pytest.approx(0.000003)
+        assert prices["cacheWrite1h"] == pytest.approx(0.000006)
 
     def test_kimi_k3_calculates_cost(self, real_cache):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
@@ -795,6 +1448,186 @@ class TestGLMModelIds:
         assert price[MATCHED_MODEL_NAME] == expected_name, (
             f"{model_id} matched a different entry than {expected_name}"
         )
+
+
+class TestGLMNonMatches:
+    @pytest.mark.parametrize("owner,model_id", GLM_NON_MATCHES)
+    def test_glm_5_pattern_does_not_absorb_point_releases(self, real_cache, owner, model_id):
+        # Checks the owner's regex, not get_model_price, so it holds once these ids are priced.
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+class TestGlm54PublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.4")
+        assert entry["prices"]["input"] == pytest.approx(1.4e-06)  # $1.4 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4.4e-06)  # $4.4 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2.6e-07)  # $0.26 / 1M tokens
+
+
+class TestGlm53PublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.3")
+        assert entry["prices"]["input"] == pytest.approx(1.4e-06)  # $1.40 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4.4e-06)  # $4.40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2.6e-07)  # $0.26 / 1M tokens
+
+
+class TestGlm53FlashPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.3-flash")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-07)  # $0.15 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-07)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(3e-08)  # $0.03 / 1M tokens
+
+
+class TestGlm53FlashxPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.3-flashx")
+        assert entry["prices"]["input"] == pytest.approx(3.7e-07)  # $0.37 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+
+
+class TestGlm53FlashxLegalPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-5.3-flashx-legal")
+        assert entry["prices"]["input"] == pytest.approx(3.7e-07)  # $0.37 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1.25e-06)  # $1.25 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+
+
+class TestGlm47FlashxPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.7-flashx")
+        assert entry["prices"]["input"] == pytest.approx(7e-08)  # $0.07 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-07)  # $0.40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-08)  # $0.01 / 1M tokens
+
+
+class TestGlm47FlashPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.7-flash")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+
+
+class TestGlm45XPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.5-x")
+        assert entry["prices"]["input"] == pytest.approx(2.2e-06)  # $2.20 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(8.9e-06)  # $8.90 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4.5e-07)  # $0.45 / 1M tokens
+
+
+class TestGlm45AirxPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.5-airx")
+        assert entry["prices"]["input"] == pytest.approx(1.1e-06)  # $1.10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4.5e-06)  # $4.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2.2e-07)  # $0.22 / 1M tokens
+
+
+class TestGlm432b0414128kPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4-32b-0414-128k")
+        assert entry["prices"]["input"] == pytest.approx(1e-07)  # $0.10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-07)  # $0.10 / 1M tokens
+        assert entry["prices"]["cacheRead"] is None  # not listed
+
+
+class TestGlm46vPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.6v")
+        assert entry["prices"]["input"] == pytest.approx(3e-07)  # $0.30 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(9e-07)  # $0.90 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-08)  # $0.05 / 1M tokens
+
+
+class TestGlm46vFlashxPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.6v-flashx")
+        assert entry["prices"]["input"] == pytest.approx(4e-08)  # $0.04 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-07)  # $0.4 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4e-09)  # $0.004 / 1M tokens
+
+
+class TestGlm46vFlashPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+
+    Free: the page lists every rate as Free.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.6v-flash")
+        assert entry["prices"]["input"] == pytest.approx(0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0)  # $0 / 1M tokens
+
+
+class TestGlm45vPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://docs.z.ai/guides/overview/pricing).
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "glm-4.5v")
+        assert entry["prices"]["input"] == pytest.approx(6e-07)  # $0.60 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1.8e-06)  # $1.80 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.1e-07)  # $0.11 / 1M tokens
 
 
 class TestXAIModelIds:
@@ -1032,7 +1865,9 @@ class TestClaudeBedrockAndVertexIds:
             (prefix + e["modelName"], e["modelName"])
             for e in _standard_price_entries()
             for prefix in (
-                ["", "anthropic/", "anthropic."] if e["provider"] == "anthropic" else [""]
+                ["", "anthropic/", "anthropic.", "global.anthropic."]
+                if e["provider"] == "anthropic"
+                else [""]
             )
         ],
     )
@@ -1053,8 +1888,12 @@ class TestClaudeBedrockAndVertexIds:
         [
             # input, output, cacheRead, cacheWrite, cacheWrite1h.
             ("claude-fable-5", (1e-5, 5e-5, 1e-6, 1.25e-5, 2e-5)),
+            # Mythos 5: https://platform.claude.com/docs/en/about-claude/pricing
+            ("claude-mythos-5", (1e-5, 5e-5, 1e-6, 1.25e-5, 2e-5)),
             # Fable 5.1 / 5.2 read cache at 0.025x input.
             ("claude-fable-5-1", (1e-5, 5e-5, 2.5e-7, 1.25e-5, 2e-5)),
+            # Mythos 5.1: https://platform.claude.com/docs/en/about-claude/pricing
+            ("claude-mythos-5-1", (1e-5, 5e-5, 2.5e-7, 1.25e-5, 2e-5)),
             ("claude-fable-5-2", (8e-6, 4e-5, 2e-7, 1e-5, 1.6e-5)),
             # Opus 5.5 and Sonnet 5.5 read cache at 0.05x input.
             ("claude-opus-5-5", (4e-6, 2e-5, 2e-7, 5e-6, 8e-6)),
@@ -1074,6 +1913,32 @@ class TestClaudeBedrockAndVertexIds:
             assert get_model_price("totally-not-a-real-model-2099") is None
 
 
+# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock regional forms stay unmatched.
+CLAUDE_MYTHOS_5_NON_MATCHES = [
+    ("claude-mythos-5", "claude-mythos-5-1"),
+    ("claude-mythos-5", "claude-mythos-5-2"),
+    ("claude-mythos-5", "claude-mythos-preview"),
+    ("claude-mythos-5", "us.anthropic.claude-mythos-5"),
+    ("claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"),
+]
+
+
+class TestClaudeMythos5Ids:
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_MYTHOS_5_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+    @pytest.mark.parametrize(
+        "model_id", ["us.anthropic.claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"]
+    )
+    def test_bedrock_regional_ids_stay_unpriced(self, real_cache, model_id):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
+
 # ---------------------------------------------------------------------------
 # Fast-mode variant + dot-notation model ids.
 # Some gateways spell versions with dots (claude-opus-4.8) and expose fast
@@ -1082,11 +1947,20 @@ class TestClaudeBedrockAndVertexIds:
 
 
 CLAUDE_FAST_AND_DOT_CASES = [
+    # Mythos 5
+    ("claude-mythos-5", "claude-mythos-5"),
+    ("claude-mythos-5[1m]", "claude-mythos-5"),
+    ("anthropic/claude-mythos-5", "claude-mythos-5"),
     # Fast mode — gateway slug, bare dot form, dashed canonical form
     ("anthropic/claude-opus-5-fast", "claude-opus-5-fast"),
     ("claude-opus-5-fast", "claude-opus-5-fast"),
     ("anthropic/claude-opus-5-5-fast", "claude-opus-5-5-fast"),
     ("claude-opus-5-5-fast", "claude-opus-5-5-fast"),
+    # Mythos 5.1 — plain, [1m] variant, anthropic/ prefix, Bedrock global profile
+    ("claude-mythos-5-1", "claude-mythos-5-1"),
+    ("claude-mythos-5-1[1m]", "claude-mythos-5-1"),
+    ("anthropic/claude-mythos-5-1", "claude-mythos-5-1"),
+    ("global.anthropic.claude-mythos-5-1", "claude-mythos-5-1"),
     ("anthropic/claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4-8-fast", "claude-opus-4-8-fast"),
@@ -1094,12 +1968,24 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("anthropic/claude-opus-4.8", "claude-opus-4-8"),
     ("claude-opus-4.8", "claude-opus-4-8"),
     ("claude-opus-4.8[1m]", "claude-opus-4-8"),
+    # Fable 5.1 — OpenRouter's dotted slug and Bedrock's global profile
+    ("anthropic/claude-fable-5.1", "claude-fable-5-1"),
+    ("global.anthropic.claude-fable-5-1", "claude-fable-5-1"),
     ("claude-opus-4.7", "claude-opus-4-7"),
     ("claude-opus-4.6", "claude-opus-4-6"),
+    ("global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
     ("claude-opus-4.5", "claude-opus-4-5"),
     ("anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"),
     ("claude-sonnet-4.5", "claude-sonnet-4-5"),
     ("claude-haiku-4.5", "claude-haiku-4-5"),
+    # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
+    ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
+    ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    # Mythos 5.2 — bare, gateway slug and Bedrock global ids
+    ("claude-mythos-5-2", "claude-mythos-5-2"),
+    ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
+    ("anthropic/claude-mythos-5-2", "claude-mythos-5-2"),
+    ("global.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     # Fast mode on Opus 4.7 — separately priced at 6x standard (not 4.8's 2x)
     ("anthropic/claude-opus-4.7-fast", "claude-opus-4-7-fast"),
     ("claude-opus-4-7-fast", "claude-opus-4-7-fast"),
@@ -1107,6 +1993,48 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("anthropic/claude-3.5-sonnet", "claude-3-5-sonnet"),
     ("claude-3.5-haiku", "claude-3-5-haiku"),
 ]
+
+
+CLAUDE_MYTHOS_5_2_NON_MATCHES = [
+    ("claude-mythos-5-2", "claude-mythos-5-1"),
+    ("claude-mythos-5-2", "claude-mythos-5-2-fast"),
+    # Bedrock bills the in-region id at 8.8 / 44, not the row's 8 / 40.
+    ("claude-mythos-5-2", "anthropic.claude-mythos-5-2"),
+]
+
+
+class TestClaude3OpusPublishedPrices:
+    """Assert the rates Anthropic published for Claude 3 Opus
+    (https://www.anthropic.com/news/claude-3-family and
+    https://www.anthropic.com/news/prompt-caching). The 1-hour cache write is 2x input."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "claude-3-opus")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-05)  # $15 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-05)  # $75 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-06)  # $1.50 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1.875e-05)  # $18.75 / 1M tokens
+        assert entry["prices"]["cacheWrite1h"] == pytest.approx(3e-05)  # $30 / 1M tokens
+
+
+class TestClaudeMythos52PublishedPrices:
+    """Assert the provider-published rates directly
+    (https://platform.claude.com/docs/en/about-claude/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "claude-mythos-5-2")
+        assert entry["prices"]["input"] == pytest.approx(8e-06)  # $8 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-05)  # $40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.20 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheWrite1h"] == pytest.approx(1.6e-05)  # $16 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_MYTHOS_5_2_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 class TestClaudeFastAndDotNotationIds:
@@ -1148,6 +2076,26 @@ class TestClaudeFastAndDotNotationIds:
     def test_opus_4_6_has_no_fast_card(self, real_cache):
         # Opus 4.6 fast bills standard upstream; a 4.6 fast entry would over-charge.
         assert all(e["model_name"] != "claude-opus-4-6-fast" for e in real_cache)
+
+
+# (pattern owner, id it must not absorb): the next Mythos version, and the Bedrock
+# regional profiles AWS bills 10% over the global rate.
+CLAUDE_MYTHOS_5_1_NON_MATCHES = [
+    ("claude-mythos-5-1", "claude-mythos-5"),
+    ("claude-mythos-5-1", "claude-mythos-5-2"),
+    ("claude-mythos-5-1", "claude-mythos-5-1-fast"),
+    ("claude-mythos-5-1", "us.anthropic.claude-mythos-5-1"),
+    ("claude-mythos-5-1", "anthropic.claude-mythos-5-1"),
+]
+
+
+class TestClaudeMythos51Ids:
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_MYTHOS_5_1_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 # ---------------------------------------------------------------------------

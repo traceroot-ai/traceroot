@@ -77,6 +77,12 @@ export interface LLMModelDef {
   outputCostPer1M?: number;
   /** Override the provider-level apiProtocol for this specific model */
   apiProtocol?: string;
+  /**
+   * Makes the entry a detector-only decision model: the API model it calls on
+   * the adapter's decision endpoint, and the identity it is priced and traced
+   * under. Read into DECISION_MODEL_ALIASES.
+   */
+  decisionModel?: string;
 }
 
 // ──────────────────────────────────────────────
@@ -127,6 +133,7 @@ export const SYSTEM_MODELS: {
     // zero-data-retention configurations). They are available exclusively via BYOK
     // (ADAPTER_MODELS.anthropic).
     models: [
+      { id: "claude-opus-5-5", label: "claude-opus-5-5", requiresExplicitSource: true },
       { id: "claude-opus-4-8", label: "claude-opus-4-8" },
       { id: "claude-opus-4-7", label: "claude-opus-4-7" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
@@ -192,11 +199,20 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
+    { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
+    { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
+    { id: "gpt-6.1-sol-healthcare", label: "gpt-6.1-sol-healthcare" },
+    { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
     { id: "gpt-6-astra", label: "gpt-6-astra" },
+    { id: "gpt-6-astra-law", label: "gpt-6-astra-law" },
+    { id: "gpt-6-astra-healthcare", label: "gpt-6-astra-healthcare" },
     { id: "gpt-6-sol", label: "gpt-6-sol" },
     { id: "gpt-6-luna", label: "gpt-6-luna" },
+    // Detector-only: gpt-6-luna on the Decisions API.
+    { id: "gpt-6-luna-decisions", label: "gpt-6-luna-decisions", decisionModel: "gpt-6-luna" },
     { id: "gpt-5.6-sol", label: "gpt-5.6-sol" },
     { id: "gpt-5.6-terra", label: "gpt-5.6-terra" },
     { id: "gpt-5.6-luna", label: "gpt-5.6-luna" },
@@ -209,6 +225,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gpt-5.2", label: "gpt-5.2" },
     { id: "gpt-5.2-pro", label: "gpt-5.2-pro" },
     { id: "gpt-5", label: "gpt-5" },
+    { id: "gpt-5-search-api", label: "gpt-5-search-api" },
     { id: "gpt-5-mini", label: "gpt-5-mini" },
     // See the o-series note on SYSTEM_MODELS.
     { id: "o3", label: "o3", apiProtocol: "openai-completions" },
@@ -232,12 +249,16 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   google: [
     { id: "gemini-3.8-flash", label: "gemini-3.8-flash" },
     { id: "gemini-4-argon", label: "gemini-4-argon" },
+    { id: "gemini-4-carbon", label: "gemini-4-carbon" },
+    { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+    { id: "gemini-4-neon", label: "gemini-4-neon" },
     { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
     { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },
     { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite" },
     { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite" },
     { id: "gemini-3.1-pro-preview", label: "gemini-3.1-pro-preview" },
     { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview" },
+    { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
   ],
@@ -277,9 +298,12 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "glm-4.7-flashx", label: "glm-4.7-flashx" },
     { id: "glm-4.6", label: "glm-4.6" },
     { id: "glm-4.5", label: "glm-4.5" },
+    { id: "glm-4.5-x", label: "glm-4.5-x" },
+    { id: "glm-4.5v", label: "glm-4.5v" },
     { id: "glm-4.5-air", label: "glm-4.5-air" },
     { id: "glm-4.5-airx", label: "glm-4.5-airx" },
     { id: "glm-4.5-flash", label: "glm-4.5-flash" },
+    { id: "glm-4-32b-0414-128k", label: "glm-4-32b-0414-128k" },
   ],
   typesafe: [
     { id: "jev-1.13.0", label: "jev-1.13.0" },
@@ -407,11 +431,40 @@ export function isDecisionAdapter(adapter: string | null | undefined): boolean {
   return adapter === LLMAdapter.TYPESAFE;
 }
 
-const decisionModelIds = new Set<string>(
-  Object.entries(ADAPTER_MODELS)
+/**
+ * Detector-only catalog ids for decision models served by a chat adapter,
+ * read from the catalog entries that set `decisionModel`, so the two can't
+ * drift. The id is what a detector stores and the picker shows; `model` is the
+ * API model it calls, and the identity it is priced and traced under.
+ * gpt-6-luna itself stays a chat model (and the default chat judge), so the
+ * Decisions API needs an id of its own.
+ */
+export const DECISION_MODEL_ALIASES: Readonly<
+  Record<string, { adapter: LLMAdapter; model: string }>
+> = Object.fromEntries(
+  Object.entries(ADAPTER_MODELS).flatMap(([adapter, models]) =>
+    (models ?? []).flatMap((m) =>
+      m.decisionModel
+        ? [[m.id, { adapter: adapter as LLMAdapter, model: m.decisionModel }] as const]
+        : [],
+    ),
+  ),
+);
+
+/** The alias entry for a detector-only decision model id, or null. */
+export function decisionModelAlias(
+  modelId: string | null | undefined,
+): { adapter: LLMAdapter; model: string } | null {
+  if (!modelId || !Object.hasOwn(DECISION_MODEL_ALIASES, modelId)) return null;
+  return DECISION_MODEL_ALIASES[modelId];
+}
+
+const decisionModelIds = new Set<string>([
+  ...Object.entries(ADAPTER_MODELS)
     .filter(([adapter]) => isDecisionAdapter(adapter))
     .flatMap(([, models]) => models.map((m) => m.id)),
-);
+  ...Object.keys(DECISION_MODEL_ALIASES),
+]);
 
 export function isDecisionModelId(modelId: string): boolean {
   return decisionModelIds.has(modelId);
