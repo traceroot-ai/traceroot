@@ -45,11 +45,11 @@ HEADER_LINK = "https://app.traceroot.ai"  # the whole header image is the Log in
 # Images added in this revision. Upload each file in the Resend editor and replace the
 # file name with its URL; "url" and "cid" refuse to build while any is still a file name.
 NEW_ASSETS = {
-    "header": "header-december.png",  # 1120x336, "Log in" top right between the teal shapes, no arrow
-    "github": "icon-github.png",  # 112x112 each, white mark on an ink circle
-    "discord": "icon-discord.png",
-    "linkedin": "icon-linkedin.png",
-    "x": "icon-x.png",
+    "header": f"{R}/ea558151-96bd-45b2-93d1-c6233cc4883d",  # 1120x336, "Log in" top right between the teal shapes, no arrow
+    "github": f"{R}/9cbf9380-3b8a-4785-8ff2-04ebffadf5b5",  # 112x112 each, white mark on an ink circle
+    "discord": f"{R}/13ddff79-cb92-44cc-961d-66fdb09bf7ae",
+    "linkedin": f"{R}/c6731425-9140-4400-a855-866d1ac2184e",
+    "x": f"{R}/53934df7-479c-4b35-9ef8-c9876267f145",
 }
 # The product emails' footer logo (EMAIL_STOCK_LOGOS.wordmark in email-card.ts): the wordmark
 # on a white plate, 572x144, pinned to the commit that added it.
