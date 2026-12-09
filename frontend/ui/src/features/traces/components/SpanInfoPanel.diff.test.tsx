@@ -290,6 +290,37 @@ describe("SpanInfoPanel in diff mode, at the trace root", () => {
   });
 });
 
+describe("SpanInfoPanel on a reconstruction, whose spans carry their values", () => {
+  const plan = node("plan") as Extract<UnionNode, { state: "matched" }>;
+  const carried = { ...plan.candidate, input: '"refund?"', output: null, metadata: null };
+
+  it("asks for nothing stored for the reconstructed side of a diff", () => {
+    renderPanel(
+      { type: "span", span: carried },
+      {
+        node: { ...plan, candidate: carried },
+        reconstructed: { baseline: false, candidate: true },
+      },
+    );
+    expect(new Set(io.calls)).toEqual(new Set(["tb/b1"]));
+    expect(box("Input").textContent).toContain("refund?");
+    expect(box("Output").textContent).toContain("No output");
+  });
+
+  it("asks for nothing without a diff either", () => {
+    render(
+      <SpanInfoPanel
+        projectId="p1"
+        trace={CANDIDATE}
+        selection={{ type: "span", span: carried }}
+        isEvalShaped
+      />,
+    );
+    expect(io.calls).toEqual([]);
+    expect(box("Input").textContent).toContain("refund?");
+  });
+});
+
 describe("SpanInfoPanel in diff mode with image references", () => {
   const HASH = "1".repeat(64);
   const REF = `traceroot-attachment://v1/sha256/${HASH}?bytes=68&mime=image/png`;
@@ -314,20 +345,32 @@ describe("SpanInfoPanel in diff mode with image references", () => {
   });
 
   it("keeps references as text on a side that is a reconstruction", () => {
-    // A reconstruction has no stored spans to load an image through.
+    // A reconstruction has no stored spans to load an image through: its spans carry their
+    // values, the reference among them.
+    const search = { ...shown(node("web_search")), input: REF };
     renderPanel(
-      { type: "span", span: shown(node("web_search")) },
-      { measured: false, reconstructed: { baseline: true, candidate: false } },
+      { type: "span", span: search },
+      {
+        node: { ...node("web_search"), baseline: search } as UnionNode,
+        measured: false,
+        reconstructed: { baseline: true, candidate: false },
+      },
     );
     expect(image()).toBeNull();
     expect(box("Input").textContent).toContain(REF);
     cleanup();
 
+    const answer = { ...shown(node("answer")), input: REF };
     renderPanel(
-      { type: "span", span: shown(node("answer")) },
-      { measured: false, reconstructed: { baseline: false, candidate: true } },
+      { type: "span", span: answer },
+      {
+        node: { ...node("answer"), candidate: answer } as UnionNode,
+        measured: false,
+        reconstructed: { baseline: false, candidate: true },
+      },
     );
     expect(image()).toBeNull();
+    expect(box("Input").textContent).toContain(REF);
     cleanup();
 
     // The other side's images still load when only one side is a reconstruction.
@@ -435,6 +478,93 @@ describe("SpanInfoPanel in diff mode, a span whose status changed", () => {
     ]);
     renderPair(baseline, candidate, "c0");
     expect(chip("status")!.textContent).toBe("Status:OK → ERROR");
+  });
+});
+
+describe("SpanInfoPanel in diff mode, a span that never arrived", () => {
+  const failed = node("plan").baseline!;
+  const placeholderOf = (span: Span): Span => ({
+    ...span,
+    status: SpanStatus.OK,
+    model_name: null,
+    pending: true,
+  });
+
+  it("gives a placeholder no status or model change, whichever side it is on", () => {
+    const base = node("plan") as Extract<UnionNode, { state: "matched" }>;
+    const error = { status: SpanStatus.ERROR };
+    const missing = placeholderOf(base.candidate);
+    const { unmount } = renderPanel(
+      { type: "span", span: missing },
+      { node: { ...base, baseline: { ...failed, ...error }, candidate: missing } },
+    );
+    expect(chip("status")).toBeNull();
+    expect(chip("model")).toBeNull();
+    unmount();
+
+    const arrived = { ...base.candidate, ...error };
+    renderPanel(
+      { type: "span", span: arrived },
+      { node: { ...base, baseline: placeholderOf(failed), candidate: arrived } },
+    );
+    expect(chip("status")).toBeNull();
+    expect(chip("model")!.textContent).toBe("gpt-5");
+    // The span that did arrive still says it failed.
+    expect(screen.getByText("ERROR")).not.toBeNull();
+  });
+});
+
+describe("SpanInfoPanel in diff mode, figures", () => {
+  const plan = node("plan") as Extract<UnionNode, { state: "matched" }>;
+  const show = (over: Partial<typeof plan>) =>
+    renderPanel({ type: "span", span: plan.candidate }, { node: { ...plan, ...over } });
+
+  it("shows a judge's change without colouring it, as the tree does", () => {
+    show({ evaluator: true });
+    for (const change of [
+      within(chip("latency")!).getByText("+200ms"),
+      within(chip("tokens")!).getByText("+50"),
+    ]) {
+      expect(change.className).toContain("text-muted-foreground");
+      expect(change.className).not.toMatch(/danger|success/);
+    }
+  });
+
+  it("reads a recorded cost of 0 as $0 and an unknown one as —", () => {
+    const { unmount } = show({
+      metrics: { ...plan.metrics, cost: { baseline: 0, candidate: 0.02 } },
+    });
+    expect(chip("cost")!.textContent).toBe("$0 → $0.0200+$0.0200");
+    unmount();
+    show({ metrics: { ...plan.metrics, cost: { baseline: null, candidate: 0 } } });
+    expect(chip("cost")!.textContent).toBe("— → $0");
+  });
+
+  it("shows no change between costs a float's noise apart", () => {
+    show({ metrics: { ...plan.metrics, cost: { baseline: 0.3, candidate: 0.1 + 0.2 } } });
+    expect(chip("cost")!.textContent).toBe("$0.3000 → $0.3000");
+  });
+});
+
+describe("SpanInfoPanel in diff mode with external images", () => {
+  const URL_OUTPUT = JSON.stringify({ image: "https://example.com/chart.png" });
+
+  it("offers a span only one run has the previews any span has", () => {
+    io.byKey.set("tc/c2", { input: URL_OUTPUT, output: URL_OUTPUT, metadata: URL_OUTPUT });
+    const answer = shown(node("answer"));
+    const { unmount } = renderPanel({ type: "span", span: answer });
+    const inDiff = ["Input", "Output", "Metadata"].map(
+      (title) => within(box(title)).queryAllByRole("button", { name: /image/i }).length,
+    );
+    unmount();
+    render(
+      <SpanInfoPanel projectId="p1" trace={CANDIDATE} selection={{ type: "span", span: answer }} />,
+    );
+    const plain = ["Input", "Output", "Metadata"].map(
+      (title) => within(box(title)).queryAllByRole("button", { name: /image/i }).length,
+    );
+    expect(plain[1]).toBeGreaterThan(0);
+    expect(inDiff).toEqual(plain);
   });
 });
 

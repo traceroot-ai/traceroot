@@ -1,14 +1,23 @@
 ---
-title: Automated PR Creation
-description: The traceroot Agent writes fixes and opens pull requests on GitHub
+title: Propose Fixes from Trace Root Causes
+sidebarTitle: Proposed Fixes
+description: "Use the traceroot Agent to investigate a root cause and prepare a minimal diff for your normal review workflow."
 ---
 
-After identifying a root cause, the traceroot Agent writes a fix and opens a pull request on GitHub — linked back to the trace that surfaced the issue. Requires setting up [GitHub Integration](/ai-agent/github-integration).
+After identifying a root cause, the traceroot Agent can edit its sandbox clone and show you a proposed diff. It cannot push a branch or open a GitHub pull request. Apply the diff in your own checkout or coding agent, run your checks, and use your normal pull request workflow. Source access requires [GitHub Integration](/ai-agent/github-integration).
 
-## How It Works
+## How it works
 
-1. **Root cause analysis** — the agent identifies the bug (see [Root Cause Analysis](/ai-agent/root-cause-analysis))
-2. **Write the fix** — modifies the source code in the sandbox
-3. **Open the PR** — pushes a new branch and creates a PR on GitHub for you to review
+1. **Investigate the cause.** The agent examines the failing trace and relevant source (see [Root Cause Analysis](/ai-agent/root-cause-analysis)).
+2. **Check existing fixes.** It checks recent changes and open pull requests. If an existing fix covers the issue, it points you to that fix and explains whether it has merged.
+3. **Prepare a minimal change.** When needed, it edits the sandbox clone at the recorded commit, checks the diff, and explains the proposed change and any validation it ran.
+4. **Review and ship.** You apply the diff, test it in your environment, and create and merge a pull request through your usual review process.
+5. **Verify the result.** Watch the [signal](/signals/introduction), or run an [evaluation](/evals/introduction) with the failing cases. A resolved signal reopens if a new trace shows the issue again.
 
-The agent never pushes directly to main.
+## Access
+
+The agent uses read-only, repository-scoped GitHub access. Authenticated cloning happens in a private worker; only the repository and Git metadata are copied into the conversation sandbox. GitHub history tools run on the agent host. See [GitHub Integration](/ai-agent/github-integration#permissions) for installation permissions and clone limits.
+
+## Ask for a proposed fix
+
+After an investigation, ask the agent to propose a minimal fix and show the diff, or open a signal's analysis with **Open in agent** and ask there. Treat the result as a proposal: review it and verify it against your current code before applying it.

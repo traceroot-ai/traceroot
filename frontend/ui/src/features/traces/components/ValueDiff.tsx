@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { diffLinesDetailed, markChangedWords, type DiffLine } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
@@ -212,7 +213,9 @@ export function ValueDiff({
     [before.text, after.text].some((t) => t !== null && t.length > previewChars);
   const note = diff?.truncated
     ? `These ${pluralName(valueName)} are too long to compare line by line.`
-    : cut &&
+    : // The values differ, but not in the parts shown.
+      cut &&
+        diff?.lines.some((line) => line.type !== "context") &&
         before.text !== null &&
         after.text !== null &&
         before.text.slice(0, previewChars) === after.text.slice(0, previewChars)
@@ -256,6 +259,42 @@ export function ValueDiff({
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// A prompt, a tool result or an output can run to megabytes; this much of each value is drawn
+// until asked for the rest.
+const PREVIEW_CHARS = 20_000;
+
+/** `ValueDiff` for values of any length: a long one shows its start until asked for in full.
+ *  The whole values are still compared. Key it by what it compares, so the next pair starts
+ *  from its preview. */
+export function LongValueDiff(props: Omit<React.ComponentProps<typeof ValueDiff>, "previewChars">) {
+  const [full, setFull] = React.useState(false);
+  const { before, after } = props;
+  const long = [before.text, after.text].some((t) => (t?.length ?? 0) > PREVIEW_CHARS);
+  return (
+    <div className="space-y-2">
+      {long && (
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <span>
+            {full
+              ? "Showing each value in full."
+              : `Showing the first ${PREVIEW_CHARS.toLocaleString("en-US")} characters of each value.`}
+          </span>
+          {/* One button for both states, so focus stays on it when it toggles. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-[12px]"
+            onClick={() => setFull((v) => !v)}
+          >
+            {full ? "Show less" : "Show full"}
+          </Button>
+        </div>
+      )}
+      <ValueDiff {...props} previewChars={full ? undefined : PREVIEW_CHARS} />
     </div>
   );
 }

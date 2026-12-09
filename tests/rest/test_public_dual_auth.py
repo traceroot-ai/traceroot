@@ -27,6 +27,7 @@ from rest.routers.public.jwks_cache import JwksCache
 
 BASE_URL = "http://localhost:3000"
 JWKS_URL = f"{BASE_URL}/api/auth/jwks"
+LIVE_URL = f"{BASE_URL}/api/internal/validate-session-live"
 _JWT_KID = "kid-dual-1"
 
 USER_HEADER = {"Authorization": "Bearer user-session-token"}
@@ -78,13 +79,30 @@ def test_user_token_with_project_id_reads_like_key_path(monkeypatch):
     assert reader.list_traces.call_args.kwargs["project_id"] == "proj-A"
 
 
+@respx.mock
 def test_user_token_without_project_id_is_400_naming_list_projects():
     """A user credential is only meaningful scoped to a project: absent
     project_id is a 400 that points the caller at list_projects."""
+    respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+        return_value=Response(200, json={"valid": True, "userId": "u1"})
+    )
     client = TestClient(app, raise_server_exceptions=False)
     resp = client.get("/api/v1/public/traces", headers=USER_HEADER)
     assert resp.status_code == 400
     assert "list_projects" in resp.json()["detail"]
+
+
+@respx.mock
+def test_unknown_bearer_without_project_id_is_401():
+    """A bearer no validator accepts (here an opaque value that is neither a key
+    nor a live session) is a 401, so a client signs in again rather than being
+    told to pick a project."""
+    respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+        return_value=Response(401, json={"valid": False, "error": "Invalid token"})
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get("/api/v1/public/traces", headers={"Authorization": "Bearer opaque123"})
+    assert resp.status_code == 401
 
 
 @respx.mock
@@ -161,7 +179,8 @@ def _install_jwt_signer(monkeypatch):
     jwk = OKPAlgorithm.to_jwk(priv.public_key(), as_dict=True)
     jwk.update(kid=_JWT_KID, alg="EdDSA", use="sig")
     respx.get(JWKS_URL).mock(return_value=Response(200, json={"keys": [jwk]}))
-    monkeypatch.setattr(deps, "get_jwks_cache", lambda: JwksCache(JWKS_URL))
+    cache = JwksCache(JWKS_URL)
+    monkeypatch.setattr(deps, "get_jwks_cache", lambda: cache)
     return priv
 
 
@@ -184,12 +203,10 @@ def _mint_jwt(priv, *, sub="u1", sid="sess-1"):
 
 
 @respx.mock
-def test_cli_access_jwt_reads_like_key_path(monkeypatch):
-    """A CLI access JWT + ?project_id verifies offline against the JWKS, resolves
-    the project via user-project-access, and reads the same body shape as the key
-    and session paths — proving the JWT branch is wired end-to-end through the
-    route, not just the dependency."""
+def test_cli_access_jwt_reads_until_session_revoked(monkeypatch):
+    """Project reads recheck the same signed JWT's session on every request."""
     priv = _install_jwt_signer(monkeypatch)
+    live = respx.post(LIVE_URL).mock(return_value=Response(200, json={"live": True}))
     respx.post(f"{BASE_URL}/api/internal/user-project-access").mock(
         return_value=Response(
             200,
@@ -214,6 +231,17 @@ def test_cli_access_jwt_reads_like_key_path(monkeypatch):
     assert resp.json() == EMPTY_LIST
     # The read is scoped to the project the JWT's user was granted, not a client value.
     assert reader.list_traces.call_args.kwargs["project_id"] == "proj-A"
+    live.mock(return_value=Response(200, json={"live": False}))
+
+    rejected = TestClient(app).get(
+        "/api/v1/public/traces?project_id=proj-A",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert rejected.status_code == 401
+    assert rejected.json() == {"detail": "Session revoked or expired"}
+    assert reader.list_traces.call_count == 1
+    assert live.call_count == 2
 
 
 def _stub_detector_reader(monkeypatch) -> MagicMock:

@@ -1,6 +1,5 @@
 import { Worker, DelayedError, type Job } from "bullmq";
-import { createHash } from "crypto";
-import { prisma, PlanType, calculateCost } from "@traceroot/core";
+import { prisma, PlanType, priceReportedCall, type ReportedCall } from "@traceroot/core";
 import type { DetectorRunJob, DetectorRunResult } from "../queues/detector-run-queue.js";
 import {
   DETECTOR_RUN_QUEUE,
@@ -10,6 +9,7 @@ import {
 import { runDetectionForTrace, SAFETY_TRUNCATE_CHARS } from "../detection/sandbox-eval.js";
 import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
+import { hash32, hashToUuid } from "../detection/ids.js";
 import { downloadSpansJsonl } from "../detection/spans-download.js";
 import { withSelfTrace } from "../detection/self-trace-emitter.js";
 import { boundedJson } from "../detection/traced-complete.js";
@@ -37,16 +37,6 @@ async function fetchTimeSinceLastSpanMs(projectId: string, traceId: string): Pro
   }
   const body = (await response.json()) as { time_since_last_span_ms: number };
   return body.time_since_last_span_ms;
-}
-
-/** Hash a string to 32 lowercase hex chars (first 128 bits of sha256). */
-function hash32(input: string): string {
-  return createHash("sha256").update(input).digest("hex").slice(0, 32);
-}
-
-/** Hash a string to a uuid-shaped id (first 128 bits of sha256, 8-4-4-4-12). */
-function hashToUuid(input: string): string {
-  return hash32(input).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 /**
@@ -98,24 +88,25 @@ export interface ScanUsage {
   inferenceSource: "system" | "byok";
   inferenceModel: string | null;
   inferenceProvider: string | null;
+  /** See EvalResult.skipCostFallback. */
+  skipCostFallback?: boolean;
+  /** One entry per attempt. Zero-cost calls are priced here, not as a sum. */
+  inferenceCalls: ReportedCall[];
 }
 
 async function detectorInferenceCost(usage: ScanUsage): Promise<number> {
-  if (
-    usage.inferenceCost > 0 ||
-    !usage.inferenceModel ||
-    usage.inferenceInputTokens + usage.inferenceOutputTokens <= 0
-  ) {
+  // Decisions bills output at zero. Re-pricing those counts from the catalogue
+  // would charge output the list rate. A skipped fallback keeps the eval's cost.
+  if (usage.skipCostFallback || !usage.inferenceModel || !usage.inferenceCalls?.length) {
     return usage.inferenceCost;
   }
 
   try {
-    const fallback = await calculateCost(
-      usage.inferenceModel,
-      usage.inferenceInputTokens,
-      usage.inferenceOutputTokens,
-    );
-    return fallback > 0 ? fallback : usage.inferenceCost;
+    let total = 0;
+    for (const call of usage.inferenceCalls) {
+      total += await priceReportedCall(usage.inferenceModel, call);
+    }
+    return total;
   } catch (err) {
     console.error(
       `[Detector] Failed to calculate local pricing fallback for model ${usage.inferenceModel}:`,
@@ -268,6 +259,8 @@ async function runSingleDetector(params: {
     inferenceSource: result.inferenceSource,
     inferenceModel: result.inferenceModel,
     inferenceProvider: result.inferenceProvider,
+    skipCostFallback: result.skipCostFallback,
+    inferenceCalls: result.inferenceCalls ?? [],
   };
 
   if (!result.identified) {
@@ -336,7 +329,9 @@ export async function processTrace(
         }).catch((err) => console.error("[Detector] Failed to write run:", err)),
       ),
     );
-    return;
+    // No detector has run yet. Let BullMQ retry transient download failures;
+    // terminal HTTP errors are UnrecoverableError and consume no more attempts.
+    throw e;
   }
 
   await evaluateTrace(traceId, projectId, detectorIds, spansJsonl, saveResult);

@@ -9,7 +9,7 @@ import { GROUP_EDGE, INPUT_COLUMN, PINNED_FILL, RunStack, TextValue } from "./ce
 import { isShown, type DisplayPrefs } from "./display";
 import {
   expectedKeyOf,
-  inputKeyOf,
+  shownInputKeyOf,
   type CaseRow,
   type PairComparison,
   type RunBundle,
@@ -78,18 +78,16 @@ export const CaseGroup = React.memo(function CaseGroup({
     const keys = new Set(present.map(sameOn));
     return keys.size <= 1 ? get(present[0]) : undefined;
   };
-  // Input collapses on the ALIGNING key, not the raw text: rows aligned across datasets
-  // by `canonicalInputKey` (differing JSON key order, or legacy plaintext vs JSON-encoded)
-  // are the "same input" and render once, while genuinely edited same-dataset inputs stay
-  // split by run. The model already worked each result's key out while aligning. Expected
-  // collapses on the text the trace panel shows, so the two never disagree on it.
-  const collapsedInput = collapsed((r) => r.input, inputKeyOf);
+  // Neither collapses on the raw text: one value written two ways (another JSON key order, or
+  // plain text against JSON) renders once. Inputs edited in the same dataset stay split by
+  // run, and so do two that line up but show different long ids. The trace panel
+  // decides both the same way, so the two never disagree.
+  const collapsedInput = collapsed((r) => r.input, shownInputKeyOf);
   const collapsedExpected = collapsed((r) => r.expectedOutput, expectedKeyOf);
 
   // Input or Expected when the runs differ on it: each run's own, marked with its run.
   const split = (get: (r: ResultRow) => string | null) => (
     <RunStack
-      tooltipped
       values={ordered.flatMap((b) => {
         const r = row.byRun.get(b.run.id);
         if (!r) return [];

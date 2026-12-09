@@ -6,6 +6,7 @@ import {
   encodeEditedText,
   canonicalJson,
   canonicalInputKey,
+  losesDigits,
 } from "./json-value";
 
 // The canonical public representation: encode-on-write, decode-on-read must round-trip
@@ -200,6 +201,23 @@ describe("canonicalInputKey (cross-dataset input alignment)", () => {
     );
   });
 
+  it("keeps text inputs that are long numbers apart, and aligns each with its encoded string", () => {
+    // Both round to the same double, so decoding them would compare two different orders.
+    const [a, b] = ["12345678901234567890", "12345678901234567891"];
+    expect(canonicalInputKey(a)).not.toBe(canonicalInputKey(b));
+    expect(canonicalInputKey(a)).toBe(canonicalInputKey(encodeJsonValue(a)));
+    expect(canonicalInputKey(` ${a}\n`)).toBe(canonicalInputKey(a));
+  });
+
+  it("reads one number written two ways as one input", () => {
+    // Python writes a whole float as 1000.0, JavaScript as 1000.
+    expect(canonicalInputKey("1000.0")).toBe(canonicalInputKey("1000"));
+    // A dataset stores a long number inside an object as its double.
+    expect(canonicalInputKey('{"id":1234567890123456789}')).toBe(
+      canonicalInputKey('{"id":1.2345678901234568e+18}'),
+    );
+  });
+
   it("keys an input nested deeper than the call stack allows", () => {
     // Stored inputs are capped in length, not in depth, and the comparison page keys every
     // result's input, so a deeply nested one must still line up rather than break the page.
@@ -207,5 +225,34 @@ describe("canonicalInputKey (cross-dataset input alignment)", () => {
     const stored = '{"b":1,"a":'.repeat(depth) + "0" + "}".repeat(depth);
     const reordered = '{"a":'.repeat(depth) + "0" + ',"b":1}'.repeat(depth);
     expect(canonicalInputKey(stored)).toBe(canonicalInputKey(reordered));
+  });
+});
+
+describe("losesDigits", () => {
+  it.each([
+    "0",
+    "-0",
+    "0.0",
+    "1.50",
+    "15e-1",
+    "1e-07",
+    "1e+16",
+    "0.30000000000000004",
+    "9007199254740992",
+  ])("reads %s exactly", (token) => expect(losesDigits(token)).toBe(false));
+
+  it.each([
+    "9007199254740993",
+    "-12345678901234567890",
+    "0.12345678901234567890",
+    "1e999",
+    "1e-999",
+  ])("changes %s", (token) => expect(losesDigits(token)).toBe(true));
+
+  it("stays quick on a number as long as a stored value can be", () => {
+    const token = `1${"0".repeat(1_000_000)}1`;
+    const started = performance.now();
+    expect(losesDigits(`0.${token}`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

@@ -22,11 +22,12 @@ export interface UsageSide {
   traceLoading: boolean;
 }
 
-/** What a result's trace says it used. A result that reported no trace has unknown usage,
- *  not usage still on its way. */
-function usageOf(side: Pick<UsageSide, "result" | "trace">): TraceUsage {
+/** What a result's trace says it used. With no spans to read, its usage is on its way only
+ *  while the trace loads; otherwise (no trace reported, or one that is missing or failed to
+ *  load) it is unknown. */
+function usageOf(side: Pick<UsageSide, "trace" | "traceLoading">): TraceUsage {
   const usage = attributeTraceUsage(side.trace?.spans);
-  return side.result && !side.result.traceId ? { ...usage, state: "unknown" } : usage;
+  return usage.state === "pending" && !side.traceLoading ? { ...usage, state: "unknown" } : usage;
 }
 
 /** One side's figure: a number, null when unknown, or "loading" while its trace loads. */

@@ -16,7 +16,7 @@ surface would let anyone reach the rules with just a caller-supplied
 exempt by definition.
 """
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from rest.routers.alert_read_common import get_alert_detail, list_alerts_page
 from rest.routers.internal import verify_internal_secret
@@ -43,6 +43,8 @@ async def list_alerts(
 
 
 @router.get("/{alert_id}", response_model=AlertDetail)
-async def get_alert(project_id: str, alert_id: str) -> AlertDetail:
+async def get_alert(
+    project_id: str, alert_id: str, x_user_id: str | None = Header(None)
+) -> AlertDetail:
     """Get one alert with its full rule."""
-    return await get_alert_detail(project_id, alert_id)
+    return await get_alert_detail(project_id, alert_id, x_user_id)

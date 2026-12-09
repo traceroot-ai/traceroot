@@ -2,10 +2,11 @@
 /**
  * A comparison case opens in the trace panel on the candidate's real trace, in diff mode
  * against the baseline's, the two drawn as one tree. A result that reported no trace is
- * rebuilt from the result, as run detail does; a trace still being ingested waits with a
- * retry; a run with no result says so. Only the open case's two traces are fetched. The
- * case's root carries its usage on both runs: latency, cost and the task's tokens with the
- * change, "—" for anything unknown, and each side's breakdown folded away.
+ * rebuilt from the result, as run detail does, and so is one whose trace can't be found
+ * (expired, or not ingested yet), with a way to check again; any other failure says why,
+ * above the case; a run with no result says so. Only the open case's two traces are
+ * fetched. The case's root carries its usage on both runs: latency, cost and the task's
+ * tokens with the change, "—" for anything unknown, and each side's breakdown folded away.
  */
 import * as React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -13,6 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpanKind, SpanStatus } from "@traceroot/core";
 import type { Span, SpanIO, TraceDetail } from "@/types/api";
+import { ApiError } from "@/lib/api/errors";
 import { fixtureResult, fixtureRun } from "./compare/__tests__/paired-fixture";
 import type { RunBundle } from "./compare/model";
 import type { InspectedCase } from "./compare/inspector/use-case-inspector";
@@ -22,11 +24,13 @@ vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null
 const hooks = vi.hoisted(() => ({ useEvaluationRunDetails: vi.fn() }));
 vi.mock("./hooks", () => hooks);
 
-/** Each stored trace by id (one missing here is still being ingested: its fetch fails),
- *  and each span's I/O by "traceId/spanId". */
+/** Each stored trace by id (one missing here can't be found: its fetch fails with
+ *  `notFound`, or with its own error in `errors`), and each span's I/O by "traceId/spanId". */
 const traces = vi.hoisted(() => ({
   byId: new Map<string, unknown>(),
   io: new Map<string, unknown>(),
+  errors: new Map<string, unknown>(),
+  notFound: undefined as unknown,
   useTrace: vi.fn(),
   refetch: vi.fn(),
 }));
@@ -46,7 +50,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   getTrace: async (_p: string, traceId: string) => {
     const trace = traces.byId.get(traceId);
-    if (!trace) throw new Error("not ingested yet");
+    if (!trace) throw traces.errors.get(traceId) ?? traces.notFound;
     return trace;
   },
 }));
@@ -203,15 +207,21 @@ beforeEach(() => {
     ["trace-b1/ba", { input: '"Reset SSO"', output: '"Open Settings, then SSO."' }],
     ["trace-c1/ca", { input: '"Reset SSO"', output: '"Open Settings, then SSO, then Reset."' }],
   ]);
+  traces.errors = new Map();
+  traces.notFound = new ApiError(404, "Trace not found");
   traces.useTrace.mockReset();
   traces.refetch.mockReset();
   traces.useTrace.mockImplementation((_p: string, traceId: string, enabled: boolean) => {
     const data = enabled ? traces.byId.get(traceId) : undefined;
+    const error = enabled && !data ? (traces.errors.get(traceId) ?? traces.notFound) : null;
     return {
       data,
+      error,
+      isPending: false,
       isLoading: false,
       isFetching: false,
-      isError: enabled && !data,
+      isError: !!error,
+      errorUpdateCount: error ? 1 : 0,
       refetch: traces.refetch,
     };
   });
@@ -265,6 +275,14 @@ const treeRows = () =>
     .filter((r) => r.querySelector("[data-span-name]"))
     .map((r) => [r.dataset.diffState, r.querySelector("[data-span-name]")!.textContent]);
 const divergence = () => inspector().querySelector("[data-diff-summary]")?.textContent;
+/** The plan's retention gate refusing a trace, as the API answers it. */
+const retentionError = () =>
+  new ApiError(403, {
+    message: "Data outside retention window",
+    retention_days: 15,
+    cutoff: "2026-11-20T00:00:00",
+    plan: "free",
+  });
 /** Wait for the panel to draw the candidate's trace, which it fetches itself. */
 const traceShown = () => waitFor(() => expect(treeRows().length).toBeGreaterThan(0));
 
@@ -353,13 +371,28 @@ describe("A comparison case in the trace panel", () => {
     expect(treeRows().map(([, name]) => name)).toContain("task");
   });
 
-  it("waits, with a retry, for a trace that hasn't been ingested yet", () => {
+  it("rebuilds a trace that can't be found, as run detail does, and checks for it again", () => {
     open("refund");
-    expect(within(inspector()).getByText("Trace is still being ingested")).toBeTruthy();
-    fireEvent.click(within(inspector()).getByRole("button", { name: "Retry" }));
+    expect(
+      within(inspector()).getByText(
+        "Reconstructed — this result's trace has expired or isn't ingested yet",
+      ),
+    ).toBeTruthy();
+    expect(treeRows().map(([, name]) => name)).toContain("task");
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Try again" }));
     expect(traces.refetch).toHaveBeenCalled();
     // The case is still shown below the notice.
     expect(within(inspector()).getByRole("region", { name: "Output" })).toBeTruthy();
+  });
+
+  it("leaves any other failure to the trace viewer, which says why", async () => {
+    traces.errors.set("trace-c2", retentionError());
+    open("refund");
+    expect(
+      await within(inspector()).findByText("This trace is outside your retention window"),
+    ).toBeTruthy();
+    expect(within(inspector()).queryByText(/^Reconstructed/)).toBeNull();
+    expect(within(inspector()).queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("says so when the candidate has no result", () => {
@@ -370,10 +403,39 @@ describe("A comparison case in the trace panel", () => {
   });
 
   it("says why there is no baseline trace to compare with", async () => {
-    // The baseline of `refund` reported no trace either, so it is rebuilt; swapped, the
-    // candidate's trace still being ingested is the baseline's.
+    // The baseline of `refund` reported no trace, so it is rebuilt; swapped, the candidate's
+    // trace that can't be found is the baseline's.
     withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
-    expect(divergence()).toBe("#2's trace is still being ingested");
+    expect(divergence()).toBe("#2's trace has expired or isn't ingested yet");
+  });
+
+  it.each([
+    ["can't be found", undefined, "#2's trace has expired or isn't ingested yet"],
+    ["failed to load", new ApiError(500, "boom"), "Couldn't load #2's trace"],
+  ])("checks again for a baseline's trace that %s", (_, error, reason) => {
+    if (error) traces.errors.set("trace-c2", error);
+    withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
+    expect(divergence()).toBe(reason);
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Try again: #2's trace" }));
+    expect(traces.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a failed trace whose error is a new object each time it is asked", () => {
+    const useTrace = traces.useTrace.getMockImplementation()!;
+    traces.useTrace.mockImplementation((...args: [string, string, boolean]) => {
+      const fetched = useTrace(...args);
+      return args[1] === "trace-c2" ? { ...fetched, error: new ApiError(500, "boom") } : fetched;
+    });
+    withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
+    expect(divergence()).toBe("Couldn't load #2's trace");
+  });
+
+  it("says when the baseline's trace is outside the plan's retention window", () => {
+    traces.errors.set("trace-c2", retentionError());
+    withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
+    expect(divergence()).toBe("#2's trace is outside your retention window");
+    // Trying again can't bring it back.
+    expect(within(inspector()).queryByRole("button", { name: /^Try again/ })).toBeNull();
   });
 
   it("says so when the baseline has no result for the case", () => {
@@ -487,5 +549,21 @@ describe("Comparison case — usage", () => {
       .getAllByText("Task cost")
       .map((label) => label.parentElement?.textContent);
     expect(taskCosts).toEqual(["Task cost$0.0100", "Task cost$0.0200"]);
+  });
+
+  it.each([
+    ["can't be found", () => traces.notFound],
+    ["is outside the retention window", retentionError],
+    ["failed to load", () => new ApiError(500, "Internal error")],
+  ])("reads — in the breakdown when the trace %s, as its chip does", async (_why, error) => {
+    traces.errors.set("trace-c2", error());
+    open("refund");
+    fireEvent.click(await within(inspector()).findByRole("button", { name: "Usage breakdown" }));
+    const usage = within(inspector()).getByRole("region", { name: "Usage breakdown" });
+    expect(within(usage).queryByText("Loading")).toBeNull();
+    const tokens = within(usage)
+      .getAllByText("Tokens")
+      .map((label) => label.parentElement?.textContent);
+    expect(tokens).toContain("Tokens—");
   });
 });

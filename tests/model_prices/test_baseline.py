@@ -791,7 +791,7 @@ def test_track_lists_the_host_rates_and_dash_spellings_a_pr_would_add(run):
     )
     # Slack names the PR; the full report lists what it would add.
     warning = next(b for b in posted[0]["blocks"] if b.get("block_id") == "pr_warnings")
-    assert "#1 would also add problems" in _block_text(warning)
+    assert "|#1> would also add problems" in _block_text(warning)
 
 
 def test_baseline_from_other_catalogs_fails_the_run(run, tmp_path):
