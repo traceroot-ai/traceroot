@@ -6,12 +6,12 @@ import { parseScope } from "@/lib/public-auth";
 
 const validateKeySchema = z.object({
   keyHash: z.string().min(1, "Key hash is required"),
+  // Scopes beyond ingest/admin that the caller enforces; required to admit `read` keys.
+  acceptsScopes: z.array(z.string()).optional(),
 });
 
 // POST /api/internal/validate-api-key
-// Internal endpoint for Python backend to validate access keys
 export async function POST(request: NextRequest) {
-  // Verify internal secret
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ valid: false, error: "Unauthorized" }, { status: 401 });
   }
@@ -31,9 +31,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { keyHash } = result.data;
+  const { keyHash, acceptsScopes } = result.data;
 
-  // Look up access key by hash with workspace billing info
   const accessKey = await prisma.accessKey.findUnique({
     where: { secretHash: keyHash },
     include: {
@@ -59,17 +58,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ valid: false, error: "Invalid API key" }, { status: 200 });
   }
 
-  // Check if project is deleted
   if (accessKey.project.deleteTime) {
     return NextResponse.json({ valid: false, error: "Project has been deleted" }, { status: 200 });
   }
 
-  // Check if key is expired
   if (accessKey.expireTime && accessKey.expireTime < new Date()) {
     return NextResponse.json({ valid: false, error: "API key has expired" }, { status: 200 });
   }
 
-  // Update lastUseTime
+  const scope = parseScope(accessKey.scope);
+
+  // Refuse `read` keys to backends that haven't declared `read` enforcement.
+  if (scope === "read" && !acceptsScopes?.includes("read")) {
+    return NextResponse.json(
+      { valid: false, error: "This API key's scope is not supported by this API version" },
+      { status: 200 },
+    );
+  }
+
   await prisma.accessKey.update({
     where: { id: accessKey.id },
     data: { lastUseTime: new Date() },
@@ -85,20 +91,7 @@ export async function POST(request: NextRequest) {
     workspaceName: accessKey.project.workspace.name,
     keyName: accessKey.name ?? null,
     keyHint: accessKey.keyHint,
-    // Reported so the Python service can enforce scope on its own routes, which
-    // it now does. Narrowed here with `parseScope`, so an unknown stored value
-    // goes out as `ingest`; the Python side narrows it again with `parse_scope`
-    // and refuses an under-scoped key with the same 403 and the same message as
-    // `requireApiKeyProject`, so a caller cannot tell which layer refused it.
-    // Its key-management routes require `admin` and refuse anything less before
-    // forwarding to the routes here, which require the same scope and still
-    // re-validate — two checks, not a relocated one. Every other route it
-    // exposes that accepts an API key at all stays reachable with an `ingest`
-    // one; the rest take a user credential only and refuse a key outright,
-    // before scope is ever consulted. Omitting this field (an older deployment
-    // of this app) is read there as the narrow scope, never as full access, so a
-    // key-management call is refused during a rollout rather than let through.
-    scope: parseScope(accessKey.scope),
+    scope,
     billingPlan,
     ingestionBlocked: accessKey.project.workspace.ingestionBlocked,
     expiresAt: accessKey.expireTime?.toISOString() ?? null,

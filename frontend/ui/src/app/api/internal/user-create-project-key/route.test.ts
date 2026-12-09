@@ -73,17 +73,12 @@ describe("POST /api/internal/user-create-project-key", () => {
     const res = await POST(makeRequest(VALID));
 
     expect(res.status).toBe(401);
-    // "before any lookup" is the claim: an unauthenticated caller must not reach
-    // the database at all, so the project and membership reads are what this
-    // asserts on. Checking only the create would still pass if the secret check
-    // moved below them.
     expect(projectFindUniqueMock).not.toHaveBeenCalled();
     expect(memberFindUniqueMock).not.toHaveBeenCalled();
     expect(keyCreateMock).not.toHaveBeenCalled();
   });
 
   it("mints a key and returns the secret exactly once", async () => {
-    // An admin, because the scope asked for here is the one that requires it.
     memberFindUniqueMock.mockResolvedValue({ role: "ADMIN" });
 
     const res = await POST(makeRequest({ ...VALID, scope: "admin" }));
@@ -93,7 +88,6 @@ describe("POST /api/internal/user-create-project-key", () => {
     expect(body.key).toBe("tr-generated-secret");
     expect(body.hint).toBe("tr-gene");
     expect(body.scope).toBe("admin");
-    // Only the hash is persisted; the secret never is.
     expect(keyCreateMock.mock.calls[0][0].data.secretHash).toBe("hash:tr-generated-secret");
     expect(keyCreateMock.mock.calls[0][0].data).not.toHaveProperty("secret");
   });
@@ -132,9 +126,6 @@ describe("POST /api/internal/user-create-project-key", () => {
   });
 
   it("refuses a member the admin scope", async () => {
-    // The default membership in beforeEach is a plain member. An admin-scoped
-    // key is the key-management credential, and the browser reserves revoking a
-    // key for ADMIN, so this path must not be a way around that role.
     const res = await POST(makeRequest({ ...VALID, scope: "admin" }));
 
     expect(res.status).toBe(403);
@@ -152,12 +143,18 @@ describe("POST /api/internal/user-create-project-key", () => {
   });
 
   it("still lets a member mint an explicit ingest key", async () => {
-    // The gate keys off the scope asked for, not off `scope` being present: a
-    // member's own bootstrap key is what this route exists to mint.
     const res = await POST(makeRequest({ ...VALID, scope: "ingest" }));
 
     expect(res.status).toBe(201);
     expect(keyCreateMock.mock.calls[0][0].data.scope).toBe("ingest");
+  });
+
+  it("lets a member mint a read-only key", async () => {
+    const res = await POST(makeRequest({ ...VALID, scope: "read" }));
+
+    expect(res.status).toBe(201);
+    expect((await res.json()).scope).toBe("read");
+    expect(keyCreateMock.mock.calls[0][0].data.scope).toBe("read");
   });
 
   it("refuses a duplicate key name in the same project", async () => {
