@@ -114,35 +114,38 @@ function isFindingEntry(value: unknown): value is FindingEntry {
  * A detector that ran now and did not trigger, while another triggered, is
  * also retracted: its previous entry is left out, matching the clean run.
  */
-async function mergeFindingEntries(
+async function readFindingEntries(
   projectId: string,
   traceId: string,
-  detectorIds: string[],
-  triggered: TriggeredResult[],
 ): Promise<{ entries: FindingEntry[]; hadFinding: boolean }> {
-  let previous: FindingEntry[] = [];
-  let hadFinding = false;
-  // Fail the job rather than treating the read as empty: an empty fallback
-  // would overwrite the other detectors' entries on the shared finding row.
-  // BullMQ retries transient backend failures with backoff.
+  // Fail before inference rather than treating the read as empty: an empty
+  // fallback would overwrite the other detectors' entries on the shared row.
+  // BullMQ retries the job, but no detector call has run yet.
   const findings = await signalsBackend.traceFindings(projectId, traceId).catch((err: unknown) => {
     console.error(`[Detector] Failed to read existing finding for trace ${traceId}:`, err);
     throw err;
   });
   const row = findings.find((finding) => finding.finding_id === traceFindingId(projectId, traceId));
-  if (row) {
-    hadFinding = true;
-    const parsed: unknown = JSON.parse(row.payload);
-    if (Array.isArray(parsed)) previous = parsed.filter(isFindingEntry);
-  }
+  if (!row) return { entries: [], hadFinding: false };
+  const parsed: unknown = JSON.parse(row.payload);
+  return {
+    entries: Array.isArray(parsed) ? parsed.filter(isFindingEntry) : [],
+    hadFinding: true,
+  };
+}
 
+function mergeFindingEntries(
+  previous: { entries: FindingEntry[]; hadFinding: boolean },
+  detectorIds: string[],
+  triggered: TriggeredResult[],
+): { entries: FindingEntry[]; hadFinding: boolean } {
   const rerun = new Set(detectorIds);
   return {
     entries: [
-      ...previous.filter((entry) => !rerun.has(entry.detectorId)),
+      ...previous.entries.filter((entry) => !rerun.has(entry.detectorId)),
       ...triggered.map(toFindingEntry),
     ],
-    hadFinding,
+    hadFinding: previous.hadFinding,
   };
 }
 
@@ -446,6 +449,14 @@ async function evaluateTrace(
     return;
   }
 
+  // A backfill shares the trace's finding row with the other detectors. Read
+  // that row before any paid evaluation, so an unreadable finding retries the
+  // job without running inference again.
+  if (mergeExistingFinding && detectors.length === 0) return;
+  const previousFinding = mergeExistingFinding
+    ? await readFindingEntries(projectId, traceId)
+    : null;
+
   // Built on first use and shared by this trace's detectors.
   let judgeInput: JudgeInput | undefined;
   const getJudgeInput = () =>
@@ -530,7 +541,11 @@ async function evaluateTrace(
   let findingEntries: FindingEntry[];
   if (mergeExistingFinding) {
     if (evaluatedIds.length === 0) return;
-    const merged = await mergeFindingEntries(projectId, traceId, evaluatedIds, triggered);
+    const merged = mergeFindingEntries(
+      previousFinding ?? { entries: [], hadFinding: false },
+      evaluatedIds,
+      triggered,
+    );
     findingEntries = merged.entries;
     // A clean rerun that retracts the only entry leaves an empty finding. Write
     // it so the old summary goes away, but skip a trace that never had one.
