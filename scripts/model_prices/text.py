@@ -43,8 +43,11 @@ class Section:
     what: str = ""
 
     def count(self, items: list[dict]) -> int:
-        """How many of items the summary counts: rates by model, the rest one each."""
-        return len({item["model"] for item in items}) if self.key == "prices" else len(items)
+        """How many of items the summary counts: rates and long-context rates by model, the
+        rest one each."""
+        if self.key in ("prices", "long_rates"):
+            return len({item["model"] for item in items})
+        return len(items)
 
     def phrase(self, items: list[dict]) -> str:
         """items in the summary's words, e.g. "3 models with prices to check"."""
@@ -54,8 +57,9 @@ class Section:
 def sections(report: dict) -> list[Section]:
     """The report's findings in the order every format shows them. Missing aliases,
     snapshots, realtime and search models follow a base model's price, so they are listed
-    apart from the other missing models and, like long-context rates, not counted."""
-    ids, missing = report["unpriced_ids"], report["missing"]
+    apart from the other missing models and, like rows with no long-context rates, not
+    counted."""
+    ids, missing, long = report["unpriced_ids"], report["missing"], report["long_context"]
     return [
         Section(
             "prices",
@@ -66,6 +70,17 @@ def sections(report: dict) -> list[Section]:
             report["flagged"],
             word="model",
             what="with prices to check",
+        ),
+        Section(
+            "long_rates",
+            "Long-context rates to check",
+            "Our long-context threshold or rate → the catalogs' (rates in USD per 1M tokens), "
+            "where every catalog that lists it differs, a rate by more than 3%, or the "
+            "catalogs list the model with none. Confirm on the provider's page before "
+            "changing a row.",
+            [item for item in long if "field" in item],
+            word="model",
+            what="with long-context rates to check",
         ),
         Section(
             "ids",
@@ -112,9 +127,9 @@ def sections(report: dict) -> list[Section]:
         Section(
             "long_context",
             "Long-context rates",
-            "Models a catalog charges more for above a prompt size. The price file has one "
-            "rate per token type, so longer prompts are recorded at the lower rate.",
-            report["long_context"],
+            "Models a catalog charges more for above a prompt size. Their rows have no "
+            "long-context rates, so longer prompts are recorded at the lower rate.",
+            [item for item in long if "field" not in item],
         ),
     ]
 
@@ -205,12 +220,37 @@ def _amount(per_token: float | None) -> str:
     return f"{whole}.{fraction.ljust(2, '0')}"
 
 
+def _tokens(count: float | None) -> str:
+    """A token count, in thousands when it is a whole number of them, e.g. "272K", or
+    "none" for a count a row leaves out."""
+    if count is None:
+        return "none"
+    if count % 1000 == 0:
+        return f"{int(count) // 1000:,}K"
+    return f"{int(count):,}" if float(count).is_integer() else f"{count:,}"
+
+
 def _catalog_amount(item: dict, amount: Callable[[float | None], str] = _amount) -> str:
     """The catalogs' rate, or the range they span when they disagree with each other,
     each written by amount."""
     values = sorted(item[name] for name in ("litellm", "modelsdev") if item[name] is not None)
+    values = values or [None]
     low, high = amount(values[0]), amount(values[-1])
     return low if low == high else f"{low}-{high}"
+
+
+def _long_values(
+    item: dict, amount: Callable[[float | None], str] = _amount
+) -> tuple[str, str, str]:
+    """A flagged part of a row's longContext as (the part, ours, the catalogs'): the
+    threshold in tokens, or a rate in USD per 1M tokens written by amount. A threshold no
+    catalog lists is "none", and a rate the card leaves out shows what we bill instead."""
+    if item["field"] == "thresholdTokens":
+        return "threshold", _tokens(item["ours"]), _catalog_amount(item, _tokens)
+    ours = amount(item["billed"])
+    if item["ours"] is None:
+        ours = f"none (billed {ours})"
+    return FIELD_LABELS[item["field"]], ours, _catalog_amount(item, amount)
 
 
 def _priced_as(item: dict) -> str:
@@ -313,6 +353,21 @@ def _id_lines(items: list[dict]) -> list[str]:
     ]
 
 
+def _long_rate_lines(items: list[dict]) -> list[str]:
+    """Flagged long-context rates, one line per model, e.g. "• gpt-x: threshold 200K →
+    272K, input 12.00 → 10.00 · #12", with the open PRs that fix any of them."""
+    by_model: dict[str, list[dict]] = {}
+    for item in items:
+        by_model.setdefault(item["model"], []).append(item)
+    lines = []
+    for model, found in by_model.items():
+        parts = [f"{part} {ours} → {theirs}" for part, ours, theirs in map(_long_values, found)]
+        prs = sorted({number for item in found for number in item.get("tracked_by") or []})
+        line = f"• {_escape(model)}: {_escape(', '.join(parts))}"
+        lines.append(f"{line} · {_pr_text(prs)}" if prs else line)
+    return lines
+
+
 def _names(items: list[dict]) -> str:
     """Model names grouped by provider, e.g. "• *openai* (2): gpt-a, gpt-b (#12)"."""
     by_provider: dict[str, list[str]] = {}
@@ -352,6 +407,8 @@ def _section_lines(section: Section, *, tracked: bool, more_in: str | None) -> l
         case "missing" | "variants":
             # Every name appears, one line per provider, so none is cut from the report.
             return [_names(items)]
+        case "long_rates":
+            return _long_rate_lines(items)
         case _:  # long_context
             above = [f"{item['model']} over {item['above'] // 1000}K" for item in items]
             return [_escape(", ".join(above))]

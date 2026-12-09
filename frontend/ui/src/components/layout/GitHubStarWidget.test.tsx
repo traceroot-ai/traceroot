@@ -22,6 +22,7 @@ describe("GitHubStarWidget", () => {
     act(() => root.unmount());
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   function render() {
@@ -30,39 +31,50 @@ describe("GitHubStarWidget", () => {
     });
   }
 
-  it("renders the card with copy and star link once mounted", () => {
-    // Fresh star-count cache so the widget skips the GitHub API fetch
-    localStorage.setItem(
-      "github-star-count-cache",
-      JSON.stringify({ count: 614, timestamp: Date.now() }),
-    );
+  function stubStars(stars: number | null) {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ stars }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
 
+  async function renderAndFlush() {
     render();
+    // flush the fetch promise chain
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
 
-    expect(container.textContent).toContain("Star traceroot");
-    expect(container.textContent).toContain("Open source and shipping fast.");
-    expect(container.textContent).toContain("Made with ❤️ by contributors.");
+  it("renders the card with copy and star link once mounted", async () => {
+    stubStars(614);
+
+    await renderAndFlush();
+
+    expect(container.textContent).toContain("traceroot");
+    expect(container.textContent).toContain("Star on GitHub");
     expect(container.textContent).toContain("614");
 
     const link = container.querySelector("a");
     expect(link?.getAttribute("href")).toContain("github.com");
   });
 
-  it("stays hidden when previously dismissed", () => {
+  it("stays hidden and skips the fetch when previously dismissed", async () => {
     localStorage.setItem("github-star-widget-dismissed", "true");
+    const fetchMock = stubStars(614);
 
-    render();
+    await renderAndFlush();
 
-    expect(container.textContent).not.toContain("Star traceroot");
+    expect(container.textContent).not.toContain("Star on GitHub");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("dismisses on close click and persists the choice", () => {
-    localStorage.setItem(
-      "github-star-count-cache",
-      JSON.stringify({ count: 614, timestamp: Date.now() }),
-    );
+  it("dismisses on close click and persists the choice", async () => {
+    stubStars(614);
 
-    render();
+    await renderAndFlush();
 
     const dismiss = container.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]');
     expect(dismiss).not.toBeNull();
@@ -70,27 +82,43 @@ describe("GitHubStarWidget", () => {
       dismiss!.click();
     });
 
-    expect(container.textContent).not.toContain("Star traceroot");
+    expect(container.textContent).not.toContain("Star on GitHub");
     expect(localStorage.getItem("github-star-widget-dismissed")).toBe("true");
   });
 
-  it("fetches the star count when the cache is stale", async () => {
-    localStorage.setItem(
-      "github-star-count-cache",
-      JSON.stringify({ count: 1, timestamp: Date.now() - 2 * 60 * 60 * 1000 }),
-    );
-    const fetchMock = vi.fn().mockResolvedValue({
-      json: () => Promise.resolve({ stargazers_count: 1500 }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
+  it("reads the star count from the app's own route, not GitHub", async () => {
+    const fetchMock = stubStars(1500);
 
-    render();
-    // flush the fetch promise chain
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await renderAndFlush();
 
-    expect(fetchMock).toHaveBeenCalledWith("https://api.github.com/repos/traceroot-ai/traceroot");
+    expect(fetchMock).toHaveBeenCalledWith("/api/github/stars");
     expect(container.textContent).toContain("1.5k");
+  });
+
+  it("shows a dash when the server has no count", async () => {
+    stubStars(null);
+
+    await renderAndFlush();
+
+    expect(container.textContent).toContain("Star on GitHub");
+    expect(container.textContent).toContain("—");
+  });
+
+  it("shows a dash when the route answers with an error, as an older server would", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+
+    await renderAndFlush();
+
+    expect(container.textContent).toContain("Star on GitHub");
+    expect(container.textContent).toContain("—");
+  });
+
+  it("shows a dash when the request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+
+    await renderAndFlush();
+
+    expect(container.textContent).toContain("Star on GitHub");
+    expect(container.textContent).toContain("—");
   });
 });

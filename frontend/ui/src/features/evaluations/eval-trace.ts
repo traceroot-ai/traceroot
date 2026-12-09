@@ -1,4 +1,4 @@
-import type { SpanKind, SpanStatus } from "@traceroot/core";
+import { SpanKind, type SpanStatus } from "@traceroot/core";
 import type { Span, TraceDetail } from "@/types/api";
 import type { ResultRow, RunDetail, ScoreRow } from "./types";
 
@@ -48,12 +48,17 @@ function evalSpan(
  *     ├─ scorer span    ← siblings of the task, one per scorer that ran
  *     └─ scorer span
  *
+ * Each span has the kind the SDK reports it under, so the trace reads like a recorded one and
+ * lines up with one in a comparison: task with task, the scorers apart as the evaluation's.
+ *
  * Built from the actual result + scores only (no fabricated sub-spans). This is a
- * clearly-LABELED fallback, used only when a result emitted no real trace; a result
- * with a real ingested trace opens that real trace directly instead.
+ * clearly-LABELED fallback, used when a result emitted no trace or the trace it
+ * reported can't be found; a result whose trace is available opens that real trace
+ * directly instead. Always under the synthetic id `eval-<resultId>`, never the real
+ * trace id, so nothing reads it as (or mixes it with) the real trace.
  */
 export function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
-  const id = result.traceId || `eval-${result.id}`;
+  const id = `eval-${result.id}`;
   const failed = Boolean(result.taskError);
   const rootStatus = (failed ? "ERROR" : "OK") as SpanStatus;
 
@@ -69,7 +74,7 @@ export function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
       span_id: `${id}-root`,
       trace_id: id,
       name: `${run.evaluationName} · ${result.testCaseId}`,
-      span_kind: "AGENT" as SpanKind,
+      span_kind: SpanKind.EVALUATION,
       span_start_time: iso(t0),
       span_end_time: iso(t0 + result.scores.length + 2),
       input: result.input,
@@ -88,7 +93,7 @@ export function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
       trace_id: id,
       parent_span_id: `${id}-root`,
       name: "task",
-      span_kind: "SPAN" as SpanKind,
+      span_kind: SpanKind.TASK,
       span_start_time: iso(t0),
       span_end_time: iso(t0 + 1),
       input: result.input,
@@ -108,7 +113,7 @@ export function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
         trace_id: id,
         parent_span_id: `${id}-root`,
         name: s.scorerName,
-        span_kind: "SPAN" as SpanKind,
+        span_kind: SpanKind.SCORER,
         span_start_time: iso(t0 + i + 2),
         span_end_time: iso(t0 + i + 2),
         input: `output: ${result.candidateOutput ?? "—"}\nexpected: ${result.expectedOutput ?? "—"}`,

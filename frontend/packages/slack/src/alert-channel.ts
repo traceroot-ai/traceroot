@@ -17,20 +17,30 @@ export type AlertChannelResolution =
  * A project-level channel overrides the workspace default, matching the detector
  * digest. Every miss carries a reason: a send that quietly does nothing is invisible.
  */
-export async function resolveAlertChannel(projectId: string): Promise<AlertChannelResolution> {
+export async function getAlertSlackConfig(
+  projectId: string,
+  db: Pick<typeof prisma, "project"> = prisma,
+) {
   // Re-checked at send, not just at claim time: a deleted project must not be linked to in Slack.
-  const project = await prisma.project.findUnique({
+  return db.project.findUnique({
     where: { id: projectId, deleteTime: null },
     select: {
-      alertConfig: { select: { slackChannelId: true } },
+      alertConfig: { select: { slackChannelId: true, slackChannelName: true } },
       workspace: {
         select: {
           billingPlan: true,
-          slackIntegration: { select: { channelId: true, botToken: true } },
+          slackIntegration: {
+            select: { channelId: true, channelName: true, teamName: true, botToken: true },
+          },
         },
       },
     },
   });
+}
+
+export function resolveAlertSlackConfig(
+  project: Awaited<ReturnType<typeof getAlertSlackConfig>>,
+): AlertChannelResolution {
   if (!project) return { ok: false, reason: "project-missing" };
 
   const plan = (project.workspace?.billingPlan ?? "free") as PlanType;
@@ -44,4 +54,11 @@ export async function resolveAlertChannel(projectId: string): Promise<AlertChann
   if (!slack?.botToken) return { ok: false, reason: "no-bot-token" };
 
   return { ok: true, target: { channelId, encryptedBotToken: slack.botToken } };
+}
+
+export async function resolveAlertChannel(
+  projectId: string,
+  db: Pick<typeof prisma, "project"> = prisma,
+): Promise<AlertChannelResolution> {
+  return resolveAlertSlackConfig(await getAlertSlackConfig(projectId, db));
 }

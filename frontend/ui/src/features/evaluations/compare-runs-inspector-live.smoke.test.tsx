@@ -3,14 +3,16 @@
  * A comparison case can open while the baseline's trace is still being ingested. The panel
  * keeps that trace live, as it does the candidate's, so a baseline span that lands later is
  * matched in the diff instead of reading as added. Each trace shown has one live connection,
- * closed when the panel moves to another case.
+ * closed when the panel moves to another case. A baseline trace that failed to load can be
+ * tried again in place.
  */
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpanKind, SpanStatus } from "@traceroot/core";
 import type { Span, TraceDetail } from "@/types/api";
+import { ApiError } from "@/lib/api/errors";
 import { fixtureResult, fixtureRun } from "./compare/__tests__/paired-fixture";
 import type { RunBundle } from "./compare/model";
 import type { InspectedCase } from "./compare/inspector/use-case-inspector";
@@ -20,11 +22,19 @@ vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null
 const hooks = vi.hoisted(() => ({ useEvaluationRunDetails: vi.fn() }));
 vi.mock("./hooks", () => hooks);
 
-/** The stored traces by id, read by the real trace fetches. */
+/** The stored traces by id, read by the real trace fetches: each a trace, one on its way, or
+ *  the error its fetch fails with. */
 const stored = vi.hoisted(() => new Map<string, unknown>());
+/** How many times each trace was fetched. */
+const fetches = vi.hoisted(() => new Map<string, number>());
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  getTrace: async (_p: string, traceId: string) => stored.get(traceId),
+  getTrace: async (_p: string, traceId: string) => {
+    fetches.set(traceId, (fetches.get(traceId) ?? 0) + 1);
+    const trace = await stored.get(traceId);
+    if (trace instanceof Error) throw trace;
+    return trace;
+  },
 }));
 // Signed in, so the case's own trace fetches run.
 vi.mock("@/lib/auth-client", () => ({
@@ -168,6 +178,7 @@ beforeEach(() => {
   connections = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   stored.clear();
+  fetches.clear();
   stored.set(
     "trace-b1",
     traceOf(
@@ -188,6 +199,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  focusManager.setFocused(undefined);
 });
 
 function Page({ caseId }: { caseId: string }) {
@@ -250,5 +262,55 @@ describe("A comparison case whose baseline trace is still being ingested", () =>
     fireEvent.click(within(inspector()).getByRole("button", { name: "Next case" }));
     // The next case's baseline is rebuilt from its result: there is no trace of it to stream.
     expect(liveTraces()).toEqual(["trace-c2"]);
+  });
+});
+
+describe("A comparison case whose baseline trace failed to load", () => {
+  it("fills in the diff on Try again, which keeps focus while it checks", async () => {
+    const trace = stored.get("trace-b1");
+    stored.set("trace-b1", new ApiError(500, "boom"));
+    open("sso");
+    const name = "Try again: #1's trace";
+    const button = await within(await screen.findByRole("dialog")).findByRole("button", { name });
+    let arrive = (_: unknown) => {};
+    stored.set("trace-b1", new Promise((resolve) => (arrive = resolve)));
+    button.focus();
+    fireEvent.click(button);
+    // Only marked as disabled: a browser moves focus off a button that is disabled.
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(fetches.get("trace-b1")).toBe(2);
+    await act(async () => arrive(trace));
+    await waitFor(() => expect(treeRows()).toContainEqual(["matched", "task"]));
+    expect(within(inspector()).queryByRole("button", { name })).toBeNull();
+    // The button is gone, so focus goes to the panel rather than the page.
+    expect(document.activeElement).toBe(inspector());
+  });
+
+  it("never offers Try again for a trace outside the retention window, a refetch included", async () => {
+    const retention = new ApiError(403, {
+      message: "Data outside retention window",
+      retention_days: 15,
+      plan: "free",
+    });
+    stored.set("trace-b1", retention);
+    open("sso");
+    const summary = () => inspector().querySelector("[data-diff-summary]")?.textContent;
+    await waitFor(() => expect(summary()).toMatch(/retention window/));
+    let answer = (_: unknown) => {};
+    stored.set("trace-b1", new Promise((resolve) => (answer = resolve)));
+    // Coming back to the tab fetches it again.
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(fetches.get("trace-b1")).toBe(2));
+    expect(within(inspector()).queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(summary()).toMatch(/retention window/);
+    await act(async () => answer(retention));
+    await waitFor(() => expect(summary()).toMatch(/retention window/));
+    expect(within(inspector()).queryByRole("button", { name: /^Try again/ })).toBeNull();
   });
 });

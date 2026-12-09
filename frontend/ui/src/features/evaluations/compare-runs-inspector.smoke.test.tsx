@@ -61,7 +61,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: undefined, isPending: false }) }));
 // The app shell's assistant rail: the trace panel claims its slot while open.
 const layout = vi.hoisted(() => ({ registerAiHost: vi.fn(), release: vi.fn() }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({ registerAiHost: layout.registerAiHost }),
 }));
 // Each run's line the table renders, counted so a test can tell which cases re-rendered.

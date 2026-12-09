@@ -6,23 +6,20 @@ variables it lists, so the worker lists the web app's internal address and the
 shared internal secret, with the values the API service gets.
 """
 
-from pathlib import Path
-
 import pytest
-import yaml
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def _environment(service: str) -> dict:
-    compose = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())
-    return compose["services"][service]["environment"]
 
 
 @pytest.mark.parametrize("name", ["TRACEROOT_UI_URL", "INTERNAL_API_SECRET"])
-def test_worker_gets_the_web_app_settings_the_api_gets(name):
-    assert _environment("worker")[name] == _environment("rest")[name]
+def test_worker_gets_the_web_app_settings_the_api_gets(compose_environment, name):
+    assert compose_environment("worker")[name] == compose_environment("rest")[name]
 
 
-def test_worker_reaches_the_web_app_on_the_compose_network():
-    assert _environment("worker")["TRACEROOT_UI_URL"] == "http://web:3000"
+def test_worker_reaches_the_web_app_on_the_compose_network(compose_environment):
+    assert compose_environment("worker")["TRACEROOT_UI_URL"] == "http://web:3000"
+
+
+def test_worker_waits_until_postgres_migrations_finish(prod_services):
+    # The worker selects regional_premium. On an upgrade it can dequeue spans
+    # before that column exists, and those spans are stored with no cost.
+    migrate = prod_services["worker"]["depends_on"]["migrate"]
+    assert migrate["condition"] == "service_completed_successfully"

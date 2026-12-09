@@ -78,10 +78,15 @@ interface SideValues {
   spanId: string | null;
 }
 
-/** A span's values, fetched under its own trace; a placeholder for a span that never
- *  arrived has none stored. A provided trace (a reconstruction) carries them on the span. */
-function useSpanValues(projectId: string, traceId: string, span: Span | null): SideValues {
-  const spanId = span && !span.pending ? span.span_id : null;
+/** A span's values, fetched under its own trace. A placeholder for a span that never arrived
+ *  has none stored, and neither has a reconstruction, whose spans carry them. */
+function useSpanValues(
+  projectId: string,
+  traceId: string,
+  span: Span | null,
+  reconstructed = false,
+): SideValues {
+  const spanId = span && !span.pending && !reconstructed ? span.span_id : null;
   const { data, isLoading, isError } = useSpanIO(projectId, traceId, spanId);
   // A span's own path-only metadata isn't its stored value: until the fetch returns that,
   // there is none to compare or copy, so the box says it's loading or couldn't load.
@@ -119,8 +124,18 @@ function traceValues(trace: TraceDetail): SideValues {
  *  side the selection doesn't exist on is null. */
 function useDiffSides(projectId: string, trace: TraceDetail, diff: SpanInfoDiff) {
   const { node, baseline } = diff;
-  const baselineSpan = useSpanValues(projectId, baseline?.trace_id ?? "", node?.baseline ?? null);
-  const candidateSpan = useSpanValues(projectId, trace.trace_id, node?.candidate ?? null);
+  const baselineSpan = useSpanValues(
+    projectId,
+    baseline?.trace_id ?? "",
+    node?.baseline ?? null,
+    diff.reconstructed?.baseline,
+  );
+  const candidateSpan = useSpanValues(
+    projectId,
+    trace.trace_id,
+    node?.candidate ?? null,
+    diff.reconstructed?.candidate,
+  );
   if (!node) {
     return { baseline: baseline ? traceValues(baseline) : null, candidate: traceValues(trace) };
   }
@@ -154,12 +169,21 @@ export function DiffStateChip({ node }: { node: UnionNode }) {
   );
 }
 
+/** A cost a span recorded; a recorded 0 reads "$0", apart from the "—" of an unknown one.
+ *  Rounded to a billionth of a dollar first, so the float noise left by subtracting two costs
+ *  reads as no change. */
+const formatRecordedCost = (cost: number) => {
+  const rounded = Math.round(cost * 1e9) / 1e9;
+  return rounded === 0 ? "$0" : formatCost(rounded);
+};
+
 /** "+200ms": the change from baseline to this run, signed. */
 const signed = (delta: number, format: (n: number) => string) =>
   `${delta > 0 ? "+" : "−"}${format(Math.abs(delta))}`;
 
 /** A figure chip: before → after with the change coloured by direction, or the one value a
- *  side-only span has. Nothing when neither side has the figure. */
+ *  side-only span has. Nothing when neither side has the figure. An evaluation's own usage
+ *  (a judge's) follows the output it judged, so its change is never coloured, as in the tree. */
 function FigureChip({
   name,
   label,
@@ -168,6 +192,7 @@ function FigureChip({
   pair,
   format,
   oneSided,
+  evaluator,
 }: {
   name: string;
   label?: string;
@@ -177,6 +202,7 @@ function FigureChip({
   format: (n: number) => string;
   /** The span only one run has: its figure alone. */
   oneSided: boolean;
+  evaluator: boolean;
 }) {
   if (pair.baseline === null && pair.candidate === null) return null;
   const delta =
@@ -190,8 +216,11 @@ function FigureChip({
       <span className="font-medium">
         {oneSided ? format((pair.candidate ?? pair.baseline)!) : beforeAfter(pair, format)}
       </span>
-      {delta !== null && delta !== 0 && (
-        <span className={moveClass(metricDirection(metric, pair))}>{signed(delta, format)}</span>
+      {/* A change that reads as nothing ("0ms", "$0") isn't worth a sign. */}
+      {delta !== null && format(Math.abs(delta)) !== format(0) && (
+        <span className={moveClass(evaluator ? null : metricDirection(metric, pair))}>
+          {signed(delta, format)}
+        </span>
       )}
     </div>
   );
@@ -225,13 +254,17 @@ export function SpanDiffChips({
   // A span only one run has, or the root with no baseline trace: that side's figures alone.
   const oneSided = node ? node.state !== "matched" : !diff.baseline;
   const span = node && unionNodeSpan(node);
+  const evaluator = !!node?.evaluator;
+  // A placeholder for a span that never arrived has no status or model of its own to compare.
+  const both =
+    node?.state === "matched" && !node.baseline.pending && !node.candidate.pending ? node : null;
   const statusChange =
-    node?.state === "matched" && node.baseline.status !== node.candidate.status
-      ? `${node.baseline.status} → ${node.candidate.status}`
+    both && both.baseline.status !== both.candidate.status
+      ? `${both.baseline.status} → ${both.candidate.status}`
       : null;
   const model =
-    node?.state === "matched" && node.baseline.model_name !== node.candidate.model_name
-      ? `${node.baseline.model_name ?? "—"} → ${node.candidate.model_name ?? "—"}`
+    both && both.baseline.model_name !== both.candidate.model_name
+      ? `${both.baseline.model_name ?? "—"} → ${both.candidate.model_name ?? "—"}`
       : span?.model_name;
   const redacted = [sides.baseline, sides.candidate].some((s) => s?.redacted);
 
@@ -246,6 +279,7 @@ export function SpanDiffChips({
           pair={figures.durationMs}
           format={formatDuration}
           oneSided={oneSided}
+          evaluator={evaluator}
         />
       )}
       {statusChange ? (
@@ -288,14 +322,16 @@ export function SpanDiffChips({
             pair={figures.totalTokens}
             format={formatTokens}
             oneSided={oneSided}
+            evaluator={evaluator}
           />
           <FigureChip
             name="cost"
             icon={DOMAIN_ICONS.cost}
             metric="cost"
             pair={figures.cost}
-            format={formatCost}
+            format={formatRecordedCost}
             oneSided={oneSided}
+            evaluator={evaluator}
           />
         </>
       )}
@@ -429,6 +465,7 @@ export function SpanDiffIO({
               ? { projectId, traceId: only.traceId, spanId: only.spanId }
               : null
           }
+          externalMedia={!!diff.node && field !== "metadata"}
         />
       ))}
     </>

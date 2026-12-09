@@ -167,7 +167,7 @@ describe("CompareRunsView — the coverage line", () => {
       })),
     );
     mount();
-    const note = screen.getByText("2 runs are missing cases");
+    const note = screen.getByText("2 runs have cases left out");
     expect(note.closest("p")).toBe(screen.getByText("12 cases · 10 in all runs").closest("p"));
     expect(note.querySelector("svg")).toBeTruthy();
     fireEvent.focus(note);

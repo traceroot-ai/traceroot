@@ -90,6 +90,7 @@ describe("support policy", () => {
       ["/api/auth/token", "GET"],
       ["/api/cli/token", "POST"],
       ["/api/projects/p/api-keys", "POST"],
+      ["/api/projects/p/api-keys/read-only", "POST"],
       ["/api/github/callback", "GET"],
       ["/api/workspaces/w/slack", "DELETE"],
       ["/api/workspaces/w/slack/channels", "GET"],
@@ -100,8 +101,42 @@ describe("support policy", () => {
       ["/api/workspaces/w/model-providers/p", "PATCH"],
       ["/api/workspaces/w/model-providers/p", "DELETE"],
       ["/api/workspaces/w/model-providers", "POST"],
+      ["/api/workspaces/w/projects/p/signal-webhook", "GET"],
+      ["/api/workspaces/w/projects/p/signal-webhook", "PUT"],
+      ["/api/workspaces/w/projects/p/signal-webhook", "DELETE"],
+      ["/api/workspaces/w/projects/p/signal-webhook/test", "POST"],
+      // Connecting an assistant hands a project's data to another system.
+      ["/api/oauth/select-project", "POST"],
+      ["/api/oauth/select-project", "GET"],
+      ["/api/oauth/connections", "GET"],
+      ["/api/oauth/connections/c1", "DELETE"],
     ])
       expect(impersonationDenial(path, method, role)).toBeTruthy();
+  });
+  it.each(["support", "admin"])("denies every webhook settings method to %s staff", (role) => {
+    const path = "/api/workspaces/w/projects/p/signal-webhook";
+    for (const [p, method] of [
+      [path, "GET"],
+      [path, "HEAD"],
+      [path, "PUT"],
+      [path, "DELETE"],
+      [`${path}/test`, "POST"],
+    ]) {
+      expect(impersonationDenial(p, method, role)).toBe(
+        "Webhook settings are unavailable while impersonating",
+      );
+    }
+  });
+  it.each(["support", "admin"])("lets %s staff read the public star count", (role) => {
+    expect(impersonationDenial("/api/github/stars", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/extra", "GET", role)).toBeTruthy();
+  });
+  it("leaves other project routes readable while impersonating", () => {
+    expect(impersonationDenial("/api/workspaces/w/projects/p", "GET", "support")).toBeNull();
+    expect(
+      impersonationDenial("/api/workspaces/w/projects/p/signal-webhooks", "GET", "support"),
+    ).toBeNull();
   });
   it("still permits masked provider reads", () => {
     expect(impersonationDenial("/api/workspaces/w/model-providers", "GET", "support")).toBeNull();
