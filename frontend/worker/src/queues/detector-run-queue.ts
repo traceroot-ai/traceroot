@@ -5,6 +5,12 @@ export interface DetectorRunJob {
   traceId: string;
   detectorIds: string[];
   projectId: string;
+  /**
+   * Set for a backfill of one detector over existing traces. The trace may
+   * already have a finding from ingest, so its other detectors' entries must
+   * be preserved when this run writes the shared finding row.
+   */
+  mergeExistingFinding?: boolean;
   /** Produced once; persistence retries reuse this Redis-backed result. */
   result?: DetectorRunResult;
 }

@@ -14,9 +14,11 @@ const {
   mockWithSelfTrace,
   mockEnqueueSignalHits,
   mockDownloadSpans,
+  mockReadTraceFindings,
 } = vi.hoisted(() => ({
   mockDownloadSpans: vi.fn(),
   mockEnqueueSignalHits: vi.fn(),
+  mockReadTraceFindings: vi.fn(),
   mockRunDetection: vi.fn(),
   mockWriteRun: vi.fn(),
   mockWriteFinding: vi.fn(),
@@ -58,6 +60,9 @@ vi.mock("../../detection/clickhouse-writer.js", () => ({
   writeDetectorFinding: mockWriteFinding,
 }));
 vi.mock("../../detection/spans-download.js", () => ({ downloadSpansJsonl: mockDownloadSpans }));
+vi.mock("../../detection/findings-reader.js", () => ({
+  readTraceFindings: mockReadTraceFindings,
+}));
 vi.mock("../../detection/self-trace-emitter.js", () => ({
   withSelfTrace: mockWithSelfTrace,
 }));
@@ -71,7 +76,7 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
 import { DelayedError } from "bullmq";
-import { handleDetectorRunJob, processTrace } from "../detector-run-processor.js";
+import { handleDetectorRunJob, processTrace, traceFindingId } from "../detector-run-processor.js";
 
 const BASE_JOB: DetectorRunJob = { traceId: "t1", detectorIds: ["d1"], projectId: "p1" };
 
@@ -117,6 +122,7 @@ beforeEach(() => {
   mockPrisma.detectorRca.upsert.mockResolvedValue(undefined);
   mockEnqueueSignalHits.mockResolvedValue(0);
   mockScheduleFindingDigest.mockResolvedValue(undefined);
+  mockReadTraceFindings.mockResolvedValue([]);
   // Default: tracing works — run fn once, report selfTraced, surface throws
   // as ok:false (mirrors the real withSelfTrace contract).
   lastRecordedIo = undefined;
@@ -613,6 +619,77 @@ describe("processTrace — finding + RCA", () => {
     await processTrace("t1", "p1", ["d1"]);
 
     expect(mockPrisma.aIMessage.createMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("processTrace — backfill finding merge", () => {
+  const DETECTOR = {
+    id: "d1",
+    name: "Slow",
+    prompt: "p",
+    outputSchema: [],
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: "system",
+    enableRca: true,
+    enableSignals: false,
+  };
+
+  function triggerCurrentDetector() {
+    mockFetches(60_000, '{"span":1}\n');
+    mockPrisma.detector.findMany.mockResolvedValue([DETECTOR]);
+    mockRunDetection.mockResolvedValue({
+      identified: true,
+      summary: "found it",
+      data: {},
+      inferenceCost: 0,
+      inferenceInputTokens: 0,
+      inferenceOutputTokens: 0,
+      inferenceSource: "system",
+      inferenceModel: "m",
+      inferenceProvider: "anthropic",
+    });
+  }
+
+  it("keeps the other detectors' entries already on the trace finding", async () => {
+    triggerCurrentDetector();
+    const other = {
+      detectorId: "d2",
+      detectorName: "Other",
+      summary: "old hit",
+      data: {},
+    };
+    mockReadTraceFindings.mockResolvedValue([
+      {
+        finding_id: traceFindingId("p1", "t1"),
+        summary: "[Other] old hit",
+        payload: JSON.stringify([other]),
+      },
+    ]);
+
+    await processTrace("t1", "p1", ["d1"], undefined, true);
+
+    const written = mockWriteFinding.mock.calls[0][0];
+    expect(JSON.parse(written.payload)).toEqual([
+      other,
+      { detectorId: "d1", detectorName: "Slow", summary: "found it", data: {} },
+    ]);
+    expect(written.summary).toBe("[Other] old hit\n[Slow] found it");
+    expect(mockReadTraceFindings).toHaveBeenCalledWith("p1", "t1");
+  });
+
+  it("writes the current detector alone when the existing finding cannot be read", async () => {
+    triggerCurrentDetector();
+    mockReadTraceFindings.mockRejectedValue(new Error("backend down"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await processTrace("t1", "p1", ["d1"], undefined, true);
+
+    const written = mockWriteFinding.mock.calls[0][0];
+    expect(JSON.parse(written.payload)).toEqual([
+      { detectorId: "d1", detectorName: "Slow", summary: "found it", data: {} },
+    ]);
+    consoleError.mockRestore();
   });
 });
 
