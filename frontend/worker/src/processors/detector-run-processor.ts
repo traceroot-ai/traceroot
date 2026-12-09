@@ -122,20 +122,18 @@ async function mergeFindingEntries(
 ): Promise<{ entries: FindingEntry[]; hadFinding: boolean }> {
   let previous: FindingEntry[] = [];
   let hadFinding = false;
-  try {
-    const findings = await signalsBackend.traceFindings(projectId, traceId);
-    const row = findings.find(
-      (finding) => finding.finding_id === traceFindingId(projectId, traceId),
-    );
-    if (row) {
-      hadFinding = true;
-      const parsed: unknown = JSON.parse(row.payload);
-      if (Array.isArray(parsed)) previous = parsed.filter(isFindingEntry);
-    }
-  } catch (err) {
-    // A read failure must not lose this run. Fall back to this detector's
-    // entries, as an ingest run would write.
+  // Fail the job rather than treating the read as empty: an empty fallback
+  // would overwrite the other detectors' entries on the shared finding row.
+  // BullMQ retries transient backend failures with backoff.
+  const findings = await signalsBackend.traceFindings(projectId, traceId).catch((err: unknown) => {
     console.error(`[Detector] Failed to read existing finding for trace ${traceId}:`, err);
+    throw err;
+  });
+  const row = findings.find((finding) => finding.finding_id === traceFindingId(projectId, traceId));
+  if (row) {
+    hadFinding = true;
+    const parsed: unknown = JSON.parse(row.payload);
+    if (Array.isArray(parsed)) previous = parsed.filter(isFindingEntry);
   }
 
   const rerun = new Set(detectorIds);

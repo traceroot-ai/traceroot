@@ -727,17 +727,13 @@ describe("processTrace — backfill finding merge", () => {
     expect(mockWriteFinding).not.toHaveBeenCalled();
   });
 
-  it("writes the current detector alone when the existing finding cannot be read", async () => {
+  it("fails the job when the existing finding cannot be read", async () => {
     triggerCurrentDetector();
     mockReadTraceFindings.mockRejectedValue(new Error("backend down"));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await processTrace("t1", "p1", ["d1"], undefined, true);
-
-    const written = mockWriteFinding.mock.calls[0][0];
-    expect(JSON.parse(written.payload)).toEqual([
-      { detectorId: "d1", detectorName: "Slow", summary: "found it", data: {} },
-    ]);
+    await expect(processTrace("t1", "p1", ["d1"], undefined, true)).rejects.toThrow("backend down");
+    expect(mockWriteFinding).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
 });
