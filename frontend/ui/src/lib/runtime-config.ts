@@ -48,19 +48,12 @@ export function readRuntimeConfig(): RuntimeConfig {
   });
 }
 
-const GLOBAL_KEY = "__TRACEROOT_RUNTIME_CONFIG__";
-
-type ConfigWindow = Window & { [GLOBAL_KEY]?: RuntimeConfig };
-
-/** The configuration for the current request (server) or page (browser). */
+/**
+ * The configuration for the current request (server) or page (browser). The
+ * root layout carries the browser's copy on `<body data-runtime-config>`.
+ */
 export function runtimeConfig(): RuntimeConfig {
   if (typeof window === "undefined") return readRuntimeConfig();
-  return (window as ConfigWindow)[GLOBAL_KEY] ?? readRuntimeConfig();
-}
-
-/** The inline script the root layout uses to hand this config to the browser. */
-export function runtimeConfigScript(config: RuntimeConfig): string {
-  // `<` would let a configured value close the script tag. JSON is otherwise
-  // safe to embed.
-  return `window.${GLOBAL_KEY}=${JSON.stringify(config).replace(/</g, "\\u003c")}`;
+  const serialized = document.body?.dataset.runtimeConfig;
+  return serialized ? runtimeConfigSchema.parse(JSON.parse(serialized)) : readRuntimeConfig();
 }

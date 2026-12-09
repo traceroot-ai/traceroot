@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readRuntimeConfig, runtimeConfig, runtimeConfigScript } from "./runtime-config";
+import { readRuntimeConfig, runtimeConfig } from "./runtime-config";
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  delete document.body.dataset.runtimeConfig;
 });
 
 describe("readRuntimeConfig", () => {
@@ -28,17 +28,13 @@ describe("readRuntimeConfig", () => {
 
 describe("runtimeConfig", () => {
   it("uses the config the page was rendered with", () => {
-    const config = readRuntimeConfig();
-    (window as unknown as Record<string, unknown>).__TRACEROOT_RUNTIME_CONFIG__ = config;
-    expect(runtimeConfig()).toBe(config);
+    const rendered = { ...readRuntimeConfig(), appUrl: "https://rendered.example.com" };
+    document.body.dataset.runtimeConfig = JSON.stringify(rendered);
+    expect(runtimeConfig()).toEqual(rendered);
   });
-});
 
-describe("runtimeConfigScript", () => {
-  it("cannot close the script tag from a configured value", () => {
-    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://example.com/</script>");
-    const script = runtimeConfigScript(readRuntimeConfig());
-    expect(script).toContain("window.__TRACEROOT_RUNTIME_CONFIG__=");
-    expect(script).not.toContain("</script>");
+  it("falls back to the environment when the page carries no config", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://env.example.com");
+    expect(runtimeConfig().appUrl).toBe("https://env.example.com");
   });
 });

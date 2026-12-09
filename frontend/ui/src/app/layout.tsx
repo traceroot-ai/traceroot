@@ -5,7 +5,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { AppLayout } from "@/components/layout/app-layout";
 import { isLoopsEnabled } from "@/lib/loops-enabled";
-import { readRuntimeConfig, runtimeConfigScript } from "@/lib/runtime-config";
+import { readRuntimeConfig } from "@/lib/runtime-config";
 import { PHProvider } from "@/providers/posthog-provider";
 import { PostHogPageView } from "@/providers/posthog-pageview";
 import { PostHogIdentifier } from "@/providers/posthog-identifier";
@@ -31,11 +31,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const runtimeConfig = readRuntimeConfig();
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
-        <script
-          nonce={nonce}
-          dangerouslySetInnerHTML={{ __html: runtimeConfigScript(runtimeConfig) }}
-        />
+      <body
+        data-runtime-config={JSON.stringify(runtimeConfig)}
+        className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}
+      >
         <PHProvider>
           <Suspense fallback={null}>
             <PostHogPageView />
