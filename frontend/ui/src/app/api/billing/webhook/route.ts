@@ -67,18 +67,24 @@ export async function POST(req: NextRequest) {
 
         // A workspace has one billing subscription. An event for another one
         // belongs to a subscription the workspace is not on (for example a
-        // duplicate checkout), so it must not move the plan. Only replace the
-        // current subscription once Stripe reports that one as dead.
+        // duplicate checkout). Keep the current one when it is live and at
+        // least as new as this event; a newer live subscription takes over so
+        // the workspace does not stay on the older plan when that one ends.
         if (
           workspace.billingSubscriptionId &&
           workspace.billingSubscriptionId !== eventSubscription.id
         ) {
           const current = await stripe.subscriptions.retrieve(workspace.billingSubscriptionId);
-          if (!isDead(current)) {
+          if (!isDead(current) && current.created >= eventSubscription.created) {
             console.warn(
               `Webhook ${event.type}: ignoring subscription ${eventSubscription.id}; workspace ${workspaceId} is on ${current.id}`,
             );
             break;
+          }
+          if (!isDead(current)) {
+            console.warn(
+              `Webhook ${event.type}: workspace ${workspaceId} has multiple live subscriptions; switching from ${current.id} to newer ${eventSubscription.id}`,
+            );
           }
         }
 
@@ -103,24 +109,44 @@ export async function POST(req: NextRequest) {
         // throw. The where clause is a compare-and-set on the subscription this
         // event was checked against, so a concurrent event that already moved the
         // workspace to a different subscription is not clobbered.
+        const data = {
+          billingCustomerId: subscription.customer as string,
+          billingSubscriptionId: subscription.id,
+          billingPriceId: priceId,
+          billingStatus: subscription.status, // active, past_due, canceled, etc.
+          billingPlan: plan,
+          // Store current billing period dates (updated each month when subscription renews)
+          billingPeriodStart: new Date(subscription.current_period_start * 1000),
+          billingPeriodEnd: new Date(subscription.current_period_end * 1000),
+        };
         const { count } = await prisma.workspace.updateMany({
           where: {
             id: workspaceId,
             billingSubscriptionId: workspace.billingSubscriptionId,
           },
-          data: {
-            billingCustomerId: subscription.customer as string,
-            billingSubscriptionId: subscription.id,
-            billingPriceId: priceId,
-            billingStatus: subscription.status, // active, past_due, canceled, etc.
-            billingPlan: plan,
-            // Store current billing period dates (updated each month when subscription renews)
-            billingPeriodStart: new Date(subscription.current_period_start * 1000),
-            billingPeriodEnd: new Date(subscription.current_period_end * 1000),
-          },
+          data,
         });
 
-        if (count === 0) {
+        let applied = count > 0;
+        if (!applied) {
+          // A concurrent deletion may have cleared the old subscription between
+          // the read above and this write. If the workspace is now empty, adopt
+          // this subscription; a different non-null id means another
+          // subscription won the race.
+          const latest = await prisma.workspace.findUnique({
+            where: { id: workspaceId },
+            select: { billingSubscriptionId: true },
+          });
+          if (latest?.billingSubscriptionId === null) {
+            const retry = await prisma.workspace.updateMany({
+              where: { id: workspaceId, billingSubscriptionId: null },
+              data,
+            });
+            applied = retry.count > 0;
+          }
+        }
+
+        if (!applied) {
           console.warn(
             `Webhook ${event.type}: workspace ${workspaceId} is no longer on subscription ${subscription.id}. Skipping.`,
           );
