@@ -12,12 +12,21 @@
 -- before migration 012 has created the views.
 
 -- 1) Read-only caps as CONST (immutable; a readonly=1 user cannot change them).
-CREATE SETTINGS PROFILE IF NOT EXISTS sql_readonly_profile SETTINGS
+-- The query cache is off for the same reason the caps are CONST: it keys on the SQL
+-- text and settings, not the query id, so it would serve one project's cached answer
+-- past the public views' tenant check (migration 020) to a query naming another.
+--
+-- The list lives only in the ALTER: IF NOT EXISTS leaves a profile from an earlier run
+-- untouched, and ALTER ... SETTINGS replaces the whole list rather than merging into it,
+-- so a setting left out here is dropped from the profile.
+CREATE SETTINGS PROFILE IF NOT EXISTS sql_readonly_profile;
+ALTER SETTINGS PROFILE sql_readonly_profile SETTINGS
     readonly = 1,
     max_execution_time = 30 CONST,
     max_result_rows = 100000 CONST,
     max_result_bytes = 536870912 CONST,
-    max_memory_usage = 4294967296 CONST;
+    max_memory_usage = 4294967296 CONST,
+    use_query_cache = 0 CONST;
 
 -- 2) Read-only gateway user: reads the curated views ONLY (never the physical tables).
 CREATE USER IF NOT EXISTS sql_gateway_ro

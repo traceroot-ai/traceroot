@@ -154,10 +154,11 @@ def alert_detail_from_internal(alert: Any) -> AlertDetail:
             mode=renotify["mode"], interval_minutes=renotify.get("intervalMinutes")
         ),
         no_data_mode=alert["noDataMode"],
+        channels=alert.get("channels", {"slack": True, "email": None}),
     )
 
 
-async def get_alert_detail(project_id: str, alert_id: str) -> AlertDetail:
+async def get_alert_detail(project_id: str, alert_id: str, user_id: str | None) -> AlertDetail:
     """Fetch one alert with its full rule via the internal route.
 
     The internal route scopes the lookup through the project id, so an alert
@@ -166,6 +167,7 @@ async def get_alert_detail(project_id: str, alert_id: str) -> AlertDetail:
     Args:
         project_id (str): The project the caller's credential resolved to.
         alert_id (str): The alert to fetch.
+        user_id: Verified reader identity for recipient visibility, absent for project keys.
 
     Returns:
         AlertDetail: The alert's summary plus filters, renotify and gap mode.
@@ -174,10 +176,14 @@ async def get_alert_detail(project_id: str, alert_id: str) -> AlertDetail:
         HTTPException: 404 passed through when the alert is not in the
             project; 503 (fail closed) on any upstream ambiguity.
     """
-    data = await post_internal_read(
-        _INTERNAL_PATH, {"projectId": project_id, "alertId": alert_id}, service=_SERVICE
-    )
+    payload = {"projectId": project_id, "alertId": alert_id}
+    if user_id:
+        payload["userId"] = user_id
+    data = await post_internal_read(_INTERNAL_PATH, payload, service=_SERVICE)
     try:
-        return alert_detail_from_internal(data["alert"])
+        detail = alert_detail_from_internal(data["alert"])
+        if not user_id:
+            detail.channels.email = None
+        return detail
     except (KeyError, TypeError, ValidationError, AttributeError) as e:
         raise _alert_service_error() from e
