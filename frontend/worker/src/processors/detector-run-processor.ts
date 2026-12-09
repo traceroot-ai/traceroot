@@ -523,9 +523,16 @@ async function evaluateTrace(
   // (ReplacingMergeTree on finding_id), but Postgres DetectorRca + the RCA
   // queue jobId are now both keyed by this stable id.
   const findingId = traceFindingId(projectId, traceId);
+  // Only a detector that actually completed a pass can retract its old entry.
+  // A detector disabled after the job was queued, or one whose eval threw, was
+  // never re-evaluated and must keep whatever it previously contributed.
+  const evaluatedIds = detectors
+    .filter((_, index) => settled[index].status === "fulfilled")
+    .map((detector) => detector.id);
   let findingEntries: FindingEntry[];
   if (mergeExistingFinding) {
-    const merged = await mergeFindingEntries(projectId, traceId, detectorIds, triggered);
+    if (evaluatedIds.length === 0) return;
+    const merged = await mergeFindingEntries(projectId, traceId, evaluatedIds, triggered);
     findingEntries = merged.entries;
     // A clean rerun that retracts the only entry leaves an empty finding. Write
     // it so the old summary goes away, but skip a trace that never had one.
