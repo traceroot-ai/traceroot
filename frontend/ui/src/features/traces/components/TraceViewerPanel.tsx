@@ -26,7 +26,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
 import { SpanTreeView, type SpanTreeViewHandle } from "./SpanTreeView";
 import { SpanInfoPanel } from "./SpanInfoPanel";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
 import { traceQueryKey } from "../hooks";
@@ -40,7 +40,6 @@ import { traceUnion } from "@/lib/eval/union-tree";
 import { DiffToggle, DivergenceChip } from "./TraceDiffControls";
 import { findUnionNode } from "../utils/diff";
 import type { SpanInfoDiff } from "./SpanDiffDetail";
-import type { DiffLayout } from "./ValueDiff";
 
 /** A baseline trace of the same case, for the viewer's diff mode. */
 export interface TraceDiffBaseline {
@@ -129,6 +128,8 @@ interface TraceViewerPanelProps {
    * — e.g. offline-eval's "Dataset:" chip. Unset in production.
    */
   spanExtraTags?: (selection: TraceSelection) => ReactNode;
+  /** Saved labels for the current trace or span selection. */
+  spanLabels?: (selection: TraceSelection) => ReactNode;
   /**
    * Notified whenever the selected span (or the trace root) changes, so an open
    * side panel can follow the tree — e.g. offline-eval's "Save as test case"
@@ -136,9 +137,10 @@ interface TraceViewerPanelProps {
    */
   onSelectionChange?: (selection: TraceSelection) => void;
   /**
-   * Replaces the main header's "Trace" label + trace id (offline-eval), so an
-   * evaluation trace leads with its test case (e.g. label "Test case", value the
-   * test-case id). Unset in production, where the header shows "Trace" + traceId.
+   * Replaces the main header's "Trace" label + id. The evaluation run page sets it
+   * on a result whose trace is missing, so the header names the trace the result
+   * reported rather than the reconstruction's own id. Unset, the header shows
+   * "Trace" + traceId.
    */
   headerIdentity?: { label: string; value: string };
   /**
@@ -247,6 +249,7 @@ export function TraceViewerPanel({
   spanActions,
   spanHeaderAction,
   spanExtraTags,
+  spanLabels,
   onSelectionChange,
   headerIdentity,
   headerStatus,
@@ -281,8 +284,6 @@ export function TraceViewerPanel({
   // Diff mode is only on offer with a baseline; it then stays as left while the host moves
   // the panel from case to case.
   const [diffOn, setDiffOn] = useState(defaultDiffOn ?? false);
-  // Side by side or inline, for every box, as the selection and the case move.
-  const [diffLayout, setDiffLayout] = useState<DiffLayout>("columns");
   const diffing = !!diffBaseline && diffOn;
   // With a notice there is no trace to fetch, stream or look findings up for.
   const showsTrace = !notice;
@@ -369,6 +370,7 @@ export function TraceViewerPanel({
   const trace = traceOverride ?? fetchedTrace;
 
   const isLoading = traceOverride ? false : isFetching;
+  const notFound = error instanceof ApiError && error.status === 404;
 
   // source must match the query key above, or SSE span merging silently no-ops.
   useTraceStream(projectId, traceId, !traceOverride && showsTrace, source);
@@ -420,8 +422,6 @@ export function TraceViewerPanel({
       reconstructed: { baseline: !!diffBaseline.reconstructed, candidate: !!traceOverride },
       root: diffBaseline.root,
       sides: diffBaseline.sides,
-      layout: diffLayout,
-      onLayoutChange: setDiffLayout,
     };
     if (selection.type === "trace") {
       return baselineTrace || diffBaseline.root ? { ...common, node: null } : undefined;
@@ -429,7 +429,7 @@ export function TraceViewerPanel({
     const node =
       union && findUnionNode(union.nodes, selection.span, baselineTrace?.trace_id ?? null);
     return node ? { ...common, node } : undefined;
-  }, [diffing, diffBaseline, baselineTrace, measured, traceOverride, diffLayout, selection, union]);
+  }, [diffing, diffBaseline, baselineTrace, measured, traceOverride, selection, union]);
 
   // A span only the baseline has, picked in diff mode, isn't in this trace: once the union
   // no longer has it (diff mode off, another baseline), the selection goes back to the root.
@@ -561,8 +561,7 @@ export function TraceViewerPanel({
                   {headerIdentity?.value ?? traceId}
                 </span>
                 {/* Copy affordance for the header id. Only offered when an identity is
-                    supplied (offline-eval's test case); the standard trace header is
-                    unchanged. */}
+                    supplied; the standard trace header is unchanged. */}
                 {headerIdentity && (
                   <CopyButton
                     value={headerIdentity.value}
@@ -805,8 +804,7 @@ export function TraceViewerPanel({
                       />
                     ) : error || !trace ? (
                       <div className="flex h-full items-center justify-center">
-                        {!isCustomerTraffic(source) &&
-                        (!error || (error instanceof ApiError && error.status === 404)) ? (
+                        {!isCustomerTraffic(source) && (!error || notFound) ? (
                           source === "agent" ? (
                             // Every way into an agent trace — a Finding ID cell, a tool
                             // step's Open span — gates on the execution's
@@ -844,6 +842,13 @@ export function TraceViewerPanel({
                             // rather than borrowing a detector run's copy.
                             <p className="text-sm text-destructive">Error loading trace</p>
                           )
+                        ) : isCustomerTraffic(source) && notFound ? (
+                          // Links to a trace outlive it once the project's trace retention
+                          // deletes it (alerts, digests, dataset items), so a missing trace
+                          // is not an error; it may also simply not have arrived yet.
+                          <p className="text-sm text-muted-foreground">
+                            This trace has expired or isn&rsquo;t ingested yet.
+                          </p>
                         ) : (
                           <p className="text-sm text-destructive">Error loading trace</p>
                         )}
@@ -860,6 +865,7 @@ export function TraceViewerPanel({
                         spanActions={spanActions?.(selection)}
                         headerAction={spanHeaderAction?.(selection)}
                         extraTags={spanExtraTags?.(selection)}
+                        labels={spanLabels?.(selection)}
                         isEvalShaped={!!traceOverride}
                         diff={spanDiff}
                       />

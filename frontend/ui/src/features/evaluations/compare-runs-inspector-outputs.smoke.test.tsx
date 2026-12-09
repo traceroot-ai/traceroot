@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The case at the root of the trace panel, in diff mode: the case's input and
- * expected output once (or per run when they differ), both runs' full outputs side by side
- * or as one inline diff (or the candidate against the expected output), each copyable, and
- * a scores table with each side's value, explanation and error and the change between them.
+ * The case at the root of the trace panel, in diff mode: the case's input and expected
+ * output once (or per run when they differ), the candidate's full output as one inline diff
+ * against the baseline's or the expected output, each side copyable, and a scores table
+ * with each side's value, explanation and error and the change between them.
  */
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -80,6 +80,10 @@ const score = (name: string, value: number | string | null, extra: Partial<Score
 const SSO_INPUT = JSON.stringify({ question: "How do I reset SSO?" });
 const EXPECTED = JSON.stringify("Settings → SSO → Reset");
 
+/** 30,000 characters or so, a line apart near the end. */
+const longOutput = (last: string) =>
+  [...Array.from({ length: 1000 }, (_, i) => `line ${i} of a long, wordy answer`), last].join("\n");
+
 const BUNDLES: RunBundle[] = [
   {
     run: BASE,
@@ -106,6 +110,10 @@ const BUNDLES: RunBundle[] = [
       fixtureResult("run-1", "price", "Price?", [], { candidateOutput: JSON.stringify("1.50") }),
       fixtureResult("run-1", "same", "Same?", [], { candidateOutput: '{"a":1,"b":2}' }),
       fixtureResult("run-1", "partial", "Partial?", [], { candidateOutput: "full answer" }),
+      fixtureResult("run-1", "long", "Long?", [], { candidateOutput: longOutput("before") }),
+      fixtureResult("run-1", "order", '{"order_id":1234567890123456789}', [], {
+        expectedOutput: "20.0",
+      }),
     ],
   },
   {
@@ -138,6 +146,10 @@ const BUNDLES: RunBundle[] = [
       fixtureResult("run-2", "empty", "Say nothing", [], { candidateOutput: null }),
       fixtureResult("run-2", "price", "Price?", [], { candidateOutput: JSON.stringify("1.5") }),
       fixtureResult("run-2", "same", "Same?", [], { candidateOutput: '{"b":2,"a":1}' }),
+      fixtureResult("run-2", "long", "Long?", [], { candidateOutput: longOutput("after") }),
+      fixtureResult("run-2", "order", '{"order_id":1234567890123456800}', [], {
+        expectedOutput: "20",
+      }),
       // The task failed after writing part of its output.
       fixtureResult("run-2", "partial", "Partial?", [], {
         status: "errored",
@@ -200,6 +212,17 @@ describe("Comparison case — the case's outputs", () => {
     expect(within(expected).getByText("Settings → SSO → Reset")).toBeTruthy();
   });
 
+  it("shows each run's input when their long ids differ, and one number once", () => {
+    open("order");
+    const input = within(inspector()).getByRole("region", { name: "Input" });
+    expect(input.textContent).toContain("1234567890123456789");
+    expect(input.textContent).toContain("1234567890123456800");
+    // 20.0 from one run and 20 from the other are one expected output.
+    const expected = within(inspector()).getByRole("region", { name: "Expected" });
+    expect(within(expected).queryByText(/Baseline/)).toBeNull();
+    expect(within(expected).getByText("20.0")).toBeTruthy();
+  });
+
   it("collapses a section", () => {
     open("sso");
     const toggle = within(inspector()).getByRole("button", { name: "Input" });
@@ -210,7 +233,7 @@ describe("Comparison case — the case's outputs", () => {
     expect(input.textContent).not.toContain("How do I reset SSO?");
   });
 
-  it("lines the two outputs up side by side, marking only what changed", () => {
+  it("compares the two outputs line by line, marking only what changed", () => {
     open("sso");
     // Key order is not a change: the outputs are compared as canonical, indented JSON.
     expect(linesOf("context")).toContain('  "answer": "Open Settings",');
@@ -218,9 +241,8 @@ describe("Comparison case — the case's outputs", () => {
     expect(linesOf("add")).toEqual(['    "SSO",', '    "Reset"']);
   });
 
-  it("shows the same change as one inline diff", () => {
+  it("shows the change as one diff, each changed line signed", () => {
     open("sso");
-    outputView("Inline diff");
     const changed = [...inspector().querySelectorAll('[data-line="add"], [data-line="remove"]')];
     expect(changed.map((el) => el.textContent)).toEqual([
       '−    "SSO"',
@@ -229,9 +251,25 @@ describe("Comparison case — the case's outputs", () => {
     ]);
   });
 
-  it("compares the candidate with the expected output", () => {
+  it("draws the start of a long output until asked for in full", () => {
+    open("long");
+    const output = within(within(inspector()).getByRole("region", { name: "Output" }));
+    expect(output.getByText("Showing the first 20,000 characters of each value.")).toBeTruthy();
+    expect(linesOf("context").length).toBeLessThan(1000);
+    expect(linesOf("add")).toEqual([]);
+    fireEvent.click(output.getByRole("button", { name: "Show full" }));
+    expect(linesOf("add")).toEqual(["after"]);
+    fireEvent.click(output.getByRole("button", { name: "Show less" }));
+    expect(linesOf("add")).toEqual([]);
+  });
+
+  it("compares the candidate with the baseline, or with the expected output", () => {
     open("sso");
+    const choice = (name: string) =>
+      within(inspector()).getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(choice("Candidate vs baseline")).toBe("true");
     outputView("Candidate vs expected");
+    expect(choice("Candidate vs expected")).toBe("true");
     expect(within(inspector()).getByRole("heading", { name: "Expected" })).toBeTruthy();
     expect(linesOf("remove")).toEqual(["Settings → SSO → Reset"]);
     expect(linesOf("add")).toContain('    "Reset"');
@@ -279,22 +317,19 @@ describe("Comparison case — comparing outputs", () => {
     expect(linesOf("add")).toEqual(["1.5"]);
   });
 
-  it("finds no differences between objects whose keys are in another order", () => {
+  it("shows outputs whose keys are in another order as the output itself, unmarked", () => {
     open("same");
-    expect(within(inspector()).getByText("No differences.")).toBeTruthy();
+    expect(within(inspector()).queryByText("No differences.")).toBeNull();
     expect(linesOf("add")).toEqual([]);
     expect(linesOf("remove")).toEqual([]);
   });
 
-  it("marks the words that changed inside a changed line, in both layouts", () => {
+  it("marks the words that changed inside a changed line", () => {
     /** The marked words of each kind, in order. */
     const words = (kind: "add" | "remove") =>
       [...inspector().querySelectorAll(`[data-word="${kind}"]`)].map((el) => el.textContent);
     open("partial");
     expect(linesOf("remove")).toEqual(["full answer"]);
-    expect(words("remove")).toEqual(["full"]);
-    expect(words("add")).toEqual(["partial"]);
-    outputView("Inline diff");
     expect(words("remove")).toEqual(["full"]);
     expect(words("add")).toEqual(["partial"]);
     cleanup();
@@ -304,9 +339,8 @@ describe("Comparison case — comparing outputs", () => {
     expect(words("add")).toEqual([","]);
   });
 
-  it("says whose task failed in the inline diff", () => {
+  it("says whose task failed above the diff", () => {
     open("partial");
-    outputView("Inline diff");
     expect(within(inspector()).getByText("Candidate · #2: Task error")).toBeTruthy();
     expect(within(inspector()).getByText("Ran out of time")).toBeTruthy();
   });
@@ -314,7 +348,7 @@ describe("Comparison case — comparing outputs", () => {
   it("opens from a Version mismatch label in the table", () => {
     withQueries(<Page initial={null} />);
     fireEvent.click(screen.getByText("Version mismatch"));
-    expect(screen.getByRole("dialog", { name: "Case 1 of 7" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Case sso" })).toBeTruthy();
   });
 });
 

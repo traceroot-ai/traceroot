@@ -6,7 +6,7 @@
  * The diff itself never decodes: decoding twice would turn the string "1.50" into 1.5.
  * `markChangedWords` then marks the words that changed inside each changed line.
  */
-import { canonicalJson, decodeJsonValue } from "./json-value";
+import { canonicalJson, decodeJsonValue, losesDigits } from "./json-value";
 
 export type DiffLineType = "context" | "add" | "remove";
 export interface DiffLine {
@@ -30,13 +30,6 @@ export interface DetailedDiff {
   truncated: boolean;
 }
 
-/** One row of a two-column view: a line of each side, or nothing on the side that has
- *  no counterpart. */
-export interface SideBySideRow {
-  left: DiffLine | null;
-  right: DiffLine | null;
-}
-
 /**
  * The LCS table is O(m·n) in time and memory. Past this many cells a large output would
  * freeze the tab, so the diff falls back to a whole-value replace, which is O(m+n).
@@ -45,23 +38,66 @@ const LCS_CELL_CAP = 2_000_000;
 
 const looksStructured = (s: string) => s.startsWith("{") || s.startsWith("[");
 
+/** Text that may hold a number a double can't (`losesDigits`): 16 digits or more, or a
+ *  three-digit exponent. */
+const LONG_NUMBER = /\d[\d.]{15}|\d[eE][+-]?\d{3}/;
+/** A string or a number in JSON text. */
+const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
+
+/** A decoded value, and how the strings that hold its kept numbers' digits start. */
+interface Decoded {
+  value: unknown;
+  mark?: string;
+}
+
+/** Decodes like `decodeJsonValue`, except that inside an object or array a number a double
+ *  can't hold is kept as its digits, in a string `writeJson` takes the quotes off again: two
+ *  ids that differ only past 2^53 would otherwise decode to one number. That string starts
+ *  with one more `#` than the value has in a row anywhere, so no string of its own is read as
+ *  a number. */
+function decodeKeepingDigits(text: string): Decoded {
+  const value = decodeJsonValue(text);
+  if (value === null || typeof value !== "object" || !LONG_NUMBER.test(text)) return { value };
+  try {
+    // On the value written out, where a `#` stored as an escape is a `#` too.
+    const runs = JSON.stringify(value).match(/#+/g) ?? [];
+    const mark = "#".repeat(runs.reduce((longest, run) => Math.max(longest, run.length), 0) + 1);
+    const kept = text.replace(JSON_TOKEN, (token) =>
+      !token.startsWith('"') && losesDigits(token) ? `"${mark}${token}"` : token,
+    );
+    return { value: JSON.parse(kept), mark };
+  } catch {
+    // Megabytes of escapes in one string overflow the pattern's stack; the value still shows,
+    // its long numbers rounded.
+    return { value };
+  }
+}
+
+/** Two-space JSON, each number `decodeKeepingDigits` kept as digits written as that number. */
+function writeJson(value: unknown, mark: string | undefined): string {
+  const json = JSON.stringify(value, null, 2);
+  return mark ? json.replace(new RegExp(`"${mark}(-?\\d[\\d.eE+-]*)"`, "g"), "$1") : json;
+}
+
 /**
  * The text a value is shown and diffed as. A stored output is usually JSON-encoded:
  * a string shows as its text, an object or array as two-space JSON with keys sorted
  * (so key order, spacing and a double-encoded copy all read the same), any other
- * scalar as JSON. Text that isn't JSON, or nests too deep to indent, is returned
- * unchanged.
+ * scalar as JSON. A number on its own is returned as stored, since the SDKs send a string
+ * such as "1.50" unquoted, and a long number in an object keeps every digit. Text that
+ * isn't JSON, or nests too deep to indent, is returned unchanged.
  */
 export function normalizeForDiff(text: string): string {
-  let value = decodeJsonValue(text);
+  let { value, mark } = decodeKeepingDigits(text);
+  if (typeof value === "number") return text.trim();
   // Tool output is often stored as a JSON string that itself holds JSON. Two passes at
   // most, so a pathologically nested string can't loop.
   for (let depth = 0; depth < 2 && typeof value === "string"; depth++) {
     const inner = value.trim();
     if (!looksStructured(inner)) break;
-    const decoded = decodeJsonValue(inner);
-    if (decoded === inner) break;
-    value = decoded;
+    const decoded = decodeKeepingDigits(inner);
+    if (decoded.value === inner) break;
+    ({ value, mark } = decoded);
   }
   if (typeof value === "string") return value;
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
@@ -70,7 +106,7 @@ export function normalizeForDiff(text: string): string {
     // except that integer-like keys ("2", "10") come first, in numeric order, as in any
     // object. Every value takes the same steps, so two that differ only in key order
     // still read the same.
-    return JSON.stringify(JSON.parse(canonicalJson(value)), null, 2);
+    return writeJson(JSON.parse(canonicalJson(value)), mark);
   } catch {
     // Indenting recurses, so a value nested deeper than the call stack allows can't be
     // indented; showing it as stored keeps the page up.
@@ -154,33 +190,10 @@ export function diffLinesDetailed(before: string, after: string): DetailedDiff {
   return { lines, truncated: false };
 }
 
-/** A diff as two aligned columns: shared lines side by side, and each changed stretch
- *  with its removed lines on the left and added lines on the right, row by row. */
-export function sideBySide(lines: readonly DiffLine[]): SideBySideRow[] {
-  const rows: SideBySideRow[] = [];
-  let removed: DiffLine[] = [];
-  let added: DiffLine[] = [];
-  const flush = () => {
-    for (let k = 0; k < Math.max(removed.length, added.length); k++) {
-      rows.push({ left: removed[k] ?? null, right: added[k] ?? null });
-    }
-    removed = [];
-    added = [];
-  };
-  for (const line of lines) {
-    if (line.type === "remove") removed.push(line);
-    else if (line.type === "add") added.push(line);
-    else {
-      flush();
-      rows.push({ left: line, right: line });
-    }
-  }
-  flush();
-  return rows;
-}
-
-/** A word, a run of whitespace, or any other character (punctuation) on its own. */
-const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
+/** A word, a run of whitespace, or any other character (punctuation) on its own. Accents
+ *  and vowel signs (`\p{M}`) stay with the character before them: alone they have no width,
+ *  so a mark on one can't be seen. */
+export const TOKEN = /(?:[\p{L}\p{N}_]\p{M}*)+|\s+|[^\p{L}\p{N}_\s]\p{M}*/gu;
 
 /**
  * Comparing two lines word by word is O(m·n) in the tokens between what they share at
@@ -234,9 +247,9 @@ function segmentsOf(tokens: readonly string[], changed: readonly boolean[]): Dif
 
 /**
  * The diff with the words that changed marked inside changed lines. In each changed
- * stretch the k-th removed line is compared with the k-th added one, the two `sideBySide`
- * puts on one row. A line with no counterpart, with nothing but spaces in common with it,
- * or past the work budget keeps its whole-line marking (no `segments`).
+ * stretch the k-th removed line is compared with the k-th added one. A line with no
+ * counterpart, with nothing but spaces in common with it, or past the work budget keeps
+ * its whole-line marking (no `segments`).
  */
 export function markChangedWords(lines: readonly DiffLine[]): DiffLine[] {
   const marked = [...lines];

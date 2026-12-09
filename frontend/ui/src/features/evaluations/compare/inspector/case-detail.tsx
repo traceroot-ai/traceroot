@@ -3,13 +3,18 @@
 import * as React from "react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { DiffBox, DiffChoice } from "@/features/traces/components/DiffBox";
-import { ValueDiff, type DiffSide } from "@/features/traces/components/ValueDiff";
-import { canonicalInputKey } from "@/lib/eval/json-value";
+import { LongValueDiff, type DiffSide } from "@/features/traces/components/ValueDiff";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow } from "../../types";
 import { Dot } from "../cells";
 import { CELL_STATE_LABEL, taskErrorOf } from "../cell-state";
-import { compareCase, expectedKeyOf, type CaseRow, type CompareModel } from "../model";
+import {
+  compareCase,
+  expectedKeyOf,
+  shownInputKeyOf,
+  type CaseRow,
+  type CompareModel,
+} from "../model";
 import { OUTPUT_MODES, type OutputMode } from "./output-modes";
 import { UsageDetails, type UsageSide } from "./pair-usage";
 import { ScoresTable } from "./scores-table";
@@ -28,8 +33,8 @@ function Value({ text, empty }: { text: string | null; empty: string }) {
 /** A result's values as the trace panel shows and compares them, each decoded once. */
 interface Shown {
   input: string;
-  /** Whether two inputs are the same input: the alignment key, so inputs aligned across
-   *  datasets in another encoding count as one. */
+  /** Whether two inputs show as one (`shownInputKeyOf`), as the table's Input column decides
+   *  it. */
   inputKey: string;
   expected: string | null;
   /** Whether two expected outputs are the same one (`expectedKeyOf`), as the table's
@@ -42,7 +47,7 @@ function shownOf(r: ResultRow | undefined): Shown | null {
   if (!r) return null;
   return {
     input: normalizeForDiff(r.input),
-    inputKey: canonicalInputKey(r.input),
+    inputKey: shownInputKeyOf(r),
     expected: r.expectedOutput === null ? null : normalizeForDiff(r.expectedOutput),
     expectedKey: expectedKeyOf(r),
     output: r.candidateOutput ? normalizeForDiff(r.candidateOutput) : null,
@@ -161,7 +166,7 @@ export function CaseDetail({
   pair: readonly [string, string];
   tagOf: (runId: string) => string;
   dotFor: (runId: string) => string;
-  /** How the outputs are compared; the trace panel keeps it across cases. */
+  /** What the candidate's output is compared with; the trace panel keeps it across cases. */
   mode: OutputMode;
   onModeChange: (mode: OutputMode) => void;
   usage: [UsageSide, UsageSide];
@@ -214,22 +219,19 @@ export function CaseDetail({
         title="Output"
         actions={
           <DiffChoice
-            label="Output view"
+            label="Compare with"
             options={OUTPUT_MODES}
             value={mode}
             onChange={onModeChange}
           />
         }
       >
-        {mode === "vs_expected" ? (
-          <ValueDiff before={expectedSide} after={outputSide(candidate)} layout="columns" />
-        ) : (
-          <ValueDiff
-            before={outputSide(baseline)}
-            after={outputSide(candidate)}
-            layout={mode === "inline" ? "inline" : "columns"}
-          />
-        )}
+        <LongValueDiff
+          // Another case or pair starts from its preview again.
+          key={`${row.key}:${baselineId}:${candidateId}`}
+          before={mode === "vs_expected" ? expectedSide : outputSide(baseline)}
+          after={outputSide(candidate)}
+        />
       </DiffBox>
       <SharedValue
         title="Expected"

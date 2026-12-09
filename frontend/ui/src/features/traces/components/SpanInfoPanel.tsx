@@ -65,6 +65,8 @@ interface SpanInfoPanelProps {
    * production.
    */
   diff?: SpanInfoDiff;
+  /** Saved labels for the current selection, when offered by the containing view. */
+  labels?: ReactNode;
 }
 
 /**
@@ -83,6 +85,7 @@ export function SpanInfoPanel({
   headerAction,
   extraTags,
   diff,
+  labels,
 }: SpanInfoPanelProps) {
   const router = useRouter();
 
@@ -100,8 +103,9 @@ export function SpanInfoPanel({
   const timestamp = isTrace ? trace.trace_start_time : selection.span.span_start_time;
   // Per-span I/O is fetched lazily (the trace skeleton no longer ships it).
   // Trace-level I/O still lives on the trace object and needs no fetch.
-  // In diff mode each side's I/O is fetched under its own trace instead.
-  const selectedSpanId = isTrace || diff ? null : selection.span.span_id;
+  // In diff mode each side's I/O is fetched under its own trace instead, and a reconstructed
+  // trace's spans aren't stored anywhere: they carry theirs.
+  const selectedSpanId = isTrace || diff || isEvalShaped ? null : selection.span.span_id;
   const { data: spanIO, isLoading: isLoadingIO } = useSpanIO(
     projectId,
     trace.trace_id,
@@ -110,8 +114,7 @@ export function SpanInfoPanel({
 
   // Per-span I/O comes from the lazy fetch, but fall back to whatever the span
   // object itself carries — a provided trace (e.g. an evaluation's reconstructed
-  // trace) ships I/O on the span, and the `/io` fetch returns nothing for those
-  // synthetic span ids. Production skeleton spans have null here, so normal traces
+  // trace) ships I/O on the span. Production skeleton spans have null here, so normal traces
   // are unchanged (the fetch stays the source).
   const input = isTrace ? trace.input : (spanIO?.input ?? selection.span.input ?? null);
   const output = isTrace ? trace.output : (spanIO?.output ?? selection.span.output ?? null);
@@ -158,20 +161,20 @@ export function SpanInfoPanel({
     <div className="h-full overflow-y-auto">
       {/* Header */}
       <div className="sticky top-0 z-10 border-b border-border bg-background px-4 py-3">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-[1_1_14rem]">
             <div className="mb-1 flex items-center gap-2">
               <SpanKindIcon kind={kind} size="md" selected />
-              <h3 className="text-sm font-medium">{name}</h3>
+              <h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{name}</h3>
               <CopyButton
                 value={isTrace ? trace.trace_id : selection.span.span_id}
-                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
                 title="Copy ID"
               />
             </div>
             <div className="text-xs text-muted-foreground">{formatDate(timestamp)}</div>
           </div>
-          {headerAction && <div className="shrink-0">{headerAction}</div>}
+          {headerAction && <div className="max-w-full">{headerAction}</div>}
         </div>
         {/* Row 1: LLM related badges */}
         <div className="flex flex-wrap items-center gap-2">
@@ -336,6 +339,7 @@ export function SpanInfoPanel({
             )}
           </div>
         )}
+        {labels}
       </div>
 
       {/* Optional injected actions (offline-eval); absent in production. */}
@@ -420,6 +424,7 @@ export function SpanInfoPanel({
               loading={ioLoading}
               onCopy={input ? () => copyToClipboard(input) : undefined}
               attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
             />
             <TraceIOSection
               key={`${selectionId}:output`}
@@ -428,6 +433,7 @@ export function SpanInfoPanel({
               loading={ioLoading}
               onCopy={output ? () => copyToClipboard(output) : undefined}
               attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
             />
             <TraceIOSection
               key={`${selectionId}:metadata`}

@@ -1,6 +1,7 @@
 ---
-title: Self-Hosting
-description: Run traceroot on your own infrastructure
+title: Self-Host traceroot with Docker Compose or Helm
+sidebarTitle: Self-Hosting
+description: "Self-host open-source traceroot: Docker Compose for local runs, then the Helm chart or AWS Terraform module for Kubernetes, plus credentials and upgrades."
 ---
 
 <Note>
@@ -65,13 +66,72 @@ Rotation stops the web, worker, agent, detector and billing services first. If i
 
 An install that never set `ENCRYPTION_KEY` has nothing stored under it and simply gets a generated one.
 
+Stored BYOK providers remain saved after an upgrade, but private endpoints need the deployment configuration below before connection tests or model requests can use them. A private hostname must be changed to an allowed IP address; HTTPS still requires a valid certificate for that IP. Keep TLS verification enabled.
+
+### Private model endpoints
+
+Public HTTP and HTTPS model URLs continue to work. To use a private model service, the deployment administrator can set `PROVIDER_ALLOWED_PRIVATE_ENDPOINTS` in `.env`:
+
+```bash
+PROVIDER_ALLOWED_PRIVATE_ENDPOINTS=http://10.0.1.20:8000,http://192.168.1.20:11434
+```
+
+The comma-separated entries are exact origins: scheme, IP address and port (HTTP defaults to 80, HTTPS to 443). Hostnames, CIDRs and wildcards are not supported, and DNS answers containing a private address stay blocked. Cloud metadata and other link-local addresses remain blocked even when listed. Leave the setting empty on traceroot Cloud.
+
+Each entry trusts every path on that model-service origin. Use a dedicated model-service port and network egress rules limited to the services you trust. Loopback IPs refer to the individual container or process. Workspace administrators cannot change this deployment setting in the dashboard.
+
+Apply changes to all three Node services. For an existing Docker Compose stack, recreate them after updating `.env`:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate web detector agent
+```
+
+For other deployments, give web, the detector worker and the agent the same setting and restart those services.
+
 
 ### Production Deployment
 
-Best for: production workloads on AWS.
+Best for: production workloads.
 
-Deploy traceroot on Kubernetes using Helm charts and Terraform. Configuration lives in the [`deploy`](https://github.com/traceroot-ai/traceroot/tree/main/deploy) directory.
+traceroot runs on Kubernetes. The deployment lives in two dedicated, versioned repositories, so you can pin a release and upgrade deliberately.
 
-<Warning>
-  Terraform deployment is currently experimental. We recommend testing thoroughly before production use.
-</Warning>
+| Repository | What it gives you |
+|---|---|
+| [traceroot-terraform-aws](https://github.com/traceroot-ai/traceroot-terraform-aws) | A Terraform module that provisions the whole stack on AWS: VPC, EKS, RDS (PostgreSQL), ElastiCache (Redis), ECR, S3, EFS, ACM and an ALB ingress. It then installs the Helm chart for you. |
+| [traceroot-k8s](https://github.com/traceroot-ai/traceroot-k8s) | The Helm chart for any Kubernetes cluster. Use it directly to run traceroot on infrastructure you already manage. |
+
+**On AWS**, use the Terraform module. It is the fastest path to a production deployment:
+
+```hcl
+module "traceroot" {
+  source = "github.com/traceroot-ai/traceroot-terraform-aws?ref=<release-tag>"
+
+  environment = "production"
+  name        = "traceroot-production"
+  aws_region  = "us-east-1"
+  vpc_cidr    = "10.0.0.0/16"
+  domain      = "traceroot.example.com"
+  image_tag   = "<image-tag>"
+}
+```
+
+See the [module README](https://github.com/traceroot-ai/traceroot-terraform-aws#readme) for every input, and [`examples/quickstart`](https://github.com/traceroot-ai/traceroot-terraform-aws/tree/main/examples/quickstart) for a runnable example.
+
+**On any other Kubernetes cluster**, install the chart with Helm:
+
+```bash
+helm repo add traceroot https://traceroot-ai.github.io/traceroot-k8s
+helm repo update
+helm install traceroot traceroot/traceroot -f my-values.yaml
+```
+
+See the [chart README](https://github.com/traceroot-ai/traceroot-k8s#readme) and its [`values.yaml`](https://github.com/traceroot-ai/traceroot-k8s/blob/main/charts/traceroot/values.yaml) for configuration.
+
+<Tip>
+  Pin the module `ref` and the chart version to a release rather than tracking `main`.
+</Tip>
+
+## Related guides
+
+- [traceroot pricing](https://traceroot.ai/pricing)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)

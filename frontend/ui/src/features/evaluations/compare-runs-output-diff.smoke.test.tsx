@@ -163,7 +163,7 @@ describe("CompareRunsView — changed words in outputs", () => {
     expect(within(output).getByText("Refunds are available within 30 business days.")).toBe(text);
   });
 
-  it("wraps the marks with the text when long text wraps", () => {
+  it("keeps marks clipped when an older stored preference requests wrapping", () => {
     window.localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ density: "compact", text: "wrap", hidden: [] }),
@@ -171,7 +171,7 @@ describe("CompareRunsView — changed words in outputs", () => {
     mount();
     const layer = cellAt(group(), "b", "Output").querySelector("mark")
       ?.parentElement as HTMLElement;
-    expect(layer.className).toContain("whitespace-pre-wrap");
-    expect(layer.className).not.toContain("truncate");
+    expect(layer.className).not.toContain("whitespace-pre-wrap");
+    expect(layer.className).toContain("truncate");
   });
 });
