@@ -46,7 +46,7 @@ class TestBeginDelivery:
 
     def test_delivery_past_the_limit_is_refused_and_cleared(self, delivery_redis):
         delivery_redis.values[delivery_key("t1", 0)] = 3
-        with pytest.raises(TooManyDeliveriesError, match="delivered 4 times"):
+        with pytest.raises(TooManyDeliveriesError, match="4 deliveries that never finished"):
             begin_delivery("t1", 0, 3)
         assert delivery_key("t1", 0) not in delivery_redis.values
 
@@ -69,13 +69,36 @@ class TestEndDelivery:
         end_delivery(key)
         assert key not in delivery_redis.values
 
+    def test_keeps_the_deliveries_that_died(self, delivery_redis):
+        key = delivery_key("t1", 0)
+        delivery_redis.values[key] = 2  # two deliveries whose process died
+        assert begin_delivery("t1", 0, 3) == key
+        end_delivery(key)
+        assert delivery_redis.values[key] == 2
+
+    def test_an_older_copy_finishing_keeps_a_live_copy_counted(self, delivery_redis):
+        """The broker restores a message whose task outlives its visibility timeout, so
+        two copies can run at once; the older one finishing must not erase the newer."""
+        key = delivery_key("t1", 0)
+        older = begin_delivery("t1", 0, 3)
+        newer = begin_delivery("t1", 0, 3)
+        end_delivery(older)
+        assert delivery_redis.values[key] == 1  # the newer copy is still counted
+        # The newer copy dies, so the next delivery counts it: 2, not 1.
+        assert begin_delivery("t1", 0, 3) == newer
+        assert delivery_redis.values[key] == 2
+
+    def test_count_that_already_expired(self, delivery_redis):
+        end_delivery(delivery_key("t1", 0))
+        assert delivery_redis.values == {}
+
     def test_none_is_a_no_op(self, monkeypatch):
         monkeypatch.setattr(delivery_guard, "_get_client", MagicMock(side_effect=AssertionError))
         end_delivery(None)
 
     def test_never_raises(self, monkeypatch):
         broken = MagicMock()
-        broken.delete.side_effect = ConnectionError("redis down")
+        broken.eval.side_effect = ConnectionError("redis down")
         monkeypatch.setattr(delivery_guard, "_get_client", lambda: broken)
         end_delivery("k")
 
@@ -133,7 +156,8 @@ class TestProcessS3Traces:
         assert result.successful(), result.result
         s3.download_json.assert_called_once_with(BATCH_KEY)
         quarantine.assert_not_called()
-        assert delivery_redis.values == {}
+        # This delivery took itself back; the one that died stays counted until it expires.
+        assert delivery_redis.values == {delivery_key("t1", 0): 1}
 
     def test_batch_whose_worker_kept_dying_is_quarantined_without_being_loaded(
         self, s3, quarantine, delivery_redis

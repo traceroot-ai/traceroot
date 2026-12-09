@@ -39,7 +39,8 @@ _failed_encodings_lock = threading.Lock()
 
 
 def _estimate_from_length(text: str) -> int:
-    return len(text) // FALLBACK_CHARS_PER_TOKEN
+    """Approximate token count of non-empty text: at least 1, as tiktoken would give."""
+    return max(1, len(text) // FALLBACK_CHARS_PER_TOKEN)
 
 
 def encoding_name_for_model(model: str) -> str:

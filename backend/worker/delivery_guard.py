@@ -6,11 +6,18 @@ neither a retry nor a failure: ``max_retries`` doesn't advance and ``on_failure`
 never runs. A batch that kills its process on every delivery would therefore be
 redelivered without limit and never reach ``events/failed/``.
 
-Each delivery of an attempt (a task id and its retry number) is counted in the
-broker's Redis. A delivery past ``WORKER_MAX_DELIVERIES`` raises
-``TooManyDeliveriesError`` before any work is done, so the attempt fails like
-any other and the task's ``on_failure`` quarantines the batch. A delivery that
-finishes, however it ends, clears the count; only a process that died leaves it.
+Each attempt (a task id and its retry number) has a count in the broker's Redis
+of its deliveries that started and haven't finished: a delivery adds one when it
+starts and takes it back when it finishes, however it ends, so only a process
+that died leaves its delivery counted. A delivery that brings the count past
+``WORKER_MAX_DELIVERIES`` raises ``TooManyDeliveriesError`` before any work is
+done, so the attempt fails like any other and the task's ``on_failure``
+quarantines the batch.
+
+Taking a delivery back, rather than clearing the count, matters when two copies
+of a message run at once: the broker restores a message whose task outlives its
+visibility timeout (1 hour), and the older copy finishing must not erase the
+newer copy's delivery. Such a still-running copy counts as unfinished too.
 
 Counting is best effort: if Redis can't be reached, the batch is processed as it
 would be without the guard, never dropped.
@@ -31,6 +38,16 @@ logger = logging.getLogger(__name__)
 COUNT_TTL_SECONDS = 24 * 60 * 60
 
 _KEY_PREFIX = "traceroot:ingest:deliveries:"
+
+# Takes one finished delivery back, atomically, and drops the count once nothing
+# is left (or the count had already expired, which DECR would leave at -1).
+_FINISH_SCRIPT = """
+local remaining = redis.call('DECR', KEYS[1])
+if remaining <= 0 then
+  redis.call('DEL', KEYS[1])
+end
+return remaining
+"""
 
 _client: redis.Redis | None = None
 _client_pid: int | None = None
@@ -97,15 +114,20 @@ def begin_delivery(task_id: str | None, retries: int | None, max_deliveries: int
         )
         return None
     if count > max_deliveries:
-        end_delivery(key)
+        # The attempt fails for good here, so nothing needs its count any more.
+        try:
+            _get_client().delete(key)
+        except Exception:
+            logger.warning("Could not clear delivery count %s", key, exc_info=True)
         raise TooManyDeliveriesError(
-            f"Task {task_id} (retry {retries or 0}) was delivered {count} times, more than"
-            f" WORKER_MAX_DELIVERIES={max_deliveries}: its worker process died on each"
-            " earlier delivery"
+            f"Task {task_id} (retry {retries or 0}) has {count} deliveries that never"
+            f" finished, more than WORKER_MAX_DELIVERIES={max_deliveries}: its worker"
+            " process died on each earlier delivery"
         )
     if count > 1:
         logger.warning(
-            "Task %s (retry %d) delivered %d times; earlier deliveries didn't finish",
+            "Task %s (retry %d) has %d unfinished deliveries; earlier ones died or are"
+            " still running",
             task_id,
             retries or 0,
             count,
@@ -114,12 +136,12 @@ def begin_delivery(task_id: str | None, retries: int | None, max_deliveries: int
 
 
 def end_delivery(key: str | None) -> None:
-    """Clear a delivery count once the delivery finished. Never raises."""
+    """Take a finished delivery back from its attempt's count. Never raises."""
     if key is None:
         return
     try:
-        _get_client().delete(key)
+        _get_client().eval(_FINISH_SCRIPT, 1, key)
     except Exception:
         # Harmless: a finished delivery is acknowledged, so this attempt isn't
         # delivered again, and the count expires on its own.
-        logger.warning("Could not clear delivery count %s", key, exc_info=True)
+        logger.warning("Could not update delivery count %s", key, exc_info=True)

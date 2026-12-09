@@ -114,6 +114,11 @@ class TestEstimatedFromLength:
     def test_encoding_that_cannot_be_loaded(self, unreachable):
         assert count_tokens("x" * 40, "gpt-4o") == 10
 
+    @pytest.mark.parametrize("text", ["4", "Hi", "yes"])
+    def test_short_text_is_at_least_one_token(self, unreachable, text):
+        """tiktoken counts any non-empty text as at least one token; so does the estimate."""
+        assert count_tokens(text, "gpt-4o") == 1
+
     def test_failed_load_is_not_retried_at_once(self, unreachable, monkeypatch):
         now = [1000.0]
         monkeypatch.setattr(usage.time, "monotonic", lambda: now[0])

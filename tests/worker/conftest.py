@@ -35,6 +35,19 @@ class FakeDeliveryRedis:
         self.values.pop(key, None)
         self.ttls.pop(key, None)
 
+    def eval(self, script, numkeys, *keys_and_args):
+        """Run the guard's finish script: DECR, then DEL once nothing is left."""
+        from worker.delivery_guard import _FINISH_SCRIPT
+
+        assert script == _FINISH_SCRIPT and numkeys == 1
+        (key,) = keys_and_args
+        remaining = self.values.get(key, 0) - 1
+        if remaining <= 0:
+            self.delete(key)
+        else:
+            self.values[key] = remaining
+        return remaining
+
 
 class _FakePipeline:
     def __init__(self, client):
