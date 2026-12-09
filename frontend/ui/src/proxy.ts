@@ -27,6 +27,7 @@ function nextWithCsp(req: NextRequest): NextResponse {
     posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST,
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    mediaOrigins: process.env.CSP_MEDIA_ORIGINS,
     https,
   });
   const header = cspHeaderName(process.env.CSP_MODE);
@@ -105,10 +106,11 @@ export const config = {
     // - api/email/unsubscribe (signed-token authed; reached from email links and one-click POSTs, no cookie)
     // - api/health, exact (load balancer / kubelet liveness probe; a 307 here reads as unhealthy)
     // - api/csp-report (browsers post policy violation reports without the session)
+    // - .well-known (OAuth discovery metadata, fetched by assistants with no session)
     // - _next (Next.js internals)
     // - static files, app/icon.png, app/apple-icon.png
     // auth/* pages (sign-in, sign-up) are matched so they get the policy;
     // proxy() lets them through without a session.
-    "/((?!api/auth|api/public|api/internal|api/cli|api/billing/webhook|api/email/unsubscribe|api/health$|api/csp-report|api/github/token|api/github/callback|api/github/install-callback|_next/static|_next/image|images/|favicon.ico|icon.png$|apple-icon.png$).*)",
+    "/((?!api/auth|api/public|api/internal|api/cli|api/billing/webhook|api/email/unsubscribe|api/health$|api/csp-report|\\.well-known|api/github/token|api/github/callback|api/github/install-callback|_next/static|_next/image|images/|favicon.ico|icon.png$|apple-icon.png$).*)",
   ],
 };
