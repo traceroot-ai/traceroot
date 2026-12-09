@@ -268,7 +268,7 @@ describe("PATCH", () => {
     expect(clashCall.where).toEqual({
       projectId: "p1",
       id: { not: "ds1" },
-      name: { equals: "support", mode: "insensitive" },
+      name: { in: ["support"], mode: "insensitive" },
     });
   });
 
@@ -282,7 +282,7 @@ describe("PATCH", () => {
     prismaMock.dataset.findFirst.mockImplementation(
       async ({ where }: { where: Record<string, unknown> }) => {
         if (!("name" in where)) return rows[0];
-        const name = (where.name as { equals: string }).equals.toLowerCase();
+        const name = (where.name as { in: string[] }).in[0].toLowerCase();
         return (
           rows.find(
             (r) =>

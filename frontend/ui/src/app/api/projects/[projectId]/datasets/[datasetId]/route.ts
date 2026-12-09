@@ -97,11 +97,9 @@ async function handlePATCH(req: NextRequest, { params }: RouteParams) {
   if (parsed.data.name !== undefined && parsed.data.name !== existing.name) {
     const clash = await prisma.dataset.findFirst({
       where: {
-        // Every dataset, not only legacy UI rows with a null clientDatasetId: datasets
-        // created in the UI now carry a ds_ client id too, so that scope matched nothing.
         projectId,
         id: { not: datasetId },
-        name: { equals: parsed.data.name, mode: "insensitive" as const },
+        name: { in: [parsed.data.name], mode: "insensitive" as const },
       },
       select: { name: true },
     });
