@@ -36,7 +36,9 @@ describe("LoopMemoryList", () => {
     );
     expect(screen.getByText("Written by a deleted loop")).toBeTruthy();
     expect(screen.getByText("Written by Coding agents")).toBeTruthy();
-    expect(screen.getByText("Written by Cost drivers")).toBeTruthy();
+    expect(screen.getByText("Written by Cost drivers").className).toBe(
+      "text-[12px] text-muted-foreground",
+    );
     expect(screen.queryByText(/shared by/i)).toBeNull();
     expect(screen.getAllByText("Services live under frontend/.")).toHaveLength(3);
   });

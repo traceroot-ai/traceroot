@@ -36,7 +36,7 @@ vi.mock("@/components/layout/SidebarUpgradeButton", () => ({
 }));
 
 const layout = { loopsEnabled: false };
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 
 import { Sidebar } from "@/components/layout/sidebar";
 
