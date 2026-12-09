@@ -25,6 +25,7 @@ PROJECT_30 = "proj_ttl_30"
 PROJECT_90 = "proj_ttl_90"
 PROJECT_NONE = "proj_ttl_none"
 PROJECT_EDGE = "proj_ttl_edge"
+PROJECT_FUTURE = "proj_ttl_future"
 AGES = (10, 45, 120)
 PROJECTION = "spans_no_io_by_start_time"
 
@@ -194,6 +195,47 @@ def test_the_cutoff_holds_to_the_hour_on_a_host_that_is_not_on_utc(gateway, monk
         parameters={"project": PROJECT_EDGE},
     ).result_rows
     assert [row[0] for row in left] == [f"{PROJECT_EDGE}-newer"]
+
+
+def test_a_future_dated_row_still_expires_on_its_ingest_time(gateway):
+    """A client with a wrong clock can date a span in the future. Its start is never
+    before the cutoff, so without the ingest-time fallback the sweep would keep it
+    forever. It should go once it has been stored longer than the TTL, but not before."""
+    admin = gateway.admin
+    now = datetime.now(UTC).replace(microsecond=0)
+    far_future = now + timedelta(days=400)
+    for label, created in (
+        ("stored_31d", now - timedelta(days=31)),
+        ("stored_1d", now - timedelta(days=1)),
+    ):
+        trace_id = f"{PROJECT_FUTURE}-{label}"
+        _insert(
+            admin,
+            "traces",
+            [{**_trace(PROJECT_FUTURE, trace_id, far_future), "ch_create_time": created}],
+        )
+        _insert(
+            admin,
+            "spans",
+            [
+                {
+                    **_span(PROJECT_FUTURE, f"{trace_id}-s", trace_id, far_future),
+                    "ch_create_time": created,
+                }
+            ],
+        )
+
+    report = sweep(ClickHouseClient(admin), [(PROJECT_FUTURE, 30)], now)
+    _wait_for_mutations(admin)
+
+    assert {t.table: t.status for t in report.tables}["traces"] == "deleting"
+    for table in ("traces", "spans"):
+        left = admin.query(
+            f"SELECT DISTINCT trace_id FROM {table} WHERE project_id = {{p:String}} ORDER BY trace_id",
+            parameters={"p": PROJECT_FUTURE},
+        ).result_rows
+        # The row stored 31 days ago is gone; the one stored yesterday stays.
+        assert [row[0] for row in left] == [f"{PROJECT_FUTURE}-stored_1d"]
 
 
 def test_every_project_keyed_table_is_swept_or_listed_as_unswept(gateway):

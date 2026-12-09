@@ -126,6 +126,17 @@ class TestExpiredRowsFilter:
             "cutoff_1": NOW - timedelta(days=60),
         }
 
+    def test_a_backstop_column_expires_a_row_on_either_time(self):
+        [group] = expiry_groups([("p1", 30)], NOW)
+
+        condition, _ = expired_rows_filter("span_start_time", [group], "ch_create_time")
+
+        assert condition == (
+            "(project_id IN {projects_0:Array(String)} "
+            "AND (span_start_time < {cutoff_0:DateTime64(3)} "
+            "OR ch_create_time < {cutoff_0:DateTime64(3)}))"
+        )
+
 
 class TestSweep:
     def test_submits_one_delete_per_table_covering_every_project(self):
@@ -144,6 +155,19 @@ class TestSweep:
         assert [(t.table, t.status) for t in report.tables] == [
             (table, "deleting") for table in TTL_TABLES
         ]
+
+    def test_traces_and_spans_also_expire_on_ingest_time(self):
+        ch = FakeClickHouse()
+
+        sweep(ch, [("p1", 30)], NOW)
+
+        by_table = {
+            sql.split(" DELETE ")[0].removeprefix("ALTER TABLE "): sql for sql, _ in ch.commands
+        }
+        for table in ("traces", "spans"):
+            assert "ch_create_time < {cutoff_0:DateTime64(3)}" in by_table[table]
+        for table in ("detector_runs", "detector_findings", "signal_assignments"):
+            assert "ch_create_time" not in by_table[table]
 
     def test_skips_a_table_whose_earlier_mutation_is_still_running(self):
         ch = FakeClickHouse(busy=["spans"])

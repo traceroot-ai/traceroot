@@ -66,6 +66,17 @@ TTL_TABLES: dict[str, str] = {
     "signal_assignments": "assigned_at",
 }
 
+# Tables whose age column is a timestamp the SDK sends, so a client with a wrong clock
+# can date a row in the future. A future start is never before the cutoff, so the sweep
+# would keep the row forever and the project would hold it past its retention. These
+# tables also carry the ingest time, so the sweep falls back to it: a row is expired
+# once it has been stored longer than the TTL, whatever its start says. The server-set
+# columns of the other tables cannot be future-dated, so they need no fallback.
+INGEST_TIME_COLUMN: dict[str, str] = {
+    "traces": "ch_create_time",
+    "spans": "ch_create_time",
+}
+
 # Tables keyed by project_id that the sweep leaves alone on purpose, with the reason.
 # A test fails when a new project-keyed table is in neither list.
 UNSWEPT_TABLES: dict[str, str] = {
@@ -150,12 +161,17 @@ def expiry_groups(project_ttls: Iterable[tuple[str, int]], now: datetime) -> lis
     ]
 
 
-def expired_rows_filter(column: str, groups: list[ExpiryGroup]) -> tuple[str, dict[str, Any]]:
+def expired_rows_filter(
+    column: str, groups: list[ExpiryGroup], backstop_column: str | None = None
+) -> tuple[str, dict[str, Any]]:
     """Build the ``WHERE`` condition matching every group's expired rows in one table.
 
     Args:
         column: The table's time column.
         groups: The expiry groups; must not be empty.
+        backstop_column: An ingest-time column, for a table whose ``column`` the SDK
+            sends. A row is expired when either column is before the cutoff, so a
+            future-dated row still expires on its ingest time.
 
     Returns:
         tuple[str, dict[str, Any]]: The condition, with server-side parameter bindings,
@@ -164,10 +180,11 @@ def expired_rows_filter(column: str, groups: list[ExpiryGroup]) -> tuple[str, di
     clauses: list[str] = []
     parameters: dict[str, Any] = {}
     for i, group in enumerate(groups):
-        clauses.append(
-            f"(project_id IN {{projects_{i}:Array(String)}} "
-            f"AND {column} < {{cutoff_{i}:DateTime64(3)}})"
-        )
+        if backstop_column:
+            age = f"({column} < {{cutoff_{i}:DateTime64(3)}} OR {backstop_column} < {{cutoff_{i}:DateTime64(3)}})"
+        else:
+            age = f"{column} < {{cutoff_{i}:DateTime64(3)}}"
+        clauses.append(f"(project_id IN {{projects_{i}:Array(String)}} AND {age})")
         parameters[f"projects_{i}"] = list(group.project_ids)
         parameters[f"cutoff_{i}"] = group.cutoff
     return " OR ".join(clauses), parameters
@@ -243,7 +260,7 @@ def sweep(
 
     busy = {} if dry_run else busy_tables(ch, list(TTL_TABLES))
     for table, column in TTL_TABLES.items():
-        condition, parameters = expired_rows_filter(column, groups)
+        condition, parameters = expired_rows_filter(column, groups, INGEST_TIME_COLUMN.get(table))
         if dry_run:
             result = ch.query(
                 f"SELECT project_id, count() FROM {table} WHERE {condition} GROUP BY project_id",
