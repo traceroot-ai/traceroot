@@ -6,10 +6,11 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { TraceViewerPanel, type TraceDiffBaseline } from "@/features/traces/components";
 import { useTraceStream } from "@/features/traces/hooks";
+import { isRetentionError } from "@/lib/api/retention";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
-import { PendingTraceNotice } from "../../components/pending-trace-notice";
 import { ReconstructedTraceTag } from "../../components/reconstructed-trace-tag";
+import { TryTraceAgain } from "../../components/try-trace-again";
 import type { CaseRow, CompareModel } from "../model";
 import { useCaseTrace, type CaseTrace } from "./case-traces";
 import { PairPicker } from "./pair-picker";
@@ -44,14 +45,19 @@ function diffTraceOf(
   switch (side.kind) {
     case "no_result":
       return { trace: null, unavailable: `${tag} has no result for this case` };
-    case "pending":
-      return { trace: null, unavailable: `${tag}'s trace is still being ingested` };
+    case "missing":
+      return { trace: null, unavailable: `${tag}'s trace has expired or isn't ingested yet` };
     case "reconstructed":
       return { trace: side.trace, reconstructed: true };
     case "reported":
-      return side.trace
-        ? { trace: side.trace }
-        : { trace: null, unavailable: `Loading ${tag}'s trace…` };
+      if (side.trace) return { trace: side.trace };
+      if (!side.error) return { trace: null, unavailable: `Loading ${tag}'s trace…` };
+      return {
+        trace: null,
+        unavailable: isRetentionError(side.error)
+          ? `${tag}'s trace is outside your retention window`
+          : `Couldn't load ${tag}'s trace`,
+      };
   }
 }
 
@@ -121,14 +127,14 @@ export function CaseInspector({
       <p className="px-4 pt-4 text-[12px] text-muted-foreground">
         {`${candidateTag} has no result for this case.`}
       </p>
-    ) : candidateTrace.kind === "pending" ? (
-      <PendingTraceNotice
-        traceId={candidateTrace.traceId}
-        isFetching={candidateFetch.isFetching}
-        onRetry={() => candidateFetch.refetch()}
-      />
     ) : undefined;
-  const override = candidateTrace.kind === "reconstructed" ? candidateTrace.trace : undefined;
+  // A result that reported no trace, or whose trace is missing, shows the result rebuilt, as
+  // run detail does. Any other failure of the candidate's trace is the panel's own to show:
+  // it fetches the trace again under the same key, then shows its own error.
+  const override =
+    candidateTrace.kind === "reconstructed" || candidateTrace.kind === "missing"
+      ? candidateTrace.trace
+      : undefined;
   const traceId =
     candidateTrace.kind === "reported" ? candidateTrace.traceId : (override?.trace_id ?? "");
 
@@ -223,7 +229,15 @@ export function CaseInspector({
               onChange={onChangePair}
             />
           }
-          spanExtraTags={() => (override ? <ReconstructedTraceTag /> : null)}
+          // A missing trace can be checked for again, as on run detail.
+          spanHeaderAction={
+            candidateTrace.kind === "missing"
+              ? () => <TryTraceAgain trace={candidateFetch} />
+              : undefined
+          }
+          spanExtraTags={() =>
+            override ? <ReconstructedTraceTag missing={candidateTrace.kind === "missing"} /> : null
+          }
         />
       </DrawerContent>
     </Drawer>
