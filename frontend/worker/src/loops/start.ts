@@ -49,6 +49,7 @@ export async function startLoopRun(run: {
       where: { id: run.id },
       select: {
         status: true,
+        trigger: true,
         project: {
           select: {
             deleteTime: true,
@@ -62,15 +63,19 @@ export async function startLoopRun(run: {
 
     const now = new Date();
     const { project } = current;
+    // A project's First look runs on its paused Loop and is not on the plan.
+    const firstLook = current.trigger === "first_look";
     let skip: Skip | null = null;
     // A Loop paused (or a project deleted) after its run was queued: the run
-    // never starts. Manual runs too, as "Run now" needs an active Loop.
+    // never starts. Manual runs too, as "Run now" needs an active Loop; a
+    // First look needs one not paused by the system.
     if (project.deleteTime !== null) {
       skip = { status: "skipped_paused", error: LOOP_PROJECT_DELETED_SKIP };
-    } else if (loop?.status !== "active") {
+    } else if (loop?.status !== "active" && !(firstLook && loop?.status === "paused")) {
       skip = { status: "skipped_paused", error: LOOP_PAUSED_SKIP };
     } else if (
-      await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType)
+      !firstLook &&
+      (await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType))
     ) {
       skip = { status: "skipped_blocked", error: LOOP_PLAN_SKIP };
     } else {

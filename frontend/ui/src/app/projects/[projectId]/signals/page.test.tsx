@@ -302,12 +302,14 @@ describe("Signals page provenance", () => {
     id: string,
     detectorId: string,
     detectorName: string | null,
-    loop: { id: string; name: string } | null = null,
+    loop: { id: string; name: string; bySystem?: boolean } | null = null,
   ) => ({
     id,
     detectorId,
     detectorName,
-    source: loop ? { kind: "loop", loopId: loop.id, loopName: loop.name } : { kind: "detector" },
+    source: loop
+      ? { kind: "loop", loopId: loop.id, loopName: loop.name, bySystem: loop.bySystem ?? false }
+      : { kind: "detector" },
     title: `Signal ${id}`,
     status: "open",
     hitCount: 2,
@@ -340,6 +342,24 @@ describe("Signals page provenance", () => {
     expect(screen.getByRole("link", { name: "Open detector Failures" }).getAttribute("href")).toBe(
       "/projects/p1/detectors/det-1",
     );
+  });
+
+  it("marks a Loop TraceRoot set up with a pill that explains it, without opening the signal", () => {
+    list.rows = [
+      row("s1", "det-loop", null, { id: "loop-1", name: "First look", bySystem: true }),
+      row("s2", "det-loop-2", null, { id: "loop-2", name: "Coding agents" }),
+    ];
+    list.meta = { page: 0, limit: 50, total: 2 };
+    render(<SignalsPage />);
+    const pills = screen.getAllByRole("button", { name: "By TraceRoot" });
+    expect(pills).toHaveLength(1);
+    fireEvent.click(pills[0]);
+    expect(
+      screen.getByText(
+        "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("signal-panel")).toBeNull();
   });
 
   it("says a deleted Loop found a signal, muted and with no link", () => {

@@ -11,7 +11,14 @@ import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
 } from "../contracts.ts";
-import { getLoopTemplate, LOOP_TEMPLATES, templateLoopInput } from "../templates.ts";
+import {
+  FIRST_LOOK_TEMPLATE,
+  getLoopTemplate,
+  LOOP_TEMPLATE_IDS,
+  LOOP_TEMPLATES,
+  templateLoopInput,
+} from "../templates.ts";
+import { firstLookReady, type FirstLookStats } from "../first-look.ts";
 
 const schedule = { kind: "daily", hour: 9, timezone: "UTC" } as const;
 const firstIssue = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
@@ -135,6 +142,63 @@ describe("loopStatusActionSchema and templates", () => {
     });
     expect(createLoopSchema.safeParse(input).success).toBe(true);
     expect(templateLoopInput(null, "UTC")).toBeNull();
+  });
+
+  it("keeps the system-only First look out of the picker, capped at one new finding key", () => {
+    expect(LOOP_TEMPLATES.map((t) => t.id)).not.toContain("first-look");
+    expect(LOOP_TEMPLATE_IDS).not.toContain("first-look");
+    const template = getLoopTemplate("first-look");
+    expect(template).toBe(FIRST_LOOK_TEMPLATE);
+    expect(template!.maxNewFindingKeys).toBe(1);
+    for (const text of [template!.name, template!.description, template!.defaultInstructions]) {
+      expect(text).not.toContain("`");
+      expect(text).not.toContain("${");
+    }
+    expect(templateLoopInput("first-look", "UTC")?.template).toBe("first-look");
+  });
+});
+
+describe("firstLookReady", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
+  const stats = (traces: number, hasLlmOrToolSpans = true): FirstLookStats => ({
+    traces,
+    hasLlmOrToolSpans,
+  });
+  const ready = (
+    firstHoursAgo: number | null,
+    s: FirstLookStats,
+    { firstLookTime = null as Date | null, signupHoursAgo = 48 } = {},
+  ) =>
+    firstLookReady(
+      {
+        firstTraceReceiveTime: firstHoursAgo === null ? null : hoursAgo(firstHoursAgo),
+        firstLookTime,
+        signupTime: hoursAgo(signupHoursAgo),
+      },
+      s,
+      now,
+    );
+
+  it("is ready a day after the first trace, or sooner with 200 traces", () => {
+    expect(ready(25, stats(30))).toBe(true);
+    expect(ready(2, stats(200))).toBe(true);
+  });
+
+  it("waits for 30 traces, a model or tool call, and a day or 200 traces", () => {
+    expect(ready(25, stats(29))).toBe(false);
+    expect(ready(25, stats(30, false))).toBe(false);
+    expect(ready(2, stats(199))).toBe(false);
+  });
+
+  it("is not ready once claimed, or before a first trace", () => {
+    expect(ready(25, stats(200), { firstLookTime: hoursAgo(1) })).toBe(false);
+    expect(ready(null, stats(200))).toBe(false);
+  });
+
+  it("gives up 14 days after signup, even with a recent first trace", () => {
+    expect(ready(25, stats(200), { signupHoursAgo: 14 * 24 + 1 })).toBe(false);
+    expect(ready(25, stats(200), { signupHoursAgo: 14 * 24 - 1 })).toBe(true);
   });
 });
 

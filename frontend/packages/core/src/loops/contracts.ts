@@ -40,8 +40,11 @@ export const LOOP_RUN_STATUSES = [
 ] as const;
 export type LoopRunStatus = (typeof LOOP_RUN_STATUSES)[number];
 
-export const LOOP_RUN_TRIGGERS = ["schedule", "manual"] as const;
+export const LOOP_RUN_TRIGGERS = ["schedule", "manual", "first_look"] as const;
 export type LoopRunTrigger = (typeof LOOP_RUN_TRIGGERS)[number];
+
+/** AISession.metadata key on a run's session that the plan does not count (a project's First look). */
+export const UNMETERED_LOOP_SESSION_KEY = "unmeteredLoopRun";
 
 /** A run in one of these is still going: a Loop never has two. */
 export const ACTIVE_RUN_STATUSES: readonly LoopRunStatus[] = ["pending", "running"];

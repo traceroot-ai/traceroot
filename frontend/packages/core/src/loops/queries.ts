@@ -12,6 +12,7 @@ import {
   type LoopStatus,
   type LoopSummaryDto,
   type Paged,
+  UNMETERED_LOOP_SESSION_KEY,
 } from "./contracts.ts";
 import { LOOP_GROUP_KEY_PREFIX, findingKeyOfGroupKey } from "./keys.ts";
 import { scheduleFromColumns } from "./schedule.ts";
@@ -219,11 +220,21 @@ export async function getLoopRun(
   return run ? runToDto(run) : null;
 }
 
+/** The workspace's Loop run sessions the plan does not count: each marked with UNMETERED_LOOP_SESSION_KEY. */
+export async function unmeteredLoopSessionIds(db: Db, workspaceId: string): Promise<string[]> {
+  const rows = await db.aISession.findMany({
+    where: { workspaceId, metadata: { path: [UNMETERED_LOOP_SESSION_KEY], equals: true } },
+    select: { id: true },
+  });
+  return rows.map((row) => row.id);
+}
+
 /**
  * Loop runs a Free workspace has used, read live: every run whose agent
  * replied, over the workspace's lifetime as the billing pass counts Free
- * usage, plus each running run that has not replied yet. Gating on this
- * instead of the hourly `loopBlocked` keeps the cap between billing passes.
+ * usage, plus each running run that has not replied yet. Unmetered sessions
+ * and First look runs are left out. Gating on this instead of the hourly
+ * `loopBlocked` keeps the cap between billing passes.
  */
 export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promise<number> {
   const replied = await db.aIMessage.groupBy({
@@ -231,13 +242,13 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
     where: {
       workspaceId,
       kind: "loop",
-      sessionId: { not: null },
+      sessionId: { not: null, notIn: await unmeteredLoopSessionIds(db, workspaceId) },
       OR: LOOP_REPLIED_MESSAGE_WHERE,
     },
   });
   const repliedSessions = new Set(replied.map((row) => row.sessionId));
   const running = await db.loopRun.findMany({
-    where: { status: "running", project: { workspaceId } },
+    where: { status: "running", trigger: { not: "first_look" }, project: { workspaceId } },
     select: { sessionId: true },
   });
   const notYetReplied = running.filter(

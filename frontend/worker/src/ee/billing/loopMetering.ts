@@ -3,7 +3,8 @@
  * kind "loop"), the billing source of every agent kind. A run is counted once
  * the agent replied in its turn (LOOP_REPLIED_MESSAGE_WHERE): a run whose
  * model failed before answering is not. Messages outlive the Loop (its
- * loop_runs go with it), so deleting a Loop gives back no runs.
+ * loop_runs go with it), so deleting a Loop gives back no runs. An unmetered
+ * session (a project's First look) is not a run here; its tokens still count.
  * Written to currentUsage.loop, which the billing tab's Loop usage card and
  * the Loop pages' plan banner read, and to loopBlocked the way detectorBlocked
  * is: Free plans are capped, paid plans are never blocked. Paid plans are
@@ -11,7 +12,7 @@
  * usageMetering.ts).
  */
 import { prisma, PlanType, isLoopRunBlocked, LOOP_RUN_QUOTAS } from "@traceroot/core";
-import { LOOP_REPLIED_MESSAGE_WHERE } from "@traceroot/core/loops";
+import { LOOP_REPLIED_MESSAGE_WHERE, unmeteredLoopSessionIds } from "@traceroot/core/loops";
 import { aggregateMessagesForKind } from "./usageMetering.js";
 
 export interface LoopUsage {
@@ -46,6 +47,7 @@ export async function meterLoopRuns(
   plan: PlanType,
   periodWindow: { createTime: { gte: Date; lt: Date } },
 ): Promise<LoopMeter> {
+  const unmetered = await unmeteredLoopSessionIds(prisma, workspace.id);
   const [runSessions, agg] = await Promise.all([
     // One session per run (the worker opens a fresh one for each), and a
     // person's later turn in it is billed as RCA, not as "loop".
@@ -54,7 +56,7 @@ export async function meterLoopRuns(
       where: {
         workspaceId: workspace.id,
         kind: "loop",
-        sessionId: { not: null },
+        sessionId: { not: null, notIn: unmetered },
         OR: LOOP_REPLIED_MESSAGE_WHERE,
         ...periodWindow,
       },

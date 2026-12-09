@@ -500,6 +500,40 @@ describe("POST loop-runs/:runId — the turn", () => {
     expect(recordCalls).toBe(9);
   });
 
+  it("holds a First look Loop to one new key, and says its run started automatically", async () => {
+    mocks.findRun.mockResolvedValue({
+      ...RUN,
+      trigger: "first_look",
+      loop: { ...RUN.loop, template: "first-look", dryRun: false },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+    );
+    const replies: string[] = [];
+    runs(async () => {
+      await call("get_trace", { trace_id: "t1" });
+      for (const key of ["new-a", "new-b"]) {
+        const result = await call("loop_record_finding", {
+          key,
+          title: "t",
+          covers: "c",
+          summary: "s",
+          traceIds: ["t1"],
+        });
+        replies.push(JSON.stringify(result.content));
+      }
+    });
+    const body = await (await post(BODY)).json();
+    vi.unstubAllGlobals();
+    expect(config!.systemPrompt).toContain("New finding keys allowed this run: 1.");
+    expect(config!.systemPrompt).toContain(
+      "Run: #7 of this loop, started automatically, once, as this project's first look at its traces.",
+    );
+    expect(replies[1]).toContain("already recorded 1 new keys");
+    expect(body.findings.map((f: { key: string }) => f.key)).toEqual(["new-a"]);
+  });
+
   it("counts keys earlier runs recorded as existing, before their signal exists", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, loop: { ...RUN.loop, dryRun: false } });
     // The previous run recorded recorded-only; the signals round has not grouped it yet.

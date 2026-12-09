@@ -11,6 +11,7 @@ import {
   createLoopWithDetector,
   createRun,
   deleteLoopKeepingDetector,
+  UNMETERED_LOOP_SESSION_KEY,
 } from "@traceroot/core/loops";
 import { meterLoopRuns } from "../loopMetering.js";
 
@@ -57,10 +58,17 @@ async function setup(plan: string) {
 
 type Ids = Awaited<ReturnType<typeof setup>>;
 
-/** A run that called the agent: its session holds the Loop turn, as the agent route persists it. */
-async function addAgentRun(ids: Ids) {
+/**
+ * A run that called the agent: its session holds the Loop turn, as the agent route persists it.
+ * A First look's session carries the unmetered marker, as the run worker writes it.
+ */
+async function addAgentRun(ids: Ids, trigger: "manual" | "first_look" = "manual") {
   const session = await prisma.aISession.create({
-    data: { projectId: ids.projectId, workspaceId: ids.workspaceId },
+    data: {
+      projectId: ids.projectId,
+      workspaceId: ids.workspaceId,
+      metadata: trigger === "first_look" ? { [UNMETERED_LOOP_SESSION_KEY]: true } : undefined,
+    },
   });
   const turn = { workspaceId: ids.workspaceId, sessionId: session.id, kind: "loop" } as const;
   await prisma.aIMessage.createMany({
@@ -86,7 +94,7 @@ async function addAgentRun(ids: Ids) {
     createRun(tx, {
       loopId: ids.loop.id,
       projectId: ids.projectId,
-      trigger: "manual",
+      trigger,
       status: "quiet",
       data: { sessionId: session.id },
     }),
@@ -237,6 +245,27 @@ describe.skipIf(!url)("meterLoopRuns on Postgres", () => {
     const { usage } = await meter(ids, PlanType.FREE);
     expect(usage.runsUsed).toBe(3);
     expect(usage.systemTokenCost).toBeCloseTo(0.03);
+  });
+
+  it("does not count a First look as a run, even after its Loop is deleted; its tokens still count", async () => {
+    const ids = await setup("free");
+    await addAgentRun(ids, "first_look");
+    const first = await meter(ids, PlanType.FREE);
+    expect(first.usage.runsUsed).toBe(0);
+    expect(first.usage.systemInputTokens).toBe(1000);
+
+    await deleteLoop(ids);
+    expect((await meter(ids, PlanType.FREE)).usage.runsUsed).toBe(0);
+  });
+
+  it("counts a later manual run on the First look Loop", async () => {
+    const ids = await setup("free");
+    await addAgentRun(ids, "first_look");
+    await addAgentRun(ids);
+
+    const { usage } = await meter(ids, PlanType.FREE);
+    expect(usage.runsUsed).toBe(1);
+    expect(usage.systemInputTokens).toBe(2000);
   });
 
   it("keeps a Free workspace blocked after it deletes the Loop that used its runs", async () => {

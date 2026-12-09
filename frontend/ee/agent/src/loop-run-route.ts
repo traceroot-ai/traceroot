@@ -4,10 +4,13 @@ import { prisma, ModelSource } from "@traceroot/core";
 import { existingLoopSignals } from "@traceroot/core/loops";
 import {
   LOOP_LIMITS,
+  LOOP_RUN_TRIGGERS,
+  getLoopTemplate,
   type ExistingLoopSignal,
   type LoopAgentOutcome,
   type LoopAgentResult,
   type LoopRunModel,
+  type LoopRunTrigger,
 } from "@traceroot/core/loops/pure";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import { getOrCreateAgent, removeAgent } from "./agent.js";
@@ -85,6 +88,13 @@ function parseRequest(body: unknown): LoopRunRequest | string {
 
 /** How many of a loop's latest runs lend their recorded keys to the new-key check. */
 export const RECENT_RUNS_FOR_KEYS = 20;
+
+/** The stored trigger as the prompt names it; an unknown value reads as a scheduled run. */
+function runTrigger(stored: string): LoopRunTrigger {
+  return (LOOP_RUN_TRIGGERS as readonly string[]).includes(stored)
+    ? (stored as LoopRunTrigger)
+    : "schedule";
+}
 
 /**
  * The keys this loop's latest runs recorded. A run saves its keys when it
@@ -182,6 +192,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       loop: {
         select: {
           name: true,
+          template: true,
           detectorId: true,
           instructions: true,
           lookbackHours: true,
@@ -223,14 +234,15 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
 
   const now = new Date();
   const window = loopWindow({ lookbackHours: run.loop.lookbackHours, now });
-  const maxNewFindingKeys = LOOP_LIMITS.newFindingKeysPerRun;
+  const maxNewFindingKeys =
+    getLoopTemplate(run.loop.template)?.maxNewFindingKeys ?? LOOP_LIMITS.newFindingKeysPerRun;
   const state = newLoopRunState();
   const attribution = { turnKind: "loop_execution" as const };
   let agent: Agent | undefined;
   const systemPrompt = getLoopSystemPrompt({
     projectId,
     loopName: run.loop.name,
-    run: { seq: run.seq, trigger: run.trigger === "manual" ? "manual" : "schedule" },
+    run: { seq: run.seq, trigger: runTrigger(run.trigger) },
     instructions: run.loop.instructions,
     lookbackHours: Math.round(
       (Date.parse(window.end_before) - Date.parse(window.start_after)) / 3_600_000,

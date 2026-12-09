@@ -9,7 +9,7 @@ from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.services.filters.translate import Predicate, build_conditions
 from rest.sql_utils import escape_ilike, to_utc_naive
-from shared.enums import EVALUATION_SPAN_KINDS
+from shared.enums import EVALUATION_SPAN_KINDS, SpanKind
 from shared.span_attributes import (
     SPAN_IDS_PATH,
     SPAN_PATH,
@@ -545,6 +545,48 @@ class TraceReaderService:
         )
         row = result.result_rows[0] if result.result_rows else None
         return row[0] if row else None
+
+    def first_look_stats(self, project_id: str, start_after: datetime, trace_cap: int) -> dict:
+        """Whether a project has enough customer traffic since a time for a first look.
+
+        Counts distinct customer traces, without offline evaluations, up to
+        ``trace_cap`` so the scan stays bounded, and checks for any customer LLM or
+        tool span in the same window.
+
+        Args:
+            project_id (str): Project whose customer traffic to read.
+            start_after (datetime): Inclusive lower bound on trace and span start time.
+            trace_cap (int): Most traces to count.
+
+        Returns:
+            dict: ``{"traces": int, "has_llm_or_tool_spans": bool}``.
+        """
+        params = {
+            "project_id": project_id,
+            "start_after": to_utc_naive(start_after),
+            "trace_cap": trace_cap,
+        }
+        traces = self._client.query(
+            "SELECT count() FROM (SELECT DISTINCT t.trace_id FROM traces AS t "
+            "WHERE t.project_id = {project_id:String} "
+            "AND t.trace_start_time >= {start_after:DateTime64(3)} "
+            f"AND {customer_traffic_only('t')} AND {_evaluation_exclusion(params)} "
+            "LIMIT {trace_cap:UInt32})",
+            parameters=params,
+            settings=READ_QUERY_SETTINGS,
+        )
+        kinds = self._client.query(
+            "SELECT 1 FROM spans WHERE project_id = {project_id:String} "
+            "AND span_start_time >= {start_after:DateTime64(3)} "
+            f"AND {customer_traffic_only()} "
+            f"AND span_kind IN ('{SpanKind.LLM}', '{SpanKind.TOOL}') LIMIT 1",
+            parameters=params,
+            settings=READ_QUERY_SETTINGS,
+        )
+        return {
+            "traces": int(traces.result_rows[0][0]) if traces.result_rows else 0,
+            "has_llm_or_tool_spans": bool(kinds.result_rows),
+        }
 
     _TRACE_START_CACHE_MAX = 1024
 

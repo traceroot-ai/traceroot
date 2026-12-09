@@ -5,7 +5,7 @@ Pure logic — get_model_price is patched, so no DB/ClickHouse is needed.
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -669,6 +669,47 @@ class TestFirstTraceReceiveTime:
         service, client = _make_service(lambda *a, **kw: _rows([(None,)]))
         service.first_trace_receive_time("proj-1")
         assert "source = 'user'" in client.query.call_args.args[0]
+
+
+class TestFirstLookStats:
+    SINCE = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+
+    def _run(self, trace_rows, span_rows):
+        answers = iter([_rows(trace_rows), _rows(span_rows)])
+        service, client = _make_service(lambda *a, **kw: next(answers))
+        stats = service.first_look_stats("proj-1", self.SINCE, 200)
+        return stats, client.query.call_args_list
+
+    def test_returns_the_trace_count_and_span_presence(self):
+        stats, _ = self._run([(37,)], [(1,)])
+        assert stats == {"traces": 37, "has_llm_or_tool_spans": True}
+
+    def test_reports_no_llm_or_tool_spans(self):
+        stats, _ = self._run([(0,)], [])
+        assert stats == {"traces": 0, "has_llm_or_tool_spans": False}
+
+    def test_counts_capped_customer_traces_without_evaluations(self):
+        _, calls = self._run([(0,)], [])
+        query = calls[0].args[0]
+        params = calls[0].kwargs["parameters"]
+        assert "FROM traces AS t" in query
+        assert "t.source = 'user'" in query
+        assert "t.trace_id NOT IN (SELECT trace_id FROM traces" in query
+        assert "is_evaluation = 1" in query
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" in query
+        assert "LIMIT {trace_cap:UInt32}" in query
+        assert params["trace_cap"] == 200
+        # Bound as naive UTC, like every other window parameter.
+        assert params["start_after"] == datetime(2026, 12, 8, 10, 0)
+
+    def test_checks_customer_llm_or_tool_spans(self):
+        _, calls = self._run([(0,)], [])
+        query = calls[1].args[0]
+        assert "FROM spans" in query
+        assert "source = 'user'" in query
+        assert "span_kind IN ('LLM', 'TOOL')" in query
+        assert "span_start_time >= {start_after:DateTime64(3)}" in query
+        assert "LIMIT 1" in query
 
 
 class TestTraceStartTime:

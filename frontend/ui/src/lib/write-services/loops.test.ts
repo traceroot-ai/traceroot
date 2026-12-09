@@ -9,6 +9,8 @@ const { tx, root, listWorkspaceModels, billing } = vi.hoisted(() => ({
     loop: { findFirst: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     loopRun: { findFirst: vi.fn(), findMany: vi.fn(), aggregate: vi.fn(), create: vi.fn() },
     aIMessage: { groupBy: vi.fn() },
+    // Unmetered (First look) sessions the run count leaves out.
+    aISession: { findMany: vi.fn() },
     detector: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     $queryRaw: vi.fn(),
   },
@@ -101,6 +103,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mockAccess();
   tx.loop.count.mockResolvedValue(0);
+  tx.aISession.findMany.mockResolvedValue([]);
   tx.detector.create.mockResolvedValue({ id: "d1" });
   tx.loop.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
     loopRow({ ...data, id: "l1" }),

@@ -218,7 +218,8 @@ describe("hour buckets across a DST change", () => {
 });
 
 describe("a Loop's signals", () => {
-  const LOOP = { id: "loop-1", name: "Checkout watch" };
+  const LOOP = { id: "loop-1", name: "Checkout watch", createdBy: "user-1" };
+  const SYSTEM_LOOP = { id: "loop-2", name: "First look", createdBy: "system:first-look" };
 
   /** A user detector, the Loop's hidden one and a deleted Loop's, as findMany narrows them. */
   function listDb() {
@@ -226,6 +227,7 @@ describe("a Loop's signals", () => {
       { id: "d", name: "Failure", owner: "user", loop: null },
       { id: "d-loop", name: "loop:d-loop", owner: "loop", loop: LOOP },
       { id: "d-orphan", name: "loop:d-orphan", owner: "loop", loop: null },
+      { id: "d-system", name: "loop:d-system", owner: "loop", loop: SYSTEM_LOOP },
     ];
     return {
       signal: {
@@ -262,10 +264,24 @@ describe("a Loop's signals", () => {
     const { signals } = await listSignals(db as never, base);
     expect(signals.map((s) => [s.detectorName, s.source])).toEqual([
       ["Failure", { kind: "detector" }],
-      [null, { kind: "loop", loopId: "loop-1", loopName: "Checkout watch" }],
+      [null, { kind: "loop", loopId: "loop-1", loopName: "Checkout watch", bySystem: false }],
     ]);
     expect(db.detector.findMany).toHaveBeenCalledTimes(1);
     expect(db.loop.findMany).not.toHaveBeenCalled();
+  });
+
+  it("marks the system-created First look Loop by its creator", async () => {
+    const db = listDb();
+    db.signal.findMany.mockResolvedValue([
+      { id: "s6", detectorId: "d-system", reopenSeq: 0, rcas: [] },
+    ] as never);
+    const { signals } = await listSignals(db as never, base);
+    expect(signals[0].source).toEqual({
+      kind: "loop",
+      loopId: "loop-2",
+      loopName: "First look",
+      bySystem: true,
+    });
   });
 
   it("tells a deleted Loop's signal from a deleted detector's", async () => {
@@ -327,7 +343,7 @@ describe("a Loop's signals", () => {
     expect(result).toMatchObject({
       signal: {
         detectorName: null,
-        source: { kind: "loop", loopId: "loop-1", loopName: "Checkout watch" },
+        source: { kind: "loop", loopId: "loop-1", loopName: "Checkout watch", bySystem: false },
       },
     });
   });

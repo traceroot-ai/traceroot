@@ -35,12 +35,9 @@ import { TemplateChips } from "./template-chips";
 
 /** What the form hands up: a create body (a patch for an edit is the same fields). */
 export type LoopFormValues = Required<
-  Pick<
-    CreateLoopInput,
-    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours"
-  >
+  Pick<CreateLoopInput, "name" | "instructions" | "schedule" | "dryRun" | "lookbackHours">
 > &
-  Pick<CreateLoopInput, "model" | "provider" | "source">;
+  Pick<CreateLoopInput, "template" | "model" | "provider" | "source">;
 
 interface LoopFormProps {
   projectId: string;
@@ -155,7 +152,8 @@ export function LoopForm({
         : loopModelFields(startModel);
     onSubmit({
       name: name.trim(),
-      template,
+      // An edit has no picker, so it leaves the template alone.
+      ...(editing ? {} : { template }),
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,

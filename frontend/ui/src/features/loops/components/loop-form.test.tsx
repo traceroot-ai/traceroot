@@ -402,7 +402,8 @@ describe("edit", () => {
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true");
     submit();
     const values = onSubmit.mock.calls[0][0];
-    expect(values).toMatchObject({ name: "Release regressions", template: null, dryRun: true });
+    expect(values).toMatchObject({ name: "Release regressions", dryRun: true });
+    expect(values).not.toHaveProperty("template");
     expect(values).not.toHaveProperty("model");
     expect(values).not.toHaveProperty("source");
   });
@@ -462,6 +463,12 @@ describe("edit", () => {
     expect(values).not.toHaveProperty("source");
   });
 
+  it("leaves the template alone on an edit, even one the picker does not offer", () => {
+    const onSubmit = setup({ loop: loop({ template: "first-look" }) });
+    submit();
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("template");
+  });
+
   it("sends a model picked on an edit", () => {
     const onSubmit = setup({ loop: loop() });
     fireEvent.click(screen.getByText("pick byok"));
@@ -478,11 +485,8 @@ describe("edit", () => {
     expect(screen.queryByText("Template", { selector: "span" })).toBeNull();
     submit();
     const values = onSubmit.mock.calls[0][0];
-    expect(values).toMatchObject({
-      template: "coding-agents",
-      instructions: "mine",
-      lookbackHours: 36,
-    });
+    expect(values).toMatchObject({ instructions: "mine", lookbackHours: 36 });
+    expect(values).not.toHaveProperty("template");
   });
 
   it("labels the save button for an edit", () => {

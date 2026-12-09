@@ -10,7 +10,13 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@traceroot/core";
-import { LOOP_LIMITS, createLoopWithDetector, createRun } from "@traceroot/core/loops";
+import {
+  FIRST_LOOK,
+  LOOP_LIMITS,
+  createLoopWithDetector,
+  createRun,
+  getLoopTemplate,
+} from "@traceroot/core/loops";
 import {
   claimDueLoops,
   enqueuePendingRuns,
@@ -28,17 +34,31 @@ import {
   republishPendingFindings,
 } from "../publish.js";
 import { startLoopRun } from "../start.js";
+import {
+  FIRST_LOOK_PAGE_SIZE,
+  firstLookTrackingStart,
+  retryFirstLook,
+  runFirstLookSweep,
+  startFirstLook,
+  startFirstLookTracking,
+} from "../first-look.js";
 
 const mocks = vi.hoisted(() => ({
   writeDetectorFinding: vi.fn(),
   writeDetectorRun: vi.fn(),
   enqueueSignalHits: vi.fn(),
+  fetchFirstLookStats: vi.fn(),
 }));
 vi.mock("../../detection/clickhouse-writer.js", () => ({
   writeDetectorFinding: mocks.writeDetectorFinding,
   writeDetectorRun: mocks.writeDetectorRun,
 }));
 vi.mock("../../ee/signals/queue.js", () => ({ enqueueSignalHits: mocks.enqueueSignalHits }));
+// The First look sweep's backend stats call; the rest of the Loop data layer is real.
+vi.mock("@traceroot/core/loops", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core/loops")>()),
+  fetchFirstLookStats: mocks.fetchFirstLookStats,
+}));
 
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
@@ -545,6 +565,333 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
         select: { status: true },
       });
       expect(runs.map((r) => r.status).sort()).toEqual(["running", "skipped_blocked"]);
+    });
+  });
+
+  // Last in the file: the tick tests above would enqueue its pending runs.
+  describe("first look sweep", () => {
+    const HOUR_MS = 3_600_000;
+    const DAY_MS = 24 * HOUR_MS;
+    /** Before every signup here, so only the 14 days count unless a test moves it. */
+    const CUTOFF = new Date(NOW.getTime() - 30 * DAY_MS);
+    const READY = { traces: 200, hasLlmOrToolSpans: true };
+    const FIRST_LOOK_NAME = getLoopTemplate(FIRST_LOOK.templateId)!.name;
+    /** Stats per project; any other project (also outside this file) reads as no traces. */
+    const stats = new Map<string, { traces: number; hasLlmOrToolSpans: boolean } | Error>();
+    let projectCount = 0;
+    /** The shared database's cutoff, put back afterwards. */
+    let priorCutoff: Date | null = null;
+
+    const setCutoff = (startedAt: Date) =>
+      prisma.firstLookTracking.upsert({
+        where: { id: 1 },
+        create: { id: 1, startedAt },
+        update: { startedAt },
+      });
+
+    beforeAll(async () => {
+      priorCutoff = await firstLookTrackingStart();
+    });
+    afterAll(async () => {
+      await prisma.workspace.deleteMany({ where: { id: { startsWith: `w_fl_${suffix}_` } } });
+      await prisma.user.deleteMany({ where: { id: { startsWith: `u_fl_${suffix}_` } } });
+      if (priorCutoff) await setCutoff(priorCutoff);
+      else await prisma.firstLookTracking.deleteMany({});
+    });
+    beforeEach(async () => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.fetchFirstLookStats.mockReset().mockImplementation(async (projectId: string) => {
+        const answer = stats.get(projectId) ?? { traces: 0, hasLlmOrToolSpans: false };
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
+      await setCutoff(CUTOFF);
+    });
+
+    /** A workspace created by a user who signed up `signupDaysAgo` before NOW; null: no creator. */
+    async function newWorkspace(signupDaysAgo: number | null) {
+      projectCount += 1;
+      const userId = `u_fl_${suffix}_${projectCount}`;
+      if (signupDaysAgo !== null) {
+        await prisma.user.create({
+          data: {
+            id: userId,
+            email: `${userId}@example.com`,
+            createdAt: new Date(NOW.getTime() - signupDaysAgo * DAY_MS),
+          },
+        });
+      }
+      const workspace = await prisma.workspace.create({
+        data: {
+          id: `w_fl_${suffix}_${projectCount}`,
+          name: `fl ${projectCount}`,
+          createdBy: signupDaysAgo === null ? null : userId,
+        },
+      });
+      return { workspaceId: workspace.id, userId };
+    }
+
+    /** A project in a workspace of its own whose first trace came `firstTraceHoursAgo` before NOW. */
+    async function newProject(
+      firstTraceHoursAgo: number | null,
+      answer: { traces: number; hasLlmOrToolSpans: boolean } | Error = READY,
+      signupDaysAgo: number | null = 1,
+    ) {
+      const { workspaceId } = await newWorkspace(signupDaysAgo);
+      const id = `p_fl_${suffix}_${projectCount}`;
+      await prisma.project.create({
+        data: {
+          id,
+          workspaceId,
+          name: `fl ${projectCount}`,
+          firstTraceReceiveTime:
+            firstTraceHoursAgo === null
+              ? null
+              : new Date(NOW.getTime() - firstTraceHoursAgo * HOUR_MS),
+        },
+      });
+      stats.set(id, answer);
+      return id;
+    }
+
+    const projectRow = (id: string) => prisma.project.findUniqueOrThrow({ where: { id } });
+    const loopsOf = (projectId: string) => prisma.loop.findMany({ where: { projectId } });
+    const firstLookRuns = (projectId: string) =>
+      prisma.loopRun.findMany({
+        where: { projectId, trigger: "first_look" },
+        orderBy: { seq: "asc" },
+      });
+    const wasAsked = (projectId: string) =>
+      mocks.fetchFirstLookStats.mock.calls.some(([id]) => id === projectId);
+
+    /** A project whose First look was created, its run ended in `status`. */
+    async function firstLookEnded(status: string) {
+      const projectId = await newProject(25);
+      await runFirstLookSweep(NOW);
+      const [run] = await firstLookRuns(projectId);
+      await prisma.loopRun.update({ where: { id: run!.id }, data: { status } });
+      return { projectId, loopId: run!.loopId };
+    }
+
+    /** Ends the project's latest First look run in `status`. */
+    async function endLatest(projectId: string, status: string) {
+      const runs = await firstLookRuns(projectId);
+      await prisma.loopRun.update({ where: { id: runs.at(-1)!.id }, data: { status } });
+    }
+
+    it("creates one paused First look Loop with one pending run for a new signup's project", async () => {
+      const projectId = await newProject(25);
+      await runFirstLookSweep(NOW);
+
+      const loops = await loopsOf(projectId);
+      expect(loops).toHaveLength(1);
+      expect(loops[0]).toMatchObject({
+        name: FIRST_LOOK_NAME,
+        template: "first-look",
+        createdBy: "system:first-look",
+        status: "paused",
+      });
+      const runs = await firstLookRuns(projectId);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ loopId: loops[0]!.id, status: "pending" });
+      expect((await projectRow(projectId)).firstLookTime).toEqual(NOW);
+
+      // A second sweep leaves it alone.
+      await runFirstLookSweep(NOW);
+      expect(await loopsOf(projectId)).toHaveLength(1);
+      expect(await prisma.loopRun.count({ where: { projectId } })).toBe(1);
+    });
+
+    it("creates exactly one Loop when two sweeps run at once", async () => {
+      const projectId = await newProject(25);
+      await Promise.all([runFirstLookSweep(NOW), runFirstLookSweep(NOW)]);
+      expect(await loopsOf(projectId)).toHaveLength(1);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
+    });
+
+    it("skips a user who signed up before the cutoff", async () => {
+      await setCutoff(new Date(NOW.getTime() - 5 * DAY_MS));
+      const before = await newProject(25, READY, 6);
+      const after = await newProject(25, READY, 4);
+      await runFirstLookSweep(NOW);
+      expect(wasAsked(before)).toBe(false);
+      expect(await loopsOf(before)).toHaveLength(0);
+      expect(await loopsOf(after)).toHaveLength(1);
+    });
+
+    it("skips a user who signed up over 14 days ago, even with a recent first trace", async () => {
+      const projectId = await newProject(25, READY, 15);
+      await runFirstLookSweep(NOW);
+      expect(wasAsked(projectId)).toBe(false);
+      expect(await loopsOf(projectId)).toHaveLength(0);
+      expect((await projectRow(projectId)).firstLookTime).toBeNull();
+    });
+
+    it("skips a workspace with no creator, and a project with no first trace", async () => {
+      const noCreator = await newProject(25, READY, null);
+      const noTrace = await newProject(null);
+      await runFirstLookSweep(NOW);
+      for (const projectId of [noCreator, noTrace]) {
+        expect(wasAsked(projectId)).toBe(false);
+        expect(await loopsOf(projectId)).toHaveLength(0);
+      }
+    });
+
+    it("records the cutoff on the first sweep and never moves it", async () => {
+      await prisma.firstLookTracking.deleteMany({});
+      await runFirstLookSweep(NOW);
+      expect(await firstLookTrackingStart()).toEqual(NOW);
+      await runFirstLookSweep(new Date(NOW.getTime() + HOUR_MS));
+      expect(await firstLookTrackingStart()).toEqual(NOW);
+      expect(await startFirstLookTracking(new Date(NOW.getTime() + DAY_MS))).toEqual(NOW);
+    });
+
+    it("still creates a First look in a project that has other Loops", async () => {
+      const projectId = await newProject(25);
+      await loopDueAt(null, "paused", projectId);
+      await runFirstLookSweep(NOW);
+      const loops = await loopsOf(projectId);
+      expect(loops).toHaveLength(2);
+      expect(loops.filter((l) => l.template === FIRST_LOOK.templateId)).toHaveLength(1);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
+    });
+
+    it("creates nothing and claims nothing in a project at the Loop cap", async () => {
+      const projectId = await newProject(25);
+      for (let i = 0; i < LOOP_LIMITS.loopsPerProject; i++) {
+        await loopDueAt(null, "paused", projectId);
+      }
+      await runFirstLookSweep(NOW);
+      expect(await loopsOf(projectId)).toHaveLength(LOOP_LIMITS.loopsPerProject);
+      expect(await firstLookRuns(projectId)).toHaveLength(0);
+      expect((await projectRow(projectId)).firstLookTime).toBeNull();
+      expect(await startFirstLook(projectId, NOW)).toBe("at_cap");
+      expect((await projectRow(projectId)).firstLookTime).toBeNull();
+    });
+
+    it("claims a project that already has a Loop named First look, and creates nothing", async () => {
+      const projectId = await newProject(25);
+      const loop = await loopDueAt(null, "paused", projectId);
+      await prisma.loop.update({ where: { id: loop.id }, data: { name: FIRST_LOOK_NAME } });
+      expect(await startFirstLook(projectId, NOW)).toBe("exists");
+      expect((await projectRow(projectId)).firstLookTime).toEqual(NOW);
+      expect(await loopsOf(projectId)).toHaveLength(1);
+      expect(await firstLookRuns(projectId)).toHaveLength(0);
+    });
+
+    it("waits while the gate is not passed", async () => {
+      const projectId = await newProject(25, { traces: 10, hasLlmOrToolSpans: true });
+      await runFirstLookSweep(NOW);
+      expect(wasAsked(projectId)).toBe(true);
+      expect(await loopsOf(projectId)).toHaveLength(0);
+      expect((await projectRow(projectId)).firstLookTime).toBeNull();
+    });
+
+    it("waits when the stats cannot be read, without claiming the project", async () => {
+      const projectId = await newProject(25, new Error("backend down"));
+      await runFirstLookSweep(NOW);
+      expect(wasAsked(projectId)).toBe(true);
+      expect(await loopsOf(projectId)).toHaveLength(0);
+      expect((await projectRow(projectId)).firstLookTime).toBeNull();
+    });
+
+    it("pages through more candidates than one page holds", async () => {
+      const { workspaceId } = await newWorkspace(1);
+      // Pages split on id.
+      const firstTraceReceiveTime = new Date(NOW.getTime() - 25 * HOUR_MS);
+      const projectIds = Array.from(
+        { length: FIRST_LOOK_PAGE_SIZE + 1 },
+        (_, i) => `p_fl_${suffix}_page_${String(i).padStart(3, "0")}`,
+      );
+      await prisma.project.createMany({
+        data: projectIds.map((id) => ({ id, workspaceId, name: id, firstTraceReceiveTime })),
+      });
+      // All ready, so whichever project ends a page is claimed and leaves the set mid-sweep.
+      for (const id of projectIds) stats.set(id, READY);
+
+      const result = await runFirstLookSweep(NOW);
+      expect(result.checked).toBeGreaterThan(FIRST_LOOK_PAGE_SIZE);
+      expect(projectIds.filter((id) => !wasAsked(id))).toEqual([]);
+      const claimed = await prisma.project.count({
+        where: { id: { in: projectIds }, firstLookTime: { not: null } },
+      });
+      expect(claimed).toBe(projectIds.length);
+    });
+
+    it("stops at shutdown without reading stats or claiming", async () => {
+      const projectId = await newProject(25);
+      const shutdown = new AbortController();
+      shutdown.abort();
+      await runFirstLookSweep(NOW, shutdown.signal);
+      expect(wasAsked(projectId)).toBe(false);
+      expect(await firstLookRuns(projectId)).toHaveLength(0);
+    });
+
+    it.each(["failed", "timed_out"])("retries a First look run that ended %s", async (status) => {
+      const { projectId, loopId } = await firstLookEnded(status);
+      await runFirstLookSweep(NOW);
+      const runs = await firstLookRuns(projectId);
+      expect(runs.map((r) => r.status)).toEqual([status, "pending"]);
+      expect(runs[1]!.loopId).toBe(loopId);
+
+      // Another sweep while the retry waits adds nothing.
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(2);
+    });
+
+    it("retries up to 3 times, then stops at 4 First look runs", async () => {
+      const { projectId } = await firstLookEnded("failed");
+      for (const status of ["timed_out", "failed", "failed"]) {
+        await runFirstLookSweep(NOW);
+        await endLatest(projectId, status);
+      }
+      expect(await firstLookRuns(projectId)).toHaveLength(FIRST_LOOK.maxRuns);
+      await runFirstLookSweep(NOW);
+      expect((await firstLookRuns(projectId)).map((r) => r.status)).toEqual([
+        "failed",
+        "timed_out",
+        "failed",
+        "failed",
+      ]);
+      expect(await retryFirstLook(projectId)).toBe("not_needed");
+    });
+
+    it.each(["quiet", "succeeded"])("does not retry after a run that ended %s", async (status) => {
+      const { projectId } = await firstLookEnded(status);
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
+
+      // Not even when a later one failed.
+      const [run] = await firstLookRuns(projectId);
+      await prisma.$transaction((tx) =>
+        createRun(tx, { loopId: run!.loopId, projectId, trigger: "first_look", status: "failed" }),
+      );
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(2);
+      expect(await retryFirstLook(projectId)).toBe("not_needed");
+    });
+
+    it("does not retry while another run on the Loop is going", async () => {
+      const { projectId, loopId } = await firstLookEnded("failed");
+      await runOf(loopId, { status: "pending" }, projectId);
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
+      expect(await retryFirstLook(projectId)).toBe("busy");
+    });
+
+    it("does not retry once the owner's signup is over 14 days old", async () => {
+      const { projectId } = await firstLookEnded("failed");
+      const { workspace } = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { workspace: { select: { createdBy: true } } },
+      });
+      await prisma.user.update({
+        where: { id: workspace.createdBy! },
+        data: { createdAt: new Date(NOW.getTime() - 15 * DAY_MS) },
+      });
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
     });
   });
 });

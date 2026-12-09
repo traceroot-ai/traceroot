@@ -273,6 +273,8 @@ model Project {
   // When the project first received a trace; see ui/src/lib/trace-activity.ts.
   // Not first_trace_time: that name is already a session field in the API.
   firstTraceReceiveTime DateTime?            @map("first_trace_receive_time") @db.Timestamp(6)
+  // When the First look Loop was claimed.
+  firstLookTime         DateTime?            @map("first_look_time") @db.Timestamp(6)
 
   // A partial unique index uq_project_workspace_live_name on
   // (workspace_id, name) WHERE delete_time IS NULL backs the idempotent
@@ -471,6 +473,14 @@ model FirstTraceTracking {
   startedAt DateTime @default(now()) @map("started_at") @db.Timestamp(6)
 
   @@map("first_trace_tracking")
+}
+
+// When this deployment started offering First look; one row (a CHECK in the migration keeps id at 1).
+model FirstLookTracking {
+  id        Int      @id @default(1) @db.SmallInt
+  startedAt DateTime @default(now()) @map("started_at") @db.Timestamp(6)
+
+  @@map("first_look_tracking")
 }
 
 // Accounts - OAuth provider accounts (better-auth)
@@ -808,7 +818,7 @@ model LoopRun {
   loopId      String    @map("loop_id") @db.VarChar
   projectId   String    @map("project_id") @db.VarChar
   seq         Int // per-Loop, from 1
-  trigger     String    @db.VarChar // "schedule" | "manual"
+  trigger     String    @db.VarChar // "schedule" | "manual" | "first_look"
   slotAt      DateTime? @map("slot_at") @db.Timestamp(6) // the claimed slot; null for manual
   // "pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces"
   status      String    @default("pending") @db.VarChar

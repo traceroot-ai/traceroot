@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Loop } from "@/features/loops/hooks/use-loops";
 import type { LoopNotice } from "@/features/loops/components/loop-notice-list";
 import { formatLookback, pauseDetail } from "@/features/loops/loop-display";
-import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { FIRST_LOOK, FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
 import { LOOP_RUN_QUOTAS, PlanType } from "@traceroot/core";
 
 /**
@@ -54,6 +54,9 @@ export function loopNotices({
       tone: "note",
       content: "Dry run: this loop records a summary for each run and writes no findings.",
     });
+  }
+  if (loop?.createdBy === FIRST_LOOK.actor) {
+    notes.push({ tone: "note", content: FIRST_LOOK_NOTICE });
   }
   if (loop) {
     notes.push({

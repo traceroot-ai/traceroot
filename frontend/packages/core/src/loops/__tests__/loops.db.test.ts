@@ -23,7 +23,7 @@ import {
   listLoops,
   listMemory,
 } from "../queries.ts";
-import { COUNTED_RUN_STATUSES, LOOP_LIMITS } from "../contracts.ts";
+import { COUNTED_RUN_STATUSES, LOOP_LIMITS, UNMETERED_LOOP_SESSION_KEY } from "../contracts.ts";
 import { listSignals } from "../../ee/signals/reads.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -104,7 +104,7 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     };
     expect(await sourceOfFound()).toEqual({
       detectorName: null,
-      source: { kind: "loop", loopId: loop.id, loopName: "epsilon" },
+      source: { kind: "loop", loopId: loop.id, loopName: "epsilon", bySystem: false },
     });
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
     expect(await sourceOfFound()).toEqual({
@@ -441,6 +441,42 @@ describe.skipIf(!url)("Loops on Postgres", () => {
 
       expect(await db.$transaction((tx) => countFreeLoopRunsUsed(tx, workspaceId))).toBe(3);
       expect(await db.$transaction((tx) => countFreeLoopRunsUsed(tx, ids.workspace))).toBe(0);
+    } finally {
+      await db.workspace.delete({ where: { id: workspaceId } });
+    }
+  });
+
+  it("leaves a First look out of the runs used: its marked session, and its run before the session", async () => {
+    // A workspace of its own, so other tests' runs do not count here.
+    const workspaceId = `w_fl_used_${suffix}`;
+    const projectId = `p_fl_used_${suffix}`;
+    await db.workspace.create({ data: { id: workspaceId, name: `fl used ${suffix}` } });
+    await db.project.create({ data: { id: projectId, workspaceId, name: "p" } });
+    try {
+      const session = (id: string, metadata?: Prisma.InputJsonValue) =>
+        db.aISession.create({
+          data: { id, projectId, workspaceId, status: "completed", metadata },
+        });
+      const message = (sessionId: string) =>
+        db.aIMessage.create({
+          data: { workspaceId, sessionId, kind: "loop", role: "assistant", content: "done" },
+        });
+      // A First look's replied session, marked: not counted.
+      await session(`s_fl_marked_${suffix}`, { [UNMETERED_LOOP_SESSION_KEY]: true });
+      await message(`s_fl_marked_${suffix}`);
+      // A normal replied run: counted.
+      await session(`s_fl_normal_${suffix}`);
+      await message(`s_fl_normal_${suffix}`);
+      // A running First look run with no session yet: not counted.
+      const loop = await db.$transaction((tx) =>
+        createLoopWithDetector(tx, { ...newLoop("fl-used"), projectId }),
+      );
+      const run = await db.$transaction((tx) =>
+        createRun(tx, { loopId: loop.id, projectId, trigger: "first_look" }),
+      );
+      await db.loopRun.update({ where: { id: run.id }, data: { status: "running" } });
+
+      expect(await db.$transaction((tx) => countFreeLoopRunsUsed(tx, workspaceId))).toBe(1);
     } finally {
       await db.workspace.delete({ where: { id: workspaceId } });
     }

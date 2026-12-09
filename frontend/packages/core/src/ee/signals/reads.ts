@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { pickCanonicalRca } from "./canonical-rca.ts";
 import { USER_DETECTOR_WHERE } from "../../lib/detectors.ts";
 import { tzOffsetMinutes } from "../../lib/timezone.ts";
+import { FIRST_LOOK } from "../../loops/first-look.ts";
 
 type ReadDb = Pick<
   PrismaClient,
@@ -168,7 +169,7 @@ export async function listSignals(
  */
 export type SignalSource =
   | { kind: "detector" }
-  | { kind: "loop"; loopId: string; loopName: string }
+  | { kind: "loop"; loopId: string; loopName: string; bySystem: boolean }
   | { kind: "deleted_loop" };
 
 /** A signal's source, and its detector's name: null for a Loop's or a deleted detector. */
@@ -189,7 +190,7 @@ async function signalSources(db: Pick<PrismaClient, "detector">, detectorIds: st
             id: true,
             name: true,
             owner: true,
-            loop: { select: { id: true, name: true } },
+            loop: { select: { id: true, name: true, createdBy: true } },
           },
         });
   const byId = new Map(
@@ -198,7 +199,12 @@ async function signalSources(db: Pick<PrismaClient, "detector">, detectorIds: st
         return [d.id, { source: { kind: "detector" }, detectorName: d.name }];
       }
       const source: SignalSource = d.loop
-        ? { kind: "loop", loopId: d.loop.id, loopName: d.loop.name }
+        ? {
+            kind: "loop",
+            loopId: d.loop.id,
+            loopName: d.loop.name,
+            bySystem: d.loop.createdBy === FIRST_LOOK.actor,
+          }
         : { kind: "deleted_loop" };
       return [d.id, { source, detectorName: null }];
     }),

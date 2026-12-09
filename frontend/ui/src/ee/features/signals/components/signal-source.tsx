@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import type { SignalSource } from "@traceroot/core/signals";
+import { FIRST_LOOK_NOTICE } from "@traceroot/core/loops/pure";
 import { cn } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { useLayout } from "@/components/layout/layout-context";
 import { FoundInRuns } from "@/features/loops/components/found-in-runs";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { TonePillButton } from "@/features/alerts/components/tone-pill";
 
 /**
  * What a signal's hits are: the traces a detector found affected, or the example
@@ -30,8 +33,8 @@ export function SignalSourceCell({
   detectorName: string | null;
 }) {
   switch (source.kind) {
-    case "loop":
-      return (
+    case "loop": {
+      const link = (
         <FoundByLoopLink
           projectId={projectId}
           loop={{ id: source.loopId, name: source.loopName }}
@@ -40,6 +43,14 @@ export function SignalSourceCell({
           className="flex max-w-[12rem] items-center gap-1 hover:underline"
         />
       );
+      if (!source.bySystem) return link;
+      return (
+        <div className="flex items-center gap-1.5">
+          {link}
+          <ByTraceRootPill />
+        </div>
+      );
+    }
     case "deleted_loop":
       return <div className="max-w-[12rem] truncate text-muted-foreground">Deleted loop</div>;
     case "detector":
@@ -70,6 +81,7 @@ export function SignalSourceSummary({
             loop={loop}
             className="inline-flex max-w-full items-center gap-1 text-foreground hover:underline"
           />
+          {source.bySystem && <ByTraceRootPill />}
           <FoundInRuns projectId={projectId} loop={loop} signalId={signalId} />
         </div>
       );
@@ -81,6 +93,27 @@ export function SignalSourceSummary({
     case "detector":
       return null;
   }
+}
+
+/** "By TraceRoot" beside a Loop TraceRoot set up; it opens what that means. */
+function ByTraceRootPill() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <TonePillButton
+          tone="neutral"
+          className="shrink-0"
+          // The pill sits in a clickable table row; opening the note must not open the signal.
+          onClick={(e) => e.stopPropagation()}
+        >
+          By TraceRoot
+        </TonePillButton>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-3" onClick={(e) => e.stopPropagation()}>
+        <p className="text-[12px] leading-relaxed text-muted-foreground">{FIRST_LOOK_NOTICE}</p>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /**

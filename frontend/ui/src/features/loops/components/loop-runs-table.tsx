@@ -70,7 +70,11 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               </td>
               <td className={cn(DETECTOR_TD, "max-w-[110px] truncate text-muted-foreground")}>
                 <span className="tabular-nums">#{run.seq}</span>
-                {run.trigger === "manual" ? " · Manual" : " · Scheduled"}
+                {run.trigger === "manual"
+                  ? " · Manual"
+                  : run.trigger === "first_look"
+                    ? " · First look"
+                    : " · Scheduled"}
               </td>
               {run.sessionId ? (
                 <IdCell

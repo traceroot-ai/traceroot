@@ -19,8 +19,10 @@ import {
   createLoopWithDetector,
   createRun,
   deleteLoopKeepingDetector,
+  UNMETERED_LOOP_SESSION_KEY,
   type LoopAgentResult,
   type LoopRunStatus,
+  type LoopRunTrigger,
 } from "@traceroot/core/loops";
 import {
   LOOP_DAILY_CAP_SKIP,
@@ -192,7 +194,7 @@ type Ids = Awaited<ReturnType<typeof setup>>;
 async function addRun(
   ids: Ids,
   options: {
-    trigger?: "manual" | "schedule";
+    trigger?: LoopRunTrigger;
     status?: LoopRunStatus;
     /** The agent started the run's turn: a session with its Loop kickoff row. */
     withTurn?: boolean;
@@ -416,6 +418,51 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(statuses.sort()).toEqual(["running", "skipped_blocked"]);
     });
 
+    it("starts a First look run on a paused loop, and leaves the loop paused", async () => {
+      const ids = await setup();
+      await prisma.loop.update({ where: { id: ids.loopId }, data: { status: "paused" } });
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect((await runRow(run.id)).status).toBe("quiet");
+      expect((await loopRow(ids.loopId)).status).toBe("paused");
+    });
+
+    it("starts a First look run in a Free workspace that used all its loop runs", async () => {
+      vi.stubEnv("ENABLE_BILLING", "true");
+      const ids = await setup({ plan: "free" });
+      await useRuns(ids, 30);
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect((await runRow(run.id)).status).toBe("quiet");
+    });
+
+    it("still skips a manual run on a paused loop", async () => {
+      const ids = await setup();
+      await prisma.loop.update({ where: { id: ids.loopId }, data: { status: "paused" } });
+      const run = await addRun(ids, { trigger: "manual" });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PAUSED_SKIP,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("skips a First look run on a loop the system paused", async () => {
+      const ids = await setup();
+      await prisma.loop.update({
+        where: { id: ids.loopId },
+        data: { status: "paused_by_system" },
+      });
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PAUSED_SKIP,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("skips as blocked when the project hit its daily run cap", async () => {
       const ids = await setup();
       for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay; i++) {
@@ -617,6 +664,21 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(after.startedAt).toBeInstanceOf(Date);
       expect(after.finishedAt).toBeInstanceOf(Date);
       expect((await loopRow(ids.loopId)).lastRunAt).toBeInstanceOf(Date);
+    });
+
+    it("marks a First look run's session unmetered, and not a manual run's", async () => {
+      const ids = await setup();
+      const firstLook = await addRun(ids, { trigger: "first_look" });
+      await runJob(firstLook.id);
+      const firstSession = (await runRow(firstLook.id)).sessionId!;
+      const manual = await addRun(ids, { trigger: "manual" });
+      await runJob(manual.id);
+      const manualSession = (await runRow(manual.id)).sessionId!;
+
+      const metadata = async (id: string) =>
+        (await prisma.aISession.findUniqueOrThrow({ where: { id } })).metadata;
+      expect(await metadata(firstSession)).toEqual({ [UNMETERED_LOOP_SESSION_KEY]: true });
+      expect(await metadata(manualSession)).toBeNull();
     });
 
     it("retries a reclaimed run in its first try's session, so the run counts once", async () => {

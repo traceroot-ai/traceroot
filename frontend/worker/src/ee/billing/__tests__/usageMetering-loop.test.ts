@@ -30,6 +30,8 @@ vi.mock("@traceroot/core", () => ({
       aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
     },
     detectorRca: { count: vi.fn().mockResolvedValue(0) },
+    // No unmetered (First look) sessions.
+    aISession: { findMany: vi.fn().mockResolvedValue([]) },
     aIMessage: {
       count: vi.fn().mockResolvedValue(0),
       aggregate: mocks.aIMessageAggregate,
