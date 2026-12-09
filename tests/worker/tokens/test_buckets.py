@@ -1,4 +1,4 @@
-"""Unit tests for the scope-keyed token normalization layer."""
+"""Unit tests for the token normalization layer."""
 
 import logging
 
@@ -91,11 +91,13 @@ def test_non_string_scope_does_not_crash():
 
 
 def test_cache_exceeding_input_is_kept_uncapped_for_net_emitters():
-    # NET/exclusive emitters (e.g. claude-agent-sdk, whose instrumentor passes
-    # Anthropic's exclusive input straight through) report a small input with the
-    # cache as separate ADDITIVE buckets that legitimately exceed it. Cache must
-    # NOT be capped to the input — it is priced in full; only the uncached bucket
-    # floors to zero.
+    # Pins how undeclared input is read. NET/exclusive emitters (e.g.
+    # claude-agent-sdk, whose instrumentor passes Anthropic's exclusive input
+    # straight through) report a small input with the cache as separate ADDITIVE
+    # buckets that exceed it. Undeclared input is read as gross, so cache is still
+    # priced in full and NOT capped to the input, but the uncached bucket floors
+    # to zero and the 2 uncached tokens are lost. Declaring the input net
+    # (input_is_net) keeps them.
     b = normalize_token_usage(
         "openinference.instrumentation.claude_agent_sdk",
         input_tokens=2,
@@ -292,3 +294,29 @@ def test_npm_scoped_traceroot_emitters_are_known_no_warning(caplog):
         )
     assert b == TokenBuckets(input_uncached=0, output=224, cache_read=0, cache_write=3326)
     assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
+
+
+def test_declared_net_input_is_all_uncached():
+    # Net input excludes cache, so none of it is subtracted, even when cache exceeds it.
+    for cache_read in (300, 1000, 1600):
+        b = normalize_token_usage(
+            "traceroot",
+            input_tokens=1000,
+            output_tokens=50,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=0,
+            input_is_net=True,
+        )
+        assert b == TokenBuckets(input_uncached=1000, output=50, cache_read=cache_read)
+
+
+def test_declared_gross_input_subtracts_cache():
+    b = normalize_token_usage(
+        "traceroot",
+        input_tokens=1000,
+        output_tokens=50,
+        cache_read_tokens=900,
+        cache_write_tokens=0,
+        input_is_net=False,
+    )
+    assert b == TokenBuckets(input_uncached=100, output=50, cache_read=900)

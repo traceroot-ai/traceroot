@@ -64,7 +64,7 @@ describe("LoopRunsTable", () => {
     expect(screen.getByText("Running")).toBeTruthy();
     expect(screen.getByText("Queued")).toBeTruthy();
     expect(screen.getByText(/· Manual/)).toBeTruthy();
-    expect(screen.getAllByText(/· Schedule/)).toHaveLength(5);
+    expect(screen.getAllByText(/· Scheduled$/)).toHaveLength(5);
     // One line per row: no pills, no stacked detail.
     for (const row of screen.getAllByRole("row").slice(1)) {
       expect(row.querySelectorAll("p")).toHaveLength(0);
@@ -116,7 +116,7 @@ describe("LoopRunsTable", () => {
       />,
     );
     expect(screen.getAllByRole("row")).toHaveLength(5);
-    expect(screen.getAllByText("Quiet")).toHaveLength(2);
+    expect(screen.getAllByText("Nothing new")).toHaveLength(2);
   });
 
   it("marks the linked run", () => {
@@ -130,8 +130,12 @@ describe("LoopRunsTable", () => {
     );
     const row = screen.getByTitle("The linked one.").closest("tr")!;
     expect(row.getAttribute("aria-current")).toBe("true");
-    expect(row.className).toContain("bg-muted");
-    expect(screen.getByTitle("Not linked.").closest("tr")!.getAttribute("aria-current")).toBeNull();
+    // Selected as the app's other tables mark a row, with no hover over it.
+    expect(row.className).toContain("bg-accent");
+    expect(row.className).not.toContain("hover:bg-muted");
+    const other = screen.getByTitle("Not linked.").closest("tr")!;
+    expect(other.getAttribute("aria-current")).toBeNull();
+    expect(other.className).toContain("hover:bg-muted");
   });
 
   it("does not show a duration for a skipped run", () => {
@@ -156,8 +160,11 @@ describe("LoopRunsTable", () => {
       "Summary",
       "Status",
     ]);
+    // Duration is a number column, right-aligned like Cost.
+    expect(headers[3].className).toContain("text-right");
     const cells = screen.getAllByRole("row")[1].querySelectorAll("td");
     expect(cells).toHaveLength(7);
+    expect(cells[3].className).toContain("text-right");
     // Status is one word, as in the detector's table.
     expect(cells[6].textContent).not.toMatch(/·|\(/);
   });
