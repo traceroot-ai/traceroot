@@ -1143,6 +1143,7 @@ def transform_otel_to_clickhouse(
                         from worker.tokens.buckets import normalize_token_usage
                         from worker.tokens.pricing import (
                             cost_from_buckets,
+                            extract_service_tier,
                             get_model_price,
                         )
 
@@ -1182,7 +1183,12 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        service_tier = extract_service_tier(span_attrs)
+                        cost = cost_from_buckets(
+                            get_model_price(model_name),
+                            buckets,
+                            service_tier=service_tier,
+                        )
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1234,6 +1240,7 @@ def transform_otel_to_clickhouse(
                         # on a failure is reporting real ones.
                         from worker.attachment_extraction import without_inline_images
                         from worker.tokens import calculate_cost
+                        from worker.tokens.pricing import extract_service_tier
 
                         input_text = span_record.get("input")
                         output_text = span_record.get("output")
@@ -1241,6 +1248,7 @@ def transform_otel_to_clickhouse(
                             model=model_name,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
+                            service_tier=extract_service_tier(span_attrs),
                         )
                         if usage["input_tokens"] is not None:
                             span_record["input_tokens"] = usage["input_tokens"]

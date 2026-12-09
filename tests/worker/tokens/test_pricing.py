@@ -2446,3 +2446,35 @@ def test_the_price_check_picks_the_row_the_worker_prices_with(real_cache):
 
     assert script == worker
     assert sum(name is not None for name in worker.values()) > len(ids) // 2
+
+
+def test_extract_service_tier_supports_current_and_legacy_attrs():
+    from worker.tokens.pricing import extract_service_tier
+
+    assert extract_service_tier({"openai.response.service_tier": "priority"}) == "priority"
+    assert extract_service_tier({"gen_ai.openai.response.service_tier": "Flex"}) == "flex"
+    assert extract_service_tier({"openai.response.service_tier": "default"}) is None
+    assert extract_service_tier({"openai.response.service_tier": "auto"}) is None
+    assert extract_service_tier({}) is None
+    assert extract_service_tier(None) is None
+
+
+def test_gpt_5_mini_service_tier_pricing_and_fallbacks(real_cache):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets, get_model_price
+
+    with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+        prices = get_model_price("gpt-5-mini")
+    assert prices is not None
+
+    buckets = TokenBuckets(input_uncached=1_000_000, output=1_000_000, cache_read=0, cache_write=0)
+    # Standard: $0.25 + $2.00 = $2.25
+    assert cost_from_buckets(prices, buckets) == pytest.approx(2.25)
+    # Fast mode (priority): $0.45 + $3.60 = $4.05
+    assert cost_from_buckets(prices, buckets, service_tier="priority") == pytest.approx(4.05)
+    # Flex mode: $0.125 + $1.00 = $1.125
+    assert cost_from_buckets(prices, buckets, service_tier="flex") == pytest.approx(1.125)
+    # Missing tier rate falls back to Standard
+    no_tier_prices = {"input": 2.5e-07, "output": 2e-06}
+    assert cost_from_buckets(no_tier_prices, buckets, service_tier="priority") == pytest.approx(2.25)
+    assert cost_from_buckets(no_tier_prices, buckets, service_tier="flex") == pytest.approx(2.25)

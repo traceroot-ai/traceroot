@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from decimal import Decimal
+from typing import Any
 
 import psycopg2
 
@@ -105,6 +107,25 @@ def get_model_price(model: str) -> dict[str, float] | None:
     return None
 
 
+_SERVICE_TIER_KEYS: dict[str, tuple[str, str, str]] = {
+    "priority": ("priorityInput", "priorityOutput", "priorityCacheRead"),
+    "flex": ("flexInput", "flexOutput", "flexCacheRead"),
+}
+
+
+def extract_service_tier(span_attrs: Mapping[str, Any] | None) -> str | None:
+    """Return normalized OpenAI service tier ('priority' or 'flex') from span attributes, or None."""
+    if not span_attrs:
+        return None
+    raw = span_attrs.get("openai.response.service_tier")
+    if raw is None:
+        raw = span_attrs.get("gen_ai.openai.response.service_tier")
+    if not isinstance(raw, str):
+        return None
+    normalized = raw.strip().lower()
+    return normalized if normalized in _SERVICE_TIER_KEYS else None
+
+
 def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:
     """Resolve a per-token rate as an exact Decimal, trying ``key`` then fallbacks.
 
@@ -120,7 +141,9 @@ def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:
 
 
 def _bucket_cost_terms(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
 ) -> dict[str, Decimal] | None:
     """Per-category cost terms as exact Decimals, or None when no prices are known.
 
@@ -158,29 +181,42 @@ def _bucket_cost_terms(
         cache_write_1h
     ) * _rate(prices, "cacheWrite1h", "cacheWrite")
 
+    tier_keys = _SERVICE_TIER_KEYS.get(service_tier) if service_tier else None
+    input_rate = _rate(prices, tier_keys[0], "input") if tier_keys else _rate(prices, "input")
+    output_rate = _rate(prices, tier_keys[1], "output") if tier_keys else _rate(prices, "output")
+    cache_read_rate = (
+        _rate(prices, tier_keys[2], "cacheRead") if tier_keys else _rate(prices, "cacheRead")
+    )
+
     return {
-        "input_uncached_cost": Decimal(max(buckets.input_uncached, 0)) * _rate(prices, "input"),
-        "cache_read_cost": Decimal(max(buckets.cache_read, 0)) * _rate(prices, "cacheRead"),
+        "input_uncached_cost": Decimal(max(buckets.input_uncached, 0)) * input_rate,
+        "cache_read_cost": Decimal(max(buckets.cache_read, 0)) * cache_read_rate,
         "cache_write_cost": cache_write_cost,
-        "output_cost": Decimal(max(buckets.output, 0)) * _rate(prices, "output"),
+        "output_cost": Decimal(max(buckets.output, 0)) * output_rate,
     }
 
 
-def cost_from_buckets(prices: dict[str, float] | None, buckets: TokenBuckets) -> float | None:
+def cost_from_buckets(
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
+) -> float | None:
     """Price DISJOINT token buckets — the single source of truth for total cost.
 
     Returns None when no prices are known, so callers can leave cost unset rather
     than recording $0. Both the inline ingest path (otel_transform.py) and
     calculate_cost() call this, so the cost formula lives in exactly one place.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, service_tier=service_tier)
     if terms is None:
         return None
     return float(sum(terms.values()))
 
 
 def cost_breakdown_from_buckets(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
 ) -> dict[str, float] | None:
     """Per-category dollar breakdown behind a span's single `cost`.
 
@@ -188,7 +224,7 @@ def cost_breakdown_from_buckets(
     output_cost, or None when no prices are known (same contract as
     cost_from_buckets). Summing the values reproduces cost_from_buckets. Display-only.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, service_tier=service_tier)
     if terms is None:
         return None
     return {key: float(value) for key, value in terms.items()}
@@ -198,6 +234,7 @@ def calculate_cost(
     model: str,
     input_text: str | None,
     output_text: str | None,
+    service_tier: str | None = None,
 ) -> dict[str, int | float | None]:
     """Calculate token usage and cost.
 
@@ -235,6 +272,7 @@ def calculate_cost(
                 cache_read=0,
                 cache_write=0,
             ),
+            service_tier=service_tier,
         )
 
     return result
