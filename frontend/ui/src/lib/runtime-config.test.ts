@@ -22,6 +22,7 @@ describe("readRuntimeConfig", () => {
     expect(readRuntimeConfig()).toMatchObject({
       appUrl: "http://localhost:3000",
       apiUrl: "/api/v1",
+      posthogHost: "https://us.i.posthog.com",
     });
   });
 });

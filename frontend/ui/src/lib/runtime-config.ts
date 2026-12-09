@@ -12,7 +12,7 @@ const runtimeConfigSchema = z.object({
   appUrl: z.string().default("http://localhost:3000"),
   apiUrl: z.string().default("/api/v1"),
   posthogKey: z.string().optional(),
-  posthogHost: z.string().optional(),
+  posthogHost: z.string().default("https://us.i.posthog.com"),
   docsUrl: z.string().default("https://traceroot.ai/docs"),
   githubRepoUrl: z.string().default("https://github.com/traceroot-ai/traceroot"),
   githubIssuesUrl: z.string().default("https://github.com/traceroot-ai/traceroot/issues"),
