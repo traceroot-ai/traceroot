@@ -44,6 +44,7 @@ const LEGACY_KIND: Record<TurnKind, string> = {
   chat: "chat",
   detector: "detector",
   digest: "digest-summary",
+  loop_execution: "loop",
 };
 
 /** Upper bound on one restored tool record's serialized text — a record is a summary, never a payload dump. */
@@ -417,6 +418,15 @@ export class SessionManager {
 // ============================================================
 // Low-level CRUD — used by HTTP routes
 // ============================================================
+
+/** The workspace a project belongs to, or null when there is no such project. */
+export async function projectWorkspaceId(projectId: string): Promise<string | null> {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { workspaceId: true },
+  });
+  return project?.workspaceId ?? null;
+}
 
 export async function createSession(params: {
   projectId: string;

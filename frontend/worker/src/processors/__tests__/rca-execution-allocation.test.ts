@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
+
 // processRcaJob must allocate an execution before the agent runs, pass its
 // trace id to the agent, and record the resulting trace status after — with
 // every write to the shared finding row gated on the attempt still being the
@@ -21,6 +23,8 @@ const detectorRcaUpsert = vi.fn();
 const detectorRcaUpdate = vi.fn();
 const detectorRcaExecutionUpdate = vi.fn();
 const digestQueueAdd = vi.fn();
+// No trace deletion request holds the finding.
+const traceDeletionFindFirst = vi.fn();
 
 vi.mock("@traceroot/core/rca-executions", () => ({
   allocateExecution: (...a: unknown[]) => allocateExecution(...a),
@@ -37,6 +41,7 @@ vi.mock("@traceroot/core", async (orig) => ({
       upsert: (...a: unknown[]) => detectorRcaUpsert(...a),
       update: (...a: unknown[]) => detectorRcaUpdate(...a),
     },
+    traceDeletion: { findFirst: (...a: unknown[]) => traceDeletionFindFirst(...a) },
     detectorRcaExecution: { update: (...a: unknown[]) => detectorRcaExecutionUpdate(...a) },
   },
 }));
@@ -103,6 +108,7 @@ function agentReplies(frames: Array<{ event?: string; data: unknown; raw?: strin
 
 beforeEach(() => {
   vi.clearAllMocks();
+  traceDeletionFindFirst.mockResolvedValue(null);
   allocateExecution.mockResolvedValue({
     executionId: "exec-1",
     attempt: 1,

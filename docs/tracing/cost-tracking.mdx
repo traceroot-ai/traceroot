@@ -7,10 +7,12 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 
 <Tabs>
   <Tab title="Python">
+    {/* [start:snippet:tracing-cost-tracking-python] */}
     ```python
+    from openai import OpenAI
+
     import traceroot
     from traceroot import Integration
-    from openai import OpenAI
 
     traceroot.initialize(integrations=[Integration.OPENAI])
     client = OpenAI()
@@ -18,11 +20,13 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
     # OpenAI calls are tracked automatically; cost requires a priced model ID
     client.chat.completions.create(
         model="gpt-4o",
-        messages=[{"role": "user", "content": "Hello"}]
+        messages=[{"role": "user", "content": "Hello"}],
     )
     ```
+    {/* [end:snippet:tracing-cost-tracking-python] */}
   </Tab>
   <Tab title="TypeScript">
+    {/* [start:snippet:tracing-cost-tracking-typescript] */}
     ```typescript
     import OpenAI from 'openai';
     import { TraceRoot } from '@traceroot-ai/traceroot';
@@ -36,6 +40,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
       messages: [{ role: 'user', content: 'Hello' }],
     });
     ```
+    {/* [end:snippet:tracing-cost-tracking-typescript] */}
   </Tab>
 </Tabs>
 
@@ -52,7 +57,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 Pricing entries currently cover these model families:
 
 - OpenAI
-- Anthropic, including supported model IDs routed through Amazon Bedrock and Claude 3.x model IDs on Google Vertex AI
+- Anthropic, including supported model IDs routed through Amazon Bedrock and Claude model IDs on Google Vertex AI
 - Google Gemini
 - xAI
 - DeepSeek
@@ -149,9 +154,83 @@ For custom or unsupported providers, report token usage manually:
 
 <Note>
   **Usage keys differ by language:**
-  In Python, use `input_tokens` and `output_tokens` (and `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`).
+  In Python, use `input_tokens` and `output_tokens` (and `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_1h_tokens`).
   In TypeScript, use `input`, `output`, `cacheRead`, `cacheWrite`, and `total`.
 </Note>
+
+## How usage counts combine
+
+In Python, `update_current_span(usage=...)` is stored apart from the counts an instrumentation library writes. traceroot reads a span's token counts in this order:
+
+- If an instrumentation library supplies input or output token counts, such as OpenInference `llm.token_count.prompt` and `llm.token_count.completion` or OpenTelemetry GenAI `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, those are used for input and output. Cache counts from the usage you report are added only when the span has an input count in its attributes and no cache attribute (not even one set to `0`), any input or output count in the usage you report matches the attribute's (a missing output attribute counts as `0`), the 1-hour cache write is no larger than the cache write, and the span sets [`traceroot.llm.usage.input_is_net`](#input-that-includes-or-excludes-cache). With input declared to include cache, the cache reads and cache writes must also add up to no more than the input. Reasoning counts in the usage you report are not added. The span's metadata names the fields that were not used, as described in [Reported usage that was not used](#reported-usage-that-was-not-used).
+- Otherwise, the usage you report is used, as long as it includes input or output tokens. Usage with only cache or reasoning counts is ignored, and the span's metadata names those fields.
+
+Where you can, report all of a span's counts through one channel, either your instrumentation library or `update_current_span`.
+
+In TypeScript, `updateCurrentSpan` writes the counts you report as the same OpenInference `llm.token_count.*` attributes, so they are the instrumentation counts and are used directly.
+
+Usage is only counted on a span that has a model name. Plain OpenTelemetry spans can carry it in `llm.model_name` or `gen_ai.request.model`.
+
+### Input that includes or excludes cache
+
+Providers count prompt tokens in two ways. Gross input includes cached tokens, as OpenAI's `prompt_tokens` does. Net input excludes them, as Anthropic's `input_tokens` does. The same numbers mean different costs, so traceroot can't tell them apart from the counts alone. Set the span attribute `traceroot.llm.usage.input_is_net` to say which one the span's input count, such as `llm.token_count.prompt`, is:
+
+| Value | Input count | Uncached input that is priced |
+| --- | --- | --- |
+| `false` | Includes cache | Input minus cache reads and cache writes; next to attribute counts, cache counts that are only in `traceroot.llm.usage` are not added if their reads and writes add up to more than the input |
+| `true` | Excludes cache | All of the input |
+| Not set | Read as including cache | Input minus cache reads and cache writes; next to attribute counts, cache counts that are only in `traceroot.llm.usage` are not added |
+
+Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, and the input is read as including cache.
+
+Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
+
+Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
+
+- In Python, when `update_current_span(usage=...)` is the span's only source of token counts, `input_tokens` must include cached tokens. When the span also has attribute counts, those are used for input and output, and an `input_tokens` you report is only compared with the attribute's count as sent, so report the same count or leave it out.
+- In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are not part of the prompt count.
+
+### Spans from plain OpenTelemetry
+
+If you emit spans from your own OpenTelemetry tracer, set these attributes alongside the model name:
+
+| Count | Attribute |
+| --- | --- |
+| Input | `llm.token_count.prompt` |
+| Output | `llm.token_count.completion` |
+| Cache read | `llm.token_count.prompt_details.cache_read` |
+| Cache write | `llm.token_count.prompt_details.cache_write` |
+| 1-hour cache write, part of cache write | `llm.token_count.prompt_details.cache_write_1h` |
+| Whether input excludes cache | `traceroot.llm.usage.input_is_net` |
+
+`llm.token_count.prompt` is read as the total input, including cached tokens. If your input count excludes cached tokens, set `traceroot.llm.usage.input_is_net` to `true`, as described in [Input that includes or excludes cache](#input-that-includes-or-excludes-cache).
+
+### Reported usage that was not used
+
+When a span with a model name has fields in its reported usage that traceroot did not use, its metadata gets a `traceroot.ignored_usage` entry with the field names and one of these reasons. Counts are not copied into it.
+
+| Reason | Meaning |
+| --- | --- |
+| `no_input_count` | The span's attributes have no input count to price these fields against. |
+| `instrumentation_cache_present` | The span already has cache attributes, and those are used, even where the reported usage has a different count. |
+| `usage_totals_conflict` | The reported input or output differs from the attribute counts, so the usage may describe a different call. A reported input is compared only when the span has an input attribute. A missing output attribute counts as `0`. |
+| `invalid_cache_group` | The 1-hour cache write count is larger than the cache write count. |
+| `input_convention_unknown` | Cache counts were reported next to attribute input, but the span doesn't set `traceroot.llm.usage.input_is_net`. |
+| `cache_exceeds_gross_input` | The input is declared to include cache but is smaller than the cache reads and cache writes together. |
+| `instrumentation_counts_used` | The attribute counts are used, and these fields are not added to them. |
+
+An entry gives one reason, the first in the table that applies. The cache reasons, `instrumentation_cache_present`, `invalid_cache_group`, `input_convention_unknown` and `cache_exceeds_gross_input`, apply only when the entry lists cache counts. When it lists none, an input or output that differs from the attribute counts gives `usage_totals_conflict`. On a span with no input count, only the output is compared, and an output that differs still gives `usage_totals_conflict` rather than `no_input_count`. Any field listed next to cache counts would not be used even if the cache counts were: input and output come from the attribute counts, and reasoning counts are not added to them.
+
+These get no entry:
+
+- fields that are 0, or whose values are not usable counts;
+- fields the attributes report with the same count, when the attribute counts are used;
+- keys traceroot doesn't recognize, such as `audio_tokens`, which are only logged;
+- spans that only restate their child spans' usage.
+
+If the span's own metadata is not a JSON object, the entry is not added. Either way, the worker logs a warning that names the fields, the span and its trace.
+
+Only traceroot writes this entry. A `traceroot.ignored_usage` attribute that the span sends, or that key at the top level of the span's own metadata, is not stored.
 
 ## Report cost directly
 
@@ -194,207 +273,25 @@ A paid tool or API call takes a cost the same way, with no model or token usage 
 
 | How the tool bills | What to report | Example |
 | --- | --- | --- |
-| [Price in the response](#price-in-the-response) | The price from the response | Exa |
-| [Fixed price per call](#fixed-price-per-call) | Your price per call | PredictLeads |
-| [Credits or quota](#credits-or-quota) | Credits used × your price per credit | Tavily |
-| [Time used](#time-used) | Minutes used × your price per minute | TinyFish browser |
+| [Price in the response](#price-in-the-response) | The price from the response | [Exa](/integrations/exa) |
+| [Fixed price per call](#fixed-price-per-call) | Your price per call | [PredictLeads](/integrations/predictleads) |
+| [Credits or quota](#credits-or-quota) | Credits used × your price per credit | [Tavily](/integrations/tavily) |
+| [Time used](#time-used) | Time used × your price per minute or hour | [TinyFish](/integrations/tinyfish), [Notte](/integrations/notte) |
 
 #### Price in the response
 
-Some providers, such as [Exa](https://exa.ai/docs/reference/search), return the dollar cost of each request. Pass it through:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    from exa_py import Exa
-    from traceroot import observe, update_current_span
-
-    exa = Exa()
-
-    @observe(name="web_search", type="tool")
-    def web_search(query: str):
-        response = exa.search(query, num_results=3)
-        if response.cost_dollars:
-            update_current_span(cost=response.cost_dollars.total)
-        return response
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    import Exa from 'exa-js';
-    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
-
-    const exa = new Exa(process.env.EXA_API_KEY);
-
-    async function webSearch(query: string) {
-      return observe({ name: 'web_search', type: 'tool' }, async () => {
-        const response = await exa.search(query, { numResults: 3 });
-        if (response.costDollars) updateCurrentSpan({ cost: response.costDollars.total });
-        return response;
-      });
-    }
-    ```
-  </Tab>
-</Tabs>
-
-<Frame caption="Price in the response: the tool span carries the price the search API returned">
-  <img src="/images/tool_cost_price_in_response_v1.png" alt="Span details for an exa_search tool span with a cost of 0.007000, its search query input and the search results output" />
-</Frame>
-
+Some providers, such as [Exa](/integrations/exa), return the dollar cost of each request. Pass it through; the Exa page shows the code.
 
 Some providers settle the price after the call returns. [Apify](https://docs.apify.com/api/v2/actor-run-get), for example, recommends reading a run's cost again about 10 seconds after it finishes. Report the settled value.
 
 #### Fixed price per call
 
-When every call costs the same, report your price on each call. A retry is another call and gets its own cost. traceroot records the cost you report, so report it for every response your provider bills. [PredictLeads](https://docs.predictleads.com/v3), for example, bills a lookup that returns no data yet but not a rejected one.
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    import os
-
-    import httpx
-    from traceroot import observe, update_current_span
-
-    PRICE_PER_CALL = 0.04  # your plan's price per request
-    HEADERS = {
-        "X-Api-Key": os.environ["PREDICTLEADS_API_KEY"],
-        "X-Api-Token": os.environ["PREDICTLEADS_API_TOKEN"],
-    }
-
-    @observe(name="company_lookup", type="tool")
-    def company_lookup(domain: str):
-        response = httpx.get(f"https://predictleads.com/api/v3/companies/{domain}", headers=HEADERS)
-        if response.is_success:
-            update_current_span(cost=PRICE_PER_CALL)
-        return response.json()
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
-
-    const PRICE_PER_CALL = 0.04; // your plan's price per request
-    const headers = {
-      'X-Api-Key': process.env.PREDICTLEADS_API_KEY!,
-      'X-Api-Token': process.env.PREDICTLEADS_API_TOKEN!,
-    };
-
-    async function companyLookup(domain: string) {
-      return observe({ name: 'company_lookup', type: 'tool' }, async () => {
-        const response = await fetch(`https://predictleads.com/api/v3/companies/${domain}`, { headers });
-        if (response.ok) updateCurrentSpan({ cost: PRICE_PER_CALL });
-        return response.json();
-      });
-    }
-    ```
-  </Tab>
-</Tabs>
-
+When every call costs the same, report your price on each call. A retry is another call and gets its own cost. traceroot records the cost you report, so report it for every response your provider bills. [PredictLeads](/integrations/predictleads), for example, bills a lookup that returns no data yet but not a rejected one.
 
 #### Credits or quota
 
-Some providers bill in credits, and a credit's dollar price depends on your plan. [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search) returns the credits a search used when you ask for usage:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    from tavily import TavilyClient
-    from traceroot import observe, update_current_span
-
-    PRICE_PER_CREDIT = 0.008  # your plan's price per credit
-
-    client = TavilyClient()
-
-    @observe(name="web_search", type="tool")
-    def web_search(query: str):
-        response = client.search(query, max_results=3, include_usage=True)
-        credits = response.get("usage", {}).get("credits")
-        if credits is not None:
-            update_current_span(cost=credits * PRICE_PER_CREDIT)
-        return response
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    import { tavily } from '@tavily/core';
-    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
-
-    const PRICE_PER_CREDIT = 0.008; // your plan's price per credit
-
-    const client = tavily({ apiKey: process.env.TAVILY_API_KEY });
-
-    async function webSearch(query: string) {
-      return observe({ name: 'web_search', type: 'tool' }, async () => {
-        const response = await client.search(query, { maxResults: 3, includeUsage: true });
-        const credits = response.usage?.credits;
-        if (credits !== undefined) updateCurrentSpan({ cost: credits * PRICE_PER_CREDIT });
-        return response;
-      });
-    }
-    ```
-  </Tab>
-</Tabs>
-
-<Frame caption="Credits or quota: one credit at the plan rate on the tool span">
-  <img src="/images/tool_cost_credits_v1.png" alt="Span details for a tavily_search tool span with a cost of 0.008000 and its search query input" />
-</Frame>
-
+Some providers bill in credits, and a credit's dollar price depends on your plan. [Tavily](/integrations/tavily) returns the credits a search used when you ask for usage.
 
 #### Time used
 
-Some tools bill by time, such as a remote browser billed per minute. Time the session and multiply by your price per minute. This is an estimate: the provider bills from its own usage records, which can run a little longer. This [TinyFish](https://docs.tinyfish.ai/api-reference/create-a-remote-browser-session) browser session reports its cost when it closes:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    import os
-    import time
-
-    import httpx
-    from traceroot import observe, update_current_span
-
-    PRICE_PER_MINUTE = 0.002  # your price per browser minute
-    API = "https://api.browser.tinyfish.ai"
-    HEADERS = {"X-API-Key": os.environ["TINYFISH_API_KEY"]}
-
-    @observe(name="browse", type="tool")
-    def browse(url: str):
-        start = time.monotonic()
-        session = httpx.post(API, headers=HEADERS, json={"url": url}, timeout=60).json()
-        try:
-            ...  # drive the browser through session["cdp_url"]
-        finally:
-            minutes = (time.monotonic() - start) / 60
-            update_current_span(cost=minutes * PRICE_PER_MINUTE)
-            httpx.delete(f"{API}/{session['session_id']}", headers=HEADERS)
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
-
-    const PRICE_PER_MINUTE = 0.002; // your price per browser minute
-    const API = 'https://api.browser.tinyfish.ai';
-    const headers = { 'X-API-Key': process.env.TINYFISH_API_KEY!, 'Content-Type': 'application/json' };
-
-    async function browse(url: string) {
-      return observe({ name: 'browse', type: 'tool' }, async () => {
-        const start = performance.now();
-        const session = await (await fetch(API, { method: 'POST', headers, body: JSON.stringify({ url }) })).json();
-        try {
-          // drive the browser through session.cdp_url
-        } finally {
-          const minutes = (performance.now() - start) / 60000;
-          updateCurrentSpan({ cost: minutes * PRICE_PER_MINUTE });
-          await fetch(`${API}/${session.session_id}`, { method: 'DELETE', headers });
-        }
-      });
-    }
-    ```
-  </Tab>
-</Tabs>
-
-<Frame caption="Time used: browser minutes at the per-minute rate on the tool span">
-  <img src="/images/tool_cost_time_used_v1.png" alt="Span details for a tinyfish_open_page tool span with a cost of 0.000092, the page URL input and the loaded page title output" />
-</Frame>
+Some tools bill by time, such as a remote browser billed per minute or per hour. Time the session and multiply by your rate, and report it in a `finally` block so a failed session is still billed. This is an estimate: the provider bills from its own usage records, which can run a little longer. [TinyFish](/integrations/tinyfish) and [Notte](/integrations/notte) browser sessions both work this way.
