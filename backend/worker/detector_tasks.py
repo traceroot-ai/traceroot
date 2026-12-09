@@ -603,7 +603,7 @@ def enqueue_detector_backfill(
     project_id: str,
     detector_id: str,
     trace_ids: list[str],
-    batch_id: str | None = None,
+    batch_id: str,
 ) -> int:
     """Queue one detector over a bounded set of historical traces.
 
@@ -620,8 +620,8 @@ def enqueue_detector_backfill(
         project_id (str): Project that owns the detector and the traces.
         detector_id (str): Detector to run; it must be enabled in the project.
         trace_ids (list[str]): Traces to consider, already bounded by the caller.
-        batch_id (str | None): Job-id suffix that makes a replay a no-op.
-            Generated when omitted.
+        batch_id (str): Idempotency key for one logical backfill. Every job id
+            carries it, so replaying the same request adds no jobs.
 
     Returns:
         int: How many traces were queued.
@@ -639,7 +639,6 @@ def enqueue_detector_backfill(
     if detector is None:
         raise ValueError(f"Detector {detector_id} is not enabled in project {project_id}")
 
-    batch_id = batch_id or uuid.uuid4().hex[:12]
     summaries = _get_trace_summaries(
         project_id,
         list(trace_ids),
@@ -647,6 +646,7 @@ def enqueue_detector_backfill(
     )
 
     queued = 0
+    failed: list[str] = []
     for trace_id in trace_ids:
         summary = summaries.get(trace_id)
         # No summary means no customer spans, the same rule ingest applies
@@ -659,16 +659,33 @@ def enqueue_detector_backfill(
             continue
         if not _sample_passes(trace_id, detector_id, detector["sample_rate"]):
             continue
-        _add_bullmq_job(
-            f"{project_id}--{trace_id}--backfill-{batch_id}",
-            {
-                "traceId": trace_id,
-                "detectorIds": [detector_id],
-                "projectId": project_id,
-            },
-        )
+        # Per-trace isolation: one failed enqueue must not abandon the rest of
+        # the range. The failed ids are logged so the caller can replay them.
+        try:
+            _add_bullmq_job(
+                f"{project_id}--{trace_id}--{detector_id}--backfill-{batch_id}",
+                {
+                    "traceId": trace_id,
+                    "detectorIds": [detector_id],
+                    "projectId": project_id,
+                    "mergeExistingFinding": True,
+                },
+            )
+        except Exception as exc:
+            failed.append(trace_id)
+            logger.error(
+                f"Failed to enqueue detector backfill for trace {trace_id}: {exc}",
+                exc_info=True,
+            )
+            continue
         queued += 1
 
+    if failed:
+        logger.warning(
+            f"Detector backfill left {len(failed)} trace(s) unqueued: "
+            f"project={project_id} detector={detector_id} batch={batch_id} "
+            f"traces={','.join(failed)}"
+        )
     logger.info(
         f"Detector backfill queued {queued} of {len(trace_ids)} traces: "
         f"project={project_id} detector={detector_id} batch={batch_id}"
