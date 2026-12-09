@@ -597,3 +597,80 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
             f"Failed to enqueue detector runs for project {project_id}: {e}",
             exc_info=True,
         )
+
+
+def enqueue_detector_backfill(
+    project_id: str,
+    detector_id: str,
+    trace_ids: list[str],
+    batch_id: str | None = None,
+) -> int:
+    """Queue one detector over a bounded set of historical traces.
+
+    Unlike :func:`enqueue_detector_runs`, this does not take the per-trace NX
+    claim. Those traces were claimed when they were ingested, and that claim is
+    exactly what would turn every backfill into a no-op. Dedup comes from the
+    job id instead: it carries ``batch_id``, so replaying one backfill adds
+    nothing while a later backfill is still allowed to run.
+
+    Trigger conditions and deterministic sampling still apply, so a backfill
+    queues the same subset of the range that ingest would have.
+
+    Args:
+        project_id (str): Project that owns the detector and the traces.
+        detector_id (str): Detector to run; it must be enabled in the project.
+        trace_ids (list[str]): Traces to consider, already bounded by the caller.
+        batch_id (str | None): Job-id suffix that makes a replay a no-op.
+            Generated when omitted.
+
+    Returns:
+        int: How many traces were queued.
+
+    Raises:
+        ValueError: The detector is not enabled in this project.
+    """
+    if not trace_ids:
+        return 0
+
+    detector = next(
+        (d for d in _get_active_detectors(project_id) if d["id"] == detector_id),
+        None,
+    )
+    if detector is None:
+        raise ValueError(f"Detector {detector_id} is not enabled in project {project_id}")
+
+    batch_id = batch_id or uuid.uuid4().hex[:12]
+    summaries = _get_trace_summaries(
+        project_id,
+        list(trace_ids),
+        include_trace_metadata=_has_metadata_condition([detector]),
+    )
+
+    queued = 0
+    for trace_id in trace_ids:
+        summary = summaries.get(trace_id)
+        # No summary means no customer spans, the same rule ingest applies
+        # before it claims a trace.
+        if summary is None:
+            continue
+        if not _detector_runs_on_trace(summary, detector):
+            continue
+        if not _passes_trigger(summary, detector["conditions"]):
+            continue
+        if not _sample_passes(trace_id, detector_id, detector["sample_rate"]):
+            continue
+        _add_bullmq_job(
+            f"{project_id}--{trace_id}--backfill-{batch_id}",
+            {
+                "traceId": trace_id,
+                "detectorIds": [detector_id],
+                "projectId": project_id,
+            },
+        )
+        queued += 1
+
+    logger.info(
+        f"Detector backfill queued {queued} of {len(trace_ids)} traces: "
+        f"project={project_id} detector={detector_id} batch={batch_id}"
+    )
+    return queued
