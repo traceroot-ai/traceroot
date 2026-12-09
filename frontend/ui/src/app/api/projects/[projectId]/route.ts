@@ -1,4 +1,5 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
+import { digestEmails } from "@traceroot/core/detectors";
 import { NextRequest } from "next/server";
 import { prisma, DEFAULT_ALERT_WINDOW } from "@traceroot/core";
 import {
@@ -30,7 +31,15 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
     },
     include: {
       _count: { select: { accessKeys: true } },
-      alertConfig: true,
+      // Not the whole row: the webhook URL and secret share it.
+      alertConfig: {
+        select: {
+          emailAddresses: true,
+          alertWindow: true,
+          autoRecipientMemberId: true,
+          autoRecipientEmail: true,
+        },
+      },
     },
   });
 
@@ -50,7 +59,7 @@ async function handleGET(request: NextRequest, { params }: RouteParams) {
     // Alert recipients are team emails; demo viewers do not get them.
     alert_emails: isDemoViewer(project.workspaceId, accessResult.membership.role)
       ? []
-      : (project.alertConfig?.emailAddresses ?? []),
+      : digestEmails(project.alertConfig),
     alert_window: project.alertConfig?.alertWindow ?? DEFAULT_ALERT_WINDOW,
     access_key_count: project._count.accessKeys,
     create_time: project.createTime,

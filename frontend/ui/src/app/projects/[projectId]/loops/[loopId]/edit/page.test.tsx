@@ -22,22 +22,15 @@ vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null
 vi.mock("@/features/loops/hooks/use-loops", () => ({
   useLoop: () => mocks.loop,
   useLoopMemory: () => mocks.memory,
-  useUpdateLoop: () => ({ mutate: mocks.mutate, isPending: false, error: null }),
+  useUpdateLoop: () => ({ mutate: mocks.mutate, reset: vi.fn(), isPending: false, error: null }),
 }));
 vi.mock("@/features/loops/components/loop-form", () => ({
-  LoopForm: ({
-    loop,
-    onSubmit,
-    children,
-  }: {
-    loop: { name: string };
-    onSubmit: (v: unknown) => void;
-    children?: React.ReactNode;
-  }) => (
-    <div>
-      {children}
-      <button onClick={() => onSubmit({ dryRun: true })}>save {loop.name}</button>
-    </div>
+  LoopForm: ({ loop, onSubmit }: { loop: { name: string }; onSubmit: (v: unknown) => void }) => (
+    <form>
+      <button type="button" onClick={() => onSubmit({ dryRun: true })}>
+        save {loop.name}
+      </button>
+    </form>
   ),
 }));
 
@@ -82,7 +75,7 @@ describe("Edit loop page", () => {
     );
   });
 
-  it("lists what the loops remember, read-only, inside the form above its actions", () => {
+  it("lists what the loops remember below the form, outside it", () => {
     const note = {
       content: "x",
       expiresAt: null,
@@ -119,11 +112,12 @@ describe("Edit loop page", () => {
     expect(screen.getByText("Written by Regressions")).toBeTruthy();
     expect(screen.getByText("Written by Cost drivers")).toBeTruthy();
     expect(screen.getByText("Written by a deleted loop")).toBeTruthy();
-    expect(screen.getByText(/^Read-only\./)).toBeTruthy();
-    // The form's actions stay the page's last element, below Memory.
+    expect(screen.getByText(/^The notes every loop in this project keeps/)).toBeTruthy();
+    // Memory is shown, not edited: it follows the form's actions and is no part of the form.
     const memory = screen.getByText("Memory");
     const save = screen.getByText("save Regressions");
-    expect(memory.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(save.compareDocumentPosition(memory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(memory.closest("form")).toBeNull();
   });
 
   it("reports memory that could not be read without hiding the form", () => {
@@ -148,6 +142,7 @@ describe("Edit loop page", () => {
     unmount();
     mocks.loop = { data: undefined, isLoading: false, error: new Error("Loop not found") };
     render(<EditLoopPage />);
-    expect(screen.getByText("Loop not found")).toBeTruthy();
+    // Centred, as the loop's own page reports it.
+    expect(screen.getByText("Loop not found").parentElement!.className).toContain("h-64");
   });
 });

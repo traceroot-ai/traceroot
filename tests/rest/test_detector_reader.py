@@ -332,6 +332,21 @@ def test_get_finding_by_trace_is_project_and_trace_scoped(reader, monkeypatch):
     assert params["trace_id"] == "t9"
 
 
+def test_get_finding_by_id_is_project_scoped_and_detector_only(reader, monkeypatch):
+    """A finding id, a Loop's included, resolves only inside the caller's project and
+    only for a detector's own row."""
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])
+
+    assert reader.get_finding("p2", "loop-finding-1") is None
+
+    query, params = next(
+        (q, p) for q, p in reader._client.calls if p and p.get("finding_id") == "loop-finding-1"
+    )
+    assert params["project_id"] == "p2"
+    assert "project_id = {project_id:String}" in query
+    assert DETECTORS_ONLY in query
+
+
 def test_list_detectors_returns_items_and_total(reader, monkeypatch):
     def fake_pg(sql, params):
         if "count(" in sql.lower():

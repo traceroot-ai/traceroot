@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 /**
- * The current time, refreshed every `everyMs`, so relative times ("in 3h", "Due now") keep moving.
+ * The current time, refreshed every `everyMs`, so relative times ("in 3h", "due now") keep moving.
  * Null on the server and while hydrating: the clock is read after mount, so the first client
  * render matches the server's HTML.
  */
