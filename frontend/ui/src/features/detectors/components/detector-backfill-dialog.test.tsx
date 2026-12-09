@@ -59,11 +59,18 @@ describe("DetectorBackfillDialog", () => {
       start_after: "2026-05-01T00:00:00Z",
       end_before: "2026-05-02T00:00:00Z",
     });
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/proj-1/detectors/det-1/backfill", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ traceIds: ["t1", "t2"] }),
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/proj-1/detectors/det-1/backfill",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: expect.stringContaining('"traceIds":["t1","t2"]'),
+      }),
+    );
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.traceIds).toEqual(["t1", "t2"]);
+    expect(typeof body.batchId).toBe("string");
+    expect(body.batchId.length).toBeGreaterThan(0);
   });
 
   it("says so when the range is empty", async () => {

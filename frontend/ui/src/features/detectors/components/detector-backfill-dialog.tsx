@@ -66,10 +66,17 @@ export function DetectorBackfillDialog({
         return;
       }
 
+      // One idempotency key per click, so a retried request for the same batch
+      // cannot enqueue duplicate jobs.
+      const batchId =
+        typeof globalThis.crypto?.randomUUID === "function"
+          ? globalThis.crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
       const response = await fetch(`/api/projects/${projectId}/detectors/${detectorId}/backfill`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ traceIds }),
+        body: JSON.stringify({ traceIds, batchId }),
       });
       if (!response.ok) {
         throw new Error(

@@ -80,14 +80,25 @@ describe("POST detector backfill", () => {
   it("404s when the detector is not in the project", async () => {
     detectorFindFirstMock.mockResolvedValue(null);
 
-    const res = await POST(makeRequest({ traceIds: ["t1"] }), makeParams());
+    const res = await POST(makeRequest({ traceIds: ["t1"], batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(detectorFindFirstMock).toHaveBeenCalledWith({
+      where: { id: "det-1", projectId: "proj-1", owner: "user" },
+      select: { id: true },
+    });
+  });
+
+  it("rejects a missing batch id", async () => {
+    const res = await POST(makeRequest({ traceIds: ["t1"] }), makeParams());
+
+    expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects an empty id list", async () => {
-    const res = await POST(makeRequest({ traceIds: [] }), makeParams());
+    const res = await POST(makeRequest({ traceIds: [], batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -96,7 +107,7 @@ describe("POST detector backfill", () => {
   it("rejects more ids than the cap", async () => {
     const traceIds = Array.from({ length: 201 }, (_, i) => `t${i}`);
 
-    const res = await POST(makeRequest({ traceIds }), makeParams());
+    const res = await POST(makeRequest({ traceIds, batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -105,7 +116,7 @@ describe("POST detector backfill", () => {
   it("maps a backend 404 to 404", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
 
-    const res = await POST(makeRequest({ traceIds: ["t1"] }), makeParams());
+    const res = await POST(makeRequest({ traceIds: ["t1"], batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(404);
   });
@@ -113,7 +124,7 @@ describe("POST detector backfill", () => {
   it("maps a backend failure to 502", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
 
-    const res = await POST(makeRequest({ traceIds: ["t1"] }), makeParams());
+    const res = await POST(makeRequest({ traceIds: ["t1"], batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(502);
   });
@@ -121,7 +132,7 @@ describe("POST detector backfill", () => {
   it("maps a transport failure to 502", async () => {
     fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
 
-    const res = await POST(makeRequest({ traceIds: ["t1"] }), makeParams());
+    const res = await POST(makeRequest({ traceIds: ["t1"], batchId: "b1" }), makeParams());
 
     expect(res.status).toBe(502);
   });

@@ -21,7 +21,9 @@ const MAX_BACKFILL_TRACES = 200;
 
 const backfillSchema = z.object({
   traceIds: z.array(z.string().trim().min(1)).min(1).max(MAX_BACKFILL_TRACES),
-  batchId: z.string().trim().min(1).max(64).optional(),
+  // Idempotency key for one user action. Replaying the same request adds no
+  // jobs, so a retried fetch cannot enqueue a second paid batch.
+  batchId: z.string().trim().min(1).max(64),
 });
 
 type RouteParams = { params: Promise<{ projectId: string; detectorId: string }> };
@@ -49,7 +51,10 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
 
   const body = backfillSchema.safeParse(await req.json().catch(() => undefined));
   if (!body.success) {
-    return errorResponse(`traceIds must contain between 1 and ${MAX_BACKFILL_TRACES} ids`, 400);
+    return errorResponse(
+      `traceIds must contain between 1 and ${MAX_BACKFILL_TRACES} ids and batchId is required`,
+      400,
+    );
   }
 
   let response: Response;
