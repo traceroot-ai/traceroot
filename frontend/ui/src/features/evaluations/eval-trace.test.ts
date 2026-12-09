@@ -30,7 +30,7 @@ describe("buildEvalTrace", () => {
     expect(trace.spans.find((s) => s.name === "route")?.status_message).toBe("judge timed out");
   });
 
-  it("keeps a result's own trace id when it has one, and marks a failed task", () => {
+  it("never takes a result's own trace id, and marks a failed task", () => {
     const result = fixtureResult("run-1", "case-6", "Ticket 6", [], {
       traceId: "trace-6",
       taskError: "Upstream timeout",
@@ -38,7 +38,7 @@ describe("buildEvalTrace", () => {
 
     const trace = buildEvalTrace(result, RUN);
 
-    expect(trace.trace_id).toBe("trace-6");
+    expect(trace.trace_id).toBe("eval-run-1-case-6");
     expect(trace.spans.slice(0, 2).map((s) => [s.status, s.status_message])).toEqual([
       ["ERROR", "Upstream timeout"],
       ["ERROR", "Upstream timeout"],
