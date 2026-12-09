@@ -44,6 +44,7 @@ def shot(html_path, name, width):
         f'<html><body style="margin:0"><iframe src="{os.path.basename(html_path)}" '
         f'style="border:0;width:{width}px;height:9000px;display:block"></iframe></body></html>'
     )
+    Path(png).unlink(missing_ok=True)  # never reuse a screenshot from an earlier run
     subprocess.run(
         [
             CHROME,
@@ -57,6 +58,7 @@ def shot(html_path, name, width):
             "file://" + frame,
         ],
         capture_output=True,
+        check=True,
     )
     im = Image.open(png).convert("RGB")
     im = im.crop((0, 0, width * 2, im.height))

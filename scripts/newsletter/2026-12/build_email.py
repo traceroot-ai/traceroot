@@ -6,7 +6,7 @@ teal buttons, founder sign-off, opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
   mode "cid"  -> images as cid:<name> (test send with inline attachments)
-  mode "url"  -> images as <IMAGE_BASE>/<name>.jpg (broadcast; set IMAGE_BASE)
+  mode "url"  -> images at the Resend URLs in IMAGE_URL (broadcast)
 Writes newsletter.html and newsletter.txt next to this file.
 """
 
@@ -18,7 +18,6 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "newsletter.md")
-IMAGE_BASE = os.environ.get("IMAGE_BASE", "")
 
 INK, MUTED, BORDER, SURFACE, TEAL, LABEL = (
     "#0B1015",
