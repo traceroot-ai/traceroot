@@ -33,6 +33,7 @@ import {
   findPlanItem,
 } from "@traceroot/core";
 import { getWorkspaceUsageDetails } from "./clickhouse.js";
+import { addDeletedUsage, getDeletedUsage } from "./deletedUsage.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
 
@@ -160,8 +161,33 @@ async function processWorkspace(
     end = new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1);
   }
 
+  const aiPeriodStart = isFreePlan
+    ? ctx.allTimeStart
+    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
+  const aiPeriodEnd = isFreePlan
+    ? ctx.now
+    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
+
+  // Usage that trace deletions removed, read BEFORE the live counts below. A
+  // record is applied only once its rows are gone, so one applied before this
+  // read was already missing from the live reads: nothing is counted twice. A
+  // deletion that finishes between this read and the live ones can only
+  // undercount, and an overcount would stand on the meters Stripe receives
+  // only increases for.
+  const deleted = await getDeletedUsage({
+    workspaceId: workspace.id,
+    projectIds,
+    start,
+    end,
+    rcaStart: aiPeriodStart,
+    rcaEnd: aiPeriodEnd,
+  });
+
   // A projectless workspace short-circuits to zeros inside getWorkspaceUsageDetails.
-  const usage = await getWorkspaceUsageDetails({ projectIds, start, end });
+  const usage = addDeletedUsage(
+    await getWorkspaceUsageDetails({ projectIds, start, end }),
+    deleted,
+  );
 
   // Every stored row, whoever wrote it (747562e2). usage.bySource splits the
   // same total for display; it deliberately does not feed the cap, so blocking
@@ -171,13 +197,6 @@ async function processWorkspace(
   // =========================================================================
   // 2. Query AI usage from PostgreSQL
   // =========================================================================
-  const aiPeriodStart = isFreePlan
-    ? ctx.allTimeStart
-    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
-  const aiPeriodEnd = isFreePlan
-    ? ctx.now
-    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
-
   // =========================================================================
   // 2a-2d. Aggregate aIMessage rows by kind for billing + usage display.
   //
@@ -193,7 +212,7 @@ async function processWorkspace(
 
   const periodWindow = { createTime: { gte: aiPeriodStart, lt: aiPeriodEnd } };
 
-  const [chatAgg, rcaAgg, detectorAgg, rcaRunsUsed] = await Promise.all([
+  const [chatAgg, rcaAgg, detectorAgg, liveRcaRuns] = await Promise.all([
     aggregateMessagesForKind(workspace.id, "chat", periodWindow),
     aggregateMessagesForKind(workspace.id, "rca", periodWindow),
     aggregateMessagesForKind(workspace.id, "detector", periodWindow),
@@ -201,6 +220,7 @@ async function processWorkspace(
       where: { project: { workspaceId: workspace.id }, ...periodWindow },
     }),
   ]);
+  const rcaRunsUsed = liveRcaRuns + deleted.rcaRuns;
 
   const runsUsed = chatAgg.runsUsedCount;
   const systemAgg = chatAgg.systemAgg;
