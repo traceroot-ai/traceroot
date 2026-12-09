@@ -176,6 +176,9 @@ importers:
       '@traceroot/core':
         specifier: workspace:*
         version: link:../packages/core
+      '@traceroot/slack':
+        specifier: workspace:*
+        version: link:../packages/slack
       hono:
         specifier: ^4.13.16
         version: 4.13.18
@@ -216,6 +219,9 @@ importers:
       '@prisma/client':
         specifier: ^5.22.0
         version: 5.22.0(prisma@5.22.0)
+      nodemailer:
+        specifier: ^10.1.4
+        version: 10.2.1
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -223,6 +229,9 @@ importers:
       '@types/node':
         specifier: ^22.19.9
         version: 22.19.15
+      '@types/nodemailer':
+        specifier: ^6.4.14
+        version: 6.4.23
       '@vitest/coverage-v8':
         specifier: ^4.1.12
         version: 4.1.12(vitest@4.1.12)
