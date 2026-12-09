@@ -94,6 +94,9 @@ COPY --from=deps /app/packages/core/node_modules ./packages/core/node_modules
 COPY frontend/packages/core ./packages/core
 RUN cd packages/core && npx prisma generate
 WORKDIR /app/packages/core
+# Run unprivileged, like the migrate stage: the rotation job starts with the
+# encryption key in its environment.
+USER node
 ENTRYPOINT ["/app/node_modules/.bin/tsx", "scripts/rotate-encryption-key.ts"]
 
 # --- Runner stage ---
