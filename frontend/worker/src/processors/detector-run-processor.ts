@@ -9,12 +9,12 @@ import {
 import { runDetectionForTrace, SAFETY_TRUNCATE_CHARS } from "../detection/sandbox-eval.js";
 import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
-import { readTraceFindings } from "../detection/findings-reader.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
 import { downloadSpansJsonl } from "../detection/spans-download.js";
 import { withSelfTrace } from "../detection/self-trace-emitter.js";
 import { boundedJson } from "../detection/traced-complete.js";
 import { enqueueSignalHits } from "../ee/signals/queue.js";
+import { signalsBackend } from "../ee/signals/backend-client.js";
 
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
@@ -119,14 +119,16 @@ async function mergeFindingEntries(
   traceId: string,
   detectorIds: string[],
   triggered: TriggeredResult[],
-): Promise<FindingEntry[]> {
+): Promise<{ entries: FindingEntry[]; hadFinding: boolean }> {
   let previous: FindingEntry[] = [];
+  let hadFinding = false;
   try {
-    const findings = await readTraceFindings(projectId, traceId);
+    const findings = await signalsBackend.traceFindings(projectId, traceId);
     const row = findings.find(
       (finding) => finding.finding_id === traceFindingId(projectId, traceId),
     );
     if (row) {
+      hadFinding = true;
       const parsed: unknown = JSON.parse(row.payload);
       if (Array.isArray(parsed)) previous = parsed.filter(isFindingEntry);
     }
@@ -137,10 +139,13 @@ async function mergeFindingEntries(
   }
 
   const rerun = new Set(detectorIds);
-  return [
-    ...previous.filter((entry) => !rerun.has(entry.detectorId)),
-    ...triggered.map(toFindingEntry),
-  ];
+  return {
+    entries: [
+      ...previous.filter((entry) => !rerun.has(entry.detectorId)),
+      ...triggered.map(toFindingEntry),
+    ],
+    hadFinding,
+  };
 }
 
 export interface ScanUsage {
@@ -511,8 +516,6 @@ async function evaluateTrace(
     .map((o) => o.triggered)
     .filter((t): t is TriggeredResult => t !== null);
 
-  if (triggered.length === 0) return;
-
   // ONE finding per trace — aggregate all triggered detector summaries.
   // findingId is a deterministic hash of (projectId, traceId) so a job retry
   // lands on the same finding/RCA row instead of creating
@@ -520,9 +523,17 @@ async function evaluateTrace(
   // (ReplacingMergeTree on finding_id), but Postgres DetectorRca + the RCA
   // queue jobId are now both keyed by this stable id.
   const findingId = traceFindingId(projectId, traceId);
-  const findingEntries = mergeExistingFinding
-    ? await mergeFindingEntries(projectId, traceId, detectorIds, triggered)
-    : triggered.map(toFindingEntry);
+  let findingEntries: FindingEntry[];
+  if (mergeExistingFinding) {
+    const merged = await mergeFindingEntries(projectId, traceId, detectorIds, triggered);
+    findingEntries = merged.entries;
+    // A clean rerun that retracts the only entry leaves an empty finding. Write
+    // it so the old summary goes away, but skip a trace that never had one.
+    if (findingEntries.length === 0 && !merged.hadFinding) return;
+  } else {
+    if (triggered.length === 0) return;
+    findingEntries = triggered.map(toFindingEntry);
+  }
   const combinedSummary = findingEntries.map((r) => `[${r.detectorName}] ${r.summary}`).join("\n");
   const payload = JSON.stringify(findingEntries);
 

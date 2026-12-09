@@ -4,26 +4,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
-import { readDetectorWindowSummary, readTraceFindings } from "../findings-reader.js";
+import { readDetectorWindowSummary } from "../findings-reader.js";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 const END = new Date("2026-06-08T00:00:00.000Z");
-
-describe("readTraceFindings", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("GETs the trace findings scoped to the project and returns them", async () => {
-    const rows = [{ finding_id: "f1", summary: "[Slow] hit", payload: '[{"detectorId":"d1"}]' }];
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ findings: rows }) });
-
-    const findings = await readTraceFindings("proj-1", "trace-1");
-
-    expect(findings).toEqual(rows);
-    const url = mockFetch.mock.calls[0][0] as string;
-    expect(url).toContain("/api/v1/internal/traces/trace-1/findings");
-    expect(url).toContain("project_id=proj-1");
-  });
-});
 
 describe("readDetectorWindowSummary", () => {
   beforeEach(() => vi.clearAllMocks());

@@ -60,8 +60,8 @@ vi.mock("../../detection/clickhouse-writer.js", () => ({
   writeDetectorFinding: mockWriteFinding,
 }));
 vi.mock("../../detection/spans-download.js", () => ({ downloadSpansJsonl: mockDownloadSpans }));
-vi.mock("../../detection/findings-reader.js", () => ({
-  readTraceFindings: mockReadTraceFindings,
+vi.mock("../../ee/signals/backend-client.js", () => ({
+  signalsBackend: { traceFindings: mockReadTraceFindings },
 }));
 vi.mock("../../detection/self-trace-emitter.js", () => ({
   withSelfTrace: mockWithSelfTrace,
@@ -676,6 +676,37 @@ describe("processTrace — backfill finding merge", () => {
     ]);
     expect(written.summary).toBe("[Other] old hit\n[Slow] found it");
     expect(mockReadTraceFindings).toHaveBeenCalledWith("p1", "t1");
+  });
+
+  it("retracts the detector's stale entry when a clean rerun finds nothing", async () => {
+    mockFetches(60_000, '{"span":1}\n');
+    mockPrisma.detector.findMany.mockResolvedValue([DETECTOR]);
+    mockRunDetection.mockResolvedValue({
+      identified: false,
+      summary: "clean",
+      data: {},
+      inferenceCost: 0,
+      inferenceInputTokens: 0,
+      inferenceOutputTokens: 0,
+      inferenceSource: "system",
+      inferenceModel: "m",
+      inferenceProvider: "anthropic",
+    });
+    mockReadTraceFindings.mockResolvedValue([
+      {
+        finding_id: traceFindingId("p1", "t1"),
+        summary: "[Slow] found it",
+        payload: JSON.stringify([
+          { detectorId: "d1", detectorName: "Slow", summary: "found it", data: {} },
+        ]),
+      },
+    ]);
+
+    await processTrace("t1", "p1", ["d1"], undefined, true);
+
+    expect(mockWriteFinding).toHaveBeenCalledTimes(1);
+    expect(mockWriteFinding.mock.calls[0][0].summary).toBe("");
+    expect(mockWriteFinding.mock.calls[0][0].payload).toBe("[]");
   });
 
   it("writes the current detector alone when the existing finding cannot be read", async () => {

@@ -33,31 +33,6 @@ async function internalGet<T>(path: string, params: Record<string, string>): Pro
   return response.json() as Promise<T>;
 }
 
-/** One detector finding of a trace; `payload` is the JSON array of per-detector entries. */
-export interface TraceFinding {
-  finding_id: string;
-  summary: string;
-  payload: string;
-}
-
-/**
- * Read the detector findings already recorded for one trace, newest first.
- *
- * A backfill re-evaluates a single detector, and the finding row is shared by
- * the whole trace. Reading its payload first lets the worker keep the other
- * detectors' entries instead of replacing them with the one it just ran.
- */
-export async function readTraceFindings(
-  projectId: string,
-  traceId: string,
-): Promise<TraceFinding[]> {
-  const body = await internalGet<{ findings: TraceFinding[] }>(
-    `/api/v1/internal/traces/${encodeURIComponent(traceId)}/findings`,
-    { project_id: projectId },
-  );
-  return body.findings;
-}
-
 // The digest needs finding_count plus sample_trace_ids (deep-link targets,
 // newest-first); the backend window-summary endpoint also returns run_count
 // (consumed by the UI), which we don't type here. sample_trace_ids is empty for
