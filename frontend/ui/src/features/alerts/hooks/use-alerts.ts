@@ -13,6 +13,7 @@ import type {
 } from "@traceroot/core";
 import { ApiError } from "@/lib/api/client";
 import { broadcastQueryInvalidation } from "@/lib/cross-tab-sync";
+import type { AlertChannels } from "../channel-schema";
 import type { AlertCapacity } from "../capacity";
 
 /** The row shape the list endpoint returns — the rule plus its evaluation state. */
@@ -43,6 +44,8 @@ export interface AlertSummary {
 
 /** One alert in full: the list row plus the fields only the detail select returns. */
 export interface AlertRecord extends AlertSummary {
+  /** Delivery settings are private in the public demo. */
+  channels?: AlertChannels;
   filters: AlertFilter[];
   renotify: AlertRenotify;
   noDataMode: AlertNoDataMode;
@@ -50,6 +53,7 @@ export interface AlertRecord extends AlertSummary {
 
 /** The rule body the create endpoint accepts; mirrors `alertCreateSchema`. */
 export interface AlertCreateInput {
+  channels?: AlertChannels;
   name: string;
   view: AlertView;
   measure: string;

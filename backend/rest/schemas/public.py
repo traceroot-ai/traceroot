@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator, model_validator
 
 from rest.schemas.common import PaginationMeta
 from rest.schemas.dashboards import QueryWindow
@@ -618,9 +618,22 @@ class AlertRenotify(BaseModel):
         return self
 
 
+class AlertChannels(BaseModel):
+    """The notification destinations for a single alert rule."""
+
+    model_config = ConfigDict(extra="forbid")
+    slack: bool
+    email: Annotated[
+        str | None, WithJsonSchema({"type": ["string", "null"], "format": "email"})
+    ] = Field(description="One recipient address, or null to turn email off")
+
+
 class AlertDetail(AlertSummary):
     """One alert with its full rule: the summary plus filters and gap handling."""
 
+    channels: AlertChannels = Field(
+        description="Rule destinations. The email address is null for project API keys and demo viewers."
+    )
     filters: list[AlertFilterItem]
     renotify: AlertRenotify
     no_data_mode: str
@@ -644,6 +657,150 @@ class PublicAlertListResponse(BaseModel):
 
     data: list[AlertSummary]
     meta: AlertListMeta
+
+
+# ── loops ───────────────────────────────────────────────────────────────
+
+# Mirrors LOOP_RUN_STATUSES in frontend/packages/core/src/loops/contracts.ts (parity-tested).
+LoopRunStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "quiet",
+    "failed",
+    "timed_out",
+    "skipped_blocked",
+    "skipped_paused",
+    "skipped_no_traces",
+]
+
+
+class LoopSchedule(BaseModel):
+    """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+
+    A field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.
+    """
+
+    kind: Literal["interval", "daily", "weekly"]
+    interval_hours: int | None = None
+    hour: int | None = None
+    weekday: int | None = None
+    timezone: str | None = None
+
+
+class LoopRunModel(BaseModel):
+    """The model a Loop run ran on."""
+
+    model: str | None
+    provider: str | None
+    source: str | None
+
+
+class LoopRun(BaseModel):
+    """One run of a Loop.
+
+    A ``quiet`` run finished without recording any findings. ``slot_at`` is the
+    scheduled time the run was for, null for a manual run. ``trace_reads`` counts
+    each time the run read a trace or a session, repeats and failed reads included.
+    """
+
+    id: str
+    loop_id: str
+    seq: int
+    trigger: str
+    slot_at: datetime | None
+    status: LoopRunStatus
+    started_at: datetime | None
+    finished_at: datetime | None
+    summary: str | None
+    finding_keys: list[str]
+    trace_reads: int
+    tool_calls: int | None
+    model_used: LoopRunModel | None
+    cost_usd: float | None
+    error: str | None
+    create_time: datetime
+
+
+class LoopSummary(BaseModel):
+    """A Loop with its roll-ups: last run, run count, mean run cost and signal count.
+
+    ``detector_id`` is the Loop's hidden detector; the signals it raises carry it.
+    """
+
+    id: str
+    name: str
+    template: str | None
+    schedule: LoopSchedule
+    status: str
+    dry_run: bool
+    model: str | None
+    provider: str | None
+    source: str | None
+    lookback_hours: int
+    detector_id: str
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    failure_streak: int
+    create_time: datetime
+    update_time: datetime
+    last_run: LoopRun | None
+    run_count: int
+    avg_cost_usd: float | None
+    signal_count: int
+
+
+class LoopDetail(LoopSummary):
+    """One Loop with its instructions."""
+
+    instructions: str
+
+
+class LoopCapacity(BaseModel):
+    """How many Loops the project holds against its per-project cap."""
+
+    used: int
+    max: int
+
+
+class LoopListMeta(PaginationMeta):
+    """Pagination plus the project's Loop capacity."""
+
+    capacity: LoopCapacity
+
+
+class PublicLoopListResponse(BaseModel):
+    """Paginated list of the project's Loops (oldest first)."""
+
+    data: list[LoopSummary]
+    meta: LoopListMeta
+
+
+class PublicLoopRunListResponse(BaseModel):
+    """Paginated list of a Loop's runs (newest first)."""
+
+    data: list[LoopRun]
+    meta: PaginationMeta
+
+
+class LoopMemoryNote(BaseModel):
+    """A memory note the project's Loops share. ``loop_id`` is the Loop that last wrote it."""
+
+    id: str
+    key: str
+    content: str
+    loop_id: str | None
+    loop_name: str | None
+    expires_at: datetime | None
+    expired: bool
+    updated_by_run_id: str | None
+    update_time: datetime
+
+
+class PublicLoopMemoryResponse(BaseModel):
+    """The project's Loop memory notes, newest first."""
+
+    data: list[LoopMemoryNote]
 
 
 # ── signals ─────────────────────────────────────────────────────────────
@@ -707,7 +864,13 @@ class SignalSummary(BaseModel):
 
 
 class SignalHit(BaseModel):
-    """One trace a signal hit, with the finding its detector produced on it.
+    """One trace a signal hit.
+
+    On a detector's signal, ``finding_id`` is the finding the detector produced
+    on the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.
+    On a Loop's or a deleted Loop's signal it is null: a Loop's findings are not
+    detector findings, so the hit opens with its trace,
+    ``GET /api/v1/public/traces/{trace_id}``.
 
     ``trace_start_time`` is when the trace started: the time the hits are sorted
     and bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks
@@ -715,7 +878,7 @@ class SignalHit(BaseModel):
     """
 
     trace_id: str
-    finding_id: str
+    finding_id: str | None
     trace_start_time: datetime
 
 

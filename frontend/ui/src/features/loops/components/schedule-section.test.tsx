@@ -91,7 +91,7 @@ describe("ScheduleSection", () => {
     expect(screen.getByTestId("next-run").textContent).toBe("Next run: Thu 12 Nov, 09:00 CET");
   });
 
-  it("shows an interval's next run in UTC and says so", () => {
+  it("shows an interval's next run in UTC, counted from now", () => {
     render(
       <ScheduleSection
         value={draft({ kind: "interval", intervalHours: 6 })}
@@ -99,8 +99,16 @@ describe("ScheduleSection", () => {
         now={NOW}
       />,
     );
-    expect(screen.getByTestId("next-run").textContent).toContain("Wed 11 Nov, 18:00 UTC");
-    expect(screen.getByTestId("next-run").textContent).toContain("in UTC");
+    expect(screen.getByTestId("next-run").textContent).toBe(
+      "Next run: Wed 11 Nov, 18:00 UTC (counted from now)",
+    );
+  });
+
+  it("labels the next run of a paused loop as the one once resumed", () => {
+    render(<ScheduleSection value={draft()} onChange={() => {}} now={NOW} paused />);
+    expect(screen.getByTestId("next-run").textContent).toBe(
+      "Next run once resumed: Thu 12 Nov, 09:00 CET",
+    );
   });
 
   it("offers the fields of the chosen kind only", () => {

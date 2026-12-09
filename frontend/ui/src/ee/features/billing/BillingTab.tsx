@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { ExternalLink, AlertCircle, CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import {
   PLANS,
   PlanType,
@@ -16,7 +16,7 @@ import {
   isLoopRunBlocked,
 } from "@traceroot/core";
 import type { UsageStats, AIUsageByModel } from "@/types/api";
-import { formatQuotaLabel, formatDetectorScanLabel } from "./usage-labels";
+import { formatQuotaLabel, formatRunsLabel } from "./usage-labels";
 import { PricingDialog } from "./PricingDialog";
 
 function formatCost(cost: number): string {
@@ -324,11 +324,7 @@ export function BillingTab({
       <UsageSection
         title="Chat usage"
         runsLabel="Chat runs"
-        runsValue={
-          aiRunQuota.included === Infinity
-            ? `${aiUsage?.runsUsed ?? 0} (Unlimited)`
-            : `${aiUsage?.runsUsed ?? 0} / ${aiRunQuota.included}`
-        }
+        runsValue={formatQuotaLabel(aiRunQuota, aiUsage?.runsUsed ?? 0)}
         runsHelper={
           "Each chat request." +
           (currentPlan !== PlanType.FREE && currentPlan !== PlanType.ENTERPRISE
@@ -349,11 +345,7 @@ export function BillingTab({
       <UsageSection
         title="Detector usage"
         runsLabel="Detector runs"
-        runsValue={
-          detectorRunQuota.included === Infinity
-            ? formatDetectorScanLabel(detectorUsage?.scansRun ?? 0)
-            : `${detectorUsage?.scansRun ?? 0} / ${detectorRunQuota.included}`
-        }
+        runsValue={formatRunsLabel(detectorUsage?.scansRun ?? 0, detectorRunQuota.included)}
         runsHelper="Each detector scan."
         systemCost={detectorUsage?.systemTokenCost ?? 0}
         systemHelper="Usage based."
@@ -366,17 +358,13 @@ export function BillingTab({
         <UsageSection
           title="Loop usage"
           runsLabel="Loop runs"
-          runsValue={formatQuotaLabel(loopRunQuota, loopRunsUsed)}
+          runsValue={formatRunsLabel(loopRunsUsed, loopRunQuota.included)}
           runsHelper={
-            loopCapReached
-              ? "Limit reached: Loop runs are skipped until you upgrade."
-              : "Each run in which the agent replied."
+            loopCapReached ? "Limit reached. Runs are skipped until you upgrade." : "Each loop run."
           }
           systemCost={loopUsage?.systemTokenCost ?? 0}
           systemHelper={
-            currentPlan === PlanType.FREE
-              ? "Included in your plan (we pay)."
-              : "Usage based, like detector runs."
+            currentPlan === PlanType.FREE ? "Included in your plan (we pay)." : "Usage based."
           }
           systemInputTokens={loopUsage?.systemInputTokens ?? 0}
           systemOutputTokens={loopUsage?.systemOutputTokens ?? 0}
