@@ -19,3 +19,49 @@ def mock_s3(monkeypatch):
     mock = MagicMock()
     monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: mock)
     return mock
+
+
+class FakeDeliveryRedis:
+    """The few Redis commands the delivery guard uses, kept in memory."""
+
+    def __init__(self):
+        self.values: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+
+    def pipeline(self):
+        return _FakePipeline(self)
+
+    def delete(self, key):
+        self.values.pop(key, None)
+        self.ttls.pop(key, None)
+
+
+class _FakePipeline:
+    def __init__(self, client):
+        self.client = client
+        self.commands = []
+
+    def incr(self, key):
+        self.commands.append(("incr", key))
+
+    def expire(self, key, seconds):
+        self.commands.append(("expire", key, seconds))
+
+    def execute(self):
+        results = []
+        for command, key, *rest in self.commands:
+            if command == "incr":
+                self.client.values[key] = self.client.values.get(key, 0) + 1
+                results.append(self.client.values[key])
+            else:
+                self.client.ttls[key] = rest[0]
+                results.append(True)
+        return results
+
+
+@pytest.fixture(autouse=True)
+def delivery_redis(monkeypatch):
+    """Count task deliveries in memory, so no worker test reaches a real Redis."""
+    fake = FakeDeliveryRedis()
+    monkeypatch.setattr("worker.delivery_guard._get_client", lambda: fake)
+    return fake

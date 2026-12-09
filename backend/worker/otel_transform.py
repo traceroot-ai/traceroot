@@ -554,18 +554,24 @@ def nanos_to_datetime(nanos: int | str | None) -> datetime | None:
         nanos: Unix timestamp in nanoseconds (int or string representation)
 
     Returns:
-        datetime object, or None if input is None/empty
+        datetime object, or None if input is None/empty or isn't a usable timestamp.
+        A span without a start time is skipped by the caller, so one malformed
+        timestamp costs only its own span, not every span in the batch.
     """
     if nanos is None:
         return None
-    # MessageToDict converts large ints to strings to preserve precision
-    if isinstance(nanos, str):
-        if not nanos:
-            return None
-        nanos = int(nanos)
-    # Convert nanos to seconds (float to preserve precision)
-    seconds = nanos / 1_000_000_000
-    return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
+    try:
+        # MessageToDict converts large ints to strings to preserve precision
+        if isinstance(nanos, str):
+            if not nanos:
+                return None
+            nanos = int(nanos)
+        # Convert nanos to seconds (float to preserve precision)
+        seconds = nanos / 1_000_000_000
+        return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
+    except (TypeError, ValueError, OverflowError, OSError):
+        logger.warning("Ignoring unusable span timestamp %.100r", nanos)
+        return None
 
 
 def extract_attribute_value(attr_value: dict) -> Any:
@@ -593,8 +599,10 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "arrayValue" in attr_value:
         return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
     elif "kvlistValue" in attr_value:
+        # proto3 JSON omits an unset value and an empty key, so an entry may lack
+        # either; read it the way attributes_to_dict reads a top-level attribute.
         return {
-            kv["key"]: extract_attribute_value(kv["value"])
+            kv.get("key", ""): extract_attribute_value(kv.get("value", {}))
             for kv in attr_value["kvlistValue"].get("values", [])
         }
     else:

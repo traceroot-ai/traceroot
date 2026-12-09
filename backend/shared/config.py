@@ -286,13 +286,19 @@ class IngestSettings(BaseSettings):
 class WorkerSettings(BaseSettings):
     """Celery ingest worker settings.
 
-    Env vars: WORKER_CONCURRENCY
+    Env vars: WORKER_CONCURRENCY, WORKER_MAX_DELIVERIES
     """
 
     model_config = SettingsConfigDict(env_prefix="WORKER_")
 
     # Celery processes in the worker, each decoding one batch at a time.
     concurrency: int = Field(2, gt=0)
+    # Deliveries of one ingest attempt before it fails and its batch is quarantined.
+    # A worker process that dies mid-task (an OOM kill, a deploy) gets its task
+    # redelivered, which Celery counts as neither a retry nor a failure; this bounds
+    # a batch that kills its process every time. At least 2, so a batch whose worker
+    # died once for another reason is still processed.
+    max_deliveries: int = Field(3, ge=2)
 
 
 class Settings(BaseSettings):
