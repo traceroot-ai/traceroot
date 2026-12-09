@@ -3,6 +3,8 @@ import type { CaptureResult } from "posthog-js";
 import { scrubCaptureResult, scrubUrl } from "./analytics-scrub";
 
 const RESET = "https://app.traceroot.ai/auth/reset-password?token=SECRET123";
+const GITHUB_CONFIRM =
+  "https://app.traceroot.ai/auth/github/confirm?code=OAUTH123&installation_id=456&setup_action=install";
 const event = (name: string, properties: Record<string, unknown>, extra = {}) =>
   ({ uuid: "u", event: name, properties, ...extra }) as unknown as CaptureResult;
 
@@ -27,6 +29,11 @@ describe("scrubUrl", () => {
     ["/auth/reset-password?%74oken=SECRET123&x=1", "/auth/reset-password?x=1"],
     ["?token=x&step=2", "?step=2"],
     ["/projects/p1/traces?traceId=t1", "/projects/p1/traces?traceId=t1"],
+    [
+      GITHUB_CONFIRM,
+      "https://app.traceroot.ai/auth/github/confirm?installation_id=456&setup_action=install",
+    ],
+    ["/auth/github/confirm?code=x&state=y", "/auth/github/confirm"],
     ["a sentence that mentions token=x", "a sentence that mentions token=x"],
     ["not a url", "not a url"],
     [42, 42],
@@ -47,6 +54,22 @@ describe("scrubCaptureResult", () => {
       $pathname: "/auth/reset-password",
     });
     expect(JSON.stringify(result)).not.toContain("SECRET123");
+  });
+
+  it("removes the OAuth code from a GitHub confirmation page view", () => {
+    const result = scrubCaptureResult(
+      event("$pageview", {
+        $current_url: GITHUB_CONFIRM,
+        $pathname: "/auth/github/confirm",
+      }),
+      GITHUB_CONFIRM,
+    );
+    expect(result?.event).toBe("$pageview");
+    expect(JSON.stringify(result)).not.toContain("OAUTH123");
+    expect(result?.properties).toMatchObject({
+      $current_url: expect.not.stringContaining("code="),
+      $pathname: "/auth/github/confirm",
+    });
   });
 
   it("removes it from page leaves, clicks, the referrer and the person's first URL", () => {
@@ -91,6 +114,12 @@ describe("scrubCaptureResult", () => {
 
   it("does not send replay snapshots taken while the address bar holds a token", () => {
     expect(scrubCaptureResult(event("$snapshot", { $snapshot_data: [] }), RESET)).toBeNull();
+  });
+
+  it("does not send replay snapshots from the GitHub confirmation page", () => {
+    expect(
+      scrubCaptureResult(event("$snapshot", { $snapshot_data: [] }), GITHUB_CONFIRM),
+    ).toBeNull();
   });
 
   it("sends replay snapshots on other pages", () => {

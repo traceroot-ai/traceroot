@@ -1,11 +1,12 @@
 import type { CaptureResult } from "posthog-js";
 
 /**
- * Query parameters that carry a secret and must never reach analytics: the
+ * Query parameters that carry a credential and must never reach analytics: a
  * password reset link's `?token=` (whoever holds it can set the password until
- * it expires), and the same name wherever else a link carries one.
+ * it expires), and the OAuth `code` and `state` on the GitHub install
+ * confirmation page (a reader with a workspace could redeem the code).
  */
-const SECRET_PARAMS = ["token"];
+const SECRET_PARAMS = ["token", "code", "state"];
 
 function hasSecret(url: URL): boolean {
   return SECRET_PARAMS.some((name) => url.searchParams.has(name));
