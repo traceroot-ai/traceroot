@@ -102,6 +102,7 @@ function setup(props: Partial<React.ComponentProps<typeof LoopForm>> = {}) {
       projectId="proj-1"
       isPending={false}
       error={null}
+      onErrorReset={() => {}}
       onSubmit={onSubmit}
       onCancel={() => {}}
       {...props}
@@ -109,7 +110,8 @@ function setup(props: Partial<React.ComponentProps<typeof LoopForm>> = {}) {
   );
   return onSubmit;
 }
-const submit = () => fireEvent.click(screen.getByRole("button", { name: /^(Create loop|Save)$/ }));
+const submit = () =>
+  fireEvent.click(screen.getByRole("button", { name: /^(Create loop|Save loop)$/ }));
 
 const loop = (over: Partial<Loop> = {}): Loop =>
   ({
@@ -119,6 +121,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     instructions: "compare releases",
     schedule: { kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" },
     dryRun: true,
+    lookbackHours: 36,
     model: null,
     provider: null,
     source: null,
@@ -152,9 +155,17 @@ describe("create", () => {
         provider: "OpenAI",
         source: "system",
         template: "coding-agents",
-        lookbackHours: 24,
+        lookbackHours: 720,
       }),
     );
+  });
+
+  it("drops the default-model hint once another model is picked", () => {
+    setup();
+    expect(screen.getByText(/Starts on the latest default model/)).toBeTruthy();
+    fireEvent.click(screen.getByText("pick byok"));
+    expect(screen.queryByText(/Starts on the latest default model/)).toBeNull();
+    expect(screen.queryByText(/Pick another/)).toBeNull();
   });
 
   it("follows the project's Agent model when the workspace does not offer the default", () => {
@@ -189,6 +200,7 @@ describe("create", () => {
       projectId: "proj-1",
       isPending: false,
       error: null,
+      onErrorReset: () => {},
       onSubmit: () => {},
       onCancel: () => {},
     };
@@ -237,7 +249,7 @@ describe("create", () => {
     expect(box().value).toBe("my own");
   });
 
-  it("offers a second template with its own instructions and lookback", () => {
+  it("offers a second template with its own instructions", () => {
     const onSubmit = setup();
     fireEvent.click(screen.getByRole("button", { name: "Cost drivers" }));
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Cost drivers");
@@ -246,7 +258,7 @@ describe("create", () => {
     );
     submit();
     expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "cost-drivers", lookbackHours: 168 }),
+      expect.objectContaining({ template: "cost-drivers", lookbackHours: 720 }),
     );
   });
 
@@ -307,6 +319,7 @@ describe("create", () => {
         projectId="p"
         isPending={false}
         error={new ApiError(409, LOOP_NAME_TAKEN)}
+        onErrorReset={() => {}}
         onSubmit={() => {}}
         onCancel={() => {}}
       />,
@@ -319,11 +332,42 @@ describe("create", () => {
         projectId="p"
         isPending={false}
         error={new ApiError(400, "schedule is bad")}
+        onErrorReset={() => {}}
         onSubmit={() => {}}
         onCancel={() => {}}
       />,
     );
     expect(screen.getByText("schedule is bad")).toBeTruthy();
+  });
+
+  it("clears a save error once the name changes", () => {
+    const onErrorReset = vi.fn();
+    const { rerender } = render(
+      <LoopForm
+        projectId="p"
+        isPending={false}
+        error={new ApiError(409, LOOP_NAME_TAKEN)}
+        onErrorReset={onErrorReset}
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Coding agents 2" } });
+    expect(onErrorReset).toHaveBeenCalledTimes(1);
+    rerender(
+      <LoopForm
+        projectId="p"
+        isPending={false}
+        error={null}
+        onErrorReset={onErrorReset}
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(screen.queryByText(LOOP_NAME_TAKEN)).toBeNull();
+    // Without an error to clear, typing resets nothing.
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Coding agents 3" } });
+    expect(onErrorReset).toHaveBeenCalledTimes(1);
   });
 
   it("does not blame the name for the loop limit, which is also a 409", () => {
@@ -332,6 +376,7 @@ describe("create", () => {
         projectId="p"
         isPending={false}
         error={new ApiError(409, "A project can have at most 5 loops")}
+        onErrorReset={() => {}}
         onSubmit={() => {}}
         onCancel={() => {}}
       />,
@@ -374,7 +419,7 @@ describe("edit", () => {
   it("will not save an edit that blanks the instructions", () => {
     const onSubmit = setup({ loop: loop({ template: "coding-agents" }) });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "" } });
-    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(screen.getByText(LOOP_INSTRUCTIONS_REQUIRED)).toBeTruthy();
     submit();
@@ -408,7 +453,8 @@ describe("edit", () => {
       model: "gpt-5.4",
       provider: "Backfilled",
     });
-    expect(screen.getByText(/Pick another model to change/)).toBeTruthy();
+    // A loop with a model of its own has no hint: the picker shows the model.
+    expect(screen.queryByText(/Pick another/)).toBeNull();
     submit();
     const values = onSubmit.mock.calls[0][0];
     expect(values).not.toHaveProperty("model");
@@ -419,7 +465,7 @@ describe("edit", () => {
   it("sends a model picked on an edit", () => {
     const onSubmit = setup({ loop: loop() });
     fireEvent.click(screen.getByText("pick byok"));
-    expect(screen.getByText("This loop runs on the model picked here.")).toBeTruthy();
+    expect(screen.queryByText("This loop runs on the model picked here.")).toBeNull();
     submit();
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ model: "gpt-5.4", provider: "My OpenAI", source: "byok" }),
@@ -432,23 +478,25 @@ describe("edit", () => {
     expect(screen.queryByText("Template", { selector: "span" })).toBeNull();
     submit();
     const values = onSubmit.mock.calls[0][0];
-    expect(values).toMatchObject({ template: "coding-agents", instructions: "mine" });
-    expect(values).not.toHaveProperty("lookbackHours");
+    expect(values).toMatchObject({
+      template: "coding-agents",
+      instructions: "mine",
+      lookbackHours: 36,
+    });
   });
 
   it("labels the save button for an edit", () => {
     setup({ loop: loop() });
-    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save loop" })).toBeTruthy();
   });
 
-  it("puts the sections in the detector form's order and read-only extras before the actions", () => {
-    setup({ loop: loop(), children: <p>memory notes</p> });
+  it("puts the sections in the detector form's order, then the actions", () => {
+    setup({ loop: loop() });
     const labels = ["Name", "Model", "Instructions", "Findings"].map((l) =>
       screen.getByText(l, { selector: "span" }),
     );
-    const extra = screen.getByText("memory notes");
-    const save = screen.getByRole("button", { name: "Save" });
-    const order = [...labels, extra, save];
+    const save = screen.getByRole("button", { name: "Save loop" });
+    const order = [...labels, save];
     for (let i = 1; i < order.length; i++) {
       expect(
         order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -479,5 +527,73 @@ describe("loopModelDefaults", () => {
     expect(d.loopDefault).toBeNull();
     expect(d.agentDefault).toMatchObject({ model: "gpt-5.5" });
     expect(loopModelDefaults(undefined)).toEqual({ loopDefault: null, agentDefault: null });
+  });
+});
+
+describe("lookback", () => {
+  const LOOKBACK_RULE = "Lookback must be a whole number of hours from 1 to 720";
+  const field = () => screen.getByLabelText("Lookback hours") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+
+  it("starts a new loop on 30 days and says what it reads", () => {
+    setup();
+    expect(field().value).toBe("720");
+    expect(screen.getByText("How far back each run looks for traces, up to 30 days.")).toBeTruthy();
+  });
+
+  it("sends the hours typed", () => {
+    const onSubmit = setup();
+    type("36");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
+  });
+
+  it.each(["0", "721", "1.5"])("refuses %s in the route's words and blocks Save", (value) => {
+    const onSubmit = setup({ loop: loop() });
+    type(value);
+    expect(screen.getByText(LOOKBACK_RULE).className).toContain("text-destructive");
+    const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed lookback when the template changes", () => {
+    const onSubmit = setup();
+    type("48");
+    for (const name of ["Cost drivers", "Custom", "Coding agents"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(field().value).toBe("48");
+    }
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      template: "coding-agents",
+      lookbackHours: 48,
+    });
+  });
+
+  it("sends the 30-day default for a Custom loop", () => {
+    const onSubmit = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Timeouts" } });
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Find timeouts" } });
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ template: null, lookbackHours: 720 });
+  });
+
+  it("starts an edit from the stored lookback and saves a change", () => {
+    const onSubmit = setup({ loop: loop({ lookbackHours: 24 }) });
+    expect(field().value).toBe("24");
+    type("72");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 72 });
+  });
+
+  it("points the field at its error", () => {
+    setup();
+    type("721");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    const id = field().getAttribute("aria-describedby");
+    expect(document.getElementById(id!)?.textContent).toBe(LOOKBACK_RULE);
   });
 });

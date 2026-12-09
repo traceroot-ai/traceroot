@@ -1,5 +1,6 @@
 "use client";
 
+import { TR } from "@/components/ui/table";
 import { cn, formatCost, formatDate, formatDuration } from "@/lib/utils";
 import {
   DETECTOR_TD,
@@ -45,7 +46,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
           <th className={cn(DETECTOR_TH, "w-[160px]")}>Timestamp</th>
           <th className={cn(DETECTOR_TH, "w-[110px]")}>Run</th>
           <th className={cn(DETECTOR_TH, "w-[9rem]")}>Session ID</th>
-          <th className={cn(DETECTOR_TH, "w-[80px]")}>Duration</th>
+          <th className={cn(DETECTOR_TH, "w-[80px] text-right")}>Duration</th>
           <th className={cn(DETECTOR_TH, "w-[80px] text-right")}>Cost</th>
           <th className={DETECTOR_TH}>Summary</th>
           <th className={cn(DETECTOR_TH, "w-[90px] border-r-0")}>Status</th>
@@ -57,12 +58,11 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
           const outcome = runOutcomeLabel(run.status, run.findingKeys.length);
           const linked = run.id === highlightRunId;
           return (
-            <tr
+            <TR
               key={run.id}
-              className={cn(
-                "border-b border-border transition-colors hover:bg-muted",
-                linked && "bg-muted",
-              )}
+              selected={linked}
+              // TR hovers only interactive rows; keep the hover on these.
+              className={cn(!linked && "hover:bg-muted")}
               aria-current={linked ? "true" : undefined}
             >
               <td className={cn(DETECTOR_TD, "whitespace-nowrap text-muted-foreground")}>
@@ -70,7 +70,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               </td>
               <td className={cn(DETECTOR_TD, "max-w-[110px] truncate text-muted-foreground")}>
                 <span className="tabular-nums">#{run.seq}</span>
-                {run.trigger === "manual" ? " · Manual" : " · Schedule"}
+                {run.trigger === "manual" ? " · Manual" : " · Scheduled"}
               </td>
               {run.sessionId ? (
                 <IdCell
@@ -81,7 +81,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               ) : (
                 <EmptyIdCell />
               )}
-              <td className={cn(DETECTOR_TD, "text-muted-foreground")}>
+              <td className={cn(DETECTOR_TD, "text-right tabular-nums text-muted-foreground")}>
                 {ms === null ? EMPTY : formatDuration(ms)}
               </td>
               <td className={cn(DETECTOR_TD, "text-right tabular-nums text-muted-foreground")}>
@@ -100,7 +100,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               >
                 {runStatusShort(run.status)}
               </td>
-            </tr>
+            </TR>
           );
         })}
       </tbody>
