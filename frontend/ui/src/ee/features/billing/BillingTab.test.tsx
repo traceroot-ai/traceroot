@@ -14,7 +14,7 @@ vi.mock("./api", () => ({
 }));
 
 const layout = vi.hoisted(() => ({ loopsEnabled: false }));
-vi.mock("@/components/layout/app-layout", () => ({ useLayout: () => layout }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 
 vi.mock("./PricingDialog", () => ({
   PricingDialog: () => null,
@@ -172,6 +172,7 @@ describe("BillingTab", () => {
       expect(screen.getByText("Loop usage")).toBeTruthy();
       expect(screen.getByText("Loop runs").nextSibling?.textContent).toBe("12 / 30");
       expect(screen.queryByText(/Limit reached/)).toBeNull();
+      expect(screen.getByText("Each loop run.")).toBeTruthy();
     });
 
     it("says when the Free cap is reached and runs are skipped", () => {
@@ -179,16 +180,14 @@ describe("BillingTab", () => {
         <BillingTab workspaceId="ws_1" currentPlan={PlanType.FREE} currentUsage={usage(30)} />,
       );
       expect(screen.getByText("Loop runs").nextSibling?.textContent).toBe("30 / 30");
-      expect(
-        screen.getByText("Limit reached: Loop runs are skipped until you upgrade."),
-      ).toBeTruthy();
+      expect(screen.getByText("Limit reached. Runs are skipped until you upgrade.")).toBeTruthy();
     });
 
-    it("shows paid plans as unlimited, never limit reached", () => {
+    it("shows a paid plan's runs as a bare count, as detector runs, never limit reached", () => {
       render(
-        <BillingTab workspaceId="ws_1" currentPlan={PlanType.PRO} currentUsage={usage(500)} />,
+        <BillingTab workspaceId="ws_1" currentPlan={PlanType.PRO} currentUsage={usage(1500)} />,
       );
-      expect(screen.getByText("Loop runs").nextSibling?.textContent).toBe("500 (Unlimited)");
+      expect(screen.getByText("Loop runs").nextSibling?.textContent).toBe((1500).toLocaleString());
       expect(screen.queryByText(/Limit reached/)).toBeNull();
     });
 

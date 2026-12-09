@@ -424,6 +424,7 @@ export function SpanInfoPanel({
               loading={ioLoading}
               onCopy={input ? () => copyToClipboard(input) : undefined}
               attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
             />
             <TraceIOSection
               key={`${selectionId}:output`}
@@ -432,6 +433,7 @@ export function SpanInfoPanel({
               loading={ioLoading}
               onCopy={output ? () => copyToClipboard(output) : undefined}
               attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
             />
             <TraceIOSection
               key={`${selectionId}:metadata`}
