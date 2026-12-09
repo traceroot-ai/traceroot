@@ -57,10 +57,10 @@ describe("parseCompareUrl", () => {
         "&f=regressed:%25E0%25A4%25A:a&sort=dataset:quality:a",
     );
     expect(filters).toEqual([]);
-    expect(sort).toEqual({ kind: "dataset" });
+    expect(sort).toEqual({ kind: "baseline" });
     // A regression sort names one scorer and one run.
-    expect(parse("sort=regression:quality:any").sort).toEqual({ kind: "dataset" });
-    expect(parse("sort=regression:any:a").sort).toEqual({ kind: "dataset" });
+    expect(parse("sort=regression:quality:any").sort).toEqual({ kind: "baseline" });
+    expect(parse("sort=regression:any:a").sort).toEqual({ kind: "baseline" });
   });
 
   it("reads a hand-written scorer name with colons, splitting on the first and last", () => {

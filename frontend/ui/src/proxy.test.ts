@@ -37,6 +37,16 @@ describe("middleware matcher exemptions", () => {
     expect(matchesProxy("/apple-icon.png")).toBe(false);
   });
 
+  it("exempts OAuth discovery metadata, which assistants fetch with no session", () => {
+    expect(matchesProxy("/.well-known/oauth-authorization-server/api/auth")).toBe(false);
+  });
+
+  it("still protects the OAuth pages, so they only ever run for a signed-in user", () => {
+    expect(matchesProxy("/oauth/continue?client_id=c1")).toBe(true);
+    expect(matchesProxy("/oauth/select-project")).toBe(true);
+    expect(matchesProxy("/oauth/consent")).toBe(true);
+  });
+
   it("exempts only the exact health path, not neighbours", () => {
     expect(matchesProxy("/api/healthcheck")).toBe(true);
     expect(matchesProxy("/api/health/deep")).toBe(true);
@@ -450,4 +460,21 @@ describe("proxy Content-Security-Policy", () => {
     expect(res.headers.get("content-security-policy-report-only")).toContain("'strict-dynamic'");
     expect(forwarded(res, "content-security-policy-report-only")).toBeTruthy();
   });
+
+  it("adds the origins in CSP_MEDIA_ORIGINS to img-src and media-src", () => {
+    vi.stubEnv("CSP_MEDIA_ORIGINS", "https://media.example");
+    const policy = policyFor();
+    expect(policy).toContain("img-src 'self' data: blob: https://media.example;");
+    expect(policy).toContain("media-src 'self' data: blob: https://media.example;");
+  });
+
+  it("allows no external media origin unless CSP_MEDIA_ORIGINS is set", () => {
+    const policy = policyFor();
+    expect(policy).toContain("img-src 'self' data: blob:;");
+    expect(policy).toContain("media-src 'self' data: blob:;");
+  });
 });
+
+function policyFor(): string {
+  return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
+}

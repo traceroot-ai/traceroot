@@ -142,7 +142,7 @@ describe("selectCases — filters", () => {
     expect(shown.byRun.size).toBe(3);
   });
 
-  it("shows every case in dataset order with no search or filters", () => {
+  it("shows every case in the baseline's order with no search or filters", () => {
     expect(picked({})).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 10]);
   });
 });
@@ -225,7 +225,7 @@ describe("selectCases — regression sort", () => {
     ]);
   });
 
-  it("keeps dataset order when nothing can be compared by regression", () => {
+  it("keeps the baseline's order when nothing can be compared by regression", () => {
     const datasetOrder = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 10];
     expect(picked({ sort: byRegression("route", "run-2") })).toEqual(datasetOrder);
     expect(picked({ sort: byRegression("quality", "run-1") })).toEqual(datasetOrder);
@@ -355,7 +355,7 @@ describe("pruneForRuns", () => {
         filter("improved", "quality", "run-3"),
         filter("regressed"),
       ],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     });
   });
 
@@ -394,7 +394,7 @@ describe("pruneForRuns", () => {
     expect(pruneForRuns(analysis, runs, "run-1", next)).toEqual({
       q: "",
       filters: [filter("errors", null, "run-2"), filter("changed", "route")],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     });
   });
 
@@ -421,7 +421,7 @@ describe("pruneForRuns", () => {
     expect(pruneForRuns(analysis, ["m0", "m1", "m2"], "m2", next)).toEqual({
       q: "",
       filters: [filter("changed", QUALITY, "m1")],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     });
   });
 });

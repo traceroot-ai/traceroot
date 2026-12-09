@@ -69,10 +69,33 @@ export function partialRunNotes(
   });
 }
 
-/** The notes as one line: the note itself when one run falls short, else how many do (each
- *  run's note then goes in a tooltip). */
+/** One note per run with cases the comparison leaves out: why its results fall short of the
+ *  cases it declared (`partialRunNotes`), then how many repeat an input it already has. */
+export function coverageNotes(
+  { runs, repeatedInputs }: Pick<CompareModel, "runs" | "repeatedInputs">,
+  tagOf: (runId: string) => string,
+): string[] {
+  return runs.flatMap((bundle) => {
+    const tag = tagOf(bundle.run.id);
+    const notes = partialRunNotes([bundle], tagOf);
+    const repeated = repeatedInputs.get(bundle.run.id) ?? 0;
+    if (repeated === 1) {
+      notes.push(`${tag} has 1 case whose input repeats an earlier one, so it isn't compared.`);
+    } else if (repeated > 1) {
+      const n = repeated.toLocaleString("en-US");
+      notes.push(
+        `${tag} has ${n} cases whose inputs repeat earlier ones, so they aren't compared.`,
+      );
+    }
+    return notes.length > 0 ? [notes.join(" ")] : [];
+  });
+}
+
+/** The notes as one line: the note itself when one run has cases left out, else how many do,
+ *  in words true of every note: too few results, or a repeated input (each run's note then
+ *  goes in a tooltip). */
 export function partialNotesLine(notes: readonly string[]): string | null {
   if (notes.length === 0) return null;
   if (notes.length === 1) return notes[0];
-  return `${notes.length} runs are missing cases`;
+  return `${notes.length} runs have cases left out`;
 }

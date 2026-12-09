@@ -17,7 +17,8 @@ import type { RunBundle } from "./model";
 /**
  * One chip per compared run, in table order (baseline first), listed down the Runs menu:
  * its colour, `#N version`, its status unless it completed, and a "Baseline" badge on the
- * baseline. Each chip's menu makes the run the baseline, removes it from the comparison,
+ * baseline. A name too long for the menu is cut short, whole on hover; the status and badge
+ * always show. Each chip's menu makes the run the baseline, removes it from the comparison,
  * or opens it. `trailing` (Add runs) follows the last chip.
  */
 export function RunLegend({
@@ -47,6 +48,7 @@ export function RunLegend({
     <div role="group" aria-label="Runs in this comparison" className="flex flex-col gap-0.5">
       {runs.map(({ run }) => {
         const isBaseline = run.id === baselineRunId;
+        const name = `${tagOf(run.id)} ${run.candidateVersion}`;
         return (
           <DropdownMenu key={run.id}>
             <DropdownMenuTrigger asChild>
@@ -55,12 +57,23 @@ export function RunLegend({
                 className="flex h-8 w-full items-center gap-1.5 whitespace-nowrap rounded-[2px] px-2 text-left text-[12px] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none data-[state=open]:bg-muted"
               >
                 <Dot color={dotFor(run.id)} />
-                <span className="shrink-0">{`${tagOf(run.id)} ${run.candidateVersion}`}</span>
+                <span className="min-w-0 truncate" title={name}>
+                  {name}
+                </span>
                 {run.status !== "completed" && (
-                  <span className="text-muted-foreground">{EVAL_RUN_STATUS_LABEL[run.status]}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {EVAL_RUN_STATUS_LABEL[run.status]}
+                  </span>
                 )}
-                {isBaseline && <Badge variant="outline">Baseline</Badge>}
-                <ChevronDown className="ml-auto h-3 w-3 text-muted-foreground" aria-hidden />
+                {isBaseline && (
+                  <Badge variant="outline" className="shrink-0">
+                    Baseline
+                  </Badge>
+                )}
+                <ChevronDown
+                  className="ml-auto h-3 w-3 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-48">

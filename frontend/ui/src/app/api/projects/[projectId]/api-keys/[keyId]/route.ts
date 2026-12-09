@@ -9,6 +9,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { revokeProjectAccessKey } from "@/lib/revoke-access-key";
+import { parseScope } from "@/lib/api-key-scope";
 
 const updateAccessKeySchema = z.object({
   name: z.string().max(100, "Name too long").nullable(),
@@ -64,6 +65,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     id: accessKey.id,
     key_hint: accessKey.keyHint,
     name: accessKey.name,
+    scope: parseScope(accessKey.scope),
     expire_time: accessKey.expireTime,
     last_use_time: accessKey.lastUseTime,
     create_time: accessKey.createTime,

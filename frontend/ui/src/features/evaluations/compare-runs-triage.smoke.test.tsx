@@ -437,7 +437,7 @@ describe("CompareRunsView — sorting by regression", () => {
     ]);
   });
 
-  it("sorts from the Sort control, and back to dataset order", async () => {
+  it("sorts from the Sort control, and back to the baseline's order", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { onChangeAnalysis } = mount();
     fireEvent.click(sortControl());
@@ -452,7 +452,7 @@ describe("CompareRunsView — sorting by regression", () => {
       sort: { kind: "regression", scorer: QUALITY, runId: CANDIDATE_RUN.id },
     });
     fireEvent.click(sortControl());
-    fireEvent.click(await screen.findByRole("option", { name: "Dataset order" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Baseline order" }));
     expect(shownInputs()[0]).toBe("Ticket 1");
   });
 
@@ -571,7 +571,7 @@ describe("CompareRunsView — the summary over the cases shown", () => {
       { inspected: { caseToken: "id:case-12", pair: null }, onInspect },
     );
     // Shown: 2, 3, 4, 5, 11, 12, 1 — case 12 is the 6th of 7.
-    const inspector = screen.getByRole("dialog", { name: "Case 6 of 7" });
+    const inspector = screen.getByRole("dialog", { name: "Case case-12" });
     fireEvent.click(within(inspector).getByRole("button", { name: "Next case" }));
     expect(onInspect).toHaveBeenLastCalledWith(expect.objectContaining({ caseToken: "id:case-1" }));
     fireEvent.click(within(inspector).getByRole("button", { name: "Previous case" }));
@@ -615,7 +615,7 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
         { kind: "errors", scorer: null, runId: CANDIDATE_RUN.id },
         { kind: "unmatched", scorer: null, runId: "any" },
       ],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     };
     // With the baseline it replaces, so the trace panel can follow the table.
     expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, kept, BASELINE_RUN.id);

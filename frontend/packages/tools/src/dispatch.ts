@@ -1,13 +1,23 @@
 import type { ApiClient } from "./client.js";
-import type { RegistryEntry } from "./types.js";
+import type { ParamSchema, RegistryEntry } from "./types.js";
 
-/** Substitute `{param}` placeholders in a path template with URI-encoded arg values. */
+const SCALAR_TYPES = new Set(["string", "number", "integer", "boolean"]);
+
+function isScalarArraySchema(propSchema: ParamSchema | undefined): boolean {
+  if (propSchema?.type !== "array") return false;
+  const items = propSchema.items;
+  return (
+    typeof items === "object" &&
+    items !== null &&
+    "type" in items &&
+    typeof items.type === "string" &&
+    SCALAR_TYPES.has(items.type)
+  );
+}
+
 export function fillPath(template: string, args: Record<string, unknown>): string {
   return template.replace(/\{([^{}]+)\}/g, (_match, name: string) => {
     const value = args[name];
-    // An empty string is as missing as null for a URL segment: it would
-    // produce a path like `/traces/`, which redirects to the list route and
-    // silently returns the wrong resource.
     if (value === undefined || value === null || value === "") {
       throw new Error(`Missing or empty path parameter "${name}" for path template "${template}"`);
     }
@@ -16,24 +26,10 @@ export function fillPath(template: string, args: Record<string, unknown>): strin
 }
 
 export interface DispatchOptions {
-  /**
-   * Alternative path template (e.g. an internal project-scoped route). Extra
-   * path params beyond the entry's schema are taken from args.
-   */
   pathOverride?: string;
   signal?: AbortSignal;
 }
 
-/**
- * Call a registry entry through the given client: fill the path template from
- * args, route the entry's body params into the JSON request body (values kept
- * as-is; the client serializes the whole body once), route the remaining
- * schema params to the query string (scalars stringified, objects and arrays
- * JSON-serialized, null and undefined dropped), ignore unknown args.
- *
- * A DELETE entry declares no body params, so its args (the path id and
- * tenancy) take the query route exactly as a GET's do.
- */
 export async function dispatch(
   entry: RegistryEntry,
   args: Record<string, unknown>,
@@ -45,8 +41,8 @@ export async function dispatch(
   const pathParams = new Set([...template.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1]));
   const bodyParams = new Set(entry.bodyParams ?? []);
 
-  const query: Record<string, string> = {};
-  for (const name of Object.keys(entry.inputSchema.properties)) {
+  const query: Record<string, string | string[]> = {};
+  for (const [name, propSchema] of Object.entries(entry.inputSchema.properties)) {
     if (pathParams.has(name) || bodyParams.has(name)) {
       continue;
     }
@@ -54,20 +50,17 @@ export async function dispatch(
     if (value === undefined || value === null) {
       continue;
     }
-    query[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
+    if (Array.isArray(value) && isScalarArraySchema(propSchema)) {
+      query[name] = value.map(String);
+    } else {
+      query[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
   }
 
   if (bodyParams.size === 0) {
     return client.request(entry.method, path, { params: query, signal: options.signal });
   }
 
-  // An entry that declares body params always sends a JSON body (possibly
-  // empty) so the endpoint's content type doesn't vary with the arguments.
-  //
-  // The null rule: on a PATCH, an absent field is untouched and an explicit
-  // null clears it, so null is forwarded and only undefined is skipped. On a
-  // POST null means nothing (the create has no stored value to clear) and is
-  // dropped alongside undefined.
   const forwardNull = entry.method === "patch";
   const body: Record<string, unknown> = {};
   for (const name of bodyParams) {
