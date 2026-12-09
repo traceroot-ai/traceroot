@@ -532,6 +532,98 @@ describe("seven-case ticket-routing lab", () => {
   });
 });
 
+// ── mixed observed types across cases ─────────────────────────────────────
+
+describe("mixed observed types across cases", () => {
+  function mixedTypeInput(caseOrder: ReadonlyArray<"a" | "b">): CompareRunsInput {
+    const scorers: ComparisonScorerMeta[] = [{ name: "quality", version: "v1" }];
+    const candidateScores = {
+      a: [num("quality", 0.8, "v1")],
+      b: [score("quality", { stringValue: "good", scorerVersion: "v1" })],
+    };
+    const baselineScores = {
+      a: [num("quality", 0.4, "v1")],
+      b: [score("quality", { stringValue: "bad", scorerVersion: "v1" })],
+    };
+    return build({
+      candidate: run({ scorers }),
+      baseline: run({ id: "run_base", runNumber: 1, scorers }),
+      candidateResults: caseOrder.map((id) => result(id, { scores: candidateScores[id] })),
+      baselineResults: caseOrder.map((id) => result(id, { scores: baselineScores[id] })),
+    });
+  }
+
+  it("keeps the aggregate stable when paired numeric and label cases are reordered", () => {
+    const forward = compareRuns(mixedTypeInput(["a", "b"]));
+    const reversed = compareRuns(mixedTypeInput(["b", "a"]));
+    const forwardAgg = forward.comparison.scorers.find((s) => s.name === "quality")!;
+    const reversedAgg = reversed.comparison.scorers.find((s) => s.name === "quality")!;
+
+    expect(forward.comparison.state).toBe("trustworthy");
+    expect(forwardAgg).toEqual(reversedAgg);
+    expect(forwardAgg.pairedCount).toBe(2);
+    expect(forwardAgg.mixedValueTypes).toEqual(["numeric", "categorical"]);
+    expect(forwardAgg.candidateMean).toBeNull();
+    expect(forwardAgg.baselineMean).toBeNull();
+    expect(forwardAgg.delta).toBeNull();
+    expect(forwardAgg.transitions).toBeUndefined();
+
+    const forwardByCase = Object.fromEntries(forward.results.map((r) => [r.testCaseId, r]));
+    expect(forwardByCase.a.scorerCells[0].classification).toBe("improved");
+    expect(forwardByCase.b.scorerCells[0].classification).toBe("changed");
+  });
+
+  it("suppresses the mean when boolean and numeric observations are mixed", () => {
+    const input = (caseOrder: ReadonlyArray<"a" | "b">) =>
+      build({
+        candidateResults: caseOrder.map((id) =>
+          result(id, {
+            scores:
+              id === "a"
+                ? [score("acc", { boolValue: true })]
+                : [score("acc", { numericValue: 0.4 })],
+          }),
+        ),
+        baselineResults: caseOrder.map((id) =>
+          result(id, {
+            scores:
+              id === "a"
+                ? [score("acc", { boolValue: false })]
+                : [score("acc", { numericValue: 0.2 })],
+          }),
+        ),
+      });
+    const forward = compareRuns(input(["a", "b"]));
+    const reversed = compareRuns(input(["b", "a"]));
+    const forwardAgg = forward.comparison.scorers.find((s) => s.name === "acc")!;
+    const reversedAgg = reversed.comparison.scorers.find((s) => s.name === "acc")!;
+
+    expect(forwardAgg).toEqual(reversedAgg);
+    expect(forwardAgg.mixedValueTypes).toEqual(["numeric", "boolean"]);
+    expect(forwardAgg.candidateMean).toBeNull();
+    expect(forwardAgg.baselineMean).toBeNull();
+    expect(forwardAgg.delta).toBeNull();
+  });
+
+  it("uses the declared type as the stable label for a mixed aggregate", () => {
+    const scorers: ComparisonScorerMeta[] = [
+      { name: "quality", version: "v1", valueType: "numeric", direction: "higher_is_better" },
+    ];
+    const input = mixedTypeInput(["a", "b"]);
+    const out = compareRuns({
+      ...input,
+      candidate: run({ scorers }),
+      baseline: run({ id: "run_base", runNumber: 1, scorers }),
+    });
+    const agg = out.comparison.scorers.find((s) => s.name === "quality")!;
+
+    expect(agg.valueType).toBe("numeric");
+    expect(agg.direction).toBe("higher_is_better");
+    expect(agg.candidateMean).toBeNull();
+    expect(agg.mixedValueTypes).toEqual(["numeric", "categorical"]);
+  });
+});
+
 // ── cross-side / declared-vs-observed type drift ───────────────────────────
 
 describe("cross-side type mismatch", () => {

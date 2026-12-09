@@ -86,38 +86,41 @@ describe("ScoresTable", () => {
     expect(within(row).getByText(/\+0\.4/).className).toContain("text-emerald-600");
   });
 
-  it("reads a change that rounds to nothing as no change, not a blank cell", () => {
-    const result = (runId: string, value: number) =>
-      fixtureResult(runId, "case-1", "Ticket 1", [fixtureScore(QUALITY, value)]);
-    render(
-      <ScoresTable
-        scorers={[column]}
-        baseline={{ result: result("run-1", 0.85), heading: "Baseline · #1", dot: "#000" }}
-        candidate={{ result: result("run-2", 0.8504), heading: "Candidate · #2", dot: "#000" }}
-        comparison={
-          {
-            scorerCells: [
-              {
-                scorerName: QUALITY,
-                scorerVersion: "1",
-                valueType: "numeric",
-                direction: "higher_is_better",
-                candidateValue: 0.8504,
-                baselineValue: 0.85,
-                delta: 0.0004,
-                classification: "improved",
-              },
-            ],
-          } as unknown as ResultComparison
-        }
-      />,
-    );
-    const row = within(screen.getByRole("table")).getByText(QUALITY).closest("tr")!;
-    expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual([
-      QUALITY,
-      "85.0%",
-      "85.0%",
-      "No change",
-    ]);
+  it("reads a change too small for the column's unit as one, and only an equal score as no change", () => {
+    const row = (from: number, to: number, classification: string) => {
+      const result = (runId: string, value: number) =>
+        fixtureResult(runId, "case-1", "Ticket 1", [fixtureScore(QUALITY, value)]);
+      const { unmount } = render(
+        <ScoresTable
+          scorers={[column]}
+          baseline={{ result: result("run-1", from), heading: "Baseline · #1", dot: "#000" }}
+          candidate={{ result: result("run-2", to), heading: "Candidate · #2", dot: "#000" }}
+          comparison={
+            {
+              scorerCells: [
+                {
+                  scorerName: QUALITY,
+                  scorerVersion: "1",
+                  valueType: "numeric",
+                  direction: "higher_is_better",
+                  candidateValue: to,
+                  baselineValue: from,
+                  delta: to - from,
+                  classification,
+                },
+              ],
+            } as unknown as ResultComparison
+          }
+        />,
+      );
+      const cells = [...screen.getByText(QUALITY).closest("tr")!.querySelectorAll("td")];
+      const shown = cells.slice(1).map((td) => td.textContent);
+      unmount();
+      return shown;
+    };
+    // The summary and the filters count these as improved and regressed.
+    expect(row(0.8504, 0.8506, "improved")).toEqual(["85.0%", "85.1%", "+<0.1 pp"]);
+    expect(row(0.8504, 0.85, "regressed")).toEqual(["85.0%", "85.0%", "−<0.1 pp"]);
+    expect(row(0.85, 0.85, "unchanged")).toEqual(["85.0%", "85.0%", "No change"]);
   });
 });

@@ -3,14 +3,14 @@
 import * as React from "react";
 import { Info } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { coverageSummary, matchingSummary, partialNotesLine, partialRunNotes } from "./coverage";
+import { coverageNotes, coverageSummary, matchingSummary, partialNotesLine } from "./coverage";
 import type { CompareModel } from "./model";
 
 /**
  * Under the toolbar, one muted line: how many cases the comparison holds and how many
  * every run has, or, with a search or filters on, how many of them match. Then the runs
- * whose results fall short of the cases they declared: the run's own note when it is one,
- * else how many, each run's note on hover.
+ * with cases it leaves out, because they reported fewer than they declared or repeat an
+ * input: the run's own note when it is one, else how many, each run's note on hover.
  */
 export function ScopeLine({
   model,
@@ -23,8 +23,8 @@ export function ScopeLine({
   tagOf: (runId: string) => string;
 }) {
   const total = model.cases.length;
-  // Runs whose results fall short of the cases they declared, and why, in one line.
-  const partialNotes = partialRunNotes(model.runs, tagOf);
+  // Runs with cases the comparison leaves out, and why, in one line.
+  const partialNotes = coverageNotes(model, tagOf);
   const partialLine = partialNotesLine(partialNotes);
   return (
     <p className="border-b border-border px-4 py-1.5 text-[12px] text-muted-foreground">

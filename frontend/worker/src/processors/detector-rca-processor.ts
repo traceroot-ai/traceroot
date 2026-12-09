@@ -1,12 +1,13 @@
+import { formatAutomaticRcaRequest } from "@traceroot/core/automatic-rca";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { DelayedError, Worker, type Job } from "bullmq";
-import { prisma, SYSTEM_MODELS, PlanType, ModelSource, type TraceStatus } from "@traceroot/core";
+import { prisma, PlanType, ModelSource, type TraceStatus } from "@traceroot/core";
 import {
   allocateExecution,
   finishFindingIfLatest,
   markFindingRunningIfLatest,
 } from "@traceroot/core/rca-executions";
-import { fetchProviderConfig, resolvePiModel } from "@traceroot/core/model-resolver";
+import { resolveProjectModel } from "../agent/resolve-model.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import type { DetectorRcaJob, RcaJob } from "../queues/detector-run-queue.js";
 import {
@@ -24,131 +25,10 @@ import {
   settledFindings,
   type SignalRcaContext,
 } from "../ee/signals/rca.js";
+import { isFindingDeleted } from "../trace-deletions/deleted-findings.js";
 import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
-
-// Resolve a project-configured rca_model to the agent service body fields.
-// Uses the same pattern as sandbox-eval.ts: reads the provider from saved
-// config (BYOK) or the shared system-model resolver — no fragile prefix
-// matching or adapter guessing.
-// Returns null when the model is unset or unknown (caller should omit fields).
-export async function resolveProjectModel(
-  rcaModel: string | null | undefined,
-  rcaProvider: string | null | undefined,
-  rcaSource: string | null | undefined,
-  workspaceId: string,
-): Promise<{ model: string; providerName: string; source: ModelSource } | null> {
-  if (!rcaModel) return null;
-
-  // 1. BYOK: read provider from saved config (same pattern as sandbox-eval.ts L126-136)
-  if (rcaSource === "byok" && rcaProvider) {
-    const providerConfig = await fetchProviderConfig(workspaceId, rcaProvider);
-    if (!providerConfig) {
-      console.warn(
-        `[detector-rca] BYOK provider "${rcaProvider}" not found or disabled in workspace ${workspaceId}`,
-      );
-      return null;
-    }
-    const model = resolvePiModel(rcaModel, providerConfig);
-    // Forward the saved BYOK provider LABEL (e.g. "myopenai"), not the pi-ai
-    // provider name. The agent resolves BYOK via fetchProviderConfig(workspaceId,
-    // providerName), which keys on ModelProvider.provider (the user label).
-    return { model: model.id, providerName: rcaProvider, source: ModelSource.BYOK };
-  }
-
-  // 2. Formerly BYOK-only models must be explicitly selected as system models.
-  for (const group of SYSTEM_MODELS) {
-    const entry = group.models.find((m) => m.id === rcaModel);
-    if (entry && (!entry.requiresExplicitSource || rcaSource === ModelSource.SYSTEM)) {
-      const model = resolvePiModel(rcaModel, null);
-      return { model: model.id, providerName: model.provider, source: ModelSource.SYSTEM };
-    }
-  }
-
-  // 3. Legacy BYOK fallback for pre-existing configs
-  const legacy = await resolveLegacyByok(rcaModel, workspaceId);
-  if (legacy) return legacy;
-
-  console.warn(`[detector-rca] Unknown rca_model "${rcaModel}", falling back to default`);
-  return null;
-}
-
-// 3. Legacy BYOK fallback: projects that saved a BYOK model before
-//    rcaSource and rcaProvider fields existed have both set to NULL.
-//    Try to resolve the model from the workspace's enabled providers.
-async function resolveLegacyByok(
-  rcaModel: string,
-  workspaceId: string,
-): Promise<{ model: string; providerName: string; source: ModelSource } | null> {
-  try {
-    const dbProviders = await prisma.modelProvider.findMany({
-      where: { workspaceId, enabled: true },
-      select: { provider: true, customModels: true },
-      orderBy: { id: "asc" },
-    });
-
-    for (const p of dbProviders) {
-      if (p.customModels.some((m) => m.trim() === rcaModel)) {
-        const providerConfig = await fetchProviderConfig(workspaceId, p.provider);
-        if (providerConfig) {
-          const model = resolvePiModel(rcaModel, providerConfig);
-          // Forward the BYOK provider LABEL the agent expects (see step 1 above).
-          return { model: model.id, providerName: p.provider, source: ModelSource.BYOK };
-        }
-      }
-    }
-  } catch (err) {
-    console.error(
-      `[detector-rca] Failed to resolve legacy BYOK for workspace ${workspaceId}:`,
-      err,
-    );
-  }
-  return null;
-}
-
-/**
- * The prompt for an RCA started by signals: each listed hit started or reopened
- * a tracked signal, and hits on one trace can have unrelated causes, so the
- * answer has one section per hit, may say a hit shares another's cause, and may
- * say the trace does not explain a hit. Sections are read back by position
- * (rootCausesByOpening), so their order, the order of `findings`, is part of
- * the contract.
- */
-export function signalRcaPrompt(
-  findings: DetectorRcaJob["findings"],
-  traceId: string,
-  githubNote: string,
-): string {
-  const n = findings.length;
-  const list = findings
-    .map(
-      (f, i) =>
-        `${i + 1}. Detector "${f.detectorName}" fired` +
-        (f.signalTitle ? ` (recurring problem: "${f.signalTitle}")` : "") +
-        `:\n   ${f.summary}`,
-    )
-    .join("\n\n");
-  const intro =
-    n === 1
-      ? "A detector fired on this trace, and it is the first occurrence (or a return after a fix) of a recurring problem."
-      : `${n} detectors fired on this trace, and each is the first occurrence (or a return after a fix) of a recurring problem.`;
-  return `${intro}
-
-${list}
-
-Trace ID: ${traceId}
-
-Download and analyze this trace. Analyze each hit separately: hits on one trace can have unrelated causes. If two hits share one root cause, say so in both sections. If the trace does not show enough to explain a hit, write "Insufficient evidence" as its root cause instead of guessing.
-${githubNote}
-
-Output one section per hit, in the order above:
-### <number>. <detector name>
-- Root cause: [one sentence, or "Insufficient evidence"]
-- Code location: [file:line if found, else "not identified"]
-- Recent changes: [relevant commits/PRs if found, else "not checked"]
-- Recommendation: [one actionable sentence]`;
-}
 
 export async function runRcaSession(params: {
   findingId: string;
@@ -164,7 +44,7 @@ export async function runRcaSession(params: {
   executionId: string;
   attempt: number;
   executionTraceId: string;
-  /** Signal RCAs ask for one section per hit (see signalRcaPrompt). */
+  /** Signal RCAs ask for one section per hit. */
   sectioned?: boolean;
 }): Promise<{ result: string; sessionId: string; traceStatus: TraceStatus }> {
   const sessionRes = await fetch(
@@ -212,30 +92,16 @@ export async function runRcaSession(params: {
     data: { sessionId: session.id },
   });
 
-  const findingsList = params.findings
-    .map((f, i) => `${i + 1}. Detector "${f.detectorName}" fired:\n   ${f.summary}`)
-    .join("\n\n");
-
-  const githubNote = params.hasGitHub
-    ? "If any spans contain git_source_file and git_source_line, read that source code and check recent commits/PRs touching that file."
-    : "";
-
-  const prompt = params.sectioned
-    ? signalRcaPrompt(params.findings, params.traceId, githubNote)
-    : `${params.findings.length === 1 ? "A detector fired" : `${params.findings.length} detectors fired`} on this trace.
-
-${findingsList}
-
-Trace ID: ${params.traceId}
-
-Download and analyze this trace. Identify the root cause${params.findings.length > 1 ? " shared across these findings" : ""}.
-${githubNote}
-
-Output your findings in this format:
-- Root cause: [one sentence]
-- Code location: [file:line if found, else "not identified"]
-- Recent changes: [relevant commits/PRs if found, else "not checked"]
-- Recommendation: [one actionable sentence]`;
+  const prompt = formatAutomaticRcaRequest(params.sectioned ? "signal" : "detector", {
+    traceId: params.traceId,
+    hasGitHub: params.hasGitHub,
+    findings: params.findings.map((finding, index) => ({
+      number: index + 1,
+      detectorName: finding.detectorName,
+      signalTitle: finding.signalTitle ?? null,
+      summary: finding.summary,
+    })),
+  });
 
   const msgHeaders: Record<string, string> = {
     "Content-Type": "application/json",
@@ -270,7 +136,8 @@ Output your findings in this format:
       },
     },
   };
-  if (resolved) {
+  // A missing BYOK provider falls back to the agent's default model, like an unknown one.
+  if (resolved && !("error" in resolved)) {
     msgBody.model = resolved.model;
     msgBody.providerName = resolved.providerName;
     msgBody.source = resolved.source;
@@ -382,6 +249,12 @@ Output your findings in this format:
 }
 
 export async function processRcaJob(job: Job<RcaJob>, token?: string) {
+  // Before any read or write: a finding whose trace is being deleted must not be
+  // recreated (its RCA row, session or messages). Returning completes the job.
+  if (await isFindingDeleted(job.data.projectId, job.data.findingId)) {
+    console.log(`[RCA] finding ${job.data.findingId}: its trace is being deleted; skipped`);
+    return;
+  }
   // A signal RCA carries only the finding: which hits to analyse is read now,
   // so signals opened for this trace since the job was enqueued are included.
   let signalContext: SignalRcaContext | null = null;

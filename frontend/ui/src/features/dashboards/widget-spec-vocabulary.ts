@@ -44,11 +44,22 @@ const DIGITS = String.raw`\d(?:_?\d)*`;
 // that float() rejects, so trimming with trim() would admit a value the query
 // engine then refuses on every render. Trimming a narrower set can only be
 // stricter than the compiler, which fails at create rather than at query.
-const PY_SPACE_RE = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g;
+const PY_SPACE = " \t\n\r\f\v";
 const COMPILER_FLOAT_RE = new RegExp(
   `^[+-]?(?:inf(?:inity)?|nan|(?:${DIGITS}(?:\\.(?:${DIGITS})?)?|\\.${DIGITS})(?:[eE][+-]?${DIGITS})?)$`,
   "i",
 );
+
+// An index scan from each end, linear in the value's length. A regex for the
+// trailing run (`[…]+$`) retries from every character of a whitespace run
+// that is not at the end, which is quadratic in the run's length.
+function stripPySpace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && PY_SPACE.includes(value[start])) start++;
+  while (end > start && PY_SPACE.includes(value[end - 1])) end--;
+  return value.slice(start, end);
+}
 
 const BREAKDOWN_DISPLAYS = DISPLAY_TYPES.filter(
   (type) => !BREAKDOWN_UNSUPPORTED_DISPLAYS.has(type),
@@ -139,7 +150,7 @@ export function validateWidgetSpecVocabulary(spec: WidgetSpec): VocabularyResult
     if (
       field.type === "number" &&
       typeof filter.value === "string" &&
-      !COMPILER_FLOAT_RE.test(filter.value.replace(PY_SPACE_RE, ""))
+      !COMPILER_FLOAT_RE.test(stripPySpace(filter.value))
     ) {
       return {
         ok: false,

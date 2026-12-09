@@ -17,14 +17,14 @@ export function GhostBar({
 }: {
   left: string;
   width: string;
-  durationMs: number;
+  durationMs: number | null;
 }) {
   return (
     <div
       data-diff-ghost
       className="absolute z-[5] rounded-[2px] border border-dashed border-foreground/30 bg-foreground/[0.06]"
       style={{ left, width, height: "24px" }}
-      title={`Baseline: ${formatDuration(durationMs)}`}
+      title={`Baseline: ${durationMs === null ? "—" : formatDuration(durationMs)}`}
     />
   );
 }
@@ -69,8 +69,9 @@ export function SpanTimelineDiffRow({
     span.parent_span_id === null;
   const shown = bar ?? ghost;
   const toPx = (ms: number) => (ms / scaleMs) * timelineWidth;
-  const width = bar ? toPx(bar.durationMs) : 0;
-  const isInstant = !!bar && !bar.inProgress && isInstantBar(width, bar.durationMs, scaleMs);
+  const durationMs = bar?.durationMs ?? 0;
+  const width = toPx(durationMs);
+  const isInstant = !!bar && !bar.inProgress && isInstantBar(width, durationMs, scaleMs);
   return (
     <div
       data-diff-state={node.state}
@@ -98,7 +99,7 @@ export function SpanTimelineDiffRow({
       {ghost && (
         <GhostBar
           left={`${Math.max(0, toPx(ghost.offsetMs))}px`}
-          width={`${Math.max(4, toPx(ghost.durationMs))}px`}
+          width={`${Math.max(4, toPx(ghost.durationMs ?? 0))}px`}
           durationMs={ghost.durationMs}
         />
       )}

@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,6 +37,7 @@ import pytest
 from clickhouse_connect.driver.client import Client
 
 from db.clickhouse.client import ClickHouseClient
+from rest.services.sql.service import tenant_query_id
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "backend" / "db" / "clickhouse" / "migrations"
@@ -64,6 +65,11 @@ PROJECT_CAP = "proj_cap"
 # span ids and timestamps, and two versions tied on ch_update_time make the view's dedup
 # pick either one.
 PROJECT_ERR = "proj_sql_gateway_err"
+# A project id containing the query id's separator, and the project id it starts with. The
+# views' tenant check cuts the tenant off the query id by length, so each reads only its own
+# rows.
+PROJECT_SEP_PREFIX = "proj_sep"
+PROJECT_SEP = f"{PROJECT_SEP_PREFIX}:inside"
 # Neighbours in one large insert, so the middle project spans granules whose date ranges are
 # known on both sides. That is the layout primary-key pruning can act on, which a handful of
 # rows in one granule never is.
@@ -86,9 +92,40 @@ EVAL_T0 = datetime(2026, 6, 15, 10, 0, 0, tzinfo=UTC)
 EVAL_PARTITION = int(EVAL_T0.strftime("%Y%m"))
 
 
+# `trace_ids` is declared by the spans view only. The traces view ignores it, as
+# ClickHouse does any argument a view does not declare, so one constant serves both.
+OPEN_BOUNDS = (
+    "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
+)
+
+#: A direct view call naming PROJECT_B, which user SQL can never write (the rewriter
+#: refuses a view name). These go to the database with no rewriter involved, standing in
+#: for a validator or rewriter defect that lets SQL through naming another project: the
+#: service's query id still names the authenticated project, so the views answer with
+#: nothing. That is no defence against a leaked read-only password, since whoever holds
+#: it also chooses the query id.
+DIRECT_CALLS = {
+    "spans": "SELECT count() FROM spans_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
+    "traces": "SELECT count() FROM traces_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
+}
+
+
+def _seeded_count(seeded: Seeded, table: str, project: str) -> int:
+    return len((seeded.spans if table == "spans" else seeded.traces)[project])
+
+
+def _direct_count(gateway: Gateway, table: str, project: str, query_id: str | None) -> int:
+    # The id exactly as given, or none at all, rather than one the helper builds.
+    return gateway.ro.query(
+        DIRECT_CALLS[table], parameters={"p": project}, query_id=query_id
+    ).result_rows[0][0]
+
+
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "integration: needs a live ClickHouse (SQL_GATEWAY_IT_CLICKHOUSE_HOST)"
+        "markers", "integration: needs explicitly configured live database services"
     )
 
 
@@ -127,6 +164,14 @@ class Gateway:
     admin: Client
     ro: ClickHouseClient
     seeded: Seeded
+    #: Runs every bootstrap script again, with the same account passwords, as a second
+    #: clickhouse-init over an existing server would.
+    rerun_bootstrap: Callable[[], None]
+
+    def ro_query(self, project: str, sql: str, **kw):
+        """A query as the read-only account, carrying *project*'s tenant query id as the
+        service sends it. Without one the views' tenant check (migration 020) reads nothing."""
+        return self.ro.query(sql, query_id=tenant_query_id(project), **kw)
 
 
 def _span(project, span_id, trace_id, start, **kw):
@@ -306,6 +351,14 @@ def _seed(admin: Client) -> Seeded:
         "toDateTime64('2026-03-01 00:00:00', 3) + toIntervalSecond(number * 20), 'n' "
         f"FROM numbers({WIDE_TRACES_PER_PROJECT * len(PROJECTS_WIDE)})"
     )
+    # The separator case: a project id containing ':' beside the project id it starts with.
+    for project in (PROJECT_SEP, PROJECT_SEP_PREFIX):
+        trace_id = f"{project}-t0"
+        _insert(admin, "traces", [_trace(project, trace_id, T0)])
+        span_rows = [_span(project, f"{trace_id}-s{j}", trace_id, T0) for j in range(2)]
+        _insert(admin, "spans", span_rows)
+        traces[project] = {trace_id}
+        spans[project] = {r["span_id"] for r in span_rows}
     return Seeded(spans=spans, traces=traces)
 
 
@@ -355,25 +408,28 @@ def gateway() -> Iterator[Gateway]:
         # lives in sql_gateway_users.sql or in its own sql_gateway_readonly.sql depending on the
         # revision, so the files are read if present and the account is then required to exist,
         # rather than this fixture hardcoding where it is defined.
-        ro_password = secrets.token_hex(16)
-        for name in ("sql_gateway_users.sql", "sql_gateway_readonly.sql"):
-            path = BOOTSTRAP / name
-            if not path.exists():
-                continue
-            script = (
-                path.read_text()
-                .replace("__WRITER_HASH__", hashlib.sha256(secrets.token_bytes(32)).hexdigest())
-                # SHA-256 is not a choice here: ClickHouse's IDENTIFIED WITH sha256_hash
-                # accepts exactly this digest, so a password-hashing KDF cannot be used.
-                # The value is a random 32-hex token generated above, never a human
-                # password, so the offline-guessing risk the rule exists for does not apply.
-                .replace(  # codeql[py/weak-sensitive-data-hashing]
-                    "__RO_HASH__", hashlib.sha256(ro_password.encode()).hexdigest()
+        # The read-only account's password: a random token, never a human password.
+        ro_token = secrets.token_hex(16)
+        writer_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
+        # SHA-256 is not a choice here: ClickHouse's IDENTIFIED WITH sha256_hash
+        # accepts exactly this digest, so a password-hashing KDF cannot be used.
+        ro_hash = hashlib.sha256(ro_token.encode()).hexdigest()
+
+        def run_bootstrap() -> None:
+            for name in ("sql_gateway_users.sql", "sql_gateway_readonly.sql"):
+                path = BOOTSTRAP / name
+                if not path.exists():
+                    continue
+                script = (
+                    path.read_text()
+                    .replace("__WRITER_HASH__", writer_hash)
+                    .replace("__RO_HASH__", ro_hash)
+                    .replace("__DB__", DATABASE)
                 )
-                .replace("__DB__", DATABASE)
-            )
-            for statement in _statements(script):
-                admin.command(statement)
+                for statement in _statements(script):
+                    admin.command(statement)
+
+        run_bootstrap()
         provisioned = {row[0] for row in root.query("SELECT name FROM system.users").result_rows}
         assert {"sql_gateway_writer", "sql_gateway_ro"} <= provisioned, (
             f"the bootstrap SQL did not create both gateway accounts: {sorted(provisioned)}"
@@ -384,7 +440,7 @@ def gateway() -> Iterator[Gateway]:
                 admin.command(statement)
 
         seeded = _seed(admin)
-        ro = ClickHouseClient(_connect("sql_gateway_ro", ro_password, DATABASE))
+        ro = ClickHouseClient(_connect("sql_gateway_ro", ro_token, DATABASE))
     except Exception:
         # Setup leaves a database, two server-wide accounts and a settings profile
         # behind if it stops partway. The next run drops them first, but a developer
@@ -397,7 +453,7 @@ def gateway() -> Iterator[Gateway]:
         raise
 
     try:
-        yield Gateway(admin=admin, ro=ro, seeded=seeded)
+        yield Gateway(admin=admin, ro=ro, seeded=seeded, rerun_bootstrap=run_bootstrap)
     finally:
         ro.close()
         _drop_everything(root)

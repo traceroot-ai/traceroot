@@ -25,11 +25,12 @@ export const SERIES_COLORS = [
 /** The hue for the i-th series (or tile), cycling once the palette runs out. */
 export const seriesColor = (i: number) => SERIES_COLORS[i % SERIES_COLORS.length];
 
-// Series whose name carries meaning get a fixed hue: affected traces read as
-// the problem (light red), their unaffected counterpart as the healthy teal.
+// Series whose name carries meaning get a fixed hue: affected or example traces
+// read as the problem (light red), the unaffected counterpart as the healthy teal.
 // The pair is only ever plotted together, so reusing palette[0] teal cannot clash.
 const NAMED_SERIES_COLORS: Record<string, string> = {
   Affected: "#f87171",
+  Examples: "#f87171",
   Unaffected: "#14b8b0",
 };
 

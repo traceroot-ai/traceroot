@@ -1,14 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { useLayout } from "@/components/layout/app-layout";
+import { RetentionGateBanner } from "@/components/RetentionGateBanner";
+import { useLayout } from "@/components/layout/layout-context";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { TraceViewerPanel, type TraceDiffBaseline } from "@/features/traces/components";
 import { useTraceStream } from "@/features/traces/hooks";
+import { isRetentionError } from "@/lib/api/retention";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
-import { PendingTraceNotice } from "../../components/pending-trace-notice";
 import { ReconstructedTraceTag } from "../../components/reconstructed-trace-tag";
+import { TryTraceAgain } from "../../components/try-trace-again";
 import type { CaseRow, CompareModel } from "../model";
 import { CaseDetail } from "./case-detail";
 import { useCaseTrace, type CaseTrace } from "./case-traces";
@@ -53,14 +56,19 @@ function diffTraceOf(
   switch (side.kind) {
     case "no_result":
       return { trace: null, unavailable: `${tag} has no result for this case` };
-    case "pending":
-      return { trace: null, unavailable: `${tag}'s trace is still being ingested` };
+    case "missing":
+      return { trace: null, unavailable: `${tag}'s trace has expired or isn't ingested yet` };
     case "reconstructed":
       return { trace: side.trace, reconstructed: true };
     case "reported":
-      return side.trace
-        ? { trace: side.trace }
-        : { trace: null, unavailable: `Loading ${tag}'s trace…` };
+      if (side.trace) return { trace: side.trace };
+      if (!side.error) return { trace: null, unavailable: `Loading ${tag}'s trace…` };
+      return {
+        trace: null,
+        unavailable: isRetentionError(side.error)
+          ? `${tag}'s trace is outside your retention window`
+          : `Couldn't load ${tag}'s trace`,
+      };
   }
 }
 
@@ -84,8 +92,8 @@ export function CaseInspector({
   returnFocus,
 }: CaseInspectorProps) {
   const [fullscreen, setFullscreen] = React.useState(false);
-  // How the root compares the outputs, kept as the panel moves from case to case.
-  const [outputMode, setOutputMode] = React.useState<OutputMode>("side_by_side");
+  // What the root compares the candidate's output with, kept from case to case.
+  const [outputMode, setOutputMode] = React.useState<OutputMode>("vs_baseline");
   // A save opened from the root stays open while the panel moves on.
   const [save, setSave] = React.useState<DatasetSave | null>(null);
   const saveTrigger = React.useRef<HTMLButtonElement>(null);
@@ -100,22 +108,16 @@ export function CaseInspector({
   const previous = index > 0 ? rows[index - 1] : null;
   const next = index >= 0 && index < rows.length - 1 ? rows[index + 1] : null;
 
-  const caseText = index >= 0 ? `Case ${index + 1} of ${rows.length}` : "Case";
-  // Announced only when the case itself changes: filtering the table behind the open panel
-  // moves the position without moving the case, and shouldn't be read out again.
-  const latched = React.useRef({ row, text: caseText, n: 0 });
-  if (latched.current.row !== row) {
-    latched.current = { row, text: caseText, n: latched.current.n + 1 };
-  }
-  const announced = latched.current;
-
   const [baselineId, candidateId] = pair;
   const runOf = (runId: string) => model.runs.find((b) => b.run.id === runId)!.run;
   const baselineRun = runOf(baselineId);
   const candidateRun = runOf(candidateId);
   const baselineResult = row.byRun.get(baselineId);
   const candidateResult = row.byRun.get(candidateId);
-  const input = (baselineResult ?? candidateResult ?? [...row.byRun.values()][0])?.input;
+  // The case as the baseline's dataset names it, else as the run that has it does.
+  const shown = baselineResult ?? candidateResult ?? [...row.byRun.values()][0];
+  const caseId = shown?.testCaseId ?? "";
+  const input = shown?.input;
   const preview = React.useMemo(
     () => (input ? normalizeForDiff(input).replace(/\s+/g, " ").trim() : ""),
     [input],
@@ -156,6 +158,15 @@ export function CaseInspector({
     },
   ];
 
+  // The baseline's trace may still arrive, or load the next time; the plan's retention window
+  // is final.
+  const retryBaseline =
+    baselineTrace.kind === "missing" ||
+    (baselineTrace.kind === "reported" &&
+      !baselineTrace.trace &&
+      !!baselineTrace.error &&
+      !isRetentionError(baselineTrace.error));
+
   const caseDetail = (
     <CaseDetail
       model={model}
@@ -171,7 +182,7 @@ export function CaseInspector({
 
   const caseTags = <PairMeasures baseline={usage[0]} candidate={usage[1]} />;
   // The save acts on the candidate's result, not its trace, so it's offered whenever there
-  // is a result: on the trace's root, or beside the case while the trace is being ingested.
+  // is a result: on the trace's root, or beside the case when its trace can't be shown.
   const saveMenu = candidateResult ? (
     <SaveToDatasetMenu
       ref={saveTrigger}
@@ -179,7 +190,10 @@ export function CaseInspector({
       onPick={(action) => setSave({ action, result: candidateResult, run: candidateRun })}
     />
   ) : null;
-  // With no trace of the candidate's to show, the panel says why, above the case.
+  // With no trace of the candidate's to show, the panel says why, above the case: the run
+  // has no result, or its trace failed to load for a reason other than being missing (a
+  // missing trace shows the result rebuilt, as run detail does).
+  const traceFailure = candidateTrace.kind === "reported" ? candidateTrace.error : null;
   const caseWithoutTrace = (
     <div className="space-y-3 p-4 text-[12px]">
       <div className="flex flex-wrap items-center gap-2">
@@ -197,20 +211,31 @@ export function CaseInspector({
         </p>
         {caseWithoutTrace}
       </>
-    ) : candidateTrace.kind === "pending" ? (
+    ) : traceFailure ? (
       <>
         {/* Its own row, so it doesn't stretch over the case below it. */}
         <div className="flex border-b border-border">
-          <PendingTraceNotice
-            traceId={candidateTrace.traceId}
-            isFetching={candidateFetch.isFetching}
-            onRetry={() => candidateFetch.refetch()}
-          />
+          {isRetentionError(traceFailure) ? (
+            <div className="flex-1">
+              <RetentionGateBanner projectId={projectId} detail={traceFailure.detail} />
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="text-[13px] text-destructive">{`Couldn't load ${candidateTag}'s trace`}</p>
+              <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
+            </div>
+          )}
         </div>
         {caseWithoutTrace}
       </>
     ) : undefined;
-  const override = candidateTrace.kind === "reconstructed" ? candidateTrace.trace : undefined;
+  // A result that reported no trace, or whose trace is missing, shows the result rebuilt, as
+  // run detail does. Any other failure of the candidate's trace is the panel's own to show:
+  // it fetches the trace again under the same key, then shows its own error.
+  const override =
+    candidateTrace.kind === "reconstructed" || candidateTrace.kind === "missing"
+      ? candidateTrace.trace
+      : undefined;
   const traceId =
     candidateTrace.kind === "reported" ? candidateTrace.traceId : (override?.trace_id ?? "");
 
@@ -264,13 +289,25 @@ export function CaseInspector({
           headerItem={{
             title: (
               <>
-                <DrawerTitle className="shrink-0 text-[13px] font-medium">{caseText}</DrawerTitle>
-                <span key={announced.n} role="status" aria-live="polite" className="sr-only">
-                  {announced.text}
+                {/* As the trace header reads "Trace <id>". */}
+                <DrawerTitle className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+                  <span className="shrink-0">Case</span>{" "}
+                  <span className="truncate text-xs font-normal text-muted-foreground">
+                    {caseId}
+                  </span>
+                </DrawerTitle>
+                {caseId && (
+                  <CopyButton
+                    value={caseId}
+                    className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                    title="Copy case id"
+                  />
+                )}
+                {/* Read out when the case changes; a filter behind the panel doesn't move it. */}
+                <span key={row.key} role="status" aria-live="polite" className="sr-only">
+                  {caseId ? `Case ${caseId}` : "Case"}
                 </span>
-                <DrawerDescription className="truncate text-xs">
-                  {preview || "No input"}
-                </DrawerDescription>
+                <DrawerDescription className="sr-only">{preview || "No input"}</DrawerDescription>
               </>
             ),
             noun: "case",
@@ -286,16 +323,43 @@ export function CaseInspector({
           defaultDiffOn
           diffBaseline={diffBaseline}
           diffToolbar={
-            <PairPicker
-              runs={model.runs}
-              pair={pair}
-              tagOf={tagOf}
-              dotFor={dotFor}
-              onChange={onChangePair}
-            />
+            <>
+              {retryBaseline && (
+                <TryTraceAgain
+                  trace={baselineFetch}
+                  name={`${baselineTag}'s trace`}
+                  focusAfter={contentRef}
+                />
+              )}
+              <PairPicker
+                runs={model.runs}
+                pair={pair}
+                tagOf={tagOf}
+                dotFor={dotFor}
+                onChange={onChangePair}
+              />
+            </>
           }
-          spanHeaderAction={(selection) => (selection.type === "trace" ? saveMenu : null)}
-          spanExtraTags={() => (override ? <ReconstructedTraceTag /> : null)}
+          // At the trace's root, the save; on a missing trace, a way to check for it again,
+          // as on run detail.
+          spanHeaderAction={(selection) => {
+            const retry =
+              candidateTrace.kind === "missing" ? (
+                <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
+              ) : null;
+            const save = selection.type === "trace" ? saveMenu : null;
+            return retry && save ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {retry}
+                {save}
+              </div>
+            ) : (
+              (retry ?? save)
+            );
+          }}
+          spanExtraTags={() =>
+            override ? <ReconstructedTraceTag missing={candidateTrace.kind === "missing"} /> : null
+          }
         />
         {save && (
           <SaveToDatasetDrawer

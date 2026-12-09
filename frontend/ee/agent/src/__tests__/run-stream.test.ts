@@ -91,6 +91,23 @@ afterEach(() => {
 });
 
 describe("runAgentStream", () => {
+  it("passes the route's trusted automatic attribution to the runner", async () => {
+    const decisions = new PendingDecisions();
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler) => handler.onDone());
+    const opts = {
+      ...options("automatic-source", decisions),
+      channelUserId: "",
+      attribution: { turnKind: "rca_execution" as const },
+    };
+    await runAgentStream(fakeStream(), opts);
+    expect(mockedRunAgent).toHaveBeenCalledWith(
+      opts.agent,
+      opts.message,
+      expect.any(Object),
+      "rca_execution",
+    );
+  });
+
   it("releases the run claim even when the terminal flush throws", async () => {
     // resolve() is what lets the caller's finally release the claim. If a
     // throw in the done handler skipped it, this session would sit in
@@ -430,5 +447,55 @@ describe("waitForRunToSettle", () => {
     expect(isSessionDeleted("settle-fenced-stuck")).toBe(true);
     releaseRun("settle-fenced-stuck");
     clearSessionDeleted("settle-fenced-stuck");
+  });
+});
+
+describe("runAgentStream — what the run resolves with", () => {
+  const priced = (extra: Record<string, unknown> = {}) =>
+    ({
+      type: "message_end",
+      message: {
+        model: "m1",
+        provider: "p",
+        usage: { input: 3, output: 2, cost: { total: 0.5 } },
+        ...extra,
+      },
+    }) as unknown as AgentEvent;
+
+  it("resolves with no error and the turn's usage when the run completes", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced());
+      handler.onDone();
+    });
+    const result = await runAgentStream(
+      fakeStream(),
+      options("rs-result-ok", new PendingDecisions()),
+    );
+    expect(result.error).toBeNull();
+    expect(result.usage).toMatchObject({ model: "m1", inputTokens: 3, outputTokens: 2, cost: 0.5 });
+  });
+
+  it("resolves with a model call that ended in an error", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced({ stopReason: "error", errorMessage: "overloaded" }));
+      handler.onDone();
+    });
+    const result = await runAgentStream(
+      fakeStream(),
+      options("rs-result-model", new PendingDecisions()),
+    );
+    expect(result.error).toBe("overloaded");
+    expect(result.usage?.cost).toBe(0.5);
+  });
+
+  it("resolves with the run's own error, sanitised as the SSE frame carries it", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onError(new Error("provider unavailable"));
+    });
+    const stream = fakeStream();
+    const result = await runAgentStream(stream, options("rs-result-err", new PendingDecisions()));
+    const frame = stream.events.find((e) => e.event === "error");
+    expect(result.error).toBe((JSON.parse(frame!.data) as { message: string }).message);
+    expect(result.usage).toBeUndefined();
   });
 });
