@@ -612,4 +612,25 @@ describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
       token_endpoint_auth_method: "none",
     });
   });
+
+  it("stops reading a listed document that runs past the size limit with no content-length", async () => {
+    const chunk = new TextEncoder().encode(" ".repeat(1024));
+    let sent = 0;
+    const endless = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            sent += 1;
+            controller.enqueue(chunk);
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    const response = await asUnsignedClient(endless)(connector.client_id);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBeNull();
+    // Read stops just past the 5 KB limit; the body is handed on unread.
+    expect(sent).toBeLessThan(16);
+    await response.body?.cancel();
+  });
 });

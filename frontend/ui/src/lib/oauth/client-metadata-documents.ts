@@ -25,6 +25,28 @@ export function isUnsignedClientDocument(url: string): boolean {
 // The plugin reads at most 5 KB of a document; a larger one is left for it to refuse.
 const MAX_DOCUMENT_BYTES = 5120;
 
+// Read a body as text, giving up once it passes the limit, so a response with
+// no (or a wrong) content-length is never held in memory whole.
+async function readCapped(response: Response, limit: number): Promise<string | null> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      // Not awaited: on a cloned body this settles only once the other copy is
+      // cancelled too, and that copy is handed on to the caller.
+      void reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 /**
  * Wrap the transport so a listed document that declares private_key_jwt and
  * also lists "none" in token_endpoint_auth_methods_supported reaches the plugin
@@ -45,7 +67,9 @@ export function asUnsignedClient(fetchResource: FetchResource): FetchResource {
 
     let document: unknown;
     try {
-      document = await response.clone().json();
+      const text = await readCapped(response.clone(), MAX_DOCUMENT_BYTES);
+      if (text === null) return response;
+      document = JSON.parse(text);
     } catch {
       return response;
     }
