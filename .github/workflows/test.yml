@@ -162,7 +162,7 @@ jobs:
           cd frontend
 
           FAIL=0
-          for pkg in ui worker packages/core ee/agent packages/slack packages/github packages/tools; do
+          for pkg in ui worker packages/core ee/agent packages/slack packages/github packages/tools mcp; do
             echo "::group::test:coverage — $pkg"
             cd "$pkg"
             pnpm test:coverage || FAIL=1
@@ -192,6 +192,7 @@ jobs:
             "frontend/packages/slack"
             "frontend/packages/github"
             "frontend/packages/tools"
+            "frontend/mcp"
           )
 
           > coverage-frontend.lcov  # truncate / create
@@ -284,8 +285,21 @@ jobs:
           PROJECT_INGESTION_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: uv run pytest tests/integration/test_project_ingestion.py -v
 
+      - name: Check the trace TTL sweep's Postgres deletes
+        env:
+          TRACE_TTL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: uv run pytest tests/integration/test_trace_ttl_postgres.py -v
+
       - name: Migrate ClickHouse
         run: docker compose run --rm migrate-clickhouse up
+
+      - name: Check delete-by-user against Postgres and ClickHouse
+        env:
+          TRACE_DELETION_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          SQL_GATEWAY_IT_CLICKHOUSE_HOST: localhost
+          SQL_GATEWAY_IT_CLICKHOUSE_USER: clickhouse
+          SQL_GATEWAY_IT_CLICKHOUSE_PASSWORD: clickhouse
+        run: uv run pytest tests/integration/test_trace_deletion.py tests/integration/test_trace_deletion_requests.py -v
 
       - name: Start the key-resolution stub and REST
         run: |

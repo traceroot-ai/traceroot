@@ -11,7 +11,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { loopSignalGroupKey } from "../keys.ts";
 import { createLoopWithDetector, createRun, upsertMemory } from "../writes.ts";
-import { COUNTED_RUN_STATUSES, type LoopRunStatus } from "../contracts.ts";
+import { COUNTED_RUN_STATUSES, LOOP_LIMITS, type LoopRunStatus } from "../contracts.ts";
 import type { LoopSchedule } from "../schedule.ts";
 import { LOOP_TEMPLATES, getLoopTemplate } from "../templates.ts";
 
@@ -355,7 +355,7 @@ export async function seedLoops(
           instructions: spec.instructions,
           schedule: spec.schedule,
           dryRun: spec.dryRun ?? false,
-          lookbackHours: template?.lookbackHours ?? 24,
+          lookbackHours: LOOP_LIMITS.defaultLookbackHours,
           model: null,
           provider: null,
           source: null,
@@ -617,7 +617,7 @@ function transcript(
     {
       ...base,
       role: "user",
-      content: `Run the "${spec.name}" loop. Look back 24 hours.`,
+      content: `Run the "${spec.name}" loop. Look back ${LOOP_LIMITS.defaultLookbackHours} hours.`,
       createTime: step(0),
     },
     {

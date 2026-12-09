@@ -172,10 +172,11 @@ export const SEAT_LIMITS: Record<PlanType, number> = {
 // =============================================================================
 // DATA RETENTION
 // =============================================================================
-// Query-access window per plan, in days. null = unlimited. Data is never
-// deleted — retention only restricts how far back a query may reach. This is
-// the single source of truth for the numbers; the backend gate mirrors them in
-// backend/rest/retention.py (Python cannot import this module).
+// Query-access window per plan, in days. null = unlimited. Plans never delete
+// data; retention only restricts how far back a query may reach. A project's
+// trace_ttl_days is what deletes old traces (backend/rest/services/trace_ttl.py).
+// This is the single source of truth for the numbers; the backend gate mirrors
+// them in backend/rest/retention.py (Python cannot import this module).
 export const RETENTION_DAYS: Record<PlanType, number | null> = {
   [PlanType.FREE]: 15,
   [PlanType.STARTER]: 30,
@@ -261,7 +262,7 @@ export const PLANS: Record<
       "50k events / month included",
       "15-day retention",
       "100 detector runs / month",
-      { text: "30 Loop runs / month", withoutLoops: null },
+      { text: "30 loop runs / month", withoutLoops: null },
       "30 chat + 30 RCA runs / month",
       "Slack alerts · BYOK or hosted LLM",
     ],
@@ -281,7 +282,7 @@ export const PLANS: Record<
       "150k events / month, $4 per 50k over",
       "30-day retention",
       "100 chat + 100 RCA runs / month, $10 per 100 over each",
-      { text: "Unlimited detector and Loop runs", withoutLoops: "Unlimited detector runs" },
+      { text: "Unlimited detector and loop runs", withoutLoops: "Unlimited detector runs" },
       "Hosted LLM token cost × 1.05 on overage",
     ],
     support: "Discord",

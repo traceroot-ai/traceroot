@@ -8,3 +8,6 @@ import { env } from "@/env";
 export function isLoopsEnabled(): boolean {
   return env.LOOPS_ENABLED.trim().toLowerCase() === "true";
 }
+
+/** What the internal Loop routes answer, with a 404, while Loops are off. */
+export const LOOPS_DISABLED = "Loops are not enabled on this deployment";
