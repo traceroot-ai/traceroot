@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
@@ -8,11 +8,13 @@ vi.mock("@/lib/support/route-guard", () => ({
 }));
 
 const workspaceFindUniqueMock = vi.fn();
+const auditCreate = vi.fn();
 const modelProviderFindUniqueMock = vi.fn();
 const modelProviderCreateMock = vi.fn();
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    auditLog: { create: (...args: unknown[]) => auditCreate(...args) },
     workspace: { findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args) },
     modelProvider: {
       findUnique: (...args: unknown[]) => modelProviderFindUniqueMock(...args),
@@ -65,6 +67,8 @@ function makeParams() {
 }
 
 beforeEach(() => {
+  auditCreate.mockReset();
+  vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
   workspaceFindUniqueMock.mockReset();
   modelProviderFindUniqueMock.mockReset();
   modelProviderCreateMock.mockReset();
@@ -79,6 +83,8 @@ beforeEach(() => {
     ...(args.data as object),
   }));
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("POST model-providers", () => {
   it("saves a TypeSafe AI provider with an encrypted key", async () => {
@@ -168,5 +174,130 @@ describe("POST model-providers", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "API key is required" });
     expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST model-providers - local address protection", () => {
+  it("saves a private IP endpoint authorized by the deployment", async () => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "http://10.0.1.20:8000");
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Private",
+        apiKey: "test-key",
+        baseUrl: "http://10.0.1.20:8000/v1",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data).toMatchObject({
+      baseUrl: "http://10.0.1.20:8000/v1",
+      keyCipher: "enc(test-key)",
+    });
+  });
+
+  it("does not accept private endpoint authorization from the request body", async () => {
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Private",
+        apiKey: "test-key",
+        baseUrl: "http://10.0.1.20:8000/v1",
+        PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: "http://10.0.1.20:8000",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target before storing it (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Probe", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
+    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
+  ])("preserves a custom public URL without rewriting it (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Custom", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe(baseUrl);
+  });
+
+  it("rejects a Base URL longer than 2048 characters without saving it", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Long", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("reports the length limit, not the URL format, without parsing an over-length value", async () => {
+    const canParse = vi.spyOn(URL, "canParse");
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Long",
+        apiKey: "test-key",
+        baseUrl: "h".repeat(2049),
+      }),
+      makeParams(),
+    );
+    const urlChecks = canParse.mock.calls.length;
+    canParse.mockRestore();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    // The length check stops validation, so the URL format check never runs.
+    expect(urlChecks).toBe(0);
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+it("audits a new custom provider origin without recording credentials or URL parameters", async () => {
+  const res = await POST(
+    makeRequest({
+      adapter: "openai",
+      provider: "Team proxy",
+      apiKey: "test-secret",
+      baseUrl: "https://proxy.test:8443/team/private?token=hidden#ignored",
+    }),
+    makeParams(),
+  );
+  expect(res.status).toBe(201);
+  expect(auditCreate).toHaveBeenCalledTimes(1);
+  expect(auditCreate.mock.calls[0][0].data).toMatchObject({
+    actorUserId: "user-1",
+    workspaceId: "ws-1",
+    resourceId: "mp-1",
+    operation: "set_model_provider_endpoint",
+    transport: "ui",
+  });
+  expect(auditCreate.mock.calls[0][0].data.summary).toEqual({
+    previousOrigin: null,
+    origin: "https://proxy.test:8443",
   });
 });

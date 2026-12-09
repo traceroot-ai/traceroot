@@ -427,7 +427,7 @@ describe("CompareRunsView — sorting by regression", () => {
     ]);
   });
 
-  it("sorts from the Sort control, and back to dataset order", async () => {
+  it("sorts from the Sort control, and back to the baseline's order", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { onChangeAnalysis } = mount();
     fireEvent.click(sortControl());
@@ -442,7 +442,7 @@ describe("CompareRunsView — sorting by regression", () => {
       sort: { kind: "regression", scorer: QUALITY, runId: CANDIDATE_RUN.id },
     });
     fireEvent.click(sortControl());
-    fireEvent.click(await screen.findByRole("option", { name: "Dataset order" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Baseline order" }));
     expect(shownInputs()[0]).toBe("Ticket 1");
   });
 
@@ -586,7 +586,7 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
         { kind: "errors", scorer: null, runId: CANDIDATE_RUN.id },
         { kind: "unmatched", scorer: null, runId: "any" },
       ],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     };
     expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, kept);
     expect(chips()).toEqual(["Errors · any metric · #2", "Unmatched · any run"]);
