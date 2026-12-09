@@ -197,7 +197,8 @@ traceroot, Inc. · <a href="https://www.google.com/maps/search/?api=1&amp;query=
 <a href="{unsub}" style="color:{MUTED};text-decoration:underline">Unsubscribe from product emails</a>
 </td></tr></table>
 </td></tr></table>
-</body></html>"""
+</body></html>
+"""
     text = (
         "\n".join(txt).strip()
         + f"\n\nUnsubscribe from product emails: {unsub}\n\ntraceroot, Inc. · 989 Market St, San Francisco, CA 94103\n"
