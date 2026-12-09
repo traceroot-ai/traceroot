@@ -19,6 +19,7 @@ import { ApiError } from "@/lib/api/errors";
 import { useProject } from "@/features/projects/hooks";
 import { useSlackStatus } from "@/features/integrations/hooks/useSlackIntegration";
 import { AlertChannelsEditor } from "@/features/detectors/components/alert-channels-editor";
+import { SignalWebhookSection } from "./SignalWebhookSection";
 
 interface NotificationsTabProps {
   projectId: string;
@@ -147,6 +148,9 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
             </Link>
           )}
         </div>
+
+        {/* Webhook subsection */}
+        <SignalWebhookSection workspaceId={project?.workspace_id} projectId={projectId} />
 
         {/* Alert window subsection */}
         <div className="border-t border-border px-4 py-3">

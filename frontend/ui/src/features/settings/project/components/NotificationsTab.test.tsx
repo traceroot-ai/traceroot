@@ -92,6 +92,11 @@ describe("NotificationsTab alert window", () => {
     ).toBeTruthy();
   });
 
+  it("shows the Webhook section on the Notifications tab", async () => {
+    renderTab();
+    expect(await screen.findByRole("heading", { name: "Webhook" })).toBeTruthy();
+  });
+
   it("saves against the displayed recipient list and surfaces a stale edit", async () => {
     const creator = "creator@example.com";
     mocks.project.alert_emails = [creator];
