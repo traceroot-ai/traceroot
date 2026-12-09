@@ -292,7 +292,6 @@ services:
       dockerfile: docker/Dockerfile.web
       args:
         APP_VERSION: ${APP_VERSION:-dev}
-        BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required, generate with openssl rand -hex 32}
     ports:
       - "3000:3000"
     environment:
