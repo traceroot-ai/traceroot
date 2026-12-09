@@ -1,13 +1,16 @@
 // Posts the [OK] that closes the page of an alert rule deleted while it was open.
 // The worker sends every other close, off a marker on the rule; a delete leaves no
 // rule to carry one, so the delete sends its own, once and best-effort.
-import { decryptKey } from "@traceroot/core";
+import { decryptKey, type AlertDeliveryTargets } from "@traceroot/core";
+import { metricAlertClosedEmail } from "@traceroot/core/email";
 import {
   buildAlertClosedBlocks,
   createSlackClient,
   resolveAlertChannel,
   type WebClient,
 } from "@traceroot/slack";
+
+import { sendEmail } from "@traceroot/core/smtp";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
@@ -20,6 +23,7 @@ type SlackAttachments = Extract<
 const SLACK_BOUND = { timeoutMs: 3_000, retries: 0 };
 
 export interface DeletedAlertClose {
+  targets?: AlertDeliveryTargets;
   projectId: string;
   alertId: string;
   /** User-controlled; escaped by the block builder. */
@@ -34,6 +38,33 @@ export interface DeletedAlertClose {
  * deleted, and a close that did not go out is not a reason to tell the user it was not.
  */
 export async function postDeletedAlertClose(close: DeletedAlertClose): Promise<void> {
+  const targets = close.targets ?? { slack: "" };
+  const attempts: Promise<unknown>[] = [];
+  if (targets.slack !== undefined) attempts.push(postSlackClose(close, targets.slack));
+  if (targets.email) {
+    attempts.push(
+      sendEmail(
+        {
+          to: [targets.email],
+          ...metricAlertClosedEmail({
+            ...close,
+            appBaseUrl: APP_BASE_URL,
+            actor: close.actorName,
+            reason: "deleted",
+          }),
+        },
+        SLACK_BOUND.timeoutMs,
+      ),
+    );
+  }
+  for (const attempt of await Promise.allSettled(attempts)) {
+    if (attempt.status === "rejected" || attempt.value === false) {
+      console.error(`[alerts] deleted close not sent alert=${close.alertId}`);
+    }
+  }
+}
+
+async function postSlackClose(close: DeletedAlertClose, expectedChannel: string): Promise<void> {
   const tag = `alert=${close.alertId} project=${close.projectId}`;
   try {
     const resolution = await resolveAlertChannel(close.projectId);
@@ -42,6 +73,7 @@ export async function postDeletedAlertClose(close: DeletedAlertClose): Promise<v
       return;
     }
 
+    if (expectedChannel && expectedChannel !== resolution.target.channelId) return;
     const message = buildAlertClosedBlocks({
       appBaseUrl: APP_BASE_URL,
       projectId: close.projectId,

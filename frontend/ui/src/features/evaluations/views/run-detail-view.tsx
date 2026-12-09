@@ -4,7 +4,7 @@ import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader"
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Search, X } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
@@ -15,13 +15,14 @@ import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { useEvaluationRun } from "../hooks";
-import { PendingTraceNotice } from "../components/pending-trace-notice";
-import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
-import { SaveTestCaseDrawer } from "../components/trace-integration";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
+import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
+import { SaveTestCaseDrawer } from "../components/trace-integration";
+import { TryTraceAgain } from "../components/try-trace-again";
 import { buildEvalTrace, scoreValue } from "../eval-trace";
 import type { ResultRow, RunRow } from "../types";
+import { useTraceMissing } from "../use-trace-missing";
 
 /** Case/run duration; "Unknown" when unmeasured (never 0s). */
 function fmtDurationMs(ms: number | null | undefined): string {
@@ -39,8 +40,9 @@ function fmtDurationMs(ms: number | null | undefined): string {
  * on its dataset suggested first.
  *
  * Opening a result opens the REAL trace viewer (span tree + span detail) on that
- * result's trace — or, when a result emitted no telemetry, a clearly-labeled
- * reconstructed eval-shaped trace built from the result + its scores.
+ * result's trace — or, when a result emitted no telemetry or its trace can't be
+ * found, a clearly-labeled reconstructed eval-shaped trace built from the result +
+ * its scores.
  */
 export function RunDetailView({ projectId, runId }: { projectId: string; runId: string }) {
   const { data, isLoading, error } = useEvaluationRun(projectId, runId);
@@ -59,31 +61,30 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
 
   const openResult = openResultId ? (results.find((r) => r.id === openResultId) ?? null) : null;
 
-  // Prefer the result's REAL ingested trace. Probe it — this shares TraceViewerPanel's
-  // ["trace", projectId, traceId] cache key, so opening the real panel does not refetch.
+  // Prefer the result's REAL ingested trace. Probe it with TraceViewerPanel's own query
+  // key, so a trace the probe loaded opens in the real panel from the cache.
   // A result trace id means telemetry was emitted: show the real trace when it's
-  // available, and a pending state (retry) while it is still ingesting. When no trace
-  // id was emitted (fully-local run), fall back to a clearly-labeled reconstructed trace.
+  // available. When no trace id was emitted (fully-local run), fall back to a
+  // clearly-labeled reconstructed trace.
   const realTraceId = openResult?.traceId ?? null;
   const realTrace = useTrace(projectId, realTraceId ?? "", !!realTraceId);
-  // Only treat a reported trace as "pending" when its fetch genuinely fails (not yet
-  // ingested → 404). While it's merely loading, keep the trace panel mounted and let it
-  // show its own loading — so navigating between results updates in place instead of
-  // flickering through the pending panel and re-animating the slide-in.
-  const tracePending = !!realTraceId && realTrace.isError;
-  const useRealTrace = !!realTraceId && !realTrace.isError;
+  // A reported trace the backend can't find is missing: show the saved result,
+  // reconstructed, and say why (see `useTraceMissing`). Every other failure goes to the
+  // real trace panel, which shows its own error. While the trace is merely loading, the
+  // real panel stays mounted with its own loading state, so navigating between results
+  // updates in place instead of re-animating the slide-in.
+  const traceMissing = useTraceMissing(realTraceId, realTrace);
+  const useRealTrace = !!realTraceId && !traceMissing;
 
-  // Reconstructed eval-shaped trace — the labeled fallback, only for results that
-  // emitted no real trace. Seed span I/O just for those so the detail panel has it.
+  // Reconstructed eval-shaped trace — the labeled fallback.
   const fallbackTrace = React.useMemo(
-    () => (run && openResult && !realTraceId ? buildEvalTrace(openResult, run) : undefined),
-    [run, openResult, realTraceId],
+    () => (run && openResult && !useRealTrace ? buildEvalTrace(openResult, run) : undefined),
+    [run, openResult, useRealTrace],
   );
-  const fallbackTraces = React.useMemo(
-    () => (run ? results.filter((r) => !r.traceId).map((r) => buildEvalTrace(r, run)) : []),
-    [results, run],
-  );
-  useSeedTraceIO(projectId, fallbackTraces);
+  // Seed its span I/O when it opens, for the span panel to read from the cache: a
+  // span is only selected by a click, after this runs.
+  const seededTraces = React.useMemo(() => (fallbackTrace ? [fallbackTrace] : []), [fallbackTrace]);
+  useSeedTraceIO(projectId, seededTraces);
 
   const panelTraceId = useRealTrace ? realTraceId : fallbackTrace?.trace_id;
   const panelOverride = useRealTrace ? undefined : fallbackTrace;
@@ -157,20 +158,10 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
         )}
       </div>
 
-      {/* Telemetry for this result is still ingesting — pending state with retry. */}
-      {openResult && run && tracePending && (
-        <PendingTracePanel
-          traceId={realTraceId as string}
-          isFetching={realTrace.isFetching}
-          onRetry={() => realTrace.refetch()}
-          onClose={closeResult}
-        />
-      )}
-
       {/* The result opens directly in the REAL trace viewer (span tree + span detail)
           when its trace is available; otherwise a clearly-labeled reconstructed trace.
           The evaluation context, scores, and human review are the span-actions panel. */}
-      {openResult && run && !tracePending && panelTraceId && (
+      {openResult && run && panelTraceId && (
         <TraceViewerPanel
           // No key on panelTraceId: navigating results updates the panel in place
           // (TraceViewerPanel resets its selection on traceId change), matching the
@@ -184,9 +175,13 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
           onNavigate={navigateResult}
           canNavigateUp={openIndex > 0}
           canNavigateDown={openIndex >= 0 && openIndex < results.length - 1}
-          // No headerIdentity override: the header reads "Trace <trace-id>" exactly
-          // like a normal trace detail (the eval-specific "Test case" label + the
-          // odd test-case id are gone).
+          // The header reads "Trace <trace-id>" exactly like a normal trace detail (the
+          // eval-specific "Test case" label + the odd test-case id are gone). A result
+          // whose trace is missing shows the reconstruction's synthetic id otherwise, so
+          // its header names the trace the result reported instead.
+          headerIdentity={
+            traceMissing && realTraceId ? { label: "Trace", value: realTraceId } : undefined
+          }
           // While the "Save as test case" drawer is open, clicking a different span
           // retargets it to that span.
           onSelectionChange={(selection) => {
@@ -196,9 +191,10 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
           }}
           // The same "+ Add to datasets" affordance as a normal trace detail: save the
           // selected span (or the trace root) of this result's trace as a test case.
-          // Only for a REAL ingested trace — a reconstructed result has no telemetry
-          // trace id, and SaveTestCaseDrawer refuses to render without one, so the
+          // Only for a REAL ingested trace — a reconstructed result has no trace to save
+          // from, so SaveTestCaseDrawer gets no trace id and refuses to render, and the
           // button would be a no-op. Omit it there rather than show a dead control.
+          // A result whose trace is missing gets a way to check for it again instead.
           spanHeaderAction={
             useRealTrace
               ? (selection) => (
@@ -216,9 +212,13 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
                     Add to datasets
                   </Button>
                 )
-              : undefined
+              : traceMissing
+                ? () => <TryTraceAgain trace={realTrace} />
+                : undefined
           }
-          spanExtraTags={() => <>{!useRealTrace && <ReconstructedTraceTag />}</>}
+          spanExtraTags={() =>
+            useRealTrace ? null : <ReconstructedTraceTag missing={traceMissing} />
+          }
         />
       )}
 
@@ -231,37 +231,6 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
         onOpenChange={setSaveTestCaseOpen}
       />
     </>
-  );
-}
-
-/** Slide-in panel shown while a result's real trace is still ingesting. */
-function PendingTracePanel({
-  traceId,
-  isFetching,
-  onRetry,
-  onClose,
-}: {
-  traceId: string;
-  isFetching: boolean;
-  onRetry: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <div className="animate-slide-in-right fixed inset-y-0 right-0 z-50 flex w-[45%] min-w-[520px] max-w-[94vw] flex-col border-l border-border bg-background shadow-[0_4px_12px_rgba(11,16,21,0.08)]">
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
-        <span className="text-sm font-medium">Evaluation trace</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 w-7 p-0"
-          onClick={onClose}
-          aria-label="Close"
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-      <PendingTraceNotice traceId={traceId} isFetching={isFetching} onRetry={onRetry} />
-    </div>
   );
 }
 

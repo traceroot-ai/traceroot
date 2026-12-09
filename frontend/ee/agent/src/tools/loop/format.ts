@@ -1,5 +1,24 @@
 /** Presentation for the Loop agent's reads that the chat agent does not offer. */
+import { utcInstant } from "../formatters.js";
+import { inWindow, type LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
+
+const OUTSIDE_WINDOW = "(outside this run's window)";
+
+/** A start time in UTC, marked when it lies outside the run's window. */
+export function startTime(value: unknown, window: LookbackWindow): string {
+  const instant = utcInstant(value);
+  return inWindow(instant, window) === false ? `${instant} ${OUTSIDE_WINDOW}` : instant;
+}
+
+/** How long before `now` a note was written, in whole hours or, past two days, whole days. */
+export function noteAge(updateTime: string, now: Date): string {
+  const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(updateTime)) / 3_600_000));
+  if (!Number.isFinite(hours)) return "age unknown";
+  if (hours < 1) return "less than an hour before this run";
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} before this run`;
+  return `${Math.floor(hours / 24)} days before this run`;
+}
 
 /** Spans shown per trace; a longer trace says how many were left out. */
 export const TRACE_SPAN_CAP = 200;
@@ -41,8 +60,12 @@ function durationMs(span: SpanRow): string {
   return Number.isFinite(ms) ? `${Math.round(ms)}ms` : "?";
 }
 
-/** One trace as an indented span tree: status, timing, model and errors per span. */
-export function formatTraceDetail(data: unknown): string {
+/**
+ * One trace as an indented span tree: status, timing, model and errors per span.
+ * Its start is in UTC and, given the run's window, says whether it lies inside it:
+ * a trace read by id may come from any time.
+ */
+export function formatTraceDetail(data: unknown, window?: LookbackWindow): string {
   const body = (data ?? {}) as {
     trace_id?: string;
     name?: string;
@@ -54,8 +77,12 @@ export function formatTraceDetail(data: unknown): string {
     spans?: SpanRow[];
   };
   const spans = Array.isArray(body.spans) ? body.spans : [];
+  const started = utcInstant(body.trace_start_time);
+  const placed = window ? inWindow(started, window) : null;
+  const where =
+    placed === null ? "" : placed ? " (inside this run's window)" : ` ${OUTSIDE_WINDOW}`;
   const lines = [
-    `Trace ${body.trace_id} — ${body.name || "(unnamed)"} | started ${body.trace_start_time ?? "?"}` +
+    `Trace ${body.trace_id} — ${body.name || "(unnamed)"} | started ${started}${where}` +
       ` | session ${body.session_id ?? "none"} | user ${body.user_id ?? "none"} | ${spans.length} spans`,
   ];
   if (body.input) lines.push(`Input: ${clip(body.input, SPAN_TEXT_CHARS)}`);
