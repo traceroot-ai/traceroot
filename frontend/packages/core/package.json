@@ -62,6 +62,10 @@
       "types": "./src/ee/signals/index.ts",
       "default": "./src/ee/signals/index.ts"
     },
+    "./signal-webhook": {
+      "types": "./src/lib/signal-webhook/index.ts",
+      "default": "./src/lib/signal-webhook/index.ts"
+    },
     "./email": {
       "types": "./src/lib/email/index.ts",
       "default": "./src/lib/email/index.ts"

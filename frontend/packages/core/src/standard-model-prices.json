@@ -420,7 +420,7 @@
   {
     "id": "tr-gpt-6-cyber",
     "modelName": "gpt-6-cyber",
-    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-cyber)$",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6-cyber)$",
     "provider": "openai",
     "prices": {
       "input": 0.00002,
