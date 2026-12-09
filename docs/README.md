@@ -92,7 +92,7 @@ search/Assistant, Markdown export and canonical/sitemap behavior.
 
 ## Integration Documentation Template
 
-New and updated framework/provider integration pages under `docs/integrations/` should follow a standard structure with eight sections in order:
+New and updated framework/provider integration pages under `docs/integrations/` should follow a standard structure. Start with an opening paragraph of 50–80 words that says what traceroot records for the framework, which SDK languages the page covers, that cost needs a model in the pricing table, that tracing is built on OpenTelemetry, and that traceroot runs on Cloud (free plan) or self-hosted. Then use these sections in order:
 
 1. **Install (`## Install`)**:
    Provide installation commands (`pip install` and/or `npm install`) for each supported language, explicitly naming `traceroot` or `@traceroot-ai/traceroot`, any required pip extras, and the underlying framework or provider package.
@@ -109,15 +109,24 @@ New and updated framework/provider integration pages under `docs/integrations/` 
    - Via the CLI with `traceroot traces list`.
 
 5. **What gets captured (`## What gets captured`)**:
-   A table listing attributes captured on spans (e.g. Model, Messages, Response, Tool calls, Tokens, Latency).
+   A table with one row per span type (Agent, LLM, Tool, Span) listing what each records, such as model, messages, tool arguments and results, and token counts. List only attributes the instrumentation actually emits, and note that every span records its duration.
 
 6. **Limitations (`## Limitations`)**:
    Document known caveats, required extras, or state "None known."
 
-7. **Run the example (`## Run the example`)**:
+7. **Troubleshooting (`## Troubleshooting`)**:
+   Two or three real pitfalls as `###` subsections, taken from the page, the SDK docs or the SDK code.
+
+8. **Run the example (`## Run the example`)**:
    Link to the runnable sample in `examples/`.
 
-8. **Next steps (`## Next steps`)**:
+9. **FAQ (`## FAQ`)**:
+   Three questions in an `AccordionGroup`, each answer 40–80 words: whether tracing is OpenTelemetry-based, how token cost is calculated, and the free plan versus self-hosting.
+
+10. **Related guides (`## Related guides`)**:
+   Two or three links to existing blog posts and `https://traceroot.ai/pricing`.
+
+11. **Next steps (`## Next steps`)**:
    Provide at least two internal documentation links (such as the SDK reference and cost tracking).
 
 Coding agent pages link the plugin repository in Run the example. Tool and API pages have no example project and leave out Run the example.

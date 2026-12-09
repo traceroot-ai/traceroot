@@ -49,11 +49,13 @@ function evalSpan(
  *     └─ scorer span
  *
  * Built from the actual result + scores only (no fabricated sub-spans). This is a
- * clearly-LABELED fallback, used only when a result emitted no real trace; a result
- * with a real ingested trace opens that real trace directly instead.
+ * clearly-LABELED fallback, used when a result emitted no trace or the trace it
+ * reported can't be found; a result whose trace is available opens that real trace
+ * directly instead. Always under the synthetic id `eval-<resultId>`, never the real
+ * trace id, so nothing reads it as (or mixes it with) the real trace.
  */
 export function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
-  const id = result.traceId || `eval-${result.id}`;
+  const id = `eval-${result.id}`;
   const failed = Boolean(result.taskError);
   const rootStatus = (failed ? "ERROR" : "OK") as SpanStatus;
 

@@ -220,7 +220,7 @@ describe("CompareRunsView — export", () => {
       view({
         q: "ticket 1",
         filters: [{ kind: "improved", scorer: "quality", runId: CANDIDATE_RUN.id }],
-        sort: { kind: "dataset" },
+        sort: { kind: "baseline" },
       }),
     );
     const file = await exportAs("JSON");
@@ -233,7 +233,7 @@ describe("CompareRunsView — export", () => {
       baseline: { runId: "run-1", label: BASELINE_LABEL },
       search: "ticket 1",
       filters: [{ kind: "improved", label: "Improved · quality · #2" }],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
       counts: { matching: 3, total: 12, inAllRuns: 10 },
       truncatedRuns: [],
     });

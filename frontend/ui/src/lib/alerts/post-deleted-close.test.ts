@@ -21,7 +21,12 @@ vi.mock("@traceroot/slack", () => ({
   createSlackClient,
   buildAlertClosedBlocks,
 }));
-vi.mock("@traceroot/core", () => ({ decryptKey }));
+const { sendEmail } = vi.hoisted(() => ({ sendEmail: vi.fn() }));
+vi.mock("@traceroot/core/smtp", () => ({ sendEmail }));
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
+  decryptKey,
+}));
 
 import { postDeletedAlertClose } from "./post-deleted-close";
 
@@ -32,6 +37,7 @@ beforeEach(() => {
     ok: true,
     target: { channelId: "C_ALERTS", encryptedBotToken: "enc-token" },
   });
+  sendEmail.mockReset().mockResolvedValue(true);
   postMessage.mockReset().mockResolvedValue({ ok: true });
   createSlackClient.mockClear();
   buildAlertClosedBlocks.mockClear();
@@ -45,6 +51,21 @@ afterEach(() => {
 });
 
 describe("postDeletedAlertClose", () => {
+  it("closes an email-only incident with a working link to the project alerts list", async () => {
+    await postDeletedAlertClose({ ...close, targets: { email: "oncall@example.com" } });
+    expect(postMessage).not.toHaveBeenCalled();
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.to).toEqual(["oncall@example.com"]);
+    expect(mail.text).toContain("/projects/p1/alerts");
+    expect(mail.text).not.toContain("/alerts/alert-1");
+  });
+
+  it("does not send a close into a replacement Slack channel", async () => {
+    await postDeletedAlertClose({ ...close, targets: { slack: "C_OLD" } });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   it("posts the deleted close to the rule's channel with one short try", async () => {
     await postDeletedAlertClose(close);
 

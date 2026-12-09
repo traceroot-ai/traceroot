@@ -38,6 +38,14 @@ export function formatMetricDelta(delta: number, format: MetricFormat): string {
   return format.kind === "proportion" ? `${sign}${shown} pp` : `${sign}${shown}`;
 }
 
+/** `formatMetricDelta` for a change known to be one: where that rounds to nothing, less than
+ *  the smallest change it shows, e.g. "+<0.1 pp". */
+export function formatMetricChange(delta: number, format: MetricFormat): string {
+  const shown = formatMetricDelta(delta, format);
+  if (/^[+−]/.test(shown)) return shown;
+  return `${delta > 0 ? "+" : "−"}<${format.kind === "proportion" ? "0.1 pp" : "0.01"}`;
+}
+
 /** A latency, as durations read elsewhere in the app: 840 → "840ms", 2100 → "2.1s",
  *  65000 → "1m 5s". */
 export const formatMs = (n: number) => formatDuration(n);

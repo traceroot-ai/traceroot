@@ -29,7 +29,7 @@ export interface CaseFilter {
   runId: string | "any";
 }
 
-export type CaseSort = { kind: "dataset" } | { kind: "regression"; scorer: string; runId: string };
+export type CaseSort = { kind: "baseline" } | { kind: "regression"; scorer: string; runId: string };
 
 /** The table's search, filters and sort. */
 export interface CaseAnalysis {
@@ -46,9 +46,9 @@ export const FILTER_LABEL: Record<FilterKind, string> = {
   unmatched: "Unmatched",
 };
 
-export const DATASET_ORDER: CaseSort = { kind: "dataset" };
+export const BASELINE_ORDER: CaseSort = { kind: "baseline" };
 
-export const NO_ANALYSIS: CaseAnalysis = { q: "", filters: [], sort: DATASET_ORDER };
+export const NO_ANALYSIS: CaseAnalysis = { q: "", filters: [], sort: BASELINE_ORDER };
 
 /** Whether the search or a filter narrows the cases (a sort only reorders them). */
 export const isFiltering = ({ q, filters }: CaseAnalysis) => q.trim() !== "" || filters.length > 0;
@@ -120,7 +120,7 @@ export function pruneForRuns(
   const { sort } = analysis;
   const keptSort =
     sort.kind === "regression" && !(isCandidate(sort.runId) && moves(sort.scorer, sort.runId))
-      ? DATASET_ORDER
+      ? BASELINE_ORDER
       : sort;
   return filters.length === analysis.filters.length && keptSort === sort
     ? analysis
@@ -232,9 +232,8 @@ export function hasDirection(
     (pair) => pair?.comparison.scorers.filter((s) => s.name === column.name) ?? [],
   );
   if (compared.length === 0) return directed(column);
-  // A pair's totals take their kind of value from the first case it compared, so a scorer
-  // that recorded labels there can still have later cases that moved with a direction: the
-  // ones the comparison gave a change.
+  // A pair that recorded both numbers and labels for the scorer reads as labels in its totals,
+  // but its numbers can still move with a direction: the cases the comparison gave a change.
   return (
     compared.some(directed) ||
     read.some((pair) =>
@@ -280,9 +279,9 @@ function sortCases(
   rows: CaseRow[],
   sort: CaseSort,
 ): CaseRow[] {
-  if (sort.kind === "dataset") return rows;
+  if (sort.kind === "baseline") return rows;
   const size = new Map(rows.map((row) => [row, regressionSize(pairs, row, sort)]));
-  // Worst first; the sort is stable, so ties keep dataset order, and cases the pair
+  // Worst first; the sort is stable, so ties keep the baseline's order, and cases the pair
   // didn't compare go last.
   return [...rows].sort((a, b) => {
     const x = size.get(a) ?? null;
@@ -292,7 +291,7 @@ function sortCases(
   });
 }
 
-/** The cases the search and every filter pick, in the sort's order (dataset order by
+/** The cases the search and every filter pick, in the sort's order (the baseline's order by
  *  default). They are the comparison's own rows, so each keeps every run's values. */
 export function selectCases(
   model: CompareModel,

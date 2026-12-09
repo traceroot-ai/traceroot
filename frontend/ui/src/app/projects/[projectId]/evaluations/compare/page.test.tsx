@@ -99,7 +99,7 @@ describe("CompareRunsPage — run selection in the URL", () => {
       f: "errors:any:any",
       sort: "regression:quality:c",
     });
-    props().onChangeRuns(["a", "b"], "b", { q: "", filters: [], sort: { kind: "dataset" } });
+    props().onChangeRuns(["a", "b"], "b", { q: "", filters: [], sort: { kind: "baseline" } });
     expect(now()).toEqual({ runs: "a,b", baseline: "b" });
   });
 });
@@ -174,7 +174,7 @@ describe("CompareRunsPage — the table's search, filters and sort in the URL", 
     "&case=id:tc_1&pair=a,b";
   const REGRESSED = { kind: "regressed", scorer: "quality", runId: "b" } as const;
   const ERRORS = { kind: "errors", scorer: null, runId: "any" } as const;
-  const DATASET = { kind: "dataset" } as const;
+  const DATASET = { kind: "baseline" } as const;
 
   it("hands the view the search, filters and sort the URL names", () => {
     mount(FULL);
@@ -272,7 +272,7 @@ describe("CompareRunsPage — writes that follow each other before a render", ()
     mount("runs=a,b,c&baseline=a");
     const { onChangeBaseline, onChangeAnalysis } = props();
     onChangeBaseline("b");
-    onChangeAnalysis?.({ q: "refund", filters: [], sort: { kind: "dataset" } });
+    onChangeAnalysis?.({ q: "refund", filters: [], sort: { kind: "baseline" } });
     expect(now()).toEqual({ runs: "a,b,c", baseline: "b", q: "refund" });
   });
 });
@@ -285,7 +285,7 @@ describe("CompareRunsPage — back and forward", () => {
 
   it("restores what each history entry held", async () => {
     const { rerender } = mount("runs=a,b,c&baseline=a");
-    props().onChangeAnalysis?.({ q: "refund", filters: [], sort: { kind: "dataset" } });
+    props().onChangeAnalysis?.({ q: "refund", filters: [], sort: { kind: "baseline" } });
     props().onChangeBaseline("b");
     rerenderAt(rerender);
     expect(props().baselineId).toBe("b");

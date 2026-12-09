@@ -219,7 +219,10 @@ class TestQuietWindowFromInsertTime:
         ch = SpanRows(_span("root", version=received, inserted=now, end=received))
         pubsub = QueuedPubSub(_late_batch())
 
-        events = _stream(client, ch, pubsub, quiet_seconds=0.2)
+        # Pin the router's clock to the insert time so request latency can't use up the window.
+        with patch("rest.routers.live.datetime") as clock:
+            clock.now.return_value = now.replace(tzinfo=UTC)
+            events = _stream(client, ch, pubsub, quiet_seconds=0.2)
 
         assert events == ["event: spans", "event: trace_complete"]
         assert pubsub.get_message_calls > 0

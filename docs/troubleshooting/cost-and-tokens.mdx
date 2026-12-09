@@ -1,0 +1,107 @@
+---
+title: "Troubleshoot cost and token counts"
+sidebarTitle: Cost and tokens
+description: Fix LLM spans that show tokens but no cost, custom or routed models without a price, missing token counts, and costs that look doubled.
+---
+
+traceroot prices a span when its model ID matches an entry in the pricing table, or when you report the cost yourself. [Cost Tracking](/tracing/cost-tracking) explains the full rules; this page starts from what you see.
+
+## A span has tokens but no cost
+
+**Cause:** the model ID on the span matched no entry in traceroot's pricing table. The span keeps its token counts and has no calculated cost. Matching uses the model ID pattern alone, whichever provider or integration sent the span, and covers the model families listed under [Pricing coverage](/tracing/cost-tracking#pricing-coverage). Families without pricing entries include Mistral, Groq-hosted models, Amazon Nova and Titan, and Meta Llama.
+
+**Fix:**
+
+1. Open the span and check the exact model ID it reports. A provider prefix, a deployment name or a fine-tune ID can stop a match.
+2. If you know what the call cost, [report it directly](/tracing/cost-tracking#report-cost-directly) on that span with `cost=` in Python or `cost:` in TypeScript. This needs the Python SDK `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+3. If a public model is missing from the table, [open an issue](https://github.com/traceroot-ai/traceroot/issues). The table lives in [`standard-model-prices.json`](https://github.com/traceroot-ai/traceroot/blob/main/frontend/packages/core/src/standard-model-prices.json).
+
+## A custom, fine-tuned or self-hosted model has no cost
+
+**Cause:** these models have no entry in the pricing table, so traceroot cannot calculate a price for them.
+
+**Fix:** work out the price from your own rate and report it with the usage on the span that made the call:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import update_current_span
+
+    update_current_span(
+        model="my-self-hosted-model",
+        usage={"input_tokens": 10, "output_tokens": 20},
+        cost=0.0123,  # USD
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { updateCurrentSpan } from '@traceroot-ai/traceroot';
+
+    updateCurrentSpan({
+      model: 'my-self-hosted-model',
+      usage: { input: 10, output: 20 },
+      cost: 0.0123, // USD
+    });
+    ```
+  </Tab>
+</Tabs>
+
+A cost of `0` is accepted and sets the span's cost to zero.
+
+## A model called through a router or gateway has no cost
+
+**Cause:** routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. An ID the table doesn't know, or a gateway alias, gets tokens without a cost.
+
+**Fix:** check the model ID the span reports against [Pricing coverage](/tracing/cost-tracking#pricing-coverage). For OpenRouter, supported `openai/...`, `anthropic/...` and `google/...` IDs are priced; see [OpenRouter](/integrations/openrouter). Otherwise report the cost directly. A gateway that returns what it billed is the best source for that number.
+
+## A span has no token counts
+
+**Cause:** when an LLM span carries no token counts, traceroot estimates them from its text: with tiktoken for OpenAI and unknown models, and at about four characters per token for Claude models. Estimation is skipped in some cases, so a span can end up with no counts. Common reasons:
+
+- The span has no model name. Usage is only counted on a span that has one. Plain OpenTelemetry spans can carry it in `llm.model_name` or `gen_ai.request.model`.
+- The span's usage only has cache or reasoning counts. Usage needs input or output tokens to be used.
+- The span is not a completion call. Embedding spans, and agent or chain spans that wrap LLM calls, are never estimated, because their text would be counted twice or is not generated text.
+- The call failed without a response.
+
+**Fix:** for your own model calls, set the model and usage with [Manual Token Reporting](/tracing/cost-tracking#manual-token-reporting). The usage keys differ by language: `input_tokens` and `output_tokens` in Python, `input` and `output` in TypeScript.
+
+## Reported usage was ignored
+
+**Cause:** one of two things:
+
+- The usage you reported has only cache or reasoning counts. Usage without an input or output count is ignored.
+- The span already had token counts from an instrumentation library, and the usage you reported conflicted with them or could not be combined.
+
+In both cases traceroot writes a `traceroot.ignored_usage` entry in the span's metadata with the fields it did not use and a reason, such as `usage_totals_conflict` or `input_convention_unknown`.
+
+**Fix:** include `input_tokens` or `output_tokens` (Python), or `input` or `output` (TypeScript), in the usage you report. For a conflict, read the reason in [Reported usage that was not used](/tracing/cost-tracking#reported-usage-that-was-not-used). Where you can, report all of a span's counts through one channel, either the instrumentation library or `update_current_span`.
+
+## Cached tokens look double-priced or missing
+
+**Cause:** providers count prompt tokens two ways. Gross input includes cached tokens, as OpenAI's `prompt_tokens` does; net input excludes them, as Anthropic's `input_tokens` does. traceroot can't tell them apart from the counts alone, and reads input as including cache unless the span says otherwise.
+
+**Fix:** on spans from your own tracer whose input count excludes cache, set the span attribute `traceroot.llm.usage.input_is_net` to `true`. Don't set it on spans whose counts come from `update_current_span` or `updateCurrentSpan`. See [Input that includes or excludes cache](/tracing/cost-tracking#input-that-includes-or-excludes-cache).
+
+## The trace total looks doubled
+
+**Cause:** a cost was reported on a parent span whose child spans are also priced, so the same spend is counted twice.
+
+**Fix:** report each cost on the span that made the call, and leave the parent without a cost. The trace total adds up its spans.
+
+## The cost breakdown is missing on a span
+
+**Cause:** the per-category breakdown, such as input and output cost, is shown only when it matches the computed price. A reported cost that differs hides it for that span and its trace. This is expected.
+
+**Fix:** none needed. The span still shows the cost you reported.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    How tokens are counted and models are priced.
+  </Card>
+  <Card title="Tracing" icon="wrench" href="/troubleshooting/tracing">
+    Traces or spans that never show up.
+  </Card>
+</CardGroup>
