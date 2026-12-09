@@ -7,6 +7,7 @@ describe("formatCaseCost", () => {
   });
 
   it("keeps four decimals at and above one cent", () => {
+    expect(formatCaseCost(0.01)).toBe("$0.0100");
     expect(formatCaseCost(0.0123)).toBe("$0.0123");
     expect(formatCaseCost(1.5)).toBe("$1.5000");
   });
