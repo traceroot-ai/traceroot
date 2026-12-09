@@ -24,6 +24,7 @@ from rest.schemas.detectors import (
 from rest.services.detector_reader import DETECTOR_ROWS, detector_rows
 from rest.services.trace_reader import _evaluation_exclusion, customer_traffic_only
 from rest.sql_utils import escape_ilike, to_utc_naive
+from worker.detector_tasks import enqueue_detector_backfill
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,23 @@ class DetectorRunPayload(BaseModel):
     source: RowSource = "detector"
     # Optional worker epoch-ms time for the row; see _maybe_stamp_timestamp.
     timestamp_ms: int | None = Field(default=None, alias="timestampMs")
+
+
+# Upper bound on one backfill request. The UI applies the same cap when it
+# collects the range, so this only refuses a caller that bypassed the UI. It
+# also keeps one request from queueing an unbounded number of paid eval runs.
+MAX_BACKFILL_TRACES = 200
+
+
+class DetectorBackfillPayload(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    project_id: str = Field(alias="projectId")
+    detector_id: str = Field(alias="detectorId")
+    trace_ids: list[str] = Field(alias="traceIds", min_length=1, max_length=MAX_BACKFILL_TRACES)
+    # Idempotency handle: replaying the same batch adds no jobs (see
+    # worker.detector_tasks.enqueue_detector_backfill).
+    batch_id: str | None = Field(default=None, alias="batchId")
 
 
 class DetectorFindingPayload(BaseModel):
@@ -197,6 +215,31 @@ async def write_detector_run(body: DetectorRunPayload):
         parameters=params,
     )
     return {"ok": True}
+
+
+@router.post("/detector-runs/backfill", dependencies=[Depends(verify_internal_secret)])
+async def enqueue_detector_run_backfill(body: DetectorBackfillPayload):
+    """Queue one detector over a bounded set of existing traces.
+
+    The set is chosen by the caller, normally the Next.js route after it resolves
+    a date range through the trace list. Eligibility (trigger conditions,
+    sampling, customer traffic) is re-applied here, so the queued subset matches
+    what ingest would have queued for the same traces.
+
+    Returns 404 when the detector is not enabled in the project, which is the
+    one failure worth telling the caller about: every other reason a trace is
+    skipped is a normal outcome and only reduces ``queued``.
+    """
+    try:
+        queued = enqueue_detector_backfill(
+            body.project_id,
+            body.detector_id,
+            body.trace_ids,
+            body.batch_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True, "queued": queued}
 
 
 @router.post("/detector-findings", dependencies=[Depends(verify_internal_secret)])
