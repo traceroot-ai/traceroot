@@ -25,8 +25,10 @@ on:
         required: false
 
 concurrency:
-  group: docker-images-${{ github.ref }}
-  cancel-in-progress: true
+  # A promote run updates production one service at a time, so another run must
+  # not cancel it halfway through. Builds still cancel superseded builds.
+  group: docker-images-${{ inputs.action == 'promote' && format('promote-{0}', inputs.sha) || github.ref }}
+  cancel-in-progress: ${{ inputs.action == 'build' }}
 
 permissions:
   contents: read
@@ -141,7 +143,7 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
         run: |
-          if [ -z "$SHA" ]; then
+          if ! [[ "$SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
             echo "::error::Promote needs the sha of a commit that was built and verified on staging."
             exit 1
           fi
@@ -158,7 +160,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - name: Copy the staging manifest to production
+      - name: Copy the verified staging manifest to production
         env:
           SHA: ${{ inputs.sha }}
           SERVICE: ${{ matrix.service }}
@@ -168,6 +170,8 @@ jobs:
           source="${ECR_REGISTRY}/traceroot-staging-${SERVICE}:sha-${short_sha}"
           target="${ECR_REGISTRY}/traceroot-production-${SERVICE}:sha-${short_sha}"
 
+          # The staging tag carries this commit's sha and exists only after its
+          # build pushed, so this also fails when that build never succeeded.
           digest=$(docker buildx imagetools inspect "$source" --format '{{json .Manifest.Digest}}' | tr -d '"')
           docker buildx imagetools create -t "$target" "${source}@${digest}"
 

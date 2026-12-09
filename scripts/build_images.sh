@@ -49,10 +49,10 @@ if ! gh auth status &> /dev/null; then
 fi
 
 if [ "$MODE" = "--promote" ]; then
-  SHA=${2:-}
-  if [ -z "$SHA" ]; then
+  if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
     usage
   fi
+  SHA=$2
 
   REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
   echo "Promoting the staging images for $SHA to production."
@@ -65,10 +65,10 @@ if [ "$MODE" = "--promote" ]; then
   exit 0
 fi
 
-BRANCH=${MODE:-}
-if [ -z "$BRANCH" ]; then
+if [ "$#" -ne 1 ] || [ -z "${MODE:-}" ]; then
   usage
 fi
+BRANCH=$MODE
 
 # --ref both runs and checks out BRANCH, so the sha tag matches the code in the
 # image. Do not dispatch from one ref while building another: that tags the
