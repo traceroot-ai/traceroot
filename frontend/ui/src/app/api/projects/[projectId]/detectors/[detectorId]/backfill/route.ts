@@ -10,6 +10,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { env } from "@/env";
+import { withWorkspaceRateLimit } from "@/lib/workspace-rate-limit";
 
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = env.INTERNAL_API_SECRET || "";
@@ -23,7 +24,12 @@ const backfillSchema = z.object({
   traceIds: z.array(z.string().trim().min(1).max(256)).min(1).max(MAX_BACKFILL_TRACES),
   // Idempotency key for one user action. Replaying the same request adds no
   // jobs, so a retried fetch cannot enqueue a second paid batch.
-  batchId: z.string().trim().min(1).max(64),
+  batchId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/, "batchId must be URL-safe"),
 });
 
 type RouteParams = { params: Promise<{ projectId: string; detectorId: string }> };
@@ -57,35 +63,40 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     );
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${BACKEND_URL}/api/v1/internal/detector-runs/backfill`, {
-      method: "POST",
-      headers: {
-        "X-Internal-Secret": INTERNAL_API_SECRET,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        projectId,
-        detectorId,
-        traceIds: body.data.traceIds,
-        batchId: body.data.batchId,
-      }),
-    });
-  } catch (err) {
-    console.error("[detector backfill] fetch error:", err);
-    return errorResponse("Failed to reach backend", 502);
-  }
+  // Backfill queues up to 200 paid evaluations per request. Charge it to the
+  // workspace write budget so a member cannot loop fresh batch ids and generate
+  // unbounded inference cost.
+  return withWorkspaceRateLimit(accessResult.project.workspaceId, async () => {
+    let response: Response;
+    try {
+      response = await fetch(`${BACKEND_URL}/api/v1/internal/detector-runs/backfill`, {
+        method: "POST",
+        headers: {
+          "X-Internal-Secret": INTERNAL_API_SECRET,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId,
+          detectorId,
+          traceIds: body.data.traceIds,
+          batchId: body.data.batchId,
+        }),
+      });
+    } catch (err) {
+      console.error("[detector backfill] fetch error:", err);
+      return errorResponse("Failed to reach backend", 502);
+    }
 
-  if (!response.ok) {
-    // The backend's only 404 is "detector not enabled", which the UI shows as a
-    // stale-page message rather than a generic failure.
-    if (response.status === 404) return errorResponse("Detector not found", 404);
-    return errorResponse("Backfill failed", 502);
-  }
+    if (!response.ok) {
+      // The backend's only 404 is "detector not enabled", which the UI shows as
+      // a stale-page message rather than a generic failure.
+      if (response.status === 404) return errorResponse("Detector not found", 404);
+      return errorResponse("Backfill failed", 502);
+    }
 
-  const data = (await response.json()) as { queued?: unknown };
-  return successResponse({ queued: typeof data.queued === "number" ? data.queued : 0 });
+    const data = (await response.json()) as { queued?: unknown };
+    return successResponse({ queued: typeof data.queued === "number" ? data.queued : 0 });
+  });
 }
 
 export const POST = withImpersonationPolicy(handlePOST);

@@ -80,6 +80,13 @@ def test_empty_trace_list_is_rejected(client, enqueue_spy):
     assert response.status_code == 422
 
 
+def test_unusable_batch_id_is_rejected(client, enqueue_spy):
+    response = client.post(ENDPOINT, json=_body(batchId="bad:id"))
+
+    assert response.status_code == 422
+    assert enqueue_spy == {}
+
+
 def test_oversized_trace_id_is_rejected(client, enqueue_spy):
     response = client.post(ENDPOINT, json=_body(traceIds=["t" * 257]))
 

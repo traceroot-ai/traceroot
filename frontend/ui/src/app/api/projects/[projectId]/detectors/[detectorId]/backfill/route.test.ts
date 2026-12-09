@@ -27,6 +27,11 @@ vi.mock("@/lib/auth-helpers", () => ({
 
 vi.mock("@/env", () => ({ env: { INTERNAL_API_SECRET: "test-secret" } }));
 
+const workspaceRateLimitMock = vi.fn();
+vi.mock("@/lib/workspace-rate-limit", () => ({
+  withWorkspaceRateLimit: (...args: unknown[]) => workspaceRateLimitMock(...args),
+}));
+
 import { POST } from "./route";
 
 const fetchMock = vi.fn();
@@ -49,6 +54,8 @@ beforeEach(() => {
   requireAuthMock.mockReset();
   requireProjectAccessMock.mockReset();
   fetchMock.mockReset();
+  workspaceRateLimitMock.mockReset();
+  workspaceRateLimitMock.mockImplementation((_id: unknown, op: () => unknown) => op());
   requireAuthMock.mockResolvedValue({ user: { id: "user-1" } });
   requireProjectAccessMock.mockResolvedValue({
     project: { id: "proj-1", workspaceId: "ws-1", name: "p" },
@@ -65,6 +72,7 @@ describe("POST detector backfill", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ queued: 2 });
+    expect(workspaceRateLimitMock).toHaveBeenCalledWith("ws-1", expect.any(Function));
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:8000/api/v1/internal/detector-runs/backfill");
     expect(init.method).toBe("POST");
@@ -99,6 +107,13 @@ describe("POST detector backfill", () => {
 
   it("rejects an empty id list", async () => {
     const res = await POST(makeRequest({ traceIds: [], batchId: "b1" }), makeParams());
+
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a batch id BullMQ cannot use as a job id", async () => {
+    const res = await POST(makeRequest({ traceIds: ["t1"], batchId: "bad:id" }), makeParams());
 
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();

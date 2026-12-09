@@ -132,7 +132,7 @@ class DetectorBackfillPayload(BaseModel):
     # Idempotency handle: replaying the same batch adds no jobs (see
     # worker.detector_tasks.enqueue_detector_backfill). Required so a retried
     # request cannot enqueue a second paid batch.
-    batch_id: str = Field(alias="batchId", min_length=1, max_length=64)
+    batch_id: str = Field(alias="batchId", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class DetectorFindingPayload(BaseModel):
