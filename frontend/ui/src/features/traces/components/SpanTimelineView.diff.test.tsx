@@ -135,6 +135,14 @@ describe("SpanTimelineView in diff mode", () => {
     expect(bar(plan, "ghost")!.getAttribute("title")).toBe("Baseline: 200ms");
   });
 
+  it("says the baseline's duration is unknown for a span of it that never arrived", () => {
+    const nodes = NODES.map((n) =>
+      n.state === "matched" ? { ...n, baseline: { ...n.baseline, pending: true } } : n,
+    );
+    const { row, bar } = renderTimeline({ diff: { baseline: BASELINE, nodes, measured: true } });
+    expect(bar(row(1), "ghost")!.getAttribute("title")).toBe("Baseline: —");
+  });
+
   it("draws a span only the baseline has as a ghost alone, and one only this trace has as a bar alone", () => {
     const { row, bar } = renderTimeline();
     const search = row(2);
