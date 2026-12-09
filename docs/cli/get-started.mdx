@@ -172,6 +172,16 @@ The `sql` commands are documented in [Read-only SQL](/cli/sql).
 | `detectors get <id>` | Get one detector's full configuration for the key's project. |
 | `findings list` | List recent detector findings for the caller's project (newest first). |
 | `findings get <finding-id>` | Get a single finding by id for the key's project. |
+| `loops list` | List the Loops in the caller's project (oldest first) with its capacity. |
+| `loops get <id>` | Get one Loop of the caller's project with its instructions. |
+| `loops runs list <loop-id>` | List a Loop's runs (newest first). |
+| `loops runs get <loop-id> <run-id>` | Get one run of a Loop of the caller's project. |
+| `loops memory` | List the memory notes the project's Loops share (newest first). |
+| `loops create` | Create a Loop in a project the authenticated user can write to (MEMBER or higher). |
+| `loops update <id>` | Edit a Loop; fields left out are untouched. |
+| `loops status <id>` | Pause or resume a Loop; setting the status it already has changes nothing. |
+| `loops run <id>` | Queue a run of a Loop now. |
+| `loops delete <id>` | Delete a Loop and its runs; its hidden detector and signals stay. |
 | `alerts list` | List the alerts in the caller's project (oldest first) with its capacity. |
 | `alerts get <id>` | Get one alert with its full rule for the caller's project. |
 | `alerts create` | Create a threshold alert in a project the authenticated user can write to. |
