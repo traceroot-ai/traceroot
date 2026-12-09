@@ -1,6 +1,7 @@
 ---
-title: Git Context
-description: Correlate every span back to its source file, line, and commit
+title: "Link LLM Traces to Git Commits & Source Code"
+sidebarTitle: Git Context
+description: "Attach repository, commit SHA or branch, and source file and line to AI agent traces, so the trace viewer can show the code behind each observed span."
 ---
 
 traceroot automatically captures the git repository, commit, and the exact source file and line number for each instrumented function. This powers the **Show Code** feature in the trace viewer and enables the traceroot Agent to jump directly from a failing trace to the relevant code.

@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { cn } from "@/lib/utils";
 import { isStaff } from "@/lib/support/policy";
 import { SUPPORT_ACTIVE_KEY, SUPPORT_RETURN_KEY } from "./exit";

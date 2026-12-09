@@ -454,7 +454,7 @@ describe("CompareRunsView — runs with fewer results than cases", () => {
   it("folds several short runs into one line, with each run's reason on hover", async () => {
     // #1 and #2 each declared 12 cases and reported 11.
     mountDeclaring((b) => ({ caseCount: 12, resultsTruncated: b.results.length < 12 }));
-    const line = screen.getByText("2 runs are missing cases");
+    const line = screen.getByText("2 runs have cases left out");
     expect(screen.queryByText("#2 reported 11 of 12 cases.")).toBeNull();
     fireEvent.focus(line);
     const tip = within(await screen.findByRole("tooltip"));
@@ -481,7 +481,7 @@ describe("CompareRunsView — runs with fewer results than cases", () => {
         empty("run-b", "ev2", "support-routing", "05"),
         empty("run-c", "ev3", "support-routing (2)", "06"),
       ]);
-      fireEvent.focus(screen.getByText("2 runs are missing cases"));
+      fireEvent.focus(screen.getByText("2 runs have cases left out"));
       const tip = within(await screen.findByRole("tooltip"));
       expect(tip.getByText("support-routing (2) #1 has no results.")).toBeTruthy();
       expect(tip.getByText("support-routing (3) #1 has no results.")).toBeTruthy();

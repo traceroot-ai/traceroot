@@ -21,4 +21,5 @@ await client.chat.completions.create({
   model: 'gpt-4o',
   messages: [{ role: 'user', content: 'Hello' }],
 });
+await TraceRoot.shutdown();
 // [end:tracing-cost-tracking-typescript]

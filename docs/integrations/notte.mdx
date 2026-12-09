@@ -1,0 +1,173 @@
+---
+title: "Trace Notte Browser Sessions & Tool Costs"
+sidebarTitle: Notte
+description: "Record each Notte cloud browser session as a tool span in your agent traces, with the URL, scraped page, session duration, and an estimated hourly cost."
+---
+
+Record what each [Notte](https://www.notte.cc) cloud browser session costs next to your LLM spend. Every session becomes one tool span with its URL, the scraped page, duration and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+<Note>
+  traceroot does not auto-instrument Notte. You trace the session with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
+</Note>
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot notte-sdk
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot notte-sdk
+    ```
+  </Tab>
+</Tabs>
+
+Reporting a cost requires `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## Set up
+
+Initialize traceroot once at startup. No integration flag is needed: the `observe` wrapper in the next step traces the session.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+
+    traceroot.initialize()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize();
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Notte bills cloud browser sessions by the hour and returns no per-session price, so you estimate the cost from the session's length. To record it:
+
+1. Wrap the session in a function traced as a tool span (`type="tool"`).
+2. Time the session from start to stop.
+3. Multiply the hours by the hourly rate and report it with `update_current_span(cost=...)` (`updateCurrentSpan` in TypeScript) before the span closes. A `finally` block reports it even when the session fails.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import time
+
+    from notte_sdk import NotteClient
+    from traceroot import observe, update_current_span
+
+    PRICE_PER_HOUR = 0.01  # Notte's browser session rate
+
+    client = NotteClient()  # reads NOTTE_API_KEY
+
+    @observe(name="browse", type="tool")
+    def browse(url: str):
+        start = time.monotonic()
+        try:
+            with client.Session() as session:
+                session.execute(type="goto", url=url)
+                return session.scrape(only_main_content=True)
+        finally:
+            hours = (time.monotonic() - start) / 3600
+            update_current_span(cost=hours * PRICE_PER_HOUR)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { NotteClient } from 'notte-sdk';
+    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
+
+    const PRICE_PER_HOUR = 0.01; // Notte's browser session rate
+
+    const client = new NotteClient(); // reads NOTTE_API_KEY
+
+    async function browse(url: string) {
+      return observe({ name: 'browse', type: 'tool' }, async (u: string) => {
+        const start = performance.now();
+        const session = client.Session();
+        await session.start();
+        try {
+          await session.execute({ type: 'goto', url: u });
+          return await session.scrape();
+        } finally {
+          await session.stop();
+          const hours = (performance.now() - start) / 3_600_000;
+          updateCurrentSpan({ cost: hours * PRICE_PER_HOUR });
+        }
+      }, url);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Call `browse` from your agent like any other function. Its span nests under the span that called it, and its cost adds to that trace's total.
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a `browse` span, at the root or under your agent's span. Open it to see its cost; the trace's total cost includes it.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `browse`, one per Notte session | The URL (`input.value`), the scraped page content (`output.value`) and the cost you report: session hours × the hourly rate, in USD |
+
+The steps inside the session, such as `goto` and `scrape`, are not separate spans.
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
+
+## Limitations
+
+- The cost is an estimate: Notte rounds session time according to its own billing policy.
+- Residential proxy traffic and LLM tokens are billed separately and are not included.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+### Failed sessions have no cost
+
+Report the cost in a `finally` block, as the example does, so a session that raises an error is still priced.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate Notte costs by itself?">
+    No. traceroot does not instrument Notte, and Notte returns no per-session price. The example times each session from start to stop, multiplies the hours by the rate in `PRICE_PER_HOUR`, and reports the result on the session's tool span. Residential proxy traffic and LLM tokens Notte bills separately are not included.
+  </Accordion>
+  <Accordion title="How does the Notte cost count toward the trace total?">
+    The cost you report is stored on the Notte tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record Notte costs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Time used" icon="chart-line" href="/tracing/cost-tracking#time-used">
+    Report time used at your price per minute or hour
+  </Card>
+</CardGroup>
