@@ -709,6 +709,36 @@ describe("processTrace — backfill finding merge", () => {
     expect(mockWriteFinding.mock.calls[0][0].payload).toBe("[]");
   });
 
+  it("keeps the old entry when the eval fails before returning a result", async () => {
+    mockFetches(60_000, '{"span":1}\n');
+    mockPrisma.detector.findMany.mockResolvedValue([DETECTOR]);
+    mockRunDetection.mockResolvedValue({
+      identified: false,
+      summary: "provider down",
+      data: {},
+      error: "provider down",
+      inferenceCost: 0,
+      inferenceInputTokens: 12,
+      inferenceOutputTokens: 0,
+      inferenceSource: "system",
+      inferenceModel: "m",
+      inferenceProvider: "anthropic",
+    });
+    mockReadTraceFindings.mockResolvedValue([
+      {
+        finding_id: traceFindingId("p1", "t1"),
+        summary: "[Slow] found it",
+        payload: JSON.stringify([
+          { detectorId: "d1", detectorName: "Slow", summary: "found it", data: {} },
+        ]),
+      },
+    ]);
+
+    await processTrace("t1", "p1", ["d1"], undefined, true);
+
+    expect(mockWriteFinding).not.toHaveBeenCalled();
+  });
+
   it("does not retract when the requested detector is disabled before the job runs", async () => {
     mockFetches(60_000, '{"span":1}\n');
     mockPrisma.detector.findMany.mockResolvedValue([]);

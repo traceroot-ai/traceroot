@@ -206,7 +206,10 @@ function recordedInferenceUsage(usage: ScanUsage): boolean {
 }
 
 interface SingleDetectorOutcome {
+  detectorId: string;
   triggered: TriggeredResult | null;
+  /** A full pass completed without a provider/sandbox error. */
+  completedCleanly: boolean;
   /** null when the eval threw before pi-ai was called (cost/source unknown). */
   usage: ScanUsage | null;
 }
@@ -318,7 +321,7 @@ async function runSingleDetector(params: {
       usedInference: false,
       selfTraced,
     }).catch((err) => console.error("[Detector] Failed to write run:", err));
-    return { triggered: null, usage: null };
+    return { detectorId: detector.id, triggered: null, completedCleanly: false, usage: null };
   }
   const result = run.value;
 
@@ -349,7 +352,12 @@ async function runSingleDetector(params: {
       usedInference: recordedInferenceUsage(usage),
       selfTraced,
     }).catch((err) => console.error("[Detector] Failed to write run:", err));
-    return { triggered: null, usage };
+    return {
+      detectorId: detector.id,
+      triggered: null,
+      completedCleanly: !result.error,
+      usage,
+    };
   }
 
   // Triggered — return result without writing anything.
@@ -358,6 +366,7 @@ async function runSingleDetector(params: {
     `[Detector] Detector ${detector.name} triggered on trace ${traceId}: ${result.summary.slice(0, 80)}`,
   );
   return {
+    detectorId: detector.id,
     triggered: {
       detectorId: detector.id,
       detectorName: detector.name,
@@ -366,6 +375,7 @@ async function runSingleDetector(params: {
       usedInference: recordedInferenceUsage(usage),
       selfTraced,
     },
+    completedCleanly: !result.error,
     usage,
   };
 }
@@ -535,17 +545,23 @@ async function evaluateTrace(
   // Only a detector that actually completed a pass can retract its old entry.
   // A detector disabled after the job was queued, or one whose eval threw, was
   // never re-evaluated and must keep whatever it previously contributed.
-  const evaluatedIds = detectors
-    .filter((_, index) => settled[index].status === "fulfilled")
-    .map((detector) => detector.id);
+  const evaluatedIds = fulfilled
+    .filter((outcome) => outcome.completedCleanly)
+    .map((outcome) => outcome.detectorId);
   let findingEntries: FindingEntry[];
   if (mergeExistingFinding) {
     if (evaluatedIds.length === 0) return;
-    const merged = mergeFindingEntries(
-      previousFinding ?? { entries: [], hadFinding: false },
-      evaluatedIds,
-      triggered,
-    );
+    // Re-read after inference to merge against the latest row, narrowing the
+    // window for a concurrent write. The pre-inference read is the fallback:
+    // failing here would retry the job after it already paid for inference.
+    const latestFinding = await readFindingEntries(projectId, traceId).catch((err: unknown) => {
+      console.error(
+        `[Detector] Failed to re-read existing finding for trace ${traceId}; using the pre-run copy:`,
+        err,
+      );
+      return previousFinding ?? { entries: [], hadFinding: false };
+    });
+    const merged = mergeFindingEntries(latestFinding, evaluatedIds, triggered);
     findingEntries = merged.entries;
     // A clean rerun that retracts the only entry leaves an empty finding. Write
     // it so the old summary goes away, but skip a trace that never had one.
