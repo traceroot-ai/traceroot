@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { SectionBox } from "@/features/dashboards/components/SectionBox";
+import { FieldLabel, SectionBox } from "@/features/dashboards/components/SectionBox";
 import {
   ModelSelector,
   type ModelSelection,
@@ -15,12 +15,14 @@ import {
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
+  createLoopSchema,
   getLoopTemplate,
   templateLoopInput,
   type CreateLoopInput,
 } from "@traceroot/core/loops/pure";
 import { loopModelFields, useLoopModelDefaults, type Loop } from "../hooks/use-loops";
 import { useBrowserTimezone } from "../hooks/use-now";
+import { formatLookback } from "../loop-display";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
@@ -33,9 +35,12 @@ import { TemplateChips } from "./template-chips";
 
 /** What the form hands up: a create body (a patch for an edit is the same fields). */
 export type LoopFormValues = Required<
-  Pick<CreateLoopInput, "name" | "template" | "instructions" | "schedule" | "dryRun">
+  Pick<
+    CreateLoopInput,
+    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours"
+  >
 > &
-  Pick<CreateLoopInput, "model" | "provider" | "source" | "lookbackHours">;
+  Pick<CreateLoopInput, "model" | "provider" | "source">;
 
 interface LoopFormProps {
   projectId: string;
@@ -43,10 +48,10 @@ interface LoopFormProps {
   loop?: Loop;
   isPending: boolean;
   error: Error | null;
+  /** Clears the save error, so a changed name drops the duplicate-name message. */
+  onErrorReset: () => void;
   onSubmit: (values: LoopFormValues) => void;
   onCancel: () => void;
-  /** Read-only sections between the editable ones and the actions. */
-  children?: React.ReactNode;
 }
 
 const DEFAULT_TEMPLATE = "coding-agents";
@@ -58,9 +63,9 @@ export function LoopForm({
   loop,
   isPending,
   error,
+  onErrorReset,
   onSubmit,
   onCancel,
-  children,
 }: LoopFormProps) {
   const { data: project } = useProject(projectId);
   const editing = loop !== undefined;
@@ -89,6 +94,10 @@ export function LoopForm({
     setSchedule((draft) => ({ ...draft, timezone: browserZone }));
   }, [editing, browserZone]);
   const [dryRun, setDryRun] = useState(loop?.dryRun ?? false);
+  // The typed string, so a cleared field stays cleared; templates carry no lookback.
+  const [lookbackDraft, setLookbackDraft] = useState(
+    String(loop?.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours),
+  );
 
   // A new loop starts on the current default model rather than the project's
   // Agent model, which may be a legacy one, but only when the workspace offers
@@ -115,6 +124,7 @@ export function LoopForm({
   // and its source tell a pick from the stored or default one.
   const modelChanged =
     selection.model !== initialSelection.model || selection.source !== initialSelection.source;
+  const hint = modelHint({ picked: modelChanged, followsProject, editing });
 
   // Only a new loop picks a template; an edit has no picker.
   const handleTemplateChange = (id: string | null) => {
@@ -130,6 +140,7 @@ export function LoopForm({
   };
 
   const scheduleError = scheduleProblem(schedule);
+  const lookbackError = lookbackProblem(lookbackDraft);
   const needsInstructions = instructions.trim().length === 0;
   // A 409 is also the loop limit; only the name collision belongs under the field.
   const isDuplicateName = error instanceof ApiError && error.message === LOOP_NAME_TAKEN;
@@ -148,8 +159,7 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
-      // A template sets a new loop's lookback; an edit leaves it as stored.
-      ...(!editing && template ? { lookbackHours: getLoopTemplate(template)?.lookbackHours } : {}),
+      lookbackHours: Number(lookbackDraft),
       ...model,
     });
   };
@@ -171,6 +181,7 @@ export function LoopForm({
             onChange={(e) => {
               setName(e.target.value);
               setNameEdited(true);
+              if (error) onErrorReset();
             }}
             placeholder="e.g. Coding agents"
             className="h-7 text-[13px]"
@@ -193,9 +204,7 @@ export function LoopForm({
             defaultModelId={defaultModelId}
             field
           />
-          <p className="mt-1 text-[12px] text-muted-foreground">
-            {modelHint({ picked: modelChanged, followsProject, editing })}
-          </p>
+          {hint && <p className="mt-1 text-[12px] text-muted-foreground">{hint}</p>}
         </div>
       </SectionBox>
 
@@ -205,6 +214,7 @@ export function LoopForm({
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
             rows={8}
+            maxLength={LOOP_LIMITS.instructionsMaxLength}
             aria-label="Instructions"
             aria-invalid={needsInstructions || undefined}
             aria-describedby={needsInstructions ? "loop-instructions-required" : undefined}
@@ -221,11 +231,42 @@ export function LoopForm({
 
       <ScheduleSection
         value={schedule}
+        paused={editing && loop.status !== "active"}
         onChange={(draft) => {
           setSchedule(draft);
           setScheduleEdited(true);
         }}
       />
+
+      <SectionBox label="Lookback">
+        <div className="p-4">
+          <FieldLabel>Look back (hours)</FieldLabel>
+          <Input
+            type="number"
+            value={lookbackDraft}
+            onChange={(e) => setLookbackDraft(e.target.value)}
+            aria-label="Lookback hours"
+            aria-invalid={lookbackError !== null || undefined}
+            aria-describedby={lookbackError ? "loop-lookback-error" : undefined}
+            min={1}
+            max={LOOP_LIMITS.maxLookbackHours}
+            step="1"
+            className="h-7 text-[13px]"
+          />
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            {lookbackError ? (
+              <span id="loop-lookback-error" className="text-destructive">
+                {lookbackError}
+              </span>
+            ) : (
+              <>
+                How far back each run looks for traces, up to{" "}
+                {formatLookback(LOOP_LIMITS.maxLookbackHours)}.
+              </>
+            )}
+          </p>
+        </div>
+      </SectionBox>
 
       <SectionBox label="Findings">
         <div className="flex items-center justify-between gap-4 p-4">
@@ -238,8 +279,6 @@ export function LoopForm({
           <Switch id="loop-dry-run" checked={dryRun} onCheckedChange={setDryRun} />
         </div>
       </SectionBox>
-
-      {children}
 
       <div className="flex items-center justify-end gap-2 pt-1">
         {error && !isDuplicateName && (
@@ -263,22 +302,40 @@ export function LoopForm({
             !name.trim() ||
             needsInstructions ||
             scheduleError !== null ||
+            lookbackError !== null ||
             // A create needs to know whether the default model is on offer.
             (!editing && !modelChanged && defaults.isPending)
           }
         >
-          {isPending ? (editing ? "Saving..." : "Creating...") : editing ? "Save" : "Create loop"}
+          {isPending
+            ? editing
+              ? "Saving..."
+              : "Creating..."
+            : editing
+              ? "Save loop"
+              : "Create loop"}
         </Button>
       </div>
     </form>
   );
 }
 
-function modelHint(state: { picked: boolean; followsProject: boolean; editing: boolean }) {
-  if (state.picked) return "This loop runs on the model picked here.";
+/** Why the typed lookback can't be saved, in the route's own words; null when it can. */
+function lookbackProblem(draft: string): string | null {
+  const parsed = createLoopSchema.shape.lookbackHours.unwrap().safeParse(Number(draft));
+  return parsed.success ? null : parsed.error.issues[0].message;
+}
+
+/** A loop with a model of its own (an edit, or a pick) needs no hint: the picker shows it. */
+function modelHint(state: {
+  picked: boolean;
+  followsProject: boolean;
+  editing: boolean;
+}): string | null {
+  if (state.picked) return null;
   if (state.followsProject) {
     return "Follows the project's Agent model. Pick another to give this loop its own.";
   }
-  if (state.editing) return "Pick another model to change what this loop runs on.";
+  if (state.editing) return null;
   return "Starts on the latest default model. Pick another to give this loop its own.";
 }

@@ -46,9 +46,31 @@ describe("getLoopSystemPrompt", () => {
     expect(block).toBeGreaterThan(prompt.indexOf("## Procedure"));
     expect(prompt.indexOf("## This run")).toBeGreaterThan(block);
     expect(prompt.slice(prompt.indexOf("## This run"))).toContain("Project ID: p1");
-    expect(prompt).toContain("2026-11-17T12:00:00.000Z → 2026-11-18T12:00:00.000Z");
+    expect(prompt).toContain("[2026-11-17T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC");
     expect(prompt).toContain("80 tool calls");
     expect(prompt).toContain("creates no findings");
+  });
+
+  it("states the window as [start, end) in UTC and says the windowed reads return only it", () => {
+    const prompt = getLoopSystemPrompt({
+      ...CTX,
+      // Spans midnight UTC: the time of day alone would put 23:10 after the end.
+      window: { start_after: "2026-11-17T22:00:00.000Z", end_before: "2026-11-18T22:00:00.000Z" },
+    });
+    expect(prompt).toContain(
+      "- Window: the last 24 hours, [2026-11-17T22:00:00.000Z, 2026-11-18T22:00:00.000Z) UTC: " +
+        "from 2026-11-17T22:00:00.000Z (included) to 2026-11-18T22:00:00.000Z (not included).",
+    );
+    expect(prompt).toContain("return only traces that started inside it");
+    expect(prompt).toContain("do not filter them by time again");
+    expect(prompt).toContain("Compare full dates and times, never the time of day alone");
+  });
+
+  it("puts what this run reads above memory notes and past summaries", () => {
+    const prompt = getLoopSystemPrompt(CTX);
+    expect(prompt).toContain("What this run's reads return overrides them");
+    expect(prompt).toMatch(/never outweighs traces the reads return now/);
+    expect(prompt).toContain("replace a note this run's reads showed to be wrong");
   });
 
   it("asks for a summary that leads with the headline result, scope after it", () => {

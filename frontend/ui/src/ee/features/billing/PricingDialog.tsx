@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { cn } from "@/lib/utils";
 import { PLANS, PlanType, planFeatures } from "@traceroot/core";
 import { createCheckoutSession, changePlan } from "./api";

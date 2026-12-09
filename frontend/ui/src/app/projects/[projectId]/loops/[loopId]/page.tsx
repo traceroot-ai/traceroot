@@ -1,32 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ListPagination } from "@/components/list-pagination";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
 import { DeleteLoopDialog } from "@/features/loops/components/delete-loop-dialog";
 import { LoopActionsMenu } from "@/features/loops/components/loop-actions-menu";
 import { LoopRunsTable } from "@/features/loops/components/loop-runs-table";
 import { RunLoop } from "@/features/loops/components/run-loop";
+import { LoopNoticeList } from "@/features/loops/components/loop-notice-list";
 import {
   isActiveRun,
   useDeleteLoop,
   useLoop,
   useLoopRun,
   useLoopRuns,
+  useRunLoop,
   useSetLoopStatus,
 } from "@/features/loops/hooks/use-loops";
-import { formatInZone, pauseDetail } from "@/features/loops/loop-display";
+import { formatInZone } from "@/features/loops/loop-display";
 import { useWorkspace } from "@/features/workspaces/hooks";
 import { useListPageState } from "@/lib/hooks/use-list-page-state";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import type { LoopRunDto } from "@traceroot/core/loops/pure";
-import { LOOP_RUN_QUOTAS, PlanType } from "@traceroot/core";
+import { PlanType } from "@traceroot/core";
+import { loopNotices } from "./loop-notices";
 
 export default function LoopDetailPage() {
   const params = useParams();
@@ -58,6 +60,7 @@ export default function LoopDetailPage() {
   const { data: workspace } = useWorkspace(project?.workspace_id ?? "");
   const planBlocked = workspace?.loopBlocked === true && workspace.billingPlan === PlanType.FREE;
   const statusMutation = useSetLoopStatus(projectId);
+  const runMutation = useRunLoop(projectId, loopId);
   const deleteMutation = useDeleteLoop(projectId);
   const { openAiSession } = useLayout();
 
@@ -85,44 +88,20 @@ export default function LoopDetailPage() {
 
   const stopped = loop ? loop.status !== "active" : false;
 
-  // Everything the page has to say about the loop, in one notice bar.
-  const notices: React.ReactNode[] = [];
-  if (loop?.status === "paused_by_system") {
-    notices.push(pauseDetail(loop.status, loop.failureStreak));
-  } else if (loop?.status === "paused") {
-    notices.push("Paused. It runs on its schedule again once resumed.");
-  }
-  if (planBlocked) {
-    const included = LOOP_RUN_QUOTAS[PlanType.FREE].included;
-    notices.push(
-      <>
-        Your Free plan&apos;s {included} loop runs are used (
-        {workspace?.currentUsage?.loop?.runsUsed ?? 0} / {included}). Runs are skipped until you{" "}
-        <Link
-          href={`/workspaces/${project?.workspace_id}/settings/billing`}
-          className="font-medium underline"
-        >
-          upgrade
-        </Link>
-        .
-      </>,
-    );
-  }
-  if (loop?.dryRun) {
-    notices.push("Dry run: this loop records a summary for each run and writes no findings.");
-  }
-  if (linkedRun && !linkedRun.sessionId) {
-    notices.push(`Run #${linkedRun.seq} has no transcript yet.`);
-  } else if (linkedRunId && linkedById.error) {
-    notices.push("The linked run was not found.");
-  }
-  if (statusMutation.error) notices.push(statusMutation.error.message);
+  const notices = loopNotices({
+    loop,
+    planBlocked,
+    workspaceId: project?.workspace_id,
+    linkedRun,
+    linkedRunNotFound: !!linkedRunId && !!linkedById.error,
+    errors: [runMutation.error, statusMutation.error],
+  });
 
   const actions = loop ? (
     <>
       <RunLoop
-        projectId={projectId}
-        loopId={loop.id}
+        onRun={() => runMutation.mutate()}
+        isPending={runMutation.isPending}
         active={active}
         running={loop.lastRun?.status === "running"}
         planBlocked={planBlocked}
@@ -165,13 +144,7 @@ export default function LoopDetailPage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            {notices.length > 0 && (
-              <div className="border-b border-warning-border bg-warning-soft px-3 py-2 text-[12px] text-warning">
-                {notices.map((notice, i) => (
-                  <p key={i}>{notice}</p>
-                ))}
-              </div>
-            )}
+            <LoopNoticeList notices={notices} />
 
             <div className="flex-1 overflow-auto bg-background">
               {runs.isLoading ? (
@@ -192,7 +165,7 @@ export default function LoopDetailPage() {
                           loop.schedule.kind === "interval" ? null : loop.schedule.timezone,
                         )}. `
                       : "No run is scheduled while the loop is paused. "}
-                    {stopped ? "Resume it to run it again." : "Use Run now to start one."}
+                    {!stopped && "Use Run now to start one."}
                   </p>
                 </div>
               ) : (

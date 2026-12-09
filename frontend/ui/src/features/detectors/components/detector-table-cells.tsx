@@ -3,11 +3,11 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Shared table primitives for the two detector tables — the detector page's
- * runs/findings table (`DetectorRunsTable`) and the trace viewer's detectors
- * table (`TraceDetectorsTab`). Keeping the header/cell classes and the
- * Identified/Summary renderers here means the two stay visually identical and
- * only differ by which columns they show.
+ * Shared table primitives for the detector, alert and loop tables — the detector
+ * page's runs/findings table (`DetectorRunsTable`), the trace viewer's detectors
+ * table (`TraceDetectorsTab`), the Alerts list and the Loops list and runs tables.
+ * Keeping the header/cell classes and the Identified/Summary renderers here means
+ * they stay visually identical and only differ by which columns they show.
  */
 
 /**

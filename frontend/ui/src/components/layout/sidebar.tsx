@@ -19,7 +19,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
-import { useLayout } from "./app-layout";
+import { useLayout } from "./layout-context";
 import { NAV_HOME, isNavItemActive, navHref, visibleNavGroups, type NavItem } from "./nav-items";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Logo } from "@/components/Logo";

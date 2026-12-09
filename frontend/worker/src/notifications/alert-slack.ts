@@ -1,6 +1,21 @@
 import { Queue, Worker, type Job } from "bullmq";
-import { ALERT_CLOSE_MAX_RESENDS, decryptKey, prisma, type AlertStatus } from "@traceroot/core";
 import {
+  ALERT_CLOSE_MAX_RESENDS,
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
+  decryptKey,
+  prisma,
+  deliveredAlertTargets,
+  type AlertDeliveryTargets,
+  type AlertStatus,
+} from "@traceroot/core";
+import {
+  deletedAlertEmailFingerprint,
+  metricAlertEmail,
+  metricAlertClosedEmail,
+} from "@traceroot/core/email";
+import {
+  alertUrl,
+  describeAlertOutcome,
   buildAlertBlocks,
   buildAlertClosedBlocks,
   createSlackClient,
@@ -18,17 +33,20 @@ import {
   type AlertNotification,
   type AlertNotificationJob,
   type AlertQueueJob,
+  type AlertRouteFailure,
 } from "../queues/alert-notification-queue.js";
 import {
   clearAlertPageDelivered,
   recordAlertNotifyOutcome,
   recordAlertPageDelivered,
   restoreAlertPendingClose,
+  type AlertPageDelivery,
   type AlertNotifyOutcome,
   type AlertNotifyStatus,
 } from "../alerts/claim.js";
 import { RETRIES_EXHAUSTED, SLACK_CONFIGURATION_FAILURES } from "../alerts/delivery.js";
 import { revertAlertEmission } from "../alerts/emission.js";
+import { sendEmail } from "./email.js";
 import { logError, logInfo } from "../alerts/log.js";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -120,17 +138,39 @@ export async function enqueueAlertClose(close: Omit<AlertCloseJob, "kind">): Pro
 const ACTIVE: AlertStatus = "ACTIVE";
 
 /** A blocked job carries the outcome to record, since what to record is why it is blocked. */
-type AlertSendCheck = { ok: true } | { ok: false; outcome: AlertNotifyOutcome };
+const sendSelect = {
+  status: true,
+  severity: true,
+  alertedAt: true,
+  slackEnabled: true,
+  emailRecipient: true,
+  pageDeliveredAt: true,
+  pageEmailRecipient: true,
+  pageSlackChannelId: true,
+  slackDeliveredEmissionAt: true,
+  emailDeliveredEmissionAt: true,
+  project: { select: { name: true, deleteTime: true, workspace: { select: { name: true } } } },
+} as const;
+
+type AlertSendCheck =
+  | {
+      ok: true;
+      alert: import("@traceroot/core").Prisma.AlertGetPayload<{ select: typeof sendSelect }>;
+      receipts: { slack: boolean; email: boolean };
+    }
+  | { ok: false; outcome: AlertNotifyOutcome; delivered: boolean };
 
 function blocked(
   payload: AlertNotificationJob,
   status: AlertNotifyStatus,
   reason: string,
   notAfter?: Date,
+  delivered = false,
 ): AlertSendCheck {
   const { alertId, severity } = payload;
   return {
     ok: false,
+    delivered,
     outcome: { alertId, status, severity, error: reason, at: new Date(), notAfter },
   };
 }
@@ -164,10 +204,17 @@ function isCurrentEmission(
 async function checkAlertStillSendable(payload: AlertNotificationJob): Promise<AlertSendCheck> {
   const alert = await prisma.alert.findUnique({
     where: { id: payload.alertId },
-    select: { status: true, severity: true, alertedAt: true },
+    select: sendSelect,
   });
   if (alert === null) return blocked(payload, "FAILED", "alert-deleted");
-  if (alert.status !== ACTIVE) return blocked(payload, "FAILED", "alert-paused");
+  const stamp = payload.emission?.evaluatedAt;
+  const receipts = {
+    slack: stamp !== undefined && alert.slackDeliveredEmissionAt?.getTime() === stamp,
+    email: stamp !== undefined && alert.emailDeliveredEmissionAt?.getTime() === stamp,
+  };
+  const delivered = receipts.slack || receipts.email;
+  if (alert.status !== ACTIVE)
+    return blocked(payload, "FAILED", "alert-paused", undefined, delivered);
 
   // A job enqueued before the claim travelled cannot be placed against the row, so
   // it is delivered on the same terms it was queued under.
@@ -175,7 +222,9 @@ async function checkAlertStillSendable(payload: AlertNotificationJob): Promise<A
   if (emission !== undefined && !isCurrentEmission(alert, payload, emission)) {
     return blocked(payload, "SUPERSEDED", "superseded", new Date(emission.evaluatedAt));
   }
-  return { ok: true };
+  if (alert.project?.deleteTime)
+    return blocked(payload, "FAILED", "project-missing", undefined, delivered);
+  return { ok: true, alert, receipts };
 }
 
 // Errors Slack recovers from itself. Any other is config or payload: retrying changes nothing.
@@ -271,11 +320,13 @@ async function compensateNonDelivery(payload: AlertNotificationJob, reason: stri
  * first breach. So it is recorded the way `alert-paused` is: the outcome lands on
  * the row, the severity stays where the evaluation put it, and the owner reads a
  * rule in ALERT whose notification says which setting to go and fix. Fixing it is
- * then enough: the scheduler re-pages once the Slack settings change (`isAwaitingRedelivery`).
+ * then enough: the scheduler re-pages once the configuration is repaired.
  */
 const PERMANENT_DELIVERY_FAILURES = new Set([
   ...SLACK_CONFIGURATION_FAILURES,
   "permanent-slack-error",
+  "smtp-not-configured",
+  "permanent-email-error",
 ]);
 
 // Carries the plan it was refused for, so it is a prefix rather than a member.
@@ -297,104 +348,245 @@ async function recordNonDelivery(payload: AlertNotificationJob, reason: string):
     severity: payload.severity,
     error: reason,
     at: new Date(),
+    emittedAt: payload.emission ? new Date(payload.emission.evaluatedAt) : undefined,
   });
 }
 
-export async function sendAlertNotification(payload: AlertNotificationJob): Promise<void> {
-  const tag = `alert=${payload.alertId} project=${payload.projectId} severity=${payload.severity}`;
+function isPermanentEmailError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "responseCode" in error &&
+    typeof error.responseCode === "number" &&
+    error.responseCode >= 500
+  );
+}
 
+async function sendMetricEmail(to: string, mail: ReturnType<typeof metricAlertEmail>) {
+  try {
+    return (await sendEmail({ to: [to], ...mail })) ? null : "smtp-not-configured";
+  } catch (failure) {
+    if (isPermanentEmailError(failure)) return "permanent-email-error";
+    throw new Error("SMTP alert delivery failed", { cause: failure });
+  }
+}
+
+type Channel = keyof AlertDeliveryTargets;
+type Checkpoint = (
+  remaining: AlertDeliveryTargets,
+  delivered: boolean,
+  failure?: AlertRouteFailure,
+) => Promise<void>;
+type SendResult = "sent" | "skipped" | { error: string } | { blocked: AlertNotifyOutcome };
+
+/** A retry carries only destinations still outstanding. A failure in one transport
+ * never prevents the other from getting its first attempt. */
+async function sendToTargets(
+  targets: AlertDeliveryTargets,
+  delivered: boolean,
+  send: (channel: Channel, target: string) => Promise<SendResult>,
+  checkpoint?: Checkpoint,
+  failure?: AlertRouteFailure,
+) {
+  const remaining = { ...targets };
+  const failures: unknown[] = [];
+  let blocked: AlertNotifyOutcome | undefined;
+  for (const channel of ["slack", "email"] as const) {
+    const target = targets[channel];
+    if (target === undefined) continue;
+    let result: SendResult;
+    try {
+      result = await send(channel, target);
+    } catch (sendError) {
+      failures.push(sendError);
+      // A Slack retry stays bound to the channel resolved on the first send.
+      if (channel === "slack" && targets.slack !== target) {
+        remaining.slack = targets.slack;
+        await checkpoint?.({ ...remaining }, delivered, failure);
+      }
+      continue;
+    }
+    if (result === "sent") delivered = true;
+    else if (typeof result === "object") {
+      if ("blocked" in result) blocked = result.blocked;
+      else {
+        failure = { channel, reason: result.error, target };
+      }
+    }
+    delete remaining[channel];
+    // Save progress before touching the sibling transport. Pass a copy because
+    // BullMQ retains the object passed to updateData on the running job.
+    if (delivered || Object.keys(remaining).length)
+      await checkpoint?.({ ...remaining }, delivered, failure);
+  }
+  if (failures.length) throw failures[0];
+  return { delivered, failure, blocked };
+}
+
+export async function sendAlertNotification(
+  payload: AlertNotificationJob,
+  checkpoint?: Checkpoint,
+  waitingForClose = false,
+): Promise<void> {
   const sendable = await checkAlertStillSendable(payload);
   if (!sendable.ok) {
-    logInfo(`slack skip ${tag} reason=${sendable.outcome.error}`);
-    await recordAlertNotifyOutcome(sendable.outcome);
+    logInfo(`page skipped alert=${payload.alertId} reason=${sendable.outcome.error}`);
+    if (!payload.delivered && !sendable.delivered) await recordAlertNotifyOutcome(sendable.outcome);
     return;
   }
-
-  const resolution = await resolveAlertChannel(payload.projectId);
-  if (!resolution.ok) {
-    logInfo(`slack skip ${tag} reason=${resolution.reason}`);
-    await recordNonDelivery(payload, resolution.reason);
-    return;
+  const targets = { ...(payload.targets ?? { slack: "" }) };
+  // The job checkpoint may have been lost with its worker. These receipts
+  // identify this exact emission, so later reminders still reach both routes.
+  // Jobs queued before a failure carried its reason only identified the channel.
+  const failure =
+    payload.failure ??
+    (payload.failedChannel && {
+      channel: payload.failedChannel,
+      reason: `permanent-${payload.failedChannel}-error`,
+    });
+  const { receipts } = sendable;
+  const delivered = payload.delivered === true || receipts.slack || receipts.email;
+  if (
+    (receipts.slack && targets.slack !== undefined) ||
+    (receipts.email && targets.email !== undefined)
+  ) {
+    if (receipts.slack) delete targets.slack;
+    if (receipts.email) delete targets.email;
+    if (payload.targets) await checkpoint?.({ ...targets }, true, failure);
   }
-
-  let botToken: string;
-  try {
-    botToken = decryptKey(resolution.target.encryptedBotToken);
-  } catch (error) {
-    logError(`slack skip ${tag} reason=bot-token-undecryptable`, error);
-    await recordNonDelivery(payload, "bot-token-undecryptable");
-    return;
+  if (payload.severity === "OK" && payload.targets !== undefined) {
+    const seen = deliveredAlertTargets(sendable.alert);
+    if (targets.email !== seen.email) delete targets.email;
+    if (seen.slack === undefined) delete targets.slack;
+    else if (targets.slack !== undefined) targets.slack = seen.slack;
   }
-
-  const message = buildAlertBlocks({
+  const params = {
+    ...payload,
     appBaseUrl: APP_BASE_URL,
-    projectId: payload.projectId,
-    alertId: payload.alertId,
-    name: payload.name,
-    severity: payload.severity,
-    previousSeverity: payload.previousSeverity,
-    value: payload.value,
-    threshold: payload.threshold,
-    thresholdOperator: payload.thresholdOperator,
-    measure: payload.measure,
-    aggregation: payload.aggregation,
-    window: payload.window,
     windowStart: new Date(payload.windowStart),
     windowEnd: new Date(payload.windowEnd),
     filters: payload.filters ?? [],
-  });
+  };
+  let deliveredAt: Date | undefined;
+  const outcome = await sendToTargets(
+    targets,
+    delivered,
+    async (channel, target) => {
+      let receipt: Pick<AlertPageDelivery, "pageEmailRecipient" | "pageSlackChannelId">;
+      if (channel === "email") {
+        const live = await checkAlertStillSendable(payload);
+        if (!live.ok) return { blocked: live.outcome };
+        if (live.receipts.email) return "sent";
+        if (live.alert.emailRecipient !== target) return "skipped";
+        const { project } = live.alert;
+        const mail = metricAlertEmail({
+          name: payload.name,
+          severity: payload.severity,
+          heading:
+            payload.severity === "OK"
+              ? "ALERT RECOVERED"
+              : payload.severity === "NO_DATA"
+                ? "NO DATA"
+                : "ALERT TRIGGERED",
+          detail: `${payload.aggregation} ${payload.measure} · last ${payload.window}`,
+          context: `${project.workspace.name} / ${project.name}`,
+          description: describeAlertOutcome(params, true),
+          url: alertUrl(APP_BASE_URL, payload.projectId, payload.alertId),
+        });
+        const error = await sendMetricEmail(target, mail);
+        if (error) return { error };
+        receipt = { pageEmailRecipient: target };
+      } else {
+        if (sendable.alert.slackEnabled === false) return "skipped";
+        const resolution = await resolveAlertChannel(payload.projectId);
+        if (!resolution.ok) return { error: resolution.reason };
+        const { channelId, encryptedBotToken } = resolution.target;
+        if (target && channelId !== target) return "skipped";
+        targets.slack = channelId;
+        let botToken: string;
+        try {
+          botToken = decryptKey(encryptedBotToken);
+        } catch {
+          return { error: "bot-token-undecryptable" };
+        }
+        const message = buildAlertBlocks(params);
+        const live = await checkAlertStillSendable(payload);
+        if (!live.ok) return { blocked: live.outcome };
+        if (live.receipts.slack) return "sent";
+        if (live.alert.slackEnabled === false) return "skipped";
+        try {
+          await createSlackClient(botToken).chat.postMessage({
+            channel: channelId,
+            attachments: [{ color: message.color, blocks: message.blocks }] as SlackAttachments,
+            text: message.text,
+            unfurl_links: false,
+            unfurl_media: false,
+          });
+        } catch (failure) {
+          if (isRetryableSlackError(failure)) throw failure;
+          return { error: "permanent-slack-error" };
+        }
+        logInfo(
+          `slack sent alert=${payload.alertId} project=${payload.projectId} severity=${payload.severity} channel=${channelId}`,
+        );
+        receipt = { pageSlackChannelId: channelId };
+      }
+      deliveredAt = new Date();
+      await recordPageDelivery(payload, deliveredAt, receipt);
+      return "sent";
+    },
+    payload.targets ? checkpoint : undefined,
+    failure,
+  );
 
-  // Re-read on the edge of the send. Resolving the channel and decrypting the
-  // token took database round trips, and a pause or delete that landed in that
-  // gap has to win: a kill switch is only one if it is honoured at the last
-  // instant the worker can still choose not to post. The window between this
-  // read and Slack accepting the post cannot be closed from this side.
-  const stillSendable = await checkAlertStillSendable(payload);
-  if (!stillSendable.ok) {
-    logInfo(`slack skip ${tag} reason=${stillSendable.outcome.error} at=send`);
-    await recordAlertNotifyOutcome(stillSendable.outcome);
-    return;
-  }
-
-  try {
-    await createSlackClient(botToken).chat.postMessage({
-      channel: resolution.target.channelId,
-      attachments: [{ color: message.color, blocks: message.blocks }] as SlackAttachments,
-      text: message.text,
-      unfurl_links: false,
-      unfurl_media: false,
+  if (outcome.delivered) {
+    await recordAlertNotifyOutcome({
+      alertId: payload.alertId,
+      severity: payload.severity,
+      status: "DELIVERED",
+      pendingEmail: outcome.failure?.channel === "email" ? outcome.failure.target : undefined,
+      error:
+        outcome.failure?.reason === "smtp-not-configured"
+          ? ALERT_PARTIAL_SMTP_NOT_CONFIGURED
+          : outcome.failure
+            ? `partial-${outcome.failure.channel}-failed`
+            : null,
+      at: deliveredAt ?? new Date(),
+      emittedAt: payload.emission ? new Date(payload.emission.evaluatedAt) : undefined,
     });
-  } catch (error) {
-    if (!isRetryableSlackError(error)) {
-      logError(`slack dropped ${tag} reason=permanent-slack-error`, error);
-      await recordNonDelivery(payload, "permanent-slack-error");
-      return;
-    }
-    throw error;
+  } else if (waitingForClose) {
+    // A destination still waiting on its own close can deliver this page on a retry.
+    return;
+  } else if (outcome.blocked) {
+    logInfo(`page skipped alert=${payload.alertId} reason=${outcome.blocked.error} at=send`);
+    await recordAlertNotifyOutcome(outcome.blocked);
+  } else if (outcome.failure) {
+    await recordNonDelivery(payload, outcome.failure.reason);
+  } else if (payload.severity !== "OK" && payload.emission) {
+    // Every selected destination was removed before it accepted the page. Re-evaluate
+    // against the replacement destinations even when periodic renotification is off.
+    await compensateNonDelivery(payload, "destinations-changed");
   }
-
-  logInfo(`slack sent ${tag} channel=${resolution.target.channelId}`);
-  const deliveredAt = new Date();
-  await recordAlertNotifyOutcome({
-    alertId: payload.alertId,
-    status: "DELIVERED",
-    severity: payload.severity,
-    error: null,
-    at: deliveredAt,
-  });
-  await recordPageDelivery(payload, deliveredAt);
 }
-
 /**
  * Whether the channel has seen the breach the rule is in: a delivered page starts it,
  * a delivered recovery ends it. A job queued before the emission claim existed cannot
  * be placed against the row, so it records neither, and costs at most the close of a
  * page that old.
  */
-async function recordPageDelivery(payload: AlertNotificationJob, at: Date): Promise<void> {
+async function recordPageDelivery(
+  payload: AlertNotificationJob,
+  at: Date,
+  receipt: Pick<AlertPageDelivery, "pageEmailRecipient" | "pageSlackChannelId">,
+): Promise<void> {
   const { emission } = payload;
   if (emission === undefined) return;
-  const delivery = { alertId: payload.alertId, emittedAt: new Date(emission.evaluatedAt), at };
+  const delivery = {
+    ...receipt,
+    alertId: payload.alertId,
+    emittedAt: new Date(emission.evaluatedAt),
+    at,
+  };
   if (payload.severity === "OK") {
     await clearAlertPageDelivered(delivery);
   } else if (payload.severity === "ALERT" || payload.severity === "NO_DATA") {
@@ -423,6 +615,7 @@ async function restoreClose(job: AlertCloseJob, reason: string): Promise<void> {
       actorUserId: job.actorUserId,
       at: job.at,
       resends,
+      ...(job.targets ? { targets: job.targets } : {}),
     });
     logInfo(
       restored
@@ -449,6 +642,35 @@ async function resolveActor(userId: string): Promise<string | null> {
   return user?.name || null;
 }
 
+/** Check the last authorized route when a queued close outlives its rule. */
+async function deletedClose(job: AlertCloseJob, channel: Channel, target: string) {
+  const project = await prisma.project.findUnique({
+    where: { id: job.projectId },
+    select: { deleteTime: true },
+  });
+  if (!project || project.deleteTime) return null;
+  const deletion = await prisma.auditLog.findFirst({
+    where: {
+      projectId: job.projectId,
+      resourceId: job.alertId,
+      resourceType: "alert",
+      operation: "delete_alert",
+    },
+    select: { summary: true, actorUserId: true },
+  });
+  if (!deletion) throw new Error("Alert deletion not confirmed");
+  const { summary } = deletion;
+  if (typeof summary !== "object" || summary === null || Array.isArray(summary)) return null;
+  if (channel === "email") {
+    if (summary.emailRoute !== deletedAlertEmailFingerprint(job.alertId, target)) return null;
+  } else if (summary.slackEnabled !== true) {
+    // Before per-rule routing, Slack was the only destination and audits had no flag.
+    if (summary.slackEnabled === undefined && !job.targets) return job;
+    return null;
+  }
+  return { reason: "deleted" as const, actorUserId: deletion.actorUserId };
+}
+
 /**
  * Posts the close of a page an edit or a resume discarded. It leaves the rule's
  * `lastNotify*` columns alone: they report on the page the rule stands on, which the
@@ -464,7 +686,50 @@ async function resolveActor(userId: string): Promise<string | null> {
  * either; a failure a retry may get past is rethrown, and the caller puts the close
  * back once the job's attempts run out.
  */
-export async function sendAlertClose(job: AlertCloseJob): Promise<void> {
+export async function sendAlertClose(job: AlertCloseJob, checkpoint?: Checkpoint): Promise<void> {
+  const targets = job.targets ?? { slack: "" };
+  await sendToTargets(
+    targets,
+    false,
+    async (channel, target) => {
+      const current = await prisma.alert.findUnique({
+        where: { id: job.alertId },
+        select: {
+          slackEnabled: true,
+          emailRecipient: true,
+          project: { select: { deleteTime: true } },
+        },
+      });
+      const close = current ? job : await deletedClose(job, channel, target);
+      if (!close) return "skipped";
+      if (channel === "email") {
+        if (current && (current.emailRecipient !== target || current.project.deleteTime))
+          return "skipped";
+        const mail = metricAlertClosedEmail({
+          ...job,
+          reason: close.reason,
+          appBaseUrl: APP_BASE_URL,
+          actor: await resolveActor(close.actorUserId),
+        });
+        const error = await sendMetricEmail(target, mail);
+        if (error) {
+          logInfo(`email close skipped alert=${job.alertId} reason=${error}`);
+          return { error };
+        }
+      } else {
+        if (current?.slackEnabled === false) return "skipped";
+        await sendSlackClose(
+          { ...job, reason: close.reason, actorUserId: close.actorUserId },
+          target,
+        );
+      }
+      return "sent";
+    },
+    job.targets ? checkpoint : undefined,
+  );
+}
+
+async function sendSlackClose(job: AlertCloseJob, expectedChannel: string): Promise<void> {
   const tag = `alert=${job.alertId} project=${job.projectId} close=${job.reason}`;
 
   const resolution = await resolveAlertChannel(job.projectId);
@@ -473,6 +738,7 @@ export async function sendAlertClose(job: AlertCloseJob): Promise<void> {
     return;
   }
 
+  if (expectedChannel && expectedChannel !== resolution.target.channelId) return;
   let botToken: string;
   try {
     botToken = decryptKey(resolution.target.encryptedBotToken);
@@ -522,45 +788,86 @@ function carriedClose(page: AlertNotificationJob): AlertCloseJob | null {
   };
 }
 
-/**
- * Jobs whose carried close has posted but could not be dropped from the job's data.
- * The data is what a retry and the exhaustion handler both read, so without this
- * either would send the close again: the retry by posting it, the handler by putting
- * it back on the rule. Held in memory, which a restart loses; what is left then is
- * one repeated close, the lesser fault next to a page that never arrives.
- */
-const closePostedJobs = new Set<string>();
-
+// Retain progress in this worker when Redis temporarily rejects the checkpoint.
+// On another worker, a page can also recover progress from its emission receipts.
+const unpersisted = new Map<string, AlertQueueJob>();
 type AlertJob = Pick<Job<AlertQueueJob>, "data" | "updateData" | "id">;
 
-/**
- * One job, in order: the close of the old page, then the new page. A close that
- * throws fails the job before the page is tried, so a retry keeps the order. Once
- * posted the close is dropped from the job's data, or a retry of the page alone would
- * post it a second time; when that write fails the job is remembered here instead,
- * and the page still goes out.
- */
 export async function processAlertJob(job: AlertJob) {
-  if (isAlertCloseJob(job.data)) {
-    await sendAlertClose(job.data);
-    return;
-  }
-
-  const hasPosted = job.id !== undefined && closePostedJobs.has(job.id);
-  const close = hasPosted ? null : carriedClose(job.data);
-  const { closeFirst: _closeFirst, ...page } = job.data;
-  if (close !== null) {
-    await sendAlertClose(close);
+  const data = (job.id && unpersisted.get(job.id)) || job.data;
+  const save = async (next: AlertQueueJob) => {
     try {
-      await job.updateData(page);
+      await job.updateData(next);
+      if (job.id) unpersisted.delete(job.id);
     } catch (error) {
-      logError(`close posted but not cleared from its job alert=${page.alertId}`, error);
-      if (job.id !== undefined) closePostedJobs.add(job.id);
+      if (job.id) unpersisted.set(job.id, next);
+      logError(`delivery checkpoint failed alert=${next.alertId}`, error);
     }
-  }
+  };
 
-  await sendAlertNotification(page);
-  if (job.id !== undefined) closePostedJobs.delete(job.id);
+  if (isAlertCloseJob(data)) {
+    await sendAlertClose(data, (targets) => save({ ...data, targets }));
+  } else {
+    const close = carriedClose(data);
+    const { closeFirst, ...page } = data;
+    let pendingClose = closeFirst;
+    let closeFailure: unknown;
+    if (close && closeFirst) {
+      try {
+        await sendAlertClose(close, async (targets) => {
+          pendingClose = { ...closeFirst, targets };
+          await save({ ...page, closeFirst: pendingClose });
+        });
+        pendingClose = undefined;
+        await save(page);
+      } catch (error) {
+        // Jobs queued before per-channel routing only have Slack.
+        if (!page.targets) throw error;
+        closeFailure = error;
+      }
+    }
+
+    // Preserve close-before-page ordering independently on each destination.
+    // A close still retrying on SMTP must not hold back a fresh Slack page.
+    const ready = page.targets && { ...page.targets };
+    const waiting: AlertDeliveryTargets = {};
+    if (pendingClose && ready) {
+      const pending = pendingClose.targets ?? { slack: "" };
+      for (const channel of ["slack", "email"] as const) {
+        if (pending[channel] === undefined || ready[channel] === undefined) continue;
+        waiting[channel] = ready[channel];
+        delete ready[channel];
+      }
+    }
+    if (!pendingClose || (ready && Object.keys(ready).length)) {
+      await sendAlertNotification(
+        { ...page, targets: ready },
+        async (targets, delivered, failure) => {
+          const remaining = { ...waiting, ...targets };
+          await save({
+            ...page,
+            targets: remaining,
+            delivered,
+            failedChannel: failure?.channel,
+            failure,
+            ...(pendingClose && { closeFirst: pendingClose }),
+          });
+          if (delivered && Object.keys(remaining).length)
+            await recordAlertNotifyOutcome({
+              alertId: page.alertId,
+              status: "DELIVERED",
+              severity: page.severity,
+              error: null,
+              at: new Date(),
+              emittedAt: page.emission ? new Date(page.emission.evaluatedAt) : undefined,
+            });
+        },
+        Object.keys(waiting).length > 0,
+      );
+    }
+    if (pendingClose) throw closeFailure;
+  }
+  if (job.id) unpersisted.delete(job.id);
 }
 
 export function startAlertNotificationWorker(): Worker<AlertQueueJob> {
@@ -575,23 +882,36 @@ export function startAlertNotificationWorker(): Worker<AlertQueueJob> {
   );
 
   worker.on("failed", (job, err) => {
-    logError(`slack job ${job?.id} failed (attempt ${job?.attemptsMade ?? 0}): ${err.message}`);
+    logError(
+      `alert notification job ${job?.id} failed (attempt ${job?.attemptsMade ?? 0}): ${err.message}`,
+    );
 
     // The job's own budget, not the current constant: an older job is exhausted at its own.
     const attempts = job?.opts?.attempts ?? 1;
     const isExhausted = (job?.attemptsMade ?? 0) >= attempts;
     if (!isExhausted || job?.data === undefined) return;
-    if (isAlertCloseJob(job.data)) {
-      void restoreClose(job.data, RETRIES_EXHAUSTED);
+    const data = (job.id && unpersisted.get(job.id)) || job.data;
+    if (job.id) unpersisted.delete(job.id);
+    if (isAlertCloseJob(data)) {
+      void restoreClose(data, RETRIES_EXHAUSTED);
       return;
     }
-    // Still carried means the close never posted, unless it posted and could not
-    // be dropped from the job: it goes back with the page's own rollback, so the
-    // next tick sends the pair again, in order.
-    const hasPosted = job.id !== undefined && closePostedJobs.delete(job.id);
-    const close = hasPosted ? null : carriedClose(job.data);
+    const close = carriedClose(data);
     if (close !== null) void restoreClose(close, RETRIES_EXHAUSTED);
-    void recordNonDelivery(job.data, RETRIES_EXHAUSTED);
+    if (data.delivered) {
+      if (data.targets && !Object.keys(data.targets).length) return;
+      const failed = data.targets?.email !== undefined ? "email" : "slack";
+      void recordAlertNotifyOutcome({
+        alertId: data.alertId,
+        status: "DELIVERED",
+        severity: data.severity,
+        error: `partial-${failed}-failed`,
+        at: new Date(),
+        emittedAt: data.emission ? new Date(data.emission.evaluatedAt) : undefined,
+      });
+    } else {
+      void recordNonDelivery(data, RETRIES_EXHAUSTED);
+    }
   });
 
   return worker;
