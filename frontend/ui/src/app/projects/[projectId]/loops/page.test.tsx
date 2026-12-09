@@ -136,8 +136,9 @@ describe("Loops list", () => {
         signalCount: 0,
       }),
     ]);
-    render(<LoopsPage />);
-    const rows = screen.getAllByRole("row").slice(1);
+    const { container } = render(<LoopsPage />);
+    // An interactive row is a button to assistive tech, so rows are read from the table body.
+    const rows = [...container.querySelectorAll<HTMLTableRowElement>("tbody tr")];
     expect(rows).toHaveLength(2);
     const first = within(rows[0]);
     expect(first.getByText("Active")).toBeTruthy();
@@ -159,9 +160,11 @@ describe("Loops list", () => {
     const second = within(rows[1]);
     expect(second.getByText("Paused")).toBeTruthy();
     expect(second.getByText("Never")).toBeTruthy();
-    // A paused loop has no next run: the cell is empty, not a dash, and the row is dimmed.
-    const nextCell = rows[1].querySelectorAll("td")[3];
-    expect(nextCell.textContent).toBe("");
+    // A paused loop has no next run, and one never run no result: each cell is a dash,
+    // and the row is dimmed.
+    const cells = rows[1].querySelectorAll("td");
+    expect(cells[3].textContent).toBe("—");
+    expect(cells[5].textContent).toBe("—");
     expect(rows[1].className).toContain("opacity-50");
     expect(rows[0].className).not.toContain("opacity-50");
   });
@@ -194,7 +197,7 @@ describe("Loops list", () => {
       loop({ id: "d", name: "D", lastRun: run("pending", { startedAt: null }) }),
     ]);
     render(<LoopsPage />);
-    for (const text of ["Quiet", "Failed", "Skipped (plan limit)", "Queued"]) {
+    for (const text of ["Nothing new", "Failed", "Skipped (plan limit)", "Queued"]) {
       expect(screen.getByText(text)).toBeTruthy();
     }
     expect(screen.getByText("Failed").getAttribute("title")).toBe("BYOK gone");
@@ -258,6 +261,29 @@ describe("Loops list", () => {
     expect(mocks.push).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Daily at 09:00 (CET)"));
     expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/loops/l1");
+  });
+
+  it("opens a row from the keyboard, but not on Enter from a control inside it", () => {
+    withLoops([loop()]);
+    const { container } = render(<LoopsPage />);
+    const row = container.querySelector<HTMLTableRowElement>("tbody tr")!;
+    expect(row.tabIndex).toBe(0);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Coding agents" }), {
+      key: "Enter",
+    });
+    expect(mocks.push).not.toHaveBeenCalled();
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/loops/l1");
+  });
+
+  it("truncates a long name, with the whole name in the cell's title", () => {
+    const long = "A very long loop name that would otherwise push the other columns off the screen";
+    withLoops([loop({ name: long, dryRun: true })]);
+    render(<LoopsPage />);
+    const name = screen.getByText(long);
+    expect(name.className).toContain("truncate");
+    expect(name.closest("td")!.getAttribute("title")).toBe(long);
+    expect(screen.getByText("Dry run").className).toContain("shrink-0");
   });
 
   it("does not open the row on a click inside its menu, between the actions", () => {

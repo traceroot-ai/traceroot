@@ -1,17 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { useLoopRuns } from "../hooks/use-loops";
 
 /** How many of the latest runs are named. */
 const LATEST_RUNS_NAMED = 3;
 
 /**
- * Which of the Loop's runs recorded this signal, newest first: "Seen in run #12",
- * or "Seen in 5 runs · latest #12, #9, #7" when it was found again. The count is
- * the route's total, so it holds however many runs there are. Each number opens
- * that run's transcript on the Loop's page, where its evidence is.
+ * Which of the Loop's runs recorded this signal, newest first, following "Found by
+ * loop <name>": "· seen in run #12", "· seen in runs #3, #2", or "· seen in 5 runs,
+ * latest #12, #9, #7" when more runs found it than are named. The count is the
+ * route's total, so it holds however many runs there are. Each number opens that
+ * run's transcript on the Loop's page, where its evidence is.
  * Renders nothing before any run is linked to it, or where loops are switched off.
  */
 export function FoundInRuns({
@@ -42,16 +43,17 @@ export function FoundInRuns({
       #{run.seq}
     </Link>
   );
-  if (total === 1) return <span>Seen in run {runLink(data.data[0])}</span>;
+  const links = data.data.map((run, i) => (
+    <span key={run.id}>
+      {i > 0 && ", "}
+      {runLink(run)}
+    </span>
+  ));
+  if (total === 1) return <span>· seen in run {links}</span>;
+  if (total <= data.data.length) return <span>· seen in runs {links}</span>;
   return (
     <span>
-      Seen in {total} runs · latest{" "}
-      {data.data.map((run, i) => (
-        <span key={run.id}>
-          {i > 0 && ", "}
-          {runLink(run)}
-        </span>
-      ))}
+      · seen in {total} runs, latest {links}
     </span>
   );
 }

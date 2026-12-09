@@ -17,7 +17,8 @@ const { tx, root, listWorkspaceModels, billing } = vi.hoisted(() => ({
   billing: { enabled: true },
 }));
 vi.mock("@traceroot/core", async (importOriginal) => {
-  const { detectorModelProblem } = await importOriginal<typeof import("@traceroot/core")>();
+  const { detectorModelProblem, LOOP_MODEL_FIELDS } =
+    await importOriginal<typeof import("@traceroot/core")>();
   return {
     prisma: {
       $transaction: (fn: (t: unknown) => unknown) => fn(tx),
@@ -33,16 +34,19 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     isLoopRunBlocked: (plan: string, runsUsed: number) =>
       billing.enabled && plan === "free" && runsUsed >= 30,
     detectorModelProblem,
+    LOOP_MODEL_FIELDS,
     listWorkspaceModels,
   };
 });
 import { createLoop, deleteLoop, requestLoopRun, setLoopStatus, updateLoop } from "./loops";
 import {
   LOOP_INSTRUCTIONS_REQUIRED,
+  LOOP_LIMITS,
   LOOP_NAME_TAKEN,
   LOOP_RUN_IN_PROGRESS,
   LOOP_RUN_PAUSED,
   LOOP_RUN_PLAN_BLOCKED,
+  LOOP_TEMPLATES,
 } from "@traceroot/core/loops/pure";
 
 const provenance = { transport: "ui" as const };
@@ -145,22 +149,43 @@ describe("createLoop", () => {
     });
   });
 
-  it("takes the template's lookback when a template is chosen", async () => {
+  it("gives a Loop without a template the 30-day default lookback", async () => {
+    expect(LOOP_LIMITS.defaultLookbackHours).toBe(720);
+    await createLoop({ ...base, body: newLoop });
+    expect(tx.loop.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ template: null, lookbackHours: 720 }),
+    });
+  });
+
+  it.each(LOOP_TEMPLATES.map((t) => t.id))(
+    "gives a %s Loop the 30-day default lookback",
+    async (template) => {
+      await createLoop({
+        ...base,
+        body: {
+          name: "T",
+          template,
+          instructions: "the template's prompt",
+          schedule: newLoop.schedule,
+        },
+      });
+      expect(tx.loop.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          template,
+          instructions: "the template's prompt",
+          lookbackHours: 720,
+        }),
+      });
+    },
+  );
+
+  it("stores a lookback given on create as given", async () => {
     await createLoop({
       ...base,
-      body: {
-        name: "T",
-        template: "coding-agents",
-        instructions: "the template's prompt",
-        schedule: newLoop.schedule,
-      },
+      body: { ...newLoop, template: "coding-agents", lookbackHours: 36 },
     });
     expect(tx.loop.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        template: "coding-agents",
-        instructions: "the template's prompt",
-        lookbackHours: 24,
-      }),
+      data: expect.objectContaining({ template: "coding-agents", lookbackHours: 36 }),
     });
   });
 
@@ -211,7 +236,11 @@ describe("createLoop", () => {
       ...base,
       body: { ...newLoop, source: "byok", provider: "gone", model: "m" },
     });
-    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(result).toMatchObject({
+      ok: false,
+      status: 400,
+      error: expect.stringMatching(/^provider "gone" is not an enabled model provider/),
+    });
     expect(listWorkspaceModels).toHaveBeenCalledWith("w1", { db: tx });
     expect(tx.loop.create).not.toHaveBeenCalled();
   });
@@ -331,7 +360,7 @@ describe("updateLoop", () => {
     ).toMatchObject({
       ok: false,
       status: 400,
-      error: expect.stringContaining("not a system model"),
+      error: expect.stringMatching(/^model "m" is not a system model/),
     });
     expect(tx.loop.update).not.toHaveBeenCalled();
   });

@@ -320,6 +320,21 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
   });
 
+  it("names the window as [start, end) in UTC in the kickoff and the prompt, across midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T01:30:00.000Z"));
+    runs(() => call("loop_submit_summary", { summary: "Nothing new." }).then(() => undefined));
+    expect((await post(BODY)).status).toBe(200);
+    const window = "[2026-11-17T01:30:00.000Z, 2026-11-18T01:30:00.000Z) UTC";
+    expect(mocks.appendMessage).toHaveBeenCalledWith(
+      "user",
+      `Run the loop "Errors" now over the window ${window}. ` +
+        "Follow the procedure, and finish with loop_submit_summary.",
+      { turnKind: "loop_execution" },
+    );
+    expect(config!.systemPrompt).toContain(`- Window: the last 24 hours, ${window}:`);
+  });
+
   it("tells the agent a scheduled run was started by its schedule", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, trigger: "schedule" });
     runs(() => call("loop_submit_summary", { summary: "Nothing new." }).then(() => undefined));
@@ -347,22 +362,27 @@ describe("POST loop-runs/:runId — the turn", () => {
 
   it("answers with the run's findings, and offers the loop's existing keys", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, loop: { ...RUN.loop, dryRun: false } });
-    // get_session reads both of the session's traces.
+    // get_trace opens each cited trace: a finding cites only traces the run opened.
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ traces: [{ trace_id: "t1" }, { trace_id: "t2" }] })),
-      ),
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
+        const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
+        return new Response(JSON.stringify({ trace_id, spans: [] }));
+      }),
     );
     runs(async () => {
-      await call("get_session", { session_id: "s1" });
+      await call("get_trace", { trace_id: "t1" });
+      await call("get_trace", { trace_id: "t2" });
+      await call("get_trace", { trace_id: "healthy-1" });
       await call("loop_record_finding", {
         key: "known-timeouts",
         title: "Timeouts",
         covers: "Calls that time out.",
         summary: "2 of 10 traces.",
         traceIds: ["t1", "t2"],
+        // A comparison stays in the agent: the worker turns only traceIds into hits.
+        comparisonTraceIds: ["healthy-1"],
       });
       await call("loop_submit_summary", { summary: "One known problem." });
     });
