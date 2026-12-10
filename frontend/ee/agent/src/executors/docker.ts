@@ -1,7 +1,15 @@
 import { spawn, execFile } from "child_process";
 import { promisify } from "util";
-import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
+import {
+  REPAIR_ATTEMPT_LABEL,
+  REPAIR_CONTAINER_PREFIX,
+  REPAIR_KIND_LABEL,
+  REPAIR_LABEL,
+  repairLabels,
+  type RepairSandboxProfile,
+} from "./repair-profile.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -25,19 +33,38 @@ export interface DockerExecutorOptions {
    * this must be unique per process (see reclaimOrphanedSandboxes).
    */
   ownerId?: string;
+  /**
+   * Server-owned repair profile. When set, the container is a repair sandbox:
+   * the profile's pinned image, the repair name prefix and labels instead of
+   * the session ones, no runtime tool install, and the profile's network.
+   */
+  repair?: RepairSandboxProfile;
+  /** Extra labels for a repair container, such as a test run id. */
+  extraLabels?: Record<string, string>;
 }
 
-export class DockerExecutor implements Executor {
+/** Bytes a single `readBytes`/`writeBytes` call may take before it is killed. */
+const BYTE_TRANSFER_TIMEOUT_MS = 120_000;
+
+export class DockerExecutor implements Executor, ByteTransfer {
   private containerId: string | null = null;
   private readonly sessionId: string;
   private readonly ownerId: string;
+  readonly repair: RepairSandboxProfile | undefined;
+  private readonly extraLabels: Record<string, string>;
 
   constructor(options: DockerExecutorOptions = {}) {
     this.sessionId = options.sessionId ?? "unknown";
     this.ownerId = options.ownerId ?? "unknown";
+    this.repair = options.repair;
+    this.extraLabels = options.extraLabels ?? {};
   }
 
   async init(): Promise<void> {
+    if (this.repair) {
+      await this.initRepair(this.repair);
+      return;
+    }
     console.log("[DockerExecutor] Creating container...");
 
     // Ownership also lives in labels, not just in the caller's in-memory map: a
@@ -75,6 +102,45 @@ export class DockerExecutor implements Executor {
     );
 
     console.log(`[DockerExecutor] Container ready: ${this.containerId.slice(0, 12)}`);
+  }
+
+  /**
+   * Start a repair sandbox. No session label and no `traceroot-sandbox-` name,
+   * so neither the session registry nor the ordinary reclaimer can see it, and
+   * no `-e`: the container's environment is the image's own. Nothing is
+   * installed at runtime; preflight checks the image instead.
+   */
+  private async initRepair(profile: RepairSandboxProfile): Promise<void> {
+    const name = `${REPAIR_CONTAINER_PREFIX}${profile.attemptId.toLowerCase()}-${profile.kind}-${Date.now()}`;
+    const labels = { ...this.extraLabels, ...repairLabels(profile) };
+    const limits = profile.limits ?? {};
+    const args = [
+      "run",
+      "-d",
+      "--pull",
+      "missing",
+      "--name",
+      name,
+      ...Object.entries(labels).flatMap(([key, value]) => ["--label", `${key}=${value}`]),
+      ...(profile.network === "none" ? ["--network", "none"] : []),
+      "--pids-limit",
+      String(limits.pids ?? 512),
+      "--memory",
+      `${limits.memoryMb ?? 4096}m`,
+      "--cpus",
+      String(limits.cpus ?? 2),
+      "--security-opt",
+      "no-new-privileges",
+      "-w",
+      WORKSPACE_DIR,
+      "--entrypoint",
+      "sleep",
+      profile.image,
+      "infinity",
+    ];
+    const { stdout } = await execFileAsync("docker", args);
+    this.containerId = stdout.trim();
+    console.log(`[DockerExecutor] Repair container ready: ${this.containerId.slice(0, 12)}`);
   }
 
   /**
@@ -169,6 +235,48 @@ export class DockerExecutor implements Executor {
     const result = await this.exec(`cat ${shellEscape(path)}`);
     if (result.code !== 0) throw new Error(`File not found: ${path}`);
     return result.stdout;
+  }
+
+  /**
+   * Write raw bytes through `docker exec -i` stdin: no shell argument, so no
+   * size limit and NUL bytes survive. The path travels as an argument to
+   * `sh -c 'cat > "$1"'`, never interpolated into the script.
+   */
+  async writeBytes(path: string, data: Buffer): Promise<void> {
+    if (!this.containerId) throw new Error("Container not initialized");
+    const child = spawn(
+      "docker",
+      ["exec", "-i", this.containerId, "sh", "-c", 'cat > "$1"', "sh", path],
+      { stdio: ["pipe", "ignore", "pipe"] },
+    );
+    const result = collect(child, { maxStdout: 0, timeoutMs: BYTE_TRANSFER_TIMEOUT_MS });
+    // A write the shell refuses (missing folder, read-only file) can close stdin
+    // before every byte is taken; the exit code is what reports it.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(data);
+    const { code, stderr } = await result;
+    if (code !== 0) {
+      throw new Error(`Write to ${path} failed (exit ${code}): ${stderr.trim()}`);
+    }
+  }
+
+  /**
+   * Read raw bytes with `cat` (no shell) and concatenate the Buffers, so a
+   * character split between two pipe reads is never decoded on its own. More
+   * than `maxBytes` kills the read and fails; it is never truncated.
+   */
+  async readBytes(path: string, maxBytes: number): Promise<Buffer> {
+    if (!this.containerId) throw new Error("Container not initialized");
+    const child = spawn("docker", ["exec", this.containerId, "cat", "--", path], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const { code, stderr, stdout, overflow } = await collect(child, {
+      maxStdout: maxBytes,
+      timeoutMs: BYTE_TRANSFER_TIMEOUT_MS,
+    });
+    if (overflow) throw new Error(`${path} is larger than ${maxBytes} bytes`);
+    if (code !== 0) throw new Error(`Read of ${path} failed (exit ${code}): ${stderr.trim()}`);
+    return stdout;
   }
 
   isReady(): boolean {
@@ -288,6 +396,44 @@ export async function reclaimOrphanedSandboxes(ownerId: string): Promise<string[
   return orphaned;
 }
 
+/** A repair container found on this Docker host. */
+export interface RepairContainer {
+  id: string;
+  name: string;
+  attemptId: string | null;
+  kind: string | null;
+}
+
+/**
+ * Every repair container on this Docker host. Listed by the repair label, then
+ * re-checked by exact name prefix, so a container someone else labelled is
+ * never treated as ours.
+ */
+export async function listRepairContainers(): Promise<RepairContainer[]> {
+  const { stdout } = await execFileAsync("docker", [
+    "ps",
+    "-a",
+    "--filter",
+    `label=${REPAIR_LABEL}=1`,
+    "--format",
+    `{{.ID}}\t{{.Names}}\t{{.Label "${REPAIR_ATTEMPT_LABEL}"}}\t{{.Label "${REPAIR_KIND_LABEL}"}}`,
+  ]);
+  return stdout
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      const [id = "", names = "", attemptId = "", kind = ""] = line.split("\t");
+      const name = names.split(",").find((n) => n.startsWith(REPAIR_CONTAINER_PREFIX)) ?? "";
+      return { id: id.trim(), name, attemptId: attemptId || null, kind: kind || null };
+    })
+    .filter((container) => container.id !== "" && container.name !== "");
+}
+
+/** Force-remove one repair container. */
+export async function removeRepairContainer(id: string): Promise<void> {
+  await execFileAsync("docker", ["rm", "-f", id]);
+}
+
 /**
  * Set up gh CLI in a Docker container and authenticate with a GitHub token.
  * Call this when the agent needs GitHub CLI access in the sandbox.
@@ -330,4 +476,59 @@ export async function setupGhCli(
 
 function shellEscape(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+interface Collected {
+  code: number;
+  stdout: Buffer;
+  stderr: string;
+  overflow: boolean;
+}
+
+/**
+ * Wait for `child` to exit, keeping stdout as raw Buffers (at most
+ * `maxStdout` bytes; more kills the child and sets `overflow`) and a bounded
+ * stderr for error messages. A timeout kills the child and reports code 124.
+ */
+function collect(
+  child: ReturnType<typeof spawn>,
+  options: { maxStdout: number; timeoutMs: number },
+): Promise<Collected> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let overflow = false;
+    let timedOut = false;
+    let stderr = "";
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, options.timeoutMs);
+    child.stdout?.on("data", (data: Buffer) => {
+      if (overflow) return;
+      size += data.length;
+      if (size > options.maxStdout) {
+        overflow = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      chunks.push(data);
+    });
+    child.stderr?.on("data", (data: Buffer) => {
+      if (stderr.length < 4096) stderr += data.toString("utf8").slice(0, 4096);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({
+        code: timedOut ? 124 : (code ?? 1),
+        stdout: Buffer.concat(chunks),
+        stderr: timedOut ? `timed out after ${options.timeoutMs}ms` : stderr,
+        overflow,
+      });
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ code: 1, stdout: Buffer.concat(chunks), stderr: err.message, overflow });
+    });
+  });
 }

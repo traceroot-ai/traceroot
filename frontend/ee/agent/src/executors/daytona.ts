@@ -1,20 +1,56 @@
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox } from "@daytonaio/sdk";
-import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
+import {
+  REPAIR_ATTEMPT_LABEL,
+  REPAIR_KIND_LABEL,
+  REPAIR_LABEL,
+  repairAutoStopMinutes,
+  repairLabels,
+  type RepairSandboxProfile,
+} from "./repair-profile.js";
 
-export class DaytonaExecutor implements Executor {
+/** The Daytona client every executor uses, configured from the deployment's environment. */
+export function daytonaClient(): Daytona {
+  return new Daytona({
+    apiKey: process.env.DAYTONA_API_KEY,
+    apiUrl: "https://app.daytona.io/api",
+    target: "us",
+  });
+}
+
+export interface DaytonaExecutorOptions {
+  /**
+   * Server-owned repair profile. When set, the sandbox is a repair sandbox:
+   * the profile's pinned image, repair labels, an auto-stop interval above the
+   * attempt deadline, activity refreshed while a command runs, and nothing
+   * installed at runtime.
+   */
+  repair?: RepairSandboxProfile;
+  /** How often a running repair command refreshes the sandbox's activity. */
+  heartbeatMs?: number;
+}
+
+export class DaytonaExecutor implements Executor, ByteTransfer {
   private daytona: Daytona | null = null;
   private sandbox: Sandbox | null = null;
   private workDir = "";
+  readonly repair: RepairSandboxProfile | undefined;
+  private readonly heartbeatMs: number | undefined;
+
+  constructor(options: DaytonaExecutorOptions = {}) {
+    this.repair = options.repair;
+    this.heartbeatMs = options.heartbeatMs;
+  }
 
   async init(): Promise<void> {
+    if (this.repair) {
+      await this.initRepair(this.repair);
+      return;
+    }
     console.log("[DaytonaExecutor] Creating sandbox...");
 
-    this.daytona = new Daytona({
-      apiKey: process.env.DAYTONA_API_KEY,
-      apiUrl: "https://app.daytona.io/api",
-      target: "us",
-    });
+    this.daytona = daytonaClient();
 
     // Plain ubuntu:24.04 — a tiny, near-always-warm base (no custom snapshot to
     // build or cold-pull). We install tools at runtime below; the cost lands once
@@ -47,15 +83,47 @@ export class DaytonaExecutor implements Executor {
     console.log(`[DaytonaExecutor] Sandbox ready, workDir: ${this.workDir}`);
   }
 
+  /**
+   * Create a repair sandbox. `ephemeral` keeps today's delete-on-stop, so the
+   * auto-stop interval is set above the attempt deadline: Daytona does not
+   * count a running process as activity, and a stop mid-command would delete
+   * the box. No env vars and no network parameters are passed: the sandbox
+   * gets no credentials, and its egress is what the organisation tier enforces.
+   */
+  private async initRepair(profile: RepairSandboxProfile): Promise<void> {
+    this.daytona = daytonaClient();
+    this.sandbox = await this.daytona.create(
+      {
+        image: profile.image,
+        ephemeral: true,
+        autoStopInterval: repairAutoStopMinutes(profile.deadlineMs),
+        labels: repairLabels(profile),
+      },
+      { timeout: 120 },
+    );
+    this.workDir = "/workspace";
+    const result = await this.sandbox.process.executeCommand("mkdir -p /workspace");
+    if (result.exitCode !== 0) {
+      await this.destroy();
+      throw new Error(`Repair sandbox setup failed: ${result.result ?? ""}`);
+    }
+  }
+
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
 
-    const result = await this.sandbox.process.executeCommand(
-      command,
-      undefined,
-      options?.env,
-      options?.timeout,
-    );
+    const stopHeartbeat = this.repair ? this.startHeartbeat(this.sandbox, this.repair) : () => {};
+    let result;
+    try {
+      result = await this.sandbox.process.executeCommand(
+        command,
+        undefined,
+        options?.env,
+        options?.timeout,
+      );
+    } finally {
+      stopHeartbeat();
+    }
 
     return {
       stdout: result.result ?? "",
@@ -77,6 +145,41 @@ export class DaytonaExecutor implements Executor {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
     const buf = await this.sandbox.fs.downloadFile(path);
     return buf.toString();
+  }
+
+  /** Upload raw bytes as a Buffer; nothing is encoded or decoded on the way. */
+  async writeBytes(path: string, data: Buffer): Promise<void> {
+    if (!this.sandbox) throw new Error("Sandbox not initialized");
+    await this.sandbox.fs.uploadFile(Buffer.from(data), path);
+  }
+
+  /**
+   * Download raw bytes. Daytona returns the whole file, so the size is checked
+   * after the download; callers stat the file inside the sandbox first
+   * (repair/verified-transfer.ts) so an oversized file is refused before it is
+   * fetched.
+   */
+  async readBytes(path: string, maxBytes: number): Promise<Buffer> {
+    if (!this.sandbox) throw new Error("Sandbox not initialized");
+    const data = await this.sandbox.fs.downloadFile(path);
+    if (data.length > maxBytes) throw new Error(`${path} is larger than ${maxBytes} bytes`);
+    return data;
+  }
+
+  /**
+   * Refresh the sandbox's activity while a repair command runs, so a command
+   * longer than the auto-stop interval does not lose its sandbox. Failures are
+   * ignored here: the attempt deadline still bounds the command.
+   */
+  private startHeartbeat(sandbox: Sandbox, profile: RepairSandboxProfile): () => void {
+    const intervalMs =
+      this.heartbeatMs ??
+      Math.min(60_000, (repairAutoStopMinutes(profile.deadlineMs) * 60_000) / 3);
+    const timer = setInterval(() => {
+      void sandbox.refreshActivity().catch(() => {});
+    }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
   }
 
   isReady(): boolean {
@@ -177,6 +280,33 @@ export class DaytonaExecutor implements Executor {
       const sanitized = password ? output.replaceAll(password, "[REDACTED]") : output;
       throw new Error(`git clone failed (exit ${result.code}): ${sanitized.trim()}`);
     }
+  }
+}
+
+/** A repair sandbox found in the Daytona organisation. */
+export interface RepairSandboxRef {
+  id: string;
+  attemptId: string | null;
+  kind: string | null;
+  sandbox: Sandbox;
+}
+
+/** Every repair sandbox, found by the repair label (all pages). */
+export async function listRepairSandboxes(daytona: Daytona): Promise<RepairSandboxRef[]> {
+  const found: RepairSandboxRef[] = [];
+  for (let page = 1; ; page += 1) {
+    const result = await daytona.list({ [REPAIR_LABEL]: "1" }, page, 100);
+    for (const sandbox of result.items) {
+      const labels = sandbox.labels ?? {};
+      if (labels[REPAIR_LABEL] !== "1") continue;
+      found.push({
+        id: sandbox.id,
+        attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,
+        kind: labels[REPAIR_KIND_LABEL] ?? null,
+        sandbox,
+      });
+    }
+    if (page >= (result.totalPages ?? 1) || result.items.length === 0) return found;
   }
 }
 

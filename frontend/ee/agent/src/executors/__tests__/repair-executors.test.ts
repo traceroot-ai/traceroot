@@ -1,0 +1,470 @@
+import { EventEmitter } from "events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const spawnMock = vi.fn();
+const execFileMock = vi.fn();
+vi.mock("child_process", () => ({
+  spawn: (...args: unknown[]) => spawnMock(...args),
+  execFile: (...args: unknown[]) => execFileMock(...args),
+}));
+
+const mockSandbox = {
+  id: "sbx-1",
+  process: { executeCommand: vi.fn() },
+  fs: { uploadFile: vi.fn(), downloadFile: vi.fn() },
+  refreshActivity: vi.fn(),
+  delete: vi.fn(),
+};
+const mockDaytona = { create: vi.fn(), list: vi.fn() };
+vi.mock("@daytonaio/sdk", () => ({
+  Daytona: vi.fn(function Daytona() {
+    return mockDaytona;
+  }),
+}));
+vi.mock("smolmachines", () => ({ Machine: { create: vi.fn() } }));
+
+const { DockerExecutor, listRepairContainers } = await import("../docker.js");
+const { DaytonaExecutor, listRepairSandboxes } = await import("../daytona.js");
+const { SmolExecutor } = await import("../smol.js");
+const { createExecutor } = await import("../index.js");
+const {
+  REPAIR_NODE_IMAGE,
+  REPAIR_NODE_VERSION,
+  RepairUnsupportedError,
+  repairAutoStopMinutes,
+  validateRepairProfile,
+} = await import("../repair-profile.js");
+type Profile = import("../repair-profile.js").RepairSandboxProfile;
+
+function profile(overrides: Partial<Profile> = {}): Profile {
+  return {
+    attemptId: "att_123",
+    kind: "reproduction",
+    image: REPAIR_NODE_IMAGE,
+    nodeVersion: REPAIR_NODE_VERSION,
+    npmMajor: 11,
+    deadlineMs: 20 * 60_000,
+    network: "open",
+    networkTier: "unknown",
+    ownerId: "instance-1",
+    ...overrides,
+  };
+}
+
+type FakeChild = EventEmitter & {
+  stdout: EventEmitter;
+  stderr: EventEmitter;
+  stdin: EventEmitter & { end: (data?: Buffer) => void; written: Buffer[] };
+  kill: (signal?: string) => void;
+  killed: string[];
+};
+
+/** A spawn() stub that emits `chunks` on stdout and exits with `code`. */
+function fakeChild(chunks: Buffer[] = [], code = 0, stderr = ""): FakeChild {
+  const child = new EventEmitter() as FakeChild;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  const stdin = new EventEmitter() as FakeChild["stdin"];
+  stdin.written = [];
+  stdin.end = (data?: Buffer) => {
+    if (data) stdin.written.push(Buffer.from(data));
+  };
+  child.stdin = stdin;
+  child.killed = [];
+  child.kill = (signal?: string) => {
+    child.killed.push(signal ?? "SIGTERM");
+  };
+  setImmediate(() => {
+    for (const chunk of chunks) child.stdout.emit("data", chunk);
+    if (stderr) child.stderr.emit("data", Buffer.from(stderr));
+    child.emit("close", code);
+  });
+  return child;
+}
+
+function stubExecFile(stdout = "container123\n") {
+  execFileMock.mockImplementation((_cmd: string, _args: string[], cb: unknown) => {
+    (cb as (e: null, r: { stdout: string; stderr: string }) => void)(null, { stdout, stderr: "" });
+  });
+}
+
+function runArgs(): string[] {
+  return execFileMock.mock.calls.find((c) => (c[1] as string[])[0] === "run")![1] as string[];
+}
+
+beforeEach(() => {
+  spawnMock.mockReset();
+  execFileMock.mockReset();
+  vi.clearAllMocks();
+  mockDaytona.create.mockResolvedValue(mockSandbox);
+  mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
+  mockSandbox.refreshActivity.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("ordinary session sandboxes keep their defaults", () => {
+  it("Docker: ubuntu image, session labels and name, tools installed, no network flag", async () => {
+    stubExecFile();
+    spawnMock.mockImplementation(() => fakeChild());
+    const executor = createExecutor(
+      { sessionId: "s1", ownerId: "o1" },
+      {
+        SANDBOX_PROVIDER: "docker",
+      },
+    );
+    expect(executor).toBeInstanceOf(DockerExecutor);
+    await executor.init();
+
+    const args = runArgs();
+    expect(args).toContain("ubuntu:24.04");
+    expect(args.find((a) => a.startsWith("traceroot-sandbox-"))).toBeDefined();
+    expect(args).toContain("traceroot.session=s1");
+    expect(args).not.toContain("--network");
+    expect(args.join(" ")).not.toContain("traceroot.repair");
+    const commands = spawnMock.mock.calls.map((c) => (c[1] as string[]).join(" "));
+    expect(commands.some((c) => c.includes("apt-get"))).toBe(true);
+  });
+
+  it("Daytona: ubuntu, ephemeral, 15-minute auto-stop and the session label", async () => {
+    const executor = createExecutor({}, { SANDBOX_PROVIDER: "daytona" });
+    expect(executor).toBeInstanceOf(DaytonaExecutor);
+    await executor.init();
+    expect(mockDaytona.create).toHaveBeenCalledWith(
+      {
+        image: "ubuntu:24.04",
+        ephemeral: true,
+        autoStopInterval: 15,
+        labels: { "traceroot.session": "true" },
+      },
+      { timeout: 60 },
+    );
+  });
+
+  it("Daytona: an ordinary command refreshes no activity", async () => {
+    vi.useFakeTimers();
+    const executor = new DaytonaExecutor({ heartbeatMs: 1_000 });
+    await executor.init();
+    let finish!: (value: unknown) => void;
+    mockSandbox.process.executeCommand.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    const running = executor.exec("sleep 100");
+    await vi.advanceTimersByTimeAsync(5_000);
+    finish({ exitCode: 0, result: "" });
+    await running;
+    expect(mockSandbox.refreshActivity).not.toHaveBeenCalled();
+  });
+
+  it("Smol: still created for ordinary sessions", () => {
+    expect(createExecutor({}, { SANDBOX_PROVIDER: "smol" })).toBeInstanceOf(SmolExecutor);
+  });
+});
+
+describe("repair profile validation", () => {
+  it("accepts the pinned default", () => {
+    expect(validateRepairProfile(profile())).toBeTruthy();
+  });
+
+  it.each([
+    ["a tag-only image", { image: "node:24-bookworm-slim" }],
+    ["latest", { image: "node:latest" }],
+    ["a short digest", { image: "node@sha256:abc" }],
+    ["a node range", { nodeVersion: "24" }],
+    ["a bad attempt id", { attemptId: "../etc" }],
+    ["a zero deadline", { deadlineMs: 0 }],
+    ["an unknown kind", { kind: "shell" as Profile["kind"] }],
+    ["an unknown network", { network: "host" as Profile["network"] }],
+    ["a zero npm major", { npmMajor: 0 }],
+  ])("refuses %s", (_label, overrides) => {
+    expect(() => validateRepairProfile(profile(overrides))).toThrow(RepairUnsupportedError);
+  });
+
+  it("sets Daytona's auto-stop above the attempt deadline", () => {
+    expect(repairAutoStopMinutes(20 * 60_000) * 60_000).toBeGreaterThan(20 * 60_000);
+    expect(repairAutoStopMinutes(61_000) * 60_000).toBeGreaterThan(61_000);
+  });
+});
+
+describe("createExecutor with a repair profile", () => {
+  it.each(["smol", "boxlite", "something-new"])(
+    "fails closed on %s instead of falling back",
+    (provider) => {
+      expect(() => createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: provider })).toThrow(
+        RepairUnsupportedError,
+      );
+    },
+  );
+
+  it("refuses an unpinned image before any sandbox is created", () => {
+    expect(() =>
+      createExecutor({ repair: profile({ image: "node:24" }) }, { SANDBOX_PROVIDER: "docker" }),
+    ).toThrow(RepairUnsupportedError);
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  it("Docker: pinned image, repair prefix and labels, no session label, no installs", async () => {
+    stubExecFile();
+    const executor = createExecutor(
+      {
+        repair: profile({ network: "none" }),
+        ownerId: "instance-9",
+        extraLabels: { "traceroot.run": "t1" },
+      },
+      { SANDBOX_PROVIDER: "docker" },
+    );
+    expect(executor.repair.attemptId).toBe("att_123");
+    await executor.init();
+
+    const args = runArgs();
+    const name = args[args.indexOf("--name") + 1];
+    expect(name.startsWith("traceroot-repair-att_123-reproduction-")).toBe(true);
+    // The ordinary reclaimer lists `--filter name=traceroot-sandbox-`, a substring match.
+    expect(name).not.toContain("traceroot-sandbox-");
+    const labels = args.filter((_, i) => args[i - 1] === "--label");
+    expect(labels).toEqual(
+      expect.arrayContaining([
+        "traceroot.run=t1",
+        "traceroot.repair=1",
+        "traceroot.repair.attempt=att_123",
+        "traceroot.repair.kind=reproduction",
+        "traceroot.repair.owner=instance-1",
+      ]),
+    );
+    expect(
+      labels.some((l) => l.startsWith("traceroot.session") || l.startsWith("traceroot.sandbox")),
+    ).toBe(false);
+    expect(args).toContain(REPAIR_NODE_IMAGE);
+    expect(args.slice(args.indexOf("--network"), args.indexOf("--network") + 2)).toEqual([
+      "--network",
+      "none",
+    ]);
+    expect(args).not.toContain("-e");
+    // Nothing is installed at runtime; the pinned image is what runs.
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("Docker: an open repair network adds no network flag", async () => {
+    stubExecFile();
+    await createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "docker" }).init();
+    expect(runArgs()).not.toContain("--network");
+  });
+
+  it("Daytona: pinned image, repair labels, auto-stop above the deadline, no env or network", async () => {
+    const executor = createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
+    await executor.init();
+    const [params, options] = mockDaytona.create.mock.calls[0] as [
+      Record<string, unknown>,
+      unknown,
+    ];
+    expect(params).toEqual({
+      image: REPAIR_NODE_IMAGE,
+      ephemeral: true,
+      autoStopInterval: repairAutoStopMinutes(20 * 60_000),
+      labels: {
+        "traceroot.repair": "1",
+        "traceroot.repair.attempt": "att_123",
+        "traceroot.repair.kind": "reproduction",
+        "traceroot.repair.owner": "instance-1",
+      },
+    });
+    expect((params.autoStopInterval as number) * 60_000).toBeGreaterThan(20 * 60_000);
+    expect(params).not.toHaveProperty("envVars");
+    expect(params).not.toHaveProperty("networkBlockAll");
+    expect(params).not.toHaveProperty("networkAllowList");
+    expect(options).toEqual({ timeout: 120 });
+    const commands = mockSandbox.process.executeCommand.mock.calls.map((c) => c[0] as string);
+    expect(commands.some((c) => c.includes("apt-get"))).toBe(false);
+  });
+
+  it("Daytona: deletes the sandbox when repair setup fails", async () => {
+    mockSandbox.process.executeCommand.mockResolvedValueOnce({ exitCode: 1, result: "no space" });
+    const executor = createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
+    await expect(executor.init()).rejects.toThrow(/no space/);
+    expect(mockSandbox.delete).toHaveBeenCalledTimes(1);
+    expect(executor.isReady()).toBe(false);
+  });
+});
+
+describe("Daytona repair auto-stop", () => {
+  it("refreshes activity while a command longer than the auto-stop interval runs, then stops", async () => {
+    vi.useFakeTimers();
+    // A one-minute deadline gives a six-minute auto-stop; the command runs for ten.
+    const executor = new DaytonaExecutor({ repair: profile({ deadlineMs: 60_000 }) });
+    await executor.init();
+    let finish!: (value: unknown) => void;
+    mockSandbox.process.executeCommand.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    const running = executor.exec("node long-task.js", { timeout: 900 });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const refreshes = mockSandbox.refreshActivity.mock.calls.length;
+    // At least once per auto-stop third, so it never goes a whole interval without one.
+    expect(refreshes).toBeGreaterThanOrEqual(5);
+    finish({ exitCode: 0, result: "done" });
+    await expect(running).resolves.toMatchObject({ code: 0 });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mockSandbox.refreshActivity.mock.calls.length).toBe(refreshes);
+  });
+
+  it("stops refreshing when the command fails", async () => {
+    vi.useFakeTimers();
+    const executor = new DaytonaExecutor({ repair: profile(), heartbeatMs: 1_000 });
+    await executor.init();
+    mockSandbox.process.executeCommand.mockRejectedValueOnce(new Error("toolbox gone"));
+    await expect(executor.exec("true")).rejects.toThrow(/toolbox gone/);
+    const before = mockSandbox.refreshActivity.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mockSandbox.refreshActivity.mock.calls.length).toBe(before);
+  });
+
+  it("keeps the command going when a refresh fails", async () => {
+    vi.useFakeTimers();
+    mockSandbox.refreshActivity.mockRejectedValue(new Error("rate limited"));
+    const executor = new DaytonaExecutor({ repair: profile(), heartbeatMs: 1_000 });
+    await executor.init();
+    let finish!: (value: unknown) => void;
+    mockSandbox.process.executeCommand.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    const running = executor.exec("true");
+    await vi.advanceTimersByTimeAsync(3_000);
+    finish({ exitCode: 0, result: "" });
+    await expect(running).resolves.toMatchObject({ code: 0 });
+  });
+});
+
+describe("Docker byte transfer", () => {
+  async function readyDocker() {
+    stubExecFile("cid\n");
+    const executor = new DockerExecutor({ repair: profile() });
+    await executor.init();
+    return executor;
+  }
+
+  it("writes through stdin with the path as an argument, never in the script", async () => {
+    const executor = await readyDocker();
+    const child = fakeChild();
+    spawnMock.mockReturnValueOnce(child);
+    const data = Buffer.from([0, 1, 2, 0xff, 0, 0x41]);
+    const path = "/workspace/it's $(rm -rf /).bin";
+    await executor.writeBytes(path, data);
+
+    const argv = spawnMock.mock.calls[0][1] as string[];
+    expect(argv).toEqual(["exec", "-i", "cid", "sh", "-c", 'cat > "$1"', "sh", path]);
+    expect(Buffer.concat(child.stdin.written).equals(data)).toBe(true);
+  });
+
+  it("fails a write the sandbox refuses", async () => {
+    const executor = await readyDocker();
+    spawnMock.mockReturnValueOnce(
+      fakeChild([], 1, "sh: cannot create /ro/x: Read-only file system"),
+    );
+    await expect(executor.writeBytes("/ro/x", Buffer.from("x"))).rejects.toThrow(/Read-only/);
+  });
+
+  it("keeps a multi-byte character split across two reads intact", async () => {
+    const executor = await readyDocker();
+    const text = "a".repeat(65_535) + "é" + "b";
+    const bytes = Buffer.from(text, "utf8");
+    // The 2-byte é straddles the 64 KiB boundary.
+    spawnMock.mockReturnValueOnce(fakeChild([bytes.subarray(0, 65_536), bytes.subarray(65_536)]));
+    const read = await executor.readBytes("/workspace/x", 1 << 20);
+    expect(read.equals(bytes)).toBe(true);
+    expect(read.toString("utf8")).toBe(text);
+    expect(spawnMock.mock.calls[0][1]).toEqual(["exec", "cid", "cat", "--", "/workspace/x"]);
+  });
+
+  it("fails rather than truncates a file over the limit", async () => {
+    const executor = await readyDocker();
+    const child = fakeChild([Buffer.alloc(600), Buffer.alloc(600)]);
+    spawnMock.mockReturnValueOnce(child);
+    await expect(executor.readBytes("/workspace/big", 1_000)).rejects.toThrow(/larger than 1000/);
+    expect(child.killed).toContain("SIGKILL");
+  });
+
+  it("fails a read of a missing file", async () => {
+    const executor = await readyDocker();
+    spawnMock.mockReturnValueOnce(fakeChild([], 1, "cat: /nope: No such file"));
+    await expect(executor.readBytes("/nope", 10)).rejects.toThrow(/No such file/);
+  });
+
+  it("refuses transfers before init", async () => {
+    const executor = new DockerExecutor({ repair: profile() });
+    await expect(executor.readBytes("/x", 1)).rejects.toThrow(/not initialized/);
+    await expect(executor.writeBytes("/x", Buffer.alloc(1))).rejects.toThrow(/not initialized/);
+  });
+});
+
+describe("Daytona byte transfer", () => {
+  it("uploads and downloads Buffers unchanged and refuses an oversized download", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    const data = Buffer.from([0, 0xc3, 0, 0xa9, 0xff]);
+    await executor.writeBytes("/workspace/b", data);
+    const [uploaded, path] = mockSandbox.fs.uploadFile.mock.calls[0] as [Buffer, string];
+    expect(path).toBe("/workspace/b");
+    expect(uploaded.equals(data)).toBe(true);
+
+    mockSandbox.fs.downloadFile.mockResolvedValueOnce(data);
+    expect((await executor.readBytes("/workspace/b", 5)).equals(data)).toBe(true);
+    mockSandbox.fs.downloadFile.mockResolvedValueOnce(Buffer.alloc(6));
+    await expect(executor.readBytes("/workspace/b", 5)).rejects.toThrow(/larger than 5/);
+  });
+
+  it("propagates a failed upload", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    mockSandbox.fs.uploadFile.mockRejectedValueOnce(new Error("disk full"));
+    await expect(executor.writeBytes("/workspace/b", Buffer.from("x"))).rejects.toThrow(
+      /disk full/,
+    );
+  });
+});
+
+describe("repair sandbox listing", () => {
+  it("Docker: lists by repair label and keeps only exact-prefix names", async () => {
+    stubExecFile(
+      [
+        "c1\ttraceroot-repair-att_1-reproduction-1\tatt_1\treproduction",
+        "c2\tsomeone-traceroot-repair-x\tatt_2\tcandidate",
+        "c3\ttraceroot-repair-att_3-verification-2\t\t",
+        "",
+      ].join("\n"),
+    );
+    const found = await listRepairContainers();
+    expect(found).toEqual([
+      {
+        id: "c1",
+        name: "traceroot-repair-att_1-reproduction-1",
+        attemptId: "att_1",
+        kind: "reproduction",
+      },
+      { id: "c3", name: "traceroot-repair-att_3-verification-2", attemptId: null, kind: null },
+    ]);
+    const args = execFileMock.mock.calls[0][1] as string[];
+    expect(args.slice(0, 4)).toEqual(["ps", "-a", "--filter", "label=traceroot.repair=1"]);
+  });
+
+  it("Daytona: walks every page of the repair label", async () => {
+    const sandbox = (id: string, attempt?: string) => ({
+      id,
+      labels: {
+        "traceroot.repair": "1",
+        ...(attempt ? { "traceroot.repair.attempt": attempt } : {}),
+      },
+    });
+    mockDaytona.list
+      .mockResolvedValueOnce({ items: [sandbox("a", "att_1")], totalPages: 2 })
+      .mockResolvedValueOnce({ items: [sandbox("b")], totalPages: 2 });
+    const found = await listRepairSandboxes(mockDaytona as never);
+    expect(found.map((f) => [f.id, f.attemptId])).toEqual([
+      ["a", "att_1"],
+      ["b", null],
+    ]);
+    expect(mockDaytona.list).toHaveBeenCalledWith({ "traceroot.repair": "1" }, 1, 100);
+    expect(mockDaytona.list).toHaveBeenCalledWith({ "traceroot.repair": "1" }, 2, 100);
+  });
+});
