@@ -957,3 +957,227 @@ def test_additive_timeseries_metric_coalesces_fill_rows_to_zero():
     # Not a timeseries: no fill rows exist, so there is nothing to coalesce.
     sql, _ = compile_(make_spec(metric={"measure": "cost", "agg": "sum"}, display={"type": "bar"}))
     assert "ifNull(sum(cost), 0)" not in sql
+
+
+# --- breakdown alias must not shadow a filter on the same field ---
+
+
+def _outer_tail(sql: str) -> str:
+    """The outer query from its FROM source through the trailing LIMIT.
+
+    The compiler emits one SELECT whose metric column is ``AS value``.
+    Everything after that marker is the source a breakdown alias can shadow.
+    """
+    marker = " AS value FROM "
+    idx = sql.rfind(marker)
+    assert idx != -1, sql
+    return sql[idx + len(marker) :]
+
+
+def _assert_user_filter_is_inside_subselect(sql: str, predicate: str) -> None:
+    """The user predicate sits in ``FROM (SELECT * FROM ... WHERE <predicate>)``.
+
+    The top-N subquery keeps its own copy (it has no breakdown alias). The
+    outer SELECT that defines ``AS {breakdown}`` has no WHERE of its own, so
+    the alias cannot shadow the column the predicate names.
+    """
+    head, _, tail = sql.rpartition(" AS value FROM ")
+    assert head, sql
+    # The membership subquery is not wrapped; only the outer source is.
+    assert "SELECT * FROM" not in head
+    assert predicate in head
+    assert sql.count(predicate) == 2
+    assert re.fullmatch(
+        rf"\(SELECT \* FROM .* WHERE {re.escape(predicate)}\)\s+"
+        rf"GROUP BY .+ ORDER BY .+ LIMIT \d+",
+        tail,
+        re.DOTALL,
+    ), tail
+    assert "prefer_column_name_to_alias" not in sql
+
+
+@pytest.mark.parametrize("display", ["bar", "pie", "line", "area", "table"])
+@pytest.mark.parametrize(
+    ("op", "value", "predicate"),
+    [
+        ("contains", "tool-call", "name ILIKE {f0:String}"),
+        ("in", ["tool-call-01", "tool-call-02"], "name IN {f0:Array(String)}"),
+    ],
+)
+def test_same_field_filter_is_isolated_from_the_breakdown_alias(display, op, value, predicate):
+    """Filter and breakdown on `name` must not share the SELECT that aliases `name`.
+
+    ClickHouse binds a WHERE identifier to a SELECT alias first. Next to
+    ``AS name``, ``WHERE name ...`` tests the top-N fold, so the 'other'
+    bucket — which fails the filter — is dropped for every display that
+    folds the long tail. The predicate belongs on the source rows.
+    """
+    sql, params = compile_(
+        make_spec(
+            filters=[{"field": "name", "op": op, "value": value}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": display},
+        )
+    )
+    assert "ifNull(if(name IN" in sql
+    assert "'other'), '') AS name" in sql
+    _assert_user_filter_is_inside_subselect(sql, predicate)
+    if op == "contains":
+        assert params["f0"] == "%tool-call%"
+    else:
+        assert params["f0"] == value
+
+    if display in ("line", "area"):
+        # Day grain for the 7-day window; the bucket stays on the outer SELECT.
+        assert "toStartOfDay(event_time, 'UTC') AS bucket" in sql
+        assert "GROUP BY bucket, name" in sql
+        assert "WITH FILL" in sql
+    else:
+        assert "WITH FILL" not in sql
+        assert "GROUP BY name" in sql
+        assert "ORDER BY value DESC" in sql
+
+
+def test_same_field_filter_keeps_explicit_and_hour_buckets():
+    """Time bucketing still reads `event_time` from the filtered subselect."""
+    hour_spec = WidgetSpec.model_validate(
+        make_spec(
+            filters=[{"field": "name", "op": "contains", "value": "tool-call"}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": "line"},
+        )
+    )
+    hour_sql, _ = compile_widget_query(
+        hour_spec,
+        project_id="proj-1",
+        start_time=datetime(2026, 6, 1),
+        end_time=datetime(2026, 6, 2),
+    )
+    assert "toStartOfHour(event_time, 'UTC') AS bucket" in hour_sql
+    assert "STEP INTERVAL 1 HOUR" in hour_sql
+    _assert_user_filter_is_inside_subselect(hour_sql, "name ILIKE {f0:String}")
+
+    explicit_sql, _ = compile_bucketed(
+        make_spec(
+            filters=[{"field": "name", "op": "contains", "value": "tool-call"}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": "line"},
+        ),
+        300,
+        end=datetime(2026, 6, 2),
+    )
+    assert "toStartOfInterval(event_time, INTERVAL 300 SECOND, 'UTC') AS bucket" in explicit_sql
+    assert "STEP INTERVAL 300 SECOND" in explicit_sql
+    _assert_user_filter_is_inside_subselect(explicit_sql, "name ILIKE {f0:String}")
+
+
+@pytest.mark.parametrize("display", ["bar", "pie", "line", "area", "table"])
+def test_breakdown_without_a_filter_is_not_wrapped(display):
+    """No user predicate, so the outer FROM stays the base relation."""
+    sql, params = compile_(
+        make_spec(
+            filters=[],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": display},
+        )
+    )
+    assert "f0" not in params
+    assert "SELECT * FROM" not in sql
+    assert "WHERE name" not in sql
+    assert "'other'), '') AS name" in sql
+    assert f"LIMIT {wq.MAX_GROUPS}" in sql
+    tail = _outer_tail(sql)
+    assert tail.startswith("(")
+    assert not tail.startswith("(SELECT *")
+    assert re.search(r"\)\s+GROUP BY ", tail)
+
+
+@pytest.mark.parametrize("display", ["number", "line", "area", "table", "histogram"])
+def test_filter_without_breakdown_stays_on_the_outer_query(display):
+    """A query with no breakdown alias has nothing to shadow the WHERE column."""
+    metric = (
+        {"measure": "duration_ms", "agg": "avg"}
+        if display == "histogram"
+        else {"measure": "count", "agg": "count"}
+    )
+    sql, params = compile_(
+        make_spec(
+            filters=[{"field": "name", "op": "contains", "value": "tool-call"}],
+            metric=metric,
+            breakdown=None,
+            display={"type": display},
+        )
+    )
+    predicate = "name ILIKE {f0:String}"
+    assert params["f0"] == "%tool-call%"
+    assert sql.count(predicate) == 1
+    assert "SELECT * FROM" not in sql
+    # The base relation closes, then this WHERE. No `(SELECT * ...)` wrapper.
+    assert re.search(rf"\)\n\) WHERE {re.escape(predicate)}", sql)
+
+
+@pytest.mark.parametrize("display", ["bar", "line", "table", "pie", "area"])
+def test_nonconflicting_filter_with_breakdown_still_applies(display):
+    """A filter on a different field still restricts rows and still folds top-N.
+
+    The predicate moves inside with every breakdown-plus-filter query, so a
+    later groupable expression cannot reintroduce the shadow. Grouping, the
+    output alias, and the top-N cap stay what they were.
+    """
+    sql, params = compile_(
+        make_spec(
+            filters=[{"field": "environment", "op": "=", "value": "prod"}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": display},
+        )
+    )
+    assert params["f0"] == "prod"
+    assert "'other'), '') AS name" in sql
+    _assert_user_filter_is_inside_subselect(sql, "environment = {f0:String}")
+    if display in ("line", "area"):
+        assert "GROUP BY bucket, name" in sql
+        assert "toStartOfDay(event_time, 'UTC') AS bucket" in sql
+    else:
+        assert "GROUP BY name" in sql
+
+
+def test_mixed_filters_stay_together_inside_the_subselect():
+    """A colliding predicate and a non-colliding one are one WHERE, both inside."""
+    sql, params = compile_(
+        make_spec(
+            filters=[
+                {"field": "environment", "op": "=", "value": "prod"},
+                {"field": "name", "op": "contains", "value": "tool-call"},
+            ],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": "bar"},
+        )
+    )
+    assert params["f0"] == "prod"
+    assert params["f1"] == "%tool-call%"
+    _assert_user_filter_is_inside_subselect(
+        sql, "environment = {f0:String} AND name ILIKE {f1:String}"
+    )
+
+
+def test_traces_same_field_filter_is_isolated_from_the_breakdown_alias():
+    """The shadow is the alias, not the spans base relation: traces does it too."""
+    sql, params = compile_(
+        make_spec(
+            view="traces",
+            filters=[{"field": "user_id", "op": "contains", "value": "alice"}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="user_id",
+            display={"type": "bar"},
+        )
+    )
+    assert params["f0"] == "%alice%"
+    assert "'other'), '') AS user_id" in sql
+    _assert_user_filter_is_inside_subselect(sql, "user_id ILIKE {f0:String}")
+    assert "GROUP BY user_id" in sql
