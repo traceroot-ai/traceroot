@@ -3,7 +3,8 @@
  * for time and `ulimit -f` for the size of its output file.
  *
  * Runs on the host shell. The host has no GNU `timeout`, so a stand-in with
- * the same arguments and exit status (137 after SIGKILL) is put first on PATH.
+ * the same arguments, exit status (137 after SIGKILL) and `-v` message is put
+ * first on PATH.
  */
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,10 +15,14 @@ import { LocalTestExecutor } from "./local-executor.js";
 
 const TIMEOUT_STAND_IN = `#!${process.execPath}
 const { spawn } = require("node:child_process");
-const [, , , , seconds, command, ...args] = process.argv; // timeout -s KILL <seconds> cmd...
+const [, , , , , seconds, command, ...args] = process.argv; // timeout -v -s KILL <seconds> cmd...
 const child = spawn(command, args, { stdio: "inherit" });
 let killed = false;
-const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, Number(seconds) * 1000);
+const timer = setTimeout(() => {
+  killed = true;
+  process.stderr.write("timeout: sending signal KILL to command 'sh'\\n");
+  child.kill("SIGKILL");
+}, Number(seconds) * 1000);
 child.on("exit", (code, signal) => {
   clearTimeout(timer);
   if (killed) process.exit(137);
@@ -65,6 +70,21 @@ describe("adapter limits", () => {
     expect(answer).toMatchObject({ ok: false, reason: "timeout" });
     expect(Date.now() - started).toBeLessThan(10_000);
   });
+
+  it.each([124, 137, 153])(
+    "reports an adapter that exits %i itself as its own exit, not a timeout or oversized output",
+    async (code) => {
+      const answer = await run(`process.stdout.write("{}"); process.exit(${code});`, {
+        timeoutSec: 5,
+        maxOutputBytes: 1000,
+      });
+      expect(answer).toMatchObject({
+        ok: false,
+        reason: "exit",
+        error: `The adapter exited with ${code}`,
+      });
+    },
+  );
 
   it("does not stop an adapter that finishes within the limit", async () => {
     const answer = await run(
