@@ -309,6 +309,7 @@ describe("SignalDetailPanel provenance", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     renderPanel();
     const link = screen.getByRole("link", { name: "Found by loop Coding agents" });
@@ -331,6 +332,7 @@ describe("SignalDetailPanel provenance", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     useLoopRuns.mockReturnValue({
       data: { data: [{ id: "run-12", seq: 12 }], meta: { page: 0, limit: 3, total: 1 } },
@@ -425,6 +427,7 @@ describe("SignalDetailPanel for a Loop's signal", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     // A Loop's detector checks no traces, so the route sends no unaffected count.
     signalDetail.hitSeries = [
