@@ -1,0 +1,133 @@
+---
+title: Harbor
+description: Import Harbor evaluation jobs into traceroot evaluations and traces
+---
+
+Import a finished [Harbor](https://github.com/harbor-framework/harbor) job — results, verifier scores and one trace per trial — into traceroot **Evaluations**, with [traceroot-harbor](https://github.com/traceroot-ai/traceroot-harbor). This is not live tracing: nothing is sent until the job has finished.
+
+## Install
+
+Requires Python 3.12 or later. Install from GitHub:
+
+```bash
+pip install git+https://github.com/traceroot-ai/traceroot-harbor
+```
+
+For the Harbor plugin, install Harbor 0.13.1 or later in the same environment. The `traceroot-harbor` command works without Harbor.
+
+```bash
+pip install "harbor>=0.13.1"
+```
+
+## Set up
+
+Set these in the shell that runs `harbor run` or `traceroot-harbor`:
+
+```bash
+export TRACEROOT_API_KEY="tr-..."
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"
+```
+
+| Setting | Env var | Default | Description |
+|---|---|---|---|
+| API key | `TRACEROOT_API_KEY` | — | Required. A project API key from **Settings → API Keys**. |
+| Host | `TRACEROOT_HOST_URL` | — | Required. `https://app.traceroot.ai` for traceroot Cloud, or your self-hosted URL. Plain `http` is refused except for `localhost`. |
+
+## Usage
+
+Import a job when `harbor run` ends, or import a job you already saved:
+
+<Tabs>
+  <Tab title="Harbor plugin">
+    ```bash
+    harbor plugins list
+    harbor run -p ./my-task -a codex -m openai/gpt-5-mini --plugin traceroot
+    ```
+
+    `harbor plugins list` shows `traceroot`, and also `atif2otel`, which is installed as a dependency. The import runs when the job ends. If it fails, Harbor still completes and the plugin prints a `traceroot-harbor import <job-dir>` command to retry. `--plugin traceroot` also works with `harbor job resume`. The plugin takes no options.
+  </Tab>
+  <Tab title="Saved job">
+    ```bash
+    traceroot-harbor plan jobs/my-job      # preview offline, sends nothing
+    traceroot-harbor import jobs/my-job    # upload results and traces
+    traceroot-harbor verify jobs/my-job    # check the import, writes nothing
+    ```
+
+    Pass the job directory, the one that holds Harbor's top-level `result.json`.
+  </Tab>
+</Tabs>
+
+Each trial becomes one result and one trace:
+
+```
+codex                        # AGENT span — one per trial, named after the agent
+├── environment_setup        # CHAIN span — when Harbor recorded phase timings
+├── agent_setup              # CHAIN span
+├── agent_execution          # CHAIN span
+│   ├── <model>              # LLM span — model, input, output, tokens
+│   │   ├── <tool>           # TOOL span — under the model call that made it
+│   │   └── <tool>
+│   └── <model>
+└── verifier                 # SCORER span — rewards and test output
+```
+
+A trial without a trajectory file still gets a root span, which says that no trajectory was recorded.
+
+Any Harbor agent that writes an ATIF trajectory (`<trial>/agent/trajectory.json`) should import.
+
+| Harbor agent | Status |
+|---|---|
+| `codex` | Tested |
+| `claude-code` | Tested |
+| `pi` | Not yet tested |
+| `opencode` | Not yet tested |
+
+## Verify
+
+Run one job and confirm it arrives:
+1. **In the traceroot UI**: Navigate to **Evaluations** in [traceroot Cloud](https://app.traceroot.ai). You should see an evaluation named `harbor <dataset> · <agent>` (`harbor adhoc · <agent>` for local `-p` tasks), with runs named `<agent>@<version>/<model> #N`. Open a result to see its trace; the traces are also under **Tracing > Traces**.
+2. **Via the CLI**: Run `traceroot evals list` to list your evaluations from the terminal (see [Evals CLI](/evals/cli)), and `traceroot-harbor verify <job-dir>` to check the import against the saved job.
+
+## What gets captured
+
+| Attribute | Description |
+|---|---|
+| Job | One evaluation run per agent, model and config combination |
+| Tasks | Cases in the dataset `harbor/<dataset>`; the input is the task instruction |
+| Trials | One result and one trace each |
+| Rewards | One score per reward key, usually `reward` |
+| Model calls | Model, input and output |
+| Tokens | Input, output and cache counts |
+| Tool calls | Tool name, input, output and error status |
+| Verifier | Rewards, test stdout and stderr, and `grade.json` when the task writes one |
+| Cost | From the trial's recorded cost |
+| Environment | Environment type and MCP server names |
+
+Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor recorded them. Nothing is redacted beyond metadata fields whose names look like credentials. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+
+## Limitations
+
+- Imports run after the job finishes; there is no live tracing. If `harbor run` crashes or is interrupted, nothing is imported. Run `traceroot-harbor import <job-dir>` afterwards.
+- The plugin keeps Harbor from exiting until the upload is confirmed, which can take a few minutes.
+- Tool inputs and outputs are truncated to 2 KB. Tool spans have no real duration, because Harbor doesn't record tool timings.
+- Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
+- Each import replaces the dataset's task list with that job's tasks.
+- One trial's trace must fit in 16 MiB; run `traceroot-harbor import --no-traces <job-dir>` to import results only. Each run can have at most 1,000 tasks.
+- See the [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes) for exit codes and [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) for resuming an import.
+
+## Run the example
+
+<Card title="traceroot-harbor" icon="github" href="https://github.com/traceroot-ai/traceroot-harbor">
+  Source, CLI reference and import behavior
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
+    Per-metric summaries and per-case results.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    How traceroot counts tokens and cost.
+  </Card>
+</CardGroup>
