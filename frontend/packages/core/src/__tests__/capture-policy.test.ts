@@ -780,6 +780,11 @@ describe("CREDENTIAL_KEY", () => {
     "secret_key",
     "signingKey",
     "encryption.key",
+    "decryptionKey",
+    "master_key",
+    "auth_key",
+    "ssh_key",
+    "hmac-key",
     "http.request.header.authorization",
     "arrayElement(metadata, 'api_key')",
   ])("%s is a credential", (key) => {
@@ -794,6 +799,9 @@ describe("CREDENTIAL_KEY", () => {
     "token_type",
     "key",
     "sort_key",
+    "evaluation_key",
+    "group_key",
+    "idempotency_key",
     "secret_name",
     "monkey",
     "author",
@@ -919,6 +927,42 @@ describe("redactValue options", () => {
         { key: "env", value: "prod" },
       ],
     });
+  });
+
+  it("redacts crypto/auth *_key names and token-shaped values inside JSON while preserving non-secret *_key fields", () => {
+    const liveKey = ["sk", "live", "abcdefghijklmnop"].join("_");
+    const payload = {
+      master_key: "plain-master-value",
+      decryptionKey: "plain-decrypt-value",
+      ssh_key: "plain-ssh-value",
+      hmac_key: "plain-hmac-value",
+      auth_key: "plain-auth-value",
+      stripe_key: liveKey,
+      evaluation_key: "eval_1",
+      group_key: "loop:latency",
+      idempotency_key: "idem_1",
+    };
+    const expected = {
+      master_key: "[REDACTED]",
+      decryptionKey: "[REDACTED]",
+      ssh_key: "[REDACTED]",
+      hmac_key: "[REDACTED]",
+      auth_key: "[REDACTED]",
+      stripe_key: "sk_live_[REDACTED]",
+      evaluation_key: "eval_1",
+      group_key: "loop:latency",
+      idempotency_key: "idem_1",
+    };
+
+    expect(redactValue(payload)).toEqual(expected);
+    expect(JSON.parse(redactValue(JSON.stringify(payload)) as string)).toEqual(expected);
+
+    const captured = applyCapturePolicy(
+      { toolName: "download_traces", args: payload, result: JSON.stringify(payload) },
+      { spentBytes: 0 },
+    );
+    expect(captured.args).toEqual(expected);
+    expect(JSON.parse(captured.result as string)).toEqual(expected);
   });
 });
 

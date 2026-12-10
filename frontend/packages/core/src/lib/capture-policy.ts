@@ -112,7 +112,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
 // they end in `tokens` or `count`, and neither do paging tokens (`next_page_token`,
 // `pageToken`), which a caller must read back to fetch the next page.
 export const CREDENTIAL_KEY =
-  /(?:password|passwd|passphrase|pwd|secret|(?<!page[_.-]?)token|(?:api|private|access|secret|signing|encryption)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
+  /(?:password|passwd|passphrase|pwd|secret|(?<!page[_.-]?)token|(?:api|private|access|secret|signing|encryption|decryption|master|auth|ssh|hmac)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
 
 /** Counts the values a redaction pass replaced. */
 export interface RedactionTally {
