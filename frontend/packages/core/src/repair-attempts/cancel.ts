@@ -5,6 +5,8 @@
  * reason `cancelled`). A running stage is held by its lease owner, and only the
  * owner may leave it; so the cancel is recorded on the row, and the owner, which
  * reads it on every lease renewal, stops its work and blocks the attempt itself.
+ * Once recorded, the transition out of the stage refuses any other outcome, so a
+ * cancel that lands after the owner's last check still ends the stage `cancelled`.
  * Every other state has nothing to cancel.
  */
 import type { PrismaClient } from "@prisma/client";

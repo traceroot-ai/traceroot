@@ -241,4 +241,53 @@ describe("agent service messages", () => {
     );
     expect(agentSupportsRepair({ error: "not found" }, "reproduce")).toBe(false);
   });
+
+  it("reads the agent's toolchain versions as an attempt's input pins them, prereleases included", () => {
+    const toolchain = { cli: "0.11.0-rc.1", sdk: "0.9.0-beta.2", tsx: "4.21.0" };
+    const caps = {
+      repair: {
+        protocol: 1,
+        operations: ["check", "reproduce"],
+        harnessVersions: ["1"],
+        toolchain,
+        sandboxNode: "24.23.0",
+      },
+    };
+    expect(agentSupportsRepair(caps, "reproduce")).toBe(true);
+    const input = validInput();
+    input.recipe.toolchain = toolchain;
+    expect(RepairAttemptInputV1Schema.safeParse(input).success).toBe(true);
+    for (const range of ["^0.11.0", "latest", "0.11"]) {
+      const ranged = { repair: { ...caps.repair, toolchain: { ...toolchain, cli: range } } };
+      expect(agentSupportsRepair(ranged, "reproduce")).toBe(false);
+    }
+  });
+
+  it("validates the answer's ids, digests and row version with the attempt store's own rules", () => {
+    const answer = {
+      protocol: 1,
+      attemptId: "att_1",
+      projectId: "proj_1",
+      leaseOwner: "worker:1",
+      rowVersion: 1,
+      outcome: "blocked",
+      reason: "task_error",
+      detail: "",
+      evidence: { reproduction_run: null, reproduction_cases: null, reproduction_output: null },
+    };
+    expect(RepairReproduceAnswerSchema.safeParse(answer).success).toBe(true);
+    for (const bad of [
+      { attemptId: ".." },
+      { projectId: "has space" },
+      { rowVersion: 2_147_483_648 },
+      {
+        evidence: {
+          ...answer.evidence,
+          reproduction_run: { sha256: "A".repeat(64), sizeBytes: 1 },
+        },
+      },
+    ]) {
+      expect(RepairReproduceAnswerSchema.safeParse({ ...answer, ...bad }).success).toBe(false);
+    }
+  });
 });

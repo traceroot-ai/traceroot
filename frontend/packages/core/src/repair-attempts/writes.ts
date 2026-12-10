@@ -18,18 +18,12 @@ import {
   type LeasedRepairState,
   LEASED_REPAIR_STATES,
   REPAIR_LIMITS,
-  RepairAttemptInputSchema,
   RepairReasonCodeSchema,
   type RepairAttemptState,
 } from "./contracts.ts";
 import { repairInputSha256 } from "./digest.ts";
-import {
-  canRepairTransition,
-  holdsRepairLease,
-  isRepairLeaseLive,
-  repairApprovalReadiness,
-  repairEvidenceExpiresAt,
-} from "./rules.ts";
+import { storedRepairApprovalReadiness } from "./queries.ts";
+import { canRepairTransition, holdsRepairLease, isRepairLeaseLive } from "./rules.ts";
 
 type Db = Pick<PrismaClient, "$transaction" | "repairAttempt">;
 
@@ -53,7 +47,8 @@ export type RepairTransitionFailure =
   | "invalid_transition"
   | "lease_not_held"
   | "lease_held"
-  | "not_ready";
+  | "not_ready"
+  | "cancel_requested";
 
 export type RepairTransitionResult =
   | { ok: true; attempt: RepairAttempt }
@@ -88,7 +83,18 @@ function validLeaseRequest(owner: string, ttlMs: number): boolean {
  */
 export async function createRepairAttempt(
   db: Db,
-  params: { projectId: string; initiatorUserId: string; request: unknown; now?: Date },
+  params: {
+    projectId: string;
+    initiatorUserId: string;
+    request: unknown;
+    /**
+     * When the trace being repaired started, as trace retention ages it (ClickHouse
+     * `traces.trace_start_time`). Determined by the server, never by the request:
+     * the attempt's evidence expires with that trace.
+     */
+    sourceTraceStartTime: Date;
+    now?: Date;
+  },
 ): Promise<CreateRepairAttemptResult> {
   const parsed = CreateRepairAttemptRequestSchema.safeParse(params.request);
   if (!parsed.success) {
@@ -101,7 +107,10 @@ export async function createRepairAttempt(
     };
   }
   const { idempotencyKey, sessionId, input } = parsed.data;
-  const { projectId, initiatorUserId } = params;
+  const { projectId, initiatorUserId, sourceTraceStartTime } = params;
+  if (!(sourceTraceStartTime instanceof Date) || Number.isNaN(sourceTraceStartTime.getTime())) {
+    return { ok: false, reason: "invalid_request", issues: ["sourceTraceStartTime: not a time"] };
+  }
   const inputSha256 = repairInputSha256(input);
   const now = params.now ?? new Date();
   const key = {
@@ -154,6 +163,7 @@ export async function createRepairAttempt(
           inputVersion: input.version,
           input,
           inputSha256,
+          sourceTraceStartTime,
           state: "pending",
           lastStateChangeAt: now,
           createTime: now,
@@ -185,8 +195,9 @@ async function findLiveAttempt(db: Db, projectId: string, attemptId: string) {
 /**
  * Move an attempt to a non-leased state. The caller passes the row version it read;
  * if anything changed since, nothing is written and `stale` comes back. Leaving a
- * leased state needs the live lease owner. Leased states are entered only through
- * `claimRepairAttemptLease`, and `interrupted` only through
+ * leased state needs the live lease owner, and while a member's cancel is recorded
+ * the owner may only block the attempt (`cancel_requested` otherwise). Leased states
+ * are entered only through `claimRepairAttemptLease`, and `interrupted` only through
  * `interruptExpiredRepairAttempt`.
  */
 export async function transitionRepairAttempt(
@@ -219,6 +230,11 @@ export async function transitionRepairAttempt(
   if (leased && !(params.leaseOwner && holdsRepairLease(current, params.leaseOwner, now))) {
     return { ok: false, reason: "lease_not_held" };
   }
+  // A cancel recorded while the stage runs fences its holder: it can only block.
+  const fenced = leased && params.to !== "blocked";
+  if (fenced && current.cancelRequestedAt !== null) {
+    return { ok: false, reason: "cancel_requested" };
+  }
 
   const { count } = await db.repairAttempt.updateMany({
     where: {
@@ -228,6 +244,7 @@ export async function transitionRepairAttempt(
       state: current.state,
       project: { deleteTime: null },
       ...(leased ? { leaseOwner: params.leaseOwner, leaseExpiresAt: { gt: now } } : {}),
+      ...(fenced ? { cancelRequestedAt: null } : {}),
     },
     data: {
       state: params.to,
@@ -238,7 +255,21 @@ export async function transitionRepairAttempt(
       lastStateChangeAt: now,
     },
   });
-  if (count !== 1) return { ok: false, reason: "stale" };
+  if (count !== 1) {
+    // A cancel recorded between the read and the write leaves the row version alone.
+    const cancelled =
+      fenced &&
+      (await db.repairAttempt.findFirst({
+        where: {
+          id: current.id,
+          rowVersion: current.rowVersion,
+          state: current.state,
+          cancelRequestedAt: { not: null },
+        },
+        select: { id: true },
+      }));
+    return { ok: false, reason: cancelled ? "cancel_requested" : "stale" };
+  }
   const { receipts: _receipts, project: _project, ...attempt } = current;
   return {
     ok: true,
@@ -273,10 +304,7 @@ export async function claimRepairAttemptLease(
   },
 ): Promise<RepairTransitionResult> {
   const now = params.now ?? new Date();
-  if (
-    !(LEASED_REPAIR_STATES as readonly string[]).includes(params.to) ||
-    !validLeaseRequest(params.owner, params.ttlMs)
-  ) {
+  if (!isLeasedRepairState(params.to) || !validLeaseRequest(params.owner, params.ttlMs)) {
     return { ok: false, reason: "invalid_request" };
   }
   const current = await findLiveAttempt(db, params.projectId, params.attemptId);
@@ -288,17 +316,10 @@ export async function claimRepairAttemptLease(
   const reclaim = current.state === params.to;
   if (reclaim && isRepairLeaseLive(current, now)) return { ok: false, reason: "lease_held" };
   if (params.to === "publishing" && !reclaim) {
-    const readiness = repairApprovalReadiness(
-      {
-        state: current.state,
-        inputSupported: RepairAttemptInputSchema.safeParse(current.input).success,
-        evidenceExpiredAt: current.evidenceExpiredAt,
-        evidenceExpiresAt: repairEvidenceExpiresAt(
-          current.lastStateChangeAt,
-          current.project.traceTtlDays,
-        ),
-        receipts: current.receipts,
-      },
+    const readiness = storedRepairApprovalReadiness(
+      current,
+      current.receipts,
+      current.project.traceTtlDays,
       now,
     );
     if (!readiness.ready) return { ok: false, reason: "not_ready", blockers: readiness.blockers };

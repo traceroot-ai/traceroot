@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runAdapterCase, serveFileBridge, type BridgeAnswer } from "../bridge.js";
+import { jsonTextProblem, runAdapterCase, serveFileBridge, type BridgeAnswer } from "../bridge.js";
 import { LocalTestExecutor } from "./local-executor.js";
 import { timeoutShim } from "./runtime-fixtures.js";
 
@@ -124,6 +124,33 @@ describe("one case through the sandbox adapter", () => {
     expect(await run(entry, {}, { timeoutSec: 1 })).toMatchObject({ ok: false, reason: "timeout" });
   });
 
+  it("refuses an output file that grows between its size check and the read", async () => {
+    const entry = adapter("ok.cjs", 'process.stdout.write("{\\"a\\":1}");');
+    const read = executor.readBytes.bind(executor);
+    executor.readBytes = async (path, maxBytes) => {
+      writeFileSync(path, Buffer.alloc(64 * 1024, 0x31), { flag: "a" });
+      return read(path, maxBytes);
+    };
+    const answer = await run(entry);
+    expect(answer.ok).toBe(false);
+    expect(["oversized", "transfer"]).toContain((answer as { reason: string }).reason);
+  });
+
+  it.each([
+    ["an integer beyond 2^53", '{"id":9007199254740993}'],
+    ["a number that parses to Infinity", '{"v":1e400}'],
+    ["nesting deeper than 64 levels", "[".repeat(65) + "]".repeat(65)],
+  ])("refuses output with %s", async (_label, text) => {
+    const entry = adapter("odd.cjs", `process.stdout.write(${JSON.stringify(text)});`);
+    expect(await run(entry)).toMatchObject({ ok: false, reason: "invalid_json" });
+  });
+
+  it("keeps numbers JSON carries exactly, digits inside strings and 64 levels", async () => {
+    const text = `{"id":9007199254740991,"s":"9007199254740993 1e400 [[[","d":${"[".repeat(63)}${"]".repeat(63)}}`;
+    const entry = adapter("fine.cjs", `process.stdout.write(${JSON.stringify(text)});`);
+    expect(await run(entry)).toMatchObject({ ok: true, output: JSON.parse(text) });
+  });
+
   it("refuses bytes that do not match the sandbox's digest", async () => {
     executor.corruptReads = true;
     const entry = adapter("ok.cjs", 'process.stdout.write("{\\"a\\":1}");');
@@ -139,14 +166,27 @@ describe("one case through the sandbox adapter", () => {
   });
 
   it("refuses an entry outside the repository before running anything", async () => {
-    await expect(run("../escape.cjs")).rejects.toThrow(/segments/);
-    await expect(run("/abs.cjs")).rejects.toThrow(/relative/);
+    await expect(run("../escape.cjs")).rejects.toThrow(/relative path inside the repository/);
+    await expect(run("/abs.cjs")).rejects.toThrow(/relative path inside the repository/);
     expect(executor.commands).toHaveLength(0);
   });
 
   it("cleans up the case folder", async () => {
     await run(adapter("ok.cjs", "process.stdout.write('1');"));
     expect(readdirSync(join(root, "scratch", "cases"))).toEqual([]);
+  });
+});
+
+describe("the output check", () => {
+  it("scans a long string without running out of stack", () => {
+    const long = JSON.stringify({ s: 'x\\"'.repeat(6 * 1024 * 1024), n: [1, 2] });
+    expect(jsonTextProblem(long)).toBeNull();
+    expect(jsonTextProblem(long.replace('"n":[1,2]', '"n":[1e400]'))).toMatch(/cannot carry/);
+  });
+
+  it("never loops on text that is not JSON", () => {
+    expect(jsonTextProblem('"unterminated')).toBeNull();
+    expect(jsonTextProblem('"ends in a backslash\\')).toBeNull();
   });
 });
 
@@ -198,5 +238,18 @@ describe("the host side of the file bridge", () => {
     const second = JSON.parse(readFileSync(join(dir, "responses", "000002.json"), "utf8"));
     expect(first).toMatchObject({ ok: false, error: "Malformed bridge request" });
     expect(second).toMatchObject({ ok: false, error: "sandbox gone" });
+  });
+
+  it("answers with an error when the output cannot be written as JSON", async () => {
+    const dir = join(root, "bridge");
+    mkdirSync(join(dir, "requests"), { recursive: true });
+    let deep: unknown = 1;
+    for (let i = 0; i < 20_000; i += 1) deep = [deep];
+    const bridge = serveFileBridge(dir, async () => ({ ok: true, output: deep }), { pollMs: 5 });
+    request(dir, "000001", { version: 1, id: "000001", input: 1 });
+    await vi.waitFor(() => expect(bridge.answered).toBe(1));
+    await bridge.stop();
+    const answer = JSON.parse(readFileSync(join(dir, "responses", "000001.json"), "utf8"));
+    expect(answer).toMatchObject({ id: "000001", ok: false, reason: "transfer" });
   });
 });

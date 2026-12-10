@@ -8,6 +8,8 @@
  * workflow) before anything runs.
  */
 
+import { isRepoPath } from "@traceroot/core/repair-attempts";
+
 /** Where the recipe config lives in the repository. */
 export const RECIPE_CONFIG_PATH = ".traceroot/repair.json";
 export const RECIPE_CONFIG_VERSION = 1;
@@ -78,20 +80,34 @@ export function npmCiArgs(install: RepairInstallRecipe): string[] {
 }
 
 /**
- * A repository-relative path: no leading `/`, no `.`/`..`/empty segments, no
- * NUL, at most 1024 bytes. Returned unchanged when valid.
+ * A path the recipe may name: a repository path (no leading `/`, no empty,
+ * `.` or `..` segment, at most 512 characters) made only of letters, digits
+ * and `. _ - / @ +`, and not starting with `-`. The paths reach the gate's
+ * command line in CI, so no character there can be shell syntax or a flag.
+ * Exported so the start check applies the same rule.
  */
+export function isRecipePath(path: string): boolean {
+  return isRepoPath(path) && /^[A-Za-z0-9._@+/-]+$/.test(path) && !path.startsWith("-");
+}
+
+/** `path` when it is a recipe path; RecipeConfigError otherwise. */
 export function checkRepoPath(path: unknown, field: string): string {
-  if (typeof path !== "string" || path === "") {
-    throw new RecipeConfigError(`${field} must be a non-empty path`);
-  }
-  if (Buffer.byteLength(path) > 1024 || path.includes("\0") || path.startsWith("/")) {
-    throw new RecipeConfigError(`${field} must be a relative path`);
-  }
-  if (path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new RecipeConfigError(`${field} must not contain empty, "." or ".." segments`);
+  if (typeof path !== "string" || !isRecipePath(path)) {
+    throw new RecipeConfigError(
+      `${field} must be a relative path inside the repository, made of letters, digits and . _ - / @ +`,
+    );
   }
   return path;
+}
+
+/**
+ * The cases file the gate reads beside a baseline run: `<run without .json>.cases.jsonl`,
+ * or null when `run` is not a `.json` run file. Exported so the start check
+ * applies the same rule.
+ */
+export function baselineCasesPath(run: string): string | null {
+  if (!run.endsWith(".json") || run.endsWith(".cases.json") || run.length <= 5) return null;
+  return `${run.slice(0, -5)}.cases.jsonl`;
 }
 
 const TOP_LEVEL = new Set([
@@ -171,16 +187,24 @@ export function parseRecipeConfig(bytes: Buffer): RepairRecipeConfig {
   ) {
     throw new RecipeConfigError("recipe.requiredCheck must be a non-empty name");
   }
+  const run = checkRepoPath(baseline.run, "recipe.baseline.run");
+  const cases = checkRepoPath(baseline.cases, "recipe.baseline.cases");
+  const expectedCases = baselineCasesPath(run);
+  if (!expectedCases) {
+    throw new RecipeConfigError("recipe.baseline.run must be a .json run file");
+  }
+  if (cases !== expectedCases) {
+    throw new RecipeConfigError(
+      `recipe.baseline.cases must be ${expectedCases}, the file the gate reads beside the run`,
+    );
+  }
   return {
     version: RECIPE_CONFIG_VERSION,
     entry: checkRepoPath(config.entry, "recipe.entry"),
     sourceRoots,
     harness: checkRepoPath(config.harness, "recipe.harness"),
     healthyDataset: checkRepoPath(config.healthyDataset, "recipe.healthyDataset"),
-    baseline: {
-      run: checkRepoPath(baseline.run, "recipe.baseline.run"),
-      cases: checkRepoPath(baseline.cases, "recipe.baseline.cases"),
-    },
+    baseline: { run, cases },
     workflow,
     requiredCheck: config.requiredCheck,
     install: {
