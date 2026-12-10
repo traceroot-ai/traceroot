@@ -27,6 +27,7 @@ function nextWithCsp(req: NextRequest): NextResponse {
     posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST,
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    mediaOrigins: process.env.CSP_MEDIA_ORIGINS,
     https,
   });
   const header = cspHeaderName(process.env.CSP_MODE);

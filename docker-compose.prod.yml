@@ -321,6 +321,14 @@ services:
       # audience of the tokens issued), for example https://mcp.example.com/mcp.
       # Blank leaves it off.
       MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      # "true" lets the listed assistants connect without signing their token
+      # requests (PKCE only) when their metadata document declares private_key_jwt
+      # but also lists "none". Off unless set to "true".
+      MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
+      # --- Content-Security-Policy ---
+      # HTTPS origins the trace viewer may load span image and video previews
+      # from, comma-separated. Read at request time, so no rebuild is needed.
+      CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
       # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
       # For production, rebuild the image with the correct value or use

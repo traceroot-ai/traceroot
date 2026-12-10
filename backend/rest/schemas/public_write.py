@@ -36,7 +36,14 @@ from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
 from rest.schemas.eval import JsonBool, JsonFloat, JsonInt
-from rest.schemas.public import AlertChannels, AlertDetail, AlertFilterItem
+from rest.schemas.public import (
+    AlertChannels,
+    AlertDetail,
+    AlertFilterItem,
+    LoopDetail,
+    LoopRun,
+    LoopSchedule,
+)
 from rest.services.filters.translate import MAX_FILTERS, MAX_KEY_LENGTH, MAX_VALUE_LENGTH
 
 # Per-field byte ceiling for JSON payloads persisted verbatim into Postgres
@@ -45,6 +52,9 @@ from rest.services.filters.translate import MAX_FILTERS, MAX_KEY_LENGTH, MAX_VAL
 # JSONB volume within their request budget. 32 KiB is orders of magnitude
 # above any legitimate widget spec, display config, or detector schema.
 MAX_JSON_PAYLOAD_BYTES = 32 * 1024
+
+# Who pays for a model call: the platform or the caller's own key.
+ModelSource = Literal["system", "byok"]
 
 
 def _require_encodable_json(value: Any) -> Any:
@@ -463,6 +473,80 @@ class CreateAlertResponse(BaseModel):
     alert: AlertDetail
 
 
+# The fields each schedule kind uses (frontend/packages/core/src/loops/schedule.ts).
+_LOOP_SCHEDULE_FIELDS = {
+    "interval": ("interval_hours",),
+    "daily": ("hour", "timezone"),
+    "weekly": ("weekday", "hour", "timezone"),
+}
+
+
+class LoopScheduleRequest(LoopSchedule):
+    """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # None arms skipped in the JSON schema, as on AlertRenotifyRequest.
+    interval_hours: JsonInt | SkipJsonSchema[None] = Field(
+        None, description="Hours between runs (1-24); required when kind is interval"
+    )
+    hour: JsonInt | SkipJsonSchema[None] = Field(
+        None, description="Hour of the day (0-23); required when kind is daily or weekly"
+    )
+    weekday: JsonInt | SkipJsonSchema[None] = Field(
+        None, description="1 (Monday) to 7 (Sunday); required when kind is weekly"
+    )
+    timezone: str | SkipJsonSchema[None] = Field(
+        None, description="IANA timezone name; required when kind is daily or weekly"
+    )
+
+    @model_validator(mode="after")
+    def _fields_match_kind(self) -> "LoopScheduleRequest":
+        """Require the fields the kind uses and refuse the others."""
+        used = _LOOP_SCHEDULE_FIELDS[self.kind]
+        for name in ("interval_hours", "hour", "weekday", "timezone"):
+            value = getattr(self, name)
+            if name in used and value is None:
+                raise ValueError(f"{name} is required when kind is {self.kind}")
+            if name not in used and value is not None:
+                raise ValueError(f"{name} is not allowed when kind is {self.kind}")
+        return self
+
+
+class CreateLoopRequest(BaseModel):
+    """Body for creating a Loop in a project."""
+
+    # A misspelt dry_run must not create a Loop that records findings.
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    name: str = Field(description="The Loop's name, unique in the project")
+    instructions: str = Field(description="The whole prompt each run works from")
+    schedule: LoopScheduleRequest
+    dry_run: JsonBool | None = Field(
+        None, description="Run and record a summary, but write no findings; its runs still cost"
+    )
+    lookback_hours: JsonInt | None = Field(
+        None, description="How far back each run reads traces, in hours (1-720, default 720)"
+    )
+    model: str | None = Field(
+        None, description="The model each run uses; unset follows the project's Agent model"
+    )
+    provider: str | None = Field(
+        None, description="Your model provider's name; only used when source is byok"
+    )
+    source: ModelSource | None = Field(
+        None, description="byok to run the model on your own provider's key"
+    )
+
+
+class CreateLoopResponse(BaseModel):
+    """The created Loop."""
+
+    created: bool
+    loop: LoopDetail
+
+
 # ── partial updates (PATCH) ──────────────────────────────────────────────
 #
 # See the module docstring for the null rule. Field sets are the create's
@@ -600,6 +684,45 @@ class AlertStatusRequest(_UpdateRequest):
     status: Literal["ACTIVE", "PAUSED"]
 
 
+class UpdateLoopRequest(_UpdateRequest):
+    """Body for editing a Loop. Status has its own route."""
+
+    project_id: str
+    name: str | MISSING = Field(MISSING, description="The Loop's name, unique in the project")
+    instructions: str | MISSING = Field(MISSING, description="The whole prompt each run works from")
+    schedule: LoopScheduleRequest | MISSING = MISSING
+    dry_run: JsonBool | MISSING = Field(
+        MISSING, description="Run and record a summary, but write no findings; its runs still cost"
+    )
+    lookback_hours: JsonInt | MISSING = Field(
+        MISSING, description="How far back each run reads traces, in hours (1-720)"
+    )
+    model: str | None | MISSING = Field(
+        MISSING, description="The model each run uses; null follows the project's Agent model"
+    )
+    provider: str | None | MISSING = Field(
+        MISSING, description="Your model provider's name; only used when source is byok"
+    )
+    source: ModelSource | None | MISSING = Field(
+        MISSING, description="byok to run the model on your own provider's key"
+    )
+
+
+class LoopStatusRequest(_UpdateRequest):
+    """Body for pausing or resuming a Loop. paused_by_system is the scheduler's verdict."""
+
+    project_id: str
+    status: Literal["active", "paused"]
+
+
+class RunLoopRequest(BaseModel):
+    """Body for starting a Loop run now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+
+
 class _UpdateResponse(BaseModel):
     """Common head of every update response.
 
@@ -640,6 +763,12 @@ class UpdateWidgetResponse(_UpdateResponse):
     """The updated widget."""
 
     widget: WidgetRow
+
+
+class UpdateLoopResponse(_UpdateResponse):
+    """The Loop after the write."""
+
+    loop: LoopDetail
 
 
 class UpdateAlertResponse(_UpdateResponse):
@@ -712,6 +841,19 @@ class DeleteAlertResponse(_DeleteResponse):
 
     page_cleared: bool = False
     alert: DeletedResource
+
+
+class DeleteLoopResponse(_DeleteResponse):
+    """A deleted Loop (its runs go with it; its hidden detector and signals stay)."""
+
+    loop: DeletedResource
+
+
+class RunLoopResponse(BaseModel):
+    """The queued run."""
+
+    created: bool
+    run: LoopRun
 
 
 # ── signal status ───────────────────────────────────────────────────────

@@ -243,6 +243,97 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "create_loop",
+    description:
+      "Create a Loop in a project: a scheduled agent that reads recent traces with the given instructions and raises signals for what it finds. schedule is {kind: interval, interval_hours} or {kind: daily, hour, timezone} or {kind: weekly, weekday, hour, timezone}. Loop names are unique in a project and a project holds a limited number of Loops; both are conflicts.",
+    method: "post",
+    path: "/api/v1/public/loops",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dry_run: {
+          type: "boolean",
+          description: "Run and record a summary, but write no findings; its runs still cost",
+        },
+        instructions: {
+          description: "The whole prompt each run works from",
+          type: "string",
+        },
+        lookback_hours: {
+          type: "integer",
+          description: "How far back each run reads traces, in hours (1-720, default 720)",
+        },
+        model: {
+          type: "string",
+          description: "The model each run uses; unset follows the project's Agent model",
+        },
+        name: {
+          description: "The Loop's name, unique in the project",
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+        },
+        provider: {
+          type: "string",
+          description: "Your model provider's name; only used when source is byok",
+        },
+        schedule: {
+          additionalProperties: false,
+          description:
+            "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.",
+          properties: {
+            hour: {
+              description: "Hour of the day (0-23); required when kind is daily or weekly",
+              type: "integer",
+            },
+            interval_hours: {
+              description: "Hours between runs (1-24); required when kind is interval",
+              type: "integer",
+            },
+            kind: {
+              enum: ["interval", "daily", "weekly"],
+              type: "string",
+            },
+            timezone: {
+              description: "IANA timezone name; required when kind is daily or weekly",
+              type: "string",
+            },
+            weekday: {
+              description: "1 (Monday) to 7 (Sunday); required when kind is weekly",
+              type: "integer",
+            },
+          },
+          required: ["kind"],
+          type: "object",
+        },
+        source: {
+          enum: ["system", "byok"],
+          type: "string",
+          description: "byok to run the model on your own provider's key",
+        },
+      },
+      required: ["project_id", "name", "instructions", "schedule"],
+      additionalProperties: false,
+    },
+    bodyParams: [
+      "dry_run",
+      "instructions",
+      "lookback_hours",
+      "model",
+      "name",
+      "project_id",
+      "provider",
+      "schedule",
+      "source",
+    ],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
     name: "create_project",
     description:
       "Create a project in a workspace the logged-in user can write to (idempotent on the project name within the workspace).",
@@ -787,6 +878,38 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "delete_loop",
+    description:
+      "Permanently delete a Loop together with its runs; its hidden detector and the signals it raised stay readable. A run already in progress is not stopped. Requires a reason (3-500 characters) stating why — the user's actual instruction, recorded on the audit row. Resolve the id by listing the project's Loops and matching the name; never delete more than the user named.",
+    method: "delete",
+    path: "/api/v1/public/loops/{loop_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          description: "The project the resource belongs to",
+          type: "string",
+        },
+        reason: {
+          description: "Why the resource is being deleted; recorded on the audit row",
+          maxLength: 500,
+          minLength: 3,
+          type: "string",
+        },
+      },
+      required: ["loop_id", "project_id", "reason"],
+      additionalProperties: false,
+    },
+    policy: {
+      approvalClass: "approval",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
     name: "delete_project",
     description:
       "Delete a project: it drops out of every list and read and its API keys stop authenticating (its data stays for the retention window). Requires ADMIN in the workspace and a reason (3-500 characters) that is recorded on the audit row.",
@@ -1124,6 +1247,53 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
       },
       required: ["trace_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_loop",
+    description:
+      "Fetch one Loop by id with its instructions, schedule, status and roll-ups. detector_id is the Loop's hidden detector: pass it to list_signals to read the Loop's signals. Resolve the id by listing Loops — never guess an id.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_loop_run",
+    description:
+      "Fetch one run of a Loop by id: status, summary, finding keys, trace reads, tool calls, model and cost, or the error it failed with.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs/{run_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        run_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id", "run_id"],
       additionalProperties: false,
     },
   },
@@ -1571,6 +1741,130 @@ export const REGISTRY: readonly RegistryEntry[] = [
         trace_id: {
           type: "string",
           description: "Filter to a single trace",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loop_memory",
+    description:
+      "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note, or null if that Loop was deleted. Expired notes are left out unless include_expired is true.",
+    method: "get",
+    path: "/api/v1/public/loop-memory",
+    inputSchema: {
+      type: "object",
+      properties: {
+        include_expired: {
+          default: false,
+          description: "Include notes past their expiry",
+          type: "boolean",
+        },
+        limit: {
+          default: 50,
+          description: "Most notes to return",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loop_runs",
+    description:
+      "List a Loop's runs, newest first, each with its status, summary, finding keys, trace reads, model and cost. Filter by status, or by signal_id to find the runs that recorded that signal.",
+    method: "get",
+    path: "/api/v1/public/loops/{loop_id}/runs",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        status: {
+          enum: [
+            "pending",
+            "running",
+            "succeeded",
+            "quiet",
+            "failed",
+            "timed_out",
+            "skipped_blocked",
+            "skipped_paused",
+            "skipped_no_traces",
+          ],
+          type: "string",
+          description: "Only runs with this status",
+        },
+        signal_id: {
+          type: "string",
+          description: "Only runs that recorded this signal",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: ["loop_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_loops",
+    description:
+      "List the project's Loops, oldest first: scheduled agents that read recent traces with their own instructions and raise signals. Each has its schedule, status, model, last run, run count, mean run cost and signal count, plus the project's Loop capacity. search_query matches the name. To resolve a Loop by name, list here and match its name — never guess a Loop id.",
+    method: "get",
+    path: "/api/v1/public/loops",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          default: 50,
+          description: "Items per page",
+          maximum: 200,
+          minimum: 1,
+          type: "integer",
+        },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
+        search_query: {
+          maxLength: 200,
+          type: "string",
+          description: "Case-insensitive substring match on the Loop name",
         },
         project_id: {
           type: "string",
@@ -2086,6 +2380,32 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "run_loop",
+    description:
+      "Queue a run of a Loop now, outside its schedule. The run spends model budget. Refused (a conflict) while a run is in progress, while the Loop is paused, or when a Free plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, the run is queued and then skipped. Read the result later with get_loop_run.",
+    method: "post",
+    path: "/api/v1/public/loops/{loop_id}/runs",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+        },
+      },
+      required: ["loop_id", "project_id"],
+      additionalProperties: false,
+    },
+    bodyParams: ["project_id"],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
     name: "run_sql",
     description:
       "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
@@ -2292,6 +2612,36 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
       },
       required: ["alert_id", "project_id", "status"],
+      additionalProperties: false,
+    },
+    bodyParams: ["project_id", "status"],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
+    name: "set_loop_status",
+    description:
+      "Pause (paused) or resume (active) a Loop without touching its settings — prefer this over update_loop for pause and resume. paused_by_system is the scheduler's verdict after repeated failed runs and cannot be requested; resuming such a Loop works. Setting the status the Loop already has changes nothing. Pausing does not stop a run already in progress.",
+    method: "patch",
+    path: "/api/v1/public/loops/{loop_id}/status",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+        },
+        status: {
+          enum: ["active", "paused"],
+          type: "string",
+        },
+      },
+      required: ["loop_id", "project_id", "status"],
       additionalProperties: false,
     },
     bodyParams: ["project_id", "status"],
@@ -2579,6 +2929,100 @@ export const REGISTRY: readonly RegistryEntry[] = [
       "prompt",
       "sample_rate",
       "trigger_conditions",
+    ],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
+    name: "update_loop",
+    description:
+      "Edit a Loop: name, instructions, schedule, dry_run, lookback_hours, or the model settings. Fields left out are untouched; a null model/provider/source clears it. A sent schedule replaces the whole schedule. Read the Loop first so the proposal names its current values; the response lists the fields that actually changed. To pause or resume, use set_loop_status instead.",
+    method: "patch",
+    path: "/api/v1/public/loops/{loop_id}",
+    inputSchema: {
+      type: "object",
+      properties: {
+        loop_id: {
+          type: "string",
+        },
+        dry_run: {
+          description: "Run and record a summary, but write no findings; its runs still cost",
+          type: "boolean",
+        },
+        instructions: {
+          description: "The whole prompt each run works from",
+          type: "string",
+        },
+        lookback_hours: {
+          description: "How far back each run reads traces, in hours (1-720)",
+          type: "integer",
+        },
+        model: {
+          type: ["string", "null"],
+          description: "The model each run uses; null follows the project's Agent model",
+        },
+        name: {
+          description: "The Loop's name, unique in the project",
+          type: "string",
+        },
+        project_id: {
+          type: "string",
+        },
+        provider: {
+          type: ["string", "null"],
+          description: "Your model provider's name; only used when source is byok",
+        },
+        schedule: {
+          additionalProperties: false,
+          description:
+            "When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.",
+          properties: {
+            hour: {
+              description: "Hour of the day (0-23); required when kind is daily or weekly",
+              type: "integer",
+            },
+            interval_hours: {
+              description: "Hours between runs (1-24); required when kind is interval",
+              type: "integer",
+            },
+            kind: {
+              enum: ["interval", "daily", "weekly"],
+              type: "string",
+            },
+            timezone: {
+              description: "IANA timezone name; required when kind is daily or weekly",
+              type: "string",
+            },
+            weekday: {
+              description: "1 (Monday) to 7 (Sunday); required when kind is weekly",
+              type: "integer",
+            },
+          },
+          required: ["kind"],
+          type: "object",
+        },
+        source: {
+          enum: ["system", "byok", null],
+          type: ["string", "null"],
+          description: "byok to run the model on your own provider's key",
+        },
+      },
+      required: ["loop_id", "project_id"],
+      additionalProperties: false,
+    },
+    bodyParams: [
+      "dry_run",
+      "instructions",
+      "lookback_hours",
+      "model",
+      "name",
+      "project_id",
+      "provider",
+      "schedule",
+      "source",
     ],
     policy: {
       approvalClass: "confirm",
