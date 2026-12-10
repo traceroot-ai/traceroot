@@ -106,7 +106,7 @@ Each detector run is recorded, and the detector's runs table links each run to t
     The decision span carries the resolved Jev version, such as `jev-1.13.0`, and the call's input and output tokens. traceroot matches that model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) and multiplies the token counts by the model's rates. A model version that isn't in the table keeps its token counts with no cost.
   </Accordion>
   <Accordion title="Can I trace Jev calls on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; traceroot checks usage hourly by default, and once a check finds the month's events used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 
