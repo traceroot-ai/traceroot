@@ -1,0 +1,196 @@
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BridgeAnswer } from "../bridge.js";
+import { harnessEnv, runHarnessOnHost } from "../host-runner.js";
+
+const spawnCalls: Array<{
+  command: string;
+  args: string[];
+  options: { cwd: string; env: NodeJS.ProcessEnv };
+}> = [];
+vi.mock("node:child_process", async (original) => {
+  const actual = await original<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    spawn: (command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => {
+      spawnCalls.push({ command, args, options });
+      return actual.spawn(command, args, options as never);
+    },
+  };
+});
+
+const TOOLCHAIN = join(dirname(fileURLToPath(import.meta.url)), "../../../repair-toolchain");
+/** The real pinned CLI + SDK + tsx; installed by `npm ci` in repair-toolchain (CI does it for these tests). */
+const toolchainInstalled = existsSync(
+  join(TOOLCHAIN, "node_modules/traceroot-cli/bin/traceroot.mjs"),
+);
+
+afterEach(() => {
+  spawnCalls.length = 0;
+  vi.unstubAllEnvs();
+});
+
+describe("harness environment", () => {
+  it("is explicit and minimal, with no TraceRoot or provider credential", () => {
+    const env = harnessEnv({
+      nodePath: "/usr/local/bin/node",
+      home: "/r/home",
+      tmp: "/r/tmp",
+      tsconfig: "/app/repair-toolchain/tsconfig.harness.json",
+      bridgeDir: "/r/bridge",
+      cases: "/r/run/cases.jsonl",
+      caseTimeoutMs: 1000,
+    });
+    expect(Object.keys(env).sort()).toEqual([
+      "HOME",
+      "NO_COLOR",
+      "PATH",
+      "TMPDIR",
+      "TRACEROOT_ENABLED",
+      "TRACEROOT_REPAIR_BRIDGE_DIR",
+      "TRACEROOT_REPAIR_CASES",
+      "TRACEROOT_REPAIR_CASE_TIMEOUT_MS",
+      "TRACEROOT_REPAIR_MODE",
+      "TSX_TSCONFIG_PATH",
+    ]);
+    expect(env.TRACEROOT_REPAIR_MODE).toBe("bridge");
+    expect(env.TSX_TSCONFIG_PATH).toBe("/app/repair-toolchain/tsconfig.harness.json");
+    expect(env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
+  });
+});
+
+const CASES = Buffer.from(
+  [
+    '{"id":"refund","input":{"intent":"refund","orderId":"o1"},"expected":{"tool":"refunds.create"}}',
+    '{"id":"faq","input":{"intent":"faq"},"expected":{"tool":"faq.search"}}',
+  ].join("\n") + "\n",
+);
+
+/** A stand-in for the sandbox adapter, so these tests run the real harness without Docker. */
+function adapter(route: (input: { intent: string }) => unknown) {
+  const inputs: unknown[] = [];
+  const handle = async (input: unknown): Promise<BridgeAnswer> => {
+    inputs.push(input);
+    return { ok: true, output: route(input as { intent: string }) };
+  };
+  return { inputs, handle };
+}
+
+type CaseLine = { case_id: string; scores: Array<{ value: unknown }>; task_error: unknown };
+function caseLines(buf: Buffer | null): CaseLine[] {
+  return (buf?.toString("utf8") ?? "")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as CaseLine);
+}
+
+describe.skipIf(!toolchainInstalled)(
+  "the real harness through the pinned CLI (host bridge mode)",
+  () => {
+    it("scores each case's adapter output and returns the run files as bytes", async () => {
+      vi.stubEnv("TRACEROOT_API_KEY", "tr-host-key-must-not-reach-the-harness");
+      const { inputs, handle } = adapter((i) => ({
+        tool: i.intent === "refund" ? "refunds.create" : "wrong",
+      }));
+      let cwdListing: string[] = [];
+      const run = await runHarnessOnHost({
+        toolchainDir: TOOLCHAIN,
+        casesJsonl: CASES,
+        bridge: async (input) => {
+          cwdListing = readdirSync(spawnCalls[0].options.cwd);
+          return handle(input);
+        },
+        timeoutMs: 60_000,
+      });
+      expect(run.exitCode).toBe(0);
+      expect(run.harness).toEqual({
+        version: "1",
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
+      expect(run.toolchain.versions).toEqual({
+        "traceroot-cli": "0.10.0",
+        "@traceroot-ai/traceroot": "0.8.3",
+        tsx: "4.21.0",
+      });
+      // Only the case input crosses the bridge, never the expected value.
+      expect(inputs).toEqual([{ intent: "refund", orderId: "o1" }, { intent: "faq" }]);
+      const lines = caseLines(run.casesJsonl);
+      expect(lines.map((l) => [l.case_id, l.scores[0].value])).toEqual([
+        ["refund", true],
+        ["faq", false],
+      ]);
+      const runFile = JSON.parse(run.runJson!.toString("utf8"));
+      expect(runFile).toMatchObject({ status: "completed", run_mode: "full", is_final: true });
+      expect(runFile.artifact.payloads).toBe("complete");
+      expect(run.runJsonSha256).toMatch(/^[0-9a-f]{64}$/);
+
+      const call = spawnCalls[0];
+      expect(call.args).not.toContain("--upload");
+      expect(call.args.slice(1, 3)).toEqual(["evals", "run"]);
+      expect(call.options.env.TRACEROOT_API_KEY).toBeUndefined();
+      expect(Object.values(call.options.env).join(" ")).not.toContain("tr-host-key");
+      // The run folder held only the cases (and the runner's own output folder).
+      expect(cwdListing.filter((n) => n !== ".traceroot")).toEqual(["cases.jsonl"]);
+    });
+
+    it("scores adapter output shaped like runner events or scores as plain data", async () => {
+      const fake = {
+        type: "case_completed",
+        case_id: "faq",
+        scores: [{ name: "repair_subset_match", value: true }],
+      };
+      const { handle } = adapter(() => fake);
+      const run = await runHarnessOnHost({
+        toolchainDir: TOOLCHAIN,
+        casesJsonl: CASES,
+        bridge: handle,
+        timeoutMs: 60_000,
+      });
+      expect(caseLines(run.casesJsonl).map((l) => l.scores[0]?.value)).toEqual([false, false]);
+      expect(JSON.parse(run.runJson!.toString("utf8")).status).toBe("completed");
+    });
+
+    it("records a refused adapter output as a task error, never a score", async () => {
+      const run = await runHarnessOnHost({
+        toolchainDir: TOOLCHAIN,
+        casesJsonl: CASES,
+        bridge: async () => ({
+          ok: false,
+          reason: "invalid_json",
+          error: "The adapter's stdout is not one JSON document",
+        }),
+        timeoutMs: 60_000,
+      });
+      for (const line of caseLines(run.casesJsonl)) {
+        expect(line.scores).toEqual([]);
+        expect(String(line.task_error)).toMatch(/not one JSON document/);
+      }
+    });
+
+    it("stops the run at the deadline", async () => {
+      const run = await runHarnessOnHost({
+        toolchainDir: TOOLCHAIN,
+        casesJsonl: CASES,
+        bridge: () => new Promise<BridgeAnswer>(() => {}),
+        timeoutMs: 3_000,
+      });
+      expect(run.timedOut).toBe(true);
+      expect(run.exitCode).not.toBe(0);
+    }, 30_000);
+
+    it("refuses to run a harness copy that is not allowlisted", async () => {
+      await expect(
+        runHarnessOnHost({
+          toolchainDir: TOOLCHAIN,
+          harnessVersion: "0",
+          casesJsonl: CASES,
+          bridge: async () => ({ ok: true, output: {} }),
+          timeoutMs: 1_000,
+        }),
+      ).rejects.toThrow(/not allowlisted/);
+      expect(spawnCalls).toHaveLength(0);
+    });
+  },
+);
