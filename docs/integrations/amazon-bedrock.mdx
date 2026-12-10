@@ -1,0 +1,163 @@
+---
+title: Amazon Bedrock tracing and cost tracking
+sidebarTitle: Amazon Bedrock
+description: Trace Amazon Bedrock Converse and InvokeModel calls from boto3 or the AWS SDK for JavaScript, with inputs, outputs, token counts, latency and cost.
+---
+
+Capture every Amazon Bedrock model call made through `boto3` in Python or `@aws-sdk/client-bedrock-runtime` in TypeScript. Each Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream call becomes an LLM span with its input, output, token counts and latency.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot boto3
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot @aws-sdk/client-bedrock-runtime
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    Initialize traceroot before you create the Bedrock client. The integration patches client creation, so a client created earlier is not traced.
+
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.BEDROCK])
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    Pass the Bedrock Runtime module to `instrumentModules`:
+
+    ```typescript
+    import * as bedrockRuntime from '@aws-sdk/client-bedrock-runtime';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize({
+      instrumentModules: { bedrock: bedrockRuntime },
+    });
+    ```
+  </Tab>
+</Tabs>
+
+AWS credentials and region come from the default AWS credential chain, for example `aws configure`, environment variables or an instance role. Set `TRACEROOT_API_KEY` as for any other integration.
+
+## Usage
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import boto3
+
+    client = boto3.client("bedrock-runtime", region_name="us-east-1")
+
+    # This call is automatically traced
+    response = client.converse(
+        modelId="us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        messages=[{"role": "user", "content": [{"text": "What is the capital of France?"}]}],
+        inferenceConfig={"maxTokens": 256},
+    )
+
+    print(response["output"]["message"]["content"][0]["text"])
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+
+    const client = new BedrockRuntimeClient({ region: 'us-east-1' });
+
+    // This call is automatically traced
+    const response = await client.send(
+      new ConverseCommand({
+        modelId: 'anthropic.claude-haiku-4-5-20251001-v1:0',
+        messages: [{ role: 'user', content: [{ text: 'What is the capital of France?' }] }],
+        inferenceConfig: { maxTokens: 256 },
+      }),
+    );
+
+    console.log(response.output?.message?.content?.[0]?.text);
+    ```
+  </Tab>
+</Tabs>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `bedrock.converse` (`bedrock.invoke_model` for InvokeModel calls).
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | The Bedrock model ID. See [Model IDs and cost](#model-ids-and-cost) for how each SDK records it |
+| Input | Messages for Converse calls; the request body for InvokeModel calls, with messages extracted when the body uses a chat format such as Anthropic's |
+| Output | Output message for Converse calls; the response body for InvokeModel calls; the stop reason |
+| Tokens | Input, output and total tokens from the Bedrock response |
+| Cost | Calculated when the recorded model ID matches traceroot's pricing table |
+| Latency | Request duration |
+
+Input and output are left out of the span when your [capture settings](/tracing/data-capture) exclude them.
+
+In Python, clients for `bedrock-agent-runtime` are instrumented too, so `invoke_agent`, `retrieve` and `retrieve_and_generate` calls also produce spans.
+
+## Model IDs and cost
+
+traceroot prices Anthropic Claude models on Bedrock, including IDs with a cross-region inference prefix such as `us.`, `eu.` or `global.`. Models without pricing entries, such as Amazon Nova, Amazon Titan and Meta Llama, are traced with tokens and latency but no cost. See [Cost Tracking](/tracing/cost-tracking#pricing-coverage).
+
+The two SDKs record the model ID differently:
+
+| Model ID you send | Recorded by Python | Recorded by TypeScript | Cost |
+|-------------------|--------------------|------------------------|------|
+| `anthropic.claude-haiku-4-5-20251001-v1:0` | Full ID | `claude-haiku-4-5-20251001` | Yes |
+| `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Full ID | `anthropic` | Python only |
+
+## Limitations
+
+- **TypeScript and inference profiles**: the TypeScript SDK records a cross-region inference profile ID (one that starts with `us.`, `eu.`, `apac.`, `global.` and so on) as the vendor name `anthropic`, so those spans have tokens but no cost. Use the base model ID where your region allows it, or [report the cost directly](/tracing/cost-tracking#report-cost-directly).
+- **Python client order**: a `boto3` client created before `traceroot.initialize()` is not instrumented.
+
+## Run the example
+
+Clone the repo and run a complete Converse tool-calling agent end-to-end.
+
+<Card title="TypeScript" icon="js" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/typescript/bedrock">
+  Run the TypeScript example
+</Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which Bedrock APIs does traceroot trace?">
+    traceroot traces the Bedrock Runtime calls Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream in both Python and TypeScript. In Python, Bedrock Agents calls made through a `bedrock-agent-runtime` client, such as `invoke_agent` and `retrieve_and_generate`, are traced as well. Other AWS service calls are not traced by this integration.
+  </Accordion>
+  <Accordion title="Why does my Bedrock span have tokens but no cost?">
+    Cost needs a model ID that matches traceroot's pricing table. Claude models match, with or without a cross-region prefix, when you use the Python SDK. The TypeScript SDK records cross-region inference profile IDs as `anthropic`, which matches nothing. Amazon Nova, Titan and Meta Llama have no pricing entries. For any of these you can report the cost yourself on the span.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and which models are priced.
+  </Card>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="TypeScript SDK Reference" icon="code" href="/tracing/typescript-sdk">
+    Explore the full TypeScript SDK reference and configuration options.
+  </Card>
+  <Card title="Pricing" icon="tag" href="https://traceroot.ai/pricing">
+    Compare traceroot Cloud plans and event limits.
+  </Card>
+</CardGroup>

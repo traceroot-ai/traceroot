@@ -1,0 +1,156 @@
+---
+title: Azure OpenAI tracing and cost tracking
+sidebarTitle: Azure OpenAI
+description: Trace Azure OpenAI calls made with the AzureOpenAI client in Python or TypeScript, with messages, tokens, latency and cost per deployment.
+---
+
+The `AzureOpenAI` client in the `openai` SDK is traced by traceroot's [OpenAI integration](/integrations/openai). There is no Azure-specific setup: enable the OpenAI integration and create your Azure client as usual.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot openai
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import os
+    import traceroot
+    from openai import AzureOpenAI
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.OPENAI])
+
+    client = AzureOpenAI(
+        api_key=os.environ["AZURE_OPENAI_API_KEY"],
+        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+        api_version="2024-10-21",
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    Pass the `OpenAI` class to `instrumentModules`. `AzureOpenAI` extends it, so its calls are traced too.
+
+    ```typescript
+    import OpenAI, { AzureOpenAI } from 'openai';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize({
+      instrumentModules: { openAI: OpenAI },
+    });
+
+    const client = new AzureOpenAI({
+      apiKey: process.env.AZURE_OPENAI_API_KEY,
+      endpoint: process.env.AZURE_OPENAI_ENDPOINT,
+      apiVersion: '2024-10-21',
+      deployment: 'my-gpt-4o',
+    });
+    ```
+  </Tab>
+</Tabs>
+
+`AZURE_OPENAI_ENDPOINT` is your resource URL, such as `https://my-resource.openai.azure.com`. Use the API version your resource supports.
+
+## Usage
+
+Pass your deployment name as `model`:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    # This call is automatically traced
+    response = client.chat.completions.create(
+        model="my-gpt-4o",  # your deployment name
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "What is the capital of France?"},
+        ],
+    )
+
+    print(response.choices[0].message.content)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    // This call is automatically traced
+    const response = await client.chat.completions.create({
+      model: 'my-gpt-4o', // your deployment name
+      messages: [
+        { role: 'system', content: 'You are a helpful assistant.' },
+        { role: 'user', content: 'What is the capital of France?' },
+      ],
+    });
+
+    console.log(response.choices[0].message.content);
+    ```
+  </Tab>
+</Tabs>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `ChatCompletion` (`OpenAI Chat Completions` on TypeScript).
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | The model name in Azure's response, such as `gpt-4o-2024-11-20` |
+| Messages | Input messages array |
+| Response | Completion content |
+| Tokens | Prompt, completion, and total tokens |
+| Cost | Calculated when the returned model name matches traceroot's pricing table |
+| Latency | Request duration |
+
+Your deployment name stays in the span's input, which holds the request body.
+
+## Deployment names and cost
+
+traceroot records the model name in Azure's response as the span's model. Chat completion responses usually name the model behind your deployment: a deployment called `my-gpt-4o` that runs GPT-4o is then recorded as `gpt-4o-2024-11-20` (or whichever version you deployed) and priced as GPT-4o. In Python this also holds for streamed responses. If a response carries only your deployment name, the span keeps that name and has no cost unless the deployment name itself is in the pricing table.
+
+Cost is calculated only for model names in traceroot's pricing table. Names that Azure spells differently from OpenAI, such as `gpt-35-turbo`, have no pricing entry, so those spans have tokens but no cost. See [Cost Tracking](/tracing/cost-tracking).
+
+## Limitations
+
+- Azure calls are priced with the same pricing table entries as OpenAI's models. Azure prices that differ, such as regional or provisioned throughput pricing, are not reflected. You can [report the cost directly](/tracing/cost-tracking#report-cost-directly) instead.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Do I need a separate integration for Azure OpenAI?">
+    No. The `AzureOpenAI` client is part of the `openai` SDK and goes through the same code path as `OpenAI`, so `Integration.OPENAI` in Python or `instrumentModules: { openAI: OpenAI }` in TypeScript traces it. Your Azure endpoint, API key and API version stay in your client configuration.
+  </Accordion>
+  <Accordion title="Why does a span show a model name I didn't use in my code?">
+    Your code sends a deployment name, and Azure's response usually names the model and version that the deployment runs, such as `gpt-4o-2024-11-20`. traceroot records the name from the response, which is what lets it match the call to a price. The deployment name you sent is still visible in the span input.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" icon="code" href="/integrations/openai">
+    See the OpenAI integration that traces the AzureOpenAI client.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and which models are priced.
+  </Card>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Pricing" icon="tag" href="https://traceroot.ai/pricing">
+    Compare traceroot Cloud plans and event limits.
+  </Card>
+</CardGroup>

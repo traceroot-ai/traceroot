@@ -1,0 +1,143 @@
+---
+title: Google Vertex AI tracing for Gemini models
+sidebarTitle: Vertex AI
+description: Trace Gemini calls on Google Vertex AI through the google-genai SDK in Vertex AI mode, with messages, tool calls, token counts, latency and cost.
+---
+
+The `google-genai` SDK talks to both the Gemini API and Vertex AI. traceroot's [Google Gemini integration](/integrations/gemini) traces it in either mode, so Gemini calls on Vertex AI are captured with `Integration.GOOGLE_GENAI` and a client created with `vertexai=True`.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot google-genai
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from google import genai
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.GOOGLE_GENAI])
+
+    client = genai.Client(
+        vertexai=True,
+        project="my-gcp-project",
+        location="us-central1",
+    )
+    ```
+  </Tab>
+</Tabs>
+
+The client authenticates with Application Default Credentials, for example after `gcloud auth application-default login` or through a service account attached to your workload. Instead of passing `vertexai`, `project` and `location`, you can set the `google-genai` environment variables `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` and create the client with `genai.Client()`.
+
+## Usage
+
+Once initialized, Vertex AI calls are captured automatically, including tool-call requests:
+
+```python
+from google.genai import types
+
+weather_tool = types.Tool(function_declarations=[
+    types.FunctionDeclaration(
+        name="get_weather",
+        description="Get current weather for a city",
+        parameters=types.Schema(
+            type="OBJECT",
+            properties={"city": types.Schema(type="STRING", description="City name")},
+            required=["city"],
+        ),
+    )
+])
+
+# This call is automatically traced
+response = client.models.generate_content(
+    model="gemini-3.8-flash",
+    contents="What's the weather in Tokyo?",
+    config=types.GenerateContentConfig(tools=[weather_tool]),
+)
+
+print(response.function_calls)
+```
+
+## Record the project and region
+
+Spans don't carry your Google Cloud project or region. To filter traces by them, attach them as [metadata](/tracing/metadata); auto-instrumented spans inside the block inherit it:
+
+```python
+from traceroot import using_attributes
+
+with using_attributes(metadata={"gcp_project": "my-gcp-project", "gcp_location": "us-central1"}):
+    response = client.models.generate_content(
+        model="gemini-3.8-flash",
+        contents="What is the capital of France?",
+    )
+```
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `GenerateContent` (or `GenerateContentStream` when streaming).
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | The model version Vertex AI returns, such as `gemini-3.8-flash` |
+| Contents | Input messages |
+| Response | Generated text and function calls |
+| Tokens | Input and output token counts |
+| Cost | Calculated when the model name matches traceroot's pricing table |
+| Latency | Request duration |
+
+Gemini models are in traceroot's pricing table, and version suffixes such as `-001` still match. Prices are the table's Gemini prices; Vertex AI pricing that differs from them is not reflected. See [Cost Tracking](/tracing/cost-tracking).
+
+## Limitations
+
+- Project and region are not recorded unless you add them as metadata, as shown above.
+- When passing Python functions as `tools`, the SDK's automatic function calling executes the entire tool loop inside a single `generate_content` call, which produces one span priced on the final model call only. For accurate per-step spans and cost, pass function declarations or set `automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True)` and run the loop manually.
+- This integration covers the `google-genai` SDK. Python only; there is no TypeScript integration for it yet.
+
+## Run the example
+
+The Gemini example uses the same SDK. Create its client with `vertexai=True` to run it against Vertex AI.
+
+<Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/gemini-tool-agent">
+  Run the Python example
+</Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is tracing Vertex AI different from tracing the Gemini API?">
+    The setup is the same. traceroot instruments the `google-genai` SDK's model calls, and the SDK sends them to either the Gemini API or Vertex AI depending on how you create the client. With `vertexai=True`, a project and a location, the same `Integration.GOOGLE_GENAI` setting captures each call as an LLM span with its contents, response, tokens and latency.
+  </Accordion>
+  <Accordion title="How do I see which project or region a call ran in?">
+    The spans don't include the project or location you passed to the client. Wrap your calls in `using_attributes(metadata={...})` with the project and region as keys, and every span created inside the block carries that metadata. You can then search and filter traces by those keys in traceroot, the same way as any other metadata.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Google Gemini" icon="code" href="/integrations/gemini">
+    See the Gemini integration that traces the google-genai SDK.
+  </Card>
+  <Card title="Google ADK" icon="code" href="/integrations/google-adk">
+    Trace agents built with Google's Agent Development Kit.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+  <Card title="Metadata" icon="tags" href="/tracing/metadata">
+    Attach project, region and other context to your traces.
+  </Card>
+</CardGroup>

@@ -1,0 +1,131 @@
+---
+title: Debug AI agent traces in Cursor with MCP
+sidebarTitle: Cursor (MCP)
+description: Connect Cursor to the traceroot MCP server to read traces, detector findings and evaluation runs while you fix your agent's code in the editor.
+---
+
+Connect Cursor to the [traceroot MCP server](/mcp/get-started) and its agent can read your project's traces, sessions, detector findings, alerts, dashboards, datasets and evaluation runs while it works in your repository. You can ask it why a run failed, then have it fix the code in the same chat.
+
+The connection is read-only for your traceroot data and can read one project. This page covers Cursor; the [MCP server page](/mcp/get-started) covers other assistants and self-hosting.
+
+## Prerequisites
+
+- A traceroot project that receives traces. If you haven't set up tracing yet, see [Tracing](/tracing/get-started) or ask your coding agent with the [setup prompt](/getting-started/coding-agents#set-up-tracing).
+- The Cursor desktop app.
+
+## Connect
+
+Add the server to `~/.cursor/mcp.json` to use it in every project, or to `.cursor/mcp.json` in one repository:
+
+```json
+{
+  "mcpServers": {
+    "traceroot": {
+      "url": "https://mcp.traceroot.ai/mcp"
+    }
+  }
+}
+```
+
+Cursor starts the sign-in when the server asks for it: sign in to traceroot, pick the project Cursor may read, and approve. No API key is needed.
+
+If the sign-in does not finish, check that nothing else is using port 8787: the desktop app receives the sign-in at `http://localhost:8787/callback`.
+
+If you self-host traceroot, use the value you set as `MCP_RESOURCE_URL` instead of `https://mcp.traceroot.ai/mcp`. See [Self-hosting](/mcp/get-started#self-hosting).
+
+### Use an API key instead
+
+Where sign-in is not possible, send a project API key as a bearer token. A key is tied to its project, so there is no project to pick:
+
+```json
+{
+  "mcpServers": {
+    "traceroot": {
+      "url": "https://mcp.traceroot.ai/mcp",
+      "headers": { "Authorization": "Bearer ${env:TRACEROOT_API_KEY}" }
+    }
+  }
+}
+```
+
+Create a key under your project's **Settings → API Keys**. `${env:TRACEROOT_API_KEY}` is filled in from the environment Cursor runs in, so the key itself stays out of the file.
+
+## Try it
+
+Start with questions that find something to look at:
+
+- "What were my slowest traces in the last hour?"
+- "Show me the findings from the last day and what triggered them."
+- "List my recent traces that have errors, with their names and latency."
+
+Then go into one trace and connect it to your code:
+
+- "Open trace `<trace-id>` with full input and output for each span. Which step first went wrong?"
+- "Read the finding on trace `<trace-id>`, then find the code in this repo that produced the failing step."
+- "Compare the last 20 traces of `support_agent` with the 20 before them. What changed in latency, tokens and cost?"
+
+Ask across the whole project with SQL:
+
+- "What tables can I query with SQL? Then count my errors by model this week."
+- "Which users had the most expensive sessions in the last 7 days?"
+
+Replace `<trace-id>` and `support_agent` with a trace ID and a trace name from your project. Large fields, such as a trace's input and output, are left out unless the assistant asks for them, so ask for full input and output when you need span contents.
+
+## Debug a failure end to end
+
+A typical loop in Cursor:
+
+1. Ask for recent findings or failing traces, and pick one.
+2. Ask the agent to read that trace in full and explain which span went wrong and why.
+3. Ask it to find and change the code behind that span. Cursor has your repository open, so it can edit the prompt, tool or parsing logic directly.
+4. Rerun your agent, then ask Cursor to compare the new trace with the old one.
+
+Spans created with `@observe` can carry their source file, line and commit. Set up [git context](/tracing/git-context) so the agent can go from a span straight to the code that produced it.
+
+## Use the CLI in the same session
+
+Cursor's agent can also run the [traceroot CLI](/cli/get-started) in its terminal. The CLI reads the same data, which helps in scripts or when you want JSON output in the repository:
+
+```bash
+# Recent traces
+traceroot traces list --since 1h --limit 10 --json
+
+# One trace, with span input and output
+traceroot traces get <trace-id> --fields full --json
+```
+
+To let Cursor search these docs as well, add the [docs MCP server](/getting-started/coding-agents#docs-mcp) under a second name, such as `traceroot-docs`.
+
+## Disconnect
+
+**Account settings → Connected assistants** in traceroot lists every assistant you have connected and the project each can read. Choose **Disconnect** and Cursor loses access on its next request. To stop using the server in Cursor, remove the `traceroot` entry from `mcp.json`.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can Cursor change my traceroot project through MCP?">
+    No. The traceroot MCP server is read-only for your data. Cursor can list and read traces, sessions, findings, detectors, alerts, dashboards, datasets and evaluation runs, and run read-only SQL. It can't create, edit or delete anything in traceroot. The one tool that sends something is `submit_feedback`, which sends feedback to the traceroot team only when you ask for it.
+  </Accordion>
+  <Accordion title="How do I switch Cursor to a different traceroot project?">
+    Each connection reads the one project you picked when you approved it, or the project of the API key you used. To read another project, disconnect Cursor under Account settings → Connected assistants and connect again, choosing the other project. With an API key, use a key from the other project instead.
+  </Accordion>
+  <Accordion title="Do I need the MCP server if I already use the traceroot CLI?">
+    Not necessarily. The MCP server and the CLI read the same data and give the same answers. The MCP server suits chat inside Cursor because the agent calls its tools directly and signs in with your account. The CLI suits scripts, CI and terminals, and returns JSON you can save or pipe.
+  </Accordion>
+</AccordionGroup>
+
+## Related reading
+
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="MCP server" icon="plug" href="/mcp/get-started">
+    Connect Claude, ChatGPT or Gemini, and set up the server when you self-host.
+  </Card>
+  <Card title="CLI" icon="terminal" href="/cli/get-started">
+    Work with traces, findings, alerts, and evaluations from the terminal.
+  </Card>
+</CardGroup>
