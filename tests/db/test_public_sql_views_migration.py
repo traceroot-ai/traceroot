@@ -7,9 +7,9 @@ projection, the parameterized + DEFINER + dedup shape, and that no forbidden
 column is projected.
 
 Migration 012 created both views, and a later migration may replace one of them
-(015 replaces the spans view to add ``error_type``). What is deployed is the last
-``CREATE VIEW`` for each view, so that is what is read here: a check
-pinned to 012 would keep passing on a definition no server runs any more.
+(015 replaces the spans view to add ``error_type``, and 018 to take ``trace_ids``).
+What is deployed is the last ``CREATE VIEW`` for each view, so that is what is read
+here: a check pinned to 012 would keep passing on a definition no server runs any more.
 
 The projection and the row scope are also compared against the public schema
 contract in ``rest.services.sql.schema``, which the validator and rewriter are built
@@ -41,6 +41,13 @@ MIGRATION = MIGRATIONS_DIR / "012_create_public_sql_views.sql"
 
 # The migration that replaced the spans view to add `error_type`.
 ERROR_TYPE_MIGRATION = MIGRATIONS_DIR / "015_add_error_type_to_public_spans_view.sql"
+
+# The migration that replaced the spans view to take the trace IDs a query filters on.
+TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "018_add_trace_ids_to_public_spans_view.sql"
+
+# The predicate 018 adds to the spans view: inside the dedup subquery and in both
+# evaluation sub-selects.
+TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
 
 # Every contract table paired with the view it rewrites to, for per-view parametrizing.
 VIEWS = sorted(TABLE_VIEW_MAP.items())
@@ -162,6 +169,16 @@ def _conjuncts(select: exp.Select) -> list[exp.Expression]:
 
 def _predicate(text: str) -> exp.Expression:
     return sqlglot.parse_one(f"SELECT 1 WHERE {text}", read="clickhouse").args["where"].this
+
+
+def _narrow_to_trace_ids(select: exp.Select) -> None:
+    """AND 018's trace_ids predicate onto *select*'s WHERE, in place."""
+    select.set(
+        "where",
+        exp.Where(
+            this=exp.And(this=select.args["where"].this, expression=_predicate(TRACE_IDS_PREDICATE))
+        ),
+    )
 
 
 def test_migration_exists(text):
@@ -376,7 +393,8 @@ def test_every_direct_view_caller_passes_the_bounds(sql):
 
     Adding these placeholders breaks every existing direct call with
     `Code: 456 ... Substitution 'start_time' is not set`, so the checked-in probes have
-    to pass explicit open bounds.
+    to pass explicit open bounds. The spans view also declares `trace_ids` (018), so a
+    direct spans call has to pass that too, an empty list for every trace.
     """
     root = MIGRATION.parents[4]
     scripts = root / "scripts"
@@ -388,8 +406,12 @@ def test_every_direct_view_caller_passes_the_bounds(sql):
             # shell variable, and keying on `_public_v1(` missed it entirely.
             if "(project_id=" in line.replace(" ", "") and "start_time" not in line:
                 offenders.append(f"{path.name}:{num}")
+            # Only where the spans view is named outright. A call that builds the name
+            # from a variable cannot be told apart from a traces call here.
+            if "spans_public_v1(" in line.replace(" ", "") and "trace_ids" not in line:
+                offenders.append(f"{path.name}:{num}")
     assert not offenders, (
-        "these call the views without the required bounds and would fail with Code 456: "
+        "these call the views without the required arguments and would fail with Code 456: "
         + ", ".join(offenders)
     )
 
@@ -491,6 +513,54 @@ def test_error_type_migration_replaces_the_spans_view_and_down_restores_it():
         assert TABLE_VIEW_MAP["traces"] not in section
 
 
+def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it():
+    """018 adds one predicate to the spans view, in three places, and nothing else.
+
+    Inside the dedup subquery it sits beside the project and time bounds, so the sort
+    key can prune on it. That is exact only because the dedup key contains `trace_id`:
+    every version of a span shares its trace, so filtering on it first cannot change
+    which version wins. Anything else moved inside would, which is why the rest of the
+    body has to be 015's exactly.
+
+    It is also in both evaluation sub-selects, so they prune too. That is exact because
+    every row the view returns already carries one of the listed IDs, and a trace's
+    membership in the exclusion set does not depend on the other traces in it. Down
+    puts back 015's view, definer clause included.
+    """
+    up, down = _sections(TRACE_IDS_MIGRATION)
+    previous, _ = _sections(ERROR_TYPE_MIGRATION)
+    view = TABLE_VIEW_MAP["spans"]
+
+    replaced = _create_statement(up, view)
+    restored = _create_statement(down, view)
+    assert replaced, "018 Up must replace the spans view"
+    assert restored, "018 Down must restore the spans view, not drop it"
+    for statement in (replaced, restored):
+        assert re.search(r"DEFINER\s*=\s*sql_gateway_writer\s+SQL SECURITY DEFINER", statement), (
+            "018 must keep sql_gateway_writer as the spans view definer, in Up and in Down"
+        )
+
+    original = _view_select(_create_statement(previous, view), view)
+    assert _view_select(restored, view) == original, "018 Down is not the 015 spans view"
+
+    expected = original.copy()
+    _narrow_to_trace_ids(expected.args["from"].this.this)
+    exclusions = list(expected.args["where"].find_all(exp.Select))
+    assert len(exclusions) == 2, "015's spans view has two evaluation sub-selects"
+    for exclusion in exclusions:
+        _narrow_to_trace_ids(exclusion)
+    assert _view_select(replaced, view) == expected, (
+        "018 Up must be 015's spans view plus the trace_ids predicate inside the dedup and"
+        " in both evaluation sub-selects"
+    )
+    assert f"\n      AND {TRACE_IDS_PREDICATE}\n    ORDER BY ch_update_time DESC\n" in replaced
+    assert replaced.index("{trace_ids:Array(String)}") < replaced.index("LIMIT 1 BY")
+
+    # The traces view is not this migration's to change, in either direction.
+    for section in (up, down):
+        assert TABLE_VIEW_MAP["traces"] not in section
+
+
 @pytest.mark.parametrize("table,view", VIEWS)
 def test_view_projects_exactly_the_contract_columns(text, table, view):
     """Exact and in contract order. A curated column added to the contract or to the
@@ -578,8 +648,12 @@ def test_view_applies_the_contract_row_filters_to_the_deduped_row(text, table, v
 @pytest.mark.parametrize("table,view", VIEWS)
 def test_view_applies_the_contract_evaluation_exclusion(text, table, view):
     """The exclusion is compared as a whole expression, so both halves of the union, the
-    project scope inside each, and the membership shape all have to match the contract."""
+    project scope inside each, and the membership shape all have to match the contract.
+    The spans view also narrows both halves to the trace IDs a query names (018)."""
     exclusion = _predicate(VIEW_EVALUATION_EXCLUSION)
+    if view == TABLE_VIEW_MAP["spans"]:
+        for half in exclusion.find_all(exp.Select):
+            _narrow_to_trace_ids(half)
     assert exclusion in _conjuncts(_view_select(text, view)), (
         f"{view} does not apply the contract's evaluation exclusion"
     )

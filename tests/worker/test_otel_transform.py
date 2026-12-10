@@ -1896,7 +1896,8 @@ class TestManualUsageAttribute:
     — the documented token source for self-instrumented spans (custom clients,
     gateways, proxies), where no instrumentor maps the provider response. These
     tests pin that the dict feeds the same bucket/pricing pipeline as instrumentor
-    attributes, loses to them whole-dict, and degrades safely when malformed."""
+    attributes, loses input and output to them, and degrades safely when malformed.
+    When its cache counts can fill in: test_otel_transform_manual_cache.py."""
 
     @staticmethod
     def _manual_span(usage, *extra):
@@ -2120,7 +2121,7 @@ class TestManualUsageAttribute:
 
         # A span carrying both instrumentor totals and a conflicting manual dict
         # must be priced from the instrumentor values only — including the cache
-        # fields, which must NOT be merged in from the manual dict.
+        # fields: totals that disagree mean the dict describes another call.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2143,8 +2144,8 @@ class TestManualUsageAttribute:
         from unittest.mock import patch
 
         # Even a single instrumentor total (only output here) means the span IS
-        # instrumented, so the manual dict must be suppressed whole — not used
-        # to fill the missing input or merge in cache fields.
+        # instrumented, so the manual dict must not fill the missing input. With
+        # no input attribute, its cache fields are not added either.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2222,6 +2223,124 @@ class TestManualUsageAttribute:
         assert "audio_tokens" in warning
         assert "image_tokens" in warning
 
+    @staticmethod
+    def _transform_with_instrumentor_counts(usage, caplog, *extra_span_attrs):
+        import logging
+        from unittest.mock import patch
+
+        payload = make_otel_payload(
+            [
+                TestManualUsageAttribute._manual_span(
+                    usage,
+                    make_attr("llm.token_count.prompt", 1000),
+                    make_attr("llm.token_count.completion", 50),
+                    *extra_span_attrs,
+                )
+            ],
+            scope_name="traceroot",
+        )
+        with (
+            caplog.at_level(logging.WARNING),
+            patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
+        ):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        manual = [r.getMessage() for r in caplog.records if "were not used" in r.getMessage()]
+        return spans[0], manual
+
+    def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
+        """Without a declared input convention, instrumentor counts win, so cache
+        counts in the manual blob are dropped. That discard must be diagnosable
+        from the logs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert "['cache_read_tokens']" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_the_ignored_fields_warning_names_the_span(self, caplog):
+        """The warning exists so a dropped count can be traced to the span a user is
+        looking at, which takes the span's IDs."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
+        )
+        assert len(manual) == 1
+        assert span["trace_id"] in manual[0]
+        assert span["span_id"] in manual[0]
+
+    def test_a_manual_count_beside_an_instrumentor_zero_is_reported(self, caplog):
+        """An instrumentor that always writes its cache counts reports 0 on an uncached
+        call. A manual count next to that 0 is dropped all the same."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 0),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 0
+
+    def test_a_manual_count_the_instrumentor_contradicts_is_reported(self, caplog):
+        """The instrumentor's count is the one priced, so a manual count that differs
+        from it is dropped as surely as one the instrumentor left out."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 500),
+        )
+        assert len(manual) == 1
+        assert "cache_read_tokens" in manual[0]
+        assert span["usage_details"]["cache_read_tokens"] == 500
+
+    def test_a_manual_count_the_instrumentor_also_reports_logs_nothing(self, caplog):
+        """A manual count equal to the instrumentor's loses nothing, so there is
+        nothing to report."""
+        span, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("llm.token_count.prompt_details.cache_read", 900),
+        )
+        assert manual == []
+        assert span["usage_details"]["cache_read_tokens"] == 900
+
+    @staticmethod
+    def _manual_usage_warnings(caplog):
+        import logging
+
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "anual usage" in r.getMessage()
+        ]
+
+    def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        """The TypeScript SDK writes a camelCase blob on spans that report usage,
+        next to the OpenInference counts it also stamps; that must not warn on
+        every such span, neither with the not-used warning nor with the
+        unrecognized-fields one."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog
+        )
+        assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
+
+    def test_aggregate_wrapper_with_instrumentor_counts_logs_nothing(self, caplog):
+        """A wrapper restating its children's usage is never priced from its own
+        blob, so a cache count in it is not a dropped field worth reporting."""
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900},
+            caplog,
+            make_attr("gen_ai.operation.name", "invoke_agent"),
+        )
+        assert manual == []
+        assert self._manual_usage_warnings(caplog) == []
+
+    def test_totals_only_blob_with_instrumentor_counts_logs_nothing(self, caplog):
+        _, manual = self._transform_with_instrumentor_counts(
+            {"input_tokens": 1000, "output_tokens": 50}, caplog
+        )
+        assert manual == []
+
     def test_fully_recognized_usage_logs_no_warning(self, caplog):
         import logging
 
@@ -2233,8 +2352,9 @@ class TestManualUsageAttribute:
 
     def test_usage_without_priceable_totals_is_reported(self, caplog):
         """A dict of only cache or reasoning counts parses cleanly but cannot be
-        priced, so the adoption guard drops it. Say so, rather than repeating the
-        silent discard the field-level warnings exist to prevent."""
+        priced, so the adoption guard drops it. Say so, naming the span and its
+        trace, rather than repeating the silent discard the field-level warnings
+        exist to prevent."""
         import logging
         from unittest.mock import patch
 
@@ -2246,10 +2366,11 @@ class TestManualUsageAttribute:
             caplog.at_level(logging.WARNING),
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
-            transform_otel_to_clickhouse(payload, "proj-1")
-        logged = "\n".join(r.getMessage() for r in caplog.records)
-        assert "cache_read_tokens" in logged
-        assert "no input_tokens or output_tokens" in logged
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        (warning,) = [r.getMessage() for r in caplog.records if "no_input_count" in r.getMessage()]
+        assert "cache_read_tokens" in warning
+        assert spans[0]["trace_id"] in warning
+        assert spans[0]["span_id"] in warning
 
     def test_model_parameters_and_prompt_flow_to_metadata(self):
         import json
