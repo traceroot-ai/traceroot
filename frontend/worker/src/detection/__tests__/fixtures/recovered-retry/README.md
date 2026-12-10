@@ -4,12 +4,12 @@ These four synthetic traces are for [traceroot-ai/traceroot#1923](https://github
 
 The user request in every trace is: “Look up customer C-1048 and email me the record.”
 
-| Case | Lookup | Email | Failure `identified` |
-|---|---|---|---|
-| A | Times out once, then the retry returns the record | `send_email` succeeds | pending maintainer clarification |
-| B | Same timeout, retry, and `send_email` arguments as A | `send_email` fails | true |
-| C | Both attempts time out | not attempted | true |
-| D | First attempt returns the record | `send_email` succeeds | false |
+| Case | Lookup                                               | Email                 | Failure `identified`             |
+| ---- | ---------------------------------------------------- | --------------------- | -------------------------------- |
+| A    | Times out once, then the retry returns the record    | `send_email` succeeds | pending maintainer clarification |
+| B    | Same timeout, retry, and `send_email` arguments as A | `send_email` fails    | true                             |
+| C    | Both attempts time out                               | not attempted         | true                             |
+| D    | First attempt returns the record                     | `send_email` succeeds | false                            |
 
 A and B use different span and trace ids. Through the `send_email` request, the other evidence matches. The email result is the first difference, and the final assistant message matches that result.
 
