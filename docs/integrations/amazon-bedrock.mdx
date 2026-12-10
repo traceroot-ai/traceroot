@@ -106,6 +106,8 @@ Run your code and confirm the trace arrives:
 | Cost | Calculated when the recorded model ID matches traceroot's pricing table |
 | Latency | Request duration |
 
+Input and output are left out of the span when your [capture settings](/tracing/data-capture) exclude them.
+
 In Python, clients for `bedrock-agent-runtime` are instrumented too, so `invoke_agent`, `retrieve` and `retrieve_and_generate` calls also produce spans.
 
 ## Model IDs and cost
