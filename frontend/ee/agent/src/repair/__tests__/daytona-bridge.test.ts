@@ -74,6 +74,7 @@ vi.mock("@daytonaio/sdk", () => {
 });
 
 const { DaytonaExecutor } = await import("../../executors/daytona.js");
+type RepairExecutor = import("../../executors/interface.js").RepairExecutor;
 const { runAdapterCase } = await import("../bridge.js");
 const { REPAIR_NODE_IMAGE } = await import("../../executors/repair-profile.js");
 const { timeoutShim } = await import("./runtime-fixtures.js");
@@ -109,7 +110,7 @@ async function daytona() {
     },
   });
   await executor.init();
-  return executor;
+  return executor as RepairExecutor;
 }
 
 function adapter(body: string): string {

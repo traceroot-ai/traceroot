@@ -41,7 +41,7 @@ export function mockGithub(archive: Buffer = recipeArchive()): SourceDeps & { ca
     fetch: (async (url: string) => {
       calls.push(url);
       if (url === `https://api.github.com/repos/${OWNER}/${REPO}/tarball/${BASE_SHA}`) {
-        return new Response(archive);
+        return new Response(new Uint8Array(archive));
       }
       return new Response("not found", { status: 404 });
     }) as unknown as typeof fetch,

@@ -229,7 +229,7 @@ describe("downloading the base from GitHub", () => {
   const tarballUrl = `https://api.github.com/repos/${OWNER}/${REPO}/tarball/${BASE_SHA}`;
 
   it("fetches the pinned commit with the host token and builds the tree", async () => {
-    const d = deps({ [tarballUrl]: () => new Response(githubArchive()) });
+    const d = deps({ [tarballUrl]: () => new Response(new Uint8Array(githubArchive())) });
     const result = await acquireBaseSource(request, d);
     expect(result.baseSha).toBe(BASE_SHA);
     const [url, init] = d.calls[0];
@@ -243,7 +243,7 @@ describe("downloading the base from GitHub", () => {
     const repoUrl = `https://api.github.com/repos/${OWNER}/${REPO}`;
     const ok = deps({
       [repoUrl]: () => Response.json({ id: 42 }),
-      [tarballUrl]: () => new Response(githubArchive()),
+      [tarballUrl]: () => new Response(new Uint8Array(githubArchive())),
     });
     await expect(
       acquireBaseSource({ ...request, repository: { owner: OWNER, name: REPO, id: 42 } }, ok),
@@ -259,7 +259,7 @@ describe("downloading the base from GitHub", () => {
     await expect(acquireBaseSource(request, deps({}))).rejects.toMatchObject({
       reason: "fetch_failed",
     });
-    const big = deps({ [tarballUrl]: () => new Response(Buffer.alloc(4096, 1)) });
+    const big = deps({ [tarballUrl]: () => new Response(new Uint8Array(4096).fill(1)) });
     await expect(
       acquireBaseSource(request, big, {
         maxArchiveBytes: 1024,
@@ -268,7 +268,9 @@ describe("downloading the base from GitHub", () => {
         maxPathBytes: 1024,
       }),
     ).rejects.toMatchObject({ reason: "too_large" });
-    const bomb = deps({ [tarballUrl]: () => new Response(gzipSync(Buffer.alloc(8 << 20))) });
+    const bomb = deps({
+      [tarballUrl]: () => new Response(new Uint8Array(gzipSync(Buffer.alloc(8 << 20)))),
+    });
     await expect(
       acquireBaseSource(request, bomb, {
         maxArchiveBytes: 1 << 20,
