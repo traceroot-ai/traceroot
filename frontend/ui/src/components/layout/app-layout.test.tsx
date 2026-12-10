@@ -209,7 +209,7 @@ describe("AppLayout chrome-less surfaces", () => {
 describe("AppLayout navbar AI button", () => {
   it("shows the AI button on an observability page with no viewer open", () => {
     renderLayout(false);
-    expect(screen.queryByTitle("AI Assistant")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).not.toBeNull();
   });
 
   it("hides the AI button while a viewer panel owns the AI slot", () => {
@@ -225,7 +225,7 @@ describe("AppLayout navbar AI button", () => {
         <ObservabilityPageStub />
       </AppLayout>,
     );
-    expect(screen.queryByTitle("AI Assistant")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).not.toBeNull();
   });
 });
 
