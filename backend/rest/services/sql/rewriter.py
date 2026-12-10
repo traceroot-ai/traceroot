@@ -532,7 +532,9 @@ def _scope_aliases(scope: Scope) -> set[str]:
             with_clause = cur.expression.args.get("with")
             if isinstance(with_clause, exp.With):
                 for cte in with_clause.expressions:
-                    if isinstance(cte, exp.CTE) and cte.alias:
+                    # Only scalar `WITH expr AS alias` shadows column names;
+                    # table CTEs (`WITH name AS (SELECT ...)`) do not.
+                    if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
                         aliases.add(cte.alias.lower())
         cur = cur.parent
     return aliases

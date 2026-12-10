@@ -1176,6 +1176,46 @@ class TestTimeRange:
             in call
         )
 
+    def test_outer_select_alias_does_not_disable_inner_hoist(self) -> None:
+        # Unlike WITH, a SELECT projection alias only shadows its own SELECT.
+        sql = (
+            "SELECT toDate(span_start_time) AS span_start_time, count()"
+            " FROM ("
+            "SELECT span_start_time FROM spans AS inner_s WHERE span_start_time >= '2026-01-01'"
+            ")"
+            " WHERE span_start_time = '2026-01-01'"
+            " GROUP BY span_start_time"
+        )
+        rendered, _ = scope_and_render(sql, PID)
+        call = _view_call(rendered, "spans_public_v1")
+        assert "start_time = toTimeZone(toDateTime64('2026-01-01', 3), timezone())" in call
+
+    def test_union_arm_alias_does_not_disable_sibling_hoist(self) -> None:
+        sql = (
+            "SELECT toDate(span_start_time) AS span_start_time, count()"
+            " FROM spans AS aliased_s WHERE span_start_time = '2026-01-01'"
+            " GROUP BY span_start_time"
+            " UNION ALL"
+            " SELECT span_start_time, count()"
+            " FROM spans AS plain_s WHERE span_start_time >= '2026-01-01'"
+            " GROUP BY span_start_time"
+        )
+        rendered, _ = scope_and_render(sql, PID)
+        calls = {alias: args for _, alias, args in _view_calls(rendered)}
+        assert rewriter_mod._OPEN_START in calls["aliased_s"]["start_time"].sql(
+            dialect="clickhouse"
+        )
+        assert "2026-01-01" in calls["plain_s"]["start_time"].sql(dialect="clickhouse")
+
+    def test_table_cte_named_after_time_column_does_not_shadow(self) -> None:
+        sql = (
+            "WITH span_start_time AS (SELECT 1 AS x)"
+            " SELECT count() FROM spans WHERE span_start_time >= '2026-01-01'"
+        )
+        rendered, _ = scope_and_render(sql, PID)
+        call = _view_call(rendered, "spans_public_v1")
+        assert "start_time = toTimeZone(toDateTime64('2026-01-01', 3), timezone())" in call
+
 
 # ---------------------------------------------------------------------------
 # Layer 3 on the view call's arguments. Each test breaks the rewrite in one way
