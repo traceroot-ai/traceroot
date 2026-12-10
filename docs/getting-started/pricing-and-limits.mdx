@@ -63,11 +63,11 @@ With your own key, the provider bills you for tokens and traceroot adds no token
 
 Retention sets how far back you can read your data: 15 days on Free, 30 days on Starter, 90 days on Pro and a custom window on Enterprise. It limits reads in the app, the API, the [CLI](/cli/traces) and [SQL](/cli/sql#how-far-back-a-query-reaches). It does not delete data, so upgrading your plan makes older traces readable again.
 
-To delete old traces, set a project's trace retention. See [Workspaces and projects](/cli/workspaces-and-projects).
+On Starter, Pro and Enterprise, you can delete old traces by setting a project's trace retention. Free workspaces on traceroot Cloud are not swept by this setting. See [Workspaces and projects](/cli/workspaces-and-projects).
 
 ## Rate limits
 
-traceroot Cloud limits API requests per workspace, with higher limits on higher plans. Requests over a limit get HTTP `429`; retry after the time in the `Retry-After` header. [SQL queries](/cli/sql#execution-and-rate-limits) have their own per-project limit. Self-hosted deployments with billing off have no rate limits.
+traceroot Cloud limits API requests per workspace, with higher limits on higher plans. Requests over a limit get HTTP `429`; retry after the time in the `Retry-After` header. [SQL queries](/cli/sql#execution-and-rate-limits) have a separate, lower rate limit. Self-hosted deployments with billing off have no rate limits.
 
 See [Authentication](/api-reference/authentication) for how API requests are authenticated.
 

@@ -22,9 +22,9 @@ The SDKs and the CLI live in their own repositories, which are under Apache-2.0:
 
 ## What is under the Enterprise License
 
-These are the `ee` directories in the repository and what they contain:
+The `ee` directories are `ee/` at the repository root, `frontend/ee/`, `frontend/ui/src/ee/`, `frontend/worker/src/ee/` and `frontend/packages/core/src/ee/`. This table groups their contents by area:
 
-| Directory | Contents |
+| Path | Contents |
 | :-- | :-- |
 | `frontend/ee/agent/` | The [traceroot Agent](/ai-agent/overview) service: chat, trace analysis, root cause analysis, sandboxes for cloning your code, GitHub access for fix pull requests, and the prompts and tools a Loop run uses |
 | `frontend/worker/src/ee/signals/` | [Signals](/signals/introduction): grouping findings into signals, starting root cause analysis, and signal emails and the [signal webhook](/signals/webhook) |
@@ -37,7 +37,7 @@ These are the `ee` directories in the repository and what they contain:
 
 The Enterprise License says that code in `ee` directories:
 
-- may be used in production only if you have agreed to the [traceroot Terms of Service](https://traceroot.ai/terms) or another agreement with TraceRoot AI, Inc., and have a valid Enterprise Edition license key for the correct number of user seats.
+- may be used in production only if you have agreed to, and are in compliance with, the [traceroot Terms of Service](https://traceroot.ai/terms) or another agreement with TraceRoot AI, Inc., and have a valid Enterprise Edition license key for the correct number of user seats.
 - may be copied and modified for development and testing without a license key.
 - may be modified, and patches may be published. TraceRoot AI, Inc. keeps the rights to those modifications, and they may only be used with a valid Enterprise Edition license.
 - may not otherwise be copied, merged, published, distributed, sublicensed or sold.
@@ -48,13 +48,13 @@ Self-hosted deployments take the key in the `TRACEROOT_EE_LICENSE_KEY` environme
 
 <AccordionGroup>
   <Accordion title="Can I self-host traceroot for commercial use?">
-    Code outside `ee` directories is under Apache-2.0, which grants a perpetual, worldwide, royalty-free license to reproduce, modify, sublicense and distribute it. The license does not separate commercial from non-commercial use. For code in `ee` directories, the Enterprise License says it "may only be used in production" if you have agreed to the traceroot Terms of Service and have a valid Enterprise Edition license key for the correct number of user seats.
+    Code outside `ee` directories is under Apache-2.0, which grants a perpetual, worldwide, royalty-free license to reproduce, modify, sublicense and distribute it. The license does not separate commercial from non-commercial use. For code in `ee` directories, the Enterprise License says it "may only be used in production" if you have agreed to, and are in compliance with, the traceroot Terms of Service or another agreement, and have a valid Enterprise Edition license key for the correct number of user seats.
   </Accordion>
   <Accordion title="What needs an Enterprise license key?">
-    The Enterprise License covers code in directories named `ee` and says it "may only be used in production" with a valid Enterprise Edition license key and agreement to the traceroot Terms of Service. The Apache-2.0 license has no key requirement. On a self-hosted deployment, the key is set in the `TRACEROOT_EE_LICENSE_KEY` environment variable. To get a key, [talk to the traceroot team](https://cal.com/traceroot/30min).
+    The Enterprise License covers code in directories named `ee` and says it "may only be used in production" with a valid Enterprise Edition license key, while you are in compliance with the traceroot Terms of Service or another agreement. The Apache-2.0 license has no key requirement. On a self-hosted deployment, the key is set in the `TRACEROOT_EE_LICENSE_KEY` environment variable. To get a key, [talk to the traceroot team](https://cal.com/traceroot/30min).
   </Accordion>
   <Accordion title="Can I try the ee/ features without a license key?">
-    Yes, for development and testing. The Enterprise License lets you copy and modify the code in `ee` directories for those purposes without a license key. A key, together with agreement to the traceroot Terms of Service, is needed once you use that code in production. The Apache-2.0 code has no such condition.
+    Yes, for development and testing. The Enterprise License lets you copy and modify the code in `ee` directories for those purposes without a license key. A key, together with an agreement such as the traceroot Terms of Service that you comply with, is needed once you use that code in production. The Apache-2.0 code has no such condition.
   </Accordion>
   <Accordion title="Can I modify the code and publish my changes?">
     For Apache-2.0 code, yes: you can modify and redistribute it under the terms of Apache-2.0, which include keeping the license and notices and marking changed files. For `ee` code, you may modify it and publish patches, but TraceRoot AI, Inc. keeps the rights to those changes, and they may only be used with a valid Enterprise Edition license.
