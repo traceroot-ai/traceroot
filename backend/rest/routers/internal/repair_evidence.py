@@ -22,7 +22,7 @@ from rest.services.repair_evidence import (
     RepairEvidenceError,
     get_repair_evidence_store,
 )
-from rest.services.repair_evidence_sweep import sweep
+from rest.services.repair_evidence_sweep import RedisSweepCursor, sweep
 from rest.services.s3 import get_s3_service
 
 router = APIRouter()
@@ -133,10 +133,16 @@ class RepairEvidenceSweepResponse(BaseModel):
     expired_attempts: int
     deleted_objects: int
     failed_attempts: int
+    expiry_incomplete: bool
     orphan_objects: int
     failed_objects: int
     unrecognized_keys: int
-    truncated: bool
+    orphans_incomplete: bool
+    orphan_listing_failed: bool
+
+
+def get_sweep_cursor() -> RedisSweepCursor:
+    return RedisSweepCursor()
 
 
 @router.post(
@@ -147,11 +153,17 @@ class RepairEvidenceSweepResponse(BaseModel):
 def sweep_repair_evidence(body: RepairEvidenceSweepRequest) -> RepairEvidenceSweepResponse:
     """Delete expired repair evidence, then objects no live attempt owns.
 
-    Evidence expires ``min(90, trace_ttl_days)`` days after its attempt's last state
-    change, or at once when the project is soft-deleted. Objects are deleted before
-    their receipts are marked expired.
+    Evidence expires 90 days after its attempt's last state change, or when its source
+    trace expires under the project's raw ``trace_ttl_days``, whichever is first; at
+    once when the project is soft-deleted. Current objects are deleted before their
+    receipts are marked expired (on a versioned bucket, older versions need a bucket
+    lifecycle rule). The orphan pass resumes where the last sweep stopped.
     """
     report = sweep(
-        get_repair_evidence_store(), get_s3_service(), evidence.utc_now(), dry_run=body.dry_run
+        get_repair_evidence_store(),
+        get_s3_service(),
+        evidence.utc_now(),
+        dry_run=body.dry_run,
+        cursor=get_sweep_cursor(),
     )
     return RepairEvidenceSweepResponse(**report.__dict__)

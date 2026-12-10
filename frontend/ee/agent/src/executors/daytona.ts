@@ -19,6 +19,9 @@ export function daytonaClient(): Daytona {
   });
 }
 
+/** Bytes per command when reading a file out of a repair sandbox; a multiple of 3, so chunks encode without padding. */
+const READ_CHUNK_BYTES = 192 * 1024;
+
 export interface DaytonaExecutorOptions {
   /**
    * Server-owned repair profile. When set, the sandbox is a repair sandbox:
@@ -150,20 +153,39 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   /** Upload raw bytes as a Buffer; nothing is encoded or decoded on the way. */
   async writeBytes(path: string, data: Buffer): Promise<void> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
-    await this.sandbox.fs.uploadFile(Buffer.from(data), path);
+    await this.sandbox.fs.uploadFile(data, path);
   }
 
   /**
-   * Download raw bytes. Daytona returns the whole file, so the size is checked
-   * after the download; callers stat the file inside the sandbox first
-   * (repair/verified-transfer.ts) so an oversized file is refused before it is
-   * fetched.
+   * Read raw bytes, never more than `maxBytes + 1` of them. The SDK's file
+   * download returns the whole file whatever its size, and a process in the
+   * sandbox can grow a file after it was measured, so the bytes come through
+   * the sandbox's own `head -c` instead: base64 chunks of a fixed size, each
+   * strictly decoded. Past `maxBytes` the read fails; it is never truncated.
    */
   async readBytes(path: string, maxBytes: number): Promise<Buffer> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
-    const data = await this.sandbox.fs.downloadFile(path);
-    if (data.length > maxBytes) throw new Error(`${path} is larger than ${maxBytes} bytes`);
-    return data;
+    const parts: Buffer[] = [];
+    let read = 0;
+    while (read <= maxBytes) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes + 1 - read);
+      const result = await this.sandbox.process.executeCommand(
+        `tail -c +"$TR_FROM" -- "$TR_PATH" 2>/dev/null | head -c "$TR_LEN" | base64 | tr -d '\\n'`,
+        undefined,
+        { TR_PATH: path, TR_FROM: String(read + 1), TR_LEN: String(want) },
+        120,
+      );
+      const text = (result.result ?? "").trim();
+      const chunk = Buffer.from(text, "base64");
+      if (result.exitCode !== 0 || chunk.toString("base64") !== text || chunk.length > want) {
+        throw new Error(`Read of ${path} failed: the sandbox returned an invalid chunk`);
+      }
+      parts.push(chunk);
+      read += chunk.length;
+      if (chunk.length < want) break;
+    }
+    if (read > maxBytes) throw new Error(`${path} is larger than ${maxBytes} bytes`);
+    return Buffer.concat(parts);
   }
 
   /**
