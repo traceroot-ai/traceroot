@@ -3,7 +3,7 @@ title: GitHub Integration
 description: Connect your GitHub repositories to enable source code access and automated PRs
 ---
 
-GitHub integration lets the traceroot Agent clone your repo in a sandbox, read the source code behind failing spans, and create fix PRs — all from within traceroot.
+GitHub integration lets the traceroot Agent clone your repo in a sandbox, read the source code behind failing spans, check recent commits and pull requests, and create fix PRs, all from within traceroot.
 
 ## Setup
 
@@ -13,6 +13,8 @@ GitHub integration lets the traceroot Agent clone your repo in a sandbox, read t
 <Frame caption="Workspace Integrations: Connected Services with GitHub and Slack">
   <img src="/images/integrations_v1.png" alt="Workspace Settings Integrations page with GitHub and Slack connected" />
 </Frame>
+
+You connect GitHub once per traceroot workspace. On GitHub's install screen, choosing **Only select repositories** limits the agent to the repositories you list. You can add or remove repositories later from the App's settings on GitHub.
 
 ## Permissions
 
@@ -25,6 +27,20 @@ GitHub integration lets the traceroot Agent clone your repo in a sandbox, read t
 | Commit statuses | Read-only | Read commit statuses for trace correlation |
 | Discussions | Read-only | Read discussions and related context |
 
+Root cause analysis only needs to read. Write access to contents and pull requests is what lets the agent push a fix branch and open a [pull request](/ai-agent/pr-creation). The agent is instructed never to push to your default branch; to have GitHub enforce that, protect the branch with a branch protection rule or ruleset.
+
+## How the agent uses access
+
+1. **Checks access first.** Before cloning, the agent asks GitHub whether the App's installation can see the repository named on the trace. If it can't, the agent stops, tells you to add the repository to the GitHub App, and continues with the trace data alone.
+2. **Clones the commit that ran.** It clones the repository at the commit recorded on the trace, with a shallow clone (`--depth 1`), into its sandbox.
+3. **Reads code and history.** It opens the file and line from the failing span, then uses the GitHub CLI in the sandbox to look at recent commits, merged and open pull requests, and open issues.
+
+The agent gets a token for your workspace's installation each time it needs one, so it can only reach repositories the installation covers. The token reaches git through the environment: it is never written into the clone URL, the command line, or the repository's `.git/config`, and credential helpers and repository hooks are turned off for the clone.
+
+## Private repositories
+
+Private repositories work the same way as public ones once they are part of the App's installation. Their code is cloned only into the agent's isolated sandbox, which has no access to your production databases, APIs, or infrastructure. A repository you leave out of the installation stays invisible to the agent, even if a trace names it.
+
 ## Requirements
 
 For source code correlation to work:
@@ -34,3 +50,24 @@ For source code correlation to work:
 <Note>
   Git context is captured automatically for every span when you use the `@observe` decorator. See [Git Context](/tracing/git-context).
 </Note>
+
+Automatic detection reads your local `.git` directory, which production containers usually don't ship. In production, set `TRACEROOT_GIT_REPO` (for example `your-org/your-repo`) and `TRACEROOT_GIT_REF` (the commit SHA you deployed) in the environment. The SDK parses `github.com` remotes automatically; for any other remote, set `TRACEROOT_GIT_REPO` yourself.
+
+## Self-hosted deployments
+
+A self-hosted deployment uses its own GitHub App. Create one on GitHub with the permissions above, then set these variables in your deployment's `.env`:
+
+| Variable | Value |
+| :-- | :-- |
+| `GITHUB_APP_ID` | The App ID, from the App's settings under **General** |
+| `GITHUB_APP_NAME` | The App's slug, as in its `github.com/apps/<slug>` URL |
+| `GITHUB_APP_PRIVATE_KEY` | A PEM private key generated under **Private keys** |
+| `GITHUB_APP_CLIENT_ID` | The client ID, from **General** |
+| `GITHUB_APP_CLIENT_SECRET` | A client secret, from **General** |
+| `GITHUB_OAUTH_REDIRECT_URI` | Your web app's origin followed by `/api/github/callback`, such as `http://localhost:3000/api/github/callback` |
+
+The integration talks to `github.com` and `api.github.com`. GitHub Enterprise Server hosts can't be configured today.
+
+## Disconnect
+
+To stop the agent from reading a repository, remove it from the App's installation on GitHub, or uninstall the App. The agent reports that it has no access the next time it tries to clone that repository.

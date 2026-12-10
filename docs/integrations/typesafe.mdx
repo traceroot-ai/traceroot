@@ -60,3 +60,42 @@ Once initialized, all `systemOne` calls are captured automatically:
 | Latency | Request duration |
 
 Jev calls are recorded as decision spans, not LLM spans, because Jev selects among the options you give it instead of generating text.
+
+Because Jev returns probabilities for the options you define, the span's output shows how confident each answer was, which makes a wrong routing or classification easy to spot in the trace.
+
+## Send traces from a script
+
+The SDK exports spans in batches. A script that exits right after its last `systemOne` call can lose that batch, so shut the SDK down before exiting:
+
+```typescript
+try {
+  const response = await client.systemOne({ /* ... */ });
+} finally {
+  await TraceRoot.shutdown();
+}
+```
+
+See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown) for serverless runtimes.
+
+## Use Jev as a detector judge
+
+Tracing your own Jev calls and using Jev inside traceroot are separate. Besides tracing your app's calls, traceroot can use Jev as the judge model of a [detector](/detectors/introduction), which checks your agent's production traces for a problem:
+
+1. Create an API key in the TypeSafe console.
+2. In traceroot, open **Workspace Settings → Model Providers**, select **TypeSafe AI**, enter the key, and save. See [BYOK](/ai-agent/byok#setup).
+3. Create or edit a detector and pick `jev-1.13.0` or `jev-1.14.0` under **Model**.
+
+TypeSafe AI models run detectors only. They don't appear in the chat or root cause analysis model pickers, which use the project's agent model.
+
+Each detector run is recorded, and the detector's runs table links each run to the trace it checked. When a run finds the problem, the finding joins a [signal](/signals/introduction), and the traceroot Agent can analyze the signal's root cause with the project's agent model.
+
+## Troubleshooting
+
+- **No spans appear.** Check that `TraceRoot.initialize({ instrumentModules: { typeSafe } })` runs before your code calls `systemOne`, that `TRACEROOT_API_KEY` is set, and that the script awaits `TraceRoot.shutdown()` before exiting.
+- **Cost is missing.** Cost is filled in when the model ID on the span matches traceroot's pricing table. Check the **Model** on the span.
+- **Jev isn't in the detector model list.** Add a TypeSafe AI key under **Workspace Settings → Model Providers** first.
+
+## Related guides
+
+- [Jev as a judge in traceroot detectors](https://traceroot.ai/blog/2026-09-25-jev-as-a-judge-in-traceroot-detectors)
+- [Catching agent failures with Detectors and Signals](https://traceroot.ai/blog/catching-agent-failures)

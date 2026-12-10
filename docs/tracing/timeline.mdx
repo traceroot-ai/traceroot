@@ -26,3 +26,48 @@ Use the **Trace**, **Timeline**, and **Detectors** buttons in the trace viewer's
 ## Click-to-select
 
 Clicking a bar in the Timeline view selects the span and switches back to the Trace view, scrolling and expanding ancestors so the span is visible.
+
+## Read a timeline
+
+Each row is one span, in the same order and nesting as the Trace view. A bar starts at the span's start time and its length is the span's duration, on a time axis that runs from the start of the trace. Children sit under their parent, so you can see how much of a parent's time each child used and where time passed with no child running.
+
+A span that hasn't finished yet, in a [live trace](/tracing/live-streaming), is drawn as still in progress and grows as the trace continues.
+
+## Find latency bottlenecks
+
+Most slow agent runs come down to a few shapes on the timeline.
+
+### One long model call
+
+A single LLM bar takes most of its parent's time. Click it and check the span's input and token counts in the Trace view. A long prompt, such as a full conversation history or large retrieved documents, makes the call slow before the model writes anything, and a long output makes it slow while it writes. Trimming context, caching a stable prompt prefix, or asking for a shorter answer are the usual fixes. [Cost Tracking](/tracing/cost-tracking) shows how traceroot counts cached tokens.
+
+### Tool calls that wait for each other
+
+Several tool bars under the same parent run one after another, each starting when the previous one ends. If the calls don't depend on each other's results, they could run at the same time. Running them concurrently turns a staircase of bars into bars that overlap, and the parent gets shorter by roughly the time of all but the longest call.
+
+### Retries and loops
+
+The same span name repeats many times under one parent: the same tool called again with near-identical input, or the agent going back to the model after each failure. Open a few of the repeated spans and compare their inputs and outputs. A tool that keeps returning an error, or a model that keeps asking for the same thing, usually means a retry limit is missing or the error isn't reaching the model in a form it can act on.
+
+### Gaps between bars
+
+Time inside a parent where no child is running is work your code does outside any span, such as parsing, waiting on a queue, or a call you haven't instrumented. Wrap that code with `observe` to see it as its own span.
+
+## Check a pattern across traces
+
+One timeline shows one run. To see whether a slow span is typical, query its latency across traces with [read-only SQL](/cli/sql), for example p95 duration by span name over the last 7 days:
+
+```sql
+SELECT name, quantile(0.95)(duration_ms) AS p95_ms, count() AS spans
+FROM spans
+WHERE span_start_time >= now() - INTERVAL 7 DAY
+GROUP BY name
+ORDER BY p95_ms DESC
+LIMIT 20
+```
+
+You can also ask the [traceroot Agent](/ai-agent/trace-analysis), for example "Find the slowest traces from today and tell me which span took the longest in each".
+
+## Related guides
+
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)

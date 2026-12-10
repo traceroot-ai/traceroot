@@ -6,17 +6,113 @@ description: Inspect the trace for each test case and compare scores across runs
 
 An **evaluation** runs your system against a dataset of cases and scores each result.
 
-In traceroot every case runs as its own trace, so you inspect an eval with the same span timeline, token, and cost views you already use for tracing. Each scorer emits a metric, and you read a run per metric — there is no single headline score.
+In traceroot every case runs as its own trace, so you inspect an eval with the same span timeline, token, and cost views you already use for tracing. Each scorer emits a metric, and you read a run per metric. There is no single headline score.
 
 The SDK is available in **Python** and **TypeScript**, with the same API in both.
 
 ## What you write
 
-- A **dataset** — the cases to run, each with an `input` and an optional `expected` answer.
-- A **task** — your system under evaluation, mapping an `input` to an `output`.
-- One or more **scorers** — functions that turn a case's result into a metric.
+- A **dataset**: the cases to run, each with an `input` and an optional `expected` answer.
+- A **task**: your system under evaluation, mapping an `input` to an `output`.
+- One or more **scorers**: functions that turn a case's result into a metric.
 
 Then `evaluate()` runs the task over every case, scores each result, and reports the run.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Dataset, evaluate
+
+    ds = Dataset("Capitals QA", key="capitals-qa")
+    ds.add({"country": "France"}, expected="Paris")
+    ds.add({"country": "Japan"}, expected="Tokyo")
+
+    def task(input):
+        return my_agent(input["country"])
+
+    def matches_expected(input, output, expected=None):
+        return output == expected
+
+    result = evaluate(
+        name="capitals",
+        dataset=ds,
+        task=task,
+        scorers=[matches_expected],
+        candidate_version="capitals-v1",
+    )
+    print(result.summary())
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Dataset, evaluate, type ScorerContext } from "@traceroot-ai/traceroot";
+
+    const ds = new Dataset("Capitals QA", null, { key: "capitals-qa" });
+    ds.add({ country: "France" }, { expected: "Paris" });
+    ds.add({ country: "Japan" }, { expected: "Tokyo" });
+
+    async function task(input: unknown) {
+      return myAgent((input as { country: string }).country);
+    }
+
+    function matchesExpected({ output, expected }: ScorerContext) {
+      return output === expected;
+    }
+
+    const result = await evaluate({
+      name: "capitals",
+      dataset: ds,
+      task,
+      scorers: [matchesExpected],
+      candidateVersion: "capitals-v1",
+    });
+    console.log(result.summary());
+    ```
+  </Tab>
+</Tabs>
+
+`summary()` prints one line per metric, such as `matches_expected: mean=0.75 pass=3/4 count=4`. [Get Started](/evals/get-started) walks through each step.
+
+## Evaluations and detectors
+
+traceroot checks agent quality in two places. Evaluations test a version of your agent on a fixed set of cases before you ship it. [Detectors](/detectors/introduction) check production traces after they arrive. Most teams use both: a detector finds a failure in production, the failing case goes into a dataset, and the next evaluation shows whether a fix holds.
+
+| | Evaluations | Detectors |
+| :-- | :-- | :-- |
+| What runs | Your task, on each case of a dataset | A judge model, on each production trace that matches the detector's filter and sampling |
+| When | When you call `evaluate()`, locally or in CI | About a minute after a trace's last span arrives |
+| How it scores | Your scorers: code, LLM-as-a-judge, or a deferred score | A yes or no answer and a one-sentence summary |
+| Result | One metric per scorer for the run, plus a result per case | A finding, grouped into a [signal](/signals/introduction) |
+| Traces | One trace per case, kept out of the Traces list by default | The production trace it checked |
+
+Detectors skip traces that come from evaluations, so running evals does not create findings.
+
+## Turn production traces into test cases
+
+A dataset can start from failures you have already seen. In the trace viewer, select a trace or one of its spans and click **Add to datasets**. Pick the dataset, then review the case: the input comes from the trace or span, and the output field becomes the case's **expected** answer, so edit it to the answer the agent should have given. Saving publishes a new version of the dataset.
+
+You can also build cases in code. `add()`, `upsert()`, and `update()` edit a dataset, `save()` writes it to a `.jsonl` file you can review in a pull request, and `push()` publishes it as an immutable version. See [Datasets](/evals/datasets).
+
+Each run records the exact dataset version it measured, so you always know which cases a score came from.
+
+## Scorer types
+
+| Scorer | Use it for | How to write it |
+| :-- | :-- | :-- |
+| Code scorer | Checks you can compute: exact match, a field present, a number in range | A function that returns a boolean, a number, or a `Score`. Wrap it in `Scorer.code` to give a numeric metric a `threshold` |
+| LLM-as-a-judge | Qualities that need reading, such as whether the answer is grounded | `Scorer.llm_judge` in Python or `Scorer.llmJudge` in TypeScript, with a model and a prompt that uses `{{input}}`, `{{output}}`, and `{{expected}}` |
+| Deferred score | Cases that wait for a human or an async review | Return a `DeferredScore`. It is recorded as pending, never as zero |
+
+A boolean score passes or fails on its own value. A numeric score needs a `threshold` to count as passing or failing. See [Scorers](/evals/scorers).
+
+## Run evals in CI
+
+- Pass `local=True` (Python) or `local: true` (TypeScript) to run an eval in full without reporting it, so it works without an API key.
+- Pass `progress=False` to turn off the progress bar. On a non-interactive terminal, such as a CI job, the summary doesn't print itself.
+- Pass `complete=` (Python) or `complete:` (TypeScript) to an LLM judge to stub the model call, so judge scorers run in tests without a model provider key.
+- Set `candidate_version` to the commit or build you are testing, so each run is labelled with what it measured.
+
+To report runs from CI, export the same `TRACEROOT_API_KEY` the tracing SDK uses. Read past runs from the terminal with [`traceroot evals`](/evals/cli).
 
 ## Where to start
 
@@ -31,7 +127,7 @@ Then `evaluate()` runs the task over every case, scores each result, and reports
     Code scorers and LLM-as-a-judge.
   </Card>
   <Card title="Running Evals" icon="play" href="/evals/running-evals">
-    <code>evaluate()</code> — the task, the scorers, and where a run reports.
+    <code>evaluate()</code>: the task, the scorers, and where a run reports.
   </Card>
   <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
     Per-metric summaries and per-case results.
@@ -40,3 +136,23 @@ Then `evaluate()` runs the task over every case, scores each result, and reports
     Read datasets, evaluations, and past runs with the CLI.
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="How is an offline evaluation different from a detector?">
+    An evaluation runs your agent on a fixed dataset when you call `evaluate()`, usually before a release, and scores each case with your own scorers. A detector runs on production traces after they arrive and uses a judge model to flag problems as findings. Detectors skip evaluation traces, so the two don't mix. Use detectors to find failures and evaluations to check fixes.
+  </Accordion>
+  <Accordion title="Can I turn a failed production trace into a test case?">
+    Yes. Open the trace, select the trace or the span that failed, and click **Add to datasets**. The input is taken from the trace, and the output field becomes the expected answer, so correct it before saving. Saving publishes a new dataset version. The next `evaluate()` run on that dataset includes the case and records which version it measured.
+  </Accordion>
+  <Accordion title="Do I need an API key to run an evaluation?">
+    No. Pass `local=True` in Python or `local: true` in TypeScript and the eval runs in full and reports nowhere, which suits a first try or a unit test. To keep runs in traceroot, with a trace per case and token and cost totals priced from their spans, export the same `TRACEROOT_API_KEY` the tracing SDK uses and drop the `local` flag.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [An agent evaluation framework you can trust](https://traceroot.ai/blog/agent-evaluation-framework)
+- [The 6 LLM evaluation metrics that matter for AI agents in production](https://traceroot.ai/blog/2026-11-02-llm-evaluation-metrics)
+- [Testing a LangGraph SQL agent fix with a regression eval](https://traceroot.ai/blog/testing-a-langgraph-sql-agent-fix)
