@@ -34,11 +34,21 @@ Install the SDK, LangChain and LangGraph:
 pip install traceroot langchain langchain-openai langgraph python-dotenv
 ```
 
-Set your keys in the shell or in a `.env` file. Create a traceroot API key under your project's **Settings → API Keys**.
+If you [self-host traceroot](/cli/authentication#use-another-host), set `TRACEROOT_HOST_URL` to your API origin and `TRACEROOT_AUTH_URL` to the web app origin. The traceroot worker also needs its own `OPENAI_API_KEY` to group findings into signals.
+
+If you use the CLI, [sign in through the browser](/cli/authentication#what-login-does) before setting the SDK key. A project API key alone cannot create detectors. Run these commands with `TRACEROOT_API_KEY` unset in a directory without a `.env` or `.traceroot/config.json` file. Replace `your-project-id` with the ID from the list.
+
+```bash
+npm install -g traceroot-cli
+traceroot login
+traceroot projects list
+export TRACEROOT_PROJECT_ID="your-project-id"
+```
+
+Create a traceroot API key under the same project's **Settings → API Keys**. Set the following values in the shell or in the agent's `.env` file:
 
 ```bash
 export TRACEROOT_API_KEY="your-api-key"
-export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin
 export OPENAI_API_KEY="your-openai-key"
 ```
 
@@ -199,13 +209,8 @@ python mrr_agent.py
 Open **Tracing → Traces** in [traceroot Cloud](https://app.traceroot.ai), or list the trace from your terminal:
 
 ```bash
-npm install -g traceroot-cli
-traceroot login
-traceroot projects list
-export TRACEROOT_PROJECT_ID=<project-id>
-
 traceroot traces list --since 1h
-traceroot traces get <trace-id>
+traceroot traces get "your-trace-id"
 ```
 
 The trace has the `explain_mrr_change` root span, the LangGraph model and tool spans under it (open `run_query` to see the SQL and the rows it returned), and the audit span at the end. No span has an error. The only sign of the problem is inside the audit span's output, where `reported` and `expected` differ.
@@ -282,20 +287,20 @@ The finding points at a trace; the cause is in your code. Hand both to the codin
     npx skills add traceroot-ai/traceroot-skills --skill traceroot-cli
     ```
 
-    These are the commands the agent runs:
+    Use the finding ID from the list and the trace ID from that finding:
 
     ```bash
     # The detector's findings, newest first
     traceroot findings list --since 24h --detector "Wrong MRR attribution"
 
     # One finding in full
-    traceroot findings get <finding-id>
+    traceroot findings get "your-finding-id"
 
     # The flagged trace with every span's input and output
-    traceroot traces get <trace-id> --fields full --json
+    traceroot traces get "your-trace-id" --fields full --json
 
     # Or the whole trace on disk, including finding.json when the trace has a finding
-    traceroot traces export <trace-id> --output ./mrr-trace
+    traceroot traces export "your-trace-id" --output ./mrr-trace
     ```
   </Tab>
   <Tab title="MCP">
@@ -405,8 +410,8 @@ After it, the view reports the right movements:
 
 ```bash
 traceroot evals list --name "MRR attribution"
-traceroot evals runs list --evaluation-id <evaluation-id>
-traceroot evals runs get <run-id>
+traceroot evals runs list --evaluation-id "your-evaluation-id"
+traceroot evals runs get "your-run-id"
 ```
 
 Detectors skip traces that come from evaluations, so these runs add no findings. When the fix ships, set the signal to **Resolved** with the reason **PR was merged**. If a new finding arrives from a later trace, the signal reopens and the next notification lists it as **Reopened**. Add each new confirmed failure to the dataset as another case. [Testing a LangGraph SQL agent fix with a regression eval](https://traceroot.ai/blog/testing-a-langgraph-sql-agent-fix) covers this step on the full case.
@@ -424,7 +429,7 @@ Detectors skip traces that come from evaluations, so these runs add no findings.
     Yes. `Integration.LANGCHAIN` traces LangGraph graphs whether you build them with `create_agent` or with `StateGraph` nodes and edges. Each node, model call and tool call becomes a span under the graph's span. The TypeScript SDK covers LangGraph.js too; see [LangChain & LangGraph](/integrations/langchain) for both setups.
   </Accordion>
   <Accordion title="Do the evaluation runs count against my detector runs?">
-    No. Detectors skip traces that come from evaluations, so running `eval_fix.py` doesn't create findings or use detector runs. Each case still runs as its own trace, which you can open from the run's results to see what the agent did. Free includes 100 detector runs per billing period; see [pricing](https://traceroot.ai/pricing).
+    No. Detectors skip traces from evaluations, so running `eval_fix.py` doesn't use any of the 100 detector runs included over the lifetime of a [Free workspace](https://traceroot.ai/pricing). You can still open each case's trace from the evaluation results.
   </Accordion>
 </AccordionGroup>
 
