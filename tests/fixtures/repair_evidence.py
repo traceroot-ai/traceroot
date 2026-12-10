@@ -69,6 +69,8 @@ class FakeStore:
     attempts: dict[tuple[str, str], AttemptRecord] = field(default_factory=dict)
     deleted_projects: set[str] = field(default_factory=set)
     receipts: dict[tuple[str, str], ReceiptRecord] = field(default_factory=dict)
+    expired: list[str] = field(default_factory=list)
+    due: list[tuple[str, str]] = field(default_factory=list)
 
     def add_attempt(self, project_id="proj-1", attempt_id="att_1", **kwargs) -> None:
         record = {
@@ -108,3 +110,19 @@ class FakeStore:
         if attempt is None or receipt is None:
             return None
         return receipt, attempt
+
+    def due_attempts(self, now, limit):
+        return self.due[:limit]
+
+    def mark_evidence_expired(self, attempt_id, now) -> bool:
+        self.expired.append(attempt_id)
+        return True
+
+    def live_attempts(self, pairs):
+        return {
+            pair
+            for pair in pairs
+            if pair in self.attempts
+            and pair[0] not in self.deleted_projects
+            and self.attempts[pair].evidence_expired_at is None
+        }

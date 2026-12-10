@@ -1,15 +1,15 @@
-"""Host-only routes for repair evidence: write once, read back checked.
+"""Host-only routes for repair evidence: write once, read back checked, sweep daily.
 
 Called by TraceRoot's own services (the worker and the agent service), never by a
 browser or a repair sandbox: every route needs the internal secret. The storage key
 is built here from the validated path; callers cannot name a key, a bucket or a path.
-See ``rest.services.repair_evidence``.
+See ``rest.services.repair_evidence`` and ``rest.services.repair_evidence_sweep``.
 """
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
 from rest.routers.internal.auth import verify_internal_secret
@@ -22,6 +22,7 @@ from rest.services.repair_evidence import (
     RepairEvidenceError,
     get_repair_evidence_store,
 )
+from rest.services.repair_evidence_sweep import sweep
 from rest.services.s3 import get_s3_service
 
 router = APIRouter()
@@ -118,3 +119,39 @@ def get_repair_evidence(
         media_type=content_type,
         headers={"X-Evidence-Sha256": digest, "Cache-Control": "no-store"},
     )
+
+
+class RepairEvidenceSweepRequest(BaseModel):
+    # Deleted evidence cannot be recovered, so a caller must say which it wants: a
+    # missing body, a missing dry_run or a misspelled key is refused.
+    model_config = ConfigDict(extra="forbid")
+    dry_run: bool
+
+
+class RepairEvidenceSweepResponse(BaseModel):
+    dry_run: bool
+    expired_attempts: int
+    deleted_objects: int
+    failed_attempts: int
+    orphan_objects: int
+    failed_objects: int
+    unrecognized_keys: int
+    truncated: bool
+
+
+@router.post(
+    "/repair-evidence/sweep",
+    response_model=RepairEvidenceSweepResponse,
+    dependencies=[Depends(verify_internal_secret)],
+)
+def sweep_repair_evidence(body: RepairEvidenceSweepRequest) -> RepairEvidenceSweepResponse:
+    """Delete expired repair evidence, then objects no live attempt owns.
+
+    Evidence expires ``min(90, trace_ttl_days)`` days after its attempt's last state
+    change, or at once when the project is soft-deleted. Objects are deleted before
+    their receipts are marked expired.
+    """
+    report = sweep(
+        get_repair_evidence_store(), get_s3_service(), evidence.utc_now(), dry_run=body.dry_run
+    )
+    return RepairEvidenceSweepResponse(**report.__dict__)
