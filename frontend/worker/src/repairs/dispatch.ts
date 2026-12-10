@@ -1,0 +1,146 @@
+/**
+ * The repair dispatch tick. A pending attempt row is the durable dispatch record:
+ * the start route only creates it, and this tick enqueues it under one job id per
+ * attempt, so a lost or failed enqueue only delays a reproduction until the next
+ * tick. The processor's lease claim decides which worker runs it.
+ *
+ * Each tick also:
+ *   - blocks pending attempts nobody is attending any more (older than the
+ *     attended window) or whose project left the rollout;
+ *   - interrupts reproductions whose lease ran out (their worker died), so they
+ *     end as `interrupted` and the agent's repair reclaimer destroys their sandbox.
+ * Every step is safe to run from two ticks or replicas at once.
+ */
+import type { Queue } from "bullmq";
+import { prisma } from "@traceroot/core";
+import {
+  interruptExpiredRepairAttempt,
+  listExpiredRepairLeases,
+  repairAttemptsEnabledFor,
+  transitionRepairAttempt,
+} from "@traceroot/core/repair-attempts";
+import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
+import {
+  createRedisConnection,
+  createRepairReproduceQueue,
+  enqueueRepairReproduction,
+  type RepairReproduceJob,
+  type RepairReproduceQueue,
+} from "../queues/repair-reproduce-queue.js";
+import { isRepairWorkerEnabled, REPAIR_PENDING_MAX_AGE_MS, repairDispatchCron } from "./config.js";
+
+const log = (message: string) => console.log(`[Repairs] ${message}`);
+const logError = (message: string, error: unknown) => console.error(`[Repairs] ${message}`, error);
+
+const TICK_BATCH = 200;
+
+export interface DispatchDeps {
+  db: typeof prisma;
+  queue: RepairReproduceQueue;
+  env: NodeJS.ProcessEnv;
+  listExpired: typeof listExpiredRepairLeases;
+  interrupt: typeof interruptExpiredRepairAttempt;
+  transition: typeof transitionRepairAttempt;
+}
+
+export interface DispatchTickResult {
+  enqueued: number;
+  blocked: number;
+  interrupted: number;
+}
+
+/** Interrupt reproductions whose lease expired; a live or re-claimed lease is left alone. */
+async function interruptExpired(now: Date, deps: DispatchDeps): Promise<number> {
+  const expired = await deps.listExpired(deps.db, { now, limit: TICK_BATCH });
+  let interrupted = 0;
+  for (const lease of expired) {
+    if (lease.state !== "reproducing") continue;
+    const result = await deps.interrupt(deps.db, { attemptId: lease.attemptId, now });
+    if (result.ok) {
+      interrupted += 1;
+      log(`attempt=${lease.attemptId} interrupted: its lease expired`);
+    }
+  }
+  return interrupted;
+}
+
+export async function runRepairDispatchTick(
+  now: Date,
+  deps: DispatchDeps,
+): Promise<DispatchTickResult> {
+  const result: DispatchTickResult = { enqueued: 0, blocked: 0, interrupted: 0 };
+  try {
+    result.interrupted = await interruptExpired(now, deps);
+  } catch (error) {
+    logError("expired lease read failed", error);
+  }
+
+  const pending = await deps.db.repairAttempt.findMany({
+    where: { state: "pending", project: { deleteTime: null } },
+    select: { id: true, projectId: true, rowVersion: true, createTime: true },
+    orderBy: { createTime: "asc" },
+    take: TICK_BATCH,
+  });
+  for (const attempt of pending) {
+    try {
+      const reason = !repairAttemptsEnabledFor(attempt.projectId, deps.env)
+        ? "repairs_disabled"
+        : now.getTime() - attempt.createTime.getTime() > REPAIR_PENDING_MAX_AGE_MS
+          ? "dispatch_expired"
+          : null;
+      if (reason) {
+        const moved = await deps.transition(deps.db, {
+          projectId: attempt.projectId,
+          attemptId: attempt.id,
+          expectedRowVersion: attempt.rowVersion,
+          to: "blocked",
+          reason,
+          now,
+        });
+        if (moved.ok) {
+          result.blocked += 1;
+          log(`attempt=${attempt.id} blocked: ${reason}`);
+        }
+        continue;
+      }
+      await enqueueRepairReproduction(deps.queue, {
+        attemptId: attempt.id,
+        projectId: attempt.projectId,
+      });
+      result.enqueued += 1;
+    } catch (error) {
+      logError(`dispatch failed attempt=${attempt.id}`, error);
+    }
+  }
+  return result;
+}
+
+let queue: Queue<RepairReproduceJob> | undefined;
+function getQueue(): Queue<RepairReproduceJob> {
+  queue ??= createRepairReproduceQueue(createRedisConnection({ maxRetriesPerRequest: 3 }));
+  return queue;
+}
+
+export function startRepairDispatch(): CronTickHandle {
+  return startCronTick({
+    label: "Repairs",
+    expression: repairDispatchCron(),
+    isEnabled: () => isRepairWorkerEnabled(),
+    tick: async (now) => {
+      await runRepairDispatchTick(now, {
+        db: prisma,
+        queue: getQueue(),
+        env: process.env,
+        listExpired: listExpiredRepairLeases,
+        interrupt: interruptExpiredRepairAttempt,
+        transition: transitionRepairAttempt,
+      });
+    },
+  });
+}
+
+/** Close the producer connection on shutdown. */
+export async function closeRepairDispatchQueue(): Promise<void> {
+  if (queue) await queue.close();
+  queue = undefined;
+}

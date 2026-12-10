@@ -8,6 +8,7 @@
  * - Web tick: BullMQ scheduler that runs the web app's periodic work
  * - Loops: the Loop tick and the BullMQ worker running Loop runs (LOOP_SCHEDULER_ENABLED)
  * - Repair evidence: the daily sweep of expired repair evidence (on unless switched off)
+ * - Repair reproductions: the dispatch tick and the BullMQ worker running them (REPAIR_ATTEMPTS_ENABLED)
  */
 
 import { prisma } from "@traceroot/core";
@@ -42,6 +43,9 @@ import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
 import { startLoopRunWorker } from "./processors/loop-run-processor.js";
+import { isRepairWorkerEnabled } from "./repairs/config.js";
+import { closeRepairDispatchQueue, startRepairDispatch } from "./repairs/dispatch.js";
+import { startRepairReproduceWorker } from "./processors/repair-reproduce-processor.js";
 
 // Graceful shutdown handling
 let isShuttingDown = false;
@@ -57,6 +61,8 @@ let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined
 let repairEvidenceWorker: ReturnType<typeof startRepairEvidenceWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
+let repairReproduceWorker: ReturnType<typeof startRepairReproduceWorker> | undefined;
+let repairDispatch: ReturnType<typeof startRepairDispatch> | undefined;
 
 // An alert or Loop tick can run tens of seconds but compose's stop grace is 10s: an
 // unbounded drain is a SIGKILL.
@@ -70,7 +76,7 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await drainCronTicks(
-      [alertScheduler, loopScheduler].filter((tick) => tick !== undefined),
+      [alertScheduler, loopScheduler, repairDispatch].filter((tick) => tick !== undefined),
       TICK_DRAIN_TIMEOUT_MS,
     );
     if (webTickWorker) {
@@ -86,6 +92,12 @@ async function shutdown(signal: string): Promise<void> {
       await closeRepairEvidenceWorker(repairEvidenceWorker);
     }
     await closeLoopRunQueue();
+    await closeRepairDispatchQueue();
+    if (repairReproduceWorker) {
+      // A reproduction can outlast the stop grace: do not wait. Its lease runs out
+      // and the dispatch tick of a live worker marks it interrupted.
+      await repairReproduceWorker.close(true);
+    }
     if (loopRunWorker) {
       // A run can take twenty minutes, far past the stop grace, so do not wait for
       // it: a run cut short stays "running" until a tick reclaims it.
@@ -214,6 +226,19 @@ async function main(): Promise<void> {
     console.log("[Detector Worker] Loop run worker and tick started");
   } else {
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
+  }
+
+  // Repair reproductions: the dispatch tick and the worker running them. Off unless
+  // REPAIR_ATTEMPTS_ENABLED is set; each attempt's project must also be on
+  // REPAIR_ATTEMPTS_PROJECT_IDS.
+  if (isRepairWorkerEnabled()) {
+    repairReproduceWorker = startRepairReproduceWorker();
+    repairDispatch = startRepairDispatch();
+    console.log("[Detector Worker] Repair reproduction worker and dispatch tick started");
+  } else {
+    console.log(
+      '[Detector Worker] Repair reproductions off (set REPAIR_ATTEMPTS_ENABLED="true" to run them)',
+    );
   }
 
   // Construct the self-trace emitter up front so the first detector run does
