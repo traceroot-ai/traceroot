@@ -10,6 +10,7 @@
  * back.
  */
 import { createHash } from "node:crypto";
+import { INTERNAL_SECRET_HEADER } from "../lib/agent-service.ts";
 import {
   REPAIR_EVIDENCE_KINDS,
   REPAIR_LIMITS,
@@ -26,7 +27,7 @@ const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
 export interface RepairEvidenceClientOptions {
-  /** Defaults to BACKEND_INTERNAL_URL, then http://localhost:8000. */
+  /** Defaults to BACKEND_INTERNAL_URL (when set and not empty), then http://localhost:8000. */
   backendUrl?: string;
   /** Defaults to INTERNAL_API_SECRET. */
   secret?: string;
@@ -62,7 +63,7 @@ function evidenceUrl(
   if (!(REPAIR_EVIDENCE_KINDS as readonly string[]).includes(kind)) {
     throw new RepairEvidenceError(0, `unknown evidence kind: ${String(kind)}`);
   }
-  const base = options.backendUrl ?? process.env.BACKEND_INTERNAL_URL ?? "http://localhost:8000";
+  const base = options.backendUrl || process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
   return new URL(`${REPAIR_EVIDENCE_PATH}/${projectId}/${attemptId}/${kind}`, base);
 }
 
@@ -77,7 +78,7 @@ async function call(
   if (options.signal) signals.push(options.signal);
   const response = await (options.fetch ?? fetch)(url, {
     ...init,
-    headers: { ...(init.headers as Record<string, string>), "X-Internal-Secret": secret },
+    headers: { ...(init.headers as Record<string, string>), [INTERNAL_SECRET_HEADER]: secret },
     signal: AbortSignal.any(signals),
   });
   if (!response.ok) {

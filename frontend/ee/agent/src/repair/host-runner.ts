@@ -11,7 +11,6 @@
  * exact bytes for retention.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,9 +23,9 @@ import {
   verifyHarnessFile,
   type ToolchainReceipt,
 } from "./harness-allowlist.js";
+import { sha256Hex } from "./manifest.js";
 
 const MAX_CLI_STDOUT = 4 * 1024 * 1024;
-const STDERR_TAIL = 16 * 1024;
 /** After SIGTERM the CLI gives its runner 10s to save a partial run; then it is killed. */
 const KILL_GRACE_MS = 15_000;
 
@@ -53,16 +52,12 @@ export interface HostHarnessRun {
   cancelled: boolean;
   /** The CLI's `--json` document, as printed. */
   cliJson: Buffer;
-  stderrTail: string;
   /** The SDK runner's run file and cases file, exact bytes; null when the run saved none. */
   runJson: Buffer | null;
   casesJsonl: Buffer | null;
-  runJsonSha256: string | null;
-  casesJsonlSha256: string | null;
   inputCasesSha256: string;
   harness: { version: string; sha256: string };
   toolchain: ToolchainReceipt;
-  bridgeAnswers: number;
 }
 
 /** The complete environment the CLI (and so the runner and harness) gets. Nothing is inherited. */
@@ -88,8 +83,6 @@ export function harnessEnv(paths: {
     TRACEROOT_REPAIR_CASE_TIMEOUT_MS: String(paths.caseTimeoutMs),
   };
 }
-
-const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 export async function runHarnessOnHost(options: HostHarnessOptions): Promise<HostHarnessRun> {
   const harness = await verifyHarnessFile(
@@ -124,18 +117,15 @@ export async function runHarnessOnHost(options: HostHarnessOptions): Promise<Hos
     const child = spawn(
       nodePath,
       [join(options.toolchainDir, TOOLCHAIN_CLI), "evals", "run", harness.path, "--json"],
-      { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
+      // The CLI's stderr is not kept: its outcome is the `--json` document and the run files.
+      { cwd, env, detached: true, stdio: ["ignore", "pipe", "ignore"] },
     );
 
     const stdout: Buffer[] = [];
     let stdoutBytes = 0;
-    let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => {
       if (stdoutBytes + chunk.length <= MAX_CLI_STDOUT) stdout.push(chunk);
       stdoutBytes += chunk.length;
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL);
     });
 
     let timedOut = false;
@@ -172,15 +162,11 @@ export async function runHarnessOnHost(options: HostHarnessOptions): Promise<Hos
       timedOut,
       cancelled,
       cliJson: Buffer.concat(stdout),
-      stderrTail: stderr,
       runJson,
       casesJsonl,
-      runJsonSha256: runJson ? sha256(runJson) : null,
-      casesJsonlSha256: casesJsonl ? sha256(casesJsonl) : null,
-      inputCasesSha256: sha256(options.casesJsonl),
+      inputCasesSha256: sha256Hex(options.casesJsonl),
       harness: { version: harness.version, sha256: harness.sha256 },
       toolchain,
-      bridgeAnswers: bridge.answered,
     };
   } finally {
     await rm(root, { recursive: true, force: true });

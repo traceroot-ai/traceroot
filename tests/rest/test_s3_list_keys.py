@@ -63,3 +63,18 @@ def test_a_failed_listing_raises(service_and_stub):
     )
     with pytest.raises(ClientError):
         list(service.list_keys(PREFIX))
+
+
+def test_resumes_after_a_key(service_and_stub):
+    service, stub = service_and_stub
+    stub.add_response(
+        "list_objects_v2",
+        _page(["repair-evidence/c"]),
+        {
+            "Bucket": BUCKET,
+            "Prefix": PREFIX,
+            "StartAfter": "repair-evidence/b",
+            "MaxKeys": 1000,
+        },
+    )
+    assert list(service.list_keys(PREFIX, start_after="repair-evidence/b")) == ["repair-evidence/c"]

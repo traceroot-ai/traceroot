@@ -14,15 +14,18 @@
  *     no environment of its own (no provider key can be configured through it);
  *   - the root lockfile is npm's `package-lock.json`, with `traceroot-cli`,
  *     `@traceroot-ai/traceroot` and `tsx` resolved to exactly the host's pins, and
- *     no other package manager's lockfile beside it;
+ *     no other package manager's lockfile anywhere in the tree;
+ *   - no `.gitattributes` makes GitHub's archive differ from the commit, and no
+ *     `.npmrc` names a registry, credential or other config, read from the
+ *     commit's own tree with the same rules the attempt runtime applies;
  *   - the committed harness copy's git-blob SHA-256 is an allowlisted version;
  *   - the recipe's npm major is the repair sandbox image's;
- *   - the entry, source roots, healthy dataset and baseline pair exist;
+ *   - the entry, source roots, healthy dataset and baseline pair exist, and the
+ *     gate could compare a run of the dataset with the pair (see baseline-check.ts);
  *   - the gate workflow passes the static check (see workflow-check.ts) and the
  *     check name is unique across workflows; its numeric id is read from GitHub.
- * The baseline pair's digests and the commit that last changed it are recorded.
- * There is no host-side check of the baseline itself: the released gate preflights
- * the pair when it first runs.
+ * The baseline pair's digests and the latest commit that changed either file are
+ * recorded.
  */
 import { createHash } from "node:crypto";
 import {
@@ -32,9 +35,12 @@ import {
   type RepairStartCheckRequest,
 } from "@traceroot/core/repair-attempts";
 import { REPAIR_NODE_VERSION } from "../executors/repair-profile.js";
-import { GithubReadError, RepoReader, type InstallationTokenSource } from "./github-reader.js";
+import { checkBaselinePair } from "./baseline-check.js";
+import { RepairBlocked } from "./blocked.js";
+import { RepoReader, type InstallationTokenSource } from "./github-reader.js";
 import { harnessVersionForDigest, TOOLCHAIN_PINS } from "./harness-allowlist.js";
-import { OTHER_LOCKFILES } from "./install.js";
+import { npmrcProblem, otherLockfile, parseNpmLockfile } from "./install.js";
+import { exportAttributeProblem } from "./source.js";
 import {
   parseRecipeConfig,
   RECIPE_CONFIG_PATH,
@@ -48,6 +54,8 @@ export interface StartCheckDeps {
   tokens: InstallationTokenSource;
   fetch: typeof fetch;
   apiBaseUrl?: string;
+  /** Ends the check's GitHub reads at once (the attempt's deadline or a cancel). */
+  signal?: AbortSignal;
   /** The repair sandbox image's exact Node; the gate workflow must pin the same. */
   sandboxNode?: string;
   /** The repair sandbox image's npm major; the recipe must name the same. */
@@ -72,22 +80,15 @@ const LIMITS = {
   baseline: 32 * 1024 * 1024,
   workflow: 1024 * 1024,
   workflows: 100,
+  /** A `.gitattributes` or `.npmrc`. */
+  config: 256 * 1024,
 };
 
 /** Recipe config keys that would configure an environment, refused by name. */
 const ENV_KEYS = ["env", "environment", "secrets", "providers", "provider"];
 
-class Blocked extends Error {
-  constructor(
-    readonly reason: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 function block(reason: string, detail: string): never {
-  throw new Blocked(reason, detail);
+  throw new RepairBlocked(reason, detail);
 }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -137,21 +138,10 @@ function parseRecipe(bytes: Buffer): RepairRecipeConfig {
 
 /** The toolchain versions the lockfile resolves at top level; each must equal the host pin. */
 function checkLockfilePins(bytes: Buffer): Record<string, string> {
-  let lock: { lockfileVersion?: unknown; packages?: Record<string, { version?: unknown }> };
-  try {
-    lock = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    return block("lockfile_unsupported", "package-lock.json is not valid JSON");
-  }
-  if (
-    (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) ||
-    typeof lock.packages !== "object"
-  ) {
-    block("lockfile_unsupported", "package-lock.json must be lockfile version 2 or 3");
-  }
+  const lock = parseNpmLockfile(bytes);
   const resolved: Record<string, string> = {};
   for (const [name, pinned] of Object.entries(TOOLCHAIN_PINS)) {
-    const version = lock.packages?.[`node_modules/${name}`]?.version;
+    const version = lock.packages[`node_modules/${name}`]?.version;
     if (version !== pinned) {
       block(
         "toolchain_pin_mismatch",
@@ -200,6 +190,33 @@ async function readWorkflows(
   return { gate, others };
 }
 
+/**
+ * The rules the attempt runtime applies to the base's files, applied here to the
+ * commit's own tree, so a start is never ready for a base the runtime refuses: no
+ * other package manager's lockfile at any depth, no `.gitattributes` that makes
+ * GitHub's archive differ from the commit (the tree shows even one that hides
+ * itself from the archive), and no `.npmrc` with a registry, credential or config.
+ */
+async function checkTree(reader: RepoReader, commit: string) {
+  const tree = await reader.tree(commit);
+  const other = otherLockfile(tree.map((e) => e.path));
+  if (other)
+    block("lockfile_unsupported", `${other} is not supported; only npm's package-lock.json is`);
+  const configs: Array<[string, string, (text: string) => string | null]> = [
+    [".gitattributes", "export_attributes", exportAttributeProblem],
+    [".npmrc", "private_dependency", npmrcProblem],
+  ];
+  for (const entry of tree) {
+    const config = configs.find(([name]) => entry.path.split("/").pop() === name);
+    if (!config) continue;
+    const [, reason, problemOf] = config;
+    if (entry.type !== "file") block(reason, `${entry.path} is not a regular file`);
+    const bytes = await reader.blob(entry.blobSha, LIMITS.config, entry.path);
+    const problem = problemOf(bytes.toString("utf8"));
+    if (problem) block(reason, `${entry.path}: ${problem}`);
+  }
+}
+
 /** Check a start at a base commit (or its branch's head) and return every pin, or why it is blocked. */
 export async function checkRepairStart(
   request: RepairStartCheckRequest,
@@ -208,9 +225,7 @@ export async function checkRepairStart(
   try {
     return await runCheck(request, deps);
   } catch (error) {
-    if (error instanceof Blocked)
-      return { status: "blocked", reason: error.reason, detail: error.message };
-    if (error instanceof GithubReadError) {
+    if (error instanceof RepairBlocked) {
       return { status: "blocked", reason: error.reason, detail: error.message };
     }
     throw error;
@@ -232,7 +247,7 @@ async function runCheck(
       "The repository is now reached through a different GitHub App installation",
     );
   }
-  const reader = new RepoReader({ owner, name }, token, deps.fetch, deps.apiBaseUrl);
+  const reader = new RepoReader({ owner, name }, token, deps.fetch, deps.apiBaseUrl, deps.signal);
   const repositoryId = await reader.repositoryId();
   if (request.expect && repositoryId !== request.expect.repositoryId) {
     block("wrong_repository", `${owner}/${name} is no longer the pinned repository`);
@@ -258,14 +273,7 @@ async function runCheck(
     );
   }
 
-  const root = await reader.listDir("", baseSha);
-  const otherLockfile = root.find((e) => OTHER_LOCKFILES.includes(e.name));
-  if (otherLockfile) {
-    block(
-      "lockfile_unsupported",
-      `${otherLockfile.name} is not supported; only npm's package-lock.json is`,
-    );
-  }
+  await checkTree(reader, baseSha);
   const lockfile = await requireFile(
     reader,
     "package-lock.json",
@@ -323,6 +331,12 @@ async function runCheck(
     LIMITS.baseline,
     "baseline_missing",
   );
+  const baselineProblem = checkBaselinePair({
+    run: baselineRun,
+    cases: baselineCases,
+    dataset,
+  });
+  if (baselineProblem) block(baselineProblem.reason, baselineProblem.detail);
   const [runCommit, casesCommit] = await Promise.all([
     reader.lastCommit(recipe.baseline.run, baseSha),
     reader.lastCommit(recipe.baseline.cases, baseSha),
@@ -333,15 +347,14 @@ async function runCheck(
       "The commit that last changed the baseline pair was not found",
     );
   }
-  if (runCommit !== casesCommit) {
-    block(
-      "baseline_pair_split",
-      "The baseline run and cases files were last changed by different commits; commit the reviewed pair together",
-    );
-  }
+  // The member confirms the pair as of the later of the two commits.
+  const lastChangedCommit =
+    runCommit !== casesCommit && (await reader.isAncestor(runCommit, casesCommit))
+      ? casesCommit
+      : runCommit;
 
   const workflows = await readWorkflows(reader, baseSha, recipe.workflow);
-  const workflowCheck = checkGateWorkflow({ ...workflows, recipe, sandboxNode });
+  const workflowCheck = checkGateWorkflow({ ...workflows, recipe, sandboxNode, baseRef });
   if (!workflowCheck.ok) block(workflowCheck.reason, workflowCheck.detail);
   const workflow = await reader.workflow(recipe.workflow);
   if (workflow.path !== recipe.workflow) {
@@ -395,7 +408,7 @@ async function runCheck(
       runSha256: sha256(baselineRun),
       casesPath: recipe.baseline.cases,
       casesSha256: sha256(baselineCases),
-      lastChangedCommit: runCommit,
+      lastChangedCommit,
     },
   };
   // The pins must also be a valid attempt input (path rules, list bounds).

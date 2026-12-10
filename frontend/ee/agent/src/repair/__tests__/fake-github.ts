@@ -68,6 +68,10 @@ export interface FakeGithubOptions {
   repositoryStatus?: number;
   /** Requests whose path matches answer HTTP 500. */
   failPaths?: RegExp[];
+  /** An answer of its own for a request path (after the repository prefix), or undefined. */
+  respond?: (rest: string) => Response | undefined;
+  /** Answer the recursive tree as truncated, as GitHub does past its listing limit. */
+  truncatedTree?: boolean;
 }
 
 export interface FakeGithub {
@@ -141,6 +145,7 @@ export function fakeGithub(options: FakeGithubOptions = {}): FakeGithub {
   };
 
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    init?.signal?.throwIfAborted();
     const url = new URL(String(input));
     const headers = new Headers(init?.headers);
     calls.push({ url: url.toString(), authorization: headers.get("authorization") });
@@ -150,6 +155,8 @@ export function fakeGithub(options: FakeGithubOptions = {}): FakeGithub {
     const rest = url.pathname.slice(`/repos/${OWNER}/${REPO}`.length);
     const ref = url.searchParams.get("ref");
     if (options.failPaths?.some((p) => p.test(rest))) return json({ message: "Server Error" }, 500);
+    const own = options.respond?.(rest);
+    if (own) return own;
     if (rest === "") {
       if (options.repositoryStatus) return json({ message: "Not Found" }, options.repositoryStatus);
       return json({ id: options.repositoryId ?? REPOSITORY_ID });
@@ -172,6 +179,24 @@ export function fakeGithub(options: FakeGithubOptions = {}): FakeGithub {
       if (files[path] !== undefined) return json(entryJson(path));
       if (dirs.has(path)) return json(listing(path));
       return json({ message: "Not Found" }, 404);
+    }
+    const treeOf = rest.match(/^\/git\/trees\/([0-9a-f]{40})$/);
+    if (treeOf && url.searchParams.get("recursive") === "1") {
+      if (treeOf[1] !== BASE && treeOf[1] !== head) return json({ message: "Not Found" }, 404);
+      const tree: unknown[] = [...dirs]
+        .filter(Boolean)
+        .map((path) => ({ path, mode: "040000", type: "tree", sha: "0".repeat(40) }));
+      for (const [path, value] of Object.entries(files)) {
+        if (Buffer.isBuffer(value)) {
+          const oid = gitBlobOid(value);
+          blobs.set(oid, tamper.has(path) ? Buffer.concat([value, Buffer.from(" ")]) : value);
+          tree.push({ path, mode: "100644", type: "blob", sha: oid, size: value.length });
+        } else {
+          const target = Buffer.from(value.symlink);
+          tree.push({ path, mode: "120000", type: "blob", sha: gitBlobOid(target) });
+        }
+      }
+      return json({ sha: treeOf[1], tree, truncated: options.truncatedTree ?? false });
     }
     const blob = rest.match(/^\/git\/blobs\/([0-9a-f]{40})$/);
     if (blob) {

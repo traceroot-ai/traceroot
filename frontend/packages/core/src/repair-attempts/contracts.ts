@@ -159,7 +159,7 @@ export const REPAIR_LIMITS = {
   createRequestBytes: 20 * 1024,
   /** Most bytes of one evidence object; the backend refuses more. */
   evidenceBytes: 32 * 1024 * 1024,
-  /** Retention ceiling in days, from the attempt's last state change. */
+  /** Evidence is kept at most this many days after the attempt's last state change. */
   retentionDays: 90,
   /** Longest lease a claim or renewal may ask for. */
   maxLeaseMs: 60 * 60 * 1000,
@@ -169,23 +169,33 @@ export const REPAIR_LIMITS = {
 // Field shapes
 // ---------------------------------------------------------------------------
 
-/** An opaque identifier (trace, span, finding, signal, session, user). */
-const IdSchema = z
+/** An opaque identifier (attempt, trace, span, finding, signal, session, user). */
+export const IdSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, "must be an identifier");
+
+/** Whether a value is an identifier as `IdSchema` accepts it (so never `.` or `..`). */
+export function isRepairId(value: unknown): value is string {
+  return IdSchema.safeParse(value).success;
+}
 export const RepairIdempotencyKeySchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9._:-]+$/, "must use letters, digits and . _ : -");
-const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
-const GitShaSchema = z.string().regex(/^[0-9a-f]{40}$/, "must be a full lowercase commit SHA");
-const ExactVersionSchema = z
+export const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
+export const GitShaSchema = z
+  .string()
+  .regex(/^[0-9a-f]{40}$/, "must be a full lowercase commit SHA");
+/** An exact version such as `0.10.0` or `0.11.0-rc.1`; never a range or a tag. */
+export const ExactVersionSchema = z
   .string()
   .max(64)
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "must be an exact version");
+/** A row version as compare-and-set uses it. */
+export const RowVersionSchema = z.number().int().min(0).max(2_147_483_647);
 /** Printable ASCII, for names shown to people (a job name may contain spaces). */
 const LabelSchema = z
   .string()
@@ -359,10 +369,7 @@ export const RepairAttemptInputV1Schema = z
   .strict();
 export type RepairAttemptInputV1 = z.infer<typeof RepairAttemptInputV1Schema>;
 
-/** Input versions this build understands; an unknown version fails closed. */
-export const REPAIR_INPUT_VERSIONS = [1] as const;
-
-/** Any supported input version, bounded by serialized size. */
+/** Any supported input version, bounded by serialized size; an unknown version fails closed. */
 export const RepairAttemptInputSchema = z
   .unknown()
   .refine((v) => jsonBytes(v) <= REPAIR_LIMITS.inputBytes, {
@@ -390,16 +397,6 @@ export const CreateRepairAttemptRequestSchema = z
       .strict(),
   );
 export type CreateRepairAttemptRequest = z.infer<typeof CreateRepairAttemptRequestSchema>;
-
-/** A state change asked for by a caller holding the version it last read. */
-export const RepairTransitionRequestSchema = z
-  .object({
-    expectedRowVersion: z.number().int().min(0).max(2_147_483_647),
-    to: RepairAttemptStateSchema,
-    reason: RepairReasonCodeSchema.nullable(),
-  })
-  .strict();
-export type RepairTransitionRequest = z.infer<typeof RepairTransitionRequestSchema>;
 
 // ---------------------------------------------------------------------------
 // Read shapes
@@ -443,7 +440,7 @@ export const RepairAttemptReadSchema = z
     /** As stored; a state this build does not know is shown, never acted on. */
     state: z.string().min(1).max(32),
     stateReason: z.string().max(64).nullable(),
-    rowVersion: z.number().int().min(0),
+    rowVersion: RowVersionSchema,
     leaseLive: z.boolean(),
     leaseExpiresAt: IsoTimeSchema.nullable(),
     inputVersion: z.number().int(),
@@ -451,6 +448,8 @@ export const RepairAttemptReadSchema = z
     inputSupported: z.boolean(),
     input: RepairAttemptInputV1Schema.nullable(),
     inputSha256: Sha256Schema,
+    /** When the trace the attempt repairs started; its evidence expires with that trace. */
+    sourceTraceStartTime: IsoTimeSchema,
     baselineConfirmedBy: IdSchema,
     baselineConfirmedAt: IsoTimeSchema,
     lastStateChangeAt: IsoTimeSchema,

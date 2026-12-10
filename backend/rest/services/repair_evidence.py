@@ -18,10 +18,11 @@ returns the bytes only after their size and SHA-256 match that receipt.
 Every attempt lookup joins the project and requires ``delete_time IS NULL``, and
 receipts are read or written only after one: a soft-deleted project's evidence is
 unreadable and takes no new writes at once. Evidence also stops being readable when
-it expires: the shorter of 90 days after the attempt's last state change and the
-project's raw ``trace_ttl_days`` (no 30-day floor and no Free-plan exception, unlike
-the trace TTL sweep). This module only refuses expired evidence; deleting it is not
-its job.
+it expires (``evidence_expires_at``): 90 days after the attempt's last state change,
+or when the trace it was copied from expires under the project's raw
+``trace_ttl_days``, whichever is first (no 30-day floor and no Free-plan exception,
+unlike the trace TTL sweep). This module only refuses expired evidence; deleting it
+is not its job.
 """
 
 from __future__ import annotations
@@ -30,13 +31,14 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol, get_args
 
 import psycopg2
+from botocore.exceptions import ClientError
 
 from shared.config import settings
 
@@ -103,15 +105,23 @@ def utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def retention_days(trace_ttl_days: int | None) -> int:
-    """Days evidence is kept after an attempt's last state change.
+def evidence_expires_at(
+    last_state_change_at: datetime,
+    source_trace_start_time: datetime,
+    trace_ttl_days: int | None,
+) -> datetime:
+    """When an attempt's evidence expires.
 
-    The project's raw ``trace_ttl_days`` when set and shorter, else 90. No floor:
-    evidence holds payloads copied from traces and must not outlive them.
+    90 days after its last state change, or when the trace it was copied from expires
+    under the project's raw ``trace_ttl_days`` (the trace's start time plus that many
+    days), whichever is first. No floor: the evidence holds payloads copied from that
+    trace, so it never outlives it. The web app (``repairEvidenceExpiresAt``) and the
+    sweep's SQL compute the same instant; a shared test vector pins all three.
     """
+    by_change = last_state_change_at + timedelta(days=RETENTION_DAYS)
     if trace_ttl_days is None or trace_ttl_days <= 0:
-        return RETENTION_DAYS
-    return min(RETENTION_DAYS, trace_ttl_days)
+        return by_change
+    return min(by_change, source_trace_start_time + timedelta(days=trace_ttl_days))
 
 
 def _check_id(value: str, what: str) -> str:
@@ -166,12 +176,15 @@ class AttemptRecord:
 
     evidence_expired_at: datetime | None
     last_state_change_at: datetime
+    source_trace_start_time: datetime
     trace_ttl_days: int | None
 
     def expired(self, now: datetime) -> bool:
         if self.evidence_expired_at is not None:
             return True
-        expires = self.last_state_change_at + timedelta(days=retention_days(self.trace_ttl_days))
+        expires = evidence_expires_at(
+            self.last_state_change_at, self.source_trace_start_time, self.trace_ttl_days
+        )
         return expires <= now
 
 
@@ -244,7 +257,8 @@ class RepairEvidenceStore:
     def attempt_for_write(self, project_id: str, attempt_id: str) -> AttemptRecord | None:
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                "SELECT a.evidence_expired_at, a.last_state_change_at, p.trace_ttl_days "
+                "SELECT a.evidence_expired_at, a.last_state_change_at, "
+                "a.source_trace_start_time, p.trace_ttl_days "
                 "FROM repair_attempts a JOIN projects p ON p.id = a.project_id "
                 "WHERE a.id = %s AND a.project_id = %s AND p.delete_time IS NULL",
                 (attempt_id, project_id),
@@ -292,7 +306,8 @@ class RepairEvidenceStore:
             cur.execute(
                 "SELECT r.kind, r.sha256, r.size_bytes, r.content_type, r.object_key, "
                 "r.exit_code, r.expired_at, "
-                "a.evidence_expired_at, a.last_state_change_at, p.trace_ttl_days "
+                "a.evidence_expired_at, a.last_state_change_at, a.source_trace_start_time, "
+                "p.trace_ttl_days "
                 "FROM repair_receipts r "
                 "JOIN repair_attempts a ON a.id = r.attempt_id "
                 "JOIN projects p ON p.id = a.project_id "
@@ -305,23 +320,33 @@ class RepairEvidenceStore:
             return None
         return ReceiptRecord(*row[:7]), AttemptRecord(*row[7:])
 
-    def due_attempts(self, now: datetime, limit: int) -> list[tuple[str, str]]:
-        """``(project_id, attempt_id)`` of attempts whose evidence should go, oldest first.
+    def due_attempts(
+        self, now: datetime, limit: int, skip: Iterable[str] = ()
+    ) -> list[tuple[str, str]]:
+        """``(project_id, attempt_id)`` of attempts whose evidence should go.
 
-        Due: evidence not yet expired, and either the project is soft-deleted or the
-        last state change is ``retention_days(trace_ttl_days)`` days old, with
-        ``trace_ttl_days`` read now.
+        Due: evidence not yet expired, and the project is soft-deleted, or the
+        ``evidence_expires_at`` instant has passed: 90 days after the last state
+        change, or the source trace's start plus the project's raw
+        ``trace_ttl_days`` (read now), whichever is first. Soft-deleted projects come
+        first, then the longest expired; ``skip`` leaves out attempts already tried.
         """
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT a.project_id, a.id FROM repair_attempts a "
                 "JOIN projects p ON p.id = a.project_id "
-                "WHERE a.evidence_expired_at IS NULL AND (p.delete_time IS NOT NULL "
-                "OR a.last_state_change_at <= %(now)s - make_interval(days => "
-                "CASE WHEN p.trace_ttl_days > 0 AND p.trace_ttl_days < %(days)s "
-                "THEN p.trace_ttl_days ELSE %(days)s END)) "
-                "ORDER BY a.last_state_change_at, a.id LIMIT %(limit)s",
-                {"now": now, "days": RETENTION_DAYS, "limit": limit},
+                "WHERE a.evidence_expired_at IS NULL "
+                "AND NOT (a.id = ANY(%(skip)s::varchar[])) "
+                "AND (p.delete_time IS NOT NULL "
+                "OR a.last_state_change_at <= %(now)s - make_interval(days => %(days)s) "
+                "OR (p.trace_ttl_days > 0 AND a.source_trace_start_time "
+                "<= %(now)s - make_interval(days => p.trace_ttl_days))) "
+                "ORDER BY p.delete_time IS NULL, "
+                "LEAST(a.last_state_change_at + make_interval(days => %(days)s), "
+                "CASE WHEN p.trace_ttl_days > 0 THEN a.source_trace_start_time "
+                "+ make_interval(days => p.trace_ttl_days) END), a.id "
+                "LIMIT %(limit)s",
+                {"now": now, "days": RETENTION_DAYS, "limit": limit, "skip": list(skip)},
             )
             return [(project_id, attempt_id) for project_id, attempt_id in cur.fetchall()]
 
@@ -354,6 +379,24 @@ class RepairEvidenceStore:
                 {"now": now, "states": list(SWEEP_EXPIRES_STATES), "id": attempt_id},
             )
             marked = cur.rowcount == 1
+            conn.commit()
+        return marked
+
+    def mark_receipts_expired(self, attempt_ids: list[str], now: datetime) -> int:
+        """Mark these attempts' remaining receipts expired, once their objects are gone.
+
+        Returns:
+            int: How many receipts were marked.
+        """
+        if not attempt_ids:
+            return 0
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE repair_receipts SET expired_at = %s "
+                "WHERE attempt_id = ANY(%s::varchar[]) AND expired_at IS NULL",
+                (now, list(attempt_ids)),
+            )
+            marked = cur.rowcount
             conn.commit()
         return marked
 
@@ -397,6 +440,49 @@ def _read_object(s3: ObjectStore, key: str, limit: int) -> bytes | None:
         stream.body.close()
 
 
+# Conditional puts that found a write to the same key in flight, before giving up.
+_PUT_ATTEMPTS = 3
+
+
+def _conflicting_write(error: ClientError) -> bool:
+    """Whether a conditional put lost to another write to the same key still in flight.
+
+    S3 answers 409 ``ConditionalRequestConflict`` there (MinIO answers 412 instead).
+    """
+    status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    code = error.response.get("Error", {}).get("Code")
+    return status == 409 or code == "ConditionalRequestConflict"
+
+
+def _store_once(
+    s3: ObjectStore, key: str, body: bytes, content_type: str, digest: str, kind: str
+) -> None:
+    """Store ``body`` at ``key`` unless the key already holds exactly these bytes.
+
+    The key is taken (412) or contended (409) when another write got there first, or
+    an earlier write stopped before recording its receipt. Only the same bytes may
+    complete it, and nothing is ever overwritten. A contended key that holds nothing
+    yet is tried again a few times.
+
+    Raises:
+        RepairEvidenceError: 409 the key holds other bytes; 503 it stayed contended.
+    """
+    for _ in range(_PUT_ATTEMPTS):
+        try:
+            if s3.put_object_if_absent(key, body, content_type):
+                return
+        except ClientError as e:
+            if not _conflicting_write(e):
+                raise
+        stored = _read_object(s3, key, MAX_EVIDENCE_BYTES)
+        if stored is None:
+            continue
+        if _sha256(stored) != digest:
+            raise RepairEvidenceError(409, f"{kind} already holds other evidence")
+        return
+    raise RepairEvidenceError(503, f"{kind} could not be stored: the key stayed contended")
+
+
 def write_evidence(
     store: EvidenceStore,
     s3: ObjectStore,
@@ -417,7 +503,8 @@ def write_evidence(
     Raises:
         RepairEvidenceError: 404 no such attempt in a live project; 409 the kind holds
             other evidence; 410 the attempt's evidence expired; 413 too large; 422 an
-            exit code on a kind that is not process output, or a bad id or kind.
+            exit code on a kind that is not process output, or a bad id or kind; 503 the
+            key stayed contended by another write.
     """
     try:
         key = evidence_key(project_id, attempt_id, kind)
@@ -448,12 +535,7 @@ def write_evidence(
     if existing is not None:
         return recorded(existing)
 
-    if not s3.put_object_if_absent(key, body, CONTENT_TYPES[kind]):
-        # Taken without a receipt: an earlier write stopped before recording it. Only
-        # the same bytes may complete it; nothing is ever overwritten.
-        stored = _read_object(s3, key, MAX_EVIDENCE_BYTES)
-        if stored is None or _sha256(stored) != digest:
-            raise RepairEvidenceError(409, f"{kind} already holds other evidence")
+    _store_once(s3, key, body, CONTENT_TYPES[kind], digest, kind)
 
     inserted = store.insert_receipt(
         NewReceipt(

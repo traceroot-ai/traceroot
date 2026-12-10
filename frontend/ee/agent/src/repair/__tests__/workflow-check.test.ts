@@ -33,6 +33,7 @@ function check(
     others,
     recipe: r,
     sandboxNode: NODE,
+    baseRef: "main",
   });
 }
 
@@ -412,21 +413,6 @@ describe("the gate job's model-provider keys", () => {
         }),
     ],
     [
-      "a provider key written to $GITHUB_ENV",
-      (steps: Obj[]) =>
-        steps.splice(stepIndex(steps, isInstall), 0, {
-          run: 'echo "OPENAI_API_KEY=$(cat .key)" >> "$GITHUB_ENV"',
-        }),
-    ],
-    [
-      "a provider key written to $GITHUB_OUTPUT",
-      (steps: Obj[]) =>
-        steps.splice(stepIndex(steps, isInstall), 0, {
-          id: "key",
-          run: "echo ANTHROPIC_API_KEY=$(cat .key) >> ${GITHUB_OUTPUT}",
-        }),
-    ],
-    [
       "a provider key variable under another env name",
       (steps: Obj[]) =>
         (steps[stepIndex(steps, isGate)].env = { MODEL_TOKEN: "${{ vars.OPENAI_API_KEY }}" }),
@@ -443,12 +429,300 @@ describe("the gate job's model-provider keys", () => {
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
   });
 
-  it("allows other values written to $GITHUB_ENV and other variables", () => {
-    const text = edit((_wf, job, steps) => {
-      steps.splice(stepIndex(steps, isInstall), 0, { run: 'echo "CI_FLAG=1" >> "$GITHUB_ENV"' });
+  it.each([
+    ["every secret as JSON", "${{ toJSON(secrets) }}"],
+    ["every secret, spaced and in another case", "${{ toJson( secrets ) }}"],
+    ["an upper-case secrets context", "${{ SECRETS.OPENAI_API_KEY }}"],
+    ["a mixed-case vars context", "${{ Vars.OPENAI_API_KEY }}"],
+    ["every repository variable as JSON", "${{ toJSON(vars) }}"],
+    ["a variable picked by an expression", "${{ vars[github.head_ref] }}"],
+  ])("blocks %s", (_label, value) => {
+    const text = edit((_wf, job) => {
+      job.env.CFG = value;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
+  });
+
+  it("blocks another job's outputs passed into the gate job", () => {
+    const text = edit((wf, job) => {
+      wf.jobs.prep = {
+        "runs-on": "ubuntu-24.04",
+        outputs: { k: "${{ steps.k.outputs.k }}" },
+        steps: [{ id: "k", run: 'echo "k=${{ secrets.OPENAI_API_KEY }}" >> "$GITHUB_OUTPUT"' }],
+      };
+      job.env.K = "${{ needs.prep.outputs.k }}";
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_job" });
+  });
+
+  it("allows other named variables, a cache path among them, and a quoted word", () => {
+    const text = edit((_wf, job) => {
       job.env.REGION = "${{ vars.DEPLOY_REGION }}";
+      job.env.HF_HOME = "${{ vars.HF_HOME }}";
+      job.env.LABEL = "${{ format('{0} secrets vars needs', github.head_ref) }}";
     });
     expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it.each(["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "hf_hub_token"])(
+    "still blocks the provider token %s",
+    (name) => {
+      const text = edit((_wf, job) => {
+        job.env[name] = "x";
+      });
+      expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
+    },
+  );
+});
+
+describe("the gate job runs only its documented steps", () => {
+  const GATE_LINE =
+    "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline base/evals/baseline/run.json";
+
+  it.each([
+    [
+      "copying the pull request's baseline over the base's",
+      "cp evals/baseline/* base/evals/baseline/",
+    ],
+    [
+      "linking the base's baseline to the pull request's",
+      "ln -sf ../../../evals/baseline/run.json base/evals/baseline/run.json",
+    ],
+    [
+      "rewiring the cases through $GITHUB_ENV",
+      'echo "TRACEROOT_REPAIR_CASES=evals/other.jsonl" >> "$GITHUB_ENV"',
+    ],
+    ["writing a provider key to $GITHUB_ENV", 'echo "OPENAI_API_KEY=$(cat .key)" >> "$GITHUB_ENV"'],
+    [
+      "writing a provider key to $GITHUB_OUTPUT",
+      "echo ANTHROPIC_API_KEY=$(cat .key) >> ${GITHUB_OUTPUT}",
+    ],
+    ["reinstalling with another npm", "npm exec --yes npm@10 -- ci --ignore-scripts"],
+    ["changing node_modules with another package manager", "pnpm add left-pad"],
+  ])("blocks an extra step %s", (_label, run) => {
+    const text = edit((_wf, _job, steps) => {
+      steps.splice(stepIndex(steps, isGate), 0, { run });
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_steps" });
+  });
+
+  it("blocks an extra action step", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps.push({ uses: "actions/cache@v4", with: { path: "node_modules", key: "k" } });
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_steps" });
+  });
+
+  it.each([
+    ["the gate step", isGate, "true {0}"],
+    ["npm ci", isInstall, "sh"],
+  ])("blocks a custom shell on %s", (_label, which, shell) => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, which)].shell = shell;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_shell" });
+  });
+
+  it.each([
+    ["the job", (_wf: Obj, job: Obj) => (job.defaults = { run: { shell: "echo {0}" } })],
+    ["the workflow", (wf: Obj) => (wf.defaults = { run: { shell: "true {0}" } })],
+  ])("blocks a default shell on %s", (_label, mutate) => {
+    const text = edit((wf, job) => mutate(wf, job));
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_shell" });
+  });
+
+  it("accepts bash, on a step or as the default", () => {
+    const text = edit((wf, _job, steps) => {
+      wf.defaults = { run: { shell: "bash" } };
+      steps[stepIndex(steps, isGate)].shell = "bash";
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["container", "node:18-bookworm"],
+    ["services", { db: { image: "postgres:17" } }],
+    ["needs", "build"],
+    ["environment", "production"],
+    ["outputs", { x: "y" }],
+    ["strategy", { "fail-fast": false }],
+  ])("blocks the job key %s", (key, value) => {
+    const text = edit((wf, job) => {
+      if (key === "needs") wf.jobs.build = { "runs-on": "ubuntu-24.04", steps: [{ run: "true" }] };
+      job[key] = value;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_job" });
+  });
+
+  it.each([
+    [
+      "NODE_OPTIONS on the job",
+      (_wf: Obj, job: Obj) => (job.env.NODE_OPTIONS = "--require ./src/x.cjs"),
+    ],
+    ["NODE_ENV on the workflow", (wf: Obj) => (wf.env = { NODE_ENV: "production" })],
+    [
+      "npm_config_ on the job",
+      (_wf: Obj, job: Obj) => (job.env.npm_config_ignore_scripts = "true"),
+    ],
+    [
+      "NPM_CONFIG_ on the install step",
+      (_wf: Obj, _job: Obj, steps: Obj[]) =>
+        (steps[stepIndex(steps, isInstall)].env = { NPM_CONFIG_LEGACY_PEER_DEPS: "true" }),
+    ],
+  ])("blocks %s", (_label, mutate) => {
+    const text = edit((wf, job, steps) => mutate(wf, job, steps));
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_env" });
+  });
+
+  it("recognises actions whatever their case, so a second checkout is refused", () => {
+    const checkout = edit((_wf, _job, steps) => {
+      steps.splice(stepIndex(steps, isGate), 0, {
+        uses: "Actions/Checkout@v4",
+        with: {
+          ref: "${{ github.event.pull_request.head.sha }}",
+          path: "base",
+          "persist-credentials": false,
+        },
+      });
+    });
+    expect(check(checkout)).toMatchObject({ ok: false, reason: "workflow_baseline_not_from_base" });
+    const setup = edit((_wf, _job, steps) => {
+      steps.splice(stepIndex(steps, isInstall) + 1, 0, {
+        uses: "Actions/Setup-Node@v4",
+        with: { "node-version": "18" },
+      });
+    });
+    expect(check(setup)).toMatchObject({ ok: false, reason: "workflow_node_version" });
+  });
+
+  it.each([
+    [
+      "registry-url on setup-node",
+      isSetupNode,
+      "registry-url",
+      "https://npm.example.test",
+      "workflow_node_version",
+    ],
+    ["cache on setup-node", isSetupNode, "cache", "npm", "workflow_node_version"],
+    [
+      "submodules on the pull request checkout",
+      isPrCheckout,
+      "submodules",
+      true,
+      "workflow_checkout_layout",
+    ],
+    ["lfs on the base checkout", isBaseCheckout, "lfs", true, "workflow_checkout_layout"],
+    [
+      "another repository on the base checkout",
+      isBaseCheckout,
+      "repository",
+      "acme/other",
+      "workflow_checkout_layout",
+    ],
+  ])("blocks %s", (_label, which, key, value, reason) => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, which)].with[key] = value;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason });
+  });
+
+  it.each([
+    ["the pull request checkout", isPrCheckout],
+    ["actions/setup-node", isSetupNode],
+  ])("blocks an if on %s", (_label, which) => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, which)].if = "false";
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_conditional" });
+  });
+
+  it("blocks a working directory on the guard", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isGuard)]["working-directory"] = "app";
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_working_directory" });
+  });
+
+  it.each([
+    ['--summary-file "$GITHUB_STEP_SUMMARY"', `${GATE_LINE} --summary-file "$GITHUB_STEP_SUMMARY"`],
+    ['--summary-file="$GITHUB_STEP_SUMMARY"', `${GATE_LINE} --summary-file="$GITHUB_STEP_SUMMARY"`],
+  ])("accepts %s on the gate step", (_label, run) => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isGate)].run = run;
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it("blocks a summary file anywhere else", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isGate)].run = `${GATE_LINE} --summary-file evals/summary.md`;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_command" });
+  });
+
+  it("accepts node-version with a leading v", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isSetupNode)].with["node-version"] = `v${NODE}`;
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["harness", "evals/repair-harness-v1.eval.ts||true", null],
+    ["baseline run", null, "evals/baseline/run.json|true"],
+  ])("blocks shell syntax in the recipe's %s path", (_label, harness, run) => {
+    const r = {
+      ...recipe,
+      harness: harness ?? recipe.harness,
+      baseline: run ? { ...recipe.baseline, run } : recipe.baseline,
+    };
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isGate)].run =
+        `node node_modules/traceroot-cli/bin/traceroot.mjs evals run ${r.harness} --gate --baseline base/${r.baseline.run}`;
+    });
+    expect(check(text, undefined, r)).toMatchObject({ ok: false, reason: "workflow_gate_command" });
+  });
+});
+
+describe("the gate workflow's trigger filters", () => {
+  it.each([
+    ["branches without the base branch", { pull_request: { branches: ["release"] } }],
+    ["branches with a negated base", { pull_request: { branches: ["main", "!main"] } }],
+    ["paths", { pull_request: { paths: ["src/**"] } }],
+    ["paths-ignore", { pull_request: { "paths-ignore": ["src/**"] } }],
+    ["types without the defaults", { pull_request: { types: ["labeled"] } }],
+    ["branches-ignore naming the base", { pull_request: { "branches-ignore": ["main"] } }],
+    ["branches-ignore with a pattern", { pull_request: { "branches-ignore": ["ma*"] } }],
+    [
+      "merge_group types without checks_requested",
+      { pull_request: null, merge_group: { types: [] } },
+    ],
+  ])("blocks %s", (_label, on) => {
+    const text = edit((wf, job) => {
+      wf.on = on;
+      if (!("merge_group" in on)) {
+        job.env.TRACEROOT_BASE_SHA = "${{ github.event.pull_request.base.sha }}";
+      }
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_trigger_filter" });
+  });
+
+  it("accepts filters that still run on every repair pull request", () => {
+    const text = edit((wf) => {
+      wf.on = {
+        pull_request: {
+          branches: ["main", "release/*"],
+          types: ["opened", "synchronize", "reopened", "labeled"],
+        },
+        merge_group: { types: ["checks_requested"] },
+      };
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+    const ignoring = edit((wf, job) => {
+      wf.on = { pull_request: { "branches-ignore": ["gh-pages"] } };
+      job.env.TRACEROOT_BASE_SHA = "${{ github.event.pull_request.base.sha }}";
+    });
+    expect(check(ignoring)).toMatchObject({ ok: true });
   });
 });
 

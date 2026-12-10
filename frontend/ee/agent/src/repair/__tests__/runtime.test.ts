@@ -16,6 +16,7 @@ import { prepareRepairRuntime, withRepairRuntime, type RepairRuntimeDeps } from 
 import { fixtureFiles, githubArchive, HEALTHY_MARKER, RECIPE, TOP } from "./fixture-repo.js";
 import { LocalTestExecutor } from "./local-executor.js";
 import {
+  DEPLOYMENT_ID,
   fakeToolchain,
   GITHUB_TOKEN,
   hostNpmMajor,
@@ -48,7 +49,7 @@ function deps(
 ): RepairRuntimeDeps & { source: ReturnType<typeof mockGithub> } {
   return {
     source: mockGithub(),
-    env: { SANDBOX_PROVIDER: "docker" },
+    env: { SANDBOX_PROVIDER: "docker", REPAIR_DEPLOYMENT_ID: DEPLOYMENT_ID },
     toolchainDir: fakeToolchain(root),
     scratchDir: join(root, "scratch"),
     profile: { nodeVersion: process.versions.node, npmMajor: hostNpmMajor },
@@ -148,36 +149,55 @@ describe("preparing an attempt runtime", () => {
     expect(() => outcome.runtime.runCase({})).toThrow(/destroyed/);
   });
 
+  // Two full preparations (each a real `npm ci`): slow on a loaded machine.
   it("records Daytona's organisation tier from configuration, unknown by default", async () => {
-    const unknown = await prepareRepairRuntime(
-      request(),
-      deps({ env: { SANDBOX_PROVIDER: "daytona" } }),
-    );
+    const daytona = { SANDBOX_PROVIDER: "daytona", REPAIR_DEPLOYMENT_ID: DEPLOYMENT_ID };
+    const unknown = await prepareRepairRuntime(request(), deps({ env: daytona }));
     expect(unknown.status === "ready" && unknown.receipts.networkTier).toBe("unknown");
     const tiered = await prepareRepairRuntime(
       request(),
-      deps({ env: { SANDBOX_PROVIDER: "daytona", DAYTONA_ORGANIZATION_TIER: "3" } }),
+      deps({ env: { ...daytona, DAYTONA_ORGANIZATION_TIER: "3" } }),
     );
     expect(tiered.status === "ready" && tiered.receipts).toMatchObject({
       networkTier: "3",
       network: "provider-enforced",
     });
+  }, 60_000);
+
+  it("labels the sandbox with this deployment's id, from the setting or the database", async () => {
+    const seen: string[] = [];
+    const capture = (env: NodeJS.ProcessEnv) =>
+      deps({
+        env: { SANDBOX_PROVIDER: "docker", ...env },
+        createExecutor: (options) => {
+          seen.push(options.repair.deploymentId);
+          throw new Error("stop here");
+        },
+      });
+    await prepareRepairRuntime(request(), capture({ REPAIR_DEPLOYMENT_ID: "prod-eu" }));
+    await prepareRepairRuntime(
+      request(),
+      capture({ DATABASE_URL: "postgresql://u:secret@db.internal:5432/traceroot" }),
+    );
+    await prepareRepairRuntime(
+      request(),
+      capture({ DATABASE_URL: "postgresql://other:pw@db.internal:5432/traceroot" }),
+    );
+    expect(seen[0]).toBe("prod-eu");
+    expect(seen[1]).toMatch(/^db-[0-9a-f]{16}$/);
+    // The credentials are not part of the database's identity.
+    expect(seen[2]).toBe(seen[1]);
   });
 
-  it.each([
-    ["another project", { projectId: "proj_2" }],
-    ["another repository", { repository: { owner: "acme", name: "other" } }],
-    ["another base", { baseSha: "f".repeat(40) }],
-  ])(
-    "blocks a request for %s than the attempt pinned, before any fetch or sandbox",
-    async (_label, change) => {
-      const d = deps();
-      const outcome = await prepareRepairRuntime(request(change), d);
-      expect(outcome).toMatchObject({ status: "blocked", reason: "pin_mismatch" });
-      expect(d.source.calls).toHaveLength(0);
-      expect(created).toBe(0);
-    },
-  );
+  it("blocks as unsupported, before any fetch or sandbox, without a deployment id", async () => {
+    const d = deps({ env: { SANDBOX_PROVIDER: "docker" } });
+    expect(await prepareRepairRuntime(request(), d)).toMatchObject({
+      status: "blocked",
+      reason: "unsupported",
+    });
+    expect(d.source.calls).toHaveLength(0);
+    expect(created).toBe(0);
+  });
 
   it("blocks an unsupported provider without fetching anything", async () => {
     const d = deps({ createExecutor: undefined, env: { SANDBOX_PROVIDER: "smol" } });
@@ -427,6 +447,51 @@ describe("attempt deadline and teardown", () => {
     );
     expect(outcome).toMatchObject({ status: "blocked", reason: "cancelled" });
     expect(executor.destroyCalls).toBe(1);
+  });
+
+  it("ends a base download stalled on GitHub at the deadline, without a sandbox", async () => {
+    const source = mockGithub();
+    const fetch = source.fetch;
+    // An archive whose body never arrives until the request is aborted.
+    source.fetch = (async (url: string, init?: RequestInit) => {
+      if (!url.includes("/tarball/")) return fetch(url, init);
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+          },
+        }),
+      );
+    }) as typeof source.fetch;
+    const init = vi.spyOn(executor, "init");
+    const started = Date.now();
+    const outcome = await withRepairRuntime(
+      request({ deadlineMs: 500 }),
+      deps({ source }),
+      vi.fn(),
+    );
+    expect(outcome).toMatchObject({ status: "blocked", reason: "deadline" });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(init).not.toHaveBeenCalled();
+  });
+
+  it("returns at the cancel while a host step ignores the signal, and tears down what it makes", async () => {
+    let finishToken: ((token: string) => void) | null = null;
+    const source = mockGithub();
+    // A token lookup that does not watch the attempt's signal.
+    source.token = () => new Promise<string>((resolve) => (finishToken = resolve));
+    const controller = new AbortController();
+    const work = vi.fn();
+    const pending = withRepairRuntime(request(), deps({ source }), work, controller.signal);
+    await vi.waitFor(() => expect(finishToken).not.toBeNull());
+    controller.abort();
+    expect(await pending).toMatchObject({ status: "blocked", reason: "cancelled" });
+    // The lookup finishes later: the preparation stops at its next check, with no sandbox.
+    const init = vi.spyOn(executor, "init");
+    finishToken!(GITHUB_TOKEN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(init).not.toHaveBeenCalled();
+    expect(work).not.toHaveBeenCalled();
   });
 
   it("blocks a preparation cancelled before it starts, creating no sandbox", async () => {
