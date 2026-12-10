@@ -262,6 +262,7 @@
             "pages": [
               "integrations/claude-code",
               "integrations/codex",
+              "integrations/gemini-cli",
               "integrations/pi-cli"
             ]
           },

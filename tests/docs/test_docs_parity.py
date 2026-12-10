@@ -106,6 +106,7 @@ def test_integrations_overview_parity() -> None:
         "smol-machines",
         "claude-code",
         "codex",
+        "gemini-cli",
         "pi-cli",
         "exa",
         "notte",
