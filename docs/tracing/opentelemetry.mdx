@@ -1,0 +1,227 @@
+---
+title: OpenTelemetry (OTLP) tracing for LLM agents
+sidebarTitle: OpenTelemetry (OTLP)
+description: Send OpenTelemetry traces to traceroot over OTLP/HTTP, with the endpoint, auth header, and the GenAI and OpenInference attributes traceroot reads.
+---
+
+traceroot receives traces as OpenTelemetry spans over OTLP/HTTP. Both SDKs are built on OpenTelemetry, and you can also send spans from a plain OpenTelemetry exporter or from any instrumentation library that writes the attributes listed on this page.
+
+## The OTLP endpoint
+
+| | |
+|---|---|
+| URL | `https://app.traceroot.ai/api/v1/public/traces`. Self-hosted: your API's origin followed by `/api/v1/public/traces`, for example `http://localhost:8000/api/v1/public/traces` |
+| Protocol | OTLP/HTTP with protobuf bodies, `Content-Type: application/x-protobuf` |
+| Auth | `Authorization: Bearer <your traceroot API key>` |
+| Compression | Optional, `Content-Encoding: gzip` |
+| Size | Up to 16 MiB per request as sent, and 32 MiB once unzipped |
+
+The project comes from the API key, so every span sent with a key lands in that key's project. Create a key in [traceroot Cloud](https://app.traceroot.ai) as described in [Get started](/tracing/get-started).
+
+OTLP/gRPC and OTLP/JSON are not accepted. A request with any content type other than `application/x-protobuf` gets `415`.
+
+The endpoint stores each batch and decodes it in the background, so `200` means the batch was stored and queued. Other responses:
+
+| Status | Meaning |
+|---|---|
+| `400` | Empty body, invalid gzip, or a `Content-Encoding` other than gzip |
+| `402` | The workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing) |
+| `413` | The body is over a size limit |
+| `415` | The content type is not `application/x-protobuf` |
+| `503` | The batch could not be queued. Retry after the `Retry-After` seconds |
+
+## How the SDKs use OpenTelemetry
+
+<Tabs>
+  <Tab title="Python">
+    `traceroot.initialize()` creates an OpenTelemetry SDK `TracerProvider`, adds a batch span processor that exports to the endpoint above with the standard OTLP/HTTP exporter, and sets the provider as the global one. The `@observe` decorator and every [integration](/tracing/python-sdk#supported-integrations) create spans through that provider. Most integrations are OpenInference instrumentors.
+
+    If your application already installed an OpenTelemetry SDK `TracerProvider`, `initialize()` attaches the traceroot span processor to it instead of creating a second provider. Your other exporters keep working and still receive the original spans.
+  </Tab>
+  <Tab title="TypeScript">
+    `TraceRoot.initialize()` registers a `NodeTracerProvider` as the global provider and exports with the OTLP/HTTP protobuf exporter to the endpoint above. `observe`, `startSpan` and the instrumented modules create spans through it.
+
+    Initialize traceroot before any other OpenTelemetry SDK. If another provider was registered first, traceroot's registration is refused and the SDK logs an error, because spans would flow through the other provider.
+  </Tab>
+</Tabs>
+
+Because the provider is global, spans from any other OpenTelemetry instrumentation in the same process are exported to traceroot too, as long as that instrumentation uses the global provider.
+
+## Send traces with a plain OpenTelemetry exporter
+
+You don't need the traceroot SDK to send traces. Point a standard OTLP/HTTP protobuf exporter at the endpoint and add the auth header.
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+    ```
+
+    ```python
+    import os
+
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    host = os.environ.get("TRACEROOT_HOST_URL", "https://app.traceroot.ai")
+    exporter = OTLPSpanExporter(
+        endpoint=f"{host}/api/v1/public/traces",
+        headers={"Authorization": f"Bearer {os.environ['TRACEROOT_API_KEY']}"},
+    )
+    provider = TracerProvider()
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+
+    tracer = trace.get_tracer("support-agent")
+
+    with tracer.start_as_current_span("answer_ticket") as agent_span:
+        agent_span.set_attribute("gen_ai.operation.name", "invoke_agent")
+        agent_span.set_attribute("session.id", "ticket-4821")
+        agent_span.set_attribute("user.id", "user-42")
+        with tracer.start_as_current_span("chat gpt-5-mini") as llm_span:
+            llm_span.set_attribute("gen_ai.operation.name", "chat")
+            llm_span.set_attribute("gen_ai.request.model", "gpt-5-mini")
+            llm_span.set_attribute("gen_ai.usage.input_tokens", 412)
+            llm_span.set_attribute("gen_ai.usage.output_tokens", 96)
+
+    provider.shutdown()  # flushes buffered spans
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @opentelemetry/api @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-proto
+    ```
+
+    ```typescript
+    import { trace } from '@opentelemetry/api';
+    import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
+    import { BatchSpanProcessor, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+
+    const host = process.env.TRACEROOT_HOST_URL ?? 'https://app.traceroot.ai';
+    const exporter = new OTLPTraceExporter({
+      url: `${host}/api/v1/public/traces`,
+      headers: { Authorization: `Bearer ${process.env.TRACEROOT_API_KEY}` },
+    });
+    const provider = new NodeTracerProvider({ spanProcessors: [new BatchSpanProcessor(exporter)] });
+    provider.register();
+
+    const tracer = trace.getTracer('support-agent');
+
+    await tracer.startActiveSpan('answer_ticket', async (agentSpan) => {
+      agentSpan.setAttributes({
+        'gen_ai.operation.name': 'invoke_agent',
+        'session.id': 'ticket-4821',
+        'user.id': 'user-42',
+      });
+      tracer.startActiveSpan('chat gpt-5-mini', (llmSpan) => {
+        llmSpan.setAttributes({
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.request.model': 'gpt-5-mini',
+          'gen_ai.usage.input_tokens': 412,
+          'gen_ai.usage.output_tokens': 96,
+        });
+        llmSpan.end();
+      });
+      agentSpan.end();
+    });
+
+    await provider.shutdown(); // flushes buffered spans
+    ```
+  </Tab>
+</Tabs>
+
+Exporters that read the standard OpenTelemetry environment variables can be configured without code. The space in the header value is written as `%20`:
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://app.traceroot.ai/api/v1/public/traces"
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20${TRACEROOT_API_KEY}"
+```
+
+## Attributes traceroot reads
+
+traceroot reads its own `traceroot.*` attributes (set by the SDKs), the OpenInference attributes, and the OpenTelemetry GenAI semantic convention attributes. When several are present, the first one in each list wins.
+
+### Span type
+
+| Span type | Set by |
+|---|---|
+| Any | `traceroot.span.type`: `llm`, `agent`, `tool` or `span` |
+| LLM | `openinference.span.kind` = `LLM` or `EMBEDDING`; `gen_ai.operation.name` = `chat`, `text_completion` or `embeddings`; or a model attribute (`gen_ai.request.model`, `gen_ai.system`, `llm.model_name`) |
+| Agent | `openinference.span.kind` = `AGENT`; `gen_ai.operation.name` = `invoke_agent` |
+| Tool | `openinference.span.kind` = `TOOL`; `gen_ai.operation.name` = `execute_tool`; or `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result` |
+| Span | Everything else, including `openinference.span.kind` = `CHAIN` |
+
+A tool span is named after `gen_ai.tool.name` or `tool.name` when either is set.
+
+### Content, model and usage
+
+| Field | Attributes, in order |
+|---|---|
+| Input | `traceroot.span.input`, `input.value`, `tool.parameters`, `gen_ai.input.messages`, `gen_ai.tool.call.arguments` |
+| Output | `traceroot.span.output`, `output.value`, `gen_ai.output.messages`, `gen_ai.tool.call.result` |
+| Model | `traceroot.llm.model`, `gen_ai.request.model`, `llm.model_name` |
+| Input tokens | `llm.token_count.prompt`, `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens` |
+| Output tokens | `llm.token_count.completion`, `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` |
+| Cost | `llm.cost.total` |
+
+Cache and reasoning token counts are read too. [Cost tracking](/tracing/cost-tracking) explains how tokens are priced when the model ID matches traceroot's pricing table.
+
+### Trace fields
+
+| Field | Attributes, in order |
+|---|---|
+| Session ID | `traceroot.trace.session_id`, `session.id` |
+| User ID | `traceroot.trace.user_id`, `user.id`, `session.user_id` |
+
+The span with no parent is the trace's root. Its name becomes the trace name, and its input and output become the trace's. A session or user ID on the root wins; otherwise the first span that carries one sets it.
+
+### Errors and everything else
+
+A span with status `ERROR` is shown as failed, with the status message, and its error type comes from the `exception.type` of its last `exception` event.
+
+Other span attributes, outside the `gen_ai.` namespace, are kept as the span's metadata when the span sets no `traceroot.span.metadata`. Resource attributes such as `service.name` are not read.
+
+## Using other instrumentation libraries
+
+Any library that writes OpenInference or GenAI semantic convention attributes works with traceroot. You have two ways to connect it:
+
+- **Alongside the traceroot SDK.** Initialize traceroot, then register the instrumentor with the global tracer provider. Its spans are exported with the rest of your trace.
+- **Without the traceroot SDK.** Add the exporter from the [section above](#send-traces-with-a-plain-opentelemetry-exporter) to the tracer provider the instrumentor uses.
+
+Spans that carry none of these attributes still arrive, with their names, timing, status and parent links, as plain spans. To fill in what traceroot can't infer, add the attributes from the tables yourself, or use the SDK's `@observe` / `observe` to set input, output and type.
+
+Frameworks with their own telemetry have their own pages: [Vercel AI SDK](/integrations/vercel-ai) and [Mastra](/integrations/mastra).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot support OpenTelemetry?">
+    Yes. traceroot ingests OpenTelemetry spans over OTLP/HTTP with protobuf bodies at `/api/v1/public/traces`, authenticated with `Authorization: Bearer` and a project API key. The Python and TypeScript SDKs are built on OpenTelemetry, and a plain OpenTelemetry exporter can send traces without either SDK.
+  </Accordion>
+  <Accordion title="Does traceroot accept OTLP over gRPC or JSON?">
+    No. The endpoint accepts OTLP/HTTP with protobuf bodies only, with `Content-Type: application/x-protobuf` and optional gzip compression. A request with any other content type gets `415`. Configure your exporter or OpenTelemetry Collector with the `http/protobuf` protocol and the full `/api/v1/public/traces` URL.
+  </Accordion>
+  <Accordion title="Which GenAI semantic convention attributes does traceroot read?">
+    traceroot reads `gen_ai.operation.name` for the span type, `gen_ai.request.model` for the model, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` for tokens, `gen_ai.input.messages` and `gen_ai.output.messages` for content, and the `gen_ai.tool.*` attributes for tool calls. The full lists, including OpenInference equivalents, are in the tables on this page.
+  </Accordion>
+  <Accordion title="Can I use the traceroot SDK with my existing OpenTelemetry setup?">
+    Yes. In Python, `traceroot.initialize()` attaches its span processor to an OpenTelemetry SDK `TracerProvider` that is already installed, and your other exporters keep receiving spans. In TypeScript, initialize traceroot before any other OpenTelemetry SDK, because the global provider can only be registered once.
+  </Accordion>
+  <Accordion title="Why does my span show up without input, output or tokens?">
+    traceroot fills those fields from specific attributes. If your instrumentation writes different names, the span arrives as a plain span with its name and timing. Check the tables on this page and set `input.value`, `output.value`, `gen_ai.request.model` and the token attributes, or wrap the call in the SDK's `observe` to capture input and output.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Distributed tracing" icon="diagram-project" href="/tracing/distributed-tracing">
+    Keep one trace across services, queues and workers.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    How token counts become costs.
+  </Card>
+</CardGroup>
