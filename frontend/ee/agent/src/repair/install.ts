@@ -1,0 +1,350 @@
+/**
+ * Dependency installation for a repair sandbox: `npm ci` from the base
+ * lockfile, before any model tool exists, exactly as the repository's CI job
+ * runs it (same npm major, flags and lifecycle-script policy).
+ *
+ * The same primitive serves the fresh verifier later: it materialises base plus
+ * candidate, runs this install, and compares the receipt with the
+ * reproduction's using {@link compareInstallReceipts}. Compared: the lockfile
+ * digest, Node, npm, architecture, the `npm ci` arguments and a per-package
+ * digest of registry-sourced files. Recorded as notes only: files install
+ * scripts added, workspace link targets, and packages hashed without a cached
+ * tarball.
+ */
+import type { RepairExecutor } from "../executors/interface.js";
+import { sha256Hex } from "./manifest.js";
+import { ALLOWED_NPM_CI_FLAGS, npmCiArgs, type RepairInstallRecipe } from "./recipe.js";
+import { INSTALL_DIGEST_SCRIPT } from "./sandbox-scripts.js";
+import type { SourceTree } from "./source.js";
+import {
+  readVerified,
+  SANDBOX_SCRATCH,
+  TransferError,
+  writeVerified,
+} from "./verified-transfer.js";
+
+export const NPM_REGISTRY = "https://registry.npmjs.org/";
+/** Lockfiles of other package managers. Any of them, anywhere in the tree, blocks the attempt. */
+export const OTHER_LOCKFILES = [
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lockb",
+  "bun.lock",
+  "npm-shrinkwrap.json",
+];
+
+export type InstallBlockedReason =
+  | "lockfile_unsupported"
+  | "private_dependency"
+  | "npm_mismatch"
+  | "install_failed"
+  | "digest_failed";
+
+export class InstallBlockedError extends Error {
+  constructor(
+    readonly reason: InstallBlockedReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "InstallBlockedError";
+  }
+}
+
+/** What the host checked in the base before any install. */
+export interface InstallPolicy {
+  lockfileSha256: string;
+  /** Lockfile keys of packages resolved from the public registry. */
+  registryPackages: string[];
+}
+
+interface LockPackage {
+  resolved?: unknown;
+  integrity?: unknown;
+  link?: unknown;
+  inBundle?: unknown;
+}
+
+/**
+ * Refuse anything but one npm lockfile resolving only from the public
+ * registry, and any `.npmrc` that names a registry or a credential. Runs on
+ * the host over the base tree, before a sandbox exists.
+ */
+export function checkInstallPolicy(tree: SourceTree): InstallPolicy {
+  const paths = tree.entries.map((e) => e.path);
+  const other = paths.find((p) => OTHER_LOCKFILES.includes(p.split("/").pop() ?? ""));
+  if (other) {
+    throw new InstallBlockedError(
+      "lockfile_unsupported",
+      `${other} is not supported; only npm's package-lock.json is`,
+    );
+  }
+  const lockBytes = tree.file("package-lock.json");
+  if (
+    !lockBytes ||
+    !tree.entries.some((e) => e.path === "package-lock.json" && e.type === "file")
+  ) {
+    throw new InstallBlockedError(
+      "lockfile_unsupported",
+      "The base has no package-lock.json at its root",
+    );
+  }
+  let lock: { lockfileVersion?: unknown; packages?: Record<string, LockPackage> };
+  try {
+    lock = JSON.parse(lockBytes.toString("utf8"));
+  } catch {
+    throw new InstallBlockedError("lockfile_unsupported", "package-lock.json is not valid JSON");
+  }
+  if (
+    (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) ||
+    typeof lock.packages !== "object"
+  ) {
+    throw new InstallBlockedError(
+      "lockfile_unsupported",
+      `package-lock.json version ${String(lock.lockfileVersion)} is not supported (2 or 3 is)`,
+    );
+  }
+
+  const registryPackages: string[] = [];
+  for (const [key, meta] of Object.entries(lock.packages ?? {})) {
+    if (key === "" || !meta || meta.link === true) continue;
+    if (!/(^|\/)node_modules\//.test(key)) continue; // a workspace member's own folder
+    if (meta.inBundle === true && meta.resolved === undefined) continue; // shipped inside its parent
+    if (typeof meta.resolved !== "string" || !meta.resolved.startsWith(NPM_REGISTRY)) {
+      throw new InstallBlockedError(
+        "private_dependency",
+        `${key} resolves from ${typeof meta.resolved === "string" ? redactUrl(meta.resolved) : "no registry"}, not ${NPM_REGISTRY}`,
+      );
+    }
+    if (typeof meta.integrity !== "string" || meta.integrity === "") {
+      throw new InstallBlockedError(
+        "private_dependency",
+        `${key} has no integrity hash in package-lock.json`,
+      );
+    }
+    registryPackages.push(key);
+  }
+
+  for (const entry of tree.entries) {
+    if (entry.type !== "file" || entry.path.split("/").pop() !== ".npmrc") continue;
+    const problem = npmrcProblem(entry.data?.toString("utf8") ?? "");
+    if (problem) throw new InstallBlockedError("private_dependency", `${entry.path}: ${problem}`);
+  }
+  return { lockfileSha256: sha256Hex(lockBytes), registryPackages };
+}
+
+/** Keys that point npm at another registry or give it a credential. */
+const NPMRC_FORBIDDEN =
+  /(^|:)(registry|_auth|_authtoken|_password|username|email|always-auth|certfile|keyfile|cafile|ca|cert|key|https-proxy|proxy)$/i;
+
+function npmrcProblem(text: string): string | null {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const eq = line.indexOf("=");
+    const key = (eq === -1 ? line : line.slice(0, eq)).trim();
+    const value = eq === -1 ? "" : line.slice(eq + 1).trim();
+    if (key.startsWith("//"))
+      return "a per-registry setting (credential or scope) is not supported";
+    if (NPMRC_FORBIDDEN.test(key)) {
+      if (/^registry$/i.test(key) && value.replace(/\/?$/, "/") === NPM_REGISTRY) continue;
+      return `"${key}" is not supported: private or authenticated registries are not`;
+    }
+    if (value.includes("${"))
+      return `"${key}" reads an environment variable, which the sandbox does not provide`;
+  }
+  return null;
+}
+
+function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return url.split(/[?#]/)[0].slice(0, 80);
+  }
+}
+
+export interface InstallReceipt {
+  lockfileSha256: string;
+  node: string;
+  npm: string;
+  arch: string;
+  args: string[];
+  lifecycleScripts: "run" | "ignore";
+  /** Lockfile key → SHA-256 of its registry-sourced files as installed (or "absent"). */
+  packages: Record<string, string>;
+  /** Recorded, never compared. */
+  notes: {
+    extraFiles: Record<string, number>;
+    workspaceLinks: Record<string, string | null>;
+    uncached: string[];
+    logTail: string;
+  };
+}
+
+export interface InstallOptions {
+  /** The extracted source root in the sandbox. */
+  workdir: string;
+  install: RepairInstallRecipe;
+  policy: InstallPolicy;
+  /** Bound for `npm ci` itself, in seconds. */
+  timeoutSec?: number;
+  scratchDir?: string;
+}
+
+const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/;
+
+/** The sandbox's Node and npm versions and CPU architecture, strictly parsed. */
+export async function sandboxToolVersions(
+  executor: RepairExecutor,
+): Promise<{ node: string; npm: string; arch: string }> {
+  const result = await executor.exec(
+    "node --version 2>/dev/null && npm --version 2>/dev/null && node -p process.arch 2>/dev/null",
+    { timeout: 60 },
+  );
+  const lines = result.stdout.trim().split("\n");
+  if (
+    result.code !== 0 ||
+    lines.length !== 3 ||
+    !VERSION.test(lines[0]) ||
+    !VERSION.test(lines[1])
+  ) {
+    throw new InstallBlockedError(
+      "npm_mismatch",
+      "Node or npm is missing or unreadable in the sandbox image",
+    );
+  }
+  if (!/^[a-z0-9_]+$/.test(lines[2])) {
+    throw new InstallBlockedError("npm_mismatch", "The sandbox architecture is unreadable");
+  }
+  return { node: lines[0].replace(/^v/, ""), npm: lines[1], arch: lines[2] };
+}
+
+/**
+ * Run `npm ci` in the sandbox with the recipe's arguments and record the
+ * receipt. Nothing from the host's environment reaches npm: its cache, home
+ * and user config are fixed sandbox paths.
+ */
+export async function installDependencies(
+  executor: RepairExecutor,
+  options: InstallOptions,
+): Promise<InstallReceipt> {
+  const scratch = options.scratchDir ?? SANDBOX_SCRATCH;
+  const args = npmCiArgs(options.install);
+  for (const arg of args.slice(1)) {
+    if (arg !== "--ignore-scripts" && !ALLOWED_NPM_CI_FLAGS.includes(arg)) {
+      throw new InstallBlockedError("install_failed", `npm ci flag ${arg} is not supported`);
+    }
+  }
+  const versions = await sandboxToolVersions(executor);
+  if (Number(versions.npm.split(".")[0]) !== options.install.npmMajor) {
+    throw new InstallBlockedError(
+      "npm_mismatch",
+      `The sandbox has npm ${versions.npm}; the recipe's CI job uses npm ${options.install.npmMajor}`,
+    );
+  }
+
+  const lockfile = await readVerified(
+    executor,
+    `${options.workdir}/package-lock.json`,
+    64 * 1024 * 1024,
+  ).catch((error: unknown) => {
+    throw new InstallBlockedError("lockfile_unsupported", (error as Error).message);
+  });
+  if (sha256Hex(lockfile) !== options.policy.lockfileSha256) {
+    throw new InstallBlockedError(
+      "lockfile_unsupported",
+      "package-lock.json in the sandbox is not the base's",
+    );
+  }
+
+  const cache = `${scratch}/npm-cache`;
+  const env = {
+    TR_WORKDIR: options.workdir,
+    TR_LOG: `${scratch}/npm-ci.log`,
+    HOME: `${scratch}/home`,
+    npm_config_cache: cache,
+    npm_config_userconfig: `${scratch}/home/.npmrc-none`,
+    npm_config_update_notifier: "false",
+    CI: "true",
+  };
+  const install = await executor.exec(
+    `mkdir -p "$HOME" && cd "$TR_WORKDIR" && npm ${args.join(" ")} > "$TR_LOG" 2>&1`,
+    { env, timeout: options.timeoutSec ?? 900 },
+  );
+  const logTail = await executor
+    .exec('tail -c 4000 "$TR_LOG" 2>/dev/null', { env, timeout: 30 })
+    .then((r) => r.stdout)
+    .catch(() => "");
+  if (install.code !== 0) {
+    throw new InstallBlockedError(
+      "install_failed",
+      `npm ci exited with ${install.code}: ${logTail.slice(-1500)}`,
+    );
+  }
+
+  const scriptPath = `${scratch}/install-digest.cjs`;
+  const outPath = `${scratch}/install-digest.json`;
+  let digest: {
+    packages: Record<string, string>;
+    extraFiles: Record<string, number>;
+    workspaceLinks: Record<string, string | null>;
+    uncached: string[];
+  };
+  try {
+    await writeVerified(executor, scriptPath, Buffer.from(INSTALL_DIGEST_SCRIPT, "utf8"));
+    const run = await executor.exec('node "$TR_SCRIPT" "$TR_WORKDIR" "$TR_CACHE" "$TR_OUT"', {
+      env: { TR_SCRIPT: scriptPath, TR_WORKDIR: options.workdir, TR_CACHE: cache, TR_OUT: outPath },
+      timeout: 600,
+    });
+    if (run.code !== 0) throw new Error(`digest script exited with ${run.code}`);
+    digest = JSON.parse((await readVerified(executor, outPath, 64 * 1024 * 1024)).toString("utf8"));
+  } catch (error) {
+    const message =
+      error instanceof TransferError || error instanceof Error ? error.message : String(error);
+    throw new InstallBlockedError(
+      "digest_failed",
+      `Could not digest the installed packages: ${message}`,
+    );
+  }
+  for (const key of options.policy.registryPackages) {
+    if (typeof digest.packages[key] !== "string") {
+      throw new InstallBlockedError("digest_failed", `${key} has no installed digest`);
+    }
+  }
+
+  return {
+    lockfileSha256: options.policy.lockfileSha256,
+    ...versions,
+    args,
+    lifecycleScripts: options.install.lifecycleScripts,
+    packages: digest.packages,
+    notes: {
+      extraFiles: digest.extraFiles,
+      workspaceLinks: digest.workspaceLinks,
+      uncached: digest.uncached,
+      logTail,
+    },
+  };
+}
+
+/**
+ * Compare two install receipts on what must match; notes are ignored. An
+ * empty list means the installs are equivalent.
+ */
+export function compareInstallReceipts(a: InstallReceipt, b: InstallReceipt): string[] {
+  const differences: string[] = [];
+  for (const field of ["lockfileSha256", "node", "npm", "arch", "lifecycleScripts"] as const) {
+    if (a[field] !== b[field]) differences.push(`${field}: ${a[field]} != ${b[field]}`);
+  }
+  if (a.args.join(" ") !== b.args.join(" "))
+    differences.push(`args: ${a.args.join(" ")} != ${b.args.join(" ")}`);
+  const keys = new Set([...Object.keys(a.packages), ...Object.keys(b.packages)]);
+  for (const key of [...keys].sort()) {
+    if (a.packages[key] !== b.packages[key]) differences.push(`package ${key} differs`);
+  }
+  return differences;
+}
