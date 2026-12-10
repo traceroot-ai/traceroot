@@ -140,10 +140,13 @@ source = init_dataset(project="Support agent", name="Support golden set")
 
 ds = Dataset("Support golden set", key="support-golden-set")
 for record in source:
+    metadata = dict(record.get("metadata") or {})
+    if record.get("tags"):
+        metadata["tags"] = record["tags"]  # a case has no tags field, so keep them in metadata
     ds.add(
         record["input"],
         expected=record.get("expected"),
-        metadata=record.get("metadata") or None,
+        metadata=metadata or None,
         id=record["id"],
     )
 
@@ -255,7 +258,7 @@ You don't have to push before running an eval. `evaluate()` publishes a local da
   </Tab>
 </Tabs>
 
-`span.log(...)` calls become `update_current_span(input=..., output=..., metadata=...)` in Python and `updateCurrentSpan({ ... })` in TypeScript. To group a conversation, wrap its turns in `using_attributes(session_id=..., user_id=...)`. See [Sessions](/tracing/sessions).
+`span.log(...)` calls become `update_current_span(input=..., output=..., metadata=...)` in Python and `updateCurrentSpan({ ... })` in TypeScript. To group a conversation, wrap its turns in `using_attributes(session_id=..., user_id=...)` (Python) or `usingAttributes({ sessionId, userId }, async () => { ... })` (TypeScript). See [Sessions](/tracing/sessions).
 
 ## Run both during the transition
 

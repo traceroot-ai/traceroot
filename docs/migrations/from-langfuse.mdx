@@ -27,9 +27,18 @@ Traces you already sent to Langfuse stay there. traceroot has no import for them
 
 Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
 
-```bash
-pip install traceroot
-```
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
 
 ```bash
 export TRACEROOT_API_KEY="your-api-key"
@@ -195,7 +204,7 @@ A Langfuse experiment task receives the dataset `item`, and an evaluator receive
         return answer_question(input["question"])
 
     def accuracy(input, output, expected=None):
-        return 1.0 if output == expected else 0.0
+        return 1.0 if expected is not None and output == expected else 0.0
 
     result = evaluate(
         name="support-golden-set",

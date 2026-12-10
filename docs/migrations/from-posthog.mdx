@@ -26,9 +26,18 @@ Events you already sent to PostHog stay there. traceroot has no import for them,
 
 Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
 
-```bash
-pip install traceroot
-```
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
 
 ```bash
 export TRACEROOT_API_KEY="your-api-key"
@@ -195,7 +204,7 @@ def task(input):
     return answer_question(input["question"])
 
 def matches_expected(input, output, expected=None):
-    return output == expected
+    return expected is not None and output == expected
 
 result = evaluate(
     name="support-golden-set",
