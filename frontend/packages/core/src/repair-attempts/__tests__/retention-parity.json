@@ -1,0 +1,38 @@
+{
+  "_comment": "Shared by core/src/repair-attempts/__tests__/rules.test.ts and tests/rest/test_repair_evidence.py: the backend sweep and the web app must agree on when evidence expires and which states the sweep moves to expired.",
+  "retentionDays": [
+    [null, 90],
+    [0, 90],
+    [-5, 90],
+    [1, 1],
+    [7, 7],
+    [20, 20],
+    [29, 29],
+    [30, 30],
+    [89, 89],
+    [90, 90],
+    [91, 90],
+    [120, 90],
+    [3650, 90]
+  ],
+  "sweepExpiresStates": ["pending", "reproduced", "verified", "awaiting_approval"],
+  "evidenceKinds": [
+    "original_case",
+    "baseline_run",
+    "baseline_cases",
+    "setup_output",
+    "reproduction_run",
+    "reproduction_cases",
+    "reproduction_output",
+    "candidate_manifest",
+    "candidate_diff",
+    "verification_run",
+    "verification_cases",
+    "verification_output",
+    "gate_run",
+    "gate_cases",
+    "gate_output",
+    "controller_transcript"
+  ],
+  "outputKinds": ["setup_output", "reproduction_output", "verification_output", "gate_output"]
+}
