@@ -66,6 +66,11 @@ EXPECTED_ROUTES = {
     ("POST", "/api/v1/internal/trace-ttl/sweep"),
     # The detector service's five-minute tick that moves trace deletion requests forward.
     ("POST", "/api/v1/internal/trace-deletions/tick"),
+    # Repair evidence: the host writes an attempt's evidence once and reads it back checked.
+    ("PUT", "/api/v1/internal/repair-evidence/{project_id}/{attempt_id}/{kind}"),
+    ("GET", "/api/v1/internal/repair-evidence/{project_id}/{attempt_id}/{kind}"),
+    # The detector service's daily sweep of expired and orphaned repair evidence.
+    ("POST", "/api/v1/internal/repair-evidence/sweep"),
 }
 
 

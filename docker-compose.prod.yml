@@ -610,6 +610,11 @@ services:
       # forward. Requests are accepted while this is off and wait. Off unless
       # "true"; deleted data cannot be recovered.
       TRACE_DELETION_SCHEDULER_ENABLED: ${TRACE_DELETION_SCHEDULER_ENABLED:-false}
+      # --- Repair evidence config ---
+      # Once a day, deletes repair evidence past its retention (the shorter of
+      # 90 days and the project's trace_ttl_days) or of a deleted project. On
+      # unless "false": evidence must expire whether or not repairs are enabled.
+      REPAIR_EVIDENCE_SCHEDULER_ENABLED: ${REPAIR_EVIDENCE_SCHEDULER_ENABLED:-true}
     depends_on:
       preflight:
         condition: service_completed_successfully
