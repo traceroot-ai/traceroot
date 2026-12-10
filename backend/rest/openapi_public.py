@@ -1765,15 +1765,21 @@ _INGEST_NOTE = (
     "optionally gzip-compressed with `Content-Encoding: gzip`."
 )
 
+# Reference pages for account administration and identity are kept out of search
+# engines: Mintlify renders `noindex: true` page metadata as a robots meta tag and
+# drops the page from sitemap.xml, llms.txt, the docs search and the assistant.
+# The pages stay in the navigation and open by URL.
+_DOCS_NOINDEX_TAGS = frozenset({"Account", "Whoami"})
+
 
 def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Return the copy of the public document that the Mintlify API reference reads.
 
     Mintlify only reads files inside ``docs/``, so the reference needs its own
     copy. It is the public document plus what only the docs need: ``servers``
-    for the playground, search descriptions, and notes on the SDKs' ingest and
-    evaluation-run writes. ``public.json`` itself stays unchanged, so the tool
-    registry is unaffected.
+    for the playground, search descriptions, notes on the SDKs' ingest and
+    evaluation-run writes, and ``noindex`` on the account administration pages.
+    ``public.json`` itself stays unchanged, so the tool registry is unaffected.
 
     Args:
         schema (dict[str, Any]): The public-only OpenAPI document; not mutated.
@@ -1805,6 +1811,8 @@ def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
             page = {}
             if summary := _DOCS_DESCRIPTIONS.get(op_id):
                 page["metadata"] = {"description": summary}
+            if _DOCS_NOINDEX_TAGS.intersection(op.get("tags", ())):
+                page.setdefault("metadata", {})["noindex"] = True
             if parts:
                 page["content"] = "\n\n".join(parts)
             if page:

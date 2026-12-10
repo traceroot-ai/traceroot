@@ -14826,7 +14826,8 @@
         "x-mint": {
           "content": "Use a user credential. Each project includes its owning workspace.",
           "metadata": {
-            "description": "List the traceroot projects the signed-in user can access across all workspaces, to find the project id that project-scoped requests need."
+            "description": "List the traceroot projects the signed-in user can access across all workspaces, to find the project id that project-scoped requests need.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -14932,7 +14933,8 @@
         "x-mint": {
           "content": "Use a user credential with the `MEMBER` role or higher in the workspace.",
           "metadata": {
-            "description": "Create a project in a traceroot workspace you can write to. The call is idempotent on the project name within the workspace."
+            "description": "Create a project in a traceroot workspace you can write to. The call is idempotent on the project name within the workspace.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -15062,7 +15064,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.",
           "metadata": {
-            "description": "Delete a traceroot project. It disappears from lists and reads and its access keys stop working, while its data stays for the retention window."
+            "description": "Delete a traceroot project. It disappears from lists and reads and its access keys stop working, while its data stays for the retention window.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -15194,7 +15197,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.",
           "metadata": {
-            "description": "Edit a traceroot project's name or trace retention period. Setting the retention to null returns it to the default for your plan."
+            "description": "Edit a traceroot project's name or trace retention period. Setting the retention to null returns it to the default for your plan.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -17653,7 +17657,8 @@
         ],
         "x-mint": {
           "metadata": {
-            "description": "Check which traceroot project and workspace an API key belongs to. Useful for confirming that a credential is valid and correctly scoped."
+            "description": "Check which traceroot project and workspace an API key belongs to. Useful for confirming that a credential is valid and correctly scoped.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18471,7 +18476,8 @@
         "x-mint": {
           "content": "Use a user credential. This request does not take a project ID.",
           "metadata": {
-            "description": "List the traceroot workspaces the signed-in user belongs to. Use it with the project list to find the project a later request should target."
+            "description": "List the traceroot workspaces the signed-in user belongs to. Use it with the project list to find the project a later request should target.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18586,7 +18592,8 @@
         ],
         "x-mint": {
           "metadata": {
-            "description": "Create a traceroot workspace that you administer. Creating one with a name you already administer returns the existing workspace."
+            "description": "Create a traceroot workspace that you administer. Creating one with a name you already administer returns the existing workspace.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18734,7 +18741,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.\n\nSend the workspace's current name to confirm deletion. You cannot delete your only workspace.",
           "metadata": {
-            "description": "Permanently delete a traceroot workspace and everything in it, including projects, access keys, memberships, and invites. Requires the ADMIN role."
+            "description": "Permanently delete a traceroot workspace and everything in it, including projects, access keys, memberships, and invites. Requires the ADMIN role.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18866,7 +18874,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.\n\nA name that matches another workspace you administer returns 409. A workspace outside your memberships returns 403.",
           "metadata": {
-            "description": "Rename a traceroot workspace that you administer. Requires the ADMIN role, and the new name cannot match another workspace you administer."
+            "description": "Rename a traceroot workspace that you administer. Requires the ADMIN role, and the new name cannot match another workspace you administer.",
+            "noindex": true
           }
         },
         "x-tool": {

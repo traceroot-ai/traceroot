@@ -1466,6 +1466,32 @@ def test_reference_pages_have_short_summaries_and_keep_usage_notes():
     assert "only workspace" in delete_note
 
 
+def test_only_account_administration_pages_are_noindexed():
+    """Account, workspace, project and identity pages carry `noindex`; every page
+    about a project's data stays indexable."""
+    docs = build_docs_schema(_schema())
+    noindexed = {
+        op["operationId"]
+        for op in _public_operations(docs)
+        if "noindex" in op["x-mint"]["metadata"]
+    }
+    assert noindexed == {
+        "whoami",
+        "list_workspaces",
+        "create_workspace",
+        "update_workspace",
+        "delete_workspace",
+        "list_projects",
+        "create_project",
+        "update_project",
+        "delete_project",
+    }
+    for op in _public_operations(docs):
+        if op["operationId"] in noindexed:
+            assert op["x-mint"]["metadata"]["noindex"] is True
+    assert not any("noindex" in json.dumps(op) for op in _public_operations(_schema()))
+
+
 def test_docs_copy_labels_the_sdk_driven_operations():
     """Only operations called by the SDKs receive the SDK note."""
     docs = build_docs_schema(_schema())
