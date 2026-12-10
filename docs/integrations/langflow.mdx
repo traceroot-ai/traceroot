@@ -1,0 +1,138 @@
+---
+title: Langflow tracing with OpenTelemetry
+sidebarTitle: Langflow
+description: Send Langflow flow runs to traceroot with two environment variables, and see which spans, inputs, outputs, token counts and cost arrive.
+---
+
+[Langflow](https://www.langflow.org) can send its flow traces to traceroot over OTLP/HTTP. You set two environment variables on the Langflow server and each flow run arrives as a trace with a span per component. The model call arrives as an LLM span with the messages, token counts and cost. No traceroot SDK and no change to your flows are involved. Use traceroot Cloud, whose Free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+This page was tested with Langflow 1.14.0 running from the `langflowai/langflow` Docker image.
+
+## Requirements
+
+- A Langflow server where you can set environment variables.
+- A traceroot API key. Create one as described in [Get started](/tracing/get-started#1-get-an-api-key).
+- Outbound HTTPS from the Langflow server to `app.traceroot.ai`, or to your own traceroot deployment.
+
+## Set up
+
+Langflow bundles an OpenTelemetry-based LLM tracer that is switched on by the `TRACELOOP_API_KEY` variable and sends to the address in `TRACELOOP_BASE_URL`. Point both at traceroot:
+
+```bash
+TRACELOOP_API_KEY=your-traceroot-api-key
+TRACELOOP_BASE_URL="https://app.traceroot.ai/api/v1/public/traces?"
+```
+
+| Variable | Purpose |
+|---|---|
+| `TRACELOOP_API_KEY` | Sent as `Authorization: Bearer <key>`, which selects the traceroot project |
+| `TRACELOOP_BASE_URL` | The traceroot ingest URL followed by `?`. When you self-host traceroot, use your API's origin followed by `/api/v1/public/traces?` |
+
+Keep the trailing `?`. The tracer appends `/v1/traces` to the base URL. With the `?` in place that suffix becomes a query string, which traceroot ignores, and the request reaches `/api/v1/public/traces`.
+
+With Docker, pass the variables to the container and quote the URL so the shell leaves the `?` alone:
+
+```bash
+export TRACEROOT_API_KEY=your-traceroot-api-key
+
+docker run -p 7860:7860 \
+  -e TRACELOOP_API_KEY="$TRACEROOT_API_KEY" \
+  -e 'TRACELOOP_BASE_URL=https://app.traceroot.ai/api/v1/public/traces?' \
+  langflowai/langflow:latest
+```
+
+For other installs, put the same two lines in the `.env` file Langflow loads at startup. Restart Langflow after changing them.
+
+When the first flow runs, the Langflow log prints the address it exports to, ending in `/api/v1/public/traces?`.
+
+## Verify
+
+Run a flow, then confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace named after the flow and its ID, such as `order-status-assistant - 439e71f4-b3ac-47ea-9611-804d22471a10`.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+The table lists what a flow with a Chat Input, a Prompt Template, an OpenAI model component and a Chat Output produced in the test. One run produced two traces.
+
+| Trace | Span | Type | What it records |
+|---|---|---|---|
+| `<flow name> - <flow ID>` | Root span with the same name | Span | `workflow_name`, `workflow_id`, and an `outputs` attribute holding every component's output as JSON |
+| `<flow name> - <flow ID>` | One span per component, named `<display name> (<component ID>)`, such as `Chat Input (ChatInput-b6UCc)` | Span | `inputs` and `outputs` attributes as JSON, `trace_type` (`chain`, `prompt` or `llm`), and `vertex_id`. The API key field of a model component arrives masked as `*****` |
+| `ChatOpenAI.chat` | One span for the model call, named after the LangChain chat model class | LLM | Input and output messages, the model name, input and output token counts, and cost when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) |
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
+## Service spans with the standard OpenTelemetry variables
+
+Langflow also reads the standard `OTEL_EXPORTER_OTLP_*` variables. That export describes the service: one `flow.execute` span per run and a span per HTTP request. Langflow keeps prompts, completions and component payloads out of it by design. It works with traceroot too:
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://app.traceroot.ai/api/v1/public/traces
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer%20your-traceroot-api-key
+OTEL_SERVICE_NAME=langflow
+LANGFLOW_OTEL_DB_SPANS=false
+```
+
+In the test, a run through the API arrived as a trace named `POST /api/v1/run/{flow_id_or_name}` with a `flow.execute` child span carrying `flow_id`, `run_id`, `session_id`, `protocol` and `status`. Every other request to the server is a trace as well, including `GET /health` checks. `LANGFLOW_OTEL_DB_SPANS=false` leaves database spans out. Use the setup at the top of this page when you want inputs, outputs and token counts.
+
+The two setups were tested one at a time, each on its own server.
+
+## Limitations
+
+- **The model call is a separate trace.** The LLM span arrives in its own single-span trace and is not linked to the flow trace. Match the two by time and by the message text.
+- **Component inputs and outputs are in Metadata.** On the flow trace, the `inputs` and `outputs` attributes show in each span's metadata. The Input and Output panels of those spans, and of the trace, are empty.
+- **Component spans have no span type.** The model component's span in the flow trace is a plain span. Model name, token counts and cost are on the separate LLM trace.
+- **No session or user on the trace.** The session ID passed to the run appears inside the Chat Input component's `inputs`. It is not set as the trace's session.
+- **The `?` in the base URL is required.** The tracer has no setting for the full trace URL, so the setup depends on the suffix it appends being read as a query string.
+- **Not verified.** The test ran one flow through `POST /api/v1/run` against an OpenAI-compatible test model, with Langflow in Docker. Runs from the Playground, agent and tool components, hosted model providers, and installs outside Docker were not tested.
+
+## Troubleshooting
+
+### No traces arrive
+
+Run a flow and check the Langflow log for the line that names the export address. If it does not end in `/api/v1/public/traces?`, the base URL lost its `?`. Unquoted, some shells treat `?` as a wildcard and refuse the command or change the value. Without the `?`, the tracer sends to `/api/v1/public/traces/v1/traces`, which does not exist.
+
+### The tracer is not switched on
+
+`TRACELOOP_API_KEY` must be set in the environment of the Langflow server process. A value added to a flow or a global variable in the Langflow UI does not switch the tracer on. Restart the server after setting it.
+
+### Ingestion returns 401 or 402
+
+`401` means the key in `TRACELOOP_API_KEY` is missing or not a valid traceroot API key. `402` means the workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing). traceroot checks usage hourly, so after an upgrade ingestion resumes at the next check.
+
+### The LLM trace has tokens and no cost
+
+traceroot calculates cost when the reported model ID matches an entry in its pricing table. See [Pricing coverage](/tracing/cost-tracking#pricing-coverage), or [report the cost directly](/tracing/cost-tracking#report-cost-directly).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Do I need to change my Langflow flows to trace them with traceroot?">
+    No. Tracing is configured on the Langflow server with two environment variables, `TRACELOOP_API_KEY` and `TRACELOOP_BASE_URL`. Every flow that runs on that server is exported, with one span per component and a separate LLM span for the model call. The API key is sent as a bearer token and decides which traceroot project the traces land in.
+  </Accordion>
+  <Accordion title="Are token counts and cost recorded for Langflow model calls?">
+    Yes. In the test, the model call arrived as an LLM span with the input and output messages, the model name and the token counts the provider returned. traceroot calculates cost when the model ID matches an entry in its pricing table. That span sits in its own trace, next to the flow trace that holds the component spans.
+  </Accordion>
+  <Accordion title="Can I trace Langflow on the Free plan or with self-hosted traceroot?">
+    Yes. The traceroot Cloud Free plan includes 50k events in total, and the allowance does not reset each month. Once it is used, ingestion returns HTTP 402 until you upgrade. To send traces to a self-hosted traceroot instead, set `TRACELOOP_BASE_URL` to your API's origin followed by `/api/v1/public/traces?`.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Get started with tracing" icon="rocket" href="/tracing/get-started">
+    Create a project and an API key.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>
