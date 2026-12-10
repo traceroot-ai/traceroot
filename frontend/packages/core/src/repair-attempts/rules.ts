@@ -49,24 +49,35 @@ export function holdsRepairLease(
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Days evidence is kept after the attempt's last state change: the project's raw
- * `traceTtlDays` when it is set and shorter, else 90. No floor: evidence holds
- * payloads copied from traces, so it never outlives a shorter project setting.
- */
-export function repairEvidenceRetentionDays(traceTtlDays: number | null | undefined): number {
-  if (traceTtlDays === null || traceTtlDays === undefined || !Number.isInteger(traceTtlDays)) {
-    return REPAIR_LIMITS.retentionDays;
-  }
-  if (traceTtlDays <= 0) return REPAIR_LIMITS.retentionDays;
-  return Math.min(REPAIR_LIMITS.retentionDays, traceTtlDays);
+/** The project's trace TTL in days when it sets a positive whole number of them, else null. */
+export function projectTraceTtlDays(traceTtlDays: number | null | undefined): number | null {
+  if (traceTtlDays === null || traceTtlDays === undefined) return null;
+  return Number.isInteger(traceTtlDays) && traceTtlDays > 0 ? traceTtlDays : null;
 }
 
-export function repairEvidenceExpiresAt(
-  lastStateChangeAt: Date,
-  traceTtlDays: number | null | undefined,
-): Date {
-  return new Date(lastStateChangeAt.getTime() + repairEvidenceRetentionDays(traceTtlDays) * DAY_MS);
+/** What evidence expiry is computed from. */
+export interface RepairEvidenceClock {
+  /** The attempt's last state change. */
+  lastStateChangeAt: Date;
+  /** When the trace the attempt repairs started (the time trace retention ages it by). */
+  sourceTraceStartTime: Date;
+  /** The project's raw `traceTtlDays`, read now. */
+  traceTtlDays: number | null | undefined;
+}
+
+/**
+ * When an attempt's evidence expires: 90 days after its last state change, or when
+ * the trace it was copied from expires under the project's raw `traceTtlDays`
+ * (the trace's start time plus that many days), whichever comes first. No floor:
+ * evidence holds payloads copied from that trace, so it never outlives it, and a
+ * project without a TTL keeps it 90 days from the last change. The backend's
+ * evidence routes and sweep compute the same instant (shared test vector).
+ */
+export function repairEvidenceExpiresAt(clock: RepairEvidenceClock): Date {
+  const byChange = clock.lastStateChangeAt.getTime() + REPAIR_LIMITS.retentionDays * DAY_MS;
+  const ttl = projectTraceTtlDays(clock.traceTtlDays);
+  if (ttl === null) return new Date(byChange);
+  return new Date(Math.min(byChange, clock.sourceTraceStartTime.getTime() + ttl * DAY_MS));
 }
 
 /** What approval readiness looks at. */

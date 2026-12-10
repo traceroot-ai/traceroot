@@ -78,3 +78,62 @@ def test_delete_removes_the_object(s3):
     service.delete_object(key)
     assert service.object_exists(key) is False
     assert list(service.list_keys(evidence_prefix(project, "att_1"))) == []
+
+
+def test_listing_resumes_after_a_key(s3):
+    service, project = s3
+    for n in range(4):
+        service.put_object_if_absent(
+            evidence_key(project, f"att_{n}", "gate_output"), b"x", "application/octet-stream"
+        )
+    after = evidence_key(project, "att_1", "gate_output")
+    assert list(service.list_keys(f"repair-evidence/{project}/", start_after=after)) == [
+        evidence_key(project, "att_2", "gate_output"),
+        evidence_key(project, "att_3", "gate_output"),
+    ]
+
+
+def test_on_a_versioned_bucket_a_delete_removes_only_the_current_object():
+    """What the sweep guarantees on a versioned bucket, and what it does not.
+
+    Deleting through the app removes the current object: the key no longer lists or
+    reads, so receipts and reads agree it is gone. The bytes stay in an older version
+    until a bucket lifecycle rule for ``repair-evidence/`` expires noncurrent versions,
+    which the deployment must provide; the app neither lists nor deletes versions.
+    """
+    base = os.environ.get("REPAIR_EVIDENCE_TEST_S3_BUCKET", "repair-evidence-test")
+    service = S3Service(
+        endpoint_url=ENDPOINT,
+        access_key_id=os.environ.get("REPAIR_EVIDENCE_TEST_S3_ACCESS_KEY", ""),
+        secret_access_key=os.environ.get("REPAIR_EVIDENCE_TEST_S3_SECRET_KEY", ""),
+        bucket_name=f"{base}-versioned",
+        region="us-east-1",
+    )
+    service.ensure_bucket_exists()
+    client = service._get_client()
+    client.put_bucket_versioning(
+        Bucket=service._bucket_name, VersioningConfiguration={"Status": "Enabled"}
+    )
+    project = f"p-{uuid.uuid4().hex[:8]}"
+    key = evidence_key(project, "att_1", "original_case")
+    try:
+        assert service.put_object_if_absent(key, b'{"case":"payload"}', "application/x-ndjson")
+        service.delete_object(key)
+
+        assert service.object_exists(key) is False
+        assert service.get_object_stream(key) is None
+        assert list(service.list_keys(f"repair-evidence/{project}/")) == []
+
+        versions = client.list_object_versions(Bucket=service._bucket_name, Prefix=key)
+        kept = [v for v in versions.get("Versions", []) if v["Key"] == key]
+        assert len(kept) == 1 and not kept[0]["IsLatest"]
+        old = client.get_object(
+            Bucket=service._bucket_name, Key=key, VersionId=kept[0]["VersionId"]
+        )
+        assert old["Body"].read() == b'{"case":"payload"}'
+    finally:
+        versions = client.list_object_versions(Bucket=service._bucket_name, Prefix=key)
+        for entry in versions.get("Versions", []) + versions.get("DeleteMarkers", []):
+            client.delete_object(
+                Bucket=service._bucket_name, Key=entry["Key"], VersionId=entry["VersionId"]
+            )

@@ -1,8 +1,8 @@
 /**
  * Cancelling repair attempts against a real Postgres with the migrations applied,
  * including the cancel-request columns: a pending attempt is blocked at once, a
- * running one is marked for its lease holder, and a race with a claiming worker
- * leaves exactly one outcome. Skipped unless TEST_DATABASE_URL is set:
+ * running one is marked for its lease holder, who can then only block it, and races
+ * with a claiming or finishing worker leave exactly one outcome. Skipped unless TEST_DATABASE_URL is set:
  *   TEST_DATABASE_URL=postgresql://... pnpm --filter @traceroot/core test repair-cancel.db
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -31,6 +31,7 @@ async function newAttempt() {
     projectId: ids.project,
     initiatorUserId: ids.member,
     request: validCreateRequest({ idempotencyKey: `cancel-${suffix}-${++keys}` }),
+    sourceTraceStartTime: new Date(),
   });
   if (!result.ok) throw new Error(`create failed: ${result.reason}`);
   return result.attempt;
@@ -105,6 +106,88 @@ describe.skipIf(!url)("Repair attempt cancel on Postgres", () => {
       leaseOwner: "worker-a",
     });
     expect(stopped.ok).toBe(true);
+  });
+
+  it("lets a holder that missed the cancel only block the attempt as cancelled", async () => {
+    const attempt = await newAttempt();
+    const claimed = await claimRepairAttemptLease(db, {
+      projectId: ids.project,
+      attemptId: attempt.id,
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "worker-c",
+      ttlMs: 60_000,
+    });
+    if (!claimed.ok) throw new Error(claimed.reason);
+    // The member cancels after the holder's last check, while it is finishing.
+    expect(
+      await requestRepairAttemptCancel(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        userId: ids.member,
+      }),
+    ).toEqual({ ok: true, state: "cancelling" });
+    const finish = (to: "reproduced" | "not_reproduced" | "blocked", reason: string | null) =>
+      transitionRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: claimed.attempt.rowVersion,
+        to,
+        reason,
+        leaseOwner: "worker-c",
+      });
+    expect(await finish("reproduced", null)).toEqual({ ok: false, reason: "cancel_requested" });
+    expect(await finish("not_reproduced", null)).toEqual({
+      ok: false,
+      reason: "cancel_requested",
+    });
+    const unchanged = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect(unchanged.state).toBe("reproducing");
+    expect(unchanged.rowVersion).toBe(claimed.attempt.rowVersion);
+    expect((await finish("blocked", "cancelled")).ok).toBe(true);
+    const row = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect([row.state, row.stateReason]).toEqual(["blocked", "cancelled"]);
+  });
+
+  it("ends a stage cancelled when the cancel races the holder's finishing write", async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const attempt = await newAttempt();
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "worker-d",
+        ttlMs: 60_000,
+      });
+      if (!claimed.ok) throw new Error(claimed.reason);
+      const [finished, cancel] = await Promise.all([
+        transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: claimed.attempt.rowVersion,
+          to: "reproduced",
+          leaseOwner: "worker-d",
+        }),
+        requestRepairAttemptCancel(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          userId: ids.member,
+        }),
+      ]);
+      const row = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      if (finished.ok) {
+        // The holder won: the cancel found nothing left to cancel.
+        expect(cancel).toEqual({ ok: false, reason: "not_cancellable" });
+        expect(row.state).toBe("reproduced");
+        expect(row.cancelRequestedAt).toBeNull();
+      } else {
+        // The cancel won: the holder is told so and the stage is still its to block.
+        expect(finished).toEqual({ ok: false, reason: "cancel_requested" });
+        expect(cancel).toEqual({ ok: true, state: "cancelling" });
+        expect(row.state).toBe("reproducing");
+      }
+    }
   });
 
   it("gives one outcome when a cancel races a worker's claim", async () => {

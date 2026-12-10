@@ -26,11 +26,21 @@ export function repairAttemptProjectAllowlist(value: string | undefined): Set<st
   );
 }
 
+/**
+ * Whether the deployment switch is on, whatever the allowlist says. The one reader
+ * of `REPAIR_ATTEMPTS_ENABLED`, for every service. Read at call time.
+ */
+export function repairAttemptsSwitchedOn(
+  env: Pick<RepairRolloutEnv, "REPAIR_ATTEMPTS_ENABLED"> = process.env as RepairRolloutEnv,
+): boolean {
+  return TRUTHY.includes((env.REPAIR_ATTEMPTS_ENABLED ?? "").trim().toLowerCase());
+}
+
 /** Whether repairs may act for `projectId` in this deployment. Read at call time. */
 export function repairAttemptsEnabledFor(
   projectId: string,
   env: RepairRolloutEnv = process.env as RepairRolloutEnv,
 ): boolean {
-  if (!TRUTHY.includes((env.REPAIR_ATTEMPTS_ENABLED ?? "").trim().toLowerCase())) return false;
+  if (!repairAttemptsSwitchedOn(env)) return false;
   return repairAttemptProjectAllowlist(env.REPAIR_ATTEMPTS_PROJECT_IDS).has(projectId);
 }

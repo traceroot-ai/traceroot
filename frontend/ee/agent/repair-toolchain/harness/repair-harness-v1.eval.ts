@@ -10,6 +10,10 @@
  * adapter writes exactly one JSON document to stdout. A fixed, deterministic
  * boolean subset match scores that output against the case's `expected`.
  *
+ * Numbers JSON cannot carry exactly through a parse (integers beyond ±2^53,
+ * and values outside the double range) are refused in the cases and in the
+ * output, so two different numbers can never compare equal.
+ *
  * There is no default transport. TRACEROOT_REPAIR_MODE must be one of:
  *   local   run the adapter as a child process (customer CI);
  *           needs TRACEROOT_REPAIR_ENTRY.
@@ -84,6 +88,40 @@ function matches(expected: unknown, actual: unknown, depth: number): boolean {
   return expected === actual;
 }
 
+/**
+ * Parse JSON text, refusing any number it cannot hold exactly: an integer
+ * beyond ±2^53 rounds to a neighbour, and a value outside the double range
+ * becomes Infinity (written back as null). Strings are skipped. A plain scan,
+ * so a long string cannot exhaust the stack.
+ */
+export function parseExactJson(text: string, what: string): Json {
+  const value = JSON.parse(text) as Json;
+  // The text is valid JSON here: outside strings, a number is a maximal run of
+  // "-", digits, ".", "e", "E" and "+" that starts with "-" or a digit.
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      i += 1;
+      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+      i += 1;
+    } else if (c === "-" || (c >= "0" && c <= "9")) {
+      const start = i;
+      while (i < text.length && "-+.eE0123456789".includes(text[i])) i += 1;
+      const token = text.slice(start, i);
+      const number = Number(token);
+      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) {
+        throw new Error(
+          `${what} has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±2^53 or not finite)`,
+        );
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return value;
+}
+
 /** Parse one adapter output: exactly one JSON document, UTF-8, within the size limit. */
 export function parseAdapterOutput(bytes: Buffer): Json {
   if (bytes.length === 0) throw new Error("The adapter wrote nothing to stdout");
@@ -93,7 +131,7 @@ export function parseAdapterOutput(bytes: Buffer): Json {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   // JSON.parse refuses trailing content, so two documents, or a document
   // followed by anything but whitespace, is an error.
-  return JSON.parse(text) as Json;
+  return parseExactJson(text, "The adapter's output");
 }
 
 interface HarnessCase {
@@ -110,7 +148,7 @@ export function readCases(path: string): HarnessCase[] {
   const lines = readFileSync(path, "utf8").split("\n");
   lines.forEach((line, index) => {
     if (line.trim() === "") return;
-    const value = JSON.parse(line) as Record<string, unknown>;
+    const value = parseExactJson(line, `Line ${index + 1} of ${path}`) as Record<string, unknown>;
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       throw new Error(`Line ${index + 1} of ${path} is not an object`);
     }
@@ -187,7 +225,7 @@ function bridgeTransport(dir: string): (input: Json) => Promise<Json> {
       if (Date.now() > deadline) throw new Error(`No bridge response for case ${id}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    const answer = JSON.parse(readFileSync(response, "utf8")) as {
+    const answer = parseExactJson(readFileSync(response, "utf8"), `Bridge response ${id}`) as {
       id?: unknown;
       ok?: unknown;
       output?: Json;
