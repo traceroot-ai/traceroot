@@ -45,6 +45,7 @@ async function newAttempt(projectId = ids.project) {
   const result = await createRepairAttempt(db, {
     projectId,
     initiatorUserId: ids.member,
+    sourceTraceStartTime: NOW,
     request: validCreateRequest({ idempotencyKey: nextKey() }),
     now: NOW,
   });
@@ -174,12 +175,14 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       const first = await createRepairAttempt(db, {
         projectId: ids.project,
         initiatorUserId: ids.member,
+        sourceTraceStartTime: NOW,
         request,
         now: NOW,
       });
       const again = await createRepairAttempt(db, {
         projectId: ids.project,
         initiatorUserId: ids.member,
+        sourceTraceStartTime: NOW,
         request: structuredClone(request),
       });
       expect(first).toMatchObject({ ok: true, created: true });
@@ -196,6 +199,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
           createRepairAttempt(db, {
             projectId: ids.project,
             initiatorUserId: ids.member,
+            sourceTraceStartTime: NOW,
             request: structuredClone(request),
           }),
         ),
@@ -216,6 +220,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       const first = await createRepairAttempt(db, {
         projectId: ids.project,
         initiatorUserId: ids.member,
+        sourceTraceStartTime: NOW,
         request: validCreateRequest({ idempotencyKey: key }),
       });
       const changed = validInput();
@@ -223,6 +228,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       const second = await createRepairAttempt(db, {
         projectId: ids.project,
         initiatorUserId: ids.member,
+        sourceTraceStartTime: NOW,
         request: validCreateRequest({ idempotencyKey: key, input: changed }),
       });
       expect(second).toEqual({ ok: false, reason: "idempotency_conflict" });
@@ -239,6 +245,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         await createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.viewer,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({ idempotencyKey: nextKey(), sessionId: ids.viewerSession }),
         }),
       ).toEqual({ ok: false, reason: "forbidden" });
@@ -246,6 +253,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         await createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.outsider,
+          sourceTraceStartTime: NOW,
           request: request(),
         }),
       ).toEqual({ ok: false, reason: "forbidden" });
@@ -253,6 +261,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         await createRepairAttempt(db, {
           projectId: `missing_${suffix}`,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: request(),
         }),
       ).toEqual({ ok: false, reason: "project_not_found" });
@@ -263,6 +272,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({ idempotencyKey: nextKey(), ...overrides }),
         });
       expect(await create({ sessionId: ids.otherSession })).toEqual({
@@ -290,11 +300,13 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: { ...validCreateRequest({ idempotencyKey: nextKey() }), extra: true },
         }),
         createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({
             idempotencyKey: nextKey(),
             input: { ...validInput(), version: 2 },
@@ -303,6 +315,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         createRepairAttempt(db, {
           projectId: ids.project,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({
             idempotencyKey: nextKey(),
             input: { ...validInput(), padding: "x".repeat(40_000) },
@@ -535,6 +548,24 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       expect(view?.approval).toEqual({ ready: false, blockers: ["missing_evidence:gate_output"] });
     });
 
+    it("refuses publishing when the stored input version disagrees with the input", async () => {
+      // The publishing claim and the read shape judge readiness the same way.
+      const attempt = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+      await db.repairAttempt.update({ where: { id: attempt.id }, data: { inputVersion: 2 } });
+      expect(await claimPublishing(attempt.id, attempt.rowVersion)).toEqual({
+        ok: false,
+        reason: "not_ready",
+        blockers: ["unsupported_input_version"],
+      });
+      const view = await getRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      expect(view?.approval.blockers).toEqual(["unsupported_input_version"]);
+    });
+
     it("refuses publishing once a receipt or the attempt's evidence expired", async () => {
       const swept = await advance((await newAttempt()).id, "awaiting_approval");
       await addReceipts(swept.id, APPROVAL_REQUIRED_EVIDENCE, NOW);
@@ -565,6 +596,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         const created = await createRepairAttempt(db, {
           projectId: ids.otherProject,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({ idempotencyKey: nextKey() }),
           now: NOW,
         });
@@ -607,6 +639,52 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       ).toBeNull();
     });
 
+    it("keeps the source trace's start time and expires evidence with that trace", async () => {
+      const project = `p_repair_trace_${suffix}`;
+      await db.project.create({
+        data: { id: project, workspaceId: ids.workspace, name: project, traceTtlDays: 7 },
+      });
+      const traceStart = new Date(NOW.getTime() - 29 * 24 * 60 * MINUTE);
+      const created = await createRepairAttempt(db, {
+        projectId: project,
+        initiatorUserId: ids.member,
+        sourceTraceStartTime: traceStart,
+        request: validCreateRequest({ idempotencyKey: nextKey() }),
+        now: NOW,
+      });
+      if (!created.ok) throw new Error(`create failed: ${created.reason}`);
+      expect(created.attempt.sourceTraceStartTime.toISOString()).toBe(traceStart.toISOString());
+      const view = await getRepairAttempt(db, {
+        projectId: project,
+        attemptId: created.attempt.id,
+        now: NOW,
+      });
+      // Copied from a trace 29 days old under a 7-day TTL: already past the trace's expiry.
+      expect(view).toMatchObject({
+        sourceTraceStartTime: traceStart.toISOString(),
+        evidenceExpiresAt: new Date(traceStart.getTime() + 7 * 24 * 60 * MINUTE).toISOString(),
+        evidenceExpired: true,
+      });
+      expect(view?.approval.blockers).toContain("evidence_expired");
+    });
+
+    it("refuses a source trace time that is not a time, without writing", async () => {
+      const before = await db.repairAttempt.count({ where: { projectId: ids.project } });
+      expect(
+        await createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.member,
+          sourceTraceStartTime: new Date("not a time"),
+          request: validCreateRequest({ idempotencyKey: nextKey() }),
+        }),
+      ).toEqual({
+        ok: false,
+        reason: "invalid_request",
+        issues: ["sourceTraceStartTime: not a time"],
+      });
+      expect(await db.repairAttempt.count({ where: { projectId: ids.project } })).toBe(before);
+    });
+
     it("reads an unknown stored input version as unsupported, never as valid", async () => {
       const attempt = await newAttempt();
       await db.repairAttempt.update({
@@ -646,6 +724,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         await createRepairAttempt(db, {
           projectId: project,
           initiatorUserId: ids.member,
+          sourceTraceStartTime: NOW,
           request: validCreateRequest({ idempotencyKey: nextKey() }),
         }),
       ).toEqual({ ok: false, reason: "project_not_found" });
@@ -708,6 +787,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
           createRepairAttempt(db, {
             projectId: project,
             initiatorUserId: ids.member,
+            sourceTraceStartTime: NOW,
             request: validCreateRequest({ idempotencyKey: nextKey() }),
           }),
           db.project.update({ where: { id: project }, data: { deleteTime: new Date() } }),
@@ -756,6 +836,7 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       const created = await createRepairAttempt(db, {
         projectId: ids.project,
         initiatorUserId: ids.member,
+        sourceTraceStartTime: NOW,
         request: validCreateRequest({ idempotencyKey: nextKey(), sessionId: session }),
       });
       if (!created.ok) throw new Error("create failed");

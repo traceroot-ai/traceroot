@@ -15,6 +15,7 @@ CREATE TABLE "repair_attempts" (
     "input_version" INTEGER NOT NULL,
     "input" JSONB NOT NULL,
     "input_sha256" VARCHAR(64) NOT NULL,
+    "source_trace_start_time" TIMESTAMP(6) NOT NULL,
     "state" VARCHAR(32) NOT NULL DEFAULT 'pending',
     "state_reason" VARCHAR(64),
     "row_version" INTEGER NOT NULL DEFAULT 0,
