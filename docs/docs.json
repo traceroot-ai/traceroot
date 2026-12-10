@@ -205,6 +205,15 @@
                 ]
               }
             ]
+          },
+          {
+            "group": "Troubleshooting",
+            "pages": [
+              "troubleshooting/tracing",
+              "troubleshooting/cost-and-tokens",
+              "troubleshooting/cli-and-mcp",
+              "troubleshooting/self-hosting"
+            ]
           }
         ]
       },
