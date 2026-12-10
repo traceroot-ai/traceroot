@@ -316,6 +316,8 @@ describe("SignalDetailPanel provenance", () => {
     expect(link.getAttribute("href")).toBe("/projects/proj-1/loops/loop-1");
     // Styled as the run links beside it.
     expect(link.className).toContain("text-foreground");
+    // A Loop a user created carries no "By TraceRoot" pill.
+    expect(screen.queryByRole("button", { name: "By TraceRoot" })).toBeNull();
     // The runs that found it are read for that Loop.
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
@@ -323,6 +325,23 @@ describe("SignalDetailPanel provenance", () => {
       { signalId: "sig-1", limit: 3 },
       { enabled: true },
     );
+  });
+
+  it("marks a Loop TraceRoot set up with a pill that explains it", () => {
+    signalDetail.signal.detectorName = null;
+    signalDetail.signal.source = {
+      kind: "loop",
+      loopId: "loop-1",
+      loopName: "First look",
+      firstLook: true,
+    };
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "By TraceRoot" }));
+    expect(
+      screen.getByText(
+        "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
+      ),
+    ).toBeTruthy();
   });
 
   it("names the Loop without a link, and reads none of its runs, where loops are switched off", () => {

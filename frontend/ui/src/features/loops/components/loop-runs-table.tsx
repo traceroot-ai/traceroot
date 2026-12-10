@@ -9,7 +9,7 @@ import {
   IdCell,
   SummaryText,
 } from "@/features/detectors/components/detector-table-cells";
-import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { LOOP_RUN_TRIGGER_POLICY, type LoopRunDto } from "@traceroot/core/loops/pure";
 import { runOutcomeLabel, runStatusShort } from "../loop-display";
 
 /** Outcomes a person has to act on: the only ones not in the muted colour. */
@@ -70,7 +70,7 @@ export function LoopRunsTable({ runs, onOpenTranscript, highlightRunId }: LoopRu
               </td>
               <td className={cn(DETECTOR_TD, "max-w-[110px] truncate text-muted-foreground")}>
                 <span className="tabular-nums">#{run.seq}</span>
-                {run.trigger === "manual" ? " · Manual" : " · Scheduled"}
+                {` · ${LOOP_RUN_TRIGGER_POLICY[run.trigger].label}`}
               </td>
               {run.sessionId ? (
                 <IdCell

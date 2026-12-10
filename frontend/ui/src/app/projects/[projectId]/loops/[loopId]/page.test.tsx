@@ -265,6 +265,24 @@ describe("Loop detail", () => {
     expect(within(bar).queryByText(/Dry run|^Paused\./)).toBeNull();
   });
 
+  it("notes that TraceRoot set up its own loop, as a muted line", () => {
+    mocks.loop = {
+      data: loop({ createdBy: "system:first-look" }),
+      isLoading: false,
+      error: null,
+    };
+    render(<LoopDetailPage />);
+    const note = screen.getByText(
+      "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
+    );
+    expect(note.className).toContain("text-muted-foreground");
+  });
+
+  it("says nothing of TraceRoot setting up a loop a user created", () => {
+    render(<LoopDetailPage />);
+    expect(screen.queryByText(/TraceRoot set up this loop/)).toBeNull();
+  });
+
   it.each([
     [168, "Each run looks at traces from the last 7 days."],
     [720, "Each run looks at traces from the last 30 days."],
