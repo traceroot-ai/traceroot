@@ -32,7 +32,7 @@ This page was tested with n8n 3.4.3 running as a single Docker container. Everyt
       -e N8N_OTEL_EXPORTER_OTLP_ENDPOINT=https://app.traceroot.ai/api/v1 \
       -e N8N_OTEL_EXPORTER_OTLP_TRACING_PATH=/public/traces \
       -v n8n_data:/home/node/.n8n \
-      docker.n8n.io/n8nio/n8n
+      docker.n8n.io/n8nio/n8n:3.4.3
     ```
 
     | Variable | Purpose |
@@ -119,7 +119,7 @@ This is the current behaviour for n8n traces, described under [Limitations](#lim
     Yes. In the test, each model call arrived as an LLM span with the model name and its input and output token counts, both from a workflow with an AI Agent node and from an agent built with the Agents feature. traceroot calculated the cost of each call from its pricing table. A model that is not in the table keeps its token counts and shows no cost.
   </Accordion>
   <Accordion title="Can I trace n8n on the traceroot Free plan?">
-    Yes. The tested setup ran on traceroot Cloud, where the Free plan includes 50k events in total. The allowance is a lifetime total and does not reset each month. traceroot checks usage hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. See [pricing](https://traceroot.ai/pricing) for the paid plans.
+    Yes. The tested setup ran on traceroot Cloud, where the Free plan includes 50k events in total. The allowance is a lifetime total and does not reset each month. traceroot checks usage hourly. After the check that finds the 50k used, ingestion returns HTTP 402 `Free plan limit exceeded`, so the block can start up to an hour after the limit is reached. See [pricing](https://traceroot.ai/pricing) for the paid plans.
   </Accordion>
 </AccordionGroup>
 
