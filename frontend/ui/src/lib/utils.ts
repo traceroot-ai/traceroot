@@ -133,9 +133,11 @@ export function parseAsUTC(date: string | Date): Date {
 export function formatRelativeTime(date: string | Date | null | undefined): string {
   if (!date) return "-";
 
-  const now = new Date();
   const then = parseAsUTC(date);
-  const diffMs = now.getTime() - then.getTime();
+  const timestamp = then.getTime();
+  if (Number.isNaN(timestamp)) return "-";
+
+  const diffMs = Date.now() - timestamp;
   const diffSeconds = Math.floor(diffMs / 1000);
   const diffMinutes = Math.floor(diffSeconds / 60);
   const diffHours = Math.floor(diffMinutes / 60);
