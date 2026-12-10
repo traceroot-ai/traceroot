@@ -37,6 +37,10 @@
   },
   "redirects": [
     {
+      "source": "/pricing",
+      "destination": "/getting-started/pricing-and-limits"
+    },
+    {
       "source": "/detectors/get-started",
       "destination": "/detectors/introduction#how-to-create-a-detector"
     },
@@ -59,10 +63,6 @@
     {
       "source": "/alerts/slack",
       "destination": "/alerts/overview#slack-notifications"
-    },
-    {
-      "source": "/pricing",
-      "destination": "/getting-started/pricing-and-limits"
     }
   ],
   "search": {

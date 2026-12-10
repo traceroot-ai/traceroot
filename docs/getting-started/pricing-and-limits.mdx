@@ -69,9 +69,11 @@ On Starter, Pro and Enterprise, you can delete old traces by setting a project's
 
 ## Rate limits
 
-traceroot Cloud limits API requests per workspace, with higher limits on higher plans. Requests over a limit get HTTP `429`; retry after the time in the `Retry-After` header. [SQL queries](/cli/sql#execution-and-rate-limits) have a separate, lower rate limit. Self-hosted deployments with billing off have no rate limits.
+traceroot Cloud limits API requests per minute by workspace and plan. [Read-only SQL](/cli/sql#execution-and-rate-limits) has a separate per-project rate limit. If a request returns HTTP `429`, wait for the number of seconds in the `Retry-After` header before retrying.
 
-See [Authentication](/api-reference/authentication) for how API requests are authenticated.
+On self-hosted deployments, turning off billing disables the per-minute limits. Read-only SQL still returns `429` when either the per-project or the total number of concurrent queries reaches its limit.
+
+See [API authentication](/api-reference/authentication) for the credentials each request requires.
 
 ## Related
 
