@@ -240,7 +240,7 @@ Open **Detectors** in your project and click **New Detector**:
 
 The prompt names the span that holds the evidence, says what counts as wrong, and says when not to fire. [Catching a wrong revenue explanation with Detectors](https://traceroot.ai/blog/detectors-wrong-revenue-explanation) explains how this prompt was written.
 
-To create the same detector from a coding agent, use the CLI with a browser login (a project API key can only read):
+To create the detector from a coding agent instead, sign in to the CLI as a workspace [member or admin](/getting-started/concepts#roles). Save this as `detector.json`:
 
 ```json detector.json
 {
@@ -259,7 +259,7 @@ To create the same detector from a coding agent, use the CLI with a browser logi
 traceroot detectors create --from-file detector.json
 ```
 
-A detector checks traces that arrive after it is created, so run the agent again:
+If a detector with this name already exists, the CLI returns it unchanged. Check its prompt and filter before continuing. The detector checks new traces, so run the agent again:
 
 ```bash
 python mrr_agent.py
@@ -429,7 +429,7 @@ Detectors skip traces that come from evaluations, so these runs add no findings.
     Yes. `Integration.LANGCHAIN` traces LangGraph graphs whether you build them with `create_agent` or with `StateGraph` nodes and edges. Each node, model call and tool call becomes a span under the graph's span. The TypeScript SDK covers LangGraph.js too; see [LangChain & LangGraph](/integrations/langchain) for both setups.
   </Accordion>
   <Accordion title="Do the evaluation runs count against my detector runs?">
-    No. Detectors skip traces from evaluations, so running `eval_fix.py` doesn't use any of the 100 detector runs included over the lifetime of a [Free workspace](https://traceroot.ai/pricing). You can still open each case's trace from the evaluation results.
+    No. Detectors skip evaluation traces, so running `eval_fix.py` doesn't use your workspace's [detector allowance](https://traceroot.ai/pricing). You can still open each case's trace from the evaluation results.
   </Accordion>
 </AccordionGroup>
 
