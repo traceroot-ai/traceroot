@@ -106,7 +106,7 @@ A key rotation did not finish. Run make rotate-encryption-key again to finish it
 
 ### Ingest returns 200, but nothing appears
 
-**Cause:** the API stores each batch and queues it, so a `200` only says the batch was stored. The `worker` service then decodes batches and writes them to ClickHouse. If it is stopped or failing, batches pile up. A batch that keeps failing is moved to `events/failed/` in the object store.
+**Cause:** the API stores each batch and queues it, so a `200` says the batch was stored and queued for decoding. It doesn't mean the batch was decoded or written yet: the `worker` service then decodes batches and writes them to ClickHouse. If it is stopped or failing, batches pile up. A batch that keeps failing is moved to `events/failed/` in the object store.
 
 **Fix:** check that `worker` is running with `docker compose -f docker-compose.prod.yml ps`, and read its logs for errors. Batches under `events/failed/` are kept for 30 days by default.
 

@@ -28,7 +28,7 @@ traceroot prices a span when its model ID matches an entry in the pricing table,
     from traceroot import update_current_span
 
     update_current_span(
-        model="claude-opus-5",
+        model="my-self-hosted-model",
         usage={"input_tokens": 10, "output_tokens": 20},
         cost=0.0123,  # USD
     )
@@ -39,7 +39,7 @@ traceroot prices a span when its model ID matches an entry in the pricing table,
     import { updateCurrentSpan } from '@traceroot-ai/traceroot';
 
     updateCurrentSpan({
-      model: 'claude-opus-5',
+      model: 'my-self-hosted-model',
       usage: { input: 10, output: 20 },
       cost: 0.0123, // USD
     });
@@ -57,18 +57,25 @@ A cost of `0` is accepted and sets the span's cost to zero.
 
 ## A span has no token counts
 
-**Cause:** when a response carries no token counts, traceroot estimates them with tiktoken, so a span with none usually hits one of these:
+**Cause:** when an LLM span carries no token counts, traceroot estimates them from its text: with tiktoken for OpenAI and unknown models, and at about four characters per token for Claude models. Estimation is skipped in some cases, so a span can end up with no counts. Common reasons:
 
 - The span has no model name. Usage is only counted on a span that has one. Plain OpenTelemetry spans can carry it in `llm.model_name` or `gen_ai.request.model`.
 - The span's usage only has cache or reasoning counts. Usage needs input or output tokens to be used.
+- The span is not a completion call. Embedding spans, and agent or chain spans that wrap LLM calls, are never estimated, because their text would be counted twice or is not generated text.
+- The call failed without a response.
 
 **Fix:** for your own model calls, set the model and usage with [Manual Token Reporting](/tracing/cost-tracking#manual-token-reporting). The usage keys differ by language: `input_tokens` and `output_tokens` in Python, `input` and `output` in TypeScript.
 
 ## Reported usage was ignored
 
-**Cause:** the span already had token counts from an instrumentation library, and the usage you reported conflicted with them or could not be combined. traceroot writes a `traceroot.ignored_usage` entry in the span's metadata with the fields it did not use and a reason, such as `usage_totals_conflict` or `input_convention_unknown`.
+**Cause:** one of two things:
 
-**Fix:** read the reason in [Reported usage that was not used](/tracing/cost-tracking#reported-usage-that-was-not-used). Where you can, report all of a span's counts through one channel, either the instrumentation library or `update_current_span`.
+- The usage you reported has only cache or reasoning counts. Usage without an input or output count is ignored.
+- The span already had token counts from an instrumentation library, and the usage you reported conflicted with them or could not be combined.
+
+In both cases traceroot writes a `traceroot.ignored_usage` entry in the span's metadata with the fields it did not use and a reason, such as `usage_totals_conflict` or `input_convention_unknown`.
+
+**Fix:** include `input_tokens` or `output_tokens` (Python), or `input` or `output` (TypeScript), in the usage you report. For a conflict, read the reason in [Reported usage that was not used](/tracing/cost-tracking#reported-usage-that-was-not-used). Where you can, report all of a span's counts through one channel, either the instrumentation library or `update_current_span`.
 
 ## Cached tokens look double-priced or missing
 

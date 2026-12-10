@@ -11,7 +11,7 @@ traceroot status
 traceroot doctor
 ```
 
-Every error exits with a code from [Exit codes](/cli/scripting#exit-codes): 2 for usage errors, 3 for authentication, 4 for not found, 5 for network errors.
+Command errors use the codes in [Exit codes](/cli/scripting#exit-codes): 2 for usage errors, 3 for authentication, 4 for not found, 5 for network errors, and 1 for internal errors or a failed `doctor` check. `setup` has its own codes from 10 to 16.
 
 ## CLI sign-in
 
@@ -21,7 +21,7 @@ Every error exits with a code from [Exit codes](/cli/scripting#exit-codes): 2 fo
 No credentials found. Run `traceroot login` to sign in, or set TRACEROOT_API_KEY, or pass --api-key.
 ```
 
-**Cause:** no credential from the [list the CLI checks](/cli/authentication#which-credential-is-used) was found. The CLI reads `./.traceroot/config.json` and `./.env` from the current directory only, so a repository's key does not apply in another directory.
+**Cause:** no credential from the [list the CLI checks](/cli/authentication#which-credential-is-used) was found. The CLI reads `./.traceroot/config.json` and `./.env` from the current directory only, unless `TRACEROOT_CONFIG_PATH` names another config file, so a repository's key does not apply in another directory.
 
 **Fix:** run `traceroot login`, or run the command from the directory where you ran `setup`, or pass `--api-key`.
 
@@ -86,9 +86,9 @@ Note: TRACEROOT_API_KEY is set, but a session credential took precedence over it
 This workspace has 3 projects, so setup cannot pick one for you.
 ```
 
-**Cause:** setup won't choose for you when the workspace has several projects or none (exit 10). It also refuses to replace a key it found in your env file that belongs to a different project than the one you selected (exit 16).
+**Cause:** setup won't choose for you when the workspace has several projects or none (exit 10). Exit 16 means setup would overwrite something unsafely or couldn't verify an existing key, for example a key in your env file that belongs to a different project than the one you selected.
 
-**Fix:** follow the remedy setup prints. For exit 10, pass `--project <id>`. For exit 16, run setup for the project the existing key belongs to, or remove `TRACEROOT_API_KEY` from the env file if it is stale. If setup stopped for another reason, see [Setup stopped partway](/tracing/get-started#setup-stopped-partway).
+**Fix:** follow the remedy setup prints. For exit 10, pass `--project <id>`. For exit 16 with a key for another project, run setup for that project, or remove `TRACEROOT_API_KEY` from the env file if it is stale. If setup couldn't verify the existing key, follow the remedy it prints. If setup stopped for another reason, see [Setup stopped partway](/tracing/get-started#setup-stopped-partway).
 
 ## Self-hosted CLI
 
