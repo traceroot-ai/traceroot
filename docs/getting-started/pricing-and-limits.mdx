@@ -63,7 +63,7 @@ With your own key, the provider bills you for tokens and traceroot adds no token
 
 Retention sets how far back you can read your data: 15 days on Free, 30 days on Starter, 90 days on Pro and a custom window on Enterprise. It limits reads in the app, the API, the [CLI](/cli/traces) and [SQL](/cli/sql#how-far-back-a-query-reaches). It does not delete data, so upgrading your plan makes older traces readable again.
 
-On Starter, Pro and Enterprise, you can delete old traces by setting a project's trace retention. Free workspaces on traceroot Cloud are not swept by this setting. See [Workspaces and projects](/cli/workspaces-and-projects).
+On Starter, Pro and Enterprise, you can delete old traces by setting a project's trace retention. The minimum is 30 days, and a lower value is treated as 30. Free workspaces on traceroot Cloud are not swept by this setting. See [Workspaces and projects](/cli/workspaces-and-projects).
 
 ## Rate limits
 
