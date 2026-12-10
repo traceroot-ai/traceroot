@@ -1,0 +1,76 @@
+---
+title: "traceroot license: Apache-2.0 core and ee/ code"
+sidebarTitle: License
+description: Which parts of traceroot are under Apache-2.0, what the Enterprise License covers in ee/ directories, and when you need a license key to self-host.
+---
+
+The [traceroot repository](https://github.com/traceroot-ai/traceroot) uses two licenses. Code in any directory named `ee` is under the [traceroot Enterprise License](https://github.com/traceroot-ai/traceroot/blob/main/ee/LICENSE). Everything else is under the [Apache License 2.0](https://github.com/traceroot-ai/traceroot/blob/main/LICENSE). Third-party components keep their original licenses.
+
+This page summarizes the license files. If anything here differs from them, the license files apply.
+
+## What is under Apache-2.0
+
+All code outside `ee` directories, including:
+
+- Trace ingestion and the REST API (`backend/`)
+- The web app (`frontend/ui/`): traces, sessions, users, dashboards, detectors, alerts, datasets and evaluations, apart from `frontend/ui/src/ee/`
+- Background workers (`frontend/worker/`): detector judging, alerts, Loop scheduling and trace retention, apart from `frontend/worker/src/ee/`
+- The [MCP server](/mcp/get-started) (`frontend/mcp/`)
+- Shared packages (`frontend/packages/`), apart from `frontend/packages/core/src/ee/`
+
+The SDKs and the CLI live in their own repositories, which are under Apache-2.0: [traceroot-py](https://github.com/traceroot-ai/traceroot-py), [traceroot-ts](https://github.com/traceroot-ai/traceroot-ts) and [traceroot-cli](https://github.com/traceroot-ai/traceroot-cli).
+
+## What is under the Enterprise License
+
+These are the `ee` directories in the repository and what they contain:
+
+| Directory | Contents |
+| :-- | :-- |
+| `frontend/ee/agent/` | The [traceroot Agent](/ai-agent/overview) service: chat, trace analysis, root cause analysis, sandboxes for cloning your code, GitHub access for fix pull requests, and the prompts and tools a Loop run uses |
+| `frontend/worker/src/ee/signals/` | [Signals](/signals/introduction): grouping findings into signals, starting root cause analysis, and signal emails and the [signal webhook](/signals/webhook) |
+| `frontend/ui/src/ee/features/signals/` | The Signals pages and their API handlers |
+| `frontend/packages/core/src/ee/signals/` | Shared signal reads, edits and status logic |
+| `frontend/worker/src/ee/billing/`, `frontend/packages/core/src/ee/billing/`, `frontend/ui/src/ee/features/billing/` | Billing for traceroot Cloud: plans, usage metering, quota emails, Stripe and the billing settings tab |
+| `ee/` and `frontend/packages/core/src/ee/license.ts` | The Enterprise License text and the checks that read `TRACEROOT_EE_LICENSE_KEY` and `ENABLE_BILLING` |
+
+## What the Enterprise License allows
+
+The Enterprise License says that code in `ee` directories:
+
+- may be used in production only if you have agreed to the [traceroot Terms of Service](https://traceroot.ai/terms) or another agreement with TraceRoot AI, Inc., and have a valid Enterprise Edition license key for the correct number of user seats.
+- may be copied and modified for development and testing without a license key.
+- may be modified, and patches may be published. TraceRoot AI, Inc. keeps the rights to those modifications, and they may only be used with a valid Enterprise Edition license.
+- may not otherwise be copied, merged, published, distributed, sublicensed or sold.
+
+Self-hosted deployments take the key in the `TRACEROOT_EE_LICENSE_KEY` environment variable, which `.env.example` and `docker-compose.prod.yml` list.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can I self-host traceroot for commercial use?">
+    Code outside `ee` directories is under Apache-2.0, which grants a perpetual, worldwide, royalty-free license to reproduce, modify, sublicense and distribute it. The license does not separate commercial from non-commercial use. Code in `ee` directories is different: using it in production requires agreeing to the traceroot Terms of Service and holding a valid Enterprise Edition license key for your number of user seats.
+  </Accordion>
+  <Accordion title="What needs an Enterprise license key?">
+    Production use of any code in a directory named `ee`. That covers the traceroot Agent service, Signals and the billing code, as listed in the table above. Running the Apache-2.0 code does not need a key. On a self-hosted deployment, the key is set in the `TRACEROOT_EE_LICENSE_KEY` environment variable. To get a key, [talk to the traceroot team](https://cal.com/traceroot/30min).
+  </Accordion>
+  <Accordion title="Can I try the ee/ features without a license key?">
+    Yes, for development and testing. The Enterprise License lets you copy and modify the code in `ee` directories for those purposes without a license key. A key, together with agreement to the traceroot Terms of Service, is needed once you use that code in production. The Apache-2.0 code has no such condition.
+  </Accordion>
+  <Accordion title="Can I modify the code and publish my changes?">
+    For Apache-2.0 code, yes: you can modify and redistribute it under the terms of Apache-2.0, which include keeping the license and notices and marking changed files. For `ee` code, you may modify it and publish patches, but TraceRoot AI, Inc. keeps the rights to those changes, and they may only be used with a valid Enterprise Edition license.
+  </Accordion>
+  <Accordion title="Are the SDKs and the CLI open source?">
+    Yes. The Python SDK (`traceroot`), the TypeScript SDK (`@traceroot-ai/traceroot`) and the traceroot CLI are each in their own repository under the Apache License 2.0. None of these repositories has an `ee` directory, so the Enterprise License does not apply to them, whether you send traces to traceroot Cloud or to your own deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
+    Run traceroot with Docker Compose or on Kubernetes.
+  </Card>
+  <Card title="Pricing and limits" icon="tag" href="/getting-started/pricing-and-limits">
+    Plans, billable units and quotas on traceroot Cloud.
+  </Card>
+</CardGroup>

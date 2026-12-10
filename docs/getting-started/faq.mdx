@@ -1,0 +1,67 @@
+---
+title: "traceroot FAQ: tracing, pricing and self-hosting"
+sidebarTitle: FAQ
+description: Answers to common questions about traceroot, including OpenTelemetry, supported frameworks, self-hosting, pricing, data privacy, detectors and the license.
+---
+
+Short answers to the questions developers ask most often, with links to the page that covers each topic in full.
+
+## Product
+
+<AccordionGroup>
+  <Accordion title="What is traceroot?">
+    traceroot is an open-source platform for AI agents in production. The SDKs record every LLM call, tool call and agent step as a trace. [Detectors](/detectors/introduction) check those traces for failures, [signals](/signals/introduction) group the failures that keep recurring, and the [traceroot Agent](/ai-agent/overview) reads your source code to find the root cause and can open a fix pull request. [Evaluations](/evals/introduction) test changes against datasets.
+  </Accordion>
+  <Accordion title="Does traceroot use OpenTelemetry?">
+    Yes. The [Python SDK](/tracing/python-sdk) and the [TypeScript SDK](/tracing/typescript-sdk) are built on OpenTelemetry, and every traced function becomes an OpenTelemetry span. Frameworks that emit their own OpenTelemetry spans, such as the Vercel AI SDK, Pydantic AI and Microsoft Agent Framework, are captured through that support. Spans from your own OpenTelemetry tracer are priced when they carry the attributes listed in [Cost tracking](/tracing/cost-tracking).
+  </Accordion>
+  <Accordion title="Which languages and frameworks are supported?">
+    traceroot has SDKs for Python and TypeScript. [Integrations](/integrations/overview) cover agent frameworks such as LangChain, LangGraph, LlamaIndex, CrewAI, the OpenAI Agents SDK, the Claude Agent SDK, Pydantic AI, Mastra and the Vercel AI SDK, model providers such as OpenAI, Anthropic, Gemini and OpenRouter, and coding agents such as Claude Code and Codex. To set up a repository, run `npx -y traceroot-cli@latest setup` from its root.
+  </Accordion>
+  <Accordion title="What is the difference between detectors and evaluations?">
+    A [detector](/detectors/introduction) runs on production traces as they arrive. A model reads each trace and answers whether one specific problem, such as a hallucination, is present. An [evaluation](/evals/introduction) runs your system against a dataset of cases before you ship and scores each result with scorers you write. Detectors skip traces that come from evaluations, so the two do not mix.
+  </Accordion>
+  <Accordion title="What is a signal?">
+    A [signal](/signals/introduction) is one problem your agent keeps running into. When a detector flags many traces for the same problem, traceroot groups the findings into one signal, so you review and fix the problem once. The traceroot Agent can write a root cause analysis for a signal, and the signal's count shows how often the problem still happens after a fix.
+  </Accordion>
+  <Accordion title="Can I use traceroot from my coding agent?">
+    Yes. The [traceroot CLI](/cli/get-started) sets up tracing and lets an agent read traces, findings, alerts, dashboards, evaluations and SQL results as JSON. The [MCP server](/mcp/get-started) gives Claude, ChatGPT, Cursor or Gemini read-only access to one project through 25 tools. [Coding agents](/getting-started/coding-agents) has a prompt to paste that sets up tracing in your repository.
+  </Accordion>
+  <Accordion title="Which models do detectors and the traceroot Agent use?">
+    You pick the judge model on each detector and the agent model once per project. Either can be a model traceroot provides or one from your own provider key. [Bring your own key](/ai-agent/byok) supports OpenAI, Anthropic, Google Gemini, DeepSeek, xAI, Moonshot, Z.AI, OpenRouter, Azure OpenAI, AWS Bedrock and TypeSafe AI. Keys are encrypted at rest and scoped to your workspace.
+  </Accordion>
+  <Accordion title="How does traceroot compare with other AI observability tools?">
+    traceroot covers tracing, then adds detectors that judge production traces, signals that group recurring failures, and an agent that reads your source code to find root causes and open fix pull requests. The core is open source under Apache-2.0 and can be self-hosted, and the SDKs are built on OpenTelemetry. For a side-by-side look at six platforms, read [Best AI observability tools](https://traceroot.ai/blog/best-ai-observability-tools).
+  </Accordion>
+</AccordionGroup>
+
+## Pricing and hosting
+
+<AccordionGroup>
+  <Accordion title="How much does traceroot cost?">
+    traceroot Cloud has a Free plan with 50k events and 2 seats, Starter at $30 per month with 150k events and $4 per additional 50k, Pro at $200 per month, and custom Enterprise plans. Every plan can use your own model keys. [Pricing and limits](/getting-started/pricing-and-limits) explains each billable unit and quota, and [traceroot.ai/pricing](https://traceroot.ai/pricing) has the current prices.
+  </Accordion>
+  <Accordion title="What counts as an event?">
+    An event is one trace or one span stored in a project, so a trace with 20 spans counts as 21 events. Traces and spans that traceroot writes in your project when it runs detector scans and agent analyses count too, and the billing tab shows them as **Platform events**. Chat, RCA, detector and loop runs are counted separately. See [Pricing and limits](/getting-started/pricing-and-limits#billable-units).
+  </Accordion>
+  <Accordion title="Can I self-host traceroot?">
+    Yes. Run `make prod` to start the full stack with Docker Compose, or deploy to Kubernetes with the [traceroot-k8s](https://github.com/traceroot-ai/traceroot-k8s) Helm chart. On AWS, the [traceroot-terraform-aws](https://github.com/traceroot-ai/traceroot-terraform-aws) module provisions the infrastructure and installs the chart. Self-hosted deployments with billing off have no quotas or seat limits. See [Self-Hosting](/developer/self-hosting).
+  </Accordion>
+  <Accordion title="What is traceroot's license?">
+    Code in the traceroot repository is under Apache-2.0, except directories named `ee`, which are under the traceroot Enterprise License. The `ee` code includes the traceroot Agent service, Signals and billing, and needs an Enterprise license key for production use. The SDKs and the CLI are under Apache-2.0. See [License](/developer/open-source-license) for the full split and FAQ.
+  </Accordion>
+</AccordionGroup>
+
+## Data and performance
+
+<AccordionGroup>
+  <Accordion title="What data does traceroot capture, and can I redact it?">
+    By default, spans capture function inputs and outputs, LLM prompts and completions, and tool arguments and results when an integration exposes them. Turn input or output off per function with `capture_input` and `capture_output` in Python or `captureInput` and `captureOutput` in TypeScript. A `redact` function passed to `initialize()` rewrites span attributes in your app before export. See [Data capture and privacy](/tracing/data-capture).
+  </Accordion>
+  <Accordion title="How long does traceroot keep my data?">
+    On traceroot Cloud, your plan sets how far back you can read data: 15 days on Free, 30 days on Starter, 90 days on Pro and custom on Enterprise. This limits reads and does not delete data, so upgrading makes older traces readable again. To delete old traces, set a project's trace retention. See [Pricing and limits](/getting-started/pricing-and-limits#retention).
+  </Accordion>
+  <Accordion title="Does tracing slow down my agent?">
+    The SDKs batch spans and export them in the background. The TypeScript SDK flushes every 5 seconds or every 100 spans, and the Python SDK flushes in batches of 100 by default. In short-lived scripts, call `flush()` or `shutdown()` before the process exits so the last batch is sent. Set `TRACEROOT_ENABLED=false` to turn tracing off, for example in tests.
+  </Accordion>
+</AccordionGroup>
