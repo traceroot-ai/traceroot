@@ -1,8 +1,19 @@
-import { existsSync, readdirSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BridgeAnswer } from "../bridge.js";
+import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "../harness-allowlist.js";
 import { harnessEnv, runHarnessOnHost } from "../host-runner.js";
 
 const spawnCalls: Array<{
@@ -10,26 +21,188 @@ const spawnCalls: Array<{
   args: string[];
   options: { cwd: string; env: NodeJS.ProcessEnv };
 }> = [];
+/** When set, replaces the real CLI process (tests of signals and run files). */
+const fakeSpawn = vi.hoisted(() => ({
+  next: null as null | ((options: { cwd: string }) => unknown),
+}));
 vi.mock("node:child_process", async (original) => {
   const actual = await original<typeof import("node:child_process")>();
   return {
     ...actual,
     spawn: (command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => {
       spawnCalls.push({ command, args, options });
+      if (fakeSpawn.next) return fakeSpawn.next(options);
       return actual.spawn(command, args, options as never);
     },
   };
 });
 
 const TOOLCHAIN = join(dirname(fileURLToPath(import.meta.url)), "../../../repair-toolchain");
-/** The real pinned CLI + SDK + tsx; installed by `npm ci` in repair-toolchain (CI does it for these tests). */
+/** The real pinned CLI + SDK + tsx, installed by `npm ci` in repair-toolchain; without it these tests skip. */
 const toolchainInstalled = existsSync(
   join(TOOLCHAIN, "node_modules/traceroot-cli/bin/traceroot.mjs"),
 );
 
 afterEach(() => {
   spawnCalls.length = 0;
+  fakeSpawn.next = null;
   vi.unstubAllEnvs();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** A toolchain folder with the real harness bytes and the pinned package manifests, no CLI. */
+function fakeToolchain(): string {
+  const dir = mkdtempSync(join(tmpdir(), "repair-fake-toolchain-"));
+  mkdirSync(join(dir, "harness"));
+  copyFileSync(
+    join(TOOLCHAIN, HARNESS_ALLOWLIST["1"].file),
+    join(dir, HARNESS_ALLOWLIST["1"].file),
+  );
+  copyFileSync(join(TOOLCHAIN, "package-lock.json"), join(dir, "package-lock.json"));
+  for (const [name, version] of Object.entries(TOOLCHAIN_PINS)) {
+    mkdirSync(join(dir, "node_modules", name), { recursive: true });
+    writeFileSync(
+      join(dir, "node_modules", name, "package.json"),
+      JSON.stringify({ name, version }),
+    );
+  }
+  return dir;
+}
+
+type FakeCli = EventEmitter & { pid: number; stdout: EventEmitter; stderr: EventEmitter };
+
+/** Stand in for the CLI process; `spawned` resolves with it and the run folder. */
+function fakeCli(): Promise<{ child: FakeCli; cwd: string }> {
+  return new Promise((resolve) => {
+    fakeSpawn.next = (options) => {
+      const child = new EventEmitter() as FakeCli;
+      child.pid = 4242;
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      resolve({ child, cwd: options.cwd });
+      return child;
+    };
+  });
+}
+
+/** Record group signals instead of sending them; `onSignal` decides how the fake CLI reacts. */
+function recordGroupSignals(onSignal: (signal: string) => void): Array<[number, string]> {
+  const sent: Array<[number, string]> = [];
+  vi.spyOn(process, "kill").mockImplementation(((pid: number, signal: string) => {
+    sent.push([pid, signal]);
+    onSignal(signal);
+    return true;
+  }) as never);
+  return sent;
+}
+
+const ONE_CASE = Buffer.from('{"id":"c1","input":{},"expected":{"a":1}}\n');
+
+describe("stopping the harness process group", () => {
+  it("on cancel, sends SIGTERM to the CLI's group and SIGKILL 15 s later if it is still running", async () => {
+    const toolchainDir = fakeToolchain();
+    try {
+      const spawned = fakeCli();
+      const controller = new AbortController();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const cli: { child?: FakeCli } = {};
+      const sent = recordGroupSignals((signal) => {
+        // A CLI that ignores SIGTERM ends only on SIGKILL.
+        if (signal === "SIGKILL") queueMicrotask(() => cli.child?.emit("close", null, "SIGKILL"));
+      });
+      const running = runHarnessOnHost({
+        toolchainDir,
+        casesJsonl: ONE_CASE,
+        bridge: async () => ({ ok: true, output: {} }),
+        timeoutMs: 600_000,
+        signal: controller.signal,
+      });
+      cli.child = (await spawned).child;
+      controller.abort();
+      expect(sent).toEqual([[-4242, "SIGTERM"]]);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(sent).toEqual([[-4242, "SIGTERM"]]);
+      await vi.advanceTimersByTimeAsync(1);
+      const run = await running;
+      expect(sent).toEqual([
+        [-4242, "SIGTERM"],
+        [-4242, "SIGKILL"],
+      ]);
+      expect(run).toMatchObject({ cancelled: true, timedOut: false, signal: "SIGKILL" });
+    } finally {
+      rmSync(toolchainDir, { recursive: true, force: true });
+    }
+  });
+
+  it("at the deadline, sends SIGTERM and no SIGKILL when the CLI stops in time", async () => {
+    const toolchainDir = fakeToolchain();
+    try {
+      const spawned = fakeCli();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const cli: { child?: FakeCli } = {};
+      const sent = recordGroupSignals((signal) => {
+        if (signal === "SIGTERM") queueMicrotask(() => cli.child?.emit("close", 130, null));
+      });
+      const running = runHarnessOnHost({
+        toolchainDir,
+        casesJsonl: ONE_CASE,
+        bridge: async () => ({ ok: true, output: {} }),
+        timeoutMs: 1_000,
+      });
+      cli.child = (await spawned).child;
+      await vi.advanceTimersByTimeAsync(1_000);
+      const run = await running;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sent).toEqual([[-4242, "SIGTERM"]]);
+      expect(run).toMatchObject({ timedOut: true, cancelled: false, exitCode: 130 });
+    } finally {
+      rmSync(toolchainDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("reading the saved run", () => {
+  it("refuses a run folder holding more than one saved run", async () => {
+    const toolchainDir = fakeToolchain();
+    try {
+      const spawned = fakeCli();
+      const running = runHarnessOnHost({
+        toolchainDir,
+        casesJsonl: ONE_CASE,
+        bridge: async () => ({ ok: true, output: {} }),
+        timeoutMs: 60_000,
+      });
+      const { child, cwd } = await spawned;
+      const runs = join(cwd, ".traceroot", "eval", "runs");
+      mkdirSync(runs, { recursive: true });
+      for (const id of ["run_a", "run_b"]) {
+        writeFileSync(join(runs, `${id}.json`), "{}");
+        writeFileSync(join(runs, `${id}.cases.jsonl`), "");
+      }
+      child.emit("close", 0, null);
+      await expect(running).rejects.toThrow(/saved 2 runs; one was expected/);
+    } finally {
+      rmSync(toolchainDir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns no run files when the harness saved none", async () => {
+    const toolchainDir = fakeToolchain();
+    try {
+      const spawned = fakeCli();
+      const running = runHarnessOnHost({
+        toolchainDir,
+        casesJsonl: ONE_CASE,
+        bridge: async () => ({ ok: true, output: {} }),
+        timeoutMs: 60_000,
+      });
+      (await spawned).child.emit("close", 17, null);
+      expect(await running).toMatchObject({ exitCode: 17, runJson: null, casesJsonl: null });
+    } finally {
+      rmSync(toolchainDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("harness environment", () => {

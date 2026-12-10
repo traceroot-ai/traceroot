@@ -1,6 +1,6 @@
 # Repair toolchain and harness
 
-The agent runs the TraceRoot repair harness on the host with this toolchain. It is a separate npm project, outside the pnpm workspace, installed with `npm ci` from its own `package-lock.json` (see `docker/Dockerfile.agent`). The agent image carries it at `/app/repair-toolchain`.
+The agent runs the TraceRoot repair harness on the host with this toolchain. It is a separate npm project, outside the pnpm workspace, installed with `npm ci` from its own `package-lock.json`. The host runner looks for it at `/app/repair-toolchain` unless it is given another folder (`DEFAULT_TOOLCHAIN_DIR` in `src/repair/harness-allowlist.ts`).
 
 | Package                   | Version |
 | ------------------------- | ------- |
