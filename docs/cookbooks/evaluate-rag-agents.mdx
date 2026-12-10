@@ -230,7 +230,7 @@ def answer_correctness(ctx):
 ```
 
 - `context_recall` is plain code. `Scorer.code` gives it a threshold, so a case passes only when retrieval found every needed article.
-- `faithfulness` grades generation against what was retrieved. It doesn't need an expected answer, so you can use the same prompt on production traces as a [detector](/detectors/introduction).
+- `faithfulness` grades generation against what was retrieved. It doesn't need an expected answer, so you can reuse its criteria on production traces in a [detector](/detectors/introduction), written as plain-language instructions.
 - `answer_correctness` grades the answer against the reference.
 
 Both judges are dynamic: the decorated function builds the template variables (`{{context}}`, `{{answer}}`, `{{reference}}`) from the case, because the task's output is a dict. Each judge's prompt asks for a single number; the SDK reads it as the score and keeps the judge's reply as the score's comment. Pass `complete=` to stub the model call in tests. [Scorers](/evals/scorers) covers every option.
@@ -308,7 +308,7 @@ Use the same loop to test any other change: a chunk size, an embedding model, a 
     Use code when the check is mechanical, such as whether a retrieved ID is present or a number appears in the answer. Faithfulness asks whether each claim is supported by the passages, which needs reading, so an LLM judge fits. Keep the judge's prompt narrow and ask for a single number. Check a few of its scores by hand before you trust them across a whole dataset.
   </Accordion>
   <Accordion title="Can I run this without a traceroot API key?">
-    Yes. Pass `local=True` to `evaluate()` and the run executes in full, prints its summary, and reports nowhere. You still need an OpenAI key, because the agent and both judges call a model. To run without any key, pass `complete=` to each judge to stub its model call and replace the agent's client in your tests.
+    Yes. Pass `local=True` to `evaluate()` and the run executes in full, prints its summary, and reports nowhere. You still need an OpenAI key, because the agent and both judges call a model. To run without any key, pass `complete=` to each judge to stub its model call, set a placeholder `OPENAI_API_KEY` before importing `rag_agent` (it creates its `OpenAI()` client on import), and replace `rag_agent.client` in your tests.
   </Accordion>
   <Accordion title="Does this work with LlamaIndex or LangChain retrievers?">
     Yes. Initialize traceroot with `Integration.LLAMA_INDEX` or `Integration.LANGCHAIN` and their retrieval and LLM steps are traced for you. The scorers only read the task's output, so return the answer and the retrieved passages from your task in the same shape. The [LlamaIndex RAG example](https://github.com/traceroot-ai/traceroot/tree/main/examples/python/llamaindex-rag) shows the tracing side.

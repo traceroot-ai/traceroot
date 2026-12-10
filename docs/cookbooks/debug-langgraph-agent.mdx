@@ -102,6 +102,7 @@ def build_db() -> sqlite3.Connection:
           FROM subscriptions j JOIN subscriptions f ON {JOIN_KEYS} AND f.month = '2026-02'
          WHERE j.month = '2026-01' AND f.mrr < j.mrr
     """)
+    db.execute("PRAGMA query_only = ON")  # the agent's queries can't change the database
     return db
 
 
@@ -125,6 +126,8 @@ def get_schema(table: str) -> str:
 @tool
 def run_query(query: str) -> str:
     """Run a read-only SQL query against the views and return the rows as JSON."""
+    if not query.lstrip().lower().startswith("select"):
+        return "Error: only SELECT queries are allowed"
     if "subscriptions" in query.lower():
         return "Error: query mrr_totals and mrr_changes only"
     try:
