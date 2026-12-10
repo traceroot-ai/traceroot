@@ -27,7 +27,9 @@ const { DockerExecutor, listRepairContainers, removeRepairContainer } =
   await import("../docker.js");
 const { DaytonaExecutor, listRepairSandboxes } = await import("../daytona.js");
 const { SmolExecutor } = await import("../smol.js");
-const { createExecutor } = await import("../index.js");
+const { createExecutor, createRepairExecutor, REPAIR_DOCKER_ALLOWED } = await import("../index.js");
+/** The setting tests need before a repair attempt may use Docker. */
+const DOCKER_IN_TESTS = { SANDBOX_PROVIDER: "docker", [REPAIR_DOCKER_ALLOWED]: "test" };
 const {
   REPAIR_NODE_IMAGE,
   REPAIR_NODE_VERSION,
@@ -189,32 +191,50 @@ describe("repair profile validation", () => {
   });
 });
 
-describe("createExecutor with a repair profile", () => {
+describe("createRepairExecutor", () => {
   it.each(["smol", "boxlite", "something-new"])(
     "fails closed on %s instead of falling back",
     (provider) => {
-      expect(() => createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: provider })).toThrow(
-        RepairUnsupportedError,
-      );
+      expect(() =>
+        createRepairExecutor({ repair: profile() }, { SANDBOX_PROVIDER: provider }),
+      ).toThrow(RepairUnsupportedError);
     },
   );
 
+  it.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["any other value", "yes"],
+  ])("refuses Docker when the test-only setting is %s", (_label, value) => {
+    const env: NodeJS.ProcessEnv = { SANDBOX_PROVIDER: "docker" };
+    if (value !== undefined) env[REPAIR_DOCKER_ALLOWED] = value;
+    expect(() => createRepairExecutor({ repair: profile() }, env)).toThrow(
+      /Docker sandboxes only in tests/,
+    );
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  it("allows Docker when the test-only setting is `test`", () => {
+    expect(createRepairExecutor({ repair: profile() }, DOCKER_IN_TESTS)).toBeInstanceOf(
+      DockerExecutor,
+    );
+  });
+
   it("refuses an unpinned image before any sandbox is created", () => {
     expect(() =>
-      createExecutor({ repair: profile({ image: "node:24" }) }, { SANDBOX_PROVIDER: "docker" }),
+      createRepairExecutor({ repair: profile({ image: "node:24" }) }, DOCKER_IN_TESTS),
     ).toThrow(RepairUnsupportedError);
     expect(execFileMock).not.toHaveBeenCalled();
   });
 
   it("Docker: pinned image, repair prefix and labels, no session label, no installs", async () => {
     stubExecFile();
-    const executor = createExecutor(
+    const executor = createRepairExecutor(
       {
         repair: profile({ network: "none" }),
-        ownerId: "instance-9",
         extraLabels: { "traceroot.run": "t1" },
       },
-      { SANDBOX_PROVIDER: "docker" },
+      DOCKER_IN_TESTS,
     );
     expect(executor.repair.attemptId).toBe("att_123");
     await executor.init();
@@ -249,7 +269,7 @@ describe("createExecutor with a repair profile", () => {
 
   it("Docker: runs repair containers with pids, memory and CPU limits and no-new-privileges", async () => {
     stubExecFile();
-    await createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "docker" }).init();
+    await createRepairExecutor({ repair: profile() }, DOCKER_IN_TESTS).init();
     const defaults = runArgs();
     const value = (flag: string) => defaults[defaults.indexOf(flag) + 1];
     expect(value("--pids-limit")).toBe("512");
@@ -259,9 +279,9 @@ describe("createExecutor with a repair profile", () => {
 
     execFileMock.mockReset();
     stubExecFile();
-    await createExecutor(
+    await createRepairExecutor(
       { repair: profile({ limits: { pids: 64, memoryMb: 512, cpus: 1 } }) },
-      { SANDBOX_PROVIDER: "docker" },
+      DOCKER_IN_TESTS,
     ).init();
     const custom = runArgs();
     expect(custom[custom.indexOf("--pids-limit") + 1]).toBe("64");
@@ -273,12 +293,12 @@ describe("createExecutor with a repair profile", () => {
 
   it("Docker: an open repair network adds no network flag", async () => {
     stubExecFile();
-    await createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "docker" }).init();
+    await createRepairExecutor({ repair: profile() }, DOCKER_IN_TESTS).init();
     expect(runArgs()).not.toContain("--network");
   });
 
   it("Daytona: pinned image, repair labels, auto-stop above the deadline, no env or network", async () => {
-    const executor = createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
+    const executor = createRepairExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
     await executor.init();
     const [params, options] = mockDaytona.create.mock.calls[0] as [
       Record<string, unknown>,
@@ -306,7 +326,7 @@ describe("createExecutor with a repair profile", () => {
 
   it("Daytona: deletes the sandbox when repair setup fails", async () => {
     mockSandbox.process.executeCommand.mockResolvedValueOnce({ exitCode: 1, result: "no space" });
-    const executor = createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
+    const executor = createRepairExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "daytona" });
     await expect(executor.init()).rejects.toThrow(/no space/);
     expect(mockSandbox.delete).toHaveBeenCalledTimes(1);
     expect(executor.isReady()).toBe(false);
@@ -467,19 +487,84 @@ describe("Docker byte transfer", () => {
 });
 
 describe("Daytona byte transfer", () => {
-  it("uploads and downloads Buffers unchanged and refuses an oversized download", async () => {
+  /**
+   * Answer the executor's chunked reads from `file` the way the sandbox's
+   * `tail -c +FROM | head -c LEN | base64` would, and count the bytes served.
+   */
+  function serveFile(file: Buffer) {
+    const served = { bytes: 0, calls: 0 };
+    mockSandbox.process.executeCommand.mockImplementation(
+      async (_command: string, _cwd: unknown, env?: Record<string, string>) => {
+        if (!env?.TR_PATH) return { exitCode: 0, result: "" };
+        const from = Number(env.TR_FROM) - 1;
+        const chunk = file.subarray(from, from + Number(env.TR_LEN));
+        served.bytes += chunk.length;
+        served.calls += 1;
+        return { exitCode: 0, result: chunk.toString("base64") };
+      },
+    );
+    return served;
+  }
+
+  it("uploads Buffers unchanged, without copying them", async () => {
     const executor = new DaytonaExecutor({ repair: profile() });
     await executor.init();
     const data = Buffer.from([0, 0xc3, 0, 0xa9, 0xff]);
     await executor.writeBytes("/workspace/b", data);
     const [uploaded, path] = mockSandbox.fs.uploadFile.mock.calls[0] as [Buffer, string];
     expect(path).toBe("/workspace/b");
-    expect(uploaded.equals(data)).toBe(true);
+    expect(uploaded).toBe(data);
+  });
 
-    mockSandbox.fs.downloadFile.mockResolvedValueOnce(data);
-    expect((await executor.readBytes("/workspace/b", 5)).equals(data)).toBe(true);
-    mockSandbox.fs.downloadFile.mockResolvedValueOnce(Buffer.alloc(6));
-    await expect(executor.readBytes("/workspace/b", 5)).rejects.toThrow(/larger than 5/);
+  it("reads a file larger than one chunk byte for byte, without the whole-file download", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    const file = Buffer.alloc(500 * 1024);
+    for (let i = 0; i < file.length; i += 1) file[i] = (i * 31) % 256;
+    const served = serveFile(file);
+    const read = await executor.readBytes("/workspace/big", file.length);
+    expect(read.equals(file)).toBe(true);
+    expect(served.calls).toBeGreaterThan(1);
+    expect(mockSandbox.fs.downloadFile).not.toHaveBeenCalled();
+  });
+
+  it("stops after maxBytes + 1 bytes of a file that is larger, or grew after it was measured", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    const served = serveFile(Buffer.alloc(5 * 1024 * 1024, 0x41));
+    await expect(executor.readBytes("/workspace/grown", 1000)).rejects.toThrow(/larger than 1000/);
+    expect(served.bytes).toBe(1001);
+  });
+
+  it("reads an empty file", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    serveFile(Buffer.alloc(0));
+    expect((await executor.readBytes("/workspace/empty", 0)).length).toBe(0);
+  });
+
+  it.each([
+    ["a notice merged into the output", (b64: string) => `${b64}\nDaytona: activity refreshed`],
+    ["characters that are not base64", () => "not base64!"],
+    ["more bytes than were asked for", () => Buffer.alloc(10).toString("base64")],
+  ])("refuses %s", async (_label, answer) => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    mockSandbox.process.executeCommand.mockImplementation(async () => ({
+      exitCode: 0,
+      result: answer(Buffer.from("abc").toString("base64")),
+    }));
+    await expect(executor.readBytes("/workspace/x", 4)).rejects.toThrow(/invalid chunk/);
+  });
+
+  it("refuses a read whose command fails", async () => {
+    const executor = new DaytonaExecutor({ repair: profile() });
+    await executor.init();
+    mockSandbox.process.executeCommand.mockImplementation(async () => ({
+      exitCode: 1,
+      result: "",
+    }));
+    await expect(executor.readBytes("/workspace/x", 4)).rejects.toThrow(/invalid chunk/);
   });
 
   it("propagates a failed upload", async () => {
@@ -489,6 +574,36 @@ describe("Daytona byte transfer", () => {
     await expect(executor.writeBytes("/workspace/b", Buffer.from("x"))).rejects.toThrow(
       /disk full/,
     );
+  });
+});
+
+describe("Docker exec environment", () => {
+  it("keeps the docker client's own HOME, PATH and DOCKER_* and passes the sandbox's as values", async () => {
+    stubExecFile("cid\n");
+    const executor = new DockerExecutor({ repair: profile() });
+    await executor.init();
+    spawnMock.mockReturnValueOnce(fakeChild());
+    await executor.exec("npm ci", {
+      env: { HOME: "/tmp/sandbox-home", DOCKER_CONFIG: "/tmp/x", TR_WORKDIR: "/workspace/repo" },
+    });
+    const [, argv, options] = spawnMock.mock.calls[0] as [
+      string,
+      string[],
+      { env: NodeJS.ProcessEnv },
+    ];
+    expect(argv).toEqual(
+      expect.arrayContaining([
+        "-e",
+        "TR_WORKDIR",
+        "-e",
+        "HOME=/tmp/sandbox-home",
+        "-e",
+        "DOCKER_CONFIG=/tmp/x",
+      ]),
+    );
+    expect(options.env.HOME).toBe(process.env.HOME);
+    expect(options.env.DOCKER_CONFIG).toBe(process.env.DOCKER_CONFIG);
+    expect(options.env.TR_WORKDIR).toBe("/workspace/repo");
   });
 });
 

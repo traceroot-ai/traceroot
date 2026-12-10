@@ -8,6 +8,8 @@
  * repository, drops the recipe files, harness, healthy dataset and baseline
  * pair, and hands back a plain tree with no `.git` to upload.
  */
+import { RepairBlocked } from "./blocked.js";
+import { GITHUB_API, githubHeaders, readBounded } from "./github-http.js";
 import { manifestDigest, sha256Hex, type ManifestItem } from "./manifest.js";
 import {
   parseRecipeConfig,
@@ -44,12 +46,20 @@ export interface SourceLimits {
   maxPathBytes: number;
 }
 
+/**
+ * The base is held in memory while it is checked and packed (about twice its
+ * unpacked size at the peak), so the default caps keep one preparation well
+ * inside the agent's memory alongside its chat sessions.
+ */
 export const DEFAULT_SOURCE_LIMITS: SourceLimits = {
-  maxArchiveBytes: 100 * 1024 * 1024,
-  maxExpandedBytes: 512 * 1024 * 1024,
+  maxArchiveBytes: 64 * 1024 * 1024,
+  maxExpandedBytes: 128 * 1024 * 1024,
   maxEntries: 100_000,
   maxPathBytes: 1024,
 };
+
+/** How long the repository lookup may take; the archive download is bounded by the attempt instead. */
+const LOOKUP_TIMEOUT_MS = 60_000;
 
 export type SourceBlockedReason =
   | "fetch_failed"
@@ -57,17 +67,32 @@ export type SourceBlockedReason =
   | "wrong_base"
   | "unsafe_entry"
   | "too_large"
-  | "recipe_invalid";
+  | "recipe_invalid"
+  | "export_attributes";
 
 /** The base cannot be used; the attempt is blocked with this reason. */
-export class SourceBlockedError extends Error {
-  constructor(
-    readonly reason: SourceBlockedReason,
-    message: string,
-  ) {
-    super(message);
-    this.name = "SourceBlockedError";
+export class SourceBlockedError extends RepairBlocked<SourceBlockedReason> {}
+
+/**
+ * Why a `.gitattributes` file makes GitHub's archive differ from the commit,
+ * or null. `export-ignore` leaves files out of the archive and `export-subst`
+ * rewrites them, while the repository's CI checks out the real tree, so a base
+ * using either cannot be reproduced from its archive. A set attribute counts
+ * (`export-ignore`, `export-subst=…`, also inside a macro definition); an
+ * unset (`-export-ignore`) or unspecified (`!export-ignore`) one does not.
+ */
+export function exportAttributeProblem(text: string): string | null {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    for (const token of line.split(/\s+/).slice(1)) {
+      const attribute = token.split("=")[0];
+      if (attribute === "export-ignore" || attribute === "export-subst") {
+        return `it sets ${attribute} (${JSON.stringify(line)}), so GitHub's archive differs from the commit`;
+      }
+    }
   }
+  return null;
 }
 
 export interface SourceTree {
@@ -88,11 +113,15 @@ export interface SourceTree {
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 
-/** Download the pinned base through the GitHub API and build its sandbox tree. */
+/**
+ * Download the pinned base through the GitHub API and build its sandbox tree.
+ * `signal` (the attempt's deadline or cancel) ends the download at once.
+ */
 export async function acquireBaseSource(
   request: SourceRequest,
   deps: SourceDeps,
   limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
+  signal?: AbortSignal,
 ): Promise<SourceTree> {
   const { repository, baseSha } = request;
   if (!SHA.test(baseSha))
@@ -100,18 +129,17 @@ export async function acquireBaseSource(
   if (!NAME.test(repository.owner) || !NAME.test(repository.name)) {
     throw new SourceBlockedError("wrong_repository", "Repository owner or name is not valid");
   }
-  const api = deps.apiBaseUrl ?? "https://api.github.com";
+  const api = deps.apiBaseUrl ?? GITHUB_API;
   const token = await deps.token(repository);
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "traceroot-repair",
-  };
+  const headers = githubHeaders(token);
   const repoPath = `${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
 
   if (repository.id !== undefined) {
-    const res = await deps.fetch(`${api}/repos/${repoPath}`, { headers });
+    const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+    const res = await deps.fetch(`${api}/repos/${repoPath}`, {
+      headers,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
     if (!res.ok) {
       throw new SourceBlockedError(
         "fetch_failed",
@@ -130,11 +158,17 @@ export async function acquireBaseSource(
   const res = await deps.fetch(`${api}/repos/${repoPath}/tarball/${baseSha}`, {
     headers,
     redirect: "follow",
+    signal,
   });
   if (!res.ok || !res.body) {
     throw new SourceBlockedError("fetch_failed", `Archive download failed with HTTP ${res.status}`);
   }
-  const gz = await readBounded(res.body, limits.maxArchiveBytes);
+  const gz = await readBounded(
+    res.body,
+    limits.maxArchiveBytes,
+    () =>
+      new SourceBlockedError("too_large", `Archive is larger than ${limits.maxArchiveBytes} bytes`),
+  );
   let tar: Buffer;
   try {
     tar = gunzipBounded(gz, limits.maxExpandedBytes);
@@ -142,23 +176,6 @@ export async function acquireBaseSource(
     throw new SourceBlockedError("too_large", (error as Error).message);
   }
   return buildSourceTree(tar, request, limits);
-}
-
-async function readBounded(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer> {
-  const reader = body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > maxBytes) {
-      await reader.cancel();
-      throw new SourceBlockedError("too_large", `Archive is larger than ${maxBytes} bytes`);
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
 }
 
 /**
@@ -254,6 +271,12 @@ export function buildSourceTree(
           `Entry ${JSON.stringify(path)} is a ${entry.type} (type ${entry.typeflag}), which is not supported`,
         );
     }
+  }
+  // GitHub builds the archive with `git archive`, which applies .gitattributes.
+  for (const [path, data] of files) {
+    if (path.split("/").pop() !== ".gitattributes") continue;
+    const problem = exportAttributeProblem(data.toString("utf8"));
+    if (problem) throw new SourceBlockedError("export_attributes", `${path}: ${problem}`);
   }
   // A directory entry for a path that a link also claims, or a link above a later file, is refused above.
   for (const path of symlinks) {

@@ -108,7 +108,8 @@ export function parseTar(archive: Buffer, limits: { maxEntries: number }): Parse
       typeflag,
       mode: octal(header, 100, 8, "mode") & 0o7777,
       ...(type === "symlink" || type === "hardlink" ? { linkpath } : {}),
-      ...(type === "file" ? { data: Buffer.from(data) } : {}),
+      // A view into the archive, not a copy: the archive is already in memory.
+      ...(type === "file" ? { data } : {}),
     });
     pending = {};
     if (entries.length > limits.maxEntries) {
@@ -254,7 +255,7 @@ export function packTar(entries: readonly PackEntry[], options: { comment?: stri
         linkname: isLink ? asciiFallback(entry.linkpath ?? "", 100) : "",
       }),
     );
-    if (data.length > 0) blocks.push(padded(data));
+    if (data.length > 0) blocks.push(data, padding(data.length));
   }
   blocks.push(Buffer.alloc(BLOCK * 2));
   return Buffer.concat(blocks);
@@ -277,8 +278,12 @@ function asciiFallback(path: string, length: number): string {
 }
 
 function padded(data: Buffer): Buffer {
-  const remainder = data.length % BLOCK;
-  return remainder === 0 ? data : Buffer.concat([data, Buffer.alloc(BLOCK - remainder)]);
+  return Buffer.concat([data, padding(data.length)]);
+}
+
+/** The zero bytes that round `length` up to a whole block. */
+function padding(length: number): Buffer {
+  return Buffer.alloc((BLOCK - (length % BLOCK)) % BLOCK);
 }
 
 function header(fields: {

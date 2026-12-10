@@ -19,7 +19,10 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: { auditLog: { create: mocks.auditCreate, update: mocks.auditUpdate } },
 }));
-vi.mock("@traceroot/core/repair-attempts", () => ({ getRepairAttempt: mocks.getRepairAttempt }));
+vi.mock("@traceroot/core/repair-attempts", async (importOriginal) => ({
+  isRepairId: (await importOriginal<typeof import("@traceroot/core/repair-attempts")>()).isRepairId,
+  getRepairAttempt: mocks.getRepairAttempt,
+}));
 vi.mock("@/lib/auth-helpers", () => ({
   requireAuth: async () => ({ user: { id: "customer" } }),
   requireProjectAccess: async () => ({
