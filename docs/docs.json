@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "traceroot",
-  "description": "The open-source platform that continuously improves your ai agents.",
+  "description": "Open-source AI agent observability and debugging platform built on OpenTelemetry. Trace LLM and tool calls, detect silent failures into Signals, run evaluations, and debug via CLI or MCP.",
   "markdown": {
     "instructions": [
       "To set up traceroot in a repository, follow the setup prompt in https://traceroot.ai/docs/getting-started/coding-agents.md."
@@ -59,13 +59,112 @@
     {
       "source": "/alerts/slack",
       "destination": "/alerts/overview#slack-notifications"
+    },
+    {
+      "source": "/api",
+      "destination": "/api-reference/authentication"
+    },
+    {
+      "source": "/api/authentication",
+      "destination": "/api-reference/authentication"
+    },
+    {
+      "source": "/api/errors",
+      "destination": "/api-reference/authentication#errors"
+    },
+    {
+      "source": "/api/rate-limits",
+      "destination": "/api-reference/authentication#rate-limits"
+    },
+    {
+      "source": "/api/idempotency",
+      "destination": "/api-reference/authentication#idempotency"
+    },
+    {
+      "source": "/api/export",
+      "destination": "/api-reference/traces/export-trace"
+    },
+    {
+      "source": "/api/webhooks",
+      "destination": "/signals/webhook"
+    },
+    {
+      "source": "/self-hosting",
+      "destination": "/developer/self-hosting"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/getting-started/quickstart"
+    },
+    {
+      "source": "/getting-started",
+      "destination": "/getting-started/introduction"
+    },
+    {
+      "source": "/tracing",
+      "destination": "/tracing/introduction"
+    },
+    {
+      "source": "/integrations",
+      "destination": "/integrations/overview"
+    },
+    {
+      "source": "/detectors",
+      "destination": "/detectors/introduction"
+    },
+    {
+      "source": "/signals",
+      "destination": "/signals/introduction"
+    },
+    {
+      "source": "/alerts",
+      "destination": "/alerts/overview"
+    },
+    {
+      "source": "/evals",
+      "destination": "/evals/introduction"
+    },
+    {
+      "source": "/cli",
+      "destination": "/cli/get-started"
+    },
+    {
+      "source": "/ai-agent",
+      "destination": "/ai-agent/overview"
+    },
+    {
+      "source": "/dashboards",
+      "destination": "/dashboards/get-started"
+    },
+    {
+      "source": "/developer",
+      "destination": "/developer/self-hosting"
+    },
+    {
+      "source": "/api-reference",
+      "destination": "/api-reference/authentication"
     }
   ],
   "search": {
     "ai": true
   },
+  "seo": {
+    "indexing": "navigable",
+    "metatags": {
+      "og:site_name": "traceroot Docs",
+      "twitter:card": "summary_large_image"
+    }
+  },
   "navbar": {
     "links": [
+      {
+        "label": "Blog",
+        "href": "https://traceroot.ai/blog"
+      },
+      {
+        "label": "Pricing",
+        "href": "https://traceroot.ai/pricing"
+      },
       {
         "label": "Examples",
         "href": "https://github.com/traceroot-ai/traceroot/tree/main/examples"
@@ -74,7 +173,11 @@
         "label": "traceroot Cloud",
         "href": "https://app.traceroot.ai"
       }
-    ]
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/traceroot-ai/traceroot"
+    }
   },
   "navigation": {
     "tabs": [

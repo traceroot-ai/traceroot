@@ -84,7 +84,48 @@ The SDKs send traces and evaluation results with a project API key. These routes
 | `400` | `project_id` is missing on a read with a user credential, or does not match the API key's project. |
 | `401` | The `Authorization` header is missing or malformed, the credential is invalid, expired or revoked, or a user credential was sent to a route that accepts only a project API key. |
 | `403` | An API key was sent to a route that needs a user login, or you have no access to the project. |
+| `429` | The request went over a [rate limit](#rate-limits). Wait for the number of seconds in the `Retry-After` header, then retry. |
 | `503` | traceroot could not verify the credential. Retry the request. |
+
+## Rate limits
+
+traceroot Cloud limits requests per minute for each workspace, so creating more API keys does not raise the limit. Reads made with a user login, such as from the CLI, are also counted per member, so one teammate's scripts do not use up everyone's reads.
+
+| Requests | Free | Starter | Pro and Enterprise |
+| --- | --: | --: | --: |
+| Trace ingest (`POST /api/v1/public/traces`) | 1,000 | 5,000 | 20,000 |
+| Reads (list, get, `whoami`) | 60 | 300 | 1,000 |
+| Trace export | 30 | 100 | 1,000 |
+| Writes (create, update, delete) | 60 | 60 | 60 |
+
+Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
+
+A request over the limit returns `429` with a `Retry-After` header and, when known, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. The body looks like this:
+
+```json
+{
+  "error": "too_many_requests",
+  "detail": "Rate limit exceeded. Slow down and retry after the cooldown.",
+  "retry_after": 12,
+  "limit": 60,
+  "remaining": 0
+}
+```
+
+The SDKs' OpenTelemetry exporters read `Retry-After` and back off on their own. Self-hosted deployments have no rate limits.
+
+## Idempotency
+
+Most create routes are safe to retry:
+
+| Route | Retrying returns |
+| --- | --- |
+| Create a workspace, project, detector or dashboard | The existing one with the same name, with `created: false` |
+| Register an evaluation run | The run with the same `client_run_id` in that evaluation |
+| Upsert a test-case result | The one result for that run and test case, updated |
+| Apply a production label | The original assignment, when you send the same `idempotency_key` |
+
+Two routes are not idempotent: creating a dashboard widget always creates a new widget, and deleting a detector that is already deleted returns `404`.
 
 ## Self-hosted
 
