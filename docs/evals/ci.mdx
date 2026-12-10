@@ -138,7 +138,7 @@ The baseline is one run of the evaluation, reviewed and committed, that every la
     traceroot evals run evals/routing_eval.py
     ```
 
-    Add `--upload` to record it on traceroot too, so the job summary can link to it.
+    In Python, activate the project's virtual environment first, unless it's beside the evaluation file or at the repository root: `evals run` looks there, then in `$VIRTUAL_ENV`. Add `--upload` to record the run on traceroot too, so the job summary can link to it.
 
 2. Read the summary: every case ran, nothing raised, and every check passes. Then read the case file it names, since it's what the gate compares against.
 3. Copy the pair out of `.traceroot/eval/runs/`:
@@ -355,7 +355,7 @@ Required review is the control for that:
 
 The baseline is read from the base commit, so a pull request can't weaken it without changing the pair, and a change to the pair goes through code-owner review.
 
-The example needs no secret. If your task calls a model, or you add `--upload` with a `TRACEROOT_API_KEY` secret, keep the `pull_request` trigger. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
+The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
 
 ## What the gate checks
 
@@ -409,6 +409,6 @@ A passing gate says that every check in the evaluation passed on the dataset's c
     Every <code>evals run</code> option and exit code, and the evaluation reads.
   </Card>
   <Card title="Scorers" icon="ruler" href="/evals/scorers">
-    Versions, thresholds, and LLM-as-a-judge.
+    Code scorers, thresholds, and LLM-as-a-judge.
   </Card>
 </CardGroup>
