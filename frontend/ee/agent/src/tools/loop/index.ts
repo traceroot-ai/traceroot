@@ -76,7 +76,7 @@ export interface LoopToolsParams {
   existingFindingKeys: readonly string[];
   /** The same signals' finding keys by signal id: list_signals and get_signal show them. */
   findingKeysBySignal: ReadonlyMap<string, string>;
-  /** New keys this run may record: LOOP_LIMITS.newFindingKeysPerRun. */
+  /** New keys this run may record: its trigger policy's maxNewFindingKeys. */
   maxNewFindingKeys: number;
   /** Loop.dryRun: the tool says the finding is not recorded (the route answers none). */
   dryRun: boolean;

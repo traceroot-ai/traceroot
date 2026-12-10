@@ -40,8 +40,45 @@ export const LOOP_RUN_STATUSES = [
 ] as const;
 export type LoopRunStatus = (typeof LOOP_RUN_STATUSES)[number];
 
-export const LOOP_RUN_TRIGGERS = ["schedule", "manual"] as const;
+export const LOOP_RUN_TRIGGERS = ["schedule", "manual", "first_look"] as const;
 export type LoopRunTrigger = (typeof LOOP_RUN_TRIGGERS)[number];
+
+/** Per trigger: whether a paused Loop still runs, whether the plan counts it, and its new finding key cap. */
+export const LOOP_RUN_TRIGGER_POLICY: Record<
+  LoopRunTrigger,
+  { label: string; runsOnPaused: boolean; metered: boolean; maxNewFindingKeys: number }
+> = {
+  schedule: {
+    label: "Scheduled",
+    runsOnPaused: false,
+    metered: true,
+    maxNewFindingKeys: LOOP_LIMITS.newFindingKeysPerRun,
+  },
+  manual: {
+    label: "Manual",
+    runsOnPaused: false,
+    metered: true,
+    maxNewFindingKeys: LOOP_LIMITS.newFindingKeysPerRun,
+  },
+  first_look: { label: "First look", runsOnPaused: true, metered: false, maxNewFindingKeys: 1 },
+};
+
+/** Triggers whose runs no plan or daily cap counts. */
+export const UNMETERED_RUN_TRIGGERS: readonly LoopRunTrigger[] = LOOP_RUN_TRIGGERS.filter(
+  (t) => !LOOP_RUN_TRIGGER_POLICY[t].metered,
+);
+
+/** A stored value that isn't a known trigger reads as "schedule". */
+export function parseLoopRunTrigger(stored: string): LoopRunTrigger {
+  return (LOOP_RUN_TRIGGERS as readonly string[]).includes(stored)
+    ? (stored as LoopRunTrigger)
+    : "schedule";
+}
+
+/** The policy of a stored trigger. */
+export function loopRunPolicy(trigger: string) {
+  return LOOP_RUN_TRIGGER_POLICY[parseLoopRunTrigger(trigger)];
+}
 
 /** A run in one of these is still going: a Loop never has two. */
 export const ACTIVE_RUN_STATUSES: readonly LoopRunStatus[] = ["pending", "running"];

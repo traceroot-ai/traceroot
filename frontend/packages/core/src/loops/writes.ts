@@ -30,6 +30,8 @@ export interface NewLoop {
   source: "system" | "byok" | null;
   /** The first run is scheduled after this instant. */
   now: Date;
+  /** "active" when unset. A paused Loop keeps its nextRunAt; resume recomputes it, as pause does. */
+  status?: "active" | "paused";
 }
 
 /** Create a Loop and its hidden detector, named by its own id so a Loop rename leaves it. */
@@ -65,6 +67,7 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       model: input.model,
       provider: input.provider,
       source: input.source,
+      status: input.status ?? "active",
       nextRunAt: nextRunAt(input.schedule, input.now),
       createdBy: input.createdBy,
     },
