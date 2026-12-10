@@ -31,11 +31,16 @@ def _dsn(env: dict[str, str]):
 @pytest.fixture
 def goose_runs(monkeypatch, tmp_path):
     """Run ensure_migrations against a temporary .env with a fake local goose."""
-    # conftest loads the real .env into the process, and Compose prefers the process env.
-    for key in (BOOTSTRAP_KEY, "CLICKHOUSE_DATABASE"):
-        monkeypatch.delenv(key, raising=False)
     env_path = tmp_path / ".env"
     monkeypatch.setattr(launcher, "ENV_PATH", env_path)
+
+    def env_value(command, key, path, new_value=None):
+        """Stands in for scripts/env-value.sh, which needs Docker Compose to resolve a value."""
+        assert (command, path) == ("get", str(env_path))
+        values = dict(line.split("=", 1) for line in env_path.read_text().splitlines())
+        return values.get(key, "")
+
+    monkeypatch.setattr(launcher, "_env_value", env_value)
     monkeypatch.setattr(launcher, "_run", lambda *args, **kwargs: None)  # Prisma
     monkeypatch.setattr(migrate, "resolve_pressly_goose", lambda env=None: "/usr/local/bin/goose")
     runs: list[tuple[list[str], dict[str, str]]] = []
