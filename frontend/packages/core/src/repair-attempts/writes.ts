@@ -47,7 +47,8 @@ export type RepairTransitionFailure =
   | "invalid_transition"
   | "lease_not_held"
   | "lease_held"
-  | "not_ready";
+  | "not_ready"
+  | "cancel_requested";
 
 export type RepairTransitionResult =
   | { ok: true; attempt: RepairAttempt }
@@ -194,8 +195,9 @@ async function findLiveAttempt(db: Db, projectId: string, attemptId: string) {
 /**
  * Move an attempt to a non-leased state. The caller passes the row version it read;
  * if anything changed since, nothing is written and `stale` comes back. Leaving a
- * leased state needs the live lease owner. Leased states are entered only through
- * `claimRepairAttemptLease`, and `interrupted` only through
+ * leased state needs the live lease owner, and while a member's cancel is recorded
+ * the owner may only block the attempt (`cancel_requested` otherwise). Leased states
+ * are entered only through `claimRepairAttemptLease`, and `interrupted` only through
  * `interruptExpiredRepairAttempt`.
  */
 export async function transitionRepairAttempt(
@@ -228,6 +230,11 @@ export async function transitionRepairAttempt(
   if (leased && !(params.leaseOwner && holdsRepairLease(current, params.leaseOwner, now))) {
     return { ok: false, reason: "lease_not_held" };
   }
+  // A cancel recorded while the stage runs fences its holder: it can only block.
+  const fenced = leased && params.to !== "blocked";
+  if (fenced && current.cancelRequestedAt !== null) {
+    return { ok: false, reason: "cancel_requested" };
+  }
 
   const { count } = await db.repairAttempt.updateMany({
     where: {
@@ -237,6 +244,7 @@ export async function transitionRepairAttempt(
       state: current.state,
       project: { deleteTime: null },
       ...(leased ? { leaseOwner: params.leaseOwner, leaseExpiresAt: { gt: now } } : {}),
+      ...(fenced ? { cancelRequestedAt: null } : {}),
     },
     data: {
       state: params.to,
@@ -247,7 +255,21 @@ export async function transitionRepairAttempt(
       lastStateChangeAt: now,
     },
   });
-  if (count !== 1) return { ok: false, reason: "stale" };
+  if (count !== 1) {
+    // A cancel recorded between the read and the write leaves the row version alone.
+    const cancelled =
+      fenced &&
+      (await db.repairAttempt.findFirst({
+        where: {
+          id: current.id,
+          rowVersion: current.rowVersion,
+          state: current.state,
+          cancelRequestedAt: { not: null },
+        },
+        select: { id: true },
+      }));
+    return { ok: false, reason: cancelled ? "cancel_requested" : "stale" };
+  }
   const { receipts: _receipts, project: _project, ...attempt } = current;
   return {
     ok: true,
