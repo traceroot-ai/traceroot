@@ -30,59 +30,72 @@ Pick one way to set up tracing. The first two run the same setup wizard, which s
     For self-hosted deployments, monorepos and every option, see [Set up tracing](/tracing/get-started).
   </Tab>
   <Tab title="Python SDK">
-    Install the SDK, create an API key on your project's **Tracing** page (**Manual** tab, **Generate**), and initialize traceroot where your application starts:
+    On your project's **Tracing** page, select **Manual** and **Generate** to create a traceroot API key. This example also needs an OpenAI API key for one model call.
 
     ```bash
     pip install traceroot openai
-    export TRACEROOT_API_KEY="your-api-key"
+    export TRACEROOT_API_KEY="your-traceroot-key"
+    export OPENAI_API_KEY="your-openai-key"
     ```
 
-    {/* [start:snippet:tracing-get-started-python] */}
+    Save this as `first_trace.py`.
+
+    {/* [start:snippet:tracing-cost-tracking-python] */}
     ```python
     from openai import OpenAI
 
     import traceroot
     from traceroot import Integration
 
+    traceroot.initialize(integrations=[Integration.OPENAI])
+    client = OpenAI()
 
-    def main():
-        client = OpenAI()
-        # ...your application
-
-
-    if __name__ == "__main__":
-        # from dotenv import load_dotenv; load_dotenv()  # Uncomment if using a .env file (requires: pip install python-dotenv)
-        traceroot.initialize(integrations=[Integration.OPENAI])  # instruments all OpenAI calls
-        main()
+    # OpenAI calls are tracked automatically; cost requires a priced model ID
+    client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "Hello"}],
+    )
+    traceroot.flush()
     ```
-    {/* [end:snippet:tracing-get-started-python] */}
+    {/* [end:snippet:tracing-cost-tracking-python] */}
+
+    ```bash
+    python first_trace.py
+    ```
 
     Other providers and frameworks are on [Integrations](/integrations/overview). Full options are in the [Python SDK](/tracing/python-sdk) reference.
   </Tab>
   <Tab title="TypeScript SDK">
-    Install the SDK, create an API key on your project's **Tracing** page (**Manual** tab, **Generate**), and initialize traceroot in the function your entry point calls:
+    On your project's **Tracing** page, select **Manual** and **Generate** to create a traceroot API key. This example also needs an OpenAI API key for one model call.
 
     ```bash
     npm install @traceroot-ai/traceroot openai
-    export TRACEROOT_API_KEY="your-api-key"
+    export TRACEROOT_API_KEY="your-traceroot-key"
+    export OPENAI_API_KEY="your-openai-key"
     ```
 
-    {/* [start:snippet:tracing-get-started-typescript] */}
+    Save this as `first_trace.mts`.
+
+    {/* [start:snippet:tracing-cost-tracking-typescript] */}
     ```typescript
-    // import { config } from 'dotenv';  // Uncomment if using a .env file (requires: npm install dotenv)
     import OpenAI from 'openai';
     import { TraceRoot } from '@traceroot-ai/traceroot';
 
-    async function main() {
-      // config();
-      TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });  // instruments all OpenAI calls
-      const openai = new OpenAI();
-      // ...your application
-    }
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });
+    const client = new OpenAI();
 
-    // Call main() from your entry point.
+    // OpenAI calls are tracked automatically; cost requires a priced model ID
+    await client.chat.completions.create({
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: 'Hello' }],
+    });
+    await TraceRoot.shutdown();
     ```
-    {/* [end:snippet:tracing-get-started-typescript] */}
+    {/* [end:snippet:tracing-cost-tracking-typescript] */}
+
+    ```bash
+    npx tsx first_trace.mts
+    ```
 
     Other providers and frameworks are on [Integrations](/integrations/overview). Full options are in the [TypeScript SDK](/tracing/typescript-sdk) reference.
   </Tab>
@@ -90,7 +103,7 @@ Pick one way to set up tracing. The first two run the same setup wizard, which s
 
 ## 2. Look at the trace
 
-Run your application once and exercise the code that calls the LLM. Then open your project in [traceroot Cloud](https://app.traceroot.ai) and select **Tracing**. Each trace shows its spans in order, with the input and output of every LLM and tool call, token usage, cost and latency.
+If you used setup, run the part of your application that calls the LLM. The SDK examples above send a trace when you run them. Open your project in [traceroot Cloud](https://app.traceroot.ai) and select **Tracing**. Each trace shows its spans in order, with the input and output of every LLM and tool call, token usage, cost and latency.
 
 From the terminal, the same traces are one command away:
 
@@ -112,7 +125,7 @@ Connect the traceroot [MCP server](/mcp/get-started) and ask Claude, ChatGPT, Cu
 claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
 ```
 
-Then run `/mcp` inside Claude Code and sign in. The [MCP server](/mcp/get-started#connect) page has the steps for the other assistants. Coding agents can also use the [CLI](/cli/get-started), which returns JSON.
+Then run `/mcp` inside Claude Code and sign in. The [MCP server](/mcp/get-started#connect) page has the steps for the other assistants. Coding agents can also pass `--json` to supported [CLI](/cli/get-started) commands for machine-readable output.
 
 ## 4. Catch failures in production
 

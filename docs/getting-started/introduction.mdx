@@ -1,10 +1,10 @@
 ---
 title: AI Agent Observability & Debugging Docs
 sidebarTitle: Introduction
-description: Open-source AI agent observability built on OpenTelemetry. Trace LLM and tool calls, detect silent failures into Signals, and verify fixes via CLI or MCP.
+description: Open-source AI agent observability built on OpenTelemetry. Trace LLM and tool calls, investigate recurring failures with Signals, and run evaluations to verify fixes.
 ---
 
-traceroot is an open-source observability and debugging platform for AI agents. The Python and TypeScript SDKs record every LLM call, tool call and agent step as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. Recurring problems are grouped into Signals with a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
+traceroot is an open-source observability and debugging platform for AI agents. The Python and TypeScript SDKs record instrumented LLM calls, tool calls and agent steps as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. Recurring problems are grouped into Signals with a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
 
 Use [traceroot Cloud](https://app.traceroot.ai) or [self-host](/developer/self-hosting) it with Docker Compose or Helm.
 
@@ -17,16 +17,16 @@ The workflow has four steps: trace, detect, signal and verify.
 | **Trace** | The SDK records model calls, tool calls, token usage, cost and latency for each run of your agent. | [Tracing](/tracing/introduction) |
 | **Detect** | Detectors read a sample of production traces with an LLM judge and record a finding for each trace that shows a problem. | [Detectors](/detectors/introduction) |
 | **Signal** | Findings for the same problem are grouped into one signal, with a summary, a count over time and a root cause analysis that can read your repository. | [Signals](/signals/introduction) |
-| **Verify** | Your coding agent reads the signal and its traces through the CLI or MCP and writes a fix. An evaluation run compares the fix against a baseline on a versioned dataset. | [Evaluations](/evals/introduction) |
+| **Verify** | Read the signal with `traceroot signals get <signal-id>` and inspect its traces and findings through the CLI or MCP. After applying a fix, compare it against a baseline on a versioned dataset. | [Evaluations](/evals/introduction) |
 
 ## Key Capabilities
 
 <CardGroup cols={3} className="tr-capabilities">
   <Card title="Tracing" icon="route" href="/tracing/introduction">
-    Capture every LLM call, tool use, and agent step with OpenTelemetry-based instrumentation.
+    Capture model calls, tool use, and agent steps with OpenTelemetry-based instrumentation.
   </Card>
   <Card title="Detectors" icon="shield-halved" href="/detectors/introduction">
-    Continuously evaluate every trace with an LLM; get alerted the moment your agent fails, hallucinates, or drifts.
+    Check a sample of matching production traces for failures and hallucinations.
   </Card>
   <Card title="traceroot Agent" icon="brain" href="/ai-agent/overview">
     Root cause analysis that reads your traces and source code, with an optional pull request for the fix.
@@ -55,7 +55,7 @@ Claude Code, Codex, Cursor and other coding agents can set up tracing in your re
 | | traceroot Cloud | Self-hosted |
 | :-- | :-- | :-- |
 | Setup | Sign in at [app.traceroot.ai](https://app.traceroot.ai) | Docker Compose or the Helm chart, see [Self-Hosting](/developer/self-hosting) |
-| Price | Free plan with 50k events a month; paid plans on the [pricing page](https://traceroot.ai/pricing) | Free to run on your own infrastructure |
+| Price | Free plan with 50k events a month; paid plans on the [pricing page](https://traceroot.ai/pricing) | The open-source core is free to self-host. Production use of enterprise features requires a license. |
 | License | Managed by traceroot | Core platform under Apache-2.0; code in `ee` directories under the Enterprise License |
 
 ## FAQ
@@ -65,14 +65,14 @@ Claude Code, Codex, Cursor and other coding agents can set up tracing in your re
     Yes. The Python and TypeScript SDKs create OpenTelemetry spans and send them to traceroot over OTLP. They instrument common LLM providers and agent frameworks automatically, and you can add your own spans for anything else. See [Integrations](/integrations/overview) for the supported libraries.
   </Accordion>
   <Accordion title="Is traceroot open source?">
-    The core platform is open source under the Apache-2.0 license, and the code is on [GitHub](https://github.com/traceroot-ai/traceroot). Code in directories named `ee`, such as billing and the built-in agent, uses a separate Enterprise License. You can self-host traceroot with Docker Compose or Helm.
+    The core platform is open source under the Apache-2.0 license, and the code is on [GitHub](https://github.com/traceroot-ai/traceroot). Code in directories named `ee`, such as Signals, billing and the built-in agent, uses the [Enterprise License](https://github.com/traceroot-ai/traceroot/blob/main/ee/LICENSE). You can self-host traceroot with Docker Compose or Helm.
   </Accordion>
   <Accordion title="How much does traceroot cost?">
     traceroot Cloud has a Free plan with 2 seats and 50k events a month. Starter is $30 a month with unlimited seats and 150k events, plus $4 for each extra 50k events. See the [pricing page](https://traceroot.ai/pricing) for Pro and Enterprise.
   </Accordion>
 </AccordionGroup>
 
-## Learn more
+## Next steps
 
 - [Quickstart](/getting-started/quickstart): send your first trace.
 - [Workspaces, projects, and access](/getting-started/concepts): how workspaces, projects and roles organize your data.

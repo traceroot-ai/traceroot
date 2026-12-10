@@ -22,6 +22,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
     )
+    traceroot.flush()
     ```
     {/* [end:snippet:tracing-cost-tracking-python] */}
   </Tab>
@@ -39,6 +40,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
       model: 'gpt-4o',
       messages: [{ role: 'user', content: 'Hello' }],
     });
+    await TraceRoot.shutdown();
     ```
     {/* [end:snippet:tracing-cost-tracking-typescript] */}
   </Tab>
