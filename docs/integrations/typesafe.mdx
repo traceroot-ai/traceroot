@@ -3,7 +3,7 @@ title: TypeSafe AI
 description: Auto-instrument Jev calls made with the TypeSafe AI SDK
 ---
 
-Automatically capture every call to Jev, TypeSafe AI's System One decision model. Each `systemOne` call becomes a decision span with the model version, token usage, cost, and the questions, answers and probabilities.
+traceroot traces every call to Jev, TypeSafe AI's System One decision model, made with the TypeSafe AI TypeScript SDK. Each `systemOne` call becomes a decision span with the model version, the state and questions you sent, the answers and their probabilities, input and output tokens, and latency. The integration is part of the TypeScript SDK and sends OpenTelemetry spans. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Setup
 
@@ -58,6 +58,7 @@ Once initialized, all `systemOne` calls are captured automatically:
 | Tokens | Input and output tokens |
 | Cost | Calculated when the model ID matches traceroot's pricing table |
 | Latency | Request duration |
+| Errors | A failed call is marked as an error, with the exception and, for API errors, the HTTP status code |
 
 Jev calls are recorded as decision spans, not LLM spans, because Jev selects among the options you give it instead of generating text.
 
@@ -94,6 +95,20 @@ Each detector run is recorded, and the detector's runs table links each run to t
 - **No spans appear.** Check that `TraceRoot.initialize({ instrumentModules: { typeSafe } })` runs before your code calls `systemOne`, that `TRACEROOT_API_KEY` is set, and that the script awaits `TraceRoot.shutdown()` before exiting.
 - **Cost is missing.** Cost is filled in when the model ID on the span matches traceroot's pricing table. Check the **Model** on the span.
 - **Jev isn't in the detector model list.** Add a TypeSafe AI key under **Workspace Settings → Model Providers** first.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's TypeSafe AI tracing based on OpenTelemetry?">
+    Yes. `TraceRoot.initialize({ instrumentModules: { typeSafe } })` turns on an OpenInference instrumentation for the TypeSafe AI SDK, which wraps `systemOne` and records each call as an OpenTelemetry decision span. The traceroot SDK batches the spans and exports them over OTLP. Your Jev calls and their results are unchanged.
+  </Accordion>
+  <Accordion title="How is the token cost of Jev calls calculated?">
+    The decision span carries the resolved Jev version, such as `jev-1.13.0`, and the call's input and output tokens. traceroot matches that model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) and multiplies the token counts by the model's rates. A model version that isn't in the table keeps its token counts with no cost.
+  </Accordion>
+  <Accordion title="Can I trace Jev calls on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
 
 ## Related guides
 

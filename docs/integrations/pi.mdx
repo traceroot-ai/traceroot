@@ -3,7 +3,7 @@ title: pi SDK
 description: Trace embedded pi coding-agent sessions with traceroot
 ---
 
-Automatically capture agent runs, LLM calls, tool executions, and token usage from [pi](https://pi.dev) coding-agent sessions you drive with `@earendil-works/pi-coding-agent` — the library form of pi, where you run an `AgentSession` from your own Node process instead of the interactive CLI.
+traceroot traces [pi](https://pi.dev) coding-agent sessions you drive with `@earendil-works/pi-coding-agent`, the library form of pi, where you run an `AgentSession` from your own Node process instead of the interactive CLI. Each `prompt()` call records the agent run, every model call with its provider, model and token counts including cache reads and writes, and each tool call with its arguments, result and latency. The integration is part of the TypeScript SDK and sends OpenTelemetry spans. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 <Note>
   Running the interactive `pi` CLI instead? Use the [pi CLI](/integrations/pi-cli) integration.
@@ -34,7 +34,7 @@ TraceRoot.initialize({
 
 ## Usage
 
-Create and run sessions as usual — every session created after initialization is traced automatically:
+Create and run sessions as usual. Every session created after initialization is traced automatically:
 
 ```typescript
 import { createAgentSession, ModelRegistry, ModelRuntime } from '@earendil-works/pi-coding-agent';
@@ -74,14 +74,13 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent runs | One span per `session.prompt()` call |
-| Model | Model id for each LLM call |
-| Messages | Prompt and assistant response, when content capture is enabled |
-| Tool calls | Each tool execution with arguments, result, and error status |
-| Tokens | Input, output, and cache read/write counts |
-| Latency | Duration per span |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `session.prompt()` call (`AgentSession.prompt`) | The pi session ID; marked as an error if the prompt fails |
+| LLM | Each model call, named after the model | Provider, requested and responding model, the messages and system prompt sent, the response, input and output tokens, cache reads and cache writes; errored and aborted calls are marked as errors |
+| Tool | Each tool call, such as `write: add.js` or `bash: node test-add.js` | Tool name and call ID, arguments and result; failed tools are marked as errors |
+
+Tool span names show a file's base name, never its full path, and cut long commands short. Every span also records its start and end time, so the latency of each step shows in the trace. Token counts are recorded as pi reports them; traceroot prices them, the integration doesn't send a cost.
 
 `captureContent` and `captureToolIo` (both default `true`) control whether prompt/response text and tool arguments/results are attached to spans. Pass them through the `{ module, config }` form:
 
@@ -99,6 +98,20 @@ TraceRoot.initialize({
 
 - `@earendil-works/pi-coding-agent` is ESM-only and requires Node >= 22.19.
 
+## Troubleshooting
+
+### No trace for a session
+
+`TraceRoot.initialize()` with `piCodingAgent` must run before you create the session. Initialize at the start of the function your entry point calls, then create sessions. Also check that `TRACEROOT_API_KEY` is set in the process environment; the SDK doesn't read `.env` files.
+
+### The last prompt's spans are missing
+
+`session.dispose()` doesn't flush traceroot's span buffer. In a script or serverless function, `await TraceRoot.shutdown()` before the process exits, as described in [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown).
+
+### `require()` of the pi package fails
+
+The pi package is ESM-only. Use `import` in an ES module (`"type": "module"` in `package.json`, or an `.mjs` file) on Node 22.19 or later.
+
 ## Run the example
 
 Clone the repo and run a complete session end-to-end.
@@ -106,6 +119,25 @@ Clone the repo and run a complete session end-to-end.
 <Card title="TypeScript" icon="js" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/typescript/pi-agent-sdk">
   Run the TypeScript example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's pi SDK tracing based on OpenTelemetry?">
+    Yes. `TraceRoot.initialize()` wraps pi's `AgentSession` and listens to its events, and each prompt, model call and tool call becomes an OpenTelemetry span with OpenInference and OpenTelemetry GenAI attributes. The SDK batches the spans and exports them over OTLP to traceroot. Your sessions run the same way with or without tracing.
+  </Accordion>
+  <Accordion title="How is the token cost of pi sessions calculated?">
+    The integration records each model call's input, output, cache read and cache write tokens as pi reports them, and sends no cost of its own. traceroot matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) and multiplies uncached input, cache reads, cache writes and output by that model's rates. Models not in the table keep their token counts with no cost.
+  </Accordion>
+  <Accordion title="Can I trace pi sessions on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [We trace pi. We also run on it.](https://traceroot.ai/blog/tracing-pi-agents)
+- [What is Pi? A minimal coding agent, explained](https://traceroot.ai/blog/2026-09-29-what-is-pi-coding-agent)
 
 ## Next steps
 
@@ -117,8 +149,3 @@ Clone the repo and run a complete session end-to-end.
     Learn how traceroot calculates token costs and tracks model spend.
   </Card>
 </CardGroup>
-
-## Related guides
-
-- [We trace pi. We also run on it.](https://traceroot.ai/blog/tracing-pi-agents)
-- [What is Pi? A minimal coding agent, explained](https://traceroot.ai/blog/2026-09-29-what-is-pi-coding-agent)

@@ -3,7 +3,7 @@ title: pi CLI
 description: Trace interactive pi sessions with the traceroot extension
 ---
 
-Trace interactive [pi](https://pi.dev) sessions — turns, model calls, tool calls and token usage — with the [traceroot pi extension](https://github.com/traceroot-ai/traceroot-pi-extension).
+traceroot traces interactive [pi](https://pi.dev) sessions with the [traceroot pi extension](https://github.com/traceroot-ai/traceroot-pi-extension), with no changes to your code. Each session records its turns, every model call with token counts including cache reads and writes, tool calls with arguments and results, compactions, and the latency of each span. The extension sends OpenTelemetry spans. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 <Note>
   Embedding pi in your own Node process with `@earendil-works/pi-coding-agent`? Use the [pi SDK](/integrations/pi) integration instead.
@@ -46,7 +46,7 @@ Use pi as usual. Each session becomes one trace, with one span per turn.
 ```
 pi.session                   # one per session
 ├── pi.turn                  # one per prompt
-│   ├── openai/gpt-…         # LLM span — tokens, cache, cost
+│   ├── openai/gpt-…         # LLM span — tokens, cache reads and writes
 │   │   ├── bash: …          # TOOL span — command and result
 │   │   └── edit: …
 └── pi.turn
@@ -60,14 +60,15 @@ Run one prompt in pi and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|---|---|
-| Sessions | One trace per session; resumed and forked sessions are linked |
-| Turns | One span per prompt, marked when interrupted |
-| Model calls | Provider and model, prompt and response; errors and aborts marked |
-| Tokens | Input, output, cache read and write counts, and cost |
-| Tool calls | Tool name, arguments and result; failed tools marked |
-| Compaction | Each compaction as a span on the session |
+| Span | Created for | What it records |
+|---|---|---|
+| `pi.session` | Each pi session, as the trace's root | The session's last reply as output; resumed and forked sessions are linked to the session they came from |
+| `pi.turn` | Each prompt | The turn's prompt and reply; marked when interrupted |
+| LLM | Each model call, named after provider and model | Prompt and response, input and output tokens, cache reads and cache writes; errors and aborts are marked as errors |
+| Tool | Each tool call | Tool name, arguments and result; failed tools are marked as errors |
+| `pi.compaction` | Each context compaction | A span on the session |
+
+pi's own cost estimate for a call is kept as the span attribute `traceroot.pi.cost_total`. The cost traceroot shows comes from its own pricing table. Every span also records its start and end time, so the latency of each step shows in the trace.
 
 With content capture on, prompts and tool I/O are sent as they are. Nothing is redacted; set `TRACEROOT_CAPTURE_CONTENT=false` and `TRACEROOT_CAPTURE_TOOL_IO=false` to send metadata only. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
 
@@ -76,11 +77,44 @@ With content capture on, prompts and tool I/O are sent as they are. Nothing is r
 - The exporter ignores `HTTPS_PROXY`, so exports can fail on proxy-only networks.
 - If no trace arrives, run `/traceroot status` and set `TRACEROOT_PI_DEBUG=true` to log to stderr.
 
+## Troubleshooting
+
+### No traces at all
+
+Tracing is off until `TRACEROOT_ENABLED=true` is set, and the extension reads its settings when pi starts. Export `TRACEROOT_ENABLED` and `TRACEROOT_API_KEY` in the shell you start pi from, restart pi, then run `/traceroot status` to see whether tracing is on and where it sends.
+
+### Exports fail behind a proxy
+
+The exporter connects directly and doesn't use `HTTPS_PROXY` or `HTTP_PROXY`. When one of them is set, the extension warns at startup. On a network that only allows traffic through a proxy, exports fail; send to a [self-hosted](/developer/self-hosting) deployment you can reach directly instead.
+
+### The session trace looks unfinished
+
+`pi.session` is the root span and stays open while the session runs, so the trace shows as in progress until you quit pi or start a new session. Turns, model calls and tool calls appear as they finish; see [Live Tracing](/tracing/live-streaming).
+
 ## Run the example
 
 <Card title="traceroot-pi-extension" icon="github" href="https://github.com/traceroot-ai/traceroot-pi-extension">
   Source and full settings
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's pi CLI tracing based on OpenTelemetry?">
+    Yes. The extension runs inside pi and listens to its session, turn, model and tool events. It sends each one as an OpenTelemetry span over OTLP to traceroot, in batches. Tracing stays off until you set `TRACEROOT_ENABLED=true`, and `/traceroot disable` turns it off for the current session.
+  </Accordion>
+  <Accordion title="How is the token cost of pi sessions calculated?">
+    The extension records each model call's input, output, cache read and cache write tokens. traceroot matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) and multiplies uncached input, cache reads, cache writes and output by that model's rates. Models not in the table keep their token counts with no cost. pi's own estimate is kept separately as `traceroot.pi.cost_total`.
+  </Accordion>
+  <Accordion title="Can I trace pi CLI sessions on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [We trace pi. We also run on it.](https://traceroot.ai/blog/tracing-pi-agents)
+- [What is Pi? A minimal coding agent, explained](https://traceroot.ai/blog/2026-09-29-what-is-pi-coding-agent)
 
 ## Next steps
 
@@ -92,8 +126,3 @@ With content capture on, prompts and tool I/O are sent as they are. Nothing is r
     Control what leaves your machine.
   </Card>
 </CardGroup>
-
-## Related guides
-
-- [We trace pi. We also run on it.](https://traceroot.ai/blog/tracing-pi-agents)
-- [What is Pi? A minimal coding agent, explained](https://traceroot.ai/blog/2026-09-29-what-is-pi-coding-agent)
