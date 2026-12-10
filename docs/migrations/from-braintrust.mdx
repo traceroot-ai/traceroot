@@ -1,0 +1,289 @@
+---
+title: Migrate evals and traces from Braintrust
+sidebarTitle: From Braintrust
+description: Port Braintrust Eval() runs, scorers and datasets to traceroot evaluate() and versioned datasets, and swap logging calls for traceroot tracing.
+---
+
+This guide moves an application that uses the Braintrust SDK to traceroot. Most Braintrust code to port is evaluation code, and the shapes line up closely: a dataset of `input` and `expected`, a task, and scorers. It also covers swapping the logging calls, running both, and copying datasets.
+
+Logs and experiments you already recorded in Braintrust stay there. traceroot has no import for them, so your traceroot project starts with the traces and runs your application sends after the switch.
+
+## Concept mapping
+
+| Braintrust | traceroot | Notes |
+|------------|-----------|-------|
+| Project | [Project](/getting-started/concepts) | A traceroot API key belongs to one project, so the key decides where traces and evaluation runs go. There is no project name in code. |
+| Trace (root span in logs) | Trace | One request or agent run. |
+| Span | Span | `@observe` creates a span typed `agent`, `tool`, `llm` or `span`. |
+| Traces that belong to one conversation | [Session](/tracing/sessions) | Set `session_id` to group the traces of one conversation. |
+| Dataset and records | [Dataset](/evals/datasets) and cases | Both use `input`, `expected` and `metadata`. Each `push()` publishes an immutable version. |
+| `Eval()` and its experiment | `evaluate()` and its evaluation run | Each case runs as its own trace. `candidate_version` labels what you're testing, like an experiment name. |
+| Scorer | [Scorer](/evals/scorers) | A function of `input`, `output` and `expected` works in both, unchanged. |
+| Online scoring on logs | [Detector](/detectors/introduction) | A detector's model reads incoming traces and answers yes or no. Findings of the same problem group into a [signal](/signals/introduction). |
+
+## Port an eval
+
+Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot
+    ```
+  </Tab>
+</Tabs>
+
+```bash
+export TRACEROOT_API_KEY="your-api-key"
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin, e.g. http://localhost:8000
+```
+
+`evaluate()` reports with these, in place of `BRAINTRUST_API_KEY`. To try a run without reporting anywhere, pass `local=True`.
+
+### Before: Braintrust
+
+```python
+from braintrust import Eval, init_dataset
+
+def exact_match(input, output, expected):
+    return 1.0 if output == expected else 0.0
+
+Eval(
+    "Support agent",
+    data=init_dataset(project="Support agent", name="Support golden set"),
+    task=lambda input: answer_question(input["question"]),
+    scores=[exact_match],
+    experiment_name="gpt-4o-mini",
+)
+```
+
+### After: traceroot
+
+The scorer is the same function. The dataset comes from a traceroot `Dataset` (see [Move datasets](#move-datasets)), and the experiment name becomes `candidate_version`.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Dataset, evaluate
+
+    ds = Dataset.load("support-golden-set.jsonl")
+
+    def exact_match(input, output, expected):
+        return 1.0 if output == expected else 0.0
+
+    result = evaluate(
+        name="Support agent",
+        dataset=ds,
+        task=lambda input: answer_question(input["question"]),
+        scorers=[exact_match],
+        candidate_version="gpt-4o-mini",
+    )
+    print(result.summary())
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Dataset, evaluate, type ScorerContext } from "@traceroot-ai/traceroot";
+
+    const ds = Dataset.load("support-golden-set.jsonl");
+
+    function exactMatch({ output, expected }: ScorerContext) {
+      return output === expected ? 1 : 0;
+    }
+
+    const result = await evaluate({
+      name: "Support agent",
+      dataset: ds,
+      task: async (input: unknown) => answerQuestion((input as { question: string }).question),
+      scorers: [exactMatch],
+      candidateVersion: "gpt-4o-mini",
+    });
+    console.log(result.summary());
+    ```
+  </Tab>
+</Tabs>
+
+Runs with the same `name` (or `evaluation_key`) form one history, so compare `candidate_version` values the way you compared experiments. Set `evaluation_key` explicitly if you might rename the evaluation later.
+
+### Scorers
+
+- **Your own scorer functions** carry over as they are. traceroot calls a function that declares `input` or `output` with the fields it names, from `input`, `output`, `expected` and `metadata`.
+- **A numeric score with a pass mark**: wrap the function in [`Scorer.code`](/evals/scorers#adding-a-threshold) and set `threshold` and `direction`, so each score is marked passing or failing.
+- **Scorers from a library** return their own result type. Wrap them in a function that returns the number:
+
+  ```python
+  from autoevals import Levenshtein
+
+  def levenshtein(input, output, expected=None):
+      return Levenshtein()(output, expected).score
+  ```
+
+- **Model-graded scorers**: use [`Scorer.llm_judge`](/evals/scorers#llm-as-a-judge), with `{{input}}`, `{{output}}` and `{{expected}}` in the prompt.
+
+A scorer can return a boolean, a number, a `Score`, a list of `Score`s, or a `{metric: value}` map. See [Scorers](/evals/scorers#what-a-scorer-can-return).
+
+## Move datasets
+
+Read the records with `init_dataset`, add them to a traceroot `Dataset`, and publish it. Passing the Braintrust record id as the case `id` means re-running the script updates the same cases instead of adding new ones.
+
+```python
+from braintrust import init_dataset
+from traceroot import Dataset
+from traceroot.eval import PlatformDatasetSync
+
+source = init_dataset(project="Support agent", name="Support golden set")
+
+ds = Dataset("Support golden set", key="support-golden-set")
+for record in source:
+    ds.add(
+        record["input"],
+        expected=record.get("expected"),
+        metadata=record.get("metadata") or None,
+        id=record["id"],
+    )
+
+ds.save("support-golden-set.jsonl")  # a reviewable copy for your repository
+push = ds.push(PlatformDatasetSync(), on_existing=lambda info: True)
+print(push.status, push.version_number)
+```
+
+`init_dataset` creates a dataset when the name doesn't exist, so use the exact project and dataset names. Check the published dataset with the CLI:
+
+```bash
+traceroot datasets list --name "Support golden set"
+traceroot datasets versions list <dataset-id>
+```
+
+You don't have to push before running an eval. `evaluate()` publishes a local dataset as part of the run.
+
+## Swap logging for tracing
+
+### Before: Braintrust
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+    from braintrust import init_logger, traced, wrap_openai
+
+    logger = init_logger(project="Support agent")
+    client = wrap_openai(OpenAI())
+
+    @traced
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { initLogger, traced, wrapOpenAI } from "braintrust";
+
+    initLogger({ projectName: "Support agent" });
+    const client = wrapOpenAI(new OpenAI());
+
+    async function answerQuestion(question: string) {
+      return traced(
+        async () => {
+          const response = await client.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [{ role: "user", content: question }],
+          });
+          return response.choices[0].message.content;
+        },
+        { name: "answer_question" },
+      );
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### After: traceroot
+
+`wrap_openai` goes away. `initialize()` instruments the OpenAI client for the whole process, and `@observe` takes the place of `@traced`.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration, observe
+
+    client = OpenAI()
+
+    @observe(name="answer_question", type="agent")
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+
+    if __name__ == "__main__":
+        traceroot.initialize(integrations=[Integration.OPENAI])
+        print(answer_question("What is OpenTelemetry?"))
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { TraceRoot, observe } from "@traceroot-ai/traceroot";
+
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });
+    const client = new OpenAI();
+
+    async function answerQuestion(question: string) {
+      return observe({ name: "answer_question", type: "agent" }, async () => {
+        const response = await client.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: question }],
+        });
+        return response.choices[0].message.content;
+      });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+`span.log(...)` calls become `update_current_span(input=..., output=..., metadata=...)` in Python and `updateCurrentSpan({ ... })` in TypeScript. To group a conversation, wrap its turns in `using_attributes(session_id=..., user_id=...)`. See [Sessions](/tracing/sessions).
+
+## Run both during the transition
+
+The Braintrust logger sends spans through its own client, and traceroot sends spans over OpenTelemetry, so the two can run in the same process. Keep `init_logger` and `@traced`, add `traceroot.initialize(...)` at startup, and compare. If you send OpenTelemetry spans to Braintrust through a span processor on a global tracer provider instead, the traceroot Python SDK adds its own processor to that provider, so one set of spans reaches both.
+
+For evals, run `Eval()` and `evaluate()` over the same dataset and compare the scores before you retire the Braintrust script.
+
+In TypeScript, call `TraceRoot.initialize()` before any other OpenTelemetry SDK registers a tracer provider. If another provider registered first, traceroot logs an error at startup.
+
+## What's different
+
+- **Every eval case is a trace.** Open any case to see its span timeline, tokens and cost, with the same views you use for production traces. Detectors skip traces that come from evaluations.
+- **Datasets are authored in code.** You build, save and diff a dataset in your repository, and `push()` or `evaluate()` publishes an immutable version. An evaluation run records the version it used, and `pull_dataset_version()` brings that version back.
+- **Production checks are detectors.** A detector's model reads each sampled trace and records a finding when the problem is present. traceroot groups findings into signals and can run [root cause analysis](/detectors/introduction#root-cause-analysis) on them.
+- **Runs are readable from your terminal and coding agent.** `traceroot evals runs list` and `traceroot evals runs get` read runs, and the [MCP server](/mcp/get-started) reads datasets and evaluation runs. See [Evals from the terminal](/evals/cli).
+
+For a feature-level comparison, see [traceroot vs. Braintrust](https://traceroot.ai/blog/braintrust-alternatives). For plan limits, see [pricing](https://traceroot.ai/pricing).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can I import my Braintrust experiments and logs into traceroot?">
+    No. traceroot has no import for experiments or logs recorded by another tool, so that history stays in Braintrust. Datasets can move, because the Braintrust SDK reads the records and the traceroot SDK publishes them. To get comparable eval history, run `evaluate()` over the migrated dataset for the model or prompt versions you care about.
+  </Accordion>
+  <Accordion title="Do my Braintrust scorer functions need changes?">
+    Usually not. A function that takes `input`, `output` and `expected` and returns a number or boolean works as a traceroot scorer as written, and the metric takes the function's name. Scorers that return a library's own result object need a small wrapper that returns the number. Add `Scorer.code` with a `threshold` when you want each score marked passing or failing.
+  </Accordion>
+  <Accordion title="Does traceroot have a CLI for evals like bt eval?">
+    The traceroot CLI reads evaluations from the terminal: `traceroot datasets list`, `traceroot evals runs list` and `traceroot evals runs get` show datasets, runs, per-scorer means and per-case cost. You start a run from your own code by calling `evaluate()`, for example in a Python script or a test that your CI job runs.
+  </Accordion>
+</AccordionGroup>

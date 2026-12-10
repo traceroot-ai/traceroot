@@ -1,0 +1,251 @@
+---
+title: Migrate from LangSmith to traceroot
+sidebarTitle: From LangSmith
+description: Map LangSmith projects, runs, datasets and evaluators to traceroot, swap the SDK calls, and copy datasets over with the traceroot SDK.
+---
+
+This guide moves an application that uses the LangSmith SDK to traceroot. It covers how the concepts line up, which calls to swap, how to run both while you check the result, and how to copy datasets.
+
+Traces you already sent to LangSmith stay there. traceroot has no import for them, so your traceroot project starts with the traces your application sends after the switch.
+
+## Concept mapping
+
+| LangSmith | traceroot | Notes |
+|-----------|-----------|-------|
+| Project (tracing project) | [Project](/getting-started/concepts) | A traceroot API key belongs to one project, so the key decides where traces go. There is no project name in code. |
+| Root run | Trace | One request or agent run, from the first span to the last. |
+| Child run | Span | `@observe` creates a span, typed `agent`, `tool`, `llm` or `span`. |
+| Thread | [Session](/tracing/sessions) | Set `session_id` to group the traces of one conversation. |
+| Dataset and examples | [Dataset](/evals/datasets) and cases | A case has `input`, an optional `expected` and optional `metadata`. Each `push()` publishes an immutable version. |
+| Experiment | Evaluation run | `evaluate()` runs each case as its own trace and reports the run. |
+| Evaluator | [Scorer](/evals/scorers) | A function of `input`, `output`, `expected` and `metadata`, or an LLM-as-a-judge scorer. |
+| Evaluators applied to production runs | [Detector](/detectors/introduction) | A detector's model reads incoming traces and answers yes or no. Findings of the same problem group into a [signal](/signals/introduction). |
+
+## Swap the SDK
+
+Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot
+    ```
+  </Tab>
+</Tabs>
+
+```bash
+export TRACEROOT_API_KEY="your-api-key"
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin, e.g. http://localhost:8000
+```
+
+These replace `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT`.
+
+### Before: LangSmith
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+    from langsmith import traceable
+    from langsmith.wrappers import wrap_openai
+
+    client = wrap_openai(OpenAI())
+
+    @traceable(run_type="chain", name="answer_question")
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { traceable } from "langsmith/traceable";
+    import { wrapOpenAI } from "langsmith/wrappers";
+
+    const client = wrapOpenAI(new OpenAI());
+
+    const answerQuestion = traceable(
+      async (question: string) => {
+        const response = await client.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: question }],
+        });
+        return response.choices[0].message.content;
+      },
+      { name: "answer_question", run_type: "chain" },
+    );
+    ```
+  </Tab>
+</Tabs>
+
+### After: traceroot
+
+`wrap_openai` goes away. `initialize()` instruments the OpenAI client for the whole process, and `@observe` takes the place of `@traceable`.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration, observe
+
+    client = OpenAI()
+
+    @observe(name="answer_question", type="agent")
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+
+    if __name__ == "__main__":
+        traceroot.initialize(integrations=[Integration.OPENAI])
+        print(answer_question("What is OpenTelemetry?"))
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { TraceRoot, observe } from "@traceroot-ai/traceroot";
+
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });
+    const client = new OpenAI();
+
+    async function answerQuestion(question: string) {
+      return observe({ name: "answer_question", type: "agent" }, async () => {
+        const response = await client.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: question }],
+        });
+        return response.choices[0].message.content;
+      });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+LangChain and LangGraph applications don't need `@observe` on every node. Pass `Integration.LANGCHAIN` to `initialize()`, as the [LangChain integration](/integrations/langchain) shows.
+
+To group a conversation, wrap its turns in `using_attributes(session_id=..., user_id=...)` (Python) or `usingAttributes({ sessionId, userId }, ...)` (TypeScript). See [Sessions](/tracing/sessions) and [Users](/tracing/users).
+
+## Run both during the transition
+
+The LangSmith decorators and wrappers send runs through the LangSmith client, and traceroot sends spans over OpenTelemetry, so the two can run in the same process. Leave the LangSmith code in place, add `traceroot.initialize(...)` at startup, and compare the two views of the same requests. When the traceroot traces have what you need, remove `@traceable`, `wrap_openai` and the `LANGSMITH_*` variables.
+
+In TypeScript, call `TraceRoot.initialize()` before any other OpenTelemetry SDK registers a tracer provider. If another provider registered first, traceroot logs an error at startup.
+
+## Move datasets
+
+Read the examples with the LangSmith client, add them to a traceroot `Dataset`, and publish it. Passing the LangSmith example id as the case `id` means re-running the script updates the same cases instead of adding new ones.
+
+```python
+from langsmith import Client
+from traceroot import Dataset
+from traceroot.eval import PlatformDatasetSync
+
+langsmith = Client()
+
+ds = Dataset("Support golden set", key="support-golden-set")
+for example in langsmith.list_examples(dataset_name="Support golden set"):
+    ds.add(
+        example.inputs,
+        expected=example.outputs,
+        metadata=example.metadata or None,
+        id=str(example.id),
+    )
+
+ds.save("support-golden-set.jsonl")  # a reviewable copy for your repository
+push = ds.push(PlatformDatasetSync(), on_existing=lambda info: True)
+print(push.status, push.version_number)
+```
+
+`push()` publishes the cases as one immutable version. Check the result with the CLI:
+
+```bash
+traceroot datasets list --name "Support golden set"
+traceroot datasets versions list <dataset-id>
+```
+
+## Port an experiment
+
+A LangSmith target takes the example's `inputs`. An evaluator reads `inputs`, `outputs` and `reference_outputs`. In traceroot the task takes `input`, and a scorer reads `input`, `output` and `expected`.
+
+<Tabs>
+  <Tab title="LangSmith">
+    ```python
+    from langsmith import evaluate
+
+    def target(inputs: dict) -> dict:
+        return {"answer": answer_question(inputs["question"])}
+
+    def correct(inputs: dict, outputs: dict, reference_outputs: dict) -> bool:
+        return outputs["answer"] == reference_outputs["answer"]
+
+    evaluate(
+        target,
+        data="Support golden set",
+        evaluators=[correct],
+        experiment_prefix="gpt-4o-mini",
+    )
+    ```
+  </Tab>
+  <Tab title="traceroot">
+    ```python
+    from traceroot import Dataset, evaluate
+
+    ds = Dataset.load("support-golden-set.jsonl")
+
+    def task(input):
+        return {"answer": answer_question(input["question"])}
+
+    def correct(input, output, expected=None):
+        return expected is not None and output["answer"] == expected["answer"]
+
+    result = evaluate(
+        name="support-golden-set",
+        dataset=ds,
+        task=task,
+        scorers=[correct],
+        candidate_version="gpt-4o-mini",
+    )
+    print(result.summary())
+    ```
+  </Tab>
+</Tabs>
+
+`candidate_version` labels what you're testing, the way an experiment prefix does. Runs with the same `name` (or `evaluation_key`) form one history. For model-graded checks, use [`Scorer.llm_judge`](/evals/scorers#llm-as-a-judge).
+
+## What's different
+
+- **Instrumentation is OpenTelemetry.** The SDKs export OTLP spans, and framework support comes from the `Integration` list in Python and `instrumentModules` in TypeScript. See [Integrations](/integrations/overview).
+- **Production checks are detectors.** A detector's model reads each sampled trace and records a finding when the problem is present. traceroot groups findings into signals and can run [root cause analysis](/detectors/introduction#root-cause-analysis) on them.
+- **Datasets are versioned by publish.** Local edits never create versions. `push()` or `evaluate()` publishes one, and an evaluation run records the version it used.
+- **Every eval case is a trace.** Open any case to see its span timeline, tokens and cost. Detectors skip traces that come from evaluations.
+- **Traces are readable from your terminal and coding agent.** Use the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started).
+
+For a feature-level comparison, see [traceroot vs. LangSmith](https://traceroot.ai/blog/langsmith-alternatives). For plan limits, see [pricing](https://traceroot.ai/pricing).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can I import my existing LangSmith traces into traceroot?">
+    No. traceroot has no import for traces recorded by another tool, so historical runs stay in LangSmith. Your traceroot project starts with the traces your application sends after you add the traceroot SDK. If you need both histories for a while, run the two SDKs side by side during the transition and remove the LangSmith code once you no longer need its traces.
+  </Accordion>
+  <Accordion title="Do I need to rewrite my LangGraph agent?">
+    No. Pass `Integration.LANGCHAIN` to `traceroot.initialize()` and traceroot instruments LangChain chains and LangGraph workflows automatically. You only add `@observe` around your own functions that the integration doesn't cover, such as a custom tool or a top-level request handler. Remove the LangSmith tracer configuration once the traceroot traces show the same nodes.
+  </Accordion>
+  <Accordion title="Will my LangSmith evaluators work as traceroot scorers?">
+    The logic carries over, but the signature changes. A traceroot scorer is a function that takes `input`, `output`, `expected` and `metadata` by name and returns a boolean, a number, a `Score` or a map of metrics. Rename `inputs`, `outputs` and `reference_outputs` to those names. Return the value itself, because a `{"score": ...}` dictionary is read as a metric named `score`.
+  </Accordion>
+</AccordionGroup>
