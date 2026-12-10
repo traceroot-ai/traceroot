@@ -247,9 +247,10 @@ def _is_constant_bound(node: exp.Expression) -> bool:
 def _is_time_column(node: exp.Expression, column: str, aliases: set[str], qualified: bool) -> bool:
     """True if *node* is the bounding column for the table being rewritten.
 
-    *qualified* is set when the scope selects from more than one public table, in
-    which case a bare column reference is ambiguous and is refused rather than
-    guessed at. Guessing wrong here would bound one view by the other's predicate.
+    *qualified* is set when the scope selects from more than one public table, or
+    when *column* is shadowed by a ``SELECT``/``WITH`` alias in the query. In
+    either case a bare column reference is ambiguous or resolves to the alias
+    in ClickHouse, so only a table-qualified reference is matched.
     """
     if not isinstance(node, exp.Column) or node.name.lower() != column:
         return False
@@ -524,10 +525,12 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
         return bounds
 
     # ClickHouse resolves a bare name to an alias before a column of that name, so
-    # in a query that uses `trace_id` as an alias, a bare `trace_id` in a WHERE
-    # clause may not be the column, and hoisting its literal would drop rows the
-    # query returns. Such a query hoists no trace IDs at all, which costs it only
-    # the pruning.
+    # in a query that uses `trace_id`, `span_start_time`, or `trace_start_time`
+    # as an alias, a bare reference in a WHERE clause may not be the column, and
+    # hoisting its literal would narrow the view's window or trace list and drop
+    # rows the query returns. A bare time reference is ignored when shadowed (a
+    # table-qualified one like `spans.span_start_time` still resolves to the
+    # column), and a shadowed trace ID hoists no trace IDs at all.
     aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
 
     for scope in root.traverse():
@@ -561,7 +564,9 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
-            start, end = _extract_time_bounds(where, column, aliases, qualified)
+            start, end = _extract_time_bounds(
+                where, column, aliases, qualified or column in aliased
+            )
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
             if alone and trace_column is not None and trace_column not in aliased:

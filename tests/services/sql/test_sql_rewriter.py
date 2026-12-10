@@ -1044,6 +1044,88 @@ class TestTimeRange:
         assert "GREATEST(" in call.upper()
         assert call.upper().count("TOTIMEZONE(") >= 2
 
+    @pytest.mark.parametrize(
+        "view,sql",
+        [
+            (
+                "spans_public_v1",
+                "SELECT toDate(span_start_time) AS span_start_time, count() AS spans"
+                " FROM spans WHERE span_start_time = '2026-01-01' GROUP BY span_start_time",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT toDate(span_start_time) AS span_start_time FROM spans"
+                " WHERE span_start_time BETWEEN '2026-01-01' AND '2026-01-02'",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT toDate(span_start_time) AS span_start_time FROM spans"
+                " WHERE span_start_time < '2026-01-02'",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT toDate(span_start_time) AS span_start_time FROM spans"
+                " WHERE span_start_time <= '2026-01-01'",
+            ),
+            (
+                "spans_public_v1",
+                "WITH toDate(span_start_time) AS span_start_time"
+                " SELECT count() FROM spans WHERE span_start_time = '2026-01-01'",
+            ),
+            (
+                "traces_public_v1",
+                "SELECT toDate(trace_start_time) AS trace_start_time, count()"
+                " FROM traces WHERE trace_start_time = '2026-01-01' GROUP BY trace_start_time",
+            ),
+        ],
+        ids=["=", "BETWEEN", "<", "<=", "WITH alias", "traces.trace_start_time"],
+    )
+    def test_shadowed_time_alias_leaves_view_window_open(self, view: str, sql: str) -> None:
+        # ClickHouse resolves a bare name in WHERE to a SELECT/WITH alias
+        # before the table column, so a bare filter on the alias must not
+        # narrow the view's time bounds and drop rows.
+        rendered, _ = scope_and_render(sql, PID)
+        call = _view_call(rendered, view)
+        assert (
+            f"start_time = toTimeZone(toDateTime64('{rewriter_mod._OPEN_START}', 3), timezone())"
+            in call
+        )
+        assert (
+            f"end_time = toTimeZone(toDateTime64('{rewriter_mod._OPEN_END}', 3), timezone())"
+            in call
+        )
+
+    @pytest.mark.parametrize(
+        "view,sql",
+        [
+            (
+                "spans_public_v1",
+                "SELECT toDate(spans.span_start_time) AS span_start_time, count()"
+                " FROM spans WHERE spans.span_start_time >= '2026-01-01'"
+                " AND span_start_time = '2026-01-01' GROUP BY span_start_time",
+            ),
+            (
+                "traces_public_v1",
+                "SELECT toDate(traces.trace_start_time) AS trace_start_time, count()"
+                " FROM traces WHERE traces.trace_start_time >= '2026-01-01'"
+                " AND trace_start_time = '2026-01-01' GROUP BY trace_start_time",
+            ),
+        ],
+        ids=["spans", "traces"],
+    )
+    def test_table_qualified_time_column_still_narrows_when_aliased(
+        self, view: str, sql: str
+    ) -> None:
+        # Table-qualified references still resolve to the table column even
+        # when the bare column name is shadowed by an alias.
+        rendered, _ = scope_and_render(sql, PID)
+        call = _view_call(rendered, view)
+        assert "start_time = toTimeZone(toDateTime64('2026-01-01', 3), timezone())" in call
+        assert (
+            f"end_time = toTimeZone(toDateTime64('{rewriter_mod._OPEN_END}', 3), timezone())"
+            in call
+        )
+
 
 # ---------------------------------------------------------------------------
 # Layer 3 on the view call's arguments. Each test breaks the rewrite in one way
