@@ -730,6 +730,80 @@ class TestTimeRange:
         assert "'1900-01-01 00:00:00.000'" in call
         assert "'2299-12-31 23:59:59.999'" in call
 
+    @pytest.mark.parametrize(
+        "predicate",
+        [
+            "span_start_time = '2026-09-01'",
+            "span_start_time BETWEEN '2026-09-01' AND '2026-09-02'",
+            "span_start_time < '2026-09-02'",
+            "span_start_time <= '2026-09-02'",
+        ],
+        ids=["equality", "between", "less than", "less than or equal"],
+    )
+    def test_bare_time_alias_predicates_do_not_narrow_the_view(self, predicate: str) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT toDate(span_start_time) AS span_start_time FROM spans WHERE " + predicate,
+            PID,
+        )
+        call = _view_call(rendered, "spans_public_v1")
+        assert "'1900-01-01 00:00:00.000'" in call
+        assert "'2299-12-31 23:59:59.999'" in call
+        assert "'2026-09-01'" not in call and "'2026-09-02'" not in call
+
+    def test_scalar_with_time_alias_does_not_narrow_the_view(self) -> None:
+        rendered, _ = scope_and_render(
+            "WITH '2026-09-01' AS span_start_time "
+            "SELECT count() FROM spans WHERE span_start_time = '2026-09-01'",
+            PID,
+        )
+        call = _view_call(rendered, "spans_public_v1")
+        assert "'1900-01-01 00:00:00.000'" in call
+        assert "'2299-12-31 23:59:59.999'" in call
+        assert "'2026-09-01'" not in call
+
+    def test_trace_time_alias_does_not_narrow_traces_view(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT toDate(trace_start_time) AS trace_start_time FROM traces "
+            "WHERE trace_start_time = '2026-09-01'",
+            PID,
+        )
+        call = _view_call(rendered, "traces_public_v1")
+        assert "'1900-01-01 00:00:00.000'" in call
+        assert "'2299-12-31 23:59:59.999'" in call
+        assert "'2026-09-01'" not in call
+
+    def test_shadowed_time_alias_under_or_does_not_raise(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT toDate(span_start_time) AS span_start_time FROM spans "
+            "WHERE span_start_time = '2026-09-01' OR name = 'x'",
+            PID,
+        )
+        call = _view_call(rendered, "spans_public_v1")
+        assert "'1900-01-01 00:00:00.000'" in call
+        assert "'2299-12-31 23:59:59.999'" in call
+
+    def test_qualified_time_column_still_bounds_when_name_is_aliased(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT toDate(span_start_time) AS span_start_time FROM spans "
+            "WHERE spans.span_start_time >= '2026-09-01'",
+            PID,
+        )
+        call = _view_call(rendered, "spans_public_v1")
+        assert "start_time = toTimeZone(toDateTime64('2026-09-01', 3), timezone())" in call
+        assert "'2299-12-31 23:59:59.999'" in call
+
+    def test_non_aliased_time_column_still_bounds(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT count() FROM spans WHERE span_start_time = '2026-09-01'",
+            PID,
+        )
+        call = _view_call(rendered, "spans_public_v1")
+        assert "start_time = toTimeZone(toDateTime64('2026-09-01', 3), timezone())" in call
+        assert (
+            "end_time = toTimeZone(toDateTime64('2026-09-01' + toIntervalMillisecond(1), 3), "
+            "timezone())"
+        ) in call
+
     def test_half_open_predicate_is_passed_through_exactly(self) -> None:
         rendered, _ = scope_and_render(
             "SELECT count() FROM spans WHERE span_start_time >= '2026-09-01'"
