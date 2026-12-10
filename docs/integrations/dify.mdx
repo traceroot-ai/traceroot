@@ -31,7 +31,7 @@ This page was tested with Dify 1.20.0 running from its Docker Compose files.
     ENABLE_OTEL=true
     OTLP_TRACE_ENDPOINT=https://app.traceroot.ai/api/v1/public/traces
     OTEL_EXPORTER_OTLP_PROTOCOL=http
-    OTLP_API_KEY=<your traceroot API key>
+    OTLP_API_KEY=your-traceroot-api-key
     OTEL_SAMPLING_RATE=1.0
     ```
 
@@ -102,7 +102,7 @@ Dify also offers an OpenTelemetry provider per app, under the app's monitoring s
 
 ### Ingestion returns 402
 
-The workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing), or lower `OTEL_SAMPLING_RATE` before you resume.
+The workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing). traceroot checks usage hourly, so after an upgrade ingestion resumes at the next check. Lowering `OTEL_SAMPLING_RATE` reduces what Dify sends from then on.
 
 ## FAQ
 
