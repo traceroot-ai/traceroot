@@ -19,6 +19,7 @@ vi.mock("next/server", () => ({
   NextRequest: class {},
 }));
 
+vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
   const { fakePrisma } = await import("@/lib/eval/__tests__/fake-prisma");
@@ -41,14 +42,20 @@ const OTHER_PROJECT = "proj_2";
 
 function req(body: unknown, key = API_KEY) {
   return {
-    headers: new Headers({ authorization: `Bearer ${key}` }),
+    headers: new Headers({
+      authorization: `Bearer ${key}`,
+      "X-Internal-Secret": process.env.INTERNAL_API_SECRET!,
+    }),
     url: "https://x/api/public/datasets",
     json: async () => body,
   } as unknown as Request;
 }
 function getReq(query = "", key = API_KEY) {
   return {
-    headers: new Headers({ authorization: `Bearer ${key}` }),
+    headers: new Headers({
+      authorization: `Bearer ${key}`,
+      "X-Internal-Secret": process.env.INTERNAL_API_SECRET!,
+    }),
     url: `https://x/api/public/datasets${query}`,
   } as unknown as Request;
 }
@@ -63,18 +70,35 @@ const resultParams = (runId: string, testCaseId: string) => ({
 
 beforeEach(() => {
   fakePrisma.reset();
+  // Shaped as `resolveApiKeyProject` reads a key: the joined project carries the
+  // name and workspace the Bearer public API reports back, and `scope` is the
+  // narrow one an SDK credential actually has.
   fakePrisma.accessKey.rows.push(
     {
+      id: "ak_1",
       secretHash: hashApiKey(API_KEY),
       projectId: PROJECT_ID,
+      scope: "ingest",
       expireTime: null,
-      project: { deleteTime: null },
+      project: {
+        id: PROJECT_ID,
+        name: PROJECT_ID,
+        deleteTime: null,
+        workspace: { id: "ws_1" },
+      },
     },
     {
+      id: "ak_2",
       secretHash: hashApiKey(OTHER_KEY),
       projectId: OTHER_PROJECT,
+      scope: "ingest",
       expireTime: null,
-      project: { deleteTime: null },
+      project: {
+        id: OTHER_PROJECT,
+        name: OTHER_PROJECT,
+        deleteTime: null,
+        workspace: { id: "ws_2" },
+      },
     },
   );
 });
@@ -402,6 +426,8 @@ describe("A3: patch dataset metadata", () => {
 
 describe("B3: additive scores", () => {
   beforeEach(() => {
+    // The result's run, as its foreign key requires: the scores route reads its status.
+    fakePrisma.evaluationRun.rows.push({ id: "run1", projectId: PROJECT_ID, status: "running" });
     fakePrisma.evaluationResult.rows.push({
       id: "res1",
       runId: "run1",
@@ -468,20 +494,21 @@ describe("B2: /complete is replay-safe and terminal", () => {
     expect(afterFirst.completedAt).toBeInstanceOf(Date);
     const firstCompletedAt = afterFirst.completedAt as Date;
 
-    // A retried/corrected completion is accepted — the SDK completing with final
-    // counts a second time is the normal retry shape — but must not re-stamp the
-    // finish time.
+    // A retried completion is accepted — the SDK completing a second time is the
+    // normal retry shape — as a replay: it keeps the status the run finished with
+    // and must not re-stamp the finish time.
     const replay = await complete({ status: "failed" });
     expect(replay.status).toBe(200);
+    expect((await readJson(replay)).status).toBe("completed");
     const afterReplay = fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!;
-    expect(afterReplay.status).toBe("failed");
+    expect(afterReplay.status).toBe("completed");
     expect(afterReplay.completedAt).toEqual(firstCompletedAt);
 
     // A finished run can never be walked back to "running".
     const reopen = await complete({ status: "running" });
     expect(reopen.status).toBe(409);
     expect((await readJson(reopen)).error as string).toContain("cannot be reopened");
-    expect(fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!.status).toBe("failed");
+    expect(fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!.status).toBe("completed");
   });
 });
 

@@ -1,5 +1,5 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
-import { lockSignalPartition } from "@traceroot/core/signals";
+import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
@@ -10,6 +10,7 @@ import {
   digestHeadline,
 } from "./digest-render.js";
 import { signalsAvailable } from "./config.js";
+import { deliverSignalWebhook } from "./webhook.js";
 
 /** The project's notification window in ms (its alert window setting). */
 async function projectWindowMs(
@@ -140,6 +141,7 @@ type DigestDb = Pick<
   | "$executeRaw"
   | "$transaction"
   | "detector"
+  | "loop"
   | "signal"
   | "signalHit"
   | "detectorAlertConfig"
@@ -159,13 +161,26 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
       AND (notified_reopen_seq IS DISTINCT FROM reopen_seq OR hit_count <> notified_hit_count)
     ORDER BY create_time
     LIMIT 1000`;
-  const detectors = await db.detector.findMany({
-    where: { id: { in: [...new Set(signals.map((s) => s.detectorId))] } },
-    select: { id: true, name: true, enableSignals: true },
-  });
+  const detectorIds = [...new Set(signals.map((s) => s.detectorId))];
+  const [detectors, sources] = await Promise.all([
+    db.detector.findMany({
+      where: { id: { in: detectorIds } },
+      select: { id: true, name: true, enableSignals: true },
+    }),
+    Promise.all(detectorIds.map((id) => readSignalSource(db, id))),
+  ]);
+  const sourceById = new Map(detectorIds.map((id, i) => [id, sources[i].source]));
+  // Named as the signal page names the source: a Loop's signals by their Loop.
+  const sourceName = (detectorId: string, name: string) => {
+    const source = sourceById.get(detectorId);
+    if (source?.kind === "loop") return `Found by loop ${source.loopName}`;
+    return source?.kind === "deleted_loop" ? "Found by a deleted loop" : name;
+  };
   const grouping = signalsAvailable();
   const groupingDetectors = new Map(
-    detectors.filter((d) => d.enableSignals && grouping).map((d) => [d.id, d.name]),
+    detectors
+      .filter((d) => d.enableSignals && grouping)
+      .map((d) => [d.id, sourceName(d.id, d.name)]),
   );
   return { signals, groupingDetectors };
 }
@@ -203,9 +218,11 @@ export async function recordDigest(db: DigestDb, plan: DigestPlan, sentAt: Date)
         WHERE id = ${c.id}`;
     }
     const affected = [...new Set([...ids, ...owners.map((h) => h.signalId)])];
+    // Counted down from hit_count, which still includes hits trace_ttl_days has
+    // deleted: every hit not still waiting to be reported counts as reported.
     await tx.$executeRaw`
-      UPDATE signals SET notified_hit_count = (
-        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NOT NULL
+      UPDATE signals SET notified_hit_count = signals.hit_count - (
+        SELECT count(*) FROM signal_hits h WHERE h.signal_id = signals.id AND h.reported_at IS NULL
       ) WHERE id = ANY(${affected})`;
   });
 }
@@ -237,7 +254,7 @@ export async function sweepSignalDigests(
 
 /**
  * Build and send the project's signal digest, then record what it reported.
- * A project with no alert channels still records its changes as reported, so
+ * A project with no alert channels (no Slack, email or enabled webhook) still records its changes as reported, so
  * configuring a channel later does not flood it with old announcements. When
  * every send fails, nothing is recorded and the sweeper sends the digest again.
  */
@@ -249,6 +266,7 @@ export async function flushSignalDigest(
   const input = await loadDigestInput(db, projectId);
   if (input.signals.length === 0) return null;
   const plan = planSignalDigest(input);
+  let webhook: { url: string; encryptedSecret: string } | null = null;
   if (plan.items.length > 0) {
     const recipients = await resolveRecipients(projectId);
     if (!recipients) {
@@ -291,6 +309,9 @@ export async function flushSignalDigest(
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
       }
+      // The webhook is sent after the digest is recorded, below: a retry of a
+      // failed Slack or email send, or a failed record, then never repeats it.
+      webhook = recipients.webhook;
       console.log(
         `[Digest] sent signals project=${projectId} ` +
           SECTION_KINDS.map((k) => `${k}=${plan.items.filter((i) => i.kind === k).length}`).join(
@@ -300,6 +321,14 @@ export async function flushSignalDigest(
     }
   }
   await recordDigest(db, plan, new Date(now));
+  // Its outcome never changes what was recorded; a failure is only logged (no retry).
+  if (webhook) {
+    try {
+      await deliverSignalWebhook({ projectId, webhook, items: plan.items });
+    } catch {
+      console.error(`[Digest] signals webhook failed project=${projectId} reason=unexpected-error`);
+    }
+  }
   return plan;
 }
 

@@ -16,8 +16,12 @@ Public interface
     Literal-fallback guard — accepts only alphanumerics plus ``_``, ``:``,
     ``.``, and ``-``.
 
-``scope_and_render(sql, project_id) -> (str, dict[str, str])``
-    Validate → rewrite → verify → render.
+``scope_and_render(sql, project_id, retention_floor=None) -> (str, dict[str, str])``
+    Validate → rewrite → verify → render.  Every injected curated-view call
+    carries ``project_id``, ``start_time`` and ``end_time``, and a spans view
+    call also carries ``trace_ids``.  When *retention_floor* is given,
+    every injected curated-view call's ``start_time`` is raised to at least
+    that UTC instant, and Layer-3 verification refuses any call without it.
 
 Sqlglot empirical findings (confirmed by probing before implementation)
 -----------------------------------------------------------------------
@@ -43,6 +47,7 @@ dependency, no I/O, no side effects.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
 from sqlglot.optimizer.scope import build_scope
@@ -78,15 +83,29 @@ PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_:.\-]+$")
 #: the blocked-function re-scan.
 _VIEW_NAMES: frozenset[str] = frozenset(v.lower() for v in TABLE_VIEW_MAP.values())
 
-#: The arguments every injected view call carries, each exactly once. Layer 3
-#: refuses a call with any other set: a missing bound fails at execution with
-#: Code 456, and an extra or repeated argument means the rewrite went wrong.
-_VIEW_ARGUMENTS: frozenset[str] = frozenset({"project_id", "start_time", "end_time"})
+#: The arguments each injected view call carries, each exactly once, by view.
+#: Layer 3 refuses a call with any other set: a missing argument fails at
+#: execution with Code 456, and an extra or repeated argument means the rewrite
+#: went wrong. ClickHouse ignores an argument a view does not declare, so only
+#: this check notices ``trace_ids`` on a traces call.
+_VIEW_ARGUMENTS: dict[str, frozenset[str]] = {
+    TABLE_VIEW_MAP["spans"]: frozenset({"project_id", "start_time", "end_time", "trace_ids"}),
+    TABLE_VIEW_MAP["traces"]: frozenset({"project_id", "start_time", "end_time"}),
+}
 
 #: The column each curated view bounds its scan on. The views declare
 #: ``start_time`` inclusive and ``end_time`` exclusive, applied INSIDE the dedup
 #: subquery, so the bounds we pass decide which rows reach the dedup at all.
 _TIME_COLUMN: dict[str, str] = {"spans": "span_start_time", "traces": "trace_start_time"}
+
+#: The column a view narrows its scan to when handed ``trace_ids``, applied
+#: inside the dedup subquery like the time bounds. Only the spans view declares
+#: the argument: its sort key is ``(project_id, trace_id, …)``, so a list of
+#: trace IDs lets the primary key skip every other trace.
+_TRACE_ID_COLUMN: dict[str, str] = {"spans": "trace_id"}
+
+#: What one table reference is handed: its start, its end and its trace IDs.
+_Bounds = tuple[exp.Expression, exp.Expression, list[exp.Literal]]
 
 #: Passed when the caller's query carries no bound we can express exactly. These
 #: must sit outside the STORABLE range, not merely outside the plausible one: a
@@ -155,6 +174,55 @@ def _open(value: str) -> exp.Expression:
     return _as_bound(exp.Literal.string(value))
 
 
+def _floor_bound(floor: datetime) -> exp.Expression:
+    """Build the normalised UTC bound node for a plan's *retention_floor*.
+
+    Aware datetimes are converted to naive UTC first.  Sub-millisecond digits
+    are rounded up to the next whole millisecond so no row earlier than the
+    cutoff can ever be admitted, and ``'UTC'`` is passed explicitly because a
+    bare string literal would be parsed in the ClickHouse server's timezone.
+    """
+    if floor.tzinfo is not None and floor.utcoffset() is not None:
+        floor = floor.astimezone(UTC).replace(tzinfo=None)
+    sub_ms = floor.microsecond % 1000
+    if sub_ms:
+        floor = floor + timedelta(microseconds=1000 - sub_ms)
+    # This timestamp literal is server-computed and digit-only, so it is not an
+    # injection surface.
+    literal = f"{floor.strftime('%Y-%m-%d %H:%M:%S')}.{floor.microsecond // 1000:03d}"
+    return _as_bound(
+        exp.Anonymous(
+            this="toDateTime64",
+            expressions=[
+                exp.Literal.string(literal),
+                exp.Literal.number(3),
+                exp.Literal.string("UTC"),
+            ],
+        )
+    )
+
+
+def _floored(start: exp.Expression, floor_node: exp.Expression) -> exp.Expression:
+    """Raise *start* to at least *floor_node*, keeping the bound flat.
+
+    The open sentinel carries no caller constraint, so it is replaced outright.
+    Multiple caller lower bounds are flattened into a single ``greatest`` call
+    rather than nested, because Layer-3 verification only accepts one level of
+    ``greatest`` over normalised bounds.
+    """
+    if start == _open(_OPEN_START):
+        return floor_node.copy()
+    if _call_name(start) == "greatest":
+        return exp.Anonymous(
+            this="greatest",
+            expressions=[*(bound.copy() for bound in start.expressions), floor_node.copy()],
+        )
+    return exp.Anonymous(
+        this="greatest",
+        expressions=[start.copy(), floor_node.copy()],
+    )
+
+
 def _is_constant_bound(node: exp.Expression) -> bool:
     """True if *node* can legally be a view argument.
 
@@ -206,6 +274,63 @@ def _narrowest(bounds: list[exp.Expression], func: str) -> exp.Expression | None
     return exp.Anonymous(this=func, expressions=[b.copy() for b in bounds])
 
 
+def _closed_range(
+    column_node: exp.Expression, low: exp.Expression, high: exp.Expression
+) -> exp.Expression:
+    """``column_node >= low AND column_node <= high``, every part a fresh copy."""
+    return exp.And(
+        this=exp.GTE(this=column_node.copy(), expression=low.copy()),
+        expression=exp.LTE(this=column_node.copy(), expression=high.copy()),
+    )
+
+
+def _desugar_equivalents(
+    where: exp.Expression, column: str, aliases: set[str], qualified: bool
+) -> exp.Expression:
+    """Expand ``BETWEEN`` and ``=`` on the time column into the pair of
+    comparisons each one means, on a copy of *where*.
+
+    Both are spellings of a window the extraction below already reads, so this
+    changes which queries are refused and nothing about the window a query that
+    already ran receives. ``BETWEEN x AND y`` is inclusive on both sides, and
+    ``col = x`` is the window that starts and ends at ``x``.
+
+    The column node is copied into each half rather than shared between them.
+    Sharing it would give the two comparisons one identity, and the re-walk below
+    refuses on identity, so a consumed lower bound would be counted as covering
+    an upper bound that was never mapped: ``BETWEEN '2026-09-01' AND
+    span_end_time`` would run with its end left open, which is exactly the
+    widening this module refuses everywhere else.
+
+    ``!=`` is deliberately absent. It excludes an instant rather than bounding
+    one, so there is no window to hand the view and it stays refused.
+
+    Nothing under a ``NOT`` is expanded. A negated predicate names the interval
+    the caller excluded, which is no window to hand the view, so those queries
+    stay refused.
+    """
+
+    def expand(node: exp.Expression) -> exp.Expression:
+        # The whole ancestor chain is checked rather than the parent alone.
+        # ``col NOT BETWEEN x AND y`` parses as ``Not(this=Between(...))``, but a
+        # ``NOT`` further out leaves ``AND`` directly above the node, as in
+        # ``NOT (name = 'x' AND col BETWEEN x AND y)``. The transform runs on a
+        # copy of the WHERE clause, so the chain ends at that clause. The re-walk
+        # below refuses both shapes today; this keeps them refused if the
+        # extraction ever learns to descend into ``Not``.
+        if node.find_ancestor(exp.Not) is not None:
+            return node
+        if isinstance(node, exp.Between) and _is_time_column(node.this, column, aliases, qualified):
+            return _closed_range(node.this, node.args["low"], node.args["high"])
+        if isinstance(node, exp.EQ):
+            for time_side, value in ((node.this, node.expression), (node.expression, node.this)):
+                if _is_time_column(time_side, column, aliases, qualified):
+                    return _closed_range(time_side, value, value)
+        return node
+
+    return where.transform(expand)
+
+
 def _extract_time_bounds(
     where: exp.Expression | None, column: str, aliases: set[str], qualified: bool
 ) -> tuple[exp.Expression | None, exp.Expression | None]:
@@ -222,6 +347,9 @@ def _extract_time_bounds(
     All four comparisons map onto the view's parameters. ``>=`` and ``<`` match
     them directly; ``>`` and ``<=`` are shifted by one millisecond, which is exact
     at any precision and needs no literal parsing. See ``_next_millisecond``.
+    ``BETWEEN`` and ``=`` are expanded into those comparisons first, on a copy,
+    so they reach the view as the window they already described. See
+    ``_desugar_equivalents``.
 
     Reading them as no bound instead is not the neutral choice it looks like, and
     that is the whole reason they are mapped. A side left open while the other is
@@ -237,6 +365,8 @@ def _extract_time_bounds(
     """
     if where is None:
         return None, None
+
+    where = _desugar_equivalents(where, column, aliases, qualified)
 
     starts: list[exp.Expression] = []
     ends: list[exp.Expression] = []
@@ -301,21 +431,86 @@ def _extract_time_bounds(
     # hazard described above, and it is silent: the row is simply absent, and
     # measured on staging a window spelled with toDateTime() around the column
     # returned nothing where the same window compared directly returned a row.
-    # Refusing costs a caller one rewrite and says what to write instead.
+    # Refusing costs a caller one rewrite and says what to write instead. The
+    # message names the rule this loop enforces rather than the mistake it would
+    # otherwise have to guess at.
     for node in where.walk():
         if _is_time_column(node, column, aliases, qualified) and id(node) not in consumed:
             raise SqlValidationError(
-                "Query filters on a time column in a form that cannot be scoped. "
-                "Compare the column directly, as in "
-                "`span_start_time >= X AND span_start_time < Y`, rather than wrapping "
-                "it in a function or placing it under OR."
+                "Query filters on a time column in a form that cannot be scoped. A filter "
+                f"on `{column}` has to compare it directly against a constant, using `>=`, "
+                "`>`, `<`, `<=`, `=` or `BETWEEN`, and has to be joined to the rest of the "
+                f"WHERE clause by AND, as in `{column} >= X AND {column} < Y`."
             )
 
     return _narrowest(starts, "greatest"), _narrowest(ends, "least")
 
 
-def _bounds_by_table(tree: exp.Expression) -> dict[int, tuple[exp.Expression, exp.Expression]]:
-    """Map each public table node to the window of the scope that owns it.
+def _extract_trace_ids(
+    where: exp.Expression | None, column: str, aliases: set[str], qualified: bool
+) -> list[exp.Literal]:
+    """Read the trace IDs one scope's WHERE clause restricts the spans table to.
+
+    The view applies them inside its dedup. That is exact because the dedup key
+    contains ``trace_id``: every version of a span shares its trace, so leaving
+    other traces out first cannot change which version wins.
+
+    Only top-level ``AND`` conjuncts are read, in two shapes: the column compared
+    with ``=`` to a string literal, either way round, and the column ``IN`` a
+    plain list of string literals. The column is matched by ``_is_time_column``,
+    and only in a scope whose one source is the spans table. Anything else,
+    such as a predicate under ``OR`` or ``NOT``, ``!=``, ``NOT IN``, a subquery,
+    a parameter or a function around the column, yields nothing. Unlike a time
+    filter the rewriter cannot read, that is not refused: the view then reads
+    every trace, as it did before it took the argument, and the caller's
+    predicate, which stays in the WHERE clause, filters the same rows as before.
+
+    Each recognised conjunct alone is exact, since the caller's WHERE clause still
+    applies all of them, so the one naming the fewest traces is used. Its values
+    keep their order and lose their repeats.
+    """
+    if where is None:
+        return []
+
+    candidates: list[list[exp.Literal]] = []
+
+    def values(node: exp.Expression) -> list[exp.Expression] | None:
+        if isinstance(node, exp.EQ):
+            for side, value in ((node.this, node.expression), (node.expression, node.this)):
+                if _is_time_column(side, column, aliases, qualified):
+                    return [value]
+        # A plain list only: not GLOBAL IN, and not IN a subquery, UNNEST or function.
+        if (
+            isinstance(node, exp.In)
+            and _is_time_column(node.this, column, aliases, qualified)
+            and not any(
+                value for key, value in node.args.items() if key not in ("this", "expressions")
+            )
+        ):
+            return node.expressions
+        return None
+
+    def visit(node: exp.Expression) -> None:
+        if isinstance(node, exp.And):
+            visit(node.this)
+            visit(node.expression)
+            return
+        if isinstance(node, exp.Paren):
+            visit(node.this)
+            return
+        found = values(node) or []
+        literals = [value for value in found if isinstance(value, exp.Literal) and value.is_string]
+        if found and len(literals) == len(found):
+            # Keyed by value: repeats collapse, first-seen order is kept.
+            candidates.append(list({literal.this: literal for literal in literals}.values()))
+
+    visit(where)
+    return min(candidates, key=len, default=[])
+
+
+def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
+    """Map each public table node to the bounds of the scope that owns it: its
+    time window and, for the spans table, the trace IDs it is filtered on.
 
     Extraction is per scope, never a query-wide walk. A global walk lets a
     subquery's predicate bound the outer view call: in
@@ -323,15 +518,34 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, tuple[exp.Expression, ex
     the outer call would be bounded at 1999, which is still tenant-scoped but
     defeats the pruning the bounds exist to provide.
     """
-    bounds: dict[int, tuple[exp.Expression, exp.Expression]] = {}
+    bounds: dict[int, _Bounds] = {}
     root = build_scope(tree)
     if root is None:
         return bounds
+
+    # ClickHouse resolves a bare name to an alias before a column of that name, so
+    # in a query that uses `trace_id` as an alias, a bare `trace_id` in a WHERE
+    # clause may not be the column, and hoisting its literal would drop rows the
+    # query returns. Such a query hoists no trace IDs at all, which costs it only
+    # the pruning.
+    aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
 
     for scope in root.traverse():
         select = scope.expression
         where_arg = select.args.get("where") if isinstance(select, exp.Expression) else None
         where = where_arg.this if isinstance(where_arg, exp.Where) else None
+        # Trace IDs are read only in a scope whose one source is the spans table,
+        # with no join of any kind (comma joins, ARRAY JOIN and a bracketed join
+        # inside FROM included). `references` counts the tables inside brackets
+        # too, where `selected_sources` raises if a name repeats. Beside a
+        # second source a hoist can change the answer: the qualifier `spans.`
+        # matches both sides of an aliased self-join here but only one in
+        # ClickHouse, a bare name both sides carry is read from the left table,
+        # and narrowing the null-supplying side of an outer join, or the side an
+        # ANY, ASOF or SEMI join picks its match from, changes which rows match.
+        # A join reads every trace, as it did before.
+        joins = select.args.get("joins") if isinstance(select, exp.Expression) else None
+        alone = not joins and len(scope.references) == 1
 
         public = [
             (name, source)
@@ -348,9 +562,14 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, tuple[exp.Expression, ex
             if source.alias:
                 aliases.add(source.alias.lower())
             start, end = _extract_time_bounds(where, column, aliases, qualified)
+            trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
+            trace_ids: list[exp.Literal] = []
+            if alone and trace_column is not None and trace_column not in aliased:
+                trace_ids = _extract_trace_ids(where, trace_column, aliases, qualified)
             bounds[id(source)] = (
                 start.copy() if start is not None else _open(_OPEN_START),
                 end.copy() if end is not None else _open(_OPEN_END),
+                trace_ids,
             )
 
     return bounds
@@ -374,8 +593,14 @@ def _build_view_table(
     param_value: exp.Expression,
     start: exp.Expression,
     end: exp.Expression,
+    trace_ids: list[exp.Literal] | None = None,
 ) -> exp.Table:
-    """Build ``view_name(project_id = …, start_time = …, end_time = …) AS alias``.
+    """Build ``view_name(project_id = …, start_time = …, end_time = …) AS alias``,
+    with ``trace_ids = [...]`` appended when *trace_ids* is not ``None``.
+
+    *trace_ids* is ``None`` for a view that does not declare the argument and a
+    list, possibly empty, for one that does: a declared argument the call omits
+    fails with Code 456, and an empty list means every trace.
 
     The resulting ``Table`` node has ``this=Anonymous(this=view_name, ...)``
     (not ``Identifier``), so Layer-3 verification can distinguish injected
@@ -385,33 +610,36 @@ def _build_view_table(
     user's original alias node (copied, including its ``quoted`` metadata) so a
     quoted or reserved-word alias survives the rewrite intact.
     """
-    return exp.Table(
-        this=exp.Anonymous(
-            this=view_name,
-            expressions=[
-                exp.EQ(
-                    this=exp.Column(this=exp.Identifier(this="project_id", quoted=False)),
-                    expression=param_value.copy(),
-                ),
-                exp.EQ(
-                    this=exp.Column(this=exp.Identifier(this="start_time", quoted=False)),
-                    expression=start.copy(),
-                ),
-                exp.EQ(
-                    this=exp.Column(this=exp.Identifier(this="end_time", quoted=False)),
-                    expression=end.copy(),
-                ),
-            ],
+    arguments = [
+        exp.EQ(
+            this=exp.Column(this=exp.Identifier(this="project_id", quoted=False)),
+            expression=param_value.copy(),
         ),
-        alias=alias,
-    )
+        exp.EQ(
+            this=exp.Column(this=exp.Identifier(this="start_time", quoted=False)),
+            expression=start.copy(),
+        ),
+        exp.EQ(
+            this=exp.Column(this=exp.Identifier(this="end_time", quoted=False)),
+            expression=end.copy(),
+        ),
+    ]
+    if trace_ids is not None:
+        arguments.append(
+            exp.EQ(
+                this=exp.Column(this=exp.Identifier(this="trace_ids", quoted=False)),
+                expression=exp.Array(expressions=[value.copy() for value in trace_ids]),
+            )
+        )
+    return exp.Table(this=exp.Anonymous(this=view_name, expressions=arguments), alias=alias)
 
 
 def _rewrite_table(
     node: exp.Table,
     cte_aliases: set[str],
     param_value: exp.Expression,
-    bounds: dict[int, tuple[exp.Expression, exp.Expression]] | None = None,
+    bounds: dict[int, _Bounds] | None = None,
+    floor: exp.Expression | None = None,
 ) -> exp.Expression:
     """Rewrite a single whitelisted physical ``exp.Table`` to its curated view.
 
@@ -444,8 +672,17 @@ def _rewrite_table(
         alias_node = original_alias.copy()
     else:
         alias_node = exp.TableAlias(this=exp.Identifier(this=table_name, quoted=False))
-    start, end = (bounds or {}).get(id(node), (_open(_OPEN_START), _open(_OPEN_END)))
-    return _build_view_table(view_name, alias_node, param_value, start, end)
+    start, end, trace_ids = (bounds or {}).get(id(node), (_open(_OPEN_START), _open(_OPEN_END), []))
+    if floor is not None:
+        start = _floored(start, floor)
+    return _build_view_table(
+        view_name,
+        alias_node,
+        param_value,
+        start,
+        end,
+        trace_ids=trace_ids if table_name in _TRACE_ID_COLUMN else None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -514,13 +751,32 @@ def _is_verified_bound(node: exp.Expression, combiner: str) -> bool:
     )
 
 
-def _verify_view_call(call: exp.Anonymous, param_value: exp.Expression) -> exp.Expression:
+def _is_trace_id_list(node: exp.Expression) -> bool:
+    """True if *node* is an array of string literals.
+
+    Checked independently of extraction, as the time bounds are, so a column,
+    function, subquery or parameter in the list fails closed whatever put it there.
+    """
+    return isinstance(node, exp.Array) and all(
+        isinstance(value, exp.Literal) and value.is_string for value in node.expressions
+    )
+
+
+def _verify_view_call(
+    call: exp.Anonymous,
+    param_value: exp.Expression,
+    floor: exp.Expression | None = None,
+) -> exp.Expression:
     """Check one injected view call's arguments, returning its tenant argument.
 
-    Raises ``SqlValidationError`` unless the call carries exactly ``project_id``,
-    ``start_time`` and ``end_time``, the tenant argument is the scope value this
-    render bound, and both time bounds are in the normalised shape.
+    Raises ``SqlValidationError`` unless the call carries exactly the arguments
+    its view declares (``project_id``, ``start_time`` and ``end_time``, and for
+    the spans view ``trace_ids``), the tenant argument is the scope value this
+    render bound, both time bounds are in the normalised shape, ``trace_ids`` is
+    a list of string literals, and (when *floor* is given) ``start_time`` is
+    bounded by *floor*.
     """
+    expected = _VIEW_ARGUMENTS.get(_call_name(call) or "", frozenset())
     arguments: dict[str, exp.Expression] = {}
     for argument in call.expressions:
         name = (
@@ -530,12 +786,12 @@ def _verify_view_call(call: exp.Anonymous, param_value: exp.Expression) -> exp.E
             and not argument.this.table
             else None
         )
-        if name not in _VIEW_ARGUMENTS or name in arguments:
+        if name not in expected or name in arguments:
             raise SqlValidationError(
                 "Post-rewrite verification failed: a view call has unexpected arguments"
             )
         arguments[name] = argument.expression
-    if arguments.keys() != _VIEW_ARGUMENTS:
+    if arguments.keys() != expected:
         raise SqlValidationError(
             "Post-rewrite verification failed: a view call is missing an argument"
         )
@@ -550,11 +806,29 @@ def _verify_view_call(call: exp.Anonymous, param_value: exp.Expression) -> exp.E
         raise SqlValidationError(
             "Post-rewrite verification failed: a view call carries an unverified time bound"
         )
+    if "trace_ids" in arguments and not _is_trace_id_list(arguments["trace_ids"]):
+        raise SqlValidationError(
+            "Post-rewrite verification failed: a view call carries an unverified trace ID list"
+        )
+    if floor is not None:
+        start_time = arguments["start_time"]
+        has_floor = start_time == floor or (
+            _call_name(start_time) == "greatest"
+            and any(bound == floor for bound in start_time.expressions)
+        )
+        if not has_floor:
+            raise SqlValidationError(
+                "Post-rewrite verification failed: "
+                "a view call is not bounded by the retention window"
+            )
     return arguments["project_id"]
 
 
 def _verify_rewritten_ast(
-    tree: exp.Expression, cte_aliases: set[str], param_value: exp.Expression
+    tree: exp.Expression,
+    cte_aliases: set[str],
+    param_value: exp.Expression,
+    floor: exp.Expression | None = None,
 ) -> None:
     """Walk the rewritten AST and raise ``SqlValidationError`` if any security
     invariant is violated (fail-closed policy).
@@ -571,12 +845,18 @@ def _verify_rewritten_ast(
        validator's public ``is_blocked_function`` helper.  The injected
        ``*_public_v1`` view-call ``Anonymous`` nodes are not blocked (their
        names are not in the blocklist), so they need no special exemption.
-    4. Every injected view call carries exactly its three arguments, its tenant
-       argument is *param_value*, and its time bounds are normalised constants.
+    4. Every injected view call carries exactly the arguments its view
+       declares, its tenant argument is *param_value*, its time bounds are
+       normalised constants, and a spans call's ``trace_ids`` is a list of
+       string literals.
     5. A reserved parameter appears nowhere except as a view call's tenant
        argument, so nothing else in the query can read or displace the scope.
+    6. When a retention *floor* is supplied, every injected view call's
+       ``start_time`` argument is either *floor* itself or a ``greatest`` call
+       containing *floor*, so no query can scan earlier than the retention
+       window.
     """
-    # --- Invariant 4: view call arguments ------------------------------------
+    # --- Invariant 4 & 6: view call arguments and retention floor ------------
     # Collected in a pass of its own, so invariant 5 below knows every tenant
     # argument before it meets a placeholder, whatever order the walk takes.
     tenant_arguments: set[int] = set()
@@ -586,7 +866,7 @@ def _verify_rewritten_ast(
             and isinstance(node.this, exp.Anonymous)
             and _call_name(node.this) in _VIEW_NAMES
         ):
-            tenant_arguments.add(id(_verify_view_call(node.this, param_value)))
+            tenant_arguments.add(id(_verify_view_call(node.this, param_value, floor=floor)))
 
     for node in tree.walk():
         # --- Invariant 5: reserved parameters only as tenant arguments ---------
@@ -628,8 +908,17 @@ def _verify_rewritten_ast(
 # ---------------------------------------------------------------------------
 
 
-def scope_and_render(sql: str, project_id: str) -> tuple[str, dict[str, str]]:
+def scope_and_render(
+    sql: str, project_id: str, retention_floor: datetime | None = None
+) -> tuple[str, dict[str, str]]:
     """Validate, scope, and render *sql* for *project_id*.
+
+    Args:
+        sql: Caller-supplied ClickHouse SQL query.
+        project_id: Authenticated project identifier to scope every view call to.
+        retention_floor: Earliest instant the caller may read, as a naive UTC
+            ``datetime`` (timezone-aware values are converted to naive UTC), or
+            ``None`` when the plan has no retention limit.
 
     Steps
     -----
@@ -644,11 +933,17 @@ def scope_and_render(sql: str, project_id: str) -> tuple[str, dict[str, str]]:
        - Literal mode: validate *project_id* with ``PROJECT_ID_RE``
          (raises ``SqlValidationError`` on failure), then
          ``exp.Literal.string(project_id)``.  ``bind_map = {}``.
+       Extract each public table's time window, and for spans the trace IDs
+       it is filtered on, from its own scope and, when *retention_floor* is
+       given, build the UTC floor bound node once.
     5. Layer-2 rewrite: ``tree.transform(_rewrite_table)`` — visits all
-       ``exp.Table`` nodes in JOINs, CTE bodies, subqueries, and UNION arms.
-       ARRAY JOIN right-hand sides are column/alias nodes, not ``exp.Table``,
-       so they are untouched.
-    6. Layer-3 post-rewrite AST verification (fail closed).
+       ``exp.Table`` nodes in JOINs, CTE bodies, subqueries, and UNION arms,
+       raising each view call's ``start_time`` to at least the retention floor
+       when one is active.  ARRAY JOIN right-hand sides are column/alias nodes,
+       not ``exp.Table``, so they are untouched.
+    6. Layer-3 post-rewrite AST verification (fail closed), including verifying
+       that every view call's ``start_time`` carries the retention floor when
+       one is supplied.
     7. Render with ``dialect="clickhouse"``.
 
     Returns
@@ -693,18 +988,20 @@ def scope_and_render(sql: str, project_id: str) -> tuple[str, dict[str, str]]:
         param_value = exp.Literal.string(project_id)
         bind_map = {}
 
-    # Step 4b — read each table reference's window out of its own scope.
+    # Step 4b — read each table reference's window, and for spans its trace IDs,
+    # out of its own scope.
     # Computed before the transform, and keyed on node identity, which is why the
     # transform below runs with copy=False: the tree was already copied at step 2,
     # and a second copy would hand the callback nodes these keys do not match.
     bounds = _bounds_by_table(tree)
+    floor_node = _floor_bound(retention_floor) if retention_floor is not None else None
 
     # Step 5 — Layer-2 rewrite.
     # The lambda looks up ``_rewrite_table`` in module globals on every call,
     # so ``monkeypatch.setattr(rewriter, '_rewrite_table', noop)`` takes effect.
     rewritten = tree.transform(
         lambda node: (
-            _rewrite_table(node, cte_aliases, param_value, bounds)
+            _rewrite_table(node, cte_aliases, param_value, bounds, floor=floor_node)
             if isinstance(node, exp.Table)
             else node
         ),
@@ -712,7 +1009,8 @@ def scope_and_render(sql: str, project_id: str) -> tuple[str, dict[str, str]]:
     )
 
     # Step 6 — Layer-3 post-rewrite verification (AST-based, fail closed).
-    _verify_rewritten_ast(rewritten, cte_aliases, param_value)
+    _verify_rewritten_ast(rewritten, cte_aliases, param_value, floor=floor_node)
 
-    # Step 7 — render.
-    return rewritten.sql(dialect="clickhouse"), bind_map
+    # Step 7 — render. Comments are not part of the tree the checks above
+    # verified, so none is rendered: ClickHouse runs only what was checked.
+    return rewritten.sql(dialect="clickhouse", comments=False), bind_map

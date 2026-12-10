@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@traceroot/core", () => ({
   prisma: {
     workspace: { findMany: mocks.workspaceFindMany, update: mocks.workspaceUpdate },
+    deletedUsageHour: {
+      groupBy: vi.fn().mockResolvedValue([]),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
+    },
     detectorRca: { count: mocks.detectorRcaCount },
     aIMessage: {
       count: vi.fn().mockResolvedValue(0),
@@ -56,7 +60,7 @@ function workspace(overrides: Record<string, unknown> = {}) {
     billingSubscriptionId: null,
     billingPeriodStart: null,
     billingPeriodEnd: null,
-    projects: [{ id: "proj-1" }],
+    projects: [{ id: "proj-1", deleteTime: null, freeQuotaEligible: true }],
     ...overrides,
   };
 }

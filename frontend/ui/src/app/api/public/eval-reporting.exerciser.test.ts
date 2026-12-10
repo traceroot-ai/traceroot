@@ -20,6 +20,7 @@ vi.mock("next/server", () => ({
   NextRequest: class {},
 }));
 
+vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
   const { fakePrisma } = await import("@/lib/eval/__tests__/fake-prisma");
@@ -37,7 +38,10 @@ const PROJECT_ID = "proj_1";
 
 function req(body: unknown) {
   return {
-    headers: new Headers({ authorization: `Bearer ${API_KEY}` }),
+    headers: new Headers({
+      authorization: `Bearer ${API_KEY}`,
+      "X-Internal-Secret": process.env.INTERNAL_API_SECRET!,
+    }),
     json: async () => body,
   } as unknown as Request;
 }
@@ -49,12 +53,22 @@ async function readJson(res: { json: () => Promise<unknown> }) {
 
 beforeEach(() => {
   fakePrisma.reset();
-  // An API key resolving to PROJECT_ID (the SDK's Bearer credential).
+  // An API key resolving to PROJECT_ID (the SDK's Bearer credential), shaped as
+  // `resolveApiKeyProject` reads it: the joined project carries the name and
+  // workspace the Bearer public API reports back, and `scope` is the narrow one
+  // an SDK credential actually has.
   fakePrisma.accessKey.rows.push({
+    id: "ak_1",
     secretHash: hashApiKey(API_KEY),
     projectId: PROJECT_ID,
+    scope: "ingest",
     expireTime: null,
-    project: { deleteTime: null },
+    project: {
+      id: PROJECT_ID,
+      name: PROJECT_ID,
+      deleteTime: null,
+      workspace: { id: "ws_1" },
+    },
   });
   // A dataset pinned to version dv1 with two test cases.
   fakePrisma.dataset.rows.push({
@@ -288,7 +302,9 @@ describe("SDK reporting: full run lifecycle", () => {
       1,
     );
 
-    // 5. Complete the run with final completeness counts.
+    // 5. Complete the run. The counts it reports are the stored results', not the ones sent:
+    //    case-1 and case-3 scored, case-2 a task error, and three scorer errors (one on
+    //    case-3, two on case-4).
     const done = await completeRun(
       req({
         status: "completed_with_errors",
@@ -302,9 +318,26 @@ describe("SDK reporting: full run lifecycle", () => {
     expect(done.status).toBe(200);
     const run = fakePrisma.evaluationRun.rows.find((r) => r.id === runId)!;
     expect(run.status).toBe("completed_with_errors");
-    expect(run.scoredCount).toBe(22);
-    expect(run.caseCount).toBe(24);
+    expect(run).toMatchObject({
+      caseCount: 24,
+      scoredCount: 2,
+      taskErrorCount: 1,
+      scorerErrorCount: 3,
+    });
     expect(run.completedAt).toBeInstanceOf(Date);
+
+    // 6. A result stored after the run completed is counted too.
+    await upsertResult(
+      req({
+        test_case_id: "case-6",
+        input: "change my plan",
+        candidate_output: "billing",
+        status: "passed",
+        scores: [{ scorer_name: "routing-accuracy", scorer_version: "v3", numeric_value: 1 }],
+      }),
+      params(runId),
+    );
+    expect(run).toMatchObject({ scoredCount: 3, taskErrorCount: 1, scorerErrorCount: 3 });
   });
 });
 
