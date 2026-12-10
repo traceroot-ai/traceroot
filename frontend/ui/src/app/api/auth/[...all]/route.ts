@@ -51,6 +51,36 @@ async function endImpersonation(request: NextRequest, path: string) {
   return response;
 }
 
+const DB_OUTAGE_CODES = new Set([
+  "P1001",
+  "P1002",
+  "P1008",
+  "P1017",
+  "P2024",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENOTFOUND",
+  "57P01",
+  "57P02",
+  "57P03",
+  "08000",
+  "08001",
+  "08003",
+  "08004",
+  "08006",
+  "08007",
+]);
+
+function isDatabaseOutageError(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== "object" || depth > 3) return false;
+  const err = error as { code?: unknown; name?: unknown; cause?: unknown };
+  if (typeof err.code === "string" && DB_OUTAGE_CODES.has(err.code)) return true;
+  if (err.name === "PrismaClientInitializationError") return true;
+  return isDatabaseOutageError(err.cause, depth + 1);
+}
+
 async function handle(request: NextRequest) {
   const path = new URL(request.url).pathname.replace("/api/auth", "");
   // Preserve old clients' exit URL, but use the audited stop/recovery flow.
@@ -60,21 +90,34 @@ async function handle(request: NextRequest) {
   // endpoints as an alternate, unaudited privilege-management surface.
   if (path.startsWith("/admin/"))
     return Response.json({ error: "Use the support console" }, { status: 403 });
-  if (path !== "/support/stop") {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session && path === "/get-session" && hasSupportRestoreCookie(request.headers))
-      return endImpersonation(request, path);
-    if (session?.session.impersonatedBy) {
-      const context = await impersonationContext(session.session);
-      if (!context?.valid) return endImpersonation(request, path);
-      if (path !== "/get-session")
-        return Response.json(
-          { error: "Exit impersonation before managing authentication" },
-          { status: 403 },
-        );
+  try {
+    if (path !== "/support/stop") {
+      const session = await auth.api.getSession({ headers: request.headers });
+      if (!session && path === "/get-session" && hasSupportRestoreCookie(request.headers))
+        return endImpersonation(request, path);
+      if (session?.session.impersonatedBy) {
+        const context = await impersonationContext(session.session);
+        if (!context?.valid) return endImpersonation(request, path);
+        if (path !== "/get-session")
+          return Response.json(
+            { error: "Exit impersonation before managing authentication" },
+            { status: 403 },
+          );
+      }
     }
+    return await (request.method === "GET" ? handlers.GET(request) : handlers.POST(request));
+  } catch (error) {
+    if (path === "/oauth2/token" && isDatabaseOutageError(error)) {
+      return Response.json(
+        {
+          error: "temporarily_unavailable",
+          error_description: "Database temporarily unavailable. Please retry.",
+        },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    throw error;
   }
-  return request.method === "GET" ? handlers.GET(request) : handlers.POST(request);
 }
 export const GET = handle;
 export const POST = handle;
