@@ -113,7 +113,7 @@ The traceroot Python and TypeScript SDKs create OpenTelemetry spans and export t
     The SDKs buffer spans and export them in the background, by default every 5 seconds or once 100 spans are waiting, so your agent's calls don't wait on traceroot. Short scripts and serverless functions can exit before a batch is sent, so call `flush()` or `shutdown()` before the process ends. The SDK references describe both.
   </Accordion>
   <Accordion title="How much does tracing cost, and can I self-host it?">
-    traceroot Cloud has a Free plan with 50,000 events a month and 2 seats, and a Starter plan at $30 a month with 150,000 events. See [pricing](https://traceroot.ai/pricing) for the other plans. You can also run traceroot on your own infrastructure with Docker Compose, Kubernetes, or Terraform, as described in [Self-Hosting](/developer/self-hosting).
+    traceroot Cloud has a Free plan with 50,000 events in total and 2 seats, and a Starter plan at $30 a month with 150,000 events. See [pricing](https://traceroot.ai/pricing) for the other plans. You can also run traceroot on your own infrastructure with Docker Compose, Kubernetes, or Terraform, as described in [Self-Hosting](/developer/self-hosting).
   </Accordion>
 </AccordionGroup>
 
