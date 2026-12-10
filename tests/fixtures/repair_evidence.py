@@ -14,6 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from botocore.exceptions import ClientError
+
 from rest.services.repair_evidence import AttemptRecord, NewReceipt, ReceiptRecord
 
 NOW = datetime(2026, 12, 10, 12, 0, 0)
@@ -32,9 +34,23 @@ class FakeS3:
         self.puts: list[str] = []
         self.deletes: list[str] = []
         self.fail_delete_prefix: str | None = None
+        self.conflicts: list[bytes | None] = []
 
     def put_object_if_absent(self, s3_key: str, body: bytes, content_type: str) -> bool:
         self.puts.append(s3_key)
+        if self.conflicts:
+            # S3's answer when another conditional write to the key is still in
+            # flight; ``conflicts`` holds what that other write leaves behind, if any.
+            landed = self.conflicts.pop(0)
+            if landed is not None:
+                self.objects[s3_key] = (landed, content_type)
+            raise ClientError(
+                {
+                    "Error": {"Code": "ConditionalRequestConflict"},
+                    "ResponseMetadata": {"HTTPStatusCode": 409},
+                },
+                "PutObject",
+            )
         if s3_key in self.objects:
             return False
         self.objects[s3_key] = (bytes(body), content_type)
@@ -74,6 +90,7 @@ class FakeStore:
         record = {
             "evidence_expired_at": None,
             "last_state_change_at": NOW,
+            "source_trace_start_time": NOW,
             "trace_ttl_days": None,
         }
         record.update(kwargs)
