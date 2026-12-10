@@ -245,9 +245,9 @@ describe("renderEmailHeaderRow", () => {
     expect(renderEmailHeaderRow(header, { url: "https://example.org/logo.png" })).not.toContain(
       EMAIL_HEADER_IMAGES.signalMark,
     );
-    expect(renderEmailHeaderRow(L.reset(), EMAIL_STOCK_LOGOS.wordmark)).not.toContain(
-      "hdr-art-wide",
-    );
+    const resetHtml = renderEmailHeaderRow(L.reset(), EMAIL_STOCK_LOGOS.wordmark);
+    expect(resetHtml).not.toContain("hdr-art-wide");
+    expect(resetHtml).not.toContain(EMAIL_HEADER_IMAGES.signalMark);
   });
 
   it("keeps a deployment's own logo, on white, without the mark", () => {
