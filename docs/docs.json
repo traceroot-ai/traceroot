@@ -205,6 +205,13 @@
                 ]
               }
             ]
+          },
+          {
+            "group": "Cookbooks",
+            "pages": [
+              "cookbooks/debug-langgraph-agent",
+              "cookbooks/evaluate-rag-agents"
+            ]
           }
         ]
       },
