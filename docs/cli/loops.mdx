@@ -4,7 +4,7 @@ sidebarTitle: Loops
 description: Read loops and their runs, and create, change, pause, run, and delete loops with the traceroot CLI
 ---
 
-A loop is an agent that runs on a schedule, reads your project's recent traces with your instructions, and records what it finds as [signals](/signals/introduction). Each run calls a model, so runs cost money. Read loops, their runs, and their memory with any credential, and create, change, pause, run, or delete them with [a browser login](/cli/authentication#browser-login-and-api-keys).
+A loop is an agent that runs on a schedule, reads your project's recent traces with your instructions, and records what it finds as [signals](/signals/introduction). Each run that isn't skipped calls a model, so runs cost money. Read loops, their runs, and their memory with any credential, and create, change, pause, run, or delete them with [a browser login](/cli/authentication#browser-login-and-api-keys).
 
 ## Read loops
 
@@ -13,7 +13,7 @@ traceroot loops list --search checkout
 traceroot loops get <loop-id>
 ```
 
-`loops list` takes `--search` (a match on the name), `--limit` (50 by default, up to 200), and `--page` (from 0). `loops get` shows the instructions, schedule, status, and model settings. Its `detector_id` is what `signals list --detector-id` takes to read the loop's signals.
+`loops list` takes `--search` (a case-insensitive match on the name), `--limit` (50 by default, up to 200), and `--page` (from 0). `loops get` shows the instructions, schedule, status, and model settings. Its `detector_id` is what `signals list --detector-id` takes to read the loop's signals.
 
 ## Read runs
 
@@ -104,7 +104,7 @@ traceroot loops status <loop-id> --status paused
 traceroot loops status <loop-id> --status active
 ```
 
-Pausing doesn't stop a run already in progress. Resuming counts the next run from now, so a loop that sat paused doesn't make up the runs it missed. Setting the status it already has changes nothing.
+Pausing doesn't stop a run that has already started. Resuming counts the next run from now, so a loop that sat paused doesn't make up the runs it missed. Setting the status it already has changes nothing.
 
 After 5 scheduled runs in a row fail or time out, the loop is paused for you, with the status `paused_by_system`. Resume it the same way.
 
@@ -122,4 +122,4 @@ The run is queued outside the schedule. It's refused, and exits 6, while a run i
 traceroot loops delete <loop-id> --reason "Replaced by a weekly loop"
 ```
 
-The delete is permanent, removes the loop's runs, and needs a [`--reason`](/cli/scripting#shared-flags). The signals it raised stay, and a run already in progress isn't stopped.
+The delete is permanent, removes the loop's runs, and needs a [`--reason`](/cli/scripting#shared-flags). The signals it raised stay, and a run that has already started isn't stopped.

@@ -90,7 +90,8 @@ def build_command_reference() -> list[tuple[str, str]]:
             # Format placeholders
             placeholders = []
             for p in path_placeholders:
-                if p in (
+                # A lone id reads as <id>; a command that takes two names each one.
+                if len(path_placeholders) == 1 and p in (
                     "trace_id",
                     "detector_id",
                     "dashboard_id",
