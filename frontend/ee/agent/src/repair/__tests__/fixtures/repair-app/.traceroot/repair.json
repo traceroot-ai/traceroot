@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "entry": "repair/adapter.mjs",
+  "sourceRoots": ["src"],
+  "harness": "evals/repair-harness-v1.eval.ts",
+  "healthyDataset": "evals/healthy.jsonl",
+  "baseline": {
+    "run": "evals/baseline/run.json",
+    "cases": "evals/baseline/run.cases.jsonl"
+  },
+  "workflow": ".github/workflows/repair-gate.yml",
+  "requiredCheck": "TraceRoot repair gate",
+  "install": { "npmMajor": 11, "flags": [], "lifecycleScripts": "ignore" }
+}

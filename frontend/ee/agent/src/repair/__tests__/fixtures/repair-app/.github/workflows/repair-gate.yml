@@ -1,0 +1,37 @@
+name: TraceRoot repair gate
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  repair-gate:
+    name: TraceRoot repair gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TRACEROOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      TRACEROOT_REPAIR_MODE: local
+      TRACEROOT_REPAIR_CASES: evals/healthy.jsonl
+      TRACEROOT_REPAIR_ENTRY: repair/adapter.mjs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the base commit
+        run: test -n "$TRACEROOT_BASE_SHA"
+      - name: Check out the reviewed baseline from the base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TRACEROOT_BASE_SHA }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+      - run: npm ci --ignore-scripts
+      - name: Run the repair gate
+        run: node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline base/evals/baseline/run.json
