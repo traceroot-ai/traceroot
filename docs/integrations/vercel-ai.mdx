@@ -121,19 +121,24 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 ## Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `ai.generateText`. `functionId` sets a telemetry attribute on the span; it does not rename it.
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). On AI SDK 7, the root span is `invoke_agent <model>`, for example `invoke_agent gpt-4o-mini`, and `functionId` is recorded as `gen_ai.agent.name`. On AI SDK 6, the root span is `ai.generateText`, and `functionId` is a telemetry attribute that doesn't rename it.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured
 
+On AI SDK 7, the `OpenTelemetry` integration from `@ai-sdk/otel` emits spans that follow the OpenTelemetry GenAI conventions:
+
 | Span type | Created for | What it records |
 |---|---|---|
-| Agent | Each `generateText`, `streamText`, `generateObject` or `streamObject` call (`ai.generateText` and so on) | Input prompt, final output, and `functionId` as a telemetry attribute |
-| LLM | Each model call inside it (`ai.generateText.doGenerate`, `ai.streamText.doStream`) | Model name, input and output messages, tool calls the model requested, input and output token counts, and cached input tokens when the AI SDK reports them |
-| Tool | Each tool execution (`ai.toolCall`) | Tool name, call ID, arguments and result |
+| Agent | Each `generateText`, `streamText`, `generateObject` or `streamObject` call (`invoke_agent <model>`) | Requested model, `functionId` as `gen_ai.agent.name`, input and output |
+| Span | Each step of a tool loop (`step <n>`) | One span per step |
+| LLM | Each model call (`chat <model>`) | Model, input and output messages, input and output token counts (`gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`), and cache reads and writes when the provider reports them |
+| Tool | Each tool execution (`execute_tool <tool>`) | Tool name, call ID, arguments and result |
 | LLM (embedding) | Each provider call of `embed` or `embedMany` | Embedding model and reported input tokens; see [Embedding usage](#embedding-usage) |
 
-Each step of a multi-step tool loop adds its own LLM span under the agent span.
+On AI SDK 6 (legacy), the built-in telemetry emits `ai.*` spans, which traceroot maps the same way: `ai.generateText` and `ai.streamText` are Agent spans, `ai.generateText.doGenerate` and `ai.streamText.doStream` are LLM spans with model, messages and token counts, and `ai.toolCall` is a Tool span. `functionId` is a telemetry attribute on the root span.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
@@ -176,13 +181,13 @@ Clone the repo and run a complete agent end-to-end.
 
 <AccordionGroup>
   <Accordion title="Is traceroot's Vercel AI SDK tracing based on OpenTelemetry?">
-    Yes. The AI SDK emits OpenTelemetry spans itself, through `registerTelemetry` on AI SDK 7 or `experimental_telemetry` on AI SDK 6. `TraceRoot.initialize()` registers an OpenTelemetry tracer provider whose span processor adds OpenInference attributes to the AI SDK spans and sends them over OTLP, by default every 5 seconds or every 100 spans.
+    Yes. The AI SDK emits OpenTelemetry spans itself, through `registerTelemetry` on AI SDK 7 or `experimental_telemetry` on AI SDK 6. `TraceRoot.initialize()` registers an OpenTelemetry tracer provider that sends the spans over OTLP, by default every 5 seconds or every 100 spans. On AI SDK 6 its span processor also maps the `ai.*` spans to OpenInference attributes.
   </Accordion>
   <Accordion title="How is the token cost of Vercel AI SDK calls calculated?">
-    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cached input tokens are read from the AI SDK's usage attributes, such as `ai.usage.cachedInputTokens`, when the provider reports them.
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. When the provider reports cached input tokens, they are read from `gen_ai.usage.cache_read.input_tokens` on AI SDK 7 or `ai.usage.cachedInputTokens` on AI SDK 6.
   </Accordion>
   <Accordion title="Can I trace the Vercel AI SDK on the free plan or self-host traceroot?">
-    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

@@ -109,6 +109,8 @@ Run your code and confirm the trace arrives:
 | Tool | Each function the executor agent runs | Tool name (`tool.name`), call ID, parameters, arguments and result; failed executions are marked as errors |
 | LLM | Each model call, from your provider integration (for example `Integration.GOOGLE_GENAI`) | Model name, messages, and token counts used for cost |
 
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
 ## Limitations
 
 - AutoGen (AG2) requires initializing both `Integration.AUTOGEN` and your underlying LLM provider integration (such as `Integration.GOOGLE_GENAI` or `Integration.OPENAI`) to capture full token usage and pricing.
@@ -145,7 +147,7 @@ Clone the repo and run a complete agent end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Token counts come from the provider integration's LLM spans, so cache counts are included only when that provider's instrumentation reports them.
   </Accordion>
   <Accordion title="Can I trace AutoGen on the free plan or self-host traceroot?">
-    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

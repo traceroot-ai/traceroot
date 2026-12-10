@@ -72,6 +72,8 @@ Run one prompt in Codex and confirm the trace arrives:
 
 Prompts, tool inputs and tool outputs are sent as they are, including commands and file contents. Nothing is redacted. Self-hosted instances store images as attachments when `ATTACHMENT_ENABLED=true`. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
 
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
 ## Limitations
 
 - If no trace arrives, check that the hooks are trusted (`/hooks`) and that `enabled` is `true`. Set `debug` to `true` (`TRACEROOT_CODEX_DEBUG`) to log to stderr.
@@ -107,7 +109,7 @@ Codex hooks don't reliably inherit your shell environment. Prefer `~/.codex/trac
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Codex reports cached input tokens, which are recorded as cache reads and priced at the model's cached-input rate.
   </Accordion>
   <Accordion title="Can I trace Codex on the free plan or self-host traceroot?">
-    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `host_url` in `~/.codex/traceroot.json`. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `host_url` in `~/.codex/traceroot.json`. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

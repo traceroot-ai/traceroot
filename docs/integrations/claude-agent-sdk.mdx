@@ -115,6 +115,8 @@ Run your code and confirm the trace arrives:
 
 Tool spans sit under the model call that requested them, and a subagent's spans sit under the Agent tool call that started it.
 
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
 ## Limitations
 
 None known.
@@ -156,7 +158,7 @@ Clone the repo and run a complete agent end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Prompt cache reads and cache writes from each assistant message are recorded and priced at the model's cache rates. The SDK's own reported total is also stored on the query span.
   </Accordion>
   <Accordion title="Can I trace the Claude Agent SDK on the free plan or self-host traceroot?">
-    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

@@ -197,10 +197,12 @@ Run your code and confirm the trace arrives:
 |---|---|---|
 | Span | Each runner call (`invocation [<app>]`), workflow run (`invoke_workflow <name>`) and function or join node (`invoke_node <name>`) | Input and output |
 | Agent | Each agent and sub-agent run (`agent_run [<agent>]`); `Agent` nodes in a workflow appear here | Agent name (`agent.name`), input and output |
-| LLM | Each Gemini call (`call_llm`) | Model name, request and response messages, tools offered to the model, input, output and reasoning token counts |
+| LLM | Each Gemini call (`call_llm`) | Model name, request and response messages, tools offered to the model, input, output and reasoning token counts, and cached prompt tokens on newer instrumentation versions |
 | Tool | Each tool call, named after the tool | Tool name (`tool.name`), description, arguments and result |
 
 Every span carries the ADK session ID as `session.id` and the user ID as `user.id`.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
@@ -241,10 +243,10 @@ Clone the repo and run a complete agent end-to-end.
     Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Google ADK instrumentation, which traceroot extends with ADK 2.x workflow and node spans, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
   </Accordion>
   <Accordion title="How is the token cost of Google ADK runs calculated?">
-    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. The ADK instrumentation records input, output and reasoning tokens for each Gemini call; it doesn't record cache counts, so all input is priced at the regular input rate.
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Newer versions of the OpenInference ADK instrumentation also record Gemini's cached prompt tokens, which are then priced at the cache rate. Spans without cache counts price all input at the regular input rate.
   </Accordion>
   <Accordion title="Can I trace Google ADK on the free plan or self-host traceroot?">
-    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 
