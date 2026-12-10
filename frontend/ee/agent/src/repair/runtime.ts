@@ -51,6 +51,7 @@ import {
   type RepositoryRef,
   type SourceBlockedReason,
   type SourceDeps,
+  type SourceLimits,
   type SourceTree,
 } from "./source.js";
 import { packTar } from "./tar.js";
@@ -88,6 +89,8 @@ export interface RepairRuntimeDeps {
   scratchDir?: string;
   installTimeoutSec?: number;
   caseTimeoutSec?: number;
+  /** Size limits for the base archive; the defaults in source.ts apply when unset. */
+  sourceLimits?: SourceLimits;
 }
 
 export type RepairBlockedReason =
@@ -265,6 +268,7 @@ export async function prepareRepairRuntime(
     const tree = await acquireBaseSource(
       { repository: request.repository, baseSha: request.baseSha },
       deps.source,
+      deps.sourceLimits,
     );
     const policy = checkInstallPolicy(tree);
     checkSignal();
