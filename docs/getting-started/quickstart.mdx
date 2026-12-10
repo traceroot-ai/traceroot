@@ -1,36 +1,148 @@
 ---
-title: Quickstart
-description: Get up and running with traceroot
+title: "Quickstart: Trace Your First AI Agent"
+sidebarTitle: Quickstart
+description: Install traceroot with your coding agent, the CLI, or the Python or TypeScript SDK, and see your first AI agent trace with its tool calls and token cost.
 ---
 
+Send your first trace, look at it, then let your assistant read it. You need a Python or TypeScript/JavaScript application that calls an LLM. If you don't have a traceroot account yet, you can create one when you sign in to [traceroot Cloud](https://app.traceroot.ai). To run your own deployment, see [Self-Hosting](/developer/self-hosting).
+
+## 1. Send your first trace
+
+Pick one way to set up tracing. The first two run the same setup wizard, which signs you in, picks a project, writes `TRACEROOT_API_KEY` to your env file, adds the SDK and waits for a trace.
+
+<Tabs>
+  <Tab title="Coding agent">
+    Paste this into Claude Code, Codex, Cursor or another coding agent, from the root of your repository:
+
+    ```text Setup prompt wrap
+    Set up traceroot tracing in this repo. Follow the setup prompt in https://traceroot.ai/docs/getting-started/coding-agents.md
+    ```
+
+    Your agent runs setup, shows you a sign-in link and code if it needs one, adds the SDK and finishes with a link to your first trace. The full prompt and what it does are on [Coding agents](/getting-started/coding-agents#set-up-tracing).
+  </Tab>
+  <Tab title="CLI">
+    Run this from the root of your repository. It needs Node.js 20.12 or later.
+
+    ```bash
+    npx -y traceroot-cli@latest setup
+    ```
+
+    For self-hosted deployments, monorepos and every option, see [Set up tracing](/tracing/get-started).
+  </Tab>
+  <Tab title="Python SDK">
+    Install the SDK, create an API key on your project's **Tracing** page (**Manual** tab, **Generate**), and initialize traceroot where your application starts:
+
+    ```bash
+    pip install traceroot openai
+    export TRACEROOT_API_KEY="your-api-key"
+    ```
+
+    {/* [start:snippet:tracing-get-started-python] */}
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration
+
+
+    def main():
+        client = OpenAI()
+        # ...your application
+
+
+    if __name__ == "__main__":
+        # from dotenv import load_dotenv; load_dotenv()  # Uncomment if using a .env file (requires: pip install python-dotenv)
+        traceroot.initialize(integrations=[Integration.OPENAI])  # instruments all OpenAI calls
+        main()
+    ```
+    {/* [end:snippet:tracing-get-started-python] */}
+
+    Other providers and frameworks are on [Integrations](/integrations/overview). Full options are in the [Python SDK](/tracing/python-sdk) reference.
+  </Tab>
+  <Tab title="TypeScript SDK">
+    Install the SDK, create an API key on your project's **Tracing** page (**Manual** tab, **Generate**), and initialize traceroot in the function your entry point calls:
+
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    export TRACEROOT_API_KEY="your-api-key"
+    ```
+
+    {/* [start:snippet:tracing-get-started-typescript] */}
+    ```typescript
+    // import { config } from 'dotenv';  // Uncomment if using a .env file (requires: npm install dotenv)
+    import OpenAI from 'openai';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    async function main() {
+      // config();
+      TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });  // instruments all OpenAI calls
+      const openai = new OpenAI();
+      // ...your application
+    }
+
+    // Call main() from your entry point.
+    ```
+    {/* [end:snippet:tracing-get-started-typescript] */}
+
+    Other providers and frameworks are on [Integrations](/integrations/overview). Full options are in the [TypeScript SDK](/tracing/typescript-sdk) reference.
+  </Tab>
+</Tabs>
+
+## 2. Look at the trace
+
+Run your application once and exercise the code that calls the LLM. Then open your project in [traceroot Cloud](https://app.traceroot.ai) and select **Tracing**. Each trace shows its spans in order, with the input and output of every LLM and tool call, token usage, cost and latency.
+
+From the terminal, the same traces are one command away:
+
+```bash
+npx -y traceroot-cli@latest traces list --since 1h --limit 5
+```
+
+Check that the trace has:
+
+- A span for each LLM call, with the model name, prompt and completion
+- Token counts and a cost on each LLM span. See [Cost Tracking](/tracing/cost-tracking) if the cost is missing.
+- Your tool calls and agent steps, if your framework is [instrumented](/integrations/overview)
+
+## 3. Let your assistant read your traces
+
+Connect the traceroot [MCP server](/mcp/get-started) and ask Claude, ChatGPT, Cursor or Gemini about your project in plain language, for example "what were my slowest traces today?". In Claude Code:
+
+```bash
+claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
+```
+
+Then run `/mcp` inside Claude Code and sign in. The [MCP server](/mcp/get-started#connect) page has the steps for the other assistants. Coding agents can also use the [CLI](/cli/get-started), which returns JSON.
+
+## 4. Catch failures in production
+
 <CardGroup cols={3}>
-  <Card title="Tracing" icon="route" href="/tracing/get-started">
-    Capture every LLM call, tool use, and agent step with OpenTelemetry-based instrumentation.
-  </Card>
   <Card title="Detectors" icon="shield-halved" href="/detectors/introduction#how-to-create-a-detector">
     Create your first detector and start surfacing failures, hallucinations, and missed tasks.
   </Card>
-  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
-    Run traceroot on your own infrastructure.
-  </Card>
-  <Card title="CLI" icon="terminal" href="/cli/get-started">
-    List, inspect, and export your traces from the terminal.
-  </Card>
-  <Card title="traceroot Agent" icon="brain" href="/ai-agent/overview">
-    Investigate traces and detector findings with an assistant that can work with your source code.
+  <Card title="Signals" icon="signal" href="/signals/introduction">
+    See which failures keep coming back and how often they happen after a fix.
   </Card>
   <Card title="Evaluations" icon="flask" href="/evals/introduction">
     Run your AI system against a dataset and score every case.
   </Card>
-  <Card title="Datasets" icon="table" href="/evals/datasets">
-    Build, version, and publish the cases you evaluate against.
+  <Card title="Alerts" icon="bell" href="/alerts/overview">
+    Notify your team when a metric crosses a threshold.
   </Card>
   <Card title="Dashboards" icon="chart-line" href="/dashboards/get-started">
     Track your project's latency, cost, errors, and other metrics with widgets.
   </Card>
-  <Card title="Alerts" icon="bell" href="/alerts/overview">
-    Notify your team when a metric crosses a threshold.
+  <Card title="traceroot Agent" icon="brain" href="/ai-agent/overview">
+    Investigate traces and detector findings with an assistant that can work with your source code.
   </Card>
 </CardGroup>
 
-Read [Workspaces, projects, and access](/getting-started/concepts) to learn how to organize your data, invite teammates, and choose their roles.
+## Troubleshoot
+
+| Problem | What to do |
+| :-- | :-- |
+| No trace shows up | Neither SDK loads `.env` on its own. Load the file setup wrote, or export `TRACEROOT_API_KEY` in your shell, then run your application again. |
+| Setup stopped partway | Run `npx -y traceroot-cli@latest setup doctor`, then `npx -y traceroot-cli@latest setup --resume`. |
+| You self-host | Set `TRACEROOT_HOST_URL` to your API's origin, for example `http://localhost:8000`. See [Self-hosted traceroot](/tracing/get-started#self-hosted-traceroot). |
+
+Still stuck? Ask on [Discord](https://discord.gg/TM2m3CtKuC). [Workspaces, projects, and access](/getting-started/concepts) explains how to organize your data and invite teammates.

@@ -1,9 +1,10 @@
 ---
-title: Coding agents
-description: Let your coding agent set up traceroot, search these docs, and work with your project
+title: Set Up Observability with Coding Agents & CLI
+sidebarTitle: Coding agents
+description: Let Claude Code, Codex, or Cursor instrument your repo with traceroot-cli, query production traces, and debug AI agent failures from your terminal.
 ---
 
-Your coding agent can set up traceroot, look up these docs, work with your project from the CLI, and send its own sessions to traceroot.
+Your coding agent can set up traceroot, look up these docs, read your project's traces through the MCP server or the CLI, and send its own sessions to traceroot.
 
 ## Set up tracing
 
@@ -51,7 +52,7 @@ npx skills add traceroot-ai/traceroot-skills --skill traceroot-cli
 
 ## Docs MCP
 
-`https://traceroot.ai/docs/mcp` lets your agent search and read these docs, with no API key. For your traces, use [the CLI](#the-cli).
+`https://traceroot.ai/docs/mcp` lets your agent search and read these docs, with no API key. To read your project's traces, connect the [MCP server](#mcp-server) or use [the CLI](#the-cli).
 
 <Tabs>
   <Tab title="Claude Code">
@@ -78,6 +79,37 @@ npx skills add traceroot-ai/traceroot-skills --skill traceroot-cli
     ```
   </Tab>
 </Tabs>
+
+## MCP server
+
+The traceroot MCP server lets your agent read your project's traces, sessions, detector findings, alerts, dashboards, datasets and evaluation runs, and run read-only SQL, while you talk to it. Connecting asks you to sign in, pick a project and approve; no API key is needed.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
+    ```
+
+    Then run `/mcp` inside Claude Code and follow the browser sign-in.
+  </Tab>
+  <Tab title="Cursor">
+    Add this to `.cursor/mcp.json`:
+
+    ```json
+    {
+      "mcpServers": {
+        "traceroot": {
+          "url": "https://mcp.traceroot.ai/mcp"
+        }
+      }
+    }
+    ```
+
+    Cursor starts the sign-in when the server asks for it.
+  </Tab>
+</Tabs>
+
+Ask in plain language, for example "what did the hallucination detector flag this week?" or "which spans made yesterday's slowest trace slow?". [MCP server](/mcp/get-started) has the steps for Claude on the web, ChatGPT and Gemini, the full tool list, and self-hosting.
 
 ## Markdown docs
 
@@ -123,5 +155,8 @@ If you export `TRACEROOT_API_KEY` for a plugin, it also applies to anything else
   </Card>
   <Card title="CLI" icon="terminal" href="/cli/get-started">
     Work with traces, findings, alerts, and evaluations from the terminal.
+  </Card>
+  <Card title="MCP server" icon="plug" href="/mcp/get-started">
+    Let Claude, ChatGPT, Cursor and Gemini read your project's data.
   </Card>
 </CardGroup>

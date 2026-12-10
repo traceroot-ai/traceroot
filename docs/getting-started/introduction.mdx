@@ -1,10 +1,23 @@
 ---
-title: How traceroot works
+title: AI Agent Observability & Debugging Docs
 sidebarTitle: Introduction
-description: Use production traces to find out why an agent failed and open a fix on GitHub.
+description: Open-source AI agent observability built on OpenTelemetry. Trace LLM and tool calls, detect silent failures into Signals, and verify fixes via CLI or MCP.
 ---
 
-Find the patterns in your agent's production issues. Ship verified fixes with your coding agent. Instrument your code with [traceroot](https://github.com/traceroot-ai/traceroot) to see every LLM call, tool invocation, and agent decision. Run detectors to catch failures and hallucinations the moment they happen. Then let traceroot's AI agent analyze findings, debug failures and create fix PRs automatically.
+traceroot is an open-source observability and debugging platform for AI agents. The Python and TypeScript SDKs record every LLM call, tool call and agent step as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. Recurring problems are grouped into Signals with a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
+
+Use [traceroot Cloud](https://app.traceroot.ai) or [self-host](/developer/self-hosting) it with Docker Compose or Helm.
+
+## How traceroot works
+
+The workflow has four steps: trace, detect, signal and verify.
+
+| Step | What happens | Where to start |
+| :-- | :-- | :-- |
+| **Trace** | The SDK records model calls, tool calls, token usage, cost and latency for each run of your agent. | [Tracing](/tracing/introduction) |
+| **Detect** | Detectors read a sample of production traces with an LLM judge and record a finding for each trace that shows a problem. | [Detectors](/detectors/introduction) |
+| **Signal** | Findings for the same problem are grouped into one signal, with a summary, a count over time and a root cause analysis that can read your repository. | [Signals](/signals/introduction) |
+| **Verify** | Your coding agent reads the signal and its traces through the CLI or MCP and writes a fix. An evaluation run compares the fix against a baseline on a versioned dataset. | [Evaluations](/evals/introduction) |
 
 ## Key Capabilities
 
@@ -16,7 +29,7 @@ Find the patterns in your agent's production issues. Ship verified fixes with yo
     Continuously evaluate every trace with an LLM; get alerted the moment your agent fails, hallucinates, or drifts.
   </Card>
   <Card title="traceroot Agent" icon="brain" href="/ai-agent/overview">
-    Root cause analysis and automated fix PRs — powered by the traceroot Agent with access to your source code.
+    Root cause analysis that reads your traces and source code, with an optional pull request for the fix.
   </Card>
   <Card title="Evaluations" icon="flask" href="/evals/introduction">
     Test changes against versioned datasets and compare scores across evaluation runs.
@@ -29,4 +42,40 @@ Find the patterns in your agent's production issues. Ship verified fixes with yo
   </Card>
 </CardGroup>
 
-Start with the [quickstart](/getting-started/quickstart), or learn how [workspaces, projects, and roles](/getting-started/concepts) organize access to your data.
+## Work with traceroot from your coding agent
+
+Claude Code, Codex, Cursor and other coding agents can set up tracing in your repository and then read your project's data while they fix a problem:
+
+- **Setup.** One prompt runs `traceroot-cli setup`, adds the SDK and waits for your first trace. See [Coding agents](/getting-started/coding-agents).
+- **CLI.** `traceroot traces`, `traceroot findings` and `traceroot evals` return JSON that an agent can read. See [CLI](/cli/get-started).
+- **MCP.** The [MCP server](/mcp/get-started) at `https://mcp.traceroot.ai/mcp` gives Claude, ChatGPT, Cursor and Gemini read access to traces, sessions, detector findings, alerts, dashboards, datasets and evaluation runs, plus read-only SQL.
+
+## traceroot Cloud or self-hosted
+
+| | traceroot Cloud | Self-hosted |
+| :-- | :-- | :-- |
+| Setup | Sign in at [app.traceroot.ai](https://app.traceroot.ai) | Docker Compose or the Helm chart, see [Self-Hosting](/developer/self-hosting) |
+| Price | Free plan with 50k events a month; paid plans on the [pricing page](https://traceroot.ai/pricing) | Free to run on your own infrastructure |
+| License | Managed by traceroot | Core platform under Apache-2.0; code in `ee` directories under the Enterprise License |
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot built on OpenTelemetry?">
+    Yes. The Python and TypeScript SDKs create OpenTelemetry spans and send them to traceroot over OTLP. They instrument common LLM providers and agent frameworks automatically, and you can add your own spans for anything else. See [Integrations](/integrations/overview) for the supported libraries.
+  </Accordion>
+  <Accordion title="Is traceroot open source?">
+    The core platform is open source under the Apache-2.0 license, and the code is on [GitHub](https://github.com/traceroot-ai/traceroot). Code in directories named `ee`, such as billing and the built-in agent, uses a separate Enterprise License. You can self-host traceroot with Docker Compose or Helm.
+  </Accordion>
+  <Accordion title="How much does traceroot cost?">
+    traceroot Cloud has a Free plan with 2 seats and 50k events a month. Starter is $30 a month with unlimited seats and 150k events, plus $4 for each extra 50k events. See the [pricing page](https://traceroot.ai/pricing) for Pro and Enterprise.
+  </Accordion>
+</AccordionGroup>
+
+## Learn more
+
+- [Quickstart](/getting-started/quickstart): send your first trace.
+- [Workspaces, projects, and access](/getting-started/concepts): how workspaces, projects and roles organize your data.
+- [Best AI observability tools](https://traceroot.ai/blog/best-ai-observability-tools): how traceroot compares with other platforms.
+- [LLM observability pricing](https://traceroot.ai/blog/llm-observability-pricing): what observability costs across vendors.
+- [Forward deployed engineers](https://traceroot.ai/forward-deployed): traceroot engineers who set up tracing and fix agent failures with your team.
