@@ -3,7 +3,7 @@ title: Pydantic AI
 description: Auto-instrument Pydantic AI agent runs, LLM calls, and tool invocations
 ---
 
-Automatically capture agent runs, LLM calls, and tool invocations within the [Pydantic AI](https://ai.pydantic.dev) framework via its native OpenTelemetry instrumentation.
+traceroot traces [Pydantic AI](https://ai.pydantic.dev) agents in Python through Pydantic AI's native OpenTelemetry instrumentation. Each agent run records the run itself, every model request with input and output messages and token counts, tool calls with arguments and results, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -58,18 +58,29 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent runs | Each `agent.run()` / `agent.run_sync()` / `agent.run_stream()` invocation |
-| Tool calls | Each tool invocation with input arguments and results |
-| LLM calls | Raw completion requests with input messages, output messages, and model name |
-| Tokens & Cost | Input and output token counts; cost when the model ID matches traceroot's pricing table |
-| Cache tokens | Cache read and write token counts when reported by the provider |
-| Latency | Duration per agent run and per span |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `agent.run()`, `agent.run_sync()` or `agent.run_stream()` call | Input and output |
+| LLM | Each model request | Model name, input and output messages, invocation parameters, input and output token counts, and cache read and write counts when the provider reports them |
+| Tool | Each tool call | Tool name (`tool.name`), description, arguments and result |
 
 ## Limitations
 
 None known.
+
+## Troubleshooting
+
+### Don't set up Pydantic AI instrumentation yourself
+
+`Integration.PYDANTIC_AI` does the setup: the SDK adds a span processor that converts Pydantic AI's OpenTelemetry GenAI spans to the attributes traceroot reads, then calls `Agent.instrument_all()` for you. You don't need to call `instrument_all()` or configure another exporter.
+
+### `pydantic-ai-slim` installs
+
+The integration accepts either `pydantic-ai` or `pydantic-ai-slim`. If neither is installed in the environment that runs your code, the SDK logs `traceroot: skipping pydantic_ai integration` and the agent is not traced.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does.
 
 ## Run the example
 
@@ -78,6 +89,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/pydantic-ai-tool-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Pydantic AI tracing based on OpenTelemetry?">
+    Yes. Pydantic AI emits OpenTelemetry spans that follow the GenAI semantic conventions. `traceroot.initialize()` with `Integration.PYDANTIC_AI` turns them on with `Agent.instrument_all()` and adds a span processor that maps them to OpenInference attributes. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans.
+  </Accordion>
+  <Accordion title="How is the token cost of Pydantic AI runs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache read and cache write counts that Pydantic AI reports on a model request are priced at the model's cache rates.
+  </Accordion>
+  <Accordion title="Can I trace Pydantic AI on the free plan or self-host traceroot?">
+    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

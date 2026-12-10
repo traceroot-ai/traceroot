@@ -3,7 +3,7 @@ title: Vercel AI SDK
 description: Trace Vercel AI SDK agents — no instrumentModules config required
 ---
 
-Automatically capture agent runs, LLM calls, tool executions, and token usage from the [Vercel AI SDK](https://ai-sdk.dev) through its built-in OpenTelemetry support — no `instrumentModules` config required.
+traceroot traces the [Vercel AI SDK](https://ai-sdk.dev) in TypeScript through the SDK's built-in OpenTelemetry support, with no `instrumentModules` config. Each `generateText` or `streamText` call records the agent run, every model call with prompts, responses and token counts, every tool call, and the latency of each step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -126,16 +126,14 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Model | The model passed to `generateText` / `streamText` / `ToolLoopAgent` |
-| Messages | Input prompt and message history |
-| Response | Generated text output |
-| Tool calls | Each tool invocation with input and output |
-| Tokens | Input and output token counts |
-| Cost | Calculated when the model ID matches traceroot's pricing table |
-| Latency | Request duration per span |
-| Multi-step iterations | Each step of a tool loop captured as a child span |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `generateText`, `streamText`, `generateObject` or `streamObject` call (`ai.generateText` and so on) | Input prompt, final output, and `functionId` as a telemetry attribute |
+| LLM | Each model call inside it (`ai.generateText.doGenerate`, `ai.streamText.doStream`) | Model name, input and output messages, tool calls the model requested, input and output token counts, and cached input tokens when the AI SDK reports them |
+| Tool | Each tool execution (`ai.toolCall`) | Tool name, call ID, arguments and result |
+| LLM (embedding) | Each provider call of `embed` or `embedMany` | Embedding model and reported input tokens; see [Embedding usage](#embedding-usage) |
+
+Each step of a multi-step tool loop adds its own LLM span under the agent span.
 
 ## Limitations
 
@@ -152,6 +150,20 @@ For AI SDK 7's `OpenTelemetry` integration, use `@ai-sdk/otel` version 1.0.76 or
 
 AI SDK 6's built-in telemetry and AI SDK 7's `LegacyOpenTelemetry` integration report raw embedding usage as `ai.usage.tokens`. traceroot reads this field only on provider calls identified by `ai.operationId` or `operation.name` as `ai.embed.doEmbed` or `ai.embedMany.doEmbed`. Preserve these operation attributes in custom span processors so usage can be distinguished from wrapper aggregates. If your emitter omits them, use an emitter that supplies them or switch to the current AI SDK 7 `OpenTelemetry` integration. Normalized OpenInference or GenAI usage fields continue to be supported independently.
 
+## Troubleshooting
+
+### No spans at all
+
+On AI SDK 7, call `registerTelemetry(new OpenTelemetry({ usage: true }))` after `TraceRoot.initialize()` and before the first model call. Without it the AI SDK emits no spans. On AI SDK 6 (legacy), every call needs `experimental_telemetry: { isEnabled: true }`; calls without it are not traced.
+
+### Spans are missing in serverless functions and scripts
+
+The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which doesn't fire on `process.exit()`, on signals such as SIGINT, or in serverless runtimes that freeze the process. Await `TraceRoot.flush()` or `TraceRoot.shutdown()` before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown). In a Next.js route handler or serverless function, flush before returning the response.
+
+### Embedding usage counted twice or missing
+
+Use `@ai-sdk/otel` 1.0.76 or newer with AI SDK 7. Older versions report embedding usage on both the wrapper span and its provider calls. If you use a custom span processor, keep the `ai.operationId` or `operation.name` attributes, which traceroot uses to find the provider calls.
+
 ## Run the example
 
 Clone the repo and run a complete agent end-to-end.
@@ -159,6 +171,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="TypeScript" icon="js" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/typescript/vercel-ai">
   Run the TypeScript example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Vercel AI SDK tracing based on OpenTelemetry?">
+    Yes. The AI SDK emits OpenTelemetry spans itself, through `registerTelemetry` on AI SDK 7 or `experimental_telemetry` on AI SDK 6. `TraceRoot.initialize()` registers an OpenTelemetry tracer provider whose span processor adds OpenInference attributes to the AI SDK spans and sends them over OTLP, by default every 5 seconds or every 100 spans.
+  </Accordion>
+  <Accordion title="How is the token cost of Vercel AI SDK calls calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cached input tokens are read from the AI SDK's usage attributes, such as `ai.usage.cachedInputTokens`, when the provider reports them.
+  </Accordion>
+  <Accordion title="Can I trace the Vercel AI SDK on the free plan or self-host traceroot?">
+    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

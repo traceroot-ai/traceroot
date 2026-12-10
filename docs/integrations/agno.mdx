@@ -3,7 +3,7 @@ title: Agno
 description: Auto-instrument Agno agents, tools, and multi-step reasoning
 ---
 
-Automatically capture agent runs, tool calls, and reasoning steps within the [Agno](https://github.com/agno-agi/agno) framework.
+traceroot traces [Agno](https://github.com/agno-agi/agno) agents in Python. Each agent run records the run itself, every model call with messages and token counts, tool calls with arguments and results, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -73,18 +73,30 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent runs | Each `agent.run()` / `agent.print_response()` invocation |
-| Reasoning steps | Individual ReAct-style steps within the agent loop |
-| Tool calls | Each tool invocation with input arguments and results |
-| LLM calls | Raw completion requests to the underlying provider |
-| Tokens & Cost | Aggregated token usage; cost when the model ID matches traceroot's pricing table |
-| Latency | Duration per agent run and per span |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `agent.run()` or `agent.print_response()` call (`Agent.run`) | Agent name (`agent.name`), input and output, session ID and user ID when set |
+| LLM | Each model call | Model name (`llm.model_name`), input and output messages, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and cache read and write counts when reported |
+| Tool | Each tool call, such as a YFinance or DuckDuckGo function | Tool name (`tool.name`), arguments (`tool.parameters`) and result |
+| Span | Each Agno workflow run | Input and output |
 
 ## Limitations
 
 None known.
+
+## Troubleshooting
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the framework package isn't installed in the same environment, it logs `traceroot: skipping agno integration` and runs without it. Set `TRACEROOT_API_KEY` and install the package next to `traceroot`.
+
+### Integrations from a second `initialize()` call are ignored
+
+Only the first `traceroot.initialize()` call takes effect. Later calls log a warning and return the existing client, so list every integration you need, including any LLM provider integration, in that first call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does.
 
 ## Run the example
 
@@ -93,6 +105,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/agno-tool-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Agno tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Agno instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
+  </Accordion>
+  <Accordion title="How is the token cost of Agno runs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache read and cache write counts from Agno's model metrics are priced at the model's cache rates when the provider reports them, as Anthropic does.
+  </Accordion>
+  <Accordion title="Can I trace Agno on the free plan or self-host traceroot?">
+    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

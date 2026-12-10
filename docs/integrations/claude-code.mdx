@@ -3,7 +3,7 @@ title: Claude Code
 description: Trace Claude Code sessions with the traceroot plugin
 ---
 
-Trace every Claude Code request — model calls, tool calls, sub-agents and token usage — with the [traceroot Claude Code plugin](https://github.com/traceroot-ai/traceroot-claude-code-plugin).
+traceroot traces Claude Code sessions with the [traceroot Claude Code plugin](https://github.com/traceroot-ai/traceroot-claude-code-plugin), with no changes to your code. Each request records the agent turn, every model call with token counts including cache reads and writes, tool calls with inputs and outputs, sub-agents, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The plugin sends OpenTelemetry spans. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -56,14 +56,14 @@ Send one request in Claude Code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|---|---|
-| Requests | One trace per request, grouped by Claude Code session |
-| Model calls | Model id, prompt and response, extended thinking |
-| Tokens | Input, output, cache read and cache write counts |
-| Tool calls | Tool name, input and output; failed tools are marked as errors |
-| Sub-agents | Each sub-agent's model and tool calls under its Agent span |
-| Git | Repository and ref of the working directory |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each request (`Claude Code Turn`) | Your prompt as input, the final reply as output, session ID, and the repository and ref of the working directory |
+| LLM | Each model call | Model ID, prompt and response including extended thinking, input and output tokens, cache reads and cache writes |
+| Tool | Each tool call, such as Bash or Edit | Tool name, input and output; failed tools are marked as errors |
+| Tool (sub-agent) | Each sub-agent (`Agent`) | The sub-agent's own model and tool calls as child spans |
+
+Traces from one Claude Code session share a session ID.
 
 Prompts, tool inputs and tool outputs are sent as they are, including file contents and command output. Nothing is redacted. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
 
@@ -72,11 +72,45 @@ Prompts, tool inputs and tool outputs are sent as they are, including file conte
 - No user ID is recorded, so traces don't appear on the **Users** page.
 - If no trace arrives, turn on **Debug logging** in the plugin settings and check `~/.claude/state/traceroot/debug.log`. Without an API key the plugin does nothing.
 
+## Troubleshooting
+
+### A setting change has no effect
+
+An environment variable is used only when the plugin setting with the same name is empty, and settings with a default always have a value. Change them with `/plugin` or `claude plugin configure`, then restart Claude Code.
+
+### Traces go to traceroot Cloud instead of your deployment
+
+Set `TRACEROOT_HOST_URL` in the plugin settings to your self-hosted URL, as shown in [Set up](#set-up). An `export` in your shell won't override it, because the setting defaults to `https://app.traceroot.ai`.
+
+### Long inputs and outputs are shortened
+
+Fields longer than `TRACEROOT_PLUGIN_MAX_CHARS` (20000 characters by default) are cut in the middle. Raise the setting if you need the full text of large files or command output.
+
 ## Run the example
 
 <Card title="traceroot-claude-code-plugin" icon="github" href="https://github.com/traceroot-ai/traceroot-claude-code-plugin">
   Source and full settings
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Claude Code tracing based on OpenTelemetry?">
+    Yes. The plugin runs as a Claude Code hook. When Claude Code finishes responding, it reads the session transcript and sends the turn as OpenTelemetry spans with OpenInference attributes to traceroot. It needs `uv` or Python 3.11+ with the `traceroot` package, and it doesn't change how Claude Code itself runs.
+  </Accordion>
+  <Accordion title="How is the token cost of Claude Code sessions calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Claude Code reports cache reads and cache writes for each model call, so cached prompt tokens are priced at the model's cache rates.
+  </Accordion>
+  <Accordion title="Can I trace Claude Code on the free plan or self-host traceroot?">
+    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set the plugin's `TRACEROOT_HOST_URL` setting to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

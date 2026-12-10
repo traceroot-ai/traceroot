@@ -3,7 +3,7 @@ title: CrewAI
 description: Auto-instrument CrewAI multi-agent collaborative workflows
 ---
 
-Automatically capture agent roles, tasks, crew executions, and tool invocations within the CrewAI framework.
+traceroot traces CrewAI crews in Python. Each `kickoff()` records the crew run, every agent task with its inputs and outputs, tool calls with arguments and results, and the latency of each step. With your LLM provider integration enabled, model calls and their token counts are recorded too, and cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -74,20 +74,32 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Crew execution | The overarching `kickoff()` session |
-| Agent roles | Each agent's role, goal, and backstory as span metadata |
-| Task steps | Individual task executions with inputs and outputs |
-| Tool calls | Tool invocations with input arguments and results |
-| LLM calls | Raw completion requests to the provider |
-| Delegation hierarchy | Manager-agent relationships and task assignments |
-| Token usage | Aggregated across all LLM calls |
-| Cost | Aggregated when the underlying model IDs match traceroot's pricing table |
+| Span type | Created for | What it records |
+|---|---|---|
+| Span | Each crew run (`<crew>.kickoff`) | Crew key and ID, crew inputs, final output |
+| Agent | Each task an agent executes | Task name, key and ID, task description and expected output, input and output |
+| Tool | Each tool call | Tool name (`tool.name`), description, arguments (`tool.parameters`) and result |
+| LLM | Each model call, from your provider integration (for example `Integration.OPENAI`) | Model name, messages, and token counts used for cost |
+
+Without a provider integration, crew, task and tool spans are still recorded, but there are no LLM spans and no token counts or cost.
 
 ## Limitations
 
 - CrewAI delegates LLM generation to underlying providers (e.g., OpenAI, Anthropic). Initializing your provider integration (such as `Integration.OPENAI`) alongside CrewAI is recommended for accurate token usage and cost calculation.
+
+## Troubleshooting
+
+### No token counts or cost
+
+CrewAI hands model calls to the underlying provider SDK. Add that provider's integration next to `Integration.CREWAI`, for example `Integration.OPENAI` or `Integration.ANTHROPIC`, as the [Set up](#set-up) section does.
+
+### Integrations from a second `initialize()` call are ignored
+
+Only the first `traceroot.initialize()` call takes effect. Later calls log a warning and return the existing client, so list every integration you need, including any LLM provider integration, in that first call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -96,6 +108,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/crewai-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's CrewAI tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference CrewAI instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
+  </Accordion>
+  <Accordion title="How is the token cost of a CrewAI run calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Token counts come from the provider integration's LLM spans, so cache reads and writes are included when that provider's instrumentation reports them, as the OpenAI and Anthropic integrations do.
+  </Accordion>
+  <Accordion title="Can I trace CrewAI on the free plan or self-host traceroot?">
+    Yes. The integration works the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats, and [pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 
