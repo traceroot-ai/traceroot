@@ -3,7 +3,7 @@ title: Mastra
 description: Export traces from Mastra agents to traceroot via the OTLP exporter
 ---
 
-traceroot traces [Mastra](https://mastra.ai) agents in TypeScript with the `@traceroot-ai/mastra` exporter, which plugs into Mastra's built-in observability. Each agent call records the agent run, every model call with messages and token counts, tool calls with inputs and outputs, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The exporter sends OpenTelemetry spans. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
+traceroot traces [Mastra](https://mastra.ai) agents in TypeScript with the `@traceroot-ai/mastra` exporter, which plugs into Mastra's built-in observability. Each agent call records the agent run, every model call with messages and token counts, tool calls with inputs and outputs, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The exporter sends OpenTelemetry spans. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -142,7 +142,7 @@ Clone the repo and run a complete agent end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache reads and cache writes from Mastra's usage stats are priced at the model's cache rates when the provider reports them.
   </Accordion>
   <Accordion title="Can I trace Mastra on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and pass `baseUrl` to `TraceRootExporter` or set `TRACEROOT_HOST_URL`. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and pass `baseUrl` to `TraceRootExporter` or set `TRACEROOT_HOST_URL`. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

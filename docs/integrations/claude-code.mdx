@@ -3,7 +3,7 @@ title: Claude Code
 description: Trace Claude Code sessions with the traceroot plugin
 ---
 
-traceroot traces Claude Code sessions with the [traceroot Claude Code plugin](https://github.com/traceroot-ai/traceroot-claude-code-plugin), with no changes to your code. Each request records the agent turn, every model call with token counts including cache reads and writes, tool calls with inputs and outputs, sub-agents, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The plugin sends OpenTelemetry spans. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
+traceroot traces Claude Code sessions with the [traceroot Claude Code plugin](https://github.com/traceroot-ai/traceroot-claude-code-plugin), with no changes to your code. Each request records the agent turn, every model call with token counts including cache reads and writes, tool calls with inputs and outputs, sub-agents, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The plugin sends OpenTelemetry spans. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -104,7 +104,7 @@ Fields longer than `TRACEROOT_PLUGIN_MAX_CHARS` (20000 characters by default) ar
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Claude Code reports cache reads and cache writes for each model call, so cached prompt tokens are priced at the model's cache rates.
   </Accordion>
   <Accordion title="Can I trace Claude Code on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set the plugin's `TRACEROOT_HOST_URL` setting to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set the plugin's `TRACEROOT_HOST_URL` setting to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 
