@@ -32,7 +32,7 @@ import {
   type RepairRuntimeDeps,
 } from "../runtime.js";
 import { readVerified, TransferError, writeVerified } from "../verified-transfer.js";
-import { HEALTHY_MARKER, RECIPE } from "./fixture-repo.js";
+import { fixtureFiles, githubArchive, HEALTHY_MARKER, RECIPE, TOP } from "./fixture-repo.js";
 import {
   fakeToolchain,
   mockGithub,
@@ -476,25 +476,33 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
     it(
       "uploads non-ASCII names, binary files and a /proc/self/environ link exactly",
       async () => {
+        const files = fixtureFiles({
+          ".traceroot/repair.json": JSON.stringify({
+            ...RECIPE,
+            install: { ...RECIPE.install, npmMajor: IMAGE_NPM_MAJOR },
+          }),
+          ["src/" + "ñ".repeat(60) + "/日本語.txt"]: "名前",
+          "src/blob.bin": Buffer.from([0, 0, 0xff, 0x00, 0x10]),
+        });
+        const archive = githubArchive([
+          ...files,
+          { path: `${TOP}/src/env`, type: "symlink", linkpath: "/proc/self/environ" },
+        ]);
         const prepared = await ready(
-          prepareRepairRuntime(
-            request(),
-            deps({
-              source: mockGithub(
-                recipeArchive(IMAGE_NPM_MAJOR, {
-                  ["src/" + "ñ".repeat(60) + "/日本語.txt"]: "名前",
-                  "src/blob.bin": Buffer.from([0, 0, 0xff, 0x00, 0x10]),
-                }),
-              ),
-            }),
-          ),
+          prepareRepairRuntime(request(), deps({ source: mockGithub(archive) })),
         );
         try {
           const out = await prepared.runtime.executor.exec(
             `cd ${prepared.runtime.workdir} && sha256sum src/blob.bin && cat "src/${"ñ".repeat(60)}/日本語.txt"`,
           );
+          expect(out.code).toBe(0);
           expect(out.stdout).toContain(sha256Hex(Buffer.from([0, 0, 0xff, 0x00, 0x10])));
           expect(out.stdout).toContain("名前");
+          // The link arrives as a link with its target unchanged; nothing on the host read through it.
+          const link = await prepared.runtime.executor.exec(
+            `cd ${prepared.runtime.workdir} && test -L src/env && readlink src/env`,
+          );
+          expect(link).toMatchObject({ code: 0, stdout: "/proc/self/environ\n" });
           for (const gone of [RECIPE.healthyDataset, RECIPE.harness, ".traceroot/repair.json"]) {
             expect(
               (await prepared.runtime.executor.exec(`test -e ${prepared.runtime.workdir}/${gone}`))
