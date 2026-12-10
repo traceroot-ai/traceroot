@@ -90,7 +90,7 @@ traceroot: no API key provided — tracing is disabled. Set the TRACEROOT_API_KE
 Free plan limit exceeded. Please upgrade to continue.
 ```
 
-**Cause:** the workspace is on the Free plan and has used its monthly events, so the ingest endpoint refuses new batches. The check is refreshed hourly. Self-hosted deployments with billing turned off never return this.
+**Cause:** the workspace is on the Free plan and has used the 50k events the plan includes in total, so the ingest endpoint refuses new batches. The allowance does not reset each month. The check is refreshed hourly. Self-hosted deployments with billing turned off never return this.
 
 **Fix:** upgrade the workspace. Plans and limits are on the [pricing page](https://traceroot.ai/pricing).
 
