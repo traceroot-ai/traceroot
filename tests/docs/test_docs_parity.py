@@ -117,8 +117,16 @@ def test_integrations_overview_parity() -> None:
     # Documented in docs before (or without) an in-app picker card: typesafe, and
     # provider pages that reuse another integration's setup (azure-openai, vertex-ai,
     # litellm) or the Bedrock integration.
-    docs_without_picker_card = {"typesafe", "amazon-bedrock", "azure-openai", "vertex-ai", "litellm"}
-    extra_in_docs = (docs_integrations - picker_integrations) - docs_without_picker_card - tools_and_agents_docs
+    docs_without_picker_card = {
+        "typesafe",
+        "amazon-bedrock",
+        "azure-openai",
+        "vertex-ai",
+        "litellm",
+    }
+    extra_in_docs = (
+        (docs_integrations - picker_integrations) - docs_without_picker_card - tools_and_agents_docs
+    )
 
     assert not missing_in_docs, (
         f"Integrations in in-app picker missing from docs/integrations/overview.mdx: {sorted(missing_in_docs)}"
