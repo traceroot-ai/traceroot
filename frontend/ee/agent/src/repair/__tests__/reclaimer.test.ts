@@ -1,7 +1,7 @@
+import { repairAttemptsSwitchedOn } from "@traceroot/core/repair-attempts";
 import { describe, expect, it, vi } from "vitest";
 import {
   reclaimExpiredRepairSandboxes,
-  repairAttemptsSwitchedOn,
   startRepairReclaimer,
   type RepairLeaseView,
   type RepairSandboxSource,
@@ -172,6 +172,25 @@ describe("scheduled repair reclaim", () => {
     ).toBeTypeOf("function");
   });
 
+  it("sweeps nothing when this deployment has no id to tell its sandboxes apart", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const stop = startRepairReclaimer({
+        provider: "docker",
+        enabled: true,
+        leases: leases([]),
+        env: {},
+      });
+      expect(stop).toBeTypeOf("function");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/Not sweeping: .*REPAIR_DEPLOYMENT_ID/),
+      );
+      stop();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("survives a failing sweep", async () => {
     const src = source([]);
     src.list = async () => {
@@ -188,7 +207,7 @@ describe("scheduled repair reclaim", () => {
   });
 });
 
-describe("repair switch", () => {
+describe("repair switch (core's reader, as the agent uses it)", () => {
   it.each([
     ["true", true],
     [" ON ", true],

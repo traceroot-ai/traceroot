@@ -8,6 +8,7 @@
  * customer's CI. Nothing here comes from a client: the profile is built on the
  * host from the attempt's pinned inputs and the deployment's configuration.
  */
+import { createHash } from "node:crypto";
 
 /** The image every repair sandbox runs, pinned by digest. Changing it is a recipe-version change. */
 export const REPAIR_NODE_IMAGE =
@@ -23,6 +24,46 @@ export const REPAIR_ATTEMPT_LABEL = "traceroot.repair.attempt";
 export const REPAIR_KIND_LABEL = "traceroot.repair.kind";
 /** The agent instance that created the sandbox; informational, never used to spare it. */
 export const REPAIR_OWNER_LABEL = "traceroot.repair.owner";
+/**
+ * The deployment whose attempt store owns the sandbox. A Docker host or a
+ * Daytona organisation can be shared by several deployments; each one's
+ * reclaimer lists and destroys only sandboxes carrying its own value.
+ */
+export const REPAIR_DEPLOYMENT_LABEL = "traceroot.repair.deployment";
+
+const DEPLOYMENT_ID = /^[A-Za-z0-9_.-]{1,63}$/;
+
+/**
+ * This deployment's id for repair sandbox labels: `REPAIR_DEPLOYMENT_ID` when
+ * set, otherwise derived from the database the attempt leases live in (its
+ * host, port and name, never its credentials), so two deployments with their
+ * own databases never share one. Throws {@link RepairUnsupportedError} when
+ * neither is usable: then no repair sandbox is created or reclaimed.
+ */
+export function repairDeploymentId(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.REPAIR_DEPLOYMENT_ID?.trim();
+  if (explicit) {
+    if (!DEPLOYMENT_ID.test(explicit)) {
+      throw new RepairUnsupportedError(
+        "REPAIR_DEPLOYMENT_ID must be 1-63 letters, digits, '.', '_' or '-'",
+      );
+    }
+    return explicit;
+  }
+  let database: URL | null = null;
+  try {
+    database = env.DATABASE_URL ? new URL(env.DATABASE_URL) : null;
+  } catch {
+    database = null;
+  }
+  if (!database?.hostname) {
+    throw new RepairUnsupportedError(
+      "Repair sandboxes need REPAIR_DEPLOYMENT_ID or a DATABASE_URL to tell this deployment's sandboxes apart",
+    );
+  }
+  const identity = `${database.hostname.toLowerCase()}:${database.port}${database.pathname}`;
+  return `db-${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`;
+}
 
 /**
  * Docker name prefix for repair containers. It must not contain the chat
@@ -61,6 +102,8 @@ export interface RepairSandboxProfile {
   networkTier: string;
   /** Agent instance id, recorded as a label. */
   ownerId?: string;
+  /** This deployment's id ({@link repairDeploymentId}), recorded as a label. */
+  deploymentId: string;
   limits?: { memoryMb?: number; cpus?: number; pids?: number };
 }
 
@@ -102,6 +145,11 @@ export function validateRepairProfile(profile: RepairSandboxProfile): RepairSand
   if (profile.network !== "open" && profile.network !== "none") {
     throw new RepairUnsupportedError(`Unknown repair network mode: ${String(profile.network)}`);
   }
+  if (!DEPLOYMENT_ID.test(profile.deploymentId)) {
+    throw new RepairUnsupportedError(
+      "Repair deployment id must be 1-63 letters, digits, '.', '_' or '-'",
+    );
+  }
   return profile;
 }
 
@@ -122,6 +170,7 @@ export function repairLabels(profile: RepairSandboxProfile): Record<string, stri
     [REPAIR_ATTEMPT_LABEL]: profile.attemptId,
     [REPAIR_KIND_LABEL]: profile.kind,
     [REPAIR_OWNER_LABEL]: profile.ownerId ?? "unknown",
+    [REPAIR_DEPLOYMENT_LABEL]: profile.deploymentId,
   };
 }
 
