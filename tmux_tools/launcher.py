@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from db.clickhouse.migrate import run_goose
+from db.clickhouse.migrate import bootstrap_goose_env, run_goose
 from tmux_tools import schema
 
 REST_PORT = 8000
@@ -327,7 +327,17 @@ def ensure_migrations():
         cwd="frontend/packages/core",
     )
     print("Running ClickHouse migrations (goose)...")
-    run_goose("up", docker_fallback=True)
+    # As sql_gateway_bootstrap with the password .env gives it, like the migrate-clickhouse
+    # service the Docker fallback runs. The defaults are the ones docker-compose.yml gives
+    # the dev stack when .env leaves these empty.
+    password = _env_value("get", "SQL_GATEWAY_BOOTSTRAP_PASSWORD", str(ENV_PATH))
+    database = _env_value("get", "CLICKHOUSE_DATABASE", str(ENV_PATH))
+    run_goose(
+        "up",
+        env=bootstrap_goose_env(password or "dev-sql-gateway-bootstrap", database or "default"),
+        docker_fallback=True,
+        dbstring_in_env=True,
+    )
 
 
 def run_setup():
