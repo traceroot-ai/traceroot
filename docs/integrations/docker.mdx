@@ -1,6 +1,7 @@
 ---
-title: Docker
-description: Run the traceroot Agent's sandbox as a container on your own Docker host
+title: Run the traceroot Agent Sandbox on Docker
+sidebarTitle: Docker
+description: "Run the traceroot Agent's sandbox as a container on your own Docker host, the default for self-hosted traceroot, to clone repositories and run commands."
 ---
 
 Run the traceroot Agent's sandbox as a container on the Docker host that runs traceroot. The agent clones your repository into the sandbox, reads the code behind a failing span and runs commands there. `docker` is the default value of `SANDBOX_PROVIDER`, so a self-hosted traceroot uses it with no extra account or API key.

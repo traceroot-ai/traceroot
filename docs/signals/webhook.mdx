@@ -1,7 +1,7 @@
 ---
-title: Signal webhook
+title: Signal Webhooks for AI Agent Failures
 sidebarTitle: Webhook
-description: Send new and reopened signals to your own system as a signed HTTPS request.
+description: "Get a signed HTTPS webhook for each digest of new and reopened signals, verify it with HMAC-SHA256, and pass agent failures on to your own system."
 ---
 
 A project can send its [signal notifications](/detectors/introduction#notifications) to a webhook, next to email and Slack. traceroot sends one request to your endpoint for each alert window, listing every new and reopened signal announced in it.
