@@ -106,6 +106,7 @@ def test_integrations_overview_parity() -> None:
         "smol-machines",
         "claude-code",
         "codex",
+        "cursor-mcp",
         "pi-cli",
         "exa",
         "notte",
@@ -113,8 +114,11 @@ def test_integrations_overview_parity() -> None:
         "tavily",
         "tinyfish",
     }
-    # typesafe is documented in docs before in-app picker card onboarding:
-    extra_in_docs = (docs_integrations - picker_integrations) - {"typesafe"} - tools_and_agents_docs
+    # Documented in docs before (or without) an in-app picker card: typesafe, and
+    # provider pages that reuse another integration's setup (azure-openai, vertex-ai,
+    # litellm) or the Bedrock integration.
+    docs_without_picker_card = {"typesafe", "amazon-bedrock", "azure-openai", "vertex-ai", "litellm"}
+    extra_in_docs = (docs_integrations - picker_integrations) - docs_without_picker_card - tools_and_agents_docs
 
     assert not missing_in_docs, (
         f"Integrations in in-app picker missing from docs/integrations/overview.mdx: {sorted(missing_in_docs)}"
@@ -131,26 +135,30 @@ def test_integrations_overview_parity() -> None:
     # Python enum names to doc page slug mappings
     py_slug_aliases = {
         "agent-framework": "microsoft-agent-framework",
+        "bedrock": "amazon-bedrock",
         "google-genai": "gemini",
         "llama-index": "llamaindex",
         "openai-agents": "openai-agents-sdk",
     }
     py_mapped = {py_slug_aliases.get(s, s) for s in py_integrations}
 
-    # Bidirectional: Python enum entries missing from docs (groq and bedrock use provider configs without dedicated cards yet)
-    missing_py_in_docs = (py_mapped - docs_integrations) - {"bedrock", "groq"}
+    # Bidirectional: Python enum entries missing from docs (groq uses a provider config without a dedicated card yet)
+    missing_py_in_docs = (py_mapped - docs_integrations) - {"groq"}
     assert not missing_py_in_docs, (
         f"Python Integration enum entries missing from docs/integrations/overview.mdx: {sorted(missing_py_in_docs)}"
     )
 
     # Bidirectional: Docs pages not in Python Integration enum (TypeScript-only or external integrations)
     non_py_docs = {
+        "azure-openai",
         "langchain-deepagents",
+        "litellm",
         "mastra",
         "openrouter",
         "pi",
         "typesafe",
         "vercel-ai",
+        "vertex-ai",
     } | tools_and_agents_docs
     unexpected_docs_non_py = (docs_integrations - py_mapped) - non_py_docs
     assert not unexpected_docs_non_py, (
@@ -168,13 +176,20 @@ def test_integrations_overview_parity() -> None:
             py_slug_aliases.get(i.replace("_", "-"), i.replace("_", "-")) for i in sdk_integrations
         }
         all_sdk_slugs |= sdk_slugs
-        missing_sdk = (sdk_slugs - docs_integrations) - {"bedrock", "groq"}
+        missing_sdk = (sdk_slugs - docs_integrations) - {"groq"}
         assert not missing_sdk, (
             f"SDK README ({lang}) integrations missing from docs/integrations/overview.mdx: {sorted(missing_sdk)}"
         )
 
     # Bidirectional: Docs pages that no SDK README lists
-    known_non_sdk_docs = {"langchain-deepagents", "openrouter", "typesafe"} | tools_and_agents_docs
+    known_non_sdk_docs = {
+        "azure-openai",
+        "langchain-deepagents",
+        "litellm",
+        "openrouter",
+        "typesafe",
+        "vertex-ai",
+    } | tools_and_agents_docs
     docs_missing_from_sdk = (docs_integrations - all_sdk_slugs) - known_non_sdk_docs
     assert not docs_missing_from_sdk, (
         f"Docs integrations missing from all SDK READMEs and not in known non-SDK set: {sorted(docs_missing_from_sdk)}"

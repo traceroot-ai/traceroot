@@ -248,13 +248,17 @@
           {
             "group": "Model Providers",
             "pages": [
+              "integrations/amazon-bedrock",
               "integrations/anthropic",
+              "integrations/azure-openai",
               "integrations/gemini",
+              "integrations/litellm",
               "integrations/mistral",
               "integrations/openai",
               "integrations/openai-compatible",
               "integrations/openrouter",
-              "integrations/typesafe"
+              "integrations/typesafe",
+              "integrations/vertex-ai"
             ]
           },
           {
@@ -262,6 +266,7 @@
             "pages": [
               "integrations/claude-code",
               "integrations/codex",
+              "integrations/cursor-mcp",
               "integrations/pi-cli"
             ]
           },

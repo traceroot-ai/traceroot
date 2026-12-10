@@ -1,0 +1,157 @@
+---
+title: LiteLLM tracing and cost tracking
+sidebarTitle: LiteLLM
+description: Trace LiteLLM SDK calls to any provider with LiteLLM's OpenTelemetry callback, or trace calls to a LiteLLM Proxy through the OpenAI integration.
+---
+
+[LiteLLM](https://docs.litellm.ai) calls many model providers through one API. There are two ways to trace it with traceroot:
+
+- **LiteLLM Python SDK**: turn on LiteLLM's built-in `otel` callback. It writes each call as an OpenTelemetry span, and traceroot exports those spans.
+- **LiteLLM Proxy**: call the proxy with the `openai` SDK and trace it with the [OpenAI integration](/integrations/openai), like any other [OpenAI-compatible endpoint](/integrations/openai-compatible).
+
+## LiteLLM Python SDK
+
+### Install
+
+```bash
+pip install traceroot litellm
+```
+
+### Set up
+
+Initialize traceroot first, then add the `otel` callback. LiteLLM's callback uses the OpenTelemetry tracer provider that `traceroot.initialize()` registers, so its spans are sent to traceroot with your `TRACEROOT_API_KEY`.
+
+```python
+import litellm
+import traceroot
+
+traceroot.initialize()
+
+litellm.callbacks = ["otel"]
+```
+
+You don't need an `Integration` for LiteLLM, and you don't need LiteLLM's `OTEL_*` environment variables.
+
+### Usage
+
+```python
+import litellm
+
+# This call is traced through LiteLLM's otel callback
+response = litellm.completion(
+    model="openai/gpt-4o",
+    messages=[
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "What is the capital of France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+Change `model` to call another provider, for example `anthropic/claude-sonnet-4-5`. Each call is traced the same way.
+
+### Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `litellm_request` and a child span `raw_gen_ai_request`.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+### What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | The model name without the provider prefix, such as `gpt-4o` for `openai/gpt-4o` or `claude-sonnet-4-5` for `anthropic/claude-sonnet-4-5` |
+| Messages | Input messages |
+| Response | Output messages and finish reason |
+| Tokens | Input, output and total tokens reported by LiteLLM |
+| Cost | Calculated by traceroot when the model name matches its pricing table |
+| Latency | Request duration |
+
+LiteLLM also computes a cost of its own and adds it to the span. traceroot doesn't use that value: cost comes from traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage), the same as for every other integration.
+
+## LiteLLM Proxy
+
+If your application calls a LiteLLM Proxy, trace the calls on the client side. Point the `openai` SDK at the proxy and enable the OpenAI integration:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import os
+    import openai
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.OPENAI])
+
+    client = openai.OpenAI(
+        api_key=os.environ["LITELLM_API_KEY"],
+        base_url="http://localhost:4000",
+    )
+
+    # This call to the proxy is traced by traceroot's OpenAI integration
+    response = client.chat.completions.create(
+        model="gpt-4o",  # a model name configured on your proxy
+        messages=[{"role": "user", "content": "What is the capital of France?"}],
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from 'openai';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize({
+      instrumentModules: { openAI: OpenAI },
+    });
+
+    const client = new OpenAI({
+      apiKey: process.env.LITELLM_API_KEY,
+      baseURL: 'http://localhost:4000',
+    });
+
+    // This call to the proxy is traced by traceroot's OpenAI integration
+    const response = await client.chat.completions.create({
+      model: 'gpt-4o', // a model name configured on your proxy
+      messages: [{ role: 'user', content: 'What is the capital of France?' }],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+Replace `http://localhost:4000` with your proxy's URL and `LITELLM_API_KEY` with a key the proxy accepts. The span records the model name in the proxy's response, and cost is calculated when that name matches traceroot's pricing table.
+
+## Limitations
+
+- **Don't combine the `otel` callback with `Integration.OPENAI` for SDK calls.** LiteLLM sends some providers' calls, such as OpenAI's, through the `openai` SDK. With both turned on, each of those calls is recorded twice, as two separate traces, and its cost is counted twice. Use `Integration.OPENAI` only for the proxy setup.
+- **Initialize traceroot before the first LiteLLM call.** The callback picks up the tracer provider that exists when LiteLLM sets it up.
+- **LiteLLM's own OTLP exporter can't reach traceroot directly.** When you configure LiteLLM with `OTEL_EXPORTER` and `OTEL_ENDPOINT`, it appends `/v1/traces` to the endpoint, and traceroot receives traces at `/api/v1/public/traces`. Use `traceroot.initialize()` as shown above. For the same reason, the proxy's server-side `otel` callback can't send to traceroot; trace the proxy from your application instead.
+- Checked with LiteLLM 1.113. If spans don't arrive with an older release, upgrade LiteLLM.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which LiteLLM calls does the otel callback trace?">
+    LiteLLM runs the callback when a call finishes, so each `litellm.completion` call made after you set `litellm.callbacks = ["otel"]` produces a `litellm_request` span. The span carries the model, messages, token counts and latency, whichever provider served the call, because LiteLLM builds it from its own normalized response. traceroot then calculates cost for models in its pricing table.
+  </Accordion>
+  <Accordion title="Why do I see two traces for one LiteLLM call?">
+    You most likely enabled both LiteLLM's `otel` callback and traceroot's OpenAI integration. LiteLLM sends OpenAI-provider calls through the `openai` SDK, so the OpenAI integration records a `ChatCompletion` trace and the callback records a `litellm_request` trace for the same request. Remove `Integration.OPENAI` from `traceroot.initialize()` when you trace LiteLLM SDK calls with the callback.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="OpenAI-Compatible Providers" icon="code" href="/integrations/openai-compatible">
+    Trace any endpoint that speaks the OpenAI API, including a LiteLLM Proxy.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and which models are priced.
+  </Card>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Pricing" icon="tag" href="https://traceroot.ai/pricing">
+    Compare traceroot Cloud plans and event limits.
+  </Card>
+</CardGroup>
