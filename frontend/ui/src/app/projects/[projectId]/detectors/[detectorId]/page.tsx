@@ -12,6 +12,7 @@ import { buildUrlWithFilters } from "@/lib/utils";
 import { useDetector } from "@/features/detectors/hooks/use-detectors";
 import { useRuns, selfTraceId, type BackendRun } from "@/features/detectors/hooks/use-findings";
 import { DetectorRunsTable } from "@/features/detectors/components/detector-runs-table";
+import { DetectorBackfillDialog } from "@/features/detectors/components/detector-backfill-dialog";
 import { useListPageState } from "@/lib/hooks/use-list-page-state";
 import { listReturnHrefWithDateWindow, useListReturnHref } from "@/lib/hooks/use-list-return";
 import { useScrollToTopOnChange } from "@/lib/hooks/use-scroll-to-top-on-change";
@@ -232,6 +233,12 @@ export default function DetectorDetailPage() {
               <X className="h-3 w-3 text-muted-foreground" />
             </button>
           )}
+          <DetectorBackfillDialog
+            projectId={projectId}
+            detectorId={detectorId}
+            startAfter={queryOptions.start_after}
+            endBefore={queryOptions.end_before}
+          />
         </SearchFilterBar>
 
         <div ref={listRef} className="flex-1 overflow-auto bg-background">

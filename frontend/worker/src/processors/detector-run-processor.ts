@@ -14,6 +14,7 @@ import { downloadSpansJsonl } from "../detection/spans-download.js";
 import { withSelfTrace } from "../detection/self-trace-emitter.js";
 import { boundedJson } from "../detection/traced-complete.js";
 import { enqueueSignalHits } from "../ee/signals/queue.js";
+import { signalsBackend } from "../ee/signals/backend-client.js";
 
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
@@ -81,6 +82,73 @@ interface TriggeredResult {
   selfTraced: boolean;
 }
 
+/** One per-detector entry in a trace finding's JSON payload. */
+interface FindingEntry {
+  detectorId: string;
+  detectorName: string;
+  summary: string;
+  data: unknown;
+}
+
+function toFindingEntry(result: TriggeredResult): FindingEntry {
+  return {
+    detectorId: result.detectorId,
+    detectorName: result.detectorName,
+    summary: result.summary,
+    data: result.data,
+  };
+}
+
+function isFindingEntry(value: unknown): value is FindingEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.detectorId === "string" && typeof entry.detectorName === "string";
+}
+
+/**
+ * Entries to write for a backfilled trace: the detectors that ran now, plus
+ * the existing entries of every detector that did not. A one-detector backfill
+ * shares the trace's finding row with the other detectors, so replacing the
+ * row with only this detector's result would silently drop their summaries.
+ *
+ * A detector that ran now and did not trigger, while another triggered, is
+ * also retracted: its previous entry is left out, matching the clean run.
+ */
+async function readFindingEntries(
+  projectId: string,
+  traceId: string,
+): Promise<{ entries: FindingEntry[]; hadFinding: boolean }> {
+  // Fail before inference rather than treating the read as empty: an empty
+  // fallback would overwrite the other detectors' entries on the shared row.
+  // BullMQ retries the job, but no detector call has run yet.
+  const findings = await signalsBackend.traceFindings(projectId, traceId).catch((err: unknown) => {
+    console.error(`[Detector] Failed to read existing finding for trace ${traceId}:`, err);
+    throw err;
+  });
+  const row = findings.find((finding) => finding.finding_id === traceFindingId(projectId, traceId));
+  if (!row) return { entries: [], hadFinding: false };
+  const parsed: unknown = JSON.parse(row.payload);
+  return {
+    entries: Array.isArray(parsed) ? parsed.filter(isFindingEntry) : [],
+    hadFinding: true,
+  };
+}
+
+function mergeFindingEntries(
+  previous: { entries: FindingEntry[]; hadFinding: boolean },
+  detectorIds: string[],
+  triggered: TriggeredResult[],
+): { entries: FindingEntry[]; hadFinding: boolean } {
+  const rerun = new Set(detectorIds);
+  return {
+    entries: [
+      ...previous.entries.filter((entry) => !rerun.has(entry.detectorId)),
+      ...triggered.map(toFindingEntry),
+    ],
+    hadFinding: previous.hadFinding,
+  };
+}
+
 export interface ScanUsage {
   inferenceCost: number;
   inferenceInputTokens: number;
@@ -138,7 +206,10 @@ function recordedInferenceUsage(usage: ScanUsage): boolean {
 }
 
 interface SingleDetectorOutcome {
+  detectorId: string;
   triggered: TriggeredResult | null;
+  /** A full pass completed without a provider/sandbox error. */
+  completedCleanly: boolean;
   /** null when the eval threw before pi-ai was called (cost/source unknown). */
   usage: ScanUsage | null;
 }
@@ -250,7 +321,7 @@ async function runSingleDetector(params: {
       usedInference: false,
       selfTraced,
     }).catch((err) => console.error("[Detector] Failed to write run:", err));
-    return { triggered: null, usage: null };
+    return { detectorId: detector.id, triggered: null, completedCleanly: false, usage: null };
   }
   const result = run.value;
 
@@ -281,7 +352,12 @@ async function runSingleDetector(params: {
       usedInference: recordedInferenceUsage(usage),
       selfTraced,
     }).catch((err) => console.error("[Detector] Failed to write run:", err));
-    return { triggered: null, usage };
+    return {
+      detectorId: detector.id,
+      triggered: null,
+      completedCleanly: !result.error,
+      usage,
+    };
   }
 
   // Triggered — return result without writing anything.
@@ -290,6 +366,7 @@ async function runSingleDetector(params: {
     `[Detector] Detector ${detector.name} triggered on trace ${traceId}: ${result.summary.slice(0, 80)}`,
   );
   return {
+    detectorId: detector.id,
     triggered: {
       detectorId: detector.id,
       detectorName: detector.name,
@@ -298,6 +375,7 @@ async function runSingleDetector(params: {
       usedInference: recordedInferenceUsage(usage),
       selfTraced,
     },
+    completedCleanly: !result.error,
     usage,
   };
 }
@@ -307,6 +385,7 @@ export async function processTrace(
   projectId: string,
   detectorIds: string[],
   saveResult?: (result: DetectorRunResult) => Promise<void>,
+  mergeExistingFinding = false,
 ): Promise<void> {
   console.log(`[Detector] Processing trace ${traceId} with ${detectorIds.length} detector(s)`);
 
@@ -333,7 +412,14 @@ export async function processTrace(
     return;
   }
 
-  await evaluateTrace(traceId, projectId, detectorIds, spansJsonl, saveResult);
+  await evaluateTrace(
+    traceId,
+    projectId,
+    detectorIds,
+    spansJsonl,
+    saveResult,
+    mergeExistingFinding,
+  );
 }
 
 async function evaluateTrace(
@@ -342,6 +428,7 @@ async function evaluateTrace(
   detectorIds: string[],
   spansJsonl: string,
   saveResult?: (result: DetectorRunResult) => Promise<void>,
+  mergeExistingFinding = false,
 ): Promise<void> {
   const [detectors, project] = await Promise.all([
     prisma.detector.findMany({
@@ -371,6 +458,14 @@ async function evaluateTrace(
     );
     return;
   }
+
+  // A backfill shares the trace's finding row with the other detectors. Read
+  // that row before any paid evaluation, so an unreadable finding retries the
+  // job without running inference again.
+  if (mergeExistingFinding && detectors.length === 0) return;
+  const previousFinding = mergeExistingFinding
+    ? await readFindingEntries(projectId, traceId)
+    : null;
 
   // Built on first use and shared by this trace's detectors.
   let judgeInput: JudgeInput | undefined;
@@ -440,8 +535,6 @@ async function evaluateTrace(
     .map((o) => o.triggered)
     .filter((t): t is TriggeredResult => t !== null);
 
-  if (triggered.length === 0) return;
-
   // ONE finding per trace — aggregate all triggered detector summaries.
   // findingId is a deterministic hash of (projectId, traceId) so a job retry
   // lands on the same finding/RCA row instead of creating
@@ -449,15 +542,36 @@ async function evaluateTrace(
   // (ReplacingMergeTree on finding_id), but Postgres DetectorRca + the RCA
   // queue jobId are now both keyed by this stable id.
   const findingId = traceFindingId(projectId, traceId);
-  const combinedSummary = triggered.map((r) => `[${r.detectorName}] ${r.summary}`).join("\n");
-  const payload = JSON.stringify(
-    triggered.map((r) => ({
-      detectorId: r.detectorId,
-      detectorName: r.detectorName,
-      summary: r.summary,
-      data: r.data,
-    })),
-  );
+  // Only a detector that actually completed a pass can retract its old entry.
+  // A detector disabled after the job was queued, or one whose eval threw, was
+  // never re-evaluated and must keep whatever it previously contributed.
+  const evaluatedIds = fulfilled
+    .filter((outcome) => outcome.completedCleanly)
+    .map((outcome) => outcome.detectorId);
+  let findingEntries: FindingEntry[];
+  if (mergeExistingFinding) {
+    if (evaluatedIds.length === 0) return;
+    // Re-read after inference to merge against the latest row, narrowing the
+    // window for a concurrent write. The pre-inference read is the fallback:
+    // failing here would retry the job after it already paid for inference.
+    const latestFinding = await readFindingEntries(projectId, traceId).catch((err: unknown) => {
+      console.error(
+        `[Detector] Failed to re-read existing finding for trace ${traceId}; using the pre-run copy:`,
+        err,
+      );
+      return previousFinding ?? { entries: [], hadFinding: false };
+    });
+    const merged = mergeFindingEntries(latestFinding, evaluatedIds, triggered);
+    findingEntries = merged.entries;
+    // A clean rerun that retracts the only entry leaves an empty finding. Write
+    // it so the old summary goes away, but skip a trace that never had one.
+    if (findingEntries.length === 0 && !merged.hadFinding) return;
+  } else {
+    if (triggered.length === 0) return;
+    findingEntries = triggered.map(toFindingEntry);
+  }
+  const combinedSummary = findingEntries.map((r) => `[${r.detectorName}] ${r.summary}`).join("\n");
+  const payload = JSON.stringify(findingEntries);
 
   // Single capture time for this finding. Stamped onto the finding row AND every
   // triggered run below (timestampMs), and keys the per-finding digest flush
@@ -551,7 +665,7 @@ export async function handleDetectorRunJob(
   job: Job<DetectorRunJob>,
   token?: string,
 ): Promise<void> {
-  const { traceId, detectorIds, projectId } = job.data;
+  const { traceId, detectorIds, projectId, mergeExistingFinding } = job.data;
   if (job.data.result) {
     await persistTraceResult(traceId, projectId, job.data.result);
     return;
@@ -563,8 +677,12 @@ export async function handleDetectorRunJob(
   const timeSinceLastSpanMs = await fetchTimeSinceLastSpanMs(projectId, traceId);
 
   if (timeSinceLastSpanMs >= EVALUATOR_DELAY) {
-    await processTrace(traceId, projectId, detectorIds, (result) =>
-      job.updateData({ ...job.data, result }),
+    await processTrace(
+      traceId,
+      projectId,
+      detectorIds,
+      (result) => job.updateData({ ...job.data, result }),
+      mergeExistingFinding === true,
     );
     return;
   }
