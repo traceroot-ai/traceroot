@@ -25,10 +25,13 @@ The endpoint stores each batch and decodes it in the background, so `200` means 
 | Status | Meaning |
 |---|---|
 | `400` | Empty body, invalid gzip, or a `Content-Encoding` other than gzip |
+| `401` | The `Authorization` header is missing, not in `Bearer <key>` form, or the API key is invalid |
 | `402` | The workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing) |
 | `413` | The body is over a size limit |
 | `415` | The content type is not `application/x-protobuf` |
-| `503` | The batch could not be queued. Retry after the `Retry-After` seconds |
+| `429` | Rate limited. Retry after the `Retry-After` seconds |
+| `500` | The batch could not be stored |
+| `503` | The authentication service is unavailable, or the batch could not be queued. Retry shortly; a queueing failure also sends `Retry-After` |
 
 ## How the SDKs use OpenTelemetry
 
@@ -160,8 +163,8 @@ A tool span is named after `gen_ai.tool.name` or `tool.name` when either is set.
 
 | Field | Attributes, in order |
 |---|---|
-| Input | `traceroot.span.input`, `input.value`, `tool.parameters`, `gen_ai.input.messages`, `gen_ai.tool.call.arguments` |
-| Output | `traceroot.span.output`, `output.value`, `gen_ai.output.messages`, `gen_ai.tool.call.result` |
+| Input | `traceroot.span.input`, `input.value`, `tool.parameters`, `gen_ai.input.messages`, `gen_ai.tool.call.arguments`, `tool_arguments` |
+| Output | `traceroot.span.output`, `output.value`, `gen_ai.output.messages`, `gen_ai.tool.call.result`, `tool_response` |
 | Model | `traceroot.llm.model`, `gen_ai.request.model`, `llm.model_name` |
 | Input tokens | `llm.token_count.prompt`, `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens` |
 | Output tokens | `llm.token_count.completion`, `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` |

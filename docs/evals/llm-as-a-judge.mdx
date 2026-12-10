@@ -111,7 +111,7 @@ How the judge call is made:
 
 - A model ID that starts with `claude` or `anthropic` is called through the Anthropic package (`anthropic` in Python, `@anthropic-ai/sdk` in TypeScript). Any other model ID is called through the `openai` package. Each package reads its own API key from your environment.
 - To call another provider, pass `complete=` (Python) or `complete:` (TypeScript): a function that takes the model and the rendered messages and returns the judge's reply as a string. The same option stubs the judge in tests and CI.
-- The judge's call is recorded in the case's trace, with its token counts, so you can open a case and see what the judge cost.
+- With the built-in Anthropic and OpenAI calls, the judge's token counts are recorded in the case's trace, so you can see what the judge cost. A `complete` function returns only text, so no token counts or cost are recorded for it unless an instrumented client in that function reports them.
 
 <Tabs>
   <Tab title="Python">
@@ -133,7 +133,10 @@ How the judge call is made:
     is_grounded = Scorer.llm_judge(
         name="is_grounded",
         model=os.environ["JUDGE_MODEL"],
-        rubric="Reply 1.0 if every number in the answer appears in the question, else 0.0.",
+        messages=[
+            {"role": "system", "content": "Reply 1.0 if every number in the answer appears in the question, else 0.0."},
+            {"role": "user", "content": "QUESTION:\n{{input}}\n\nANSWER:\n{{output}}"},
+        ],
         value_type="numeric",
         threshold=1.0,
         complete=complete,
@@ -154,7 +157,10 @@ How the judge call is made:
     const isGrounded = Scorer.llmJudge({
       name: "is_grounded",
       model: process.env.JUDGE_MODEL!,
-      rubric: "Reply 1.0 if every number in the answer appears in the question, else 0.0.",
+      messages: [
+        { role: "system", content: "Reply 1.0 if every number in the answer appears in the question, else 0.0." },
+        { role: "user", content: "QUESTION:\n{{input}}\n\nANSWER:\n{{output}}" },
+      ],
       valueType: "numeric",
       threshold: 1.0,
       complete: async (model, messages) => {
