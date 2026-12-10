@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { hasOutstandingAlertPage } from "@traceroot/core";
@@ -8,8 +9,9 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { ListPagination } from "@/components/list-pagination";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { ProjectBreadcrumb } from "@/features/projects/components";
-import { useProject } from "@/features/projects/hooks";
+import { useAlertChannelOptions } from "@/features/alerts/hooks/use-alert-channel-options";
 import { AlertsOnboarding } from "@/features/alerts/components/alerts-onboarding";
+import { AlertChannelLoadState } from "@/features/alerts/components/alert-channels";
 import { AlertsCapacityNotice } from "@/features/alerts/components/alerts-capacity-notice";
 import { AlertsTable } from "@/features/alerts/components/alerts-table";
 import { DeleteAlertDialog } from "@/features/alerts/components/delete-alert-dialog";
@@ -56,7 +58,12 @@ export default function AlertsPage() {
   );
 
   const { data: capacity } = useAlertCapacity(projectId);
-  const { data: project } = useProject(projectId);
+  const {
+    data: options,
+    isError: optionsFailed,
+    refetch: retryOptions,
+  } = useAlertChannelOptions(projectId);
+  const canEdit = !!options && !("readOnly" in options);
 
   const deleteMutation = useDeleteAlert(projectId);
   const statusMutation = useSetAlertStatus(projectId);
@@ -89,37 +96,41 @@ export default function AlertsPage() {
       <ProjectBreadcrumb projectId={projectId} />
 
       <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border px-4 py-2">
-          <h1 className="text-[13px] font-medium">Alerts</h1>
-          {showListChrome && (
-            <div className="flex items-center gap-3">
-              {capacity && isAlertCapacityLow(capacity) && (
-                <span className="text-[12px] text-muted-foreground">
-                  {capacity.used} of {capacity.max} alerts used
-                </span>
-              )}
-              <Button
-                size="sm"
-                className="h-7 text-[12px]"
-                disabled={isAtAlertCapacity(capacity)}
-                onClick={() => router.push(`/projects/${projectId}/alerts/new`)}
-              >
-                New Alert
-              </Button>
-            </div>
-          )}
-        </div>
+        <PageHeader
+          title="Alerts"
+          actions={
+            showListChrome && canEdit ? (
+              <>
+                {capacity && isAlertCapacityLow(capacity) && (
+                  <span className="text-[12px] text-muted-foreground">
+                    {capacity.used} of {capacity.max} alerts used
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  disabled={isAtAlertCapacity(capacity)}
+                  onClick={() => router.push(`/projects/${projectId}/alerts/new`)}
+                >
+                  New alert
+                </Button>
+              </>
+            ) : undefined
+          }
+        />
 
         {/* No date filter: an alert is configuration, and the list endpoint
             takes no time range. */}
         {showListChrome && (
           <SearchFilterBar searchValue={state.keyword} onSearchChange={updateKeyword} />
         )}
+        {showListChrome && !options && optionsFailed && (
+          <AlertChannelLoadState retry={() => void retryOptions()} />
+        )}
 
-        {showListChrome && (
+        {showListChrome && canEdit && (
           <AlertsCapacityNotice
             capacity={capacity}
-            className="border-b border-border bg-muted/50 px-4 py-2 text-muted-foreground"
+            className="border-b border-border px-4 py-2 text-muted-foreground"
           />
         )}
 
@@ -161,7 +172,8 @@ export default function AlertsPage() {
               <AlertsTable
                 alerts={alerts}
                 projectId={projectId}
-                workspaceId={project?.workspace_id}
+                readOnly={!canEdit}
+                workspaceId={canEdit ? options.workspaceId : undefined}
                 onToggleStatus={handleToggleStatus}
                 onDelete={(alert) =>
                   setDeleteTarget({
@@ -187,7 +199,7 @@ export default function AlertsPage() {
         )}
       </div>
 
-      {deleteTarget && (
+      {deleteTarget && canEdit && (
         <DeleteAlertDialog
           alertName={deleteTarget.name}
           hasOpenPage={deleteTarget.hasOpenPage}

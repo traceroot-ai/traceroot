@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { toolAnnotations } from "../annotations.js";
 import { generateRegistry, type OpenApiDocument } from "../generate.js";
+import { REGISTRY } from "../registry.generated.js";
 import type { ParamSchema } from "../types.js";
 
 /** Minimal fake of the public OpenAPI document, in the shapes FastAPI emits. */
@@ -1057,5 +1059,96 @@ describe("generateRegistry edit operations", () => {
       "Enabled write tool on DELETE /api/v1/public/dashboards/{dashboard_id}: " +
         'agentHiddenParams field "reason" is not a request-body property',
     );
+  });
+});
+
+describe("generateRegistry readOnly", () => {
+  const writePost = (doc: OpenApiDocument) => doc.paths["/api/v1/public/workspaces"].post!;
+  const none = { approvalClass: "none", minRole: "VIEWER", tenancy: "project" };
+
+  it("marks a readOnly POST, and nothing else", () => {
+    const doc = fakeWriteDoc();
+    Object.assign(writePost(doc)["x-tool"]!, { policy: none, readOnly: true });
+    expect(generateRegistry(doc)[0]!.readOnly).toBe(true);
+    expect(generateRegistry(fakeDoc()).every((e) => !("readOnly" in e))).toBe(true);
+  });
+
+  it("throws on readOnly on a GET", () => {
+    const doc = fakeDoc();
+    const get = Object.values(doc.paths).find((ops) => ops.get?.["x-tool"]?.enabled)!.get!;
+    get["x-tool"]!.readOnly = true;
+    expect(() => generateRegistry(doc)).toThrow("x-tool readOnly is only legal");
+  });
+
+  it("throws on readOnly on a non-POST write", () => {
+    const doc = fakeEditDoc();
+    const patch = doc.paths["/api/v1/public/dashboards/{dashboard_id}"].patch!;
+    patch["x-tool"]!.readOnly = true;
+    expect(() => generateRegistry(doc)).toThrow("x-tool readOnly is only legal");
+  });
+
+  it("throws on readOnly without approvalClass none, or with a non-true value", () => {
+    for (const patch of [
+      { policy: { ...none, approvalClass: "confirm" }, readOnly: true },
+      { policy: none, readOnly: false },
+    ]) {
+      const doc = fakeWriteDoc();
+      Object.assign(writePost(doc)["x-tool"]!, patch);
+      expect(() => generateRegistry(doc)).toThrow("x-tool readOnly is only legal");
+    }
+  });
+});
+
+describe("toolAnnotations", () => {
+  const base = { name: "list_traces", method: "get" } as const;
+  const policy = { approvalClass: "none", minRole: "MEMBER", tenancy: "project" } as const;
+
+  it("marks a GET read-only and non-destructive, titled from the tool name", () => {
+    expect(toolAnnotations(base)).toEqual({
+      title: "List traces",
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
+  });
+
+  it("marks a DELETE destructive and a plain write neither read-only nor destructive", () => {
+    expect(toolAnnotations({ ...base, method: "delete", policy })).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(toolAnnotations({ ...base, method: "patch", policy })).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+    });
+  });
+
+  it("marks an approval-class POST destructive and a readOnly POST read-only", () => {
+    const approval = { ...policy, approvalClass: "approval" } as const;
+    expect(toolAnnotations({ ...base, method: "post", policy: approval })).toMatchObject({
+      destructiveHint: true,
+    });
+    expect(toolAnnotations({ ...base, method: "post", policy, readOnly: true })).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
+  });
+});
+
+describe("REGISTRY annotations", () => {
+  it("keeps GETs read-only, DELETEs destructive, and never both hints at once", () => {
+    for (const entry of REGISTRY) {
+      const { readOnlyHint, destructiveHint } = toolAnnotations(entry);
+      if (entry.method === "get") expect(readOnlyHint, entry.name).toBe(true);
+      if (entry.method === "delete") expect(destructiveHint, entry.name).toBe(true);
+      expect(readOnlyHint && destructiveHint, entry.name).toBe(false);
+    }
+  });
+
+  it("marks exactly run_sql and run_widget_query as read-only POSTs", () => {
+    const readOnlyPosts = REGISTRY.filter(
+      (e) => e.method === "post" && toolAnnotations(e).readOnlyHint,
+    ).map((e) => e.name);
+    expect(readOnlyPosts.sort()).toEqual(["run_sql", "run_widget_query"]);
   });
 });

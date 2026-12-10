@@ -1,4 +1,4 @@
-"""Shared helpers for building TraceRoot UI links.
+"""Shared helpers for building traceroot UI links.
 
 The backend owns the UI URL shape so API clients (e.g. the CLI) never need to
 know the frontend route layout or a second host — they receive ready-to-use
@@ -26,3 +26,13 @@ def build_trace_url(ui_base_url: str, project_id: str, trace_id: str) -> str:
     project_segment = quote(project_id, safe="")
     query = urlencode({"traceId": trace_id})
     return f"{base}/projects/{project_segment}/traces?{query}"
+
+
+def build_project_url(ui_base_url: str, project_id: str) -> str:
+    """Build the UI link to a project's home page.
+
+    Shape: ``{ui_base_url}/projects/{project_id}/home``, with ``project_id``
+    encoded as a single path segment, as in ``build_trace_url``.
+    """
+    base = ui_base_url.rstrip("/")
+    return f"{base}/projects/{quote(project_id, safe='')}/home"

@@ -17,6 +17,9 @@ const DELIVERY_CODES = [
   "no-bot-token",
   "bot-token-undecryptable",
   "retries-exhausted",
+  "destinations-changed",
+  "smtp-not-configured",
+  "permanent-email-error",
   "permanent-slack-error",
   "no-entitlement:slack",
 ];
@@ -30,19 +33,19 @@ describe("resolveAlertDisplayState", () => {
 
     expect(badge("OK")).toEqual({ label: "OK", tone: "ok" });
     expect(badge("ALERT")).toEqual({ label: "Alert", tone: "alert" });
-    expect(badge("NO_DATA")).toEqual({ label: "No Data", tone: "warning" });
-    expect(badge("UNKNOWN")).toEqual({ label: "No Data", tone: "warning" });
+    expect(badge("NO_DATA")).toEqual({ label: "No data", tone: "warning" });
+    expect(badge("UNKNOWN")).toEqual({ label: "No data", tone: "warning" });
   });
 
   it("waits for a first check only when the row says the rule has never run", () => {
     const waiting = stateOf({ severity: "UNKNOWN", lastEvaluatedAt: null });
 
-    expect(waiting.label).toBe("No Data");
+    expect(waiting.label).toBe("No data");
     expect(waiting.tone).toBe("warning");
     expect(waiting.detail).toContain("has not run yet");
 
     // An omitted timestamp is not the claim that the rule never ran.
-    expect(stateOf({ severity: "UNKNOWN", lastEvaluatedAt: undefined }).label).toBe("No Data");
+    expect(stateOf({ severity: "UNKNOWN", lastEvaluatedAt: undefined }).label).toBe("No data");
   });
 
   it("ranks Parked over Paused, Paused over Failing, and Failing over a rule that has never run", () => {
@@ -147,6 +150,20 @@ describe("resolveAlertDisplayState", () => {
     expect(detailFor("COMPENSATED")).toContain("rolled back, so the next breach raises it again");
     expect(detailFor("FAILED")).toContain("could not be rolled back");
   });
+
+  it.each([
+    ["partial-email-failed", "Delivered to Slack. Email delivery failed."],
+    [
+      "partial-smtp-not-configured",
+      "Delivered to Slack. Email will retry once SMTP is configured.",
+    ],
+    ["partial-slack-failed", "Delivered by email. Slack delivery failed."],
+  ])(
+    "identifies the destination that received a partially delivered notification",
+    (lastNotifyError, detail) => {
+      expect(stateOf({ lastNotifyStatus: "DELIVERED", lastNotifyError }).detail).toBe(detail);
+    },
+  );
 
   it("says nothing about delivery when the last page landed", () => {
     expect(stateOf({ lastNotifyStatus: "DELIVERED" })).toEqual({

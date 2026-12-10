@@ -131,7 +131,7 @@ describe("cliHostFlags", () => {
     // `_` is legal in a URL host and ordinary in container and internal DNS
     // names, and it is special to no shell. When the class that vets these
     // origins excluded it, such a deployment lost both flags and the bare
-    // command this file then rendered sent the CLI to TraceRoot Cloud.
+    // command this file then rendered sent the CLI to traceroot Cloud.
     expect(
       hostFlagsOf({ apiUrl: "http://app_internal:8000/api/v1", appUrl: "http://web_1:3000" }),
     ).toEqual({ host: "http://app_internal:8000", authHost: "http://web_1:3000" });
@@ -221,12 +221,11 @@ describe("cliHostFlags", () => {
 describe("setupCommand", () => {
   it("resolves to one exact published CLI, never a tag or a range", async () => {
     // Three failures in one assertion, and each has happened or is one edit
-    // away. `@latest` is 0.5.0, which has no `setup` subcommand — the line dies
-    // with "unknown command 'setup'" — and is resolved per machine against
-    // npx's cache besides. A `^` range would be the obvious compromise and is
-    // not safe either: `^` is an escape character in Windows `cmd.exe`. And an
-    // exact pin is what makes the flags below printable at all, because an
-    // option a published CLI does not declare is a fatal usage error rather
+    // away. `@latest` is a mutable tag, so the printed command would change
+    // without this app changing. A `^` range would be the obvious compromise
+    // and is not safe either: `^` is an escape character in Windows `cmd.exe`.
+    // And an exact pin is what makes the flags below printable at all, because
+    // an option a published CLI does not declare is a fatal usage error rather
     // than something it ignores.
     const setupCommand = await setupCommandWith({ appUrl: "https://app.traceroot.ai" });
 
@@ -238,7 +237,7 @@ describe("setupCommand", () => {
     const setupCommand = await setupCommandWith({ appUrl: "https://app.traceroot.ai" });
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup --project proj_1",
+      "npx -y traceroot-cli@0.10.0 setup --project proj_1",
     );
   });
 
@@ -247,19 +246,19 @@ describe("setupCommand", () => {
     // id no real project has is dropped rather than quoted into the line.
     const setupCommand = await setupCommandWith({ appUrl: "https://app.traceroot.ai" });
 
-    expect(lineOf(setupCommand({ projectId: "" }))).toBe("npx -y traceroot-cli@0.6.0 setup");
+    expect(lineOf(setupCommand({ projectId: "" }))).toBe("npx -y traceroot-cli@0.10.0 setup");
     expect(lineOf(setupCommand({ projectId: "proj 1; rm -rf ~" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup",
+      "npx -y traceroot-cli@0.10.0 setup",
     );
   });
 
-  it("leaves both hosts out on TraceRoot Cloud", async () => {
+  it("leaves both hosts out on traceroot Cloud", async () => {
     // Cloud serves the dashboard and the API behind one origin, and it is the
     // origin the CLI defaults to, so the bare command is already right.
     const setupCommand = await setupCommandWith({ appUrl: "https://app.traceroot.ai" });
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup --project proj_1",
+      "npx -y traceroot-cli@0.10.0 setup --project proj_1",
     );
   });
 
@@ -273,19 +272,19 @@ describe("setupCommand", () => {
     });
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup --project proj_1 " +
+      "npx -y traceroot-cli@0.10.0 setup --project proj_1 " +
         '--host "http://localhost:8000" --auth-host "http://localhost:3000"',
     );
   });
 
   it("names this deployment rather than Cloud when only the API default is set", async () => {
     // The relative `/api/v1` default with no app URL: previously no flag at
-    // all, which silently ran setup against TraceRoot Cloud from a local
+    // all, which silently ran setup against traceroot Cloud from a local
     // deployment. One origin serves both, so `--auth-host` is not needed.
     const setupCommand = await setupCommandWith({});
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      'npx -y traceroot-cli@0.6.0 setup --project proj_1 --host "http://localhost:3000"',
+      'npx -y traceroot-cli@0.10.0 setup --project proj_1 --host "http://localhost:3000"',
     );
   });
 
@@ -300,14 +299,14 @@ describe("setupCommand", () => {
     });
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup --project proj_1 " +
+      "npx -y traceroot-cli@0.10.0 setup --project proj_1 " +
         '--host "http://[::1]:8000" --auth-host "http://[::1]:3000"',
     );
   });
 
   it("points setup at a deployment named the way a container network names it", async () => {
     // The whole harm in one line: an underscore in the host used to cost both
-    // flags, and the bare command that was left defaults to TraceRoot Cloud,
+    // flags, and the bare command that was left defaults to traceroot Cloud,
     // so a self-hosted operator's sign-in and first traces left their network.
     const setupCommand = await setupCommandWith({
       apiUrl: "http://app_internal:8000/api/v1",
@@ -315,7 +314,7 @@ describe("setupCommand", () => {
     });
 
     expect(lineOf(setupCommand({ projectId: "proj_1" }))).toBe(
-      "npx -y traceroot-cli@0.6.0 setup --project proj_1 " +
+      "npx -y traceroot-cli@0.10.0 setup --project proj_1 " +
         '--host "http://app_internal:8000" --auth-host "http://web_1:3000"',
     );
   });
@@ -340,7 +339,7 @@ describe("setupCommand", () => {
   it("shows no command at all when the deployment cannot be identified", async () => {
     // The line this would otherwise return is the bare command, and the bare
     // command is not a weaker version of the right one: the CLI defaults to
-    // TraceRoot Cloud, so a self-hosted reader pasting it signs in against
+    // traceroot Cloud, so a self-hosted reader pasting it signs in against
     // someone else's deployment and sends their first traces there. The result
     // says so instead, and names the value to correct.
     const setupCommand = await setupCommandWith({ apiUrl: "http://:8000" });
@@ -364,7 +363,7 @@ describe("setupCommand", () => {
 
     expect(setupCommand({ projectId: "proj_1" })).toEqual({
       kind: "command",
-      command: "npx -y traceroot-cli@0.6.0 setup --project proj_1",
+      command: "npx -y traceroot-cli@0.10.0 setup --project proj_1",
     });
   });
 
@@ -383,5 +382,93 @@ describe("setupCommand", () => {
     expect(line).toContain('--host "http://[::1]:8000"');
     expect(line).toContain('--auth-host "http://[::1]:3000"');
     expect(line).not.toContain("'");
+  });
+});
+
+describe("sdkHostUrl", () => {
+  /** Imports both functions against one stated environment. */
+  async function bothWith(env: { apiUrl?: string; appUrl?: string }) {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", env.apiUrl ?? "/api/v1");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", env.appUrl ?? "");
+    vi.resetModules();
+    return await import("./commands");
+  }
+
+  it("is the origin the setup command passes as --host", async () => {
+    // The manual steps and the command describe the same deployment, so the
+    // SDK's `TRACEROOT_HOST_URL` and the CLI's `--host` cannot be allowed to
+    // disagree.
+    const { sdkHostUrl, setupCommand } = await bothWith({
+      apiUrl: "http://localhost:8000/api/v1",
+      appUrl: "http://localhost:3000",
+    });
+
+    expect(sdkHostUrl()).toEqual({ kind: "resolved", hostUrl: "http://localhost:8000" });
+    expect(lineOf(setupCommand({ projectId: "proj_1" }))).toContain(
+      '--host "http://localhost:8000"',
+    );
+  });
+
+  it("resolves a same-origin API against the app's origin", async () => {
+    const { sdkHostUrl } = await bothWith({ appUrl: "https://traceroot.example.com" });
+
+    expect(sdkHostUrl()).toEqual({ kind: "resolved", hostUrl: "https://traceroot.example.com" });
+  });
+
+  it("is null on traceroot Cloud, which both SDKs already default to", async () => {
+    const { sdkHostUrl } = await bothWith({
+      apiUrl: "https://app.traceroot.ai/api/v1",
+      appUrl: "https://app.traceroot.ai",
+    });
+
+    expect(sdkHostUrl()).toEqual({ kind: "resolved", hostUrl: null });
+  });
+
+  it("reports the variable instead of guessing when the API URL is not an origin", async () => {
+    const { sdkHostUrl } = await bothWith({ apiUrl: "http://:8000" });
+
+    expect(sdkHostUrl()).toEqual({
+      kind: "unresolved",
+      variable: "NEXT_PUBLIC_API_URL",
+      value: "http://:8000",
+    });
+  });
+
+  it("is still known when only the app URL is unusable and the API URL is absolute", async () => {
+    // The app URL is only the base a relative API URL resolves against, and the
+    // command's `--auth-host`. The SDKs need neither, so a bad app URL that
+    // withholds the command does not withhold an API origin set in full.
+    const { sdkHostUrl, setupCommand } = await bothWith({
+      apiUrl: "http://localhost:8000/api/v1",
+      appUrl: "not-a-url",
+    });
+
+    expect(sdkHostUrl()).toEqual({ kind: "resolved", hostUrl: "http://localhost:8000" });
+    expect(setupCommand({ projectId: "proj_1" })).toEqual({
+      kind: "unavailable",
+      variable: "NEXT_PUBLIC_APP_URL",
+      value: "not-a-url",
+    });
+  });
+
+  it("is null on traceroot Cloud's absolute API URL whatever the app URL holds", async () => {
+    const { sdkHostUrl } = await bothWith({
+      apiUrl: "https://app.traceroot.ai/api/v1",
+      appUrl: "not-a-url",
+    });
+
+    expect(sdkHostUrl()).toEqual({ kind: "resolved", hostUrl: null });
+  });
+
+  it("blames the app URL when the API URL is relative to it", async () => {
+    // A relative API URL has no origin without the app's, so here the app URL
+    // really is what stops it.
+    const { sdkHostUrl } = await bothWith({ apiUrl: "/api/v1", appUrl: "not-a-url" });
+
+    expect(sdkHostUrl()).toEqual({
+      kind: "unresolved",
+      variable: "NEXT_PUBLIC_APP_URL",
+      value: "not-a-url",
+    });
   });
 });
