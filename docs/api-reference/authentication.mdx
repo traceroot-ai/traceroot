@@ -98,7 +98,7 @@ traceroot Cloud limits requests per minute for each workspace, so creating more 
 | Trace export | 30 | 100 | 1,000 |
 | Other writes (create, update, delete) | 60 | 300 | 1,000 |
 
-Writes made with a user login, such as from the CLI, are counted at the Free rate on every plan for now. Read-only SQL has its own, lower limits, and also returns `429` when either its per-project or its total concurrent-query cap is full. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
+Writes made with a user login, such as from the CLI, are counted at the Free rate on every plan for now. Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
 
 A request over the limit returns `429` with a `Retry-After` header and, when known, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. The body looks like this:
 
@@ -112,7 +112,7 @@ A request over the limit returns `429` with a `Retry-After` header and, when kno
 }
 ```
 
-The per-minute limits in the table are disabled on self-hosted deployments with billing disabled. Read-only SQL still limits concurrent queries and returns `429` when all slots are in use.
+The per-minute limits in the table are disabled on self-hosted deployments with billing disabled. Read-only SQL still limits concurrent queries and returns `429` when either its per-project or its total concurrent-query cap is full.
 
 ## Idempotency
 
