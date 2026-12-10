@@ -1126,6 +1126,56 @@ class TestTimeRange:
             in call
         )
 
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            (
+                "SELECT count() FROM spans AS outer_s"
+                " WHERE span_start_time >= '2026-01-01'"
+                " AND trace_id IN ("
+                "SELECT trace_id FROM ("
+                "SELECT '2026-01-01' AS span_start_time, trace_id FROM spans AS inner_s"
+                "))"
+            ),
+            (
+                "WITH d AS ("
+                "SELECT toDate(span_start_time) AS span_start_time, trace_id FROM spans AS inner_s"
+                ") SELECT count() FROM spans AS outer_s"
+                " WHERE span_start_time >= '2026-01-01'"
+                " AND trace_id IN (SELECT trace_id FROM d)"
+            ),
+        ],
+        ids=["subquery alias", "CTE alias"],
+    )
+    def test_inner_time_alias_does_not_disable_outer_hoist(self, sql: str) -> None:
+        # An alias inside a nested subquery or CTE is not visible in the outer
+        # scope, so the outer view retains its time bound.
+        rendered, _ = scope_and_render(sql, PID)
+        calls = {alias: args for _, alias, args in _view_calls(rendered)}
+        outer_start = calls["outer_s"]["start_time"].sql(dialect="clickhouse")
+        assert "2026-01-01" in outer_start
+        inner_start = calls["inner_s"]["start_time"].sql(dialect="clickhouse")
+        assert rewriter_mod._OPEN_START in inner_start
+
+    def test_outer_with_time_alias_propagates_to_nested_scope(self) -> None:
+        # ClickHouse propagates top-level WITH expressions into subqueries.
+        sql = (
+            "WITH '2026-01-01' AS span_start_time"
+            " SELECT count() FROM ("
+            "SELECT span_id FROM spans WHERE span_start_time = '2026-01-01'"
+            ")"
+        )
+        rendered, _ = scope_and_render(sql, PID)
+        call = _view_call(rendered, "spans_public_v1")
+        assert (
+            f"start_time = toTimeZone(toDateTime64('{rewriter_mod._OPEN_START}', 3), timezone())"
+            in call
+        )
+        assert (
+            f"end_time = toTimeZone(toDateTime64('{rewriter_mod._OPEN_END}', 3), timezone())"
+            in call
+        )
+
 
 # ---------------------------------------------------------------------------
 # Layer 3 on the view call's arguments. Each test breaks the rewrite in one way

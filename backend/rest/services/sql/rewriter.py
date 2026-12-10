@@ -50,7 +50,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
-from sqlglot.optimizer.scope import build_scope
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import TABLE_VIEW_MAP
@@ -509,6 +509,35 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _scope_aliases(scope: Scope) -> set[str]:
+    """Return lower-cased alias names visible in *scope*'s WHERE clause.
+
+    Includes projection and ``ARRAY JOIN`` aliases declared directly on
+    *scope*, plus ``WITH`` aliases from *scope* and its enclosing scopes
+    (ClickHouse propagates ``WITH`` expressions into nested queries).
+    """
+    aliases: set[str] = set()
+    select = scope.expression
+    if isinstance(select, exp.Select):
+        for expr in select.expressions:
+            if isinstance(expr, exp.Alias):
+                aliases.add(expr.alias.lower())
+        for join in select.args.get("joins") or ():
+            if isinstance(join, exp.Join) and join.kind == "ARRAY":
+                for alias in join.find_all(exp.Alias):
+                    aliases.add(alias.alias.lower())
+    cur: Scope | None = scope
+    while cur is not None:
+        if isinstance(cur.expression, exp.Expression):
+            with_clause = cur.expression.args.get("with")
+            if isinstance(with_clause, exp.With):
+                for cte in with_clause.expressions:
+                    if isinstance(cte, exp.CTE) and cte.alias:
+                        aliases.add(cte.alias.lower())
+        cur = cur.parent
+    return aliases
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -524,16 +553,13 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     if root is None:
         return bounds
 
-    # ClickHouse resolves a bare name to an alias before a column of that name, so
-    # in a query that uses `trace_id`, `span_start_time`, or `trace_start_time`
-    # as an alias, a bare reference in a WHERE clause may not be the column, and
-    # hoisting its literal would narrow the view's window or trace list and drop
-    # rows the query returns. A bare time reference is ignored when shadowed (a
-    # table-qualified one like `spans.span_start_time` still resolves to the
-    # column), and a shadowed trace ID hoists no trace IDs at all.
-    aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
-
     for scope in root.traverse():
+        # ClickHouse resolves a bare name to an alias before a column of that
+        # name, so when `trace_id`, `span_start_time`, or `trace_start_time` is
+        # shadowed by an alias visible in this scope, a bare reference in WHERE
+        # may not be the column, and hoisting its literal would narrow the
+        # view's window or trace list and drop rows the query returns.
+        aliased = _scope_aliases(scope)
         select = scope.expression
         where_arg = select.args.get("where") if isinstance(select, exp.Expression) else None
         where = where_arg.this if isinstance(where_arg, exp.Where) else None
