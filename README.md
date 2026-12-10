@@ -11,7 +11,7 @@ traceroot: the open-source platform that continuously improves your ai agents.
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
-  [![traced with traceroot](docs/images/badges/traced-with-traceroot.svg)](#readme-badge)
+  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#badges)
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
@@ -229,16 +229,24 @@ Special thanks to [pi-mono](https://github.com/badlogic/pi-mono), which powers o
 
 **Support** 💬: If you need any type of support, we're typically most responsive on our [Discord channel](https://discord.gg/TM2m3CtKuC), but feel free to email us `founders@traceroot.ai` too!
 
-### README badge
+<a id="readme-badge"></a>
 
-If your project uses traceroot for tracing, copy the Markdown or HTML below into your README.
+## Badges
+
+To add the badge to your project’s README, copy the Markdown or HTML below.
+
+[![built with traceroot](docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+
+**Markdown**
 
 ```markdown
-[![traced with traceroot](https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/traced-with-traceroot.svg)](https://traceroot.ai/)
+[![built with traceroot](https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
 ```
 
+**HTML**
+
 ```html
-<a href="https://traceroot.ai/"><img src="https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/traced-with-traceroot.svg" alt="traced with traceroot"></a>
+<a href="https://traceroot.ai/"><img src="https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg" alt="built with traceroot"></a>
 ```
 
 ## License
