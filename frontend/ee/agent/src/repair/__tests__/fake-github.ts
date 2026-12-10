@@ -64,6 +64,10 @@ export interface FakeGithubOptions {
   /** Paths whose blob bytes are served altered (to test the object-id check). */
   tamperBlobs?: string[];
   tokenStatus?: number;
+  /** HTTP status for the repository lookup (404 = not visible to the App). */
+  repositoryStatus?: number;
+  /** Requests whose path matches answer HTTP 500. */
+  failPaths?: RegExp[];
 }
 
 export interface FakeGithub {
@@ -145,7 +149,11 @@ export function fakeGithub(options: FakeGithubOptions = {}): FakeGithub {
     if (!url.toString().startsWith(api)) return json({ message: "Not Found" }, 404);
     const rest = url.pathname.slice(`/repos/${OWNER}/${REPO}`.length);
     const ref = url.searchParams.get("ref");
-    if (rest === "") return json({ id: options.repositoryId ?? REPOSITORY_ID });
+    if (options.failPaths?.some((p) => p.test(rest))) return json({ message: "Server Error" }, 500);
+    if (rest === "") {
+      if (options.repositoryStatus) return json({ message: "Not Found" }, options.repositoryStatus);
+      return json({ id: options.repositoryId ?? REPOSITORY_ID });
+    }
     if (rest === `/git/ref/heads/${BRANCH}`) return json({ object: { sha: head, type: "commit" } });
     const compare = rest.match(/^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/);
     if (compare) {

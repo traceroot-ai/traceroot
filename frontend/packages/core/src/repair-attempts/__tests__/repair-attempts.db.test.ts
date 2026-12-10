@@ -554,7 +554,12 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       expect(await claimPublishing(old.id, old.rowVersion)).toMatchObject({ ok: true });
     });
 
-    it("lets the project's shorter trace retention expire evidence sooner", async () => {
+    it("lets the project's shorter trace retention expire evidence sooner, Free plan included", async () => {
+      // Unlike the trace TTL sweep, repair evidence has no Free-plan exception.
+      await db.workspace.update({
+        where: { id: ids.otherWorkspace },
+        data: { billingPlan: "free" },
+      });
       await db.project.update({ where: { id: ids.otherProject }, data: { traceTtlDays: 7 } });
       const attempt = await (async () => {
         const created = await createRepairAttempt(db, {
@@ -644,6 +649,53 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
           request: validCreateRequest({ idempotencyKey: nextKey() }),
         }),
       ).toEqual({ ok: false, reason: "project_not_found" });
+    });
+
+    it("stops renewing or releasing a lease once the project is soft-deleted", async () => {
+      const project = `p_repair_soft_lease_${suffix}`;
+      await db.project.create({ data: { id: project, workspaceId: ids.workspace, name: project } });
+      const attempt = await newAttempt(project);
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: project,
+        attemptId: attempt.id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "worker-a",
+        ttlMs: 10 * MINUTE,
+        now: NOW,
+      });
+      if (!claimed.ok) throw new Error(`claim failed: ${claimed.reason}`);
+      await db.project.update({ where: { id: project }, data: { deleteTime: NOW } });
+
+      const later = new Date(NOW.getTime() + MINUTE);
+      expect(
+        await renewRepairAttemptLease(db, {
+          projectId: project,
+          attemptId: attempt.id,
+          owner: "worker-a",
+          ttlMs: 10 * MINUTE,
+          now: later,
+        }),
+      ).toEqual({ ok: false });
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: project,
+          attemptId: attempt.id,
+          expectedRowVersion: claimed.attempt.rowVersion,
+          to: "reproduced",
+          leaseOwner: "worker-a",
+          now: later,
+        }),
+      ).toEqual({ ok: false, reason: "not_found" });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored.leaseExpiresAt?.toISOString()).toBe(
+        new Date(NOW.getTime() + 10 * MINUTE).toISOString(),
+      );
+      // Its sandboxes still have to go: an expired lease is interrupted all the same.
+      const afterExpiry = new Date(NOW.getTime() + 11 * MINUTE);
+      expect(
+        await interruptExpiredRepairAttempt(db, { attemptId: attempt.id, now: afterExpiry }),
+      ).toMatchObject({ ok: true });
     });
 
     it("never leaves a readable attempt when a soft delete races creation", async () => {

@@ -2,7 +2,7 @@
  * Cancel decisions without a database: a pending attempt is blocked through the
  * compare-and-set transition, a running one gets a recorded request its lease holder
  * acts on, and races with a claiming worker are re-read. The same paths against a
- * real Postgres are in repair-attempts.db.test.ts.
+ * real Postgres are in repair-cancel.db.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
