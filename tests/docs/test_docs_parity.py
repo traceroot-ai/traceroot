@@ -98,9 +98,11 @@ def test_integrations_overview_parity() -> None:
     picker_integrations = set(re.findall(r'id:\s*"([a-zA-Z0-9-]+)"', picker_content))
 
     missing_in_docs = picker_integrations - docs_integrations
-    # Tools, coding agents, sign-in and sandbox providers documented in overview.mdx:
+    # Tools, coding agents, agent builders, sign-in and sandbox providers documented in overview.mdx:
     tools_and_agents_docs = {
         "agentid",
+        "dify",
+        "langflow",
         "docker",
         "daytona",
         "smol-machines",

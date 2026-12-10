@@ -1,0 +1,136 @@
+---
+title: Dify tracing with OpenTelemetry
+sidebarTitle: Dify
+description: Send traces from a self-hosted Dify deployment to traceroot with Dify's OpenTelemetry environment variables, and see what each workflow run records.
+---
+
+A self-hosted [Dify](https://dify.ai) deployment can export OpenTelemetry traces to traceroot through environment variables on its API and worker containers. Each workflow run arrives as a trace with a span per node, and LLM nodes carry the model name, token counts and cost. No traceroot SDK or Dify plugin is involved. Use traceroot Cloud, whose Free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+This page was tested with Dify 1.20.0 running from its Docker Compose files.
+
+## Requirements
+
+- A self-hosted Dify deployment where you can set environment variables. Dify Cloud does not expose them.
+- A traceroot API key. Create one as described in [Get started](/tracing/get-started#1-get-an-api-key).
+- Outbound HTTPS from the Dify API and worker containers to `app.traceroot.ai`, or to your own traceroot deployment.
+
+## Set up
+
+<Steps>
+  <Step title="Create the API and worker env file">
+    In Dify's `docker/` directory, copy the defaults file if you do not have `api-worker.env` yet:
+
+    ```bash
+    cp envs/core-services/api-worker.defaults envs/core-services/api-worker.env
+    ```
+  </Step>
+  <Step title="Point Dify's exporter at traceroot">
+    Add these lines to `envs/core-services/api-worker.env`:
+
+    ```bash
+    ENABLE_OTEL=true
+    OTLP_TRACE_ENDPOINT=https://app.traceroot.ai/api/v1/public/traces
+    OTEL_EXPORTER_OTLP_PROTOCOL=http
+    OTLP_API_KEY=<your traceroot API key>
+    OTEL_SAMPLING_RATE=1.0
+    ```
+
+    | Variable | Purpose |
+    |---|---|
+    | `ENABLE_OTEL` | Turns on Dify's OpenTelemetry export |
+    | `OTLP_TRACE_ENDPOINT` | The full traceroot ingest URL. When you self-host traceroot, use your API's origin followed by `/api/v1/public/traces` |
+    | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http` selects OTLP/HTTP with protobuf bodies, the format traceroot accepts |
+    | `OTLP_API_KEY` | Sent as `Authorization: Bearer <key>`, which selects the traceroot project |
+    | `OTEL_SAMPLING_RATE` | Share of traces Dify exports. Dify's default is `0.1`, which keeps one trace in ten |
+  </Step>
+  <Step title="Restart Dify">
+    ```bash
+    docker compose up -d
+    ```
+
+    Compose recreates the API and worker containers with the new variables.
+  </Step>
+</Steps>
+
+## Verify
+
+Run a workflow in Dify, then confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). Look for a trace whose name starts with `apply_async/tasks.app_generate.workflow_execute_task` and open it to see your node titles as spans.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+The table lists what a workflow with a Start node, an LLM node and an End node produced in the test.
+
+| Span | Type | What it records |
+|---|---|---|
+| `apply_async/tasks.app_generate.workflow_execute_task.workflow_based_app_execution_task` | Span | Root of the trace. The Celery task that queued the workflow run, with the queue name and message ID |
+| `run/tasks.app_generate.workflow_execute_task.workflow_based_app_execution_task` | Span | The same task running on the worker |
+| `services.workflow_run_agg.WorkflowRunAgg.run` | Span | The workflow run, with `dify.app_id`, `dify.workflow_id`, `dify.tenant_id` and `dify.streaming` |
+| One span per node, named after the node title, such as `Start` or `End` | Span | The node's input and output as JSON, plus `node.id`, `node.type` and `node.execution_id` |
+| LLM node, named after the node title | LLM | The node's input variables, the generated text, the model name, input and output token counts, and cost when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) |
+| `SELECT dify`, `INSERT dify`, `UPDATE dify`, `connect` | Span | PostgreSQL statements Dify ran during the workflow. The statement text keeps bind placeholders in place of values |
+| `PUBLISH`, `GET`, `SETEX` and other Redis commands | Span | Redis commands Dify ran during the workflow, with arguments shown as `?` |
+| `POST` | Span | Dify's outgoing HTTP calls, for example to its plugin daemon for the model request |
+
+Requests to Dify's own HTTP API arrive as separate traces named after the route, for example `POST /console/api/apps/<uuid:app_id>/workflows/draft/run`.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
+## Limitations
+
+- **Infrastructure spans make up most of the volume.** Dify's exporter instruments its database, Redis, Celery and HTTP clients together with the workflow. In the test, 76 of the 83 spans in one workflow trace were Redis and PostgreSQL spans, and an idle deployment sent about 67 single-span traces per minute, mostly Redis `PUBLISH`. All of them are stored in your project and add to its usage. `OTEL_SAMPLING_RATE` lowers the volume, and it applies to workflow traces and infrastructure traces alike.
+- **Traces are named after the Celery task.** The app name and workflow name are not in the trace name. Use the node titles and the `dify.app_id` attribute to tell apps apart.
+- **Trace-level input and output are empty.** The input and output are on the node spans. No user or session is set on the trace.
+- **LLM prompts appear as node variables.** The LLM span's input holds the node's variables and model name. The full message list, including the system prompt, was not in the span input in the test.
+- **Self-hosted only.** Dify Cloud does not let you set these variables.
+- **Not verified.** The test ran a workflow app from the Dify console against an OpenAI-compatible test model. Chatflow, agent, tool and knowledge retrieval nodes, and calls to hosted model providers, were not tested.
+
+## Troubleshooting
+
+### No traces arrive, or only some do
+
+Check that `OTEL_SAMPLING_RATE` is `1.0`. With Dify's default of `0.1`, nine runs in ten are not exported. Then check that the variables reached the containers with `docker compose config | grep -E 'ENABLE_OTEL|OTLP_TRACE_ENDPOINT'`, and that the endpoint is the full URL ending in `/api/v1/public/traces`. `OTLP_BASE_ENDPOINT` alone does not work, because Dify appends `/v1/traces` to it.
+
+### Dify logs "Failed to export metrics batch"
+
+With `ENABLE_OTEL=true`, Dify also starts an OTLP metrics exporter. It targets `OTLP_METRIC_ENDPOINT`, or `OTLP_BASE_ENDPOINT` followed by `/v1/metrics`, which defaults to `http://localhost:4318`. traceroot receives traces only, so these warnings do not affect trace export. Point `OTLP_METRIC_ENDPOINT` at a metrics collector if you have one.
+
+### The OpenTelemetry provider in an app's tracing settings cannot be saved
+
+Dify also offers an OpenTelemetry provider per app, under the app's monitoring settings. Saving it with the traceroot endpoint fails with "The tracing configuration could not be verified". Dify verifies the endpoint with a request that carries no spans, and traceroot answers an empty body with `400`. Use the environment variables on this page instead.
+
+### Ingestion returns 402
+
+The workspace is over the Free plan limit. See [pricing](https://traceroot.ai/pricing), or lower `OTEL_SAMPLING_RATE` before you resume.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does Dify need a plugin or SDK to send traces to traceroot?">
+    No. Dify ships an OpenTelemetry exporter for self-hosted deployments, and traceroot receives OTLP/HTTP with protobuf bodies. You set `ENABLE_OTEL`, `OTLP_TRACE_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTLP_API_KEY` on the API and worker containers and restart them. The API key is sent as a bearer token and decides which traceroot project the spans land in.
+  </Accordion>
+  <Accordion title="Are token counts and cost recorded for Dify LLM nodes?">
+    Yes for token counts. In the test, the LLM node arrived as an LLM span with the model name and the input and output token counts Dify reported. traceroot calculates cost when the model ID matches an entry in its pricing table, so a model that is not in the table keeps its token counts and shows no cost.
+  </Accordion>
+  <Accordion title="Can I trace Dify on the Free plan or with self-hosted traceroot?">
+    Yes. The traceroot Cloud Free plan includes 50k events in total, and the allowance does not reset each month. Dify also exports database and Redis spans, so set `OTEL_SAMPLING_RATE` with that allowance in mind. To send traces to a self-hosted traceroot instead, set `OTLP_TRACE_ENDPOINT` to your API's origin followed by `/api/v1/public/traces`.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Get started with tracing" icon="rocket" href="/tracing/get-started">
+    Create a project and an API key.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>

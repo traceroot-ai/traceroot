@@ -246,6 +246,13 @@
             ]
           },
           {
+            "group": "Agent Builders",
+            "pages": [
+              "integrations/dify",
+              "integrations/langflow"
+            ]
+          },
+          {
             "group": "Model Providers",
             "pages": [
               "integrations/anthropic",
