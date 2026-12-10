@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@traceroot/core";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { prisma, Role } from "@traceroot/core";
+import { getWorkspaceMembership, verifyInternalSecret } from "@/lib/auth-helpers";
+import { isDemoViewer, isDemoWorkspace } from "@/lib/demo-workspace";
 import { MAX_ALERTS_PER_PROJECT } from "@/app/api/projects/[projectId]/alerts/schema";
 import {
   alertSelect,
@@ -22,6 +23,8 @@ const projectAlertsSchema = z.object({
   projectId: z.string("projectId is required").min(1, "projectId is required"),
   // Present: fetch that one alert. Absent: list the project's alerts.
   alertId: z.string("alertId must be a string").min(1, "alertId must be a string").optional(),
+  // The backend supplies the verified user identity. A project API key has none.
+  userId: z.string().min(1).optional(),
   limit: z.number().int().optional(),
   page: z.number().int().optional(),
   searchQuery: z.string().optional(),
@@ -53,17 +56,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: result.error.issues[0].message }, { status: 400 });
   }
 
-  const { projectId, alertId } = result.data;
+  const { projectId, alertId, userId } = result.data;
 
   if (alertId !== undefined) {
     const alert = await prisma.alert.findFirst({
       where: { id: alertId, projectId },
-      select: alertSelect,
+      select: { ...alertSelect, project: { select: { workspaceId: true } } },
     });
     if (!alert) {
       return NextResponse.json({ error: "Alert not found" }, { status: 404 });
     }
-    return NextResponse.json({ alert: await serializeAlert(alert) });
+    const { project, ...row } = alert;
+    if (!userId) {
+      row.emailRecipient = null;
+    } else if (row.emailRecipient && isDemoWorkspace(project.workspaceId)) {
+      const member = await getWorkspaceMembership(userId, project.workspaceId);
+      if (isDemoViewer(project.workspaceId, member?.role ?? Role.VIEWER)) row.emailRecipient = null;
+    }
+    return NextResponse.json({ alert: await serializeAlert(row) });
   }
 
   // Clamped rather than rejected, like the cookie route: the public layer
