@@ -351,6 +351,7 @@ What each part does:
 - The CLI is the released package at the pinned version. Each project installs its own dependencies, then the pinned SDK. The Python step names its virtual environment through `VIRTUAL_ENV`, since the checkout is a git repository and `evals run` otherwise looks only beside the evaluation file and at the repository root.
 - Every action is pinned to a commit, with its release tag in a comment.
 - The job fails on any exit but `0`. Every step runs under `bash` with `pipefail`, so piping the gate's output through `tee` can't hide a failing exit code. [Exit codes](/evals/cli#exit-codes) lists what each one means.
+- It runs on every pull request. Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge.
 - The workflow never writes a baseline. Replacing one is always a reviewed commit.
 
 Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
@@ -366,7 +367,7 @@ Required review is the control for that:
 
 The baseline is read from the base commit, so a pull request can't weaken it without changing the pair, and a change to the pair goes through code-owner review.
 
-The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
+The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger. Any code in the pull request can read a secret that step gets, which is one more reason the review above is required. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
 
 ## What the gate checks
 
@@ -396,6 +397,8 @@ Adding or removing a check works the same way, even when no scorer's version cha
 ## Read the result
 
 Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages and the API key.
+
+The job log isn't filtered the same way. It shows the `--json` document the gate step prints, with each failing check's value and what a task or scorer raised, which can quote a case's input.
 
 A run shows a link only when its file saved one: the baseline when it was uploaded and traceroot confirmed closing it, and the new run under `--upload`. A baseline recorded locally has no link. The summary says so, and the job's artifact holds its files instead.
 
