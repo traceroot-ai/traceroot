@@ -38,6 +38,7 @@ vi.mock("@/lib/repairs/start", () => start);
 import {
   originalCaseJsonl,
   originalCaseSha256,
+  REPAIR_START_BODY_MAX_BYTES,
   RepairAttemptInputV1Schema,
 } from "@traceroot/core/repair-attempts";
 import { Role } from "@traceroot/core";
@@ -271,11 +272,62 @@ describe("start", () => {
     expect((await START(post(startBody()), params)).status).toBe(status);
   });
 
+  it("maps a missing project to 404 and an invalid input to 400 with its issues", async () => {
+    repair.createRepairAttempt.mockResolvedValue({ ok: false, reason: "project_not_found" });
+    expect((await START(post(startBody()), params)).status).toBe(404);
+    repair.createRepairAttempt.mockResolvedValue({
+      ok: false,
+      reason: "invalid_request",
+      issues: ["input.recipe: invalid"],
+    });
+    const res = await START(post(startBody()), params);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ issues: ["input.recipe: invalid"] });
+    expect(repair.writeRepairEvidence).not.toHaveBeenCalled();
+  });
+
+  it("is unavailable, not a fallback, when the agent cannot do repairs", async () => {
+    start.checkStartWithAgent.mockResolvedValue({ kind: "unavailable", detail: "old agent" });
+    const res = await START(post(startBody()), params);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ status: "unavailable", reason: "agent_unsupported" });
+    expect(repair.createRepairAttempt).not.toHaveBeenCalled();
+  });
+
   it("tells the member to start again when the case could not be retained", async () => {
     repair.writeRepairEvidence.mockRejectedValue(new Error("storage down"));
     const res = await START(post(startBody()), params);
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ attempt: { attemptId: "att_1" } });
+  });
+});
+
+describe.each([
+  ["prepare", (body: unknown) => PREPARE(post(body), params), () => prepareBody()],
+  ["start", (body: unknown) => START(post(body), params), () => startBody()],
+] as const)("%s refusals before the agent is asked", (_name, call, body) => {
+  it("refuses a body over the size bound with 413", async () => {
+    const huge = {
+      ...body(),
+      originalCase: { ...ORIGINAL_CASE, input: { text: "x".repeat(REPAIR_START_BODY_MAX_BYTES) } },
+    };
+    const res = await call(huge);
+    expect(res.status).toBe(413);
+    expect(start.checkRepairSource).not.toHaveBeenCalled();
+    expect(start.checkStartWithAgent).not.toHaveBeenCalled();
+  });
+
+  it("answers 502 when the trace cannot be checked", async () => {
+    start.checkRepairSource.mockResolvedValue({
+      ok: false,
+      status: 502,
+      error: "Could not check the trace",
+    });
+    const res = await call(body());
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "Could not check the trace" });
+    expect(start.checkStartWithAgent).not.toHaveBeenCalled();
+    expect(repair.createRepairAttempt).not.toHaveBeenCalled();
   });
 });
 

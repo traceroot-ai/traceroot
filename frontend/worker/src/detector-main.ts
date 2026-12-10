@@ -43,9 +43,8 @@ import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
 import { startLoopRunWorker } from "./processors/loop-run-processor.js";
-import { isRepairWorkerEnabled } from "./repairs/config.js";
-import { closeRepairDispatchQueue, startRepairDispatch } from "./repairs/dispatch.js";
-import { startRepairReproduceWorker } from "./processors/repair-reproduce-processor.js";
+import { closeRepairDispatchQueue } from "./repairs/dispatch.js";
+import { startRepairReproductions } from "./repairs/startup.js";
 
 // Graceful shutdown handling
 let isShuttingDown = false;
@@ -61,8 +60,7 @@ let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined
 let repairEvidenceWorker: ReturnType<typeof startRepairEvidenceWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
-let repairReproduceWorker: ReturnType<typeof startRepairReproduceWorker> | undefined;
-let repairDispatch: ReturnType<typeof startRepairDispatch> | undefined;
+let repairReproductions: ReturnType<typeof startRepairReproductions>;
 
 // An alert or Loop tick can run tens of seconds but compose's stop grace is 10s: an
 // unbounded drain is a SIGKILL.
@@ -76,7 +74,9 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await drainCronTicks(
-      [alertScheduler, loopScheduler, repairDispatch].filter((tick) => tick !== undefined),
+      [alertScheduler, loopScheduler, repairReproductions?.dispatch].filter(
+        (tick) => tick !== undefined,
+      ),
       TICK_DRAIN_TIMEOUT_MS,
     );
     if (webTickWorker) {
@@ -93,10 +93,10 @@ async function shutdown(signal: string): Promise<void> {
     }
     await closeLoopRunQueue();
     await closeRepairDispatchQueue();
-    if (repairReproduceWorker) {
+    if (repairReproductions) {
       // A reproduction can outlast the stop grace: do not wait. Its lease runs out
       // and the dispatch tick of a live worker marks it interrupted.
-      await repairReproduceWorker.close(true);
+      await repairReproductions.worker.close(true);
     }
     if (loopRunWorker) {
       // A run can take twenty minutes, far past the stop grace, so do not wait for
@@ -231,15 +231,7 @@ async function main(): Promise<void> {
   // Repair reproductions: the dispatch tick and the worker running them. Off unless
   // REPAIR_ATTEMPTS_ENABLED is set; each attempt's project must also be on
   // REPAIR_ATTEMPTS_PROJECT_IDS.
-  if (isRepairWorkerEnabled()) {
-    repairReproduceWorker = startRepairReproduceWorker();
-    repairDispatch = startRepairDispatch();
-    console.log("[Detector Worker] Repair reproduction worker and dispatch tick started");
-  } else {
-    console.log(
-      '[Detector Worker] Repair reproductions off (set REPAIR_ATTEMPTS_ENABLED="true" to run them)',
-    );
-  }
+  repairReproductions = startRepairReproductions();
 
   // Construct the self-trace emitter up front so the first detector run does
   // not pay the provider setup, and misconfiguration (no secret) logs at boot.

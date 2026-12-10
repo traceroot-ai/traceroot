@@ -624,6 +624,9 @@ services:
       # agent service. Off unless "true", and then only for the listed projects.
       REPAIR_ATTEMPTS_ENABLED: ${REPAIR_ATTEMPTS_ENABLED:-false}
       REPAIR_ATTEMPTS_PROJECT_IDS: ${REPAIR_ATTEMPTS_PROJECT_IDS:-}
+      REPAIR_DISPATCH_CRON: ${REPAIR_DISPATCH_CRON:-*/15 * * * * *}
+      REPAIR_REPRODUCE_TIMEOUT_MS: ${REPAIR_REPRODUCE_TIMEOUT_MS:-1200000}
+      REPAIR_REPRODUCE_CONCURRENCY: ${REPAIR_REPRODUCE_CONCURRENCY:-2}
     depends_on:
       preflight:
         condition: service_completed_successfully
