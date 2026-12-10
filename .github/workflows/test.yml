@@ -290,6 +290,11 @@ jobs:
           TRACE_TTL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: uv run pytest tests/integration/test_trace_ttl_postgres.py -v
 
+      - name: Check repair evidence storage and its sweep against Postgres
+        env:
+          REPAIR_EVIDENCE_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: uv run pytest tests/integration/test_repair_evidence_postgres.py -v
+
       - name: Migrate ClickHouse
         run: docker compose run --rm migrate-clickhouse up
 
