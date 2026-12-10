@@ -1,6 +1,9 @@
-"""The repair evidence sweep with an in-memory object store and database: objects are
-deleted before receipts are marked expired, a failed delete waits for the next sweep,
-and the orphan pass removes only objects no live attempt owns, inside its own prefix.
+"""The repair evidence sweep with an in-memory object store and database.
+
+Objects are deleted before receipts are marked expired; a failed listing or delete
+leaves that attempt for the next sweep and the others go on; batches repeat until
+nothing is due or time runs out; the orphan pass removes only objects no live attempt
+owns, inside its own prefix, and resumes where the last sweep stopped.
 
 The SQL runs against a real Postgres in ``tests/integration/test_repair_evidence_postgres.py``.
 """
@@ -16,9 +19,9 @@ from rest.main import app
 from rest.services import repair_evidence as evidence
 from rest.services import repair_evidence_sweep
 from rest.services.repair_evidence import write_evidence
-from rest.services.repair_evidence_sweep import sweep
+from rest.services.repair_evidence_sweep import RedisSweepCursor, sweep
 from shared.config import settings
-from tests.fixtures.repair_evidence import FakeS3, FakeStore
+from tests.fixtures.repair_evidence import FakeCursor, FakeS3, FakeStore
 
 NOW = datetime(2026, 12, 10, 12, 0, 0)
 SECRET = "test-internal-secret"
@@ -39,8 +42,20 @@ def s3() -> FakeS3:
     return FakeS3()
 
 
-def _write(store, s3, kind="reproduction_run", body=b"{}"):
-    return write_evidence(store, s3, PROJECT, ATTEMPT, kind, body, None, NOW)
+def _write(store, s3, kind="reproduction_run", body=b"{}", attempt=ATTEMPT):
+    return write_evidence(store, s3, PROJECT, attempt, kind, body, None, NOW)
+
+
+class Ticker:
+    """A clock that moves ``step`` seconds each time it is read."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
 
 
 class TestExpiry:
@@ -58,14 +73,29 @@ class TestExpiry:
         assert s3.objects == {}
         assert store.expired == [ATTEMPT]
 
-    def test_a_failed_delete_leaves_the_receipts_for_the_next_sweep(self, store, s3):
+    def test_a_failed_delete_leaves_that_attempt_for_the_next_sweep(self, store, s3):
+        store.add_attempt(attempt_id="att_2")
         _write(store, s3)
-        store.due = [(PROJECT, ATTEMPT)]
-        s3.fail_delete_prefix = "repair-evidence/proj-1/"
+        _write(store, s3, attempt="att_2")
+        store.due = [(PROJECT, ATTEMPT), (PROJECT, "att_2")]
+        s3.fail_delete_prefix = "repair-evidence/proj-1/att_1/"
         report = sweep(store, s3, NOW)
-        assert report.failed_attempts == 1
-        assert report.expired_attempts == 0
-        assert store.expired == []
+        assert (report.failed_attempts, report.expired_attempts) == (1, 1)
+        assert store.expired == ["att_2"]
+
+    def test_a_failed_listing_skips_only_that_attempt(self, store, s3):
+        # One failed listing used to abort the whole sweep, orphan pass included.
+        store.add_attempt(attempt_id="att_2")
+        _write(store, s3)
+        _write(store, s3, attempt="att_2")
+        s3.objects["repair-evidence/proj-gone/att_9/gate_output"] = (b"x", "x")
+        store.due = [(PROJECT, ATTEMPT), (PROJECT, "att_2")]
+        s3.fail_list_prefix = "repair-evidence/proj-1/att_1/"
+        report = sweep(store, s3, NOW)
+        assert (report.failed_attempts, report.expired_attempts) == (1, 1)
+        assert store.expired == ["att_2"]
+        assert report.orphan_objects == 1
+        assert "repair-evidence/proj-gone/att_9/gate_output" not in s3.objects
 
     def test_an_attempt_without_objects_is_still_marked(self, store, s3):
         store.due = [(PROJECT, ATTEMPT)]
@@ -80,10 +110,25 @@ class TestExpiry:
         assert (report.expired_attempts, report.deleted_objects) == (1, 1)
         assert store.expired == [] and s3.deletes == []
 
-    def test_works_off_a_backlog_in_bounded_batches(self, store, s3, monkeypatch):
+    def test_works_off_a_backlog_in_one_sweep(self, store, s3, monkeypatch):
         monkeypatch.setattr(repair_evidence_sweep, "EXPIRE_BATCH", 2)
         store.due = [(PROJECT, f"att_{n}") for n in range(5)]
-        assert sweep(store, s3, NOW).expired_attempts == 2
+        report = sweep(store, s3, NOW)
+        assert report.expired_attempts == 5
+        assert report.expiry_incomplete is False
+
+    def test_stops_when_the_time_budget_is_spent(self, store, s3, monkeypatch):
+        monkeypatch.setattr(repair_evidence_sweep, "EXPIRY_BUDGET_SECONDS", 3.5)
+        store.due = [(PROJECT, f"att_{n}") for n in range(10)]
+        report = sweep(store, s3, NOW, clock=Ticker(1.0))
+        assert report.expiry_incomplete is True
+        assert 0 < report.expired_attempts < 10
+
+    def test_an_attempt_another_sweep_marked_is_not_counted_twice(self, store, s3):
+        store.due = [(PROJECT, ATTEMPT)]
+        store.marked_elsewhere.add(ATTEMPT)
+        report = sweep(store, s3, NOW)
+        assert (report.expired_attempts, report.deleted_objects) == (0, 0)
 
 
 class TestOrphans:
@@ -109,11 +154,21 @@ class TestOrphans:
         assert report.orphan_objects == 5
         assert report.unrecognized_keys == 1
 
+    def test_marks_the_receipts_of_attempts_whose_objects_it_removed(self, store, s3):
+        # A write that raced the expiry left a receipt saying its object is stored.
+        store.add_attempt(attempt_id="att_old", evidence_expired_at=NOW)
+        s3.objects["repair-evidence/proj-1/att_old/gate_output"] = (b"late", "x")
+        sweep(store, s3, NOW)
+        assert store.receipts_expired_for == ["att_old"]
+
     def test_dry_run_only_counts_orphans(self, store, s3):
         s3.objects["repair-evidence/proj-gone/att_9/reproduction_run"] = (b"x", "x")
-        report = sweep(store, s3, NOW, dry_run=True)
+        cursor = FakeCursor("repair-evidence/proj-a/")
+        report = sweep(store, s3, NOW, dry_run=True, cursor=cursor)
         assert report.orphan_objects == 1
         assert "repair-evidence/proj-gone/att_9/reproduction_run" in s3.objects
+        assert store.receipts_expired_for == []
+        assert cursor.value == "repair-evidence/proj-a/"
 
     def test_never_touches_keys_outside_its_prefix(self, store, s3):
         s3.objects["events/ingest/proj-gone/x.pb"] = (b"x", "x")
@@ -124,13 +179,91 @@ class TestOrphans:
             "events/ingest/proj-gone/x.pb",
         ]
 
-    def test_stops_at_the_listing_bound(self, store, s3, monkeypatch):
-        monkeypatch.setattr(repair_evidence_sweep, "MAX_LISTED_KEYS", 2)
+    def test_resumes_past_its_listing_cap_on_the_next_sweep(self, store, s3, monkeypatch):
+        # Six live keys sort before the orphan; each sweep lists at most five.
+        monkeypatch.setattr(repair_evidence_sweep, "MAX_LISTED_KEYS", 5)
+        for n in range(6):
+            store.add_attempt(attempt_id=f"att_a{n}")
+            s3.objects[f"repair-evidence/proj-1/att_a{n}/gate_output"] = (b"x", "x")
+        orphan = "repair-evidence/proj-zz/att_9/gate_output"
+        s3.objects[orphan] = (b"x", "x")
+        cursor = FakeCursor()
+
+        first = sweep(store, s3, NOW, cursor=cursor)
+        assert first.orphans_incomplete is True
+        assert orphan in s3.objects
+        assert cursor.value == "repair-evidence/proj-1/att_a4/gate_output"
+
+        second = sweep(store, s3, NOW, cursor=cursor)
+        assert orphan not in s3.objects
+        assert second.orphans_incomplete is False
+        assert cursor.value is None  # reached the end: the next sweep starts over
+
+    def test_stops_when_the_time_budget_is_spent_and_resumes(self, store, s3, monkeypatch):
+        monkeypatch.setattr(repair_evidence_sweep, "SWEEP_BUDGET_SECONDS", 3.5)
         for n in range(4):
             s3.objects[f"repair-evidence/proj-gone/att_{n}/gate_output"] = (b"x", "x")
-        report = sweep(store, s3, NOW)
-        assert report.truncated is True
+        cursor = FakeCursor()
+        report = sweep(store, s3, NOW, cursor=cursor, clock=Ticker(1.0))
+        assert report.orphans_incomplete is True
+        assert cursor.value is not None
+        # Everything listed before stopping was settled.
+        assert all(key > cursor.value for key in s3.objects)
+
+    def test_a_failed_listing_keeps_what_it_settled(self, store, s3):
+        for n in range(3):
+            s3.objects[f"repair-evidence/proj-gone/att_{n}/gate_output"] = (b"x", "x")
+        s3.fail_list_prefix = "repair-evidence/"
+        s3.fail_list_after = 2
+        cursor = FakeCursor()
+        report = sweep(store, s3, NOW, cursor=cursor)
+        assert report.orphan_listing_failed is True
         assert report.orphan_objects == 2
+        assert cursor.value == "repair-evidence/proj-gone/att_1/gate_output"
+
+
+class FakeRedis:
+    def __init__(self, fail: bool = False) -> None:
+        self.data: dict[str, tuple[str, int | None]] = {}
+        self.fail = fail
+
+    def _check(self) -> None:
+        if self.fail:
+            raise ConnectionError("redis is down")
+
+    def get(self, key):
+        self._check()
+        return self.data.get(key, (None, None))[0]
+
+    def set(self, key, value, ex=None):
+        self._check()
+        self.data[key] = (value, ex)
+
+    def delete(self, key):
+        self._check()
+        self.data.pop(key, None)
+
+
+class TestRedisCursor:
+    def test_keeps_the_resume_key_for_a_week(self):
+        redis = FakeRedis()
+        cursor = RedisSweepCursor(redis)
+        cursor.set("repair-evidence/p/a/gate_output")
+        assert cursor.get() == "repair-evidence/p/a/gate_output"
+        assert redis.data[RedisSweepCursor.KEY][1] == 7 * 24 * 3600
+        cursor.clear()
+        assert cursor.get() is None
+
+    def test_ignores_a_value_outside_the_scheme(self):
+        redis = FakeRedis()
+        redis.data[RedisSweepCursor.KEY] = ("events/ingest/x", None)
+        assert RedisSweepCursor(redis).get() is None
+
+    def test_an_unreachable_redis_means_starting_over(self):
+        cursor = RedisSweepCursor(FakeRedis(fail=True))
+        assert cursor.get() is None
+        cursor.set("repair-evidence/p/a/gate_output")
+        cursor.clear()
 
 
 class TestRoute:
@@ -141,6 +274,9 @@ class TestRoute:
             "rest.routers.internal.repair_evidence.get_repair_evidence_store", lambda: store
         )
         monkeypatch.setattr("rest.routers.internal.repair_evidence.get_s3_service", lambda: s3)
+        monkeypatch.setattr(
+            "rest.routers.internal.repair_evidence.get_sweep_cursor", lambda: FakeCursor()
+        )
         monkeypatch.setattr(evidence, "utc_now", lambda: NOW)
         return TestClient(app)
 
@@ -168,8 +304,10 @@ class TestRoute:
             "expired_attempts": 1,
             "deleted_objects": 1,
             "failed_attempts": 0,
+            "expiry_incomplete": False,
             "orphan_objects": 0,
             "failed_objects": 0,
             "unrecognized_keys": 0,
-            "truncated": False,
+            "orphans_incomplete": False,
+            "orphan_listing_failed": False,
         }
