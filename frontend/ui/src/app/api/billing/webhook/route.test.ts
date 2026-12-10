@@ -77,6 +77,18 @@ function subscriptionEvent(
   };
 }
 
+function checkoutSessionEvent(status: "expired", workspaceId: string | null = "ws-live") {
+  return {
+    type: `checkout.session.${status}`,
+    data: {
+      object: {
+        id: "cs_test123",
+        metadata: workspaceId ? { workspaceId } : {},
+      },
+    },
+  };
+}
+
 function makeRequest() {
   return { text: async () => "{}" } as unknown as Parameters<typeof POST>[0];
 }
@@ -186,6 +198,29 @@ describe("POST /api/billing/webhook — healthy path", () => {
     const arg = write[0] as { data: { billingPlan: string; billingSubscriptionId: null } };
     expect(arg.data.billingPlan).toBe("free");
     expect(arg.data.billingSubscriptionId).toBeNull();
+  });
+});
+
+describe("POST /api/billing/webhook — checkout session expiry", () => {
+  it("clears only the workspace lock that still names the expired session", async () => {
+    constructEventMock.mockReturnValue(checkoutSessionEvent("expired", "ws-live"));
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    expect(workspaceUpdateManyMock).toHaveBeenCalledWith({
+      where: { id: "ws-live", billingCheckoutSessionId: "cs_test123" },
+      data: { billingCheckoutSessionId: null, billingCheckoutSessionCreatedAt: null },
+    });
+  });
+
+  it("acknowledges an expired session without workspace metadata without writing", async () => {
+    constructEventMock.mockReturnValue(checkoutSessionEvent("expired", null));
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
   });
 });
 
