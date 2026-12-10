@@ -52,7 +52,7 @@ class WidgetFilter(_StrictModel):
     # with no usable error.
     value: Annotated[
         Annotated[str, StringConstraints(min_length=1)]
-        | Annotated[float, Field(allow_inf_nan=False)]
+        | Annotated[float, Field(allow_inf_nan=False, strict=True)]
         | Annotated[
             list[Annotated[str, StringConstraints(min_length=1)]],
             Field(min_length=1, max_length=MAX_IN_VALUES),
