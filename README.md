@@ -216,6 +216,16 @@ For production, deploy on Kubernetes with the [Helm chart](https://github.com/tr
 
 > Don't see your framework or provider? [Request an integration](https://github.com/traceroot-ai/traceroot/issues).
 
+## MCP Server
+
+traceroot ships a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server, so assistants such as Claude and Cursor can read your traceroot data while you talk to them. Its source is in [`frontend/mcp`](frontend/mcp).
+
+- **Tools:** 25 tools that list and read traces, sessions, findings, detectors, alerts, dashboards, datasets and evaluation runs, run read-only SQL against one project, and send feedback to the traceroot team. Your project data is read-only.
+- **Hosted:** connect to `https://mcp.traceroot.ai/mcp` (Streamable HTTP). Sign in with OAuth and pick the project the assistant may read; no API key needed.
+- **Self-hosted:** build it with [`docker/Dockerfile.mcp`](docker/Dockerfile.mcp) and run it next to your traceroot instance.
+
+See the [MCP server guide](https://traceroot.ai/docs/mcp/get-started) for client setup.
+
 ## Security & Privacy
 
 Your data security and privacy are our top priorities. Learn more in our [Security and Privacy](SECURITY.md) documentation.
