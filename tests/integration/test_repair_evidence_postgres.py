@@ -298,6 +298,57 @@ def test_sweep_keeps_the_outcome_of_a_finished_attempt(seed, store):
     assert _attempt_row(seed, published) == ("published", None, 1, True)
 
 
+def test_sweep_keeps_a_running_attempt_running(seed, store):
+    # A running stage's lease decides what happens to it; the sweep only records
+    # that its evidence is gone, which also makes its holder's row version stale.
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace())
+    running = seed.attempt(project, state="reproducing", changed=now - timedelta(days=91))
+    lease_expires = now + timedelta(minutes=10)
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "UPDATE repair_attempts SET lease_owner = 'worker-a', lease_expires_at = %s "
+            "WHERE id = %s",
+            (lease_expires, running),
+        )
+    seed.conn.commit()
+    write_evidence(store, s3, project, running, "setup_output", b"out", 0, now - timedelta(days=95))
+
+    sweep(store, s3, now)
+
+    assert _attempt_row(seed, running) == ("reproducing", None, 1, True)
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "SELECT lease_owner, lease_expires_at FROM repair_attempts WHERE id = %s", (running,)
+        )
+        assert cur.fetchone() == ("worker-a", lease_expires)
+    assert [key for key in s3.objects if running in key] == []
+    assert _receipts_expired(seed, running) == [True]
+
+
+def test_sweep_expires_free_plan_evidence_while_billing_is_on(seed, store, monkeypatch):
+    # The trace TTL sweep leaves Free projects alone while billing is on; repair
+    # evidence holds payloads copied from traces and is swept on every plan.
+    monkeypatch.setenv("ENABLE_BILLING", "true")
+    s3 = FakeS3()
+    now = utc_now()
+    workspace = seed.workspace()
+    with seed.conn.cursor() as cur:
+        cur.execute("UPDATE workspaces SET billing_plan = 'free' WHERE id = %s", (workspace,))
+    seed.conn.commit()
+    project = seed.project(workspace, ttl=7)
+    attempt = seed.attempt(project, changed=now - timedelta(days=8))
+    write_evidence(
+        store, s3, project, attempt, "baseline_run", b"{}", None, now - timedelta(days=9)
+    )
+
+    sweep(store, s3, now)
+
+    assert [key for key in s3.objects if project in key] == []
+    assert _attempt_row(seed, attempt) == ("expired", "evidence_expired", 1, True)
+
+
 def test_soft_deleted_project_evidence_is_swept_at_the_next_run(seed, store):
     s3 = FakeS3()
     project = seed.project(seed.workspace())
