@@ -1,6 +1,11 @@
-"""Common API response schemas."""
+"""Shared API schema types."""
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import BaseModel, Field
+
+# JSON booleans are not numbers. Non-finite values cannot round-trip through JSON.
+FilterNumber = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
 class HealthResponse(BaseModel):

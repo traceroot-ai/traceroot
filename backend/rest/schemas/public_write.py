@@ -30,10 +30,19 @@ these models as ``Replace*Request`` bodies validated like the creates.
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    WithJsonSchema,
+    model_validator,
+)
 from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
+from rest.schemas.common import FilterNumber
 from rest.schemas.dashboards import WidgetSpec
 from rest.schemas.eval import JsonBool, JsonInt
 from rest.schemas.public import (
@@ -267,7 +276,7 @@ class TraceFeedNumericPredicate(_TraceFeedPredicateBase):
     """Numeric comparison predicate (equality or ordering) on a finite number."""
 
     op: Literal["eq", "gt", "gte", "lt", "lte"]
-    value: float = Field(allow_inf_nan=False)
+    value: FilterNumber
 
 
 class TraceFeedTextPredicate(_TraceFeedPredicateBase):
@@ -295,6 +304,22 @@ class TraceFeedSpec(BaseModel):
     limit: Annotated[int, Field(ge=1, le=200)] | SkipJsonSchema[None] = None
 
 
+def _reject_boolean_widget_filters(spec: Any) -> Any:
+    # Report the bad value before either union branch emits unrelated errors.
+    if isinstance(spec, dict) and isinstance(filters := spec.get("filters"), list):
+        for index, predicate in enumerate(filters):
+            if isinstance(predicate, dict) and isinstance(predicate.get("value"), bool):
+                raise ValueError(f"filters.{index}.value must not be a boolean")
+    return spec
+
+
+WidgetSpecBody = Annotated[
+    WidgetSpec | TraceFeedSpec,
+    BeforeValidator(_reject_boolean_widget_filters),
+    AfterValidator(_require_bounded_spec),
+]
+
+
 class CreateWidgetRequest(BaseModel):
     """Body for creating a widget on a dashboard.
 
@@ -308,7 +333,7 @@ class CreateWidgetRequest(BaseModel):
     dashboard_id: str
     title: str
     type: str
-    spec: Annotated[WidgetSpec | TraceFeedSpec, AfterValidator(_require_bounded_spec)] = Field(
+    spec: WidgetSpecBody = Field(
         description=(
             'The widget\'s content. For type "query": a chart spec '
             '(view/filters/metric/breakdown/display). For type "trace_feed": '
@@ -433,7 +458,7 @@ class AlertFilterItemRequest(AlertFilterItem):
         None, description="The map entry to compare; required for the metadata field"
     )
     value: Annotated[
-        str | Annotated[float, Field(allow_inf_nan=False)],
+        str | FilterNumber,
         WithJsonSchema({"type": ["string", "number"]}),
     ]
 
@@ -553,11 +578,6 @@ class CreateLoopResponse(BaseModel):
 # fields minus the immutable ones (tenancy, a detector's template, a widget's
 # dashboard and type) plus what the UI already edits; the write service owns
 # the deep validation and the diff, and reports the fields it changed.
-
-# The spec union shared by the widget create and update bodies. The update has
-# no ``type`` beside it: the stored type is authoritative and the write
-# service checks the dialect against it, so a foreign dialect is its 400.
-WidgetSpecBody = Annotated[WidgetSpec | TraceFeedSpec, AfterValidator(_require_bounded_spec)]
 
 
 class _UpdateRequest(BaseModel):

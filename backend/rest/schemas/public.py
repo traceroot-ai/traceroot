@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator, model_validator
 
-from rest.schemas.common import PaginationMeta
+from rest.schemas.common import FilterNumber, PaginationMeta
 from rest.schemas.dashboards import QueryWindow
 from rest.schemas.traces import SpanResponse, TraceDetailResponse, TraceListItem
 
@@ -583,9 +583,7 @@ class AlertFilterItem(BaseModel):
     field: str
     key: str | None = None
     op: Literal["=", "contains"]
-    # allow_inf_nan=False on the float arm only: a stored non-finite value can
-    # never be re-encoded by a strict JSON encoder, so it is malformed upstream.
-    value: str | Annotated[float, Field(allow_inf_nan=False)]
+    value: str | FilterNumber
 
 
 class AlertRenotify(BaseModel):

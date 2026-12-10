@@ -10,6 +10,7 @@ drift between the surfaces.
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 import respx
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -152,6 +153,19 @@ def test_spec_error_is_422_with_its_step():
         resp = TestClient(app).post(PATH, json={"spec": SPEC}, headers=KEY_HEADER)
     assert resp.status_code == 422
     assert resp.json()["detail"] == {"step": "breakdown", "message": "not groupable"}
+
+
+@respx.mock
+@pytest.mark.parametrize("value", [True, False])
+def test_boolean_root_filter_is_rejected_before_querying(value):
+    _mock_key_auth()
+    spec = {**SPEC, "filters": [{"field": "is_root", "op": "=", "value": value}]}
+
+    resp, run = _post({"spec": spec}, KEY_HEADER)
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"].startswith("spec.filters.0.value")
+    run.assert_not_called()
 
 
 @respx.mock

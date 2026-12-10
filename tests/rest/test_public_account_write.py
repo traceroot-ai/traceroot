@@ -660,6 +660,60 @@ _ALL_WRITE_ROUTES = [
 ] + _OTHER_WRITE_ROUTES
 
 
+@respx.mock
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(
+    ("method", "path", "body", "write_url"),
+    [
+        route
+        for route in _OTHER_WRITE_ROUTES
+        if route[0] in {"POST", "PATCH"}
+        and route[1] in {"/api/v1/public/alerts", "/api/v1/public/alerts/alr-1"}
+    ],
+)
+def test_boolean_root_filter_cannot_be_saved(method, path, body, write_url, value):
+    _mock_account_auth()
+    write = _mock_internal(method, write_url, _WRITE_ENVELOPES[(method, write_url)])
+    filters = [{"field": "is_root", "op": "=", "value": value}]
+
+    resp = _client().request(method, path, json={**body, "filters": filters}, headers=USER_HEADER)
+
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert detail.startswith("filters.") and ".0.value" in detail
+    assert not write.called
+
+
+@respx.mock
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(("method", "suffix"), [("POST", ""), ("PATCH", "/wid-1")])
+@pytest.mark.parametrize("kind", ["query", "trace_feed"])
+def test_boolean_widget_filters_cannot_be_saved(method, suffix, kind, value):
+    _mock_account_auth()
+    write_url = f"{INTERNAL}/widgets{suffix}"
+    write = _mock_internal(method, write_url, _WRITE_ENVELOPES[(method, write_url)])
+    if kind == "query":
+        spec = {
+            "view": "spans",
+            "metric": {"measure": "count", "agg": "count"},
+            "display": {"type": "number"},
+            "filters": [{"field": "is_root", "op": "=", "value": value}],
+        }
+    else:
+        spec = {"filters": [{"field": "errors", "op": "gt", "value": value}]}
+    body = {"project_id": "proj-1", "spec": spec}
+    if method == "POST":
+        body.update(dashboard_id="dash-1", title="Cost", type=kind)
+
+    resp = _client().request(
+        method, f"/api/v1/public/widgets{suffix}", json=body, headers=USER_HEADER
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert "filters.0.value must not be a boolean" in resp.json()["detail"]
+    assert not write.called
+
+
 @pytest.fixture()
 def _enabled_memory_limiter(monkeypatch):
     """Enable the app's REAL limiter on fresh in-memory storage.
