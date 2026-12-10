@@ -44,3 +44,15 @@ def test_env_example_lists_the_repair_worker_setting_with_its_default(name):
     shown = f'"{value}"' if " " in value else value
     lines = (ROOT / ".env.example").read_text().splitlines()
     assert any(line.startswith(f"# {name}={shown} ") for line in lines)
+
+
+def test_self_hosted_repairs_are_documented_as_unsupported_and_docker_as_refused():
+    example = (ROOT / ".env.example").read_text()
+    repairs = example[example.index("# --- Repairs ---") :]
+    assert "Self-hosted repairs are not supported yet" in repairs
+    assert "refuses Docker for real" in repairs
+    compose = (ROOT / "docker-compose.prod.yml").read_text()
+    agent = compose[compose.index("SMOL_CLOUD_TOKEN") :]
+    agent = agent[: agent.index("REPAIR_ATTEMPTS_PROJECT_IDS")]
+    assert "Self-hosted repairs are not supported yet" in agent
+    assert "refuses for real" in agent

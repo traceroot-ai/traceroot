@@ -218,6 +218,10 @@ export class FakeStore {
     if (isLeasedRepairState(a.state) && !(p.leaseOwner === a.leaseOwner && this.live(a, now))) {
       return { ok: false as const, reason: "lease_not_held" as const };
     }
+    // As in the store: a recorded cancel lets the holder only block the attempt.
+    if (isLeasedRepairState(a.state) && p.to !== "blocked" && a.cancelRequestedAt !== null) {
+      return { ok: false as const, reason: "cancel_requested" as const };
+    }
     Object.assign(a, {
       state: p.to,
       stateReason: p.reason ?? null,

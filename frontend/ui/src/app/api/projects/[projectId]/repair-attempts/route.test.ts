@@ -12,7 +12,9 @@ vi.mock("@/lib/support/route-guard", () => ({
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 vi.mock("@/env", () => ({ env: { INTERNAL_API_SECRET: "test-secret-0123456789abcdef" } }));
 
-const core = vi.hoisted(() => ({ prisma: { marker: "prisma" } }));
+const core = vi.hoisted(() => ({
+  prisma: { marker: "prisma", project: { findUnique: vi.fn() } },
+}));
 vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: core.prisma,
@@ -40,6 +42,7 @@ import {
   originalCaseSha256,
   REPAIR_START_BODY_MAX_BYTES,
   RepairAttemptInputV1Schema,
+  RepairEvidenceError,
 } from "@traceroot/core/repair-attempts";
 import { Role } from "@traceroot/core";
 import {
@@ -80,7 +83,10 @@ beforeEach(() => {
   auth.requireAuth.mockReset().mockResolvedValue({ user: { id: "user-1" } });
   auth.requireProjectAccess.mockReset();
   member("MEMBER");
-  start.checkRepairSource.mockReset().mockResolvedValue({ ok: true });
+  core.prisma.project.findUnique.mockReset().mockResolvedValue({ traceTtlDays: null });
+  start.checkRepairSource
+    .mockReset()
+    .mockResolvedValue({ ok: true, traceStartTime: new Date("2026-11-02T08:30:00Z") });
   start.checkStartWithAgent.mockReset().mockResolvedValue({ kind: "check", check: readyCheck() });
   repair.createRepairAttempt
     .mockReset()
@@ -221,6 +227,9 @@ describe("start", () => {
     const [db, create] = repair.createRepairAttempt.mock.calls[0];
     expect(db).toBe(core.prisma);
     expect(create.initiatorUserId).toBe("user-1");
+    // The trace's start comes from the backend's trace read, never from the request.
+    expect(create.sourceTraceStartTime).toEqual(new Date("2026-11-02T08:30:00Z"));
+    expect(start.checkRepairSource).toHaveBeenCalledWith("proj-1", startBody().source);
     const input = RepairAttemptInputV1Schema.parse(create.request.input);
     expect(input.reviewedBaseline.confirmed).toBe(true);
     expect(input.recipe).toEqual(readyCheck().recipe);
@@ -300,12 +309,61 @@ describe("start", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ attempt: { attemptId: "att_1" } });
   });
+
+  it.each(["blocked", "expired", "interrupted", "not_reproduced"])(
+    "answers a repeated start whose attempt is %s with its state, and a new start to make",
+    async (state) => {
+      repair.createRepairAttempt.mockResolvedValue({
+        ok: true,
+        created: false,
+        attempt: { ...ATTEMPT, state },
+      });
+      const res = await START(post(startBody()), params);
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body).toMatchObject({
+        reason: "attempt_ended",
+        attempt: { attemptId: "att_1", state },
+      });
+      expect(body.error).toMatch(/start a new attempt/);
+      expect(repair.writeRepairEvidence).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers an attempt that expired before its case was stored the same way", async () => {
+    repair.createRepairAttempt.mockResolvedValue({ ok: true, created: false, attempt: ATTEMPT });
+    repair.writeRepairEvidence.mockRejectedValue(
+      new RepairEvidenceError(410, "the attempt's evidence has expired"),
+    );
+    const res = await START(post(startBody()), params);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ reason: "attempt_ended" });
+  });
 });
 
 describe.each([
   ["prepare", (body: unknown) => PREPARE(post(body), params), () => prepareBody()],
   ["start", (body: unknown) => START(post(body), params), () => startBody()],
 ] as const)("%s refusals before the agent is asked", (_name, call, body) => {
+  it("refuses a trace already past the project's trace retention, before the agent is asked", async () => {
+    core.prisma.project.findUnique.mockResolvedValue({ traceTtlDays: 7 });
+    start.checkRepairSource.mockResolvedValue({
+      ok: true,
+      traceStartTime: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+    });
+    const res = await call(body());
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ reason: "trace_expired" });
+    expect(start.checkStartWithAgent).not.toHaveBeenCalled();
+    expect(repair.createRepairAttempt).not.toHaveBeenCalled();
+    // Within the retention, the start goes on.
+    start.checkRepairSource.mockResolvedValue({
+      ok: true,
+      traceStartTime: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000),
+    });
+    expect((await call(body())).status).not.toBe(410);
+  });
+
   it("refuses a body over the size bound with 413", async () => {
     const huge = {
       ...body(),

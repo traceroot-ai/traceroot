@@ -35,7 +35,7 @@ let queue: FakeQueue;
 function deps(env: Record<string, string> = ENV): DispatchDeps {
   return {
     db: store.db as never,
-    queue,
+    queue: () => queue,
     env,
     listExpired: store.listExpired as never,
     interrupt: store.interrupt as never,
@@ -126,5 +126,38 @@ describe("the repair dispatch tick", () => {
       leaseOwner: "dead-worker",
     });
     expect(late.ok).toBe(false);
+  });
+
+  it("with repairs switched off, still ends expired leases and pending attempts, and opens no queue", async () => {
+    store.add({ id: "att_running" });
+    await store.claim(null, {
+      projectId: "proj_1",
+      attemptId: "att_running",
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "worker-before-rollback",
+      ttlMs: 60_000,
+    });
+    store.add({ id: "att_pending" });
+    let opened = 0;
+    const off: DispatchDeps = {
+      ...deps({}),
+      queue: () => {
+        opened += 1;
+        return queue as never;
+      },
+    };
+    const later = new Date(store.now.getTime() + 61_000);
+    expect(await runRepairDispatchTick(later, off)).toEqual({
+      enqueued: 0,
+      blocked: 1,
+      interrupted: 1,
+    });
+    expect(store.get("att_running")).toMatchObject({ state: "interrupted" });
+    expect(store.get("att_pending")).toMatchObject({
+      state: "blocked",
+      stateReason: "repairs_disabled",
+    });
+    expect(opened).toBe(0);
   });
 });

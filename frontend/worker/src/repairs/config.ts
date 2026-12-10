@@ -7,13 +7,17 @@
  * switches the web app's routes check).
  */
 import cron from "node-cron";
-import { REPAIR_REPRODUCE_MAX_DEADLINE_MS } from "@traceroot/core/repair-attempts";
-import { isTruthyEnvValue } from "../scheduling/env-flag.js";
+import {
+  REPAIR_REPRODUCE_MAX_DEADLINE_MS,
+  repairAttemptsEnabledFor,
+  repairAttemptsSwitchedOn,
+} from "@traceroot/core/repair-attempts";
 
+/** The deployment switch, read the way every service reads it. */
 export function isRepairWorkerEnabled(
   value: string | undefined = process.env.REPAIR_ATTEMPTS_ENABLED,
 ): boolean {
-  return isTruthyEnvValue(value);
+  return repairAttemptsSwitchedOn({ REPAIR_ATTEMPTS_ENABLED: value });
 }
 
 /** Every 15 seconds: a start is attended, so it should not wait long for its tick. */
@@ -30,10 +34,33 @@ export const REPAIR_LEASE_TTL_MS = 2 * 60_000;
 export const REPAIR_LEASE_RENEW_MS = 30_000;
 /** The agent call is aborted this long after the reproduction's own deadline. */
 export const REPAIR_AGENT_ABORT_SLACK_MS = 60_000;
+/** The shortest reproduction deadline: preparing a sandbox alone takes longer than less. */
+export const MIN_REPAIR_REPRODUCE_TIMEOUT_MS = 60_000;
+/** The most reproductions one worker runs at once; each holds a sandbox. */
+export const MAX_REPAIR_REPRODUCE_CONCURRENCY = 16;
 
+/** A plain decimal positive integer, or the fallback (no hex, exponent or fraction). */
 function positiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number((value ?? "").trim());
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  const text = (value ?? "").trim();
+  if (!/^[1-9][0-9]{0,15}$/.test(text)) return fallback;
+  return Number(text);
+}
+
+/**
+ * Why a pending attempt must be blocked instead of run, or null: its project left
+ * the rollout, or it waited past the attended window. The dispatch tick and the
+ * processor apply the same rule.
+ */
+export function pendingBlockReason(
+  attempt: { projectId: string; createTime: Date },
+  env: NodeJS.ProcessEnv,
+  now: Date,
+): "repairs_disabled" | "dispatch_expired" | null {
+  if (!repairAttemptsEnabledFor(attempt.projectId, env)) return "repairs_disabled";
+  if (now.getTime() - attempt.createTime.getTime() > REPAIR_PENDING_MAX_AGE_MS) {
+    return "dispatch_expired";
+  }
+  return null;
 }
 
 export function repairDispatchCron(): string {
@@ -42,17 +69,22 @@ export function repairDispatchCron(): string {
   return DEFAULT_REPAIR_DISPATCH_CRON;
 }
 
-/** At most the agent's own limit, which it applies to whatever deadline it is sent. */
+/** At least a minute, and at most the agent's own limit, which it applies to whatever deadline it is sent. */
 export function repairReproduceTimeoutMs(): number {
+  const value = positiveInt(
+    process.env.REPAIR_REPRODUCE_TIMEOUT_MS,
+    DEFAULT_REPAIR_REPRODUCE_TIMEOUT_MS,
+  );
   return Math.min(
-    positiveInt(process.env.REPAIR_REPRODUCE_TIMEOUT_MS, DEFAULT_REPAIR_REPRODUCE_TIMEOUT_MS),
+    Math.max(value, MIN_REPAIR_REPRODUCE_TIMEOUT_MS),
     REPAIR_REPRODUCE_MAX_DEADLINE_MS,
   );
 }
 
+/** At most 16 at once. */
 export function repairReproduceConcurrency(): number {
-  return positiveInt(
-    process.env.REPAIR_REPRODUCE_CONCURRENCY,
-    DEFAULT_REPAIR_REPRODUCE_CONCURRENCY,
+  return Math.min(
+    positiveInt(process.env.REPAIR_REPRODUCE_CONCURRENCY, DEFAULT_REPAIR_REPRODUCE_CONCURRENCY),
+    MAX_REPAIR_REPRODUCE_CONCURRENCY,
   );
 }

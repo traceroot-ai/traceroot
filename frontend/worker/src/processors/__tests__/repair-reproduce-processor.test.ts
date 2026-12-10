@@ -251,6 +251,67 @@ describe("a reproduction job", () => {
     expect(run).toEqual({ status: "finished", state: "blocked", reason: "cancelled" });
   });
 
+  it("blocks as cancelled when a member cancels after its last lease watch", async () => {
+    agent = async (request) => {
+      // The cancel lands while the agent is finishing, after the last watch ran.
+      store.get().cancelRequestedAt = new Date();
+      return answer(request, "reproduced");
+    };
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({ renewEveryMs: 60_000 }),
+    );
+    expect(run).toEqual({ status: "finished", state: "blocked", reason: "cancelled" });
+    expect(store.get()).toMatchObject({ state: "blocked", stateReason: "cancelled" });
+  });
+
+  it("stops and applies nothing once its lease runs out without a renewal", async () => {
+    let aborted = false;
+    let renewals = 0;
+    agent = (_request, signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+          reject(new DOMException("stopped", "AbortError"));
+        });
+      });
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({
+        renew: (async (...args: Parameters<FakeStore["renew"]>) => {
+          renewals += 1;
+          if (renewals === 1) return store.renew(...args);
+          // The store is unreachable from here on, and time passes the lease.
+          store.now = new Date(store.now.getTime() + 121_000);
+          throw new Error("connection refused");
+        }) as never,
+      }),
+    );
+    expect(aborted).toBe(true);
+    expect(run).toEqual({ status: "lease_lost" });
+  });
+
+  it("keeps running through a failed renewal while its lease still holds", async () => {
+    let renewals = 0;
+    agent = async (request) => {
+      // Two watches run during the call; the second renewal fails.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return answer(request, "reproduced");
+    };
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({
+        renew: (async (...args: Parameters<FakeStore["renew"]>) => {
+          renewals += 1;
+          if (renewals === 2) throw new Error("connection reset");
+          return store.renew(...args);
+        }) as never,
+      }),
+    );
+    expect(renewals).toBeGreaterThanOrEqual(2);
+    expect(run).toEqual({ status: "finished", state: "reproduced", reason: null });
+  });
+
   it("stops and blocks when the project leaves the rollout mid-run", async () => {
     const env = { ...ENV };
     agent = (_request, signal) =>

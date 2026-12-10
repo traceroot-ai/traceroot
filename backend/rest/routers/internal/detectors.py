@@ -3,9 +3,10 @@
 Every read is secret-gated and scoped by project id.
 """
 
+import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -22,7 +23,11 @@ from rest.schemas.detectors import (
     TraceCountsResponse,
 )
 from rest.services.detector_reader import DETECTOR_ROWS, detector_rows
-from rest.services.trace_reader import _evaluation_exclusion, customer_traffic_only
+from rest.services.trace_reader import (
+    _evaluation_exclusion,
+    customer_traffic_only,
+    get_trace_reader_service,
+)
 from rest.sql_utils import escape_ilike, to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -402,6 +407,43 @@ def get_spans_jsonl(trace_id: str, project_id: str):
         for row in result.result_rows
     ]
     return PlainTextResponse("\n".join(lines))
+
+
+@router.get(
+    "/traces/{trace_id}/start-time",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def get_trace_start(trace_id: str, project_id: str):
+    """Report whether a trace exists in a project, and when it started.
+
+    A repair start checks that the trace it names exists, and keeps its copy of
+    the trace's data no longer than the trace is kept. The start is judged the way
+    the by-id trace reads judge retention: the root span's start, else the
+    earliest span's when the root has not arrived. Neither query returns a span's
+    payload.
+
+    Args:
+        trace_id (str): Trace to look up.
+        project_id (str): Project that owns the trace; scopes the query.
+
+    Returns:
+        dict: ``{"trace_start_time": str}``, an ISO 8601 UTC timestamp.
+
+    Raises:
+        HTTPException: 404 when the project has no span of the trace.
+    """
+    service = get_trace_reader_service()
+    started = await asyncio.to_thread(service.get_trace_start_time, project_id, trace_id)
+    if started is None:
+        started = await asyncio.to_thread(
+            service.get_trace_earliest_span_time, project_id, trace_id
+        )
+    if started is None:
+        raise HTTPException(status_code=404, detail="Trace not found")
+    # DateTime64 without a zone holds UTC.
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return {"trace_start_time": started.astimezone(UTC).isoformat()}
 
 
 @router.get(

@@ -76,24 +76,43 @@ describe("the agent's start check, from the web app", () => {
 
 describe("the repaired failure's existence", () => {
   const source = { traceId: "trace 1", spanId: null, findingId: "finding-1", signalId: null };
+  const traceOnly = { ...source, findingId: null };
+  const started = () => Response.json({ trace_start_time: "2026-11-02T08:30:00.125000+00:00" });
+
+  it("reads the trace's start with one bounded read, and records when it started", async () => {
+    fetchMock.mockResolvedValueOnce(started());
+    expect(await checkRepairSource("proj-1", traceOnly)).toEqual({
+      ok: true,
+      traceStartTime: new Date("2026-11-02T08:30:00.125Z"),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://rest.test/api/v1/internal/traces/trace%201/start-time?project_id=proj-1",
+    );
+  });
 
   it("needs the named finding on the trace in this project", async () => {
-    fetchMock.mockResolvedValueOnce(Response.json({ findings: [{ finding_id: "finding-1" }] }));
-    expect(await checkRepairSource("proj-1", source)).toEqual({ ok: true });
-    expect(fetchMock.mock.calls[0][0]).toBe(
+    fetchMock
+      .mockResolvedValueOnce(started())
+      .mockResolvedValueOnce(Response.json({ findings: [{ finding_id: "finding-1" }] }));
+    expect(await checkRepairSource("proj-1", source)).toMatchObject({ ok: true });
+    expect(fetchMock.mock.calls[1][0]).toBe(
       "http://rest.test/api/v1/internal/traces/trace%201/findings?project_id=proj-1",
     );
-    fetchMock.mockResolvedValueOnce(Response.json({ findings: [{ finding_id: "other" }] }));
+    fetchMock
+      .mockResolvedValueOnce(started())
+      .mockResolvedValueOnce(Response.json({ findings: [{ finding_id: "other" }] }));
     expect(await checkRepairSource("proj-1", source)).toMatchObject({ ok: false, status: 404 });
   });
 
-  it("needs the trace's spans when no finding is named", async () => {
-    const traceOnly = { ...source, findingId: null };
-    fetchMock.mockResolvedValueOnce(new Response('{"span_id":"s1"}'));
-    expect(await checkRepairSource("proj-1", traceOnly)).toEqual({ ok: true });
-    fetchMock.mockResolvedValueOnce(new Response(""));
+  it("is not found without the trace, and unchecked when the backend fails", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: "Trace not found" }, { status: 404 }));
     expect(await checkRepairSource("proj-1", traceOnly)).toMatchObject({ ok: false, status: 404 });
     fetchMock.mockResolvedValueOnce(new Response("error", { status: 500 }));
+    expect(await checkRepairSource("proj-1", traceOnly)).toMatchObject({ ok: false, status: 502 });
+    fetchMock.mockResolvedValueOnce(Response.json({ trace_start_time: "yesterday" }));
+    expect(await checkRepairSource("proj-1", traceOnly)).toMatchObject({ ok: false, status: 502 });
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
     expect(await checkRepairSource("proj-1", traceOnly)).toMatchObject({ ok: false, status: 502 });
   });
 });
