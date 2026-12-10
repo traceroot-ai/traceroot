@@ -15,11 +15,13 @@ is computed here from the stored bytes and recorded in ``repair_receipts`` with 
 size, content type, key and raw exit code: never a payload, header or secret. A read
 returns the bytes only after their size and SHA-256 match that receipt.
 
-Every lookup joins the project and requires ``delete_time IS NULL``: a soft-deleted
-project's evidence is unreadable and takes no new writes at once. Evidence also
-stops being readable when it expires: the shorter of 90 days after the attempt's
-last state change and the project's raw ``trace_ttl_days`` (no 30-day floor, unlike
-the trace TTL sweep). ``rest.services.repair_evidence_sweep`` deletes it.
+Every attempt lookup joins the project and requires ``delete_time IS NULL``, and
+receipts are read or written only after one: a soft-deleted project's evidence is
+unreadable and takes no new writes at once. Evidence also stops being readable when
+it expires: the shorter of 90 days after the attempt's last state change and the
+project's raw ``trace_ttl_days`` (no 30-day floor and no Free-plan exception, unlike
+the trace TTL sweep). This module only refuses expired evidence; deleting it is not
+its job.
 """
 
 from __future__ import annotations
