@@ -71,7 +71,7 @@ On Starter, Pro and Enterprise, you can delete old traces by setting a project's
 
 traceroot Cloud limits API requests per minute by workspace and plan. [Read-only SQL](/cli/sql#execution-and-rate-limits) has a separate per-project rate limit. If a request returns HTTP `429`, wait for the number of seconds in the `Retry-After` header before retrying.
 
-On self-hosted deployments, turning off billing disables the per-minute limits. Read-only SQL still returns `429` when either the per-project or the total number of concurrent queries reaches its limit.
+On self-hosted deployments, turning off billing disables the per-minute limits. Each REST process still limits concurrent SQL queries to 4 per project and 16 in total. If either limit is reached, the next query returns `429`.
 
 See [API authentication](/api-reference/authentication) for the credentials each request requires.
 
