@@ -1,5 +1,7 @@
+import re
 from pathlib import Path
 from subprocess import CompletedProcess
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -103,3 +105,26 @@ def test_migration_version_prefixes_are_unique():
             f"duplicate migration version {version}: {versions[version]} and {path.name}"
         )
         versions[version] = path.name
+
+
+def test_bootstrap_goose_env_percent_encodes_the_password():
+    fake = "test-pw/with#special?chars&="  # placeholder, not a credential
+    env = migrate.bootstrap_goose_env(fake, "events")
+
+    assert env["GOOSE_DRIVER"] == "clickhouse"
+    url = urlsplit(env["GOOSE_DBSTRING"])
+    assert re.fullmatch(r"(%[0-9a-f]{2})+", url.password)  # every byte percent-encoded
+    assert (url.scheme, url.username, unquote(url.password)) == (
+        "clickhouse",
+        "sql_gateway_bootstrap",
+        fake,
+    )
+    assert (url.hostname, url.port, url.path) == ("localhost", 9000, "/events")
+
+
+def test_goose_command_leaves_the_dbstring_to_the_environment():
+    fake = "test-pw-placeholder"
+    command = migrate.goose_command("up", env={"CLICKHOUSE_PASSWORD": fake}, dbstring_in_env=True)
+
+    assert command == ["goose", "-dir", str(migrate.migrations_dir()), "up"]
+    assert not any(fake in arg for arg in command)
