@@ -82,7 +82,7 @@ Each evaluation's run is saved under `.traceroot/eval/runs/` in the directory yo
 - `<run id>.json`, the run file: the evaluation, its dataset revision, and its counts and score summaries. From traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 it also records each scorer's declared policy, which metrics each scorer gave, and the SDK and version that recorded the run.
 - `<run id>.cases.jsonl`, the case file: one line per case, with its input, output, expected value, scores, and anything its task or scorers raised.
 
-The runner puts a `.gitignore` in that folder that ignores everything in it, and says "Do not commit", because case payloads can hold private data. To commit a run as a CI baseline, copy it out deliberately.
+The runner puts a `.gitignore` in that folder that ignores everything in it, and says "Do not commit", because case payloads can hold private data. To commit a run as a CI baseline, copy it out deliberately, as in [Record the baseline](/evals/ci#record-the-baseline).
 
 ### Compare with a baseline
 
@@ -119,6 +119,8 @@ traceroot evals run evals/routing_eval.py --gate --baseline evals/baselines/rout
 - The file has to run one evaluation, and every metric in it is a required check.
 - `--gate` needs traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later. An older SDK is refused before the evaluation runs.
 - The summary file gets the decision, both runs and the SDK that recorded each, and the checks that don't pass, case by case. It leaves out case payloads, error messages and the API key. It works without `--gate` too.
+
+[Evaluations in CI](/evals/ci) covers the gate's rules, the baseline and a complete GitHub Actions workflow.
 
 ### Exit codes
 
@@ -238,6 +240,9 @@ traceroot evals run evals/capitals_eval.py --baseline <run-id> --json | jq '.ver
 <CardGroup cols={2}>
   <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
     The summary and per-case results <code>evaluate()</code> returns in process.
+  </Card>
+  <Card title="Evaluations in CI" icon="code-pull-request" href="/evals/ci">
+    Gate every pull request on an evaluation and a reviewed baseline.
   </Card>
   <Card title="CLI" icon="terminal" href="/cli/get-started">
     Traces, exports, and everything else the CLI does.

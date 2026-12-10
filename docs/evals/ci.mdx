@@ -1,0 +1,414 @@
+---
+title: Evaluations in CI
+sidebarTitle: In CI
+description: Run an evaluation as a required check on every pull request, against a reviewed baseline
+---
+
+`traceroot evals run --gate` turns an evaluation into a check a pull request has to pass. It runs your real task and scorers on the CI runner, and accepts the run only when every check passes, with the same checks and scorer policy as a baseline run your team reviewed and committed. Anything it can't judge is refused, never passed.
+
+This page sets it up in GitHub Actions for a Python and a TypeScript project, one job each.
+
+## What you need
+
+- traceroot-cli 0.11.0 or later. The workflow installs it at a pinned version.
+- traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later, pinned exactly in the project's own dependencies: `traceroot==0.5.3` in `requirements.txt`, or `"@traceroot-ai/traceroot": "0.8.4"` in `package.json` with the lockfile committed. These are the first releases that record what the gate reads: each scorer's policy, the metrics each scorer gave, and the SDK that recorded the run. An older SDK is refused before the evaluation runs.
+- Node 22 for the CLI, and Python 3.12 for a Python project. The workflow below sets up both. A TypeScript project also needs tsx 4.10.4 or later in its own dependencies.
+- One evaluation per gated file. A file that runs several evaluations is refused, so each language gets its own job.
+- Checks that give the same result on every run. The gate has no retries, so a check that flips between runs fails pull requests at random. A check whose model can answer differently from one run to the next belongs in a diagnostic evaluation, run without `--gate`.
+
+## Write the evaluation
+
+The gate holds every metric in the file to its scorer's pass mark, so write the evaluation for that:
+
+- Every scorer has a version, so that a changed grader shows up as a new version. A code scorer declares one with `version`, and one without is refused. An LLM judge that declares none derives one from its model, prompt and settings. A judge built from a function, as in [Building the prompt from the case](/evals/scorers#building-the-prompt-from-the-case), has to declare its own: the version it would derive doesn't cover the function.
+- Every metric is a required check, so each one has to give a pass or a fail: a true/false value, or a number from a scorer with a `threshold` and a direction other than `"none"`. Put a diagnostic metric, such as a length or a score with no pass mark, in an evaluation file of its own and run it without `--gate`. That file runs the task again.
+- A scorer that returns several metrics can give true/false values under any names. Name a number after its scorer: under another name, the run may record no pass or fail for it, and the gate refuses it with that fix.
+- Every case gives every metric. A metric that only some cases give is refused in the baseline.
+
+<Tabs>
+  <Tab title="Python">
+    ```python evals/routing_eval.py
+    from traceroot import Dataset, Evaluation, Scorer
+
+    from support.router import route_ticket  # the system under test
+
+    tickets = Dataset("support-tickets", key="support-tickets")
+    tickets.add(
+        "Where is my order 4417?",
+        expected={"queue": "orders", "tool": "lookup_order", "args": {"order_id": "4417"}},
+    )
+    tickets.add("I forgot my password.", expected={"queue": "account", "tool": None, "args": None})
+    tickets.add("Hi there!", expected={"queue": "general", "tool": None, "args": None})
+
+
+    @Scorer.code(version="1")
+    def routed_correctly(ctx):
+        return ctx.output["queue"] == ctx.expected["queue"]
+
+
+    @Scorer.code(version="1")
+    def tool_call(ctx):
+        call, wanted = ctx.output["tool"], ctx.expected["tool"]
+        if wanted is None:
+            return {"tool_called": call is None, "tool_args_valid": call is None}
+        return {
+            "tool_called": call is not None,
+            "tool_args_valid": call is not None
+            and call["name"] == wanted
+            and call["args"] == ctx.expected["args"],
+        }
+
+
+    @Scorer.code(version="1", threshold=0.5)
+    def reply_quality(ctx):
+        return 1.0 if ctx.expected["queue"] in ctx.output["reply"] else 0.0
+
+
+    evaluation = Evaluation(
+        name="ticket-routing",
+        dataset=tickets,
+        task=route_ticket,
+        scorers=[routed_correctly, tool_call, reply_quality],
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript evals/routing.eval.ts
+    import { Dataset, Evaluation, Scorer, type ScorerContext } from "@traceroot-ai/traceroot";
+    import { type Routed, routeTicket } from "../src/router"; // the system under test
+
+    interface Expected {
+      queue: string;
+      tool: string | null;
+      args: Record<string, string> | null;
+    }
+
+    const tickets = new Dataset("support-tickets", null, { key: "support-tickets" });
+    tickets.add("Where is my order 4417?", {
+      expected: { queue: "orders", tool: "lookup_order", args: { order_id: "4417" } },
+    });
+    tickets.add("I forgot my password.", { expected: { queue: "account", tool: null, args: null } });
+    tickets.add("Hi there!", { expected: { queue: "general", tool: null, args: null } });
+
+    const routedCorrectly = Scorer.code(
+      { name: "routed_correctly", version: "1" },
+      (ctx: ScorerContext) => (ctx.output as Routed).queue === (ctx.expected as Expected).queue,
+    );
+
+    const toolCall = Scorer.code({ name: "tool_call", version: "1" }, (ctx: ScorerContext) => {
+      const call = (ctx.output as Routed).tool;
+      const expected = ctx.expected as Expected;
+      if (expected.tool === null) {
+        return { tool_called: call === null, tool_args_valid: call === null };
+      }
+      return {
+        tool_called: call !== null,
+        tool_args_valid:
+          call !== null &&
+          call.name === expected.tool &&
+          JSON.stringify(call.args) === JSON.stringify(expected.args),
+      };
+    });
+
+    const replyQuality = Scorer.code(
+      { name: "reply_quality", version: "1", threshold: 0.5 },
+      (ctx: ScorerContext) =>
+        (ctx.output as Routed).reply.includes((ctx.expected as Expected).queue) ? 1 : 0,
+    );
+
+    export const evaluation = new Evaluation({
+      name: "ticket-routing",
+      dataset: tickets,
+      task: (input: unknown) => routeTicket(input as string),
+      scorers: [routedCorrectly, toolCall, replyQuality],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+`tool_call` gives two true/false metrics under their own names, and `reply_quality` gives one number under its scorer's name, which its threshold judges. The greeting is a healthy control: any working router passes it.
+
+## Record the baseline
+
+The baseline is one run of the evaluation, reviewed and committed, that every later pull request is held to. Every check in it has to pass.
+
+1. Run the evaluation from the project's directory, with the SDK version CI pins:
+
+    ```bash
+    traceroot evals run evals/routing_eval.py
+    ```
+
+    Add `--upload` to record it on traceroot too, so the job summary can link to it.
+
+2. Read the summary: every case ran, nothing raised, and every check passes. Then read the case file it names, since it's what the gate compares against.
+3. Copy the pair out of `.traceroot/eval/runs/`:
+
+    ```bash
+    mkdir -p evals/baselines
+    cp .traceroot/eval/runs/<run id>.json evals/baselines/routing.json
+    cp .traceroot/eval/runs/<run id>.cases.jsonl evals/baselines/routing.cases.jsonl
+    ```
+
+4. Commit both files in a pull request, and have the code owners review them.
+
+The run file may be renamed: the gate names the baseline by the run id inside it. The case file has to keep the same name with `.cases.jsonl` in place of `.json`.
+
+The committed files hold every case's input, output and expected value, every score, and each scorer's policy and source. Anyone who can read the repository can read them. That's why `.traceroot/eval/runs/` has a `.gitignore` that says "Do not commit": copy a pair out on purpose, and never un-ignore the folder. Commit a pair only of synthetic or non-sensitive cases, or keep it in a private repository.
+
+## Add the workflow
+
+Save this as `.github/workflows/evaluation-gate.yml`, and set each matrix entry's `project` to the directory the project runs from and `file` to its evaluation file, relative to that directory.
+
+```yaml .github/workflows/evaluation-gate.yml
+name: Evaluation gate
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # bash -eo pipefail, so `| tee` keeps the gate's exit code
+    shell: bash
+
+env:
+  TRACEROOT_CLI_VERSION: "0.11.0"
+
+jobs:
+  gate:
+    name: Evaluation gate (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            project: python
+            file: evals/routing_eval.py
+          - language: typescript
+            project: typescript
+            file: evals/routing.eval.ts
+    env:
+      PROJECT: ${{ matrix.project }}
+      EVAL_FILE: ${{ matrix.file }}
+      # The reviewed baseline pair, relative to the project: this run file and its .cases.jsonl
+      BASELINE: evals/baselines/routing.json
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Find the base commit
+        id: base
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          base="${PULL_REQUEST_BASE:-$MERGE_GROUP_BASE}"
+          if [ -z "$base" ]; then
+            echo "::error::This event names no base commit, so there is no reviewed baseline to gate against."
+            exit 1
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - if: matrix.language == 'python'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the traceroot CLI
+        run: npm install --global --no-audit --no-fund "traceroot-cli@$TRACEROOT_CLI_VERSION"
+
+      - name: Install the Python project
+        if: matrix.language == 'python'
+        working-directory: candidate/${{ matrix.project }}
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          # evals run looks for a venv beside the evaluation file and at the repository root,
+          # then uses $VIRTUAL_ENV
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+
+      - name: Install the TypeScript project
+        if: matrix.language == 'typescript'
+        working-directory: candidate/${{ matrix.project }}
+        run: npm ci --no-audit --no-fund
+
+      - name: Choose the baseline pair
+        id: baseline
+        run: |
+          candidate_run="$GITHUB_WORKSPACE/candidate/$PROJECT/$BASELINE"
+          base_run="$GITHUB_WORKSPACE/base/$PROJECT/$BASELINE"
+          candidate_cases="${candidate_run%.json}.cases.jsonl"
+          base_cases="${base_run%.json}.cases.jsonl"
+          if cmp -s "$candidate_run" "$base_run" && cmp -s "$candidate_cases" "$base_cases"; then
+            echo "Gating against the base commit's baseline pair."
+            run="$base_run"
+          else
+            # The pull request adds or replaces the pair: it is gated against its own new pair,
+            # which its required review approves. A pair that is gone fails the gate (exit 4).
+            echo "::notice::This change replaces the baseline pair, so it is gated against its own pair."
+            run="$candidate_run"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "cases=${run%.json}.cases.jsonl" >> "$GITHUB_OUTPUT"
+
+      - name: Run the gate
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+        run: |
+          mkdir -p .traceroot/eval
+          traceroot evals run "$EVAL_FILE" \
+            --gate --baseline "$BASELINE_RUN" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            --json | tee .traceroot/eval/gate.json
+
+      - name: Check that both run files exist
+        if: always()
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+          BASELINE_CASES: ${{ steps.baseline.outputs.cases }}
+        run: |
+          new_run=$(node -e '
+            const fs = require("node:fs");
+            try {
+              const document = JSON.parse(fs.readFileSync(".traceroot/eval/gate.json", "utf8"));
+              console.log(document.runs?.[0]?.path ?? "");
+            } catch {
+              console.log("");
+            }')
+          missing=0
+          files=("$BASELINE_RUN" "$BASELINE_CASES")
+          if [ -n "$new_run" ]; then
+            files+=("$new_run" "${new_run%.json}.cases.jsonl")
+          else
+            echo "::error::The gate saved no new run."
+            missing=1
+          fi
+          for file in "${files[@]}"; do
+            if [ -z "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::A run file is missing: ${file:-the baseline pair}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Keep the run files
+        # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
+        # no new run, and this step's own error is expected. The files hold every case's input,
+        # output and expected value.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evaluation-gate-${{ matrix.language }}
+          path: |
+            candidate/${{ matrix.project }}/.traceroot/eval/
+            ${{ steps.baseline.outputs.run }}
+            ${{ steps.baseline.outputs.cases }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+```
+
+What each part does:
+
+- The workflow checks out the pull request, and separately the base commit it merges into: `pull_request.base.sha`, or `merge_group.base_sha` in a merge queue. An event that names neither fails the job, since there's no reviewed baseline to read.
+- When the pull request's baseline pair is byte for byte the base commit's, the job gates against the base commit's copy. When the pull request adds or replaces the pair, it's gated against its own new pair, and its review approves that pair. The first pull request that adds a baseline works this way. A pull request that deletes the pair fails with exit `4`.
+- The CLI is the released package at the pinned version. The SDKs come from the project's own lockfile or requirements, so CI runs the same versions as your machine.
+- Every action is pinned to a commit, with its release tag in a comment.
+- The job fails on any exit but `0`. [Exit codes](/evals/cli#exit-codes) lists what each one means.
+- The workflow never writes a baseline. Replacing one is always a reviewed commit.
+
+Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
+
+## Who the gate trusts
+
+On `pull_request`, the workflow file, the evaluation, its scorers and the install steps all come from the pull request. The gate catches an evaluation that got worse. It doesn't stop an author who edits the gate itself: who drops `--gate` from the workflow, edits a scorer without changing its version, or replaces the baseline pair.
+
+Required review is the control for that:
+
+- CODEOWNERS entries for `.github/workflows/**`, the evaluation and scorer files, the datasets they read, and the baseline pairs.
+- A branch protection rule or ruleset on the default branch that requires code-owner review and both gate checks, with no bypass for administrators.
+
+The baseline is read from the base commit, so a pull request can't weaken it without changing the pair, and a change to the pair goes through code-owner review.
+
+The example needs no secret. If your task calls a model, or you add `--upload` with a `TRACEROOT_API_KEY` secret, keep the `pull_request` trigger. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
+
+## What the gate checks
+
+Before the evaluation runs, the gate checks the baseline. It has to be a full run of every case, not sampled or interrupted, with its payloads stored in full and no task or scorer error. Every scorer has a version, every metric is on every case, and every check passes. Otherwise the gate refuses with exit `2`, and lists each reason.
+
+Then it judges the new run against it:
+
+- The checks have to match. The new run declares the baseline's scorers, and each gives the same metrics. A scorer or metric only the new run has is refused, even when it passes: adding a check takes a pull request that replaces the baseline, even under an unchanged version. A scorer or metric only the baseline has is a missing check, which fails the gate (exit `18`). A renamed metric is both, so it's refused, with both reasons.
+- The policy has to match. Each scorer's `key`, `name`, `scorer_type`, `version`, `value_type`, `direction`, `threshold`, `output_type` and `required_inputs`, and a judge's `model` and `messages`, must equal the baseline's. A change is refused, even under the same version, and so is a score recorded under another version. A judge with no explicit version derives one from its configuration, metadata included, so even a cosmetic edit to it is refused.
+- Every check passes on every case. The gate recomputes each verdict from the scorer's threshold and direction, and refuses a recorded verdict that disagrees. A NaN or infinite value never passes: it's a missing check in the new run, and refused in the baseline. A check a case doesn't give, or one whose task or scorer raised, fails.
+- The counts add up. The run file's counts have to match its case lines, so a case file cut short can't pass. A run that stored truncated payloads is refused, since its cases can't be matched to the baseline's in full.
+
+Some differences are noted without changing the result: a scorer whose recorded source differs under an unchanged version ("source differs; version unchanged — confirm this is not a grader change"), a policy field this CLI version doesn't know, and runs recorded by different SDKs or SDK versions. A reformat or a comment changes a scorer's source too.
+
+The gate compares recorded policy, not code. It doesn't detect a scorer edited without a new version, or a change to something a scorer calls, such as a helper, a dependency or a model behind an unchanged name. In Python, when the source of a judge's function can't be captured, the judge looks like one built without a function, so it isn't refused for a missing version either. Required review of the scorer files is the control for both.
+
+## Change the baseline
+
+A deliberate change to the dataset or the grader is a pull request that replaces the pair:
+
+1. Make the change, and bump the `version` of each scorer whose grading changed.
+2. Record a new run in which every check passes, and copy it over the old pair, as in [Record the baseline](#record-the-baseline).
+3. Open one pull request with both. It's gated against its own new pair, and the code owners' approval is the approval of the new baseline.
+
+Adding or removing a check works the same way, even when no scorer's version changes.
+
+## Read the result
+
+Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages and the API key.
+
+A run shows a link only when its file saved one: the baseline when it was uploaded and traceroot confirmed closing it, and the new run under `--upload`. A baseline recorded locally has no link. The summary says so, and the job's artifact holds its files instead.
+
+The last step keeps the run files as an artifact, whatever the gate decided: the new run's pair, the baseline pair it was gated against, and the `--json` document. `include-hidden-files: true` is needed because `.traceroot` is a hidden folder, and `if-no-files-found: error` fails the step when nothing was saved. The case files hold every case's payloads, so anyone who can read the repository's Actions runs can read the artifact.
+
+## Merge queues
+
+The workflow runs on `merge_group` as well as `pull_request`. A required check that never runs in a merge queue would block it. In a queue, the job reads the baseline from `merge_group.base_sha`, and a group whose pair differs from the base commit's is gated against its own pair.
+
+<Warning>
+  The gate hasn't been run end to end in a merge queue yet. Before you depend on it, check that both gate checks report on a merge group in your repository.
+</Warning>
+
+## What a passing check means
+
+A passing gate says that every check in the evaluation passed on the dataset's cases, against the reviewed baseline. It doesn't show that the cause of an earlier failure is understood or fixed outside those cases, and it doesn't deploy anything. `--gate` never uploads on its own: add `--upload` to record the run on traceroot as well. Under `--gate`, a run traceroot didn't receive in full exits `17`.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="From the Terminal" icon="terminal" href="/evals/cli">
+    Every <code>evals run</code> option and exit code, and the evaluation reads.
+  </Card>
+  <Card title="Scorers" icon="ruler" href="/evals/scorers">
+    Versions, thresholds, and LLM-as-a-judge.
+  </Card>
+</CardGroup>
