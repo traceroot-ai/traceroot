@@ -85,6 +85,8 @@ Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity 등과 함께 사용할 �
 
 각 단계와 셀프 호스팅, 문제 해결은 [설정 가이드](https://traceroot.ai/docs/tracing/get-started)를 참고하세요.
 
+트레이스가 수집되기 시작하면 코딩 에이전트가 [MCP server](https://traceroot.ai/docs/mcp/get-started) 또는 [CLI](https://traceroot.ai/docs/cli/get-started)로 트레이스를 읽을 수 있습니다.
+
 ### SDK로 직접 설정하기
 
 직접 계측을 설정하고 싶으신가요? **[Python SDK](https://github.com/traceroot-ai/traceroot-py#readme)** 또는 **[TypeScript SDK](https://github.com/traceroot-ai/traceroot-ts#readme)**를 사용하세요. 아래 예제는 TypeScript 애플리케이션에서 모델 호출 한 건의 트레이스를 전송합니다.
@@ -189,6 +191,7 @@ make prod-lite
 | [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | Agent Framework의 내장 OpenTelemetry를 통해 agent 실행, 모델 호출, 툴 실행에 대한 instrumentation을 자동으로 수집합니다. |
 | [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | traceroot OTLP exporter를 통한 자동 instrumentation을 지원합니다. |
 | [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 에이전트 실행, 툴 실행, handoff transition에 대한 instrumentation을 자동으로 수집합니다. |
+| [pi SDK](https://traceroot.ai/docs/integrations/pi) | JS/TS | 임베디드 pi coding-agent 세션의 에이전트 실행, LLM 호출, 툴 실행, 토큰 사용량에 대한 instrumentation을 자동으로 수집합니다. |
 | [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | pydantic-ai의 네이티브 OpenTelemetry 지원을 통해 에이전트 실행, LLM 호출, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
 | [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 네이티브 OpenTelemetry tracing을 지원합니다. 별도의 `instrumentModules` 설정이 필요하지 않습니다. AI SDK 7은 `@ai-sdk/otel`이 필요하고, AI SDK 6(레거시)은 `experimental_telemetry`를 사용합니다. |
 

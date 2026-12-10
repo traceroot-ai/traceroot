@@ -85,6 +85,8 @@ The [traceroot CLI](https://github.com/traceroot-ai/traceroot-cli#readme) signs 
 
 See the [setup guide](https://traceroot.ai/docs/tracing/get-started) for each step, self-hosting, and troubleshooting.
 
+Once traces are flowing, your coding agent can read them through the [MCP server](https://traceroot.ai/docs/mcp/get-started) or the [CLI](https://traceroot.ai/docs/cli/get-started).
+
 ### Manually with an SDK
 
 Prefer to configure instrumentation yourself? Use the **[Python SDK](https://github.com/traceroot-ai/traceroot-py#readme)** or **[TypeScript SDK](https://github.com/traceroot-ai/traceroot-ts#readme)**. The example below sends one traced model call from a TypeScript application.
@@ -191,6 +193,7 @@ For production, deploy on Kubernetes with the [Helm chart](https://github.com/tr
 | [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | Automated instrumentation of agent runs, model calls, and tool executions via Agent Framework's built-in OpenTelemetry emission. |
 | [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | Automated instrumentation via the traceroot OTLP exporter. |
 | [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | Automated instrumentation of agent runs, tool executions, and handoff transitions. |
+| [pi SDK](https://traceroot.ai/docs/integrations/pi) | JS/TS | Automated instrumentation of embedded pi coding-agent sessions: agent runs, LLM calls, tool executions, and token usage. |
 | [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | Automated instrumentation of agent runs, LLM calls, and tool invocations via pydantic-ai's native OpenTelemetry support. |
 | [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | Native OpenTelemetry tracing — no `instrumentModules` config required. AI SDK 7 needs `@ai-sdk/otel`; AI SDK 6 (legacy) uses `experimental_telemetry`. |
 
