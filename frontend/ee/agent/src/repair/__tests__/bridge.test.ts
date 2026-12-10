@@ -1,36 +1,18 @@
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAdapterCase, serveFileBridge, type BridgeAnswer } from "../bridge.js";
 import { LocalTestExecutor } from "./local-executor.js";
+import { timeoutShim } from "./runtime-fixtures.js";
 
 let root: string;
 let workdir: string;
 let executor: LocalTestExecutor;
 
-/**
- * The host has no GNU `timeout`; this stand-in runs the command without a time
- * limit (`timeout -s KILL <n> cmd...`). The real-Docker tests use the image's.
- */
+/** The host has no GNU `timeout`; runtime-fixtures provides a stand-in with the same exit codes. */
 function hostWithTimeoutShim(): LocalTestExecutor {
-  const bin = join(root, "bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "timeout"), '#!/bin/sh\nshift 3\nexec "$@"\n');
-  chmodSync(join(bin, "timeout"), 0o755);
-  const local = new LocalTestExecutor();
-  const exec = local.exec.bind(local);
-  local.exec = (command, options) =>
-    exec(command, { ...options, env: { ...options?.env, PATH: `${bin}:${process.env.PATH}` } });
-  return local;
+  return new LocalTestExecutor({ pathPrefix: timeoutShim(root) });
 }
 
 function adapter(name: string, body: string): string {
@@ -123,6 +105,23 @@ describe("one case through the sandbox adapter", () => {
     const answer = await run(entry, {}, { maxOutputBytes: 1000 });
     expect(answer.ok).toBe(false);
     expect(["oversized", "exit"]).toContain((answer as { reason: string }).reason);
+  });
+
+  it("stops never-ending output within the time limit, with the file capped", async () => {
+    // Node ignores SIGXFSZ, so a writer past `ulimit -f` keeps failing writes
+    // until the time limit kills it; either way nothing past the cap is read.
+    const entry = adapter(
+      "yes.cjs",
+      'const s = "x".repeat(65536); for (;;) process.stdout.write(s);',
+    );
+    const answer = await run(entry, {}, { maxOutputBytes: 64 * 1024, timeoutSec: 2 });
+    expect(answer.ok).toBe(false);
+    expect(["oversized", "timeout"]).toContain((answer as { reason: string }).reason);
+  }, 20_000);
+
+  it("stops an adapter that never finishes at the case time limit", async () => {
+    const entry = adapter("hang.cjs", "setInterval(() => {}, 1000);");
+    expect(await run(entry, {}, { timeoutSec: 1 })).toMatchObject({ ok: false, reason: "timeout" });
   });
 
   it("refuses bytes that do not match the sandbox's digest", async () => {

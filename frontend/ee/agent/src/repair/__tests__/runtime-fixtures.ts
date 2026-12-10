@@ -87,7 +87,21 @@ export function fakeToolchain(root: string): string {
 export function timeoutShim(root: string): string {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "timeout"), '#!/bin/sh\nshift 3\nexec "$@"\n');
+  // `timeout -s KILL <seconds> cmd...`: SIGKILL at the limit and exit 137, as coreutils does.
+  writeFileSync(join(bin, "timeout"), TIMEOUT_SHIM);
   chmodSync(join(bin, "timeout"), 0o755);
   return bin;
 }
+
+const TIMEOUT_SHIM = `#!${process.execPath}
+const { spawn } = require("node:child_process");
+const [, , , , seconds, command, ...args] = process.argv;
+const child = spawn(command, args, { stdio: "inherit" });
+let killed = false;
+const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, Number(seconds) * 1000);
+child.on("exit", (code, signal) => {
+  clearTimeout(timer);
+  if (killed) process.exit(137);
+  process.exit(signal ? 128 + (require("node:os").constants.signals[signal] || 0) : code);
+});
+`;
