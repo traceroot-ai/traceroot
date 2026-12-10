@@ -11,6 +11,7 @@ traceroot：持续改进你的 AI Agent 的开源平台。
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
+  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#徽章)
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
@@ -37,7 +38,7 @@ traceroot：持续改进你的 AI Agent 的开源平台。
 
 开源 Braintrust 替代方案。找出你的 Agent 在生产环境中各类问题的规律，再与你的编程 Agent 一起交付经过验证的修复。
 
-https://github.com/user-attachments/assets/5e7122df-848f-4138-85ce-cbd0b1432909
+https://github.com/user-attachments/assets/e6e4bcb9-8415-4dc8-a534-3ed257c98552
 
 ## 核心功能
 
@@ -159,6 +160,8 @@ make prod-lite
 
 打开 [localhost:3000](http://localhost:3000)。配置与部署详情请参阅[自托管指南](https://traceroot.ai/docs/developer/self-hosting)。
 
+生产环境请使用 [Helm chart](https://github.com/traceroot-ai/traceroot-k8s) 部署到 Kubernetes；在 AWS 上可使用 [Terraform 模块](https://github.com/traceroot-ai/traceroot-terraform-aws)，它会创建基础设施并自动安装该 chart。
+
 ## 集成
 
 ### 原生 SDK
@@ -223,6 +226,26 @@ make prod-lite
 **参与贡献** 🤝：欢迎贡献代码、文档、集成或可运行的示例。从[贡献指南](CONTRIBUTING.md)和[尚未分配且无需审批的新手任务](https://github.com/traceroot-ai/traceroot/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-label%3A%22needs%20approval%22%20no%3Aassignee)开始。
 
 **寻求支持** 💬：如果你需要任何形式的支持，我们在 [Discord 频道](https://discord.gg/TM2m3CtKuC) 通常响应最快，也欢迎给我们发邮件 `founders@traceroot.ai`！
+
+<a id="readme-徽章"></a>
+
+## 徽章
+
+将下面的 Markdown 或 HTML 复制到项目的 README 中，即可添加徽章。
+
+[![built with traceroot](docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+
+**Markdown**
+
+```markdown
+[![built with traceroot](https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+```
+
+**HTML**
+
+```html
+<a href="https://traceroot.ai/"><img src="https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg" alt="built with traceroot"></a>
+```
 
 ## 许可证
 

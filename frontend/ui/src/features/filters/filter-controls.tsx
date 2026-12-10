@@ -24,6 +24,7 @@ export const FIELD_ICONS: Record<string, LucideIcon> = {
   detector_id: DOMAIN_ICONS.id,
   title: DOMAIN_ICONS.signal,
   detector: DOMAIN_ICONS.detector,
+  loop: DOMAIN_ICONS.loop,
   status: DOMAIN_ICONS.status,
   cost: DOMAIN_ICONS.cost,
   total_tokens: DOMAIN_ICONS.tokens,
@@ -31,6 +32,7 @@ export const FIELD_ICONS: Record<string, LucideIcon> = {
   errors: DOMAIN_ICONS.error,
   model_name: DOMAIN_ICONS.model,
   environment: DOMAIN_ICONS.environment,
+  label: DOMAIN_ICONS.label,
   metadata: DOMAIN_ICONS.metadata,
 };
 

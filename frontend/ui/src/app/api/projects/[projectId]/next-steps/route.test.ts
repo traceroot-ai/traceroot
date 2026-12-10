@@ -34,6 +34,7 @@ vi.mock("@/lib/first-trace-backfill", () => ({
   resolveFirstTraceReceiveTime: (...args: unknown[]) => resolveMock(...args),
 }));
 
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { GET } from "./route";
 
 const call = () =>
@@ -81,8 +82,12 @@ describe("GET /api/projects/[projectId]/next-steps", () => {
     });
     // The first trace through the reader that fills an older project's time.
     expect(resolveMock).toHaveBeenCalledWith(PROJECT);
-    // Each of the others scoped to this project.
-    for (const find of [db.detector, db.signal, db.evaluationRun]) {
+    // Each of the others scoped to this project; a Loop's hidden detector is not the user's.
+    expect(db.detector).toHaveBeenCalledWith({
+      where: { projectId: "proj_1", ...USER_DETECTOR_WHERE },
+      select: { id: true },
+    });
+    for (const find of [db.signal, db.evaluationRun]) {
       expect(find).toHaveBeenCalledWith({ where: { projectId: "proj_1" }, select: { id: true } });
     }
   });

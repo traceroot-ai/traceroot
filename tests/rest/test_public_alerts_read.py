@@ -123,6 +123,7 @@ LIST_EXPECTED = {
 DETAIL_BODY = {
     "alert": {
         **SUMMARY_UPSTREAM,
+        "channels": {"slack": True, "email": "oncall@example.com"},
         "filters": [{"field": "model_name", "op": "=", "value": "gpt-5"}],
         "renotify": {"mode": "EVERY", "intervalMinutes": 60},
         "noDataMode": "HOLD",
@@ -137,6 +138,7 @@ DETAIL_EXPECTED = {
     "filters": [{"field": "model_name", "key": None, "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "HOLD",
+    "channels": {"slack": True, "email": "oncall@example.com"},
 }
 
 
@@ -221,6 +223,7 @@ def test_get_alert_returns_the_full_rule():
     assert json.loads(internal.calls.last.request.content) == {
         "projectId": "proj-A",
         "alertId": "alr-1",
+        "userId": "u1",
     }
 
 
@@ -242,12 +245,19 @@ def test_list_alerts_api_key_reads_with_creator_redacted():
 
 
 @respx.mock
-def test_get_alert_api_key_reads_with_creator_redacted():
+def test_get_alert_api_key_redacts_creator_and_recipient_even_with_spoofed_user_header():
     _mock_key_auth()
-    _mock_internal(DETAIL_BODY)
-    resp = TestClient(app).get("/api/v1/public/alerts/alr-1", headers=KEY_HEADER)
+    internal = _mock_internal(DETAIL_BODY)
+    resp = TestClient(app).get(
+        "/api/v1/public/alerts/alr-1", headers={**KEY_HEADER, "x-user-id": "u1"}
+    )
     assert resp.status_code == 200
-    assert resp.json() == {**DETAIL_EXPECTED, "creator": None}
+    assert resp.json() == {
+        **DETAIL_EXPECTED,
+        "creator": None,
+        "channels": {"slack": True, "email": None},
+    }
+    assert "userId" not in json.loads(internal.calls.last.request.content)
 
 
 @respx.mock
@@ -278,7 +288,10 @@ def test_list_alerts_requires_authorization():
 
 @respx.mock
 def test_list_alerts_user_token_requires_project_id():
-    """A user credential without ?project_id is a 400 before any internal call."""
+    """A valid user credential without ?project_id is a 400 before the alert service is called."""
+    respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+        return_value=Response(200, json={"valid": True, "userId": "u1"})
+    )
     internal = _mock_internal(LIST_BODY)
     client = TestClient(app, raise_server_exceptions=False)
     resp = client.get("/api/v1/public/alerts", headers=USER_HEADER)
@@ -488,13 +501,22 @@ def test_internal_mirror_detail_reads_like_the_public_route(monkeypatch):
     from shared.config import settings
 
     monkeypatch.setattr(settings, "internal_api_secret", "test-secret")
-    _mock_internal(DETAIL_BODY)
+    internal = _mock_internal(DETAIL_BODY)
     resp = TestClient(app).get(
         "/api/v1/internal/projects/proj-A/alerts/alr-1",
-        headers={"X-Internal-Secret": "test-secret"},
+        headers={"X-Internal-Secret": "test-secret", "x-user-id": "u1"},
     )
     assert resp.status_code == 200
     assert resp.json() == DETAIL_EXPECTED
+    assert json.loads(internal.calls.last.request.content)["userId"] == "u1"
+
+    # A service call with no reader identity can still read the rule.
+    anonymous = TestClient(app).get(
+        "/api/v1/internal/projects/proj-A/alerts/alr-1",
+        headers={"X-Internal-Secret": "test-secret"},
+    )
+    assert anonymous.status_code == 200
+    assert anonymous.json()["channels"] == {"slack": True, "email": None}
 
 
 @respx.mock

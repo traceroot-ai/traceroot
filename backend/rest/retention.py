@@ -1,7 +1,8 @@
 """Retention access-window gate.
 
 Enforces plan-based data retention by restricting query time ranges.
-Data is never deleted — only query access is restricted.
+Plans never delete data; they only restrict query access. A project's
+``trace_ttl_days`` is what deletes old traces (``rest.services.trace_ttl``).
 
 Plan-to-days mapping syncs with frontend/packages/core/src/ee/billing/plans.ts
 ENTITLEMENT_CONFIG (15d/30d/90d/custom-retention).

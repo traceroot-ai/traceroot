@@ -8,8 +8,6 @@ as the settings class, and documented in ``.env.example``.
 
 import os
 
-import yaml
-
 from shared.config import AttachmentSettings
 
 _ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -27,9 +25,8 @@ def _attachment_env_vars() -> dict[str, str]:
     }
 
 
-def test_prod_worker_receives_every_attachment_setting_with_its_default():
-    with open(os.path.join(_ROOT, "docker-compose.prod.yml")) as f:
-        environment = yaml.safe_load(f)["services"]["worker"]["environment"]
+def test_prod_worker_receives_every_attachment_setting_with_its_default(compose_environment):
+    environment = compose_environment("worker")
 
     for var, default in _attachment_env_vars().items():
         assert environment.get(var) == f"${{{var}:-{default}}}", var

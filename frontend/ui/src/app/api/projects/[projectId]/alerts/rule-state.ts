@@ -29,6 +29,12 @@ export function alertStateReset() {
     severity: DEFAULT_ALERT_SEVERITY,
     severityChangedAt: null,
     alertedAt: null,
+    // The breach the channel saw ends with the state that held it.
+    pageDeliveredAt: null,
+    pageSlackChannelId: null,
+    pageEmailRecipient: null,
+    slackDeliveredEmissionAt: null,
+    emailDeliveredEmissionAt: null,
     lastEvaluatedAt: null,
     nextRunAt: new Date(),
     lastClaimedAt: null,

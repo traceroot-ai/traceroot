@@ -5,12 +5,14 @@ import { InlineMedia, mediaSrc } from "./inline-media";
 
 interface ContentRendererProps {
   content: string | null;
+  /** Offer previews beside external image/video URLs (selected span Input/Output). */
+  externalMedia?: boolean;
 }
 
 /**
  * Smart content renderer - attempts to parse and render JSON, falls back to plain text
  */
-export function ContentRenderer({ content }: ContentRendererProps) {
+export function ContentRenderer({ content, externalMedia = false }: ContentRendererProps) {
   if (!content) {
     return <span className="text-[12px] text-muted-foreground">-</span>;
   }
@@ -34,7 +36,7 @@ export function ContentRenderer({ content }: ContentRendererProps) {
   }
   return (
     <div className="font-mono text-[12px] leading-relaxed">
-      <JsonRenderer value={value} />
+      <JsonRenderer value={value} externalMedia={externalMedia} />
     </div>
   );
 }

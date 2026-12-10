@@ -32,39 +32,69 @@ const SECRET_NAME =
 // `.env` files and shell exports are usually quoted, and a JSON-stringified
 // result always is; an earlier version stopped at the opening quote and let
 // `PASSWORD="…"` through.
-const SECRET_VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"',}]+)`;
+// An already-redacted value comes first, so it is matched whole and left alone
+// rather than redacted again (which would drop its quotes and break the JSON
+// the key walk just re-encoded).
+const SECRET_VALUE = `(?:\\[REDACTED\\]|"[^"]*"|'[^']*'|[^\\s"',}]+)`;
 
 /** The marker every redaction — text-pattern or key-aware — replaces a secret with. */
 export const REDACTED = "[REDACTED]";
 
-const PATTERNS: Array<[RegExp, string | ((...args: never[]) => string)]> = [
-  [/\b(gh[pousr]_)[A-Za-z0-9]{20,}/g, `$1${REDACTED}`],
+const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === REDACTED;
+
+// Query parameters that carry a credential in a URL (`?api_key=…`, a signed
+// URL's `&X-Amz-Signature=…`, an OAuth callback's `?code=…`).
+const SECRET_QUERY_PARAM =
+  "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
+
+type Replacer = (match: string, ...groups: string[]) => string;
+
+const PATTERNS: Array<[RegExp, Replacer]> = [
+  [/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
   // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`.
-  [/\b(sk[-_](?:live_|test_)?)[A-Za-z0-9_-]{16,}/g, `$1${REDACTED}`],
-  [/\bAKIA[0-9A-Z]{12,}/g, `AKIA${REDACTED}`],
+  [/\b(sk[-_](?:live_|test_)?)[A-Za-z0-9_-]{16,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
+  [/\bAKIA[0-9A-Z]{12,}/g, () => `AKIA${REDACTED}`],
+  [/\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
-  [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED}`],
+  [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, (_m, prefix) => `${prefix}${REDACTED}`],
+  // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
+  // is an ordinary word.
+  [
+    /(authorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    (_m, prefix) => `${prefix}${REDACTED}`,
+  ],
+  // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
+  [/\btr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, () => `tr-${REDACTED}`],
+  [/\bAIza[0-9A-Za-z_-]{35}/g, () => REDACTED],
+  // A JWT outside a bearer header.
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, () => REDACTED],
+  [
+    new RegExp(`([?&](?:${SECRET_QUERY_PARAM})=)([^&#\\s"'<>]+)`, "gi"),
+    (match, head, value) => (isRedacted(value) ? match : `${head}${REDACTED}`),
+  ],
   // Assignment form: `API_KEY=…`, `token=…`, `export DB_PASSWORD='…'`.
   [
-    new RegExp(`\\b${SECRET_NAME}\\s*=\\s*${SECRET_VALUE}`, "gi"),
-    (_m: string, prefix: string | undefined, word: string) => `${prefix ?? ""}${word}=${REDACTED}`,
+    new RegExp(`\\b${SECRET_NAME}\\s*=\\s*(${SECRET_VALUE})`, "gi"),
+    (match, prefix, word, value) =>
+      isRedacted(value) ? match : `${prefix ?? ""}${word}=${REDACTED}`,
   ],
-  // Colon form: JSON `"password":"…"`, YAML `api_key: …`, a header `x-api-key: …`.
+  // Colon form: JSON `"password":"…"`, a Python dict `'password': '…'`, YAML
+  // `api_key: …`, a header `x-api-key: …`.
   // Results are JSON-stringified before redaction, so this is the shape most
   // allowlisted output (span attributes) arrives in.
   [
-    new RegExp(`\\b${SECRET_NAME}("?)(\\s*:\\s*)${SECRET_VALUE}`, "gi"),
-    (_m: string, prefix: string | undefined, word: string, quote: string, sep: string) =>
-      `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
+    new RegExp(`\\b${SECRET_NAME}(["']?)(\\s*:\\s*)(${SECRET_VALUE})`, "gi"),
+    (match, prefix, word, quote, sep, value) =>
+      isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
   ],
   // `scheme://user:pass@host` — the password segment of a connection URL.
-  [/(:\/\/[^\s/:@]+:)[^@\s/]+@/g, `$1${REDACTED}@`],
+  [/(:\/\/[^\s/:@]+:)[^@\s/]+@/g, (_m, head) => `${head}${REDACTED}@`],
   // A PEM private key, header to footer (or to the end of the text if the
   // footer is missing — the block is never worth keeping partially).
   [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
   ],
 ];
 
@@ -72,20 +102,39 @@ const PATTERNS: Array<[RegExp, string | ((...args: never[]) => string)]> = [
 // above: `capArgs` walks object entries and, when a key matches, redacts the
 // WHOLE value regardless of type — a key like `password` is damning on its
 // own, unlike free text where a value shape is needed too. Matches only at
-// the end of the key, case-insensitively: folding case is what makes
-// `dbPassword`, `DB_PASSWORD` and `db-password` all match without a separate
-// branch per separator style. Deliberately narrower than SECRET_NAME above —
-// no bare `key`/`secret(s)` alternation beyond what's listed — because a
-// false positive here silently blanks an entire args field (e.g. a tool's
-// ordinary `sort_key` or `session_id` argument), not just a substring of
-// logged text.
+// the end of the key (trailing punctuation aside, so a SQL column named
+// `metadata['api_key']` counts), case-insensitively: folding case is what
+// makes `dbPassword`, `DB_PASSWORD` and `db-password` all match without a
+// separate branch per separator style. Deliberately narrower than SECRET_NAME
+// above — no bare `key` — because a false positive here silently blanks an
+// entire args field (e.g. a tool's ordinary `sort_key` or `session_id`
+// argument), not just a substring of logged text. Token counts never match:
+// they end in `tokens` or `count`, and neither do paging tokens (`next_page_token`,
+// `pageToken`), which a caller must read back to fetch the next page.
 export const CREDENTIAL_KEY =
-  /(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|auth|cookie|session|private[_-]?key|access[_-]?key|credentials?|bearer|signature)$/i;
+  /(?:password|passwd|passphrase|pwd|secret|(?<!page[_.-]?)token|(?:api|private|access|secret|signing|encryption)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
 
-export function redactSecrets(text: string): string {
+/** Counts the values a redaction pass replaced. */
+export interface RedactionTally {
+  redactions: number;
+}
+
+export interface RedactOptions {
+  /** Incremented once per value replaced. */
+  tally?: RedactionTally;
+  /** When set, an object that lost a value lists the affected keys under this field. */
+  redactedKeysField?: string;
+}
+
+export function redactSecrets(text: string, tally?: RedactionTally): string {
   let out = text;
-  for (const [re, rep] of PATTERNS)
-    out = out.replace(re, rep as string & ((...a: never[]) => string));
+  for (const [re, replace] of PATTERNS) {
+    out = out.replace(re, (match: string, ...groups: string[]) => {
+      const replaced = replace(match, ...groups);
+      if (tally && replaced !== match) tally.redactions++;
+      return replaced;
+    });
+  }
   return out;
 }
 
@@ -108,24 +157,22 @@ function toText(value: unknown): string {
  * nothing to hide keeps its original whitespace. Anything that is not a JSON
  * object or array goes through the text patterns as before.
  */
-function redactText(text: string): string {
+function redactText(text: string, options: RedactOptions = {}): string {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      return redactSecrets(text);
+      return redactSecrets(text, options.tally);
     }
     if (parsed !== null && typeof parsed === "object") {
-      const redacted = safeRedactStructured(parsed);
+      const redacted = safeRedactStructured(parsed, options);
       if (redacted === REDACTED) return REDACTED;
-      const before = JSON.stringify(parsed);
-      const after = JSON.stringify(redacted);
-      return after === before ? redactSecrets(text) : redactSecrets(after);
+      return redactSecrets(redacted === parsed ? text : JSON.stringify(redacted), options.tally);
     }
   }
-  return redactSecrets(text);
+  return redactSecrets(text, options.tally);
 }
 
 /** Deeper than any tool result worth keeping; far shallower than any runtime's stack. */
@@ -139,23 +186,64 @@ const MAX_REDACT_DEPTH = 256;
  * the safe failure: a document too deep to inspect for credentials is not
  * one to keep.
  */
-function safeRedactStructured(value: unknown): unknown {
+function safeRedactStructured(value: unknown, options: RedactOptions = {}): unknown {
+  const counted = options.tally?.redactions ?? 0;
   try {
-    return redactStructured(value);
+    return redactStructured(value, options);
   } catch {
+    if (options.tally) options.tally.redactions = counted + 1;
     return REDACTED;
   }
 }
 
+/** A credential key's value, replaced unless there is nothing in it to hide. */
+function blank(value: unknown, options: RedactOptions): unknown {
+  if (value === undefined || value === null || value === "" || value === REDACTED) return value;
+  if (options.tally) options.tally.redactions++;
+  return REDACTED;
+}
+
+/**
+ * A table whose rows are positional (`columns` + `rows`, as a SQL result
+ * comes back): a cell has no key of its own, so it is judged by its column's
+ * name. Returns a copy with those cells blanked, or the table unchanged.
+ */
+function redactTableCells(
+  table: Record<string, unknown>,
+  options: RedactOptions,
+): Record<string, unknown> {
+  const { columns, rows } = table;
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return table;
+  const secret = columns.flatMap((column: unknown, index) => {
+    const name = typeof column === "string" ? column : (column as { name?: unknown })?.name;
+    return typeof name === "string" && CREDENTIAL_KEY.test(name) ? [index] : [];
+  });
+  if (secret.length === 0) return table;
+  let changed = false;
+  const redactedRows = rows.map((row: unknown) => {
+    if (!Array.isArray(row)) return row;
+    const cells = [...row];
+    for (const index of secret) {
+      cells[index] = blank(cells[index], options);
+      changed ||= cells[index] !== row[index];
+    }
+    return cells;
+  });
+  return changed ? { ...table, rows: redactedRows } : table;
+}
+
 /**
  * Key-aware redaction for a structured value (a tool result that is an object
- * or array): a credential-shaped KEY blanks its whole value whatever the type,
- * and every string leaf goes through the text patterns. The text patterns alone
+ * or array): a credential-shaped KEY blanks its whole value whatever the type
+ * (an empty or null value is left as it is), and every string leaf goes through the text patterns. The text patterns alone
  * cannot see a `dbPassword` field once its value is serialised away from its
  * key, and their assignment/colon forms deliberately require an `_`-separated
  * name, so camelCase keys need this walk. Same rule `capArgs` applies to args.
+ * Shapes that name a credential somewhere other than its own key count too: a
+ * `{key, value}` attribute-list entry is judged by `key`, and a positional
+ * table cell by its column. Returns the same value when nothing changed.
  */
-export function redactStructured(value: unknown, depth = 0): unknown {
+export function redactStructured(value: unknown, options: RedactOptions = {}, depth = 0): unknown {
   // Bounded, not just guarded: the stack size that turns a deep document into
   // a RangeError differs between runtimes, so the cut-off is a fixed depth
   // and the failure is the same everywhere. `safeRedactStructured` turns it
@@ -163,17 +251,34 @@ export function redactStructured(value: unknown, depth = 0): unknown {
   if (depth > MAX_REDACT_DEPTH) {
     throw new RangeError(`structured value nested deeper than ${MAX_REDACT_DEPTH}`);
   }
-  if (typeof value === "string") return redactText(value);
-  if (Array.isArray(value)) return value.map((v) => redactStructured(v, depth + 1));
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-        k,
-        CREDENTIAL_KEY.test(k) ? REDACTED : redactStructured(v, depth + 1),
-      ]),
-    );
+  if (typeof value === "string") return redactText(value, options);
+  if (Array.isArray(value)) {
+    const items = value.map((v) => redactStructured(v, options, depth + 1));
+    return items.some((item, i) => item !== value[i]) ? items : value;
   }
-  return value;
+  if (value === null || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>;
+  const source = redactTableCells(object, options);
+  const pairKey =
+    typeof source.key === "string" && "value" in source && CREDENTIAL_KEY.test(source.key)
+      ? source.key
+      : undefined;
+  const out: Record<string, unknown> = {};
+  const redactedKeys: string[] = [];
+  let changed = source !== object;
+  for (const [k, v] of Object.entries(source)) {
+    const named = CREDENTIAL_KEY.test(k) ? k : k === "value" ? pairKey : undefined;
+    const next = named !== undefined ? blank(v, options) : redactStructured(v, options, depth + 1);
+    if (next !== v) {
+      changed = true;
+      if (named !== undefined || typeof v === "string") redactedKeys.push(named ?? k);
+    }
+    out[k] = next;
+  }
+  if (!changed) return object;
+  const field = options.redactedKeysField;
+  if (field && redactedKeys.length > 0 && !(field in object)) out[field] = redactedKeys;
+  return out;
 }
 
 /** The marker appended to a truncated capture; it is charged to the budget too. */
@@ -227,9 +332,9 @@ export function capText(text: string, bytes: number): { text: string; truncated:
  * the key walk too). A value too deep to walk degrades whole to the marker.
  * A bare string is redacted like a leaf.
  */
-export function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redactText(value);
-  return value !== null && typeof value === "object" ? safeRedactStructured(value) : value;
+export function redactValue(value: unknown, options: RedactOptions = {}): unknown {
+  if (typeof value === "string") return redactText(value, options);
+  return value !== null && typeof value === "object" ? safeRedactStructured(value, options) : value;
 }
 
 /** What a kept result is stored as: text stays text, a structured value stays structured. */
