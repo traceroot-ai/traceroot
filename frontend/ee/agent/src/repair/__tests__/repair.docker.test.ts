@@ -214,8 +214,9 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
         const reclaimed: string[] = [];
         const result = await reclaimExpiredRepairSandboxes(source, {
           liveAttempts: async (ids) => new Set(ids.filter((id) => id === "att_live")),
-          onReclaimed: async (id) => {
+          release: async (id) => {
             reclaimed.push(id);
+            return true;
           },
         });
         expect(result.reclaimed).toHaveLength(1);
