@@ -497,6 +497,16 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/signals": {"get": "list_signals"},
     "/api/v1/public/signals/{signal_id}": {"get": "get_signal"},
     "/api/v1/public/signals/{signal_id}/status": {"patch": "set_signal_status"},
+    "/api/v1/public/loops": {"get": "list_loops", "post": "create_loop"},
+    "/api/v1/public/loops/{loop_id}": {
+        "get": "get_loop",
+        "patch": "update_loop",
+        "delete": "delete_loop",
+    },
+    "/api/v1/public/loops/{loop_id}/status": {"patch": "set_loop_status"},
+    "/api/v1/public/loops/{loop_id}/runs": {"get": "list_loop_runs", "post": "run_loop"},
+    "/api/v1/public/loops/{loop_id}/runs/{run_id}": {"get": "get_loop_run"},
+    "/api/v1/public/loop-memory": {"get": "list_loop_memory"},
     "/api/v1/public/widgets": {"post": "create_widget"},
     "/api/v1/public/widgets/query": {"post": "run_widget_query"},
     "/api/v1/public/widgets/{widget_id}": {
@@ -517,6 +527,9 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/sessions": {"get": "list_sessions"},
     "/api/v1/public/sessions/{session_id}": {"get": "get_session"},
     "/api/v1/public/traces": {"get": "list_traces", "post": "ingest_traces"},
+    "/api/v1/public/labels": {"post": "write_label"},
+    "/api/v1/public/trace-deletions": {"post": "request_trace_deletion"},
+    "/api/v1/public/trace-deletions/{deletion_id}": {"get": "get_trace_deletion"},
     "/api/v1/public/traces/filter-values/{field}": {"get": "list_trace_filter_values"},
     "/api/v1/public/traces/{trace_id}": {"get": "get_trace"},
     "/api/v1/public/traces/{trace_id}/export": {"get": "export_trace"},
@@ -581,9 +594,12 @@ def test_x_tool_enabled_set_and_shape():
                 disabled.add(op["operationId"])
     assert disabled == {
         "ingest_traces",
+        "write_label",
         "register_run",
         "upsert_result",
         "complete_run",
+        "request_trace_deletion",
+        "get_trace_deletion",
     }
     assert set(enabled) == {
         "whoami",
@@ -604,6 +620,16 @@ def test_x_tool_enabled_set_and_shape():
         "get_alert",
         "list_signals",
         "get_signal",
+        "list_loops",
+        "get_loop",
+        "list_loop_runs",
+        "get_loop_run",
+        "list_loop_memory",
+        "create_loop",
+        "update_loop",
+        "set_loop_status",
+        "run_loop",
+        "delete_loop",
         "list_workspaces",
         "list_projects",
         "create_workspace",
@@ -667,6 +693,11 @@ _PROJECT_ID_READ_OPS = [
     "/api/v1/public/alerts/{alert_id}",
     "/api/v1/public/signals",
     "/api/v1/public/signals/{signal_id}",
+    "/api/v1/public/loops",
+    "/api/v1/public/loops/{loop_id}",
+    "/api/v1/public/loops/{loop_id}/runs",
+    "/api/v1/public/loops/{loop_id}/runs/{run_id}",
+    "/api/v1/public/loop-memory",
     "/api/v1/public/datasets",
     "/api/v1/public/datasets/{dataset_id}",
     "/api/v1/public/datasets/{dataset_id}/versions",
@@ -897,6 +928,49 @@ def test_get_entry_carrying_policy_fails_build(monkeypatch):
         build_public_schema(app)
 
 
+# --- Read-only POSTs ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("op_id", ["run_sql", "run_widget_query"])
+def test_query_posts_are_marked_read_only(op_id):
+    ops = [
+        op
+        for item in _schema()["paths"].values()
+        for op in item.values()
+        if op.get("operationId") == op_id
+    ]
+    assert [op["x-tool"]["readOnly"] for op in ops] == [True]
+
+
+def test_read_only_is_set_on_nothing_else():
+    flagged = {
+        op["operationId"]
+        for item in _schema()["paths"].values()
+        for op in item.values()
+        if "readOnly" in op.get("x-tool", {})
+    }
+    assert flagged == {"run_sql", "run_widget_query"}
+
+
+@pytest.mark.parametrize(
+    ("op_id", "extra"),
+    [
+        ("whoami", {"readOnly": True}),  # a GET
+        (
+            "create_project",
+            {"policy": {**_VALID_WRITE_POLICY, "approvalClass": "confirm"}, "readOnly": True},
+        ),
+        ("run_sql", {"readOnly": False}),
+        ("run_sql", {"policy": {**_VALID_WRITE_POLICY, "approvalClass": "confirm"}}),
+    ],
+)
+def test_misplaced_read_only_fails_build(monkeypatch, op_id, extra):
+    entry = {**openapi_public._TOOL_CURATION[op_id], **extra}
+    monkeypatch.setitem(openapi_public._TOOL_CURATION, op_id, entry)
+    with pytest.raises(ValueError, match=rf"{op_id}.*readOnly"):
+        build_public_schema(app)
+
+
 # --- Agent-hidden write params ------------------------------------------------
 
 
@@ -944,7 +1018,7 @@ def test_agent_hidden_params_must_be_nonempty_string_list(monkeypatch, bad_value
         build_public_schema(app)
 
 
-# The six public creates, pinned to their exact write-tool policy. approvalClass
+# The public creates (plus run_loop, a POST), pinned to their exact write-tool policy. approvalClass
 # and minRole must match what the write service actually enforces; tenancy names
 # the scope the target resource lives in. Creates are "confirm": an attended
 # surface shows the proposal and waits for the user's yes.
@@ -971,6 +1045,14 @@ _CREATE_TOOL_POLICIES = {
     ),
     "create_alert": (
         "/api/v1/public/alerts",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "create_loop": (
+        "/api/v1/public/loops",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "run_loop": (
+        "/api/v1/public/loops/{loop_id}/runs",
         {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1034,6 +1116,16 @@ _EDIT_TOOL_POLICIES = {
         "/api/v1/public/signals/{signal_id}/status",
         {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
     ),
+    "update_loop": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "set_loop_status": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}/status",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
     "delete_workspace": (
         "delete",
         "/api/v1/public/workspaces/{workspace_id}",
@@ -1062,6 +1154,11 @@ _EDIT_TOOL_POLICIES = {
     "delete_alert": (
         "delete",
         "/api/v1/public/alerts/{alert_id}",
+        {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "delete_loop": (
+        "delete",
+        "/api/v1/public/loops/{loop_id}",
         {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1097,6 +1194,10 @@ def test_update_project_hides_trace_ttl_days_from_the_agent_like_create():
         ("patch", "/api/v1/public/detectors/{detector_id}", "Name already in use"),
         ("patch", "/api/v1/public/dashboards/{dashboard_id}", "Name already in use"),
         ("patch", "/api/v1/public/alerts/{alert_id}/status", "parked"),
+        ("patch", "/api/v1/public/loops/{loop_id}", "Name already in use"),
+        ("patch", "/api/v1/public/loops/{loop_id}/status", "deleted"),
+        ("post", "/api/v1/public/loops", "Loop limit"),
+        ("post", "/api/v1/public/loops/{loop_id}/runs", "in progress"),
         ("delete", "/api/v1/public/workspaces/{workspace_id}", "typed name"),
         ("delete", "/api/v1/public/dashboards/{dashboard_id}", "last dashboard"),
     ],
@@ -1115,6 +1216,7 @@ def test_edit_ops_document_their_409(method, path, fragment):
         ("delete", "/api/v1/public/detectors/{detector_id}"),
         ("delete", "/api/v1/public/widgets/{widget_id}"),
         ("delete", "/api/v1/public/alerts/{alert_id}"),
+        ("delete", "/api/v1/public/loops/{loop_id}"),
     ],
 )
 def test_edit_ops_without_a_conflict_do_not_document_a_409(method, path):
@@ -1132,6 +1234,7 @@ def test_deletes_take_reason_and_tenancy_in_the_query_with_no_body():
         "/api/v1/public/dashboards/{dashboard_id}": {"project_id", "reason"},
         "/api/v1/public/widgets/{widget_id}": {"project_id", "reason"},
         "/api/v1/public/alerts/{alert_id}": {"project_id", "reason"},
+        "/api/v1/public/loops/{loop_id}": {"project_id", "reason"},
     }
     for path, names in expected_query.items():
         op = paths[path]["delete"]
@@ -1161,6 +1264,15 @@ def test_edit_tool_descriptions_state_the_patch_and_delete_semantics():
     alert = paths["/api/v1/public/alerts/{alert_id}"]["patch"]["x-tool"]["description"]
     assert "evaluation state" in alert
     assert "page" in alert
+    loop = paths["/api/v1/public/loops/{loop_id}"]
+    assert "set_loop_status" in loop["patch"]["x-tool"]["description"]
+    assert "signals it raised stay" in loop["delete"]["x-tool"]["description"]
+    loop_status = paths["/api/v1/public/loops/{loop_id}/status"]["patch"]["x-tool"]["description"]
+    assert "paused_by_system" in loop_status
+    assert "changes nothing" in loop_status
+    run = paths["/api/v1/public/loops/{loop_id}/runs"]["post"]["x-tool"]["description"]
+    assert "model budget" in run
+    assert "Free plan" in run
 
 
 def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
@@ -1176,6 +1288,8 @@ def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
         "UpdateWidgetRequest",
         "UpdateAlertRequest",
         "AlertStatusRequest",
+        "UpdateLoopRequest",
+        "LoopStatusRequest",
     ):
         body = components[name]
         assert body["additionalProperties"] is False, name
@@ -1312,8 +1426,8 @@ def test_create_widget_spec_keeps_widget_spec_component_for_parity():
 # --- API reference (docs copy + grouping) -----------------------------------
 
 
-def test_docs_copy_adds_servers_and_sdk_notes_only():
-    """The docs copy is the public document plus `servers` and the SDK notes;
+def test_docs_copy_only_adds_servers_and_page_metadata_or_content():
+    """The docs copy is the public document plus `servers` and Mintlify extensions;
     nothing else differs, and the public document itself gains neither."""
     public = _schema()
     docs = build_docs_schema(public)
@@ -1329,20 +1443,49 @@ def test_docs_copy_adds_servers_and_sdk_notes_only():
     assert stripped == public
 
 
+def test_reference_pages_have_short_summaries_and_keep_usage_notes():
+    docs = build_docs_schema(_schema())
+    operations = {op["operationId"]: op for op in _public_operations(docs)}
+    for op in operations.values():
+        page = op["x-mint"]
+        assert 120 <= len(page["metadata"]["description"]) <= 155, op["operationId"]
+        role = op["x-tool"].get("policy", {}).get("minRole")
+        if role in {"MEMBER", "ADMIN"}:
+            assert role in page["content"], op["operationId"]
+    for op_id, note in openapi_public._DOCS_USAGE_NOTES.items():
+        assert note in operations[op_id]["x-mint"]["content"], op_id
+
+    # Pin the distinctions that were lost when the summaries were first shortened.
+    summaries = {op_id: op["x-mint"]["metadata"]["description"] for op_id, op in operations.items()}
+    assert "started after resolution" in summaries["set_signal_status"]
+    assert "built-in instructions" in summaries["create_detector"]
+    assert "evaluated fields" in summaries["update_alert"]
+    assert "pass rates" in summaries["read_run"]
+    delete_note = operations["delete_workspace"]["x-mint"]["content"]
+    assert "current name" in delete_note
+    assert "only workspace" in delete_note
+
+
 def test_docs_copy_labels_the_sdk_driven_operations():
-    """Every operation hidden from the tool registry is one the SDKs call, and
-    its reference page says so; the ingest page also names its content type."""
+    """Only operations called by the SDKs receive the SDK note."""
     docs = build_docs_schema(_schema())
     labelled = {
         op["operationId"]: op["x-mint"]["content"]
         for item in docs["paths"].values()
         for op in item.values()
-        if "x-mint" in op
+        if "SDKs call this endpoint" in op["x-mint"].get("content", "")
     }
     assert set(labelled) == {"ingest_traces", "register_run", "upsert_result", "complete_run"}
-    for content in labelled.values():
-        assert "SDKs call this endpoint" in content
     assert "application/x-protobuf" in labelled["ingest_traces"]
+
+
+def test_label_write_documents_validation_and_rate_limit_errors():
+    responses = _schema()["paths"][f"{PUBLIC_PREFIX}labels"]["post"]["responses"]
+    for code in ("422", "429", "500"):
+        assert responses[code]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+    assert responses["429"]["headers"]["Retry-After"]["schema"] == {"type": "integer"}
 
 
 def test_each_resource_has_one_tag():
@@ -1366,6 +1509,8 @@ def test_each_resource_has_one_tag():
         "Alerts",
         "Dashboards",
         "Detectors",
+        "Labels",
+        "Loops",
         "Offline Eval",
         "Sessions",
         "Signals",
@@ -1374,3 +1519,20 @@ def test_each_resource_has_one_tag():
         "Whoami",
         "Widgets",
     }
+
+
+def test_signal_reads_publish_the_source_as_a_closed_union():
+    """The CLI and tools re-vendor this document: a Loop's signal must say so."""
+    schemas = _schema()["components"]["schemas"]
+    for model in ("SignalSummary", "SignalDetail"):
+        assert "source" in schemas[model]["required"], model
+    kinds = {
+        name: schemas[name]["properties"]["kind"]["const"]
+        for name in ("SignalSourceDetector", "SignalSourceLoop", "SignalSourceDeletedLoop")
+    }
+    assert kinds == {
+        "SignalSourceDetector": "detector",
+        "SignalSourceLoop": "loop",
+        "SignalSourceDeletedLoop": "deleted_loop",
+    }
+    assert set(schemas["SignalSourceLoop"]["required"]) == {"kind", "loop_id", "loop_name"}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildJudgeInput, sampleLines } from "../judge-input.js";
+import { buildJudgeInput, JUDGE_INPUT_BUDGET_CHARS, sampleLines } from "../judge-input.js";
 
 const row = (fields: Record<string, unknown>) =>
   JSON.stringify({
@@ -171,6 +171,28 @@ describe("buildJudgeInput", () => {
     expect(text.length).toBeLessThanOrEqual(20_000);
     expect(text).toContain("[SAMPLED VIEW: Showing ~");
     expect(text.split("\n")[0]).toMatch(/^L\d+: TRACE t1 · 200 spans/);
+  });
+
+  it("samples a span with more messages than a spread can pass as arguments", () => {
+    // One field per message: spreading this many into push() or Math.max() overflows the stack.
+    const messages = Array.from({ length: 200_000 }, (_, i) => ({
+      role: i % 2 ? "assistant" : "user",
+      content: `turn ${i}`,
+    }));
+    const jsonl = row({
+      span_id: "l1",
+      name: "chat",
+      span_kind: "LLM",
+      input: JSON.stringify(messages),
+      output: '"done"',
+    });
+
+    const { text, stats } = buildJudgeInput("t1", jsonl);
+
+    expect(stats.pass).toBe(4);
+    expect(text.length).toBeLessThanOrEqual(JUDGE_INPUT_BUDGET_CHARS);
+    expect(text).toMatch(/\[SAMPLED VIEW: Showing ~\d+% of 200,004 lines\./);
+    expect(text).toContain("input user: turn 0");
   });
 
   describe("SDK copies", () => {
@@ -396,6 +418,105 @@ describe("buildJudgeInput", () => {
       expect(stats.collapsed_fields).toBe(1);
       expect(text).toContain(extra);
     });
+
+    it("keeps both when they differ in a message whose body is under parts", () => {
+      const other = "Cancel order O-5521 and refund the card it was paid with.";
+      const messages = (body: string) =>
+        JSON.stringify([
+          { role: "system", content: system },
+          { role: "user", parts: [{ type: "text", content: body }] },
+        ]);
+      const parent = agent({ input: messages(question) });
+      const child = llm({ input: messages(other) });
+
+      const { text, stats } = buildJudgeInput("t1", [parent, child].join("\n"));
+
+      expect(stats.collapsed_fields).toBe(0);
+      expect(text).toContain(question);
+      expect(text).toContain(other);
+      expect(text).not.toContain("same as");
+    });
+  });
+
+  it("shows a record that has a role field whole, not as an empty message", () => {
+    const user = { id: 42, name: "Ann Lee", role: "admin", plan: "enterprise" };
+    const jsonl = row({
+      span_id: "t1",
+      name: "get_user",
+      span_kind: "TOOL",
+      input: JSON.stringify({ user_id: 42 }),
+      output: JSON.stringify(user),
+    });
+
+    const { text } = buildJudgeInput("t1", jsonl);
+
+    expect(text).toContain(`output admin: ${JSON.stringify(user)}`);
+  });
+
+  it("shows a message whole when its body is under neither content nor tool_calls", () => {
+    // The OpenTelemetry GenAI shape keeps the body under `parts`.
+    const question = {
+      role: "user",
+      parts: [{ type: "text", content: "Who can approve refunds?" }],
+    };
+    const answer = { role: "assistant", parts: [{ type: "text", content: "Ann Lee can." }] };
+    const jsonl = row({
+      span_id: "l1",
+      name: "chat",
+      span_kind: "LLM",
+      input: JSON.stringify([question]),
+      output: JSON.stringify([answer]),
+    });
+
+    const { text } = buildJudgeInput("t1", jsonl);
+
+    expect(text).toContain(`input user: ${JSON.stringify(question)}`);
+    expect(text).toContain(`output assistant: ${JSON.stringify(answer)}`);
+  });
+
+  it("leaves the bytes of an inline file out of a message shown whole", () => {
+    // The OpenTelemetry GenAI shape holds an inline file as base64, in a `blob` part's `content`.
+    const message = (bytes: string | null) => ({
+      role: "user",
+      parts: [
+        { type: "text", content: "What is on this receipt?" },
+        { type: "blob", modality: "image", mime_type: "image/png", content: bytes },
+      ],
+    });
+    const jsonl = row({
+      span_id: "l1",
+      name: "chat",
+      span_kind: "LLM",
+      input: JSON.stringify([message("iVBORw0KGgo".repeat(40_000)), message(null)]),
+      output: '"A coffee and a bagel."',
+    });
+
+    const { text, stats } = buildJudgeInput("t1", jsonl);
+
+    expect(stats.pass).toBe(1);
+    expect(text).toContain(`input user: ${JSON.stringify(message("[blob]"))}`);
+    // A part recorded without its bytes is left as it is.
+    expect(text).toContain(`input user: ${JSON.stringify(message(null))}`);
+  });
+
+  it.each(["", " \n"])("shows a message whole when its content is %j", (content) => {
+    // The body is under `function_call`, next to empty or blank text instead of null.
+    const call = {
+      role: "assistant",
+      content,
+      function_call: { name: "get_weather", arguments: '{"city":"Paris"}' },
+    };
+    const jsonl = row({
+      span_id: "l1",
+      name: "chat",
+      span_kind: "LLM",
+      input: '"What is the weather in Paris?"',
+      output: JSON.stringify(call),
+    });
+
+    const { text } = buildJudgeInput("t1", jsonl);
+
+    expect(text).toContain(`output assistant: ${JSON.stringify(call)}`);
   });
 
   it("skips lines that are not JSON objects", () => {

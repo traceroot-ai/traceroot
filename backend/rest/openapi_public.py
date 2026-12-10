@@ -21,7 +21,7 @@ from rest.services.filters.translate import (
 from rest.services.widget_registry import registry_schema
 
 PUBLIC_PREFIX = "/api/v1/public/"
-TITLE = "TraceRoot Public API"
+TITLE = "traceroot Public API"
 
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 _BEARER_SCHEME = {"type": "http", "scheme": "bearer"}
@@ -178,6 +178,20 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
     alert_get_op = schema["paths"].get("/api/v1/public/alerts/{alert_id}", {}).get("get")
     if alert_get_op is not None:
         alert_get_op["responses"].setdefault("404", _error_response("Alert not found"))
+
+    # Loop read error contract: the internal routes' 404 passes through.
+    loop_404 = "Loop not found, or Loops are not enabled"
+    run_404 = "Loop or run not found, or Loops are not enabled"
+    for path, description in (
+        ("/api/v1/public/loops", "Loops are not enabled on this deployment"),
+        ("/api/v1/public/loop-memory", "Loops are not enabled on this deployment"),
+        ("/api/v1/public/loops/{loop_id}", loop_404),
+        ("/api/v1/public/loops/{loop_id}/runs", loop_404),
+        ("/api/v1/public/loops/{loop_id}/runs/{run_id}", run_404),
+    ):
+        op = schema["paths"].get(path, {}).get("get")
+        if op is not None:
+            op["responses"].setdefault("404", _error_response(description))
 
     # Session read error contract (matches the route code).
     sessions_list_op = schema["paths"].get("/api/v1/public/sessions", {}).get("get")
@@ -404,19 +418,24 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
     },
     "ingest_traces": {"enabled": False},
+    "write_label": {"enabled": False},
+    "request_trace_deletion": {"enabled": False},
+    "get_trace_deletion": {"enabled": False},
     "run_sql": {
         "name": "run_sql",
         "description": (
-            "Run one read-only SQL query over the project's own spans and traces "
-            "and return the rows. Use get_sql_schema first to see the columns "
-            "available; the query may only read the curated spans and traces "
-            "tables, and results are capped and may be truncated."
+            "Run one read-only query on TraceRoot's SQL API: a single SELECT, "
+            "UNION or WITH query over the project's documented spans and traces "
+            "tables, nothing else. Call "
+            "get_sql_schema first to see their columns. Rows are capped and may be "
+            "truncated. SQL reference: https://traceroot.ai/docs/cli/sql"
         ),
         "enabled": True,
         # A read that happens to arrive by POST, because the query travels in the
         # body. VIEWER and no approval match the other read operations; the
         # method is what forces a policy entry here at all.
         "policy": {"approvalClass": "none", "minRole": "VIEWER", "tenancy": "project"},
+        "readOnly": True,
     },
     "get_sql_schema": {
         "name": "get_sql_schema",
@@ -473,7 +492,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     "get_session": {
         "name": "get_session",
         "description": (
-            "Fetch one session with all its traces (ids, names, status, I/O summaries). "
+            "Fetch one session with all its traces (ids, names, status). "
             "Use before deep-diving individual traces of a conversation."
         ),
         "enabled": True,
@@ -534,8 +553,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "description": (
             "Run a widget query and return its rows — the way to answer a "
             "metric question (error counts, p95 latency, cost by model) without "
-            "a dashboard existing. Takes the same spec shape as create_widget "
-            "(view, metric, breakdown, display, filters) plus a window: a "
+            "a dashboard existing. Takes a widget spec (view, metric, "
+            "breakdown, display, filters) plus a window: a "
             "range preset by the site picker's id (1h, 1d, 7d, 30d, …) or "
             "explicit start_time/end_time; neither means the site's default "
             "24-hour window. The response echoes the window it was answered "
@@ -544,6 +563,7 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         ),
         "enabled": True,
         "policy": {"approvalClass": "none", "minRole": "VIEWER", "tenancy": "project"},
+        "readOnly": True,
     },
     "get_dashboard_data": {
         "name": "get_dashboard_data",
@@ -618,8 +638,9 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "list_signals",
         "description": (
             "List the project's signals, newest first: the recurring problems "
-            "that detector findings are grouped into, with status (open, "
-            "resolved, dismissed), detector, hit count, reopen count and the "
+            "that detector and Loop findings are grouped into, with status (open, "
+            "resolved, dismissed), source (a detector, a Loop or a deleted Loop), "
+            "hit count, reopen count and the "
             "state of the current root cause analysis. Filter by status or "
             "detector_id. Merged signals are left out. Returns 50 results by default; "
             "increment page to fetch subsequent pages until all needed signals are found."
@@ -629,9 +650,66 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     "get_signal": {
         "name": "get_signal",
         "description": (
-            "Fetch one signal by id, including when it was resolved. A merged "
-            "signal names the signal its findings moved to in merged_into_id. "
-            "Resolve the signal id by listing signals — never guess an id."
+            "Fetch one signal by id, including when it was resolved and the "
+            "traces it hit most recently. recent_hits lists up to 20 hits, latest "
+            "trace start first, each with its trace_id, finding_id and "
+            "trace_start_time; only traces that started inside the plan's "
+            "retention window are listed, so each trace_id can be fetched with "
+            "get_trace. A merged signal names the signal its findings moved to "
+            "in merged_into_id. source names what raised the signal: a detector, "
+            "a Loop or a deleted Loop. A detector's hit names its finding, read "
+            "with get_finding; a Loop's findings are not detector findings, so "
+            "its hits have a null finding_id and open with get_trace. Resolve "
+            "the signal id by listing signals — never guess an id."
+        ),
+        "enabled": True,
+    },
+    "list_loops": {
+        "name": "list_loops",
+        "description": (
+            "List the project's Loops, oldest first: scheduled agents that read "
+            "recent traces with their own instructions and raise signals. Each "
+            "has its schedule, status, model, last run, run count, mean run cost "
+            "and signal count, plus the project's Loop capacity. search_query "
+            "matches the name. To resolve a Loop by name, list here and match "
+            "its name — never guess a Loop id."
+        ),
+        "enabled": True,
+    },
+    "get_loop": {
+        "name": "get_loop",
+        "description": (
+            "Fetch one Loop by id with its instructions, schedule, status and "
+            "roll-ups. detector_id is the Loop's hidden detector: pass it to "
+            "list_signals to read the Loop's signals. Resolve the id by listing "
+            "Loops — never guess an id."
+        ),
+        "enabled": True,
+    },
+    "list_loop_runs": {
+        "name": "list_loop_runs",
+        "description": (
+            "List a Loop's runs, newest first, each with its status, summary, "
+            "finding keys, trace reads, model and cost. Filter by status, or by "
+            "signal_id to find the runs that recorded that signal."
+        ),
+        "enabled": True,
+    },
+    "get_loop_run": {
+        "name": "get_loop_run",
+        "description": (
+            "Fetch one run of a Loop by id: status, summary, finding keys, "
+            "trace reads, tool calls, model and cost, or the error it failed with."
+        ),
+        "enabled": True,
+    },
+    "list_loop_memory": {
+        "name": "list_loop_memory",
+        "description": (
+            "List the memory notes the project's Loops share, newest first: what "
+            "past runs chose to remember, with the Loop that last wrote each "
+            "note, or null if that Loop was deleted. Expired notes are left out "
+            "unless include_expired is true."
         ),
         "enabled": True,
     },
@@ -803,6 +881,19 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     },
+    "create_loop": {
+        "name": "create_loop",
+        "description": (
+            "Create a Loop in a project: a scheduled agent that reads recent "
+            "traces with the given instructions and raises signals for what it "
+            "finds. schedule is {kind: interval, interval_hours} or {kind: daily, "
+            "hour, timezone} or {kind: weekly, weekday, hour, timezone}. Loop "
+            "names are unique in a project and a project holds a limited number "
+            "of Loops; both are conflicts."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
     # Edits are PATCH: a field left out is untouched, an explicit null clears a
     # nullable field. Updates take the creates' confirm class; deletes take
     # approval, which parks on a destructive card attended and is blocked
@@ -879,10 +970,10 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "update_alert",
         "description": (
             "Edit an alert's rule: name, view, measure, aggregation, filters, "
-            "window, threshold_operator, threshold, renotify, no_data_mode. "
+            "window, threshold_operator, threshold, renotify, no_data_mode, channels. "
             "Fields left out are untouched; the patch is validated against the "
             "stored rule, so an aggregation edit must fit the stored measure. "
-            "Any edit to an evaluated field (everything but name) resets the "
+            "Any edit to an evaluated field resets the "
             "alert's evaluation state and clears any open page — the response "
             "reports state_reset and page_cleared, and lists the fields that "
             "actually changed. To pause or resume, use set_alert_status instead."
@@ -900,6 +991,44 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "verdict and cannot be requested; pausing a parked alert is a "
             "conflict, resume it to run it again. Setting the status the alert "
             "already has changes nothing."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "update_loop": {
+        "name": "update_loop",
+        "description": (
+            "Edit a Loop: name, instructions, schedule, dry_run, lookback_hours, "
+            "or the model settings. Fields left out are untouched; a null model/"
+            "provider/source clears it. A sent schedule replaces the whole "
+            "schedule. Read the Loop first so the proposal names its current "
+            "values; the response lists the fields that actually changed. To "
+            "pause or resume, use set_loop_status instead."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "set_loop_status": {
+        "name": "set_loop_status",
+        "description": (
+            "Pause (paused) or resume (active) a Loop without touching its "
+            "settings — prefer this over update_loop for pause and resume. "
+            "paused_by_system is the scheduler's verdict after repeated failed "
+            "runs and cannot be requested; resuming such a Loop works. Setting "
+            "the status the Loop already has changes nothing. Pausing does not "
+            "stop a run already in progress."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "run_loop": {
+        "name": "run_loop",
+        "description": (
+            "Queue a run of a Loop now, outside its schedule. The run spends "
+            "model budget. Refused (a conflict) while a run is in progress, "
+            "while the Loop is paused, or when a Free plan's Loop runs are used "
+            "up. A project runs at most 24 times in 24 hours: past that, the run "
+            "is queued and then skipped. Read the result later with get_loop_run."
         ),
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
@@ -992,6 +1121,19 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
         "policy": {"approvalClass": "approval", "minRole": "MEMBER", "tenancy": "project"},
     },
+    "delete_loop": {
+        "name": "delete_loop",
+        "description": (
+            "Permanently delete a Loop together with its runs; its hidden "
+            "detector and the signals it raised stay readable. A run already in "
+            "progress is not stopped. Requires a reason "
+            "(3-500 characters) stating why — the user's actual instruction, "
+            "recorded on the audit row. Resolve the id by listing the project's "
+            "Loops and matching the name; never delete more than the user named."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "approval", "minRole": "MEMBER", "tenancy": "project"},
+    },
     "list_workspaces": {
         "name": "list_workspaces",
         "description": (
@@ -1047,8 +1189,21 @@ def _validate_curation_policy(
         ValueError: If a GET entry carries a ``policy`` key (the vocabulary is
             write-only), or if an enabled non-GET entry's ``policy`` is not a
             dict with exactly the keys ``{approvalClass, minRole, tenancy}``
-            and legal values.
+            and legal values, or if ``readOnly`` appears anywhere but as true
+            on a POST whose policy ``approvalClass`` is ``none``.
     """
+    if "readOnly" in entry:
+        policy = entry.get("policy")
+        if (
+            method != "post"
+            or entry["readOnly"] is not True
+            or not isinstance(policy, dict)
+            or policy.get("approvalClass") != "none"
+        ):
+            raise ValueError(
+                f"tool {method.upper()} {path} ({op_id}): readOnly is only legal as "
+                "true on a POST whose policy approvalClass is none"
+            )
     if method == "get":
         if "policy" in entry:
             raise ValueError(
@@ -1238,21 +1393,371 @@ def build_public_schema(app: Any) -> dict[str, Any]:
 #: under the same origin the SDKs default to; self-hosters point the variable at
 #: their own backend.
 DOCS_SERVERS: list[dict[str, Any]] = [
-    {"url": "https://app.traceroot.ai", "description": "TraceRoot Cloud"},
+    {"url": "https://app.traceroot.ai", "description": "traceroot Cloud"},
     {
         "url": "{baseUrl}",
         "description": "Self-hosted",
         "variables": {
             "baseUrl": {
                 "default": "http://localhost:8000",
-                "description": "Your TraceRoot backend URL",
+                "description": "Your traceroot backend URL",
             }
         },
     },
 ]
 
+#: Page summaries used by Mintlify for search snippets, keyed by operation ID.
+_DOCS_DESCRIPTIONS: dict[str, str] = {
+    "request_trace_deletion": (
+        "Request deletion of one user's traces in a traceroot project with an admin API key. It starts after 6 hours with no writes or pending detector or RCA work."
+    ),
+    "get_trace_deletion": (
+        "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
+    ),
+    "write_label": (
+        "Apply an existing project label to a production trace or span with a project API key. "
+        "Use the same idempotency key when retrying the request."
+    ),
+    "whoami": (
+        "Check which traceroot project and workspace an API key belongs to. Useful "
+        "for confirming that a credential is valid and correctly scoped."
+    ),
+    "ingest_traces": (
+        "Send OTLP trace data to traceroot as protobuf, optionally gzip-compressed. "
+        "A 200 response means the batch was stored and queued for decoding."
+    ),
+    "list_traces": (
+        "List recent traces in a traceroot project, newest first. Offline evaluation "
+        "traces are excluded unless you set include_evaluations to true."
+    ),
+    "get_trace": (
+        "Fetch a single trace with its span tree from a traceroot project. The "
+        "default view is lightweight; request full fields for span input and output."
+    ),
+    "export_trace": (
+        "Export a trace, its spans, git context, and a manifest. Span input and output are "
+        "included by default and can be excluded with the fields parameter."
+    ),
+    "list_trace_filter_values": (
+        "List the distinct values currently present for a categorical trace filter "
+        "field, such as model name or environment, in a traceroot project."
+    ),
+    "list_sessions": (
+        "List the sessions in a traceroot project, where a session groups the traces "
+        "that share a session id, with the trace count for each session."
+    ),
+    "get_session": (
+        "Fetch one traceroot session with all of its traces. Traces older than your "
+        "plan's retention window are left out instead of causing an error."
+    ),
+    "run_sql": (
+        "Run one read-only SQL query over the spans and traces of your traceroot "
+        "project and get the rows back. Results are capped and may be truncated."
+    ),
+    "get_sql_schema": (
+        "List the tables and columns, with their types, that a SQL query against "
+        "your traceroot project may reference. Read it before writing a query."
+    ),
+    "list_detectors": (
+        "List the detectors in a traceroot project, newest first, with each "
+        "detector's id, name, template, enabled flag, and creation time."
+    ),
+    "get_detector": (
+        "Fetch one detector's full configuration by id: prompt, output schema, "
+        "sample rate, root cause analysis settings, and trigger conditions."
+    ),
+    "create_detector": (
+        "Create a detector using a template's built-in instructions or your own prompt. "
+        "Creating a detector by name is idempotent within a project."
+    ),
+    "update_detector": (
+        "Edit a traceroot detector's name, prompt, enabled state, sample rate, or "
+        "model settings. Only the fields you send change; the template is fixed."
+    ),
+    "delete_detector": (
+        "Permanently delete a detector from a traceroot project. Findings it already "
+        "produced stay readable, and a repeated delete returns 404."
+    ),
+    "list_findings": (
+        "List recent detector findings for a traceroot project, newest first, "
+        "optionally filtered by detector, trace id, or time range."
+    ),
+    "get_finding": (
+        "Fetch a single detector finding by id from a traceroot project, including "
+        "the full analysis detail the detector produced for the trace."
+    ),
+    "get_finding_by_trace": (
+        "Fetch the detector finding attached to a specific trace in a traceroot "
+        "project. Each trace has at most one finding, so you get one or none."
+    ),
+    "list_signals": (
+        "List the signals in a traceroot project, newest first. Signals group the "
+        "recurring problems that detectors find; merged signals are left out."
+    ),
+    "get_signal": (
+        "Fetch one signal by id from a traceroot project, including when it was "
+        "resolved. A signal that was merged names the signal its findings moved to."
+    ),
+    "set_signal_status": (
+        "Resolve or reopen a signal. After resolution, the detector can reopen the signal only "
+        "for a matching finding on a trace that started after resolution."
+    ),
+    "list_dashboards": (
+        "List the dashboards in a traceroot project, default dashboard first, with "
+        "each one's name, description, creator, widget count, and timestamps."
+    ),
+    "get_dashboard": (
+        "Fetch one traceroot dashboard by id together with its widgets, including "
+        "each widget's title, type, query spec, and creation time."
+    ),
+    "get_dashboard_data": (
+        "Run the query widgets on a traceroot dashboard for one time window and "
+        "return their results, so you can read what the dashboard shows."
+    ),
+    "create_dashboard": (
+        "Create a dashboard in a traceroot project. The call is idempotent on the "
+        "dashboard name, so repeating it does not create a duplicate."
+    ),
+    "update_dashboard": (
+        "Rename a traceroot dashboard or change its description. Fields you leave "
+        "out stay unchanged, and a null description clears the current one."
+    ),
+    "delete_dashboard": (
+        "Permanently delete a traceroot dashboard together with all of its widgets. "
+        "The last remaining dashboard in a project cannot be deleted."
+    ),
+    "get_widget": (
+        "Fetch one saved widget's definition by id, including its title, type, "
+        "stored query spec, display settings, and the dashboard it belongs to."
+    ),
+    "get_widget_data": (
+        "Run one saved traceroot dashboard widget for a time window and return its "
+        "results, without having to send the widget's query spec again."
+    ),
+    "run_widget_query": (
+        "Run a widget query spec for a time window and get its rows back, to answer "
+        "a metric question without saving a widget to a dashboard."
+    ),
+    "create_widget": (
+        "Add a widget to a traceroot dashboard: a query widget that charts a metric, "
+        "or a feed of recent traces. Every call creates a new widget."
+    ),
+    "update_widget": (
+        "Edit a traceroot dashboard widget's title, spec, or display settings. A new "
+        "spec replaces the old one entirely, and the widget type is fixed."
+    ),
+    "delete_widget": (
+        "Permanently delete one widget from a traceroot dashboard. The widget's slot "
+        "in the dashboard layout is removed along with it."
+    ),
+    "list_alerts": (
+        "List the threshold alerts in a traceroot project with each alert's rule "
+        "summary, status, and current severity, plus the project's alert capacity."
+    ),
+    "get_alert": (
+        "Fetch one traceroot alert by id with its full rule: view, measure, "
+        "aggregation, filters, window, threshold, and current evaluation state."
+    ),
+    "create_alert": (
+        "Create a threshold alert in a traceroot project: a span measure aggregated "
+        "over a time window and compared against a threshold you set."
+    ),
+    "update_alert": (
+        "Update a threshold alert in a traceroot project. Changes to evaluated fields reset its "
+        "state, while changing only the alert name preserves it."
+    ),
+    "set_alert_status": (
+        "Pause or resume a traceroot alert without changing its rule. Pausing keeps "
+        "the current severity, and resuming restarts evaluation from a clean state."
+    ),
+    "delete_alert": (
+        "Permanently delete a threshold alert from a traceroot project. An open page "
+        "is discarded rather than resolved, and the response reports it."
+    ),
+    "list_loops": (
+        "List the Loops in a traceroot project, oldest first, with each Loop's schedule, "
+        "status, last run, and run roll-ups, plus the project's Loop capacity."
+    ),
+    "get_loop": (
+        "Fetch one traceroot Loop by id with its instructions, schedule, status, model "
+        "settings, last run, and the hidden detector its signals carry."
+    ),
+    "create_loop": (
+        "Create a Loop in a traceroot project: a scheduled agent that reads recent "
+        "traces with your instructions and raises signals for what it finds."
+    ),
+    "update_loop": (
+        "Edit a traceroot Loop's name, instructions, schedule, lookback, or model "
+        "settings. Fields you leave out stay unchanged; status has its own route."
+    ),
+    "set_loop_status": (
+        "Pause or resume a traceroot Loop without changing its settings. A Loop the "
+        "scheduler paused after repeated failures can be resumed here too."
+    ),
+    "delete_loop": (
+        "Permanently delete a traceroot Loop and its runs. Its hidden detector and "
+        "the signals it raised stay, and the request needs a reason."
+    ),
+    "run_loop": (
+        "Queue a run of a traceroot Loop now, outside its schedule. The run spends "
+        "model budget and is refused while another run is in progress."
+    ),
+    "list_loop_runs": (
+        "List the runs of a traceroot Loop, newest first, optionally filtered by "
+        "status or by a signal the run recorded, with each run's summary and cost."
+    ),
+    "get_loop_run": (
+        "Fetch one run of a traceroot Loop by id: its status, summary, finding keys, "
+        "trace reads, tool calls, the model it ran on, and its cost."
+    ),
+    "list_loop_memory": (
+        "List the memory notes shared by the Loops in a traceroot project, newest "
+        "first. Expired notes are left out unless you ask to include them."
+    ),
+    "list_datasets": (
+        "List the evaluation datasets in a traceroot project, newest first, with "
+        "each dataset's current published version and cursor-based paging."
+    ),
+    "get_dataset": (
+        "Read one evaluation dataset by id, including its name, description, key, "
+        "and current published version, which is null until one is published."
+    ),
+    "list_dataset_versions": (
+        "List the published versions of an evaluation dataset, newest first, each "
+        "with its test case count and whether it is the current version."
+    ),
+    "get_dataset_version": (
+        "Read one immutable evaluation dataset version and its test cases, whole or "
+        "one page at a time, with inputs and expected values as JSON."
+    ),
+    "list_evaluations": (
+        "List the evaluations in a traceroot project, newest first, each with its "
+        "run count and latest run, using cursor-based paging."
+    ),
+    "list_evaluation_runs": (
+        "List the evaluation runs in a traceroot project, newest first, optionally "
+        "filtered by evaluation or status, with cursor-based paging."
+    ),
+    "read_run": (
+        "Read an evaluation run's status and counts. Numeric scores are averaged, boolean "
+        "scores are pass rates, and scores without a supported aggregate are null."
+    ),
+    "register_run": (
+        "Register and start an evaluation run in traceroot. The call is idempotent "
+        "on the client run id within an evaluation, so retries are safe."
+    ),
+    "upsert_result": (
+        "Create or update one test case result and its scores in an evaluation run. "
+        "The call is idempotent for each run and test case pair."
+    ),
+    "complete_run": (
+        "Mark an evaluation run as completed or failed in traceroot and report its "
+        "final completeness counts. The traceroot SDKs call this for you."
+    ),
+    "list_workspaces": (
+        "List the traceroot workspaces the signed-in user belongs to. Use it with "
+        "the project list to find the project a later request should target."
+    ),
+    "create_workspace": (
+        "Create a traceroot workspace that you administer. Creating one with a name "
+        "you already administer returns the existing workspace."
+    ),
+    "update_workspace": (
+        "Rename a traceroot workspace that you administer. Requires the ADMIN role, "
+        "and the new name cannot match another workspace you administer."
+    ),
+    "delete_workspace": (
+        "Permanently delete a traceroot workspace and everything in it, including "
+        "projects, access keys, memberships, and invites. Requires the ADMIN role."
+    ),
+    "list_projects": (
+        "List the traceroot projects the signed-in user can access across all "
+        "workspaces, to find the project id that project-scoped requests need."
+    ),
+    "create_project": (
+        "Create a project in a traceroot workspace you can write to. The call is "
+        "idempotent on the project name within the workspace."
+    ),
+    "update_project": (
+        "Edit a traceroot project's name or trace retention period. Setting the "
+        "retention to null returns it to the default for your plan."
+    ),
+    "delete_project": (
+        "Delete a traceroot project. It disappears from lists and reads and its "
+        "access keys stop working, while its data stays for the retention window."
+    ),
+}
+
+#: Caller-facing details that do not fit in the search snippet.
+_DOCS_USAGE_NOTES = {
+    "request_trace_deletion": "Use an admin API key.",
+    "get_trace_deletion": "Use an admin API key.",
+    "write_label": "Use a project API key. Create the label in Project Settings before applying it.",
+    "list_alerts": "Alerts are ordered oldest first.",
+    "create_alert": "Each call creates a new alert, even when its name matches an existing one.",
+    "update_alert": (
+        "Changing an evaluated field resets evaluation, clears an open page, and re-arms a "
+        "parked alert. Renaming the alert alone leaves its evaluation state unchanged."
+    ),
+    "set_alert_status": "Setting the current status again returns 200 without changing the alert.",
+    "list_loops": "Loops are ordered oldest first.",
+    "update_loop": "To pause or resume a Loop, use the status endpoint.",
+    "set_loop_status": (
+        "You cannot request `paused_by_system`. Setting the current status again returns "
+        "200 without changing the Loop. Pausing does not stop a run already in progress."
+    ),
+    "run_loop": (
+        "Returns 409 while a run is in progress, while the Loop is paused, or when a Free "
+        "plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, "
+        "the run is queued and then skipped."
+    ),
+    "set_signal_status": (
+        "Resolving requires a reason. For `other`, include a `note`. To guard against a "
+        "concurrent change, send `expected_status`. You cannot dismiss a signal here."
+    ),
+    "create_detector": (
+        "Standard templates use their built-in instructions when you omit `prompt`. "
+        "For the `blank` template, supply your own prompt."
+    ),
+    "read_run": (
+        "Numeric scores return a mean and Boolean scores a pass rate. Categorical, mixed-type, "
+        "or unobserved scores return null. This endpoint summarizes a single run."
+    ),
+    "get_dashboard_data": (
+        "Each widget has its own result. Feeds are skipped, and query widgets beyond the "
+        "per-request limit return an inline error."
+    ),
+    "get_dataset_version": (
+        "Without `limit`, the response includes all cases. For large versions, pass `limit` "
+        "and follow `next_cursor` until it is null."
+    ),
+    "list_evaluation_runs": "Use the run detail endpoint to read result counts and scores.",
+    "list_workspaces": "Use a user credential. This request does not take a project ID.",
+    "list_projects": "Use a user credential. Each project includes its owning workspace.",
+    "get_trace": "Use `fields=full` or `fields=io,metadata` to include span inputs and outputs.",
+    "export_trace": (
+        "The default projection is `full`. Use `fields` to narrow the export. "
+        "Exports have their own rate limit."
+    ),
+    "ingest_traces": (
+        "The default limits are 16 MiB as sent and 32 MiB after decompression. "
+        "Larger requests return 413."
+    ),
+    "delete_workspace": (
+        "Send the workspace's current name to confirm deletion. You cannot delete your "
+        "only workspace."
+    ),
+    "update_workspace": (
+        "A name that matches another workspace you administer returns 409. "
+        "A workspace outside your memberships returns 403."
+    ),
+}
+
+_SDK_DRIVEN_OPERATIONS = frozenset(
+    {"ingest_traces", "register_run", "upsert_result", "complete_run"}
+)
 _SDK_NOTE = (
-    "<Note>The TraceRoot SDKs call this endpoint for you; call it directly only "
+    "<Note>The traceroot SDKs call this endpoint for you; call it directly only "
     "where no SDK fits. It accepts a project API key only.</Note>"
 )
 _INGEST_NOTE = (
@@ -1266,9 +1771,9 @@ def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
     Mintlify only reads files inside ``docs/``, so the reference needs its own
     copy. It is the public document plus what only the docs need: ``servers``
-    for the playground, and a note on each operation hidden from the tool
-    registry (the SDKs' ingest and evaluation-run writes) saying the SDKs call
-    it. ``public.json`` itself stays unchanged, so the tool registry is unaffected.
+    for the playground, search descriptions, and notes on the SDKs' ingest and
+    evaluation-run writes. ``public.json`` itself stays unchanged, so the tool
+    registry is unaffected.
 
     Args:
         schema (dict[str, Any]): The public-only OpenAPI document; not mutated.
@@ -1280,12 +1785,30 @@ def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
     docs["servers"] = copy.deepcopy(DOCS_SERVERS)
     for item in docs["paths"].values():
         for method, op in item.items():
-            if method not in _HTTP_METHODS or op.get("x-tool", {}).get("enabled", True):
+            if method not in _HTTP_METHODS:
                 continue
-            note = _SDK_NOTE
-            if op.get("operationId") == "ingest_traces":
-                note += _INGEST_NOTE
-            op["x-mint"] = {"content": note}
+            op_id = op["operationId"]
+            tool = op["x-tool"]
+            parts = []
+            if op_id in _SDK_DRIVEN_OPERATIONS:
+                parts.append(_SDK_NOTE + (_INGEST_NOTE if op_id == "ingest_traces" else ""))
+            role = tool.get("policy", {}).get("minRole")
+            if role == "MEMBER":
+                parts.append(
+                    "Use a user credential with the `MEMBER` role or higher in the workspace."
+                )
+            elif role == "ADMIN":
+                parts.append("Use a user credential with the `ADMIN` role in the workspace.")
+            if op_id in _DOCS_USAGE_NOTES:
+                parts.append(_DOCS_USAGE_NOTES[op_id])
+
+            page = {}
+            if summary := _DOCS_DESCRIPTIONS.get(op_id):
+                page["metadata"] = {"description": summary}
+            if parts:
+                page["content"] = "\n\n".join(parts)
+            if page:
+                op["x-mint"] = page
     return docs
 
 

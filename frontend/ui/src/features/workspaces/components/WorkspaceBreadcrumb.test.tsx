@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/workspaces/w-1/projects",
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     setHeaderContent: mocks.setHeaderContent,
   }),
