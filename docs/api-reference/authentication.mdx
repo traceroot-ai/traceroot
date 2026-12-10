@@ -93,12 +93,12 @@ traceroot Cloud limits requests per minute for each workspace, so creating more 
 
 | Requests | Free | Starter | Pro and Enterprise |
 | --- | --: | --: | --: |
-| Trace ingest (`POST /api/v1/public/traces`) | 1,000 | 5,000 | 20,000 |
+| Ingest with a project API key: traces, evaluation runs and results, production labels | 1,000 | 5,000 | 20,000 |
 | Reads (list, get, `whoami`) | 60 | 300 | 1,000 |
 | Trace export | 30 | 100 | 1,000 |
-| Writes (create, update, delete) | 60 | 60 | 60 |
+| Other writes (create, update, delete) | 60 | 300 | 1,000 |
 
-Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
+Writes made with a user login, such as from the CLI, are counted at the Free rate on every plan for now. Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
 
 A request over the limit returns `429` with a `Retry-After` header and, when known, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. The body looks like this:
 
@@ -125,7 +125,7 @@ Most create routes are safe to retry:
 | Upsert a test-case result | The one result for that run and test case, updated |
 | Apply a production label | The original assignment, when you send the same `idempotency_key` |
 
-Two routes are not idempotent: creating a dashboard widget always creates a new widget, and deleting a detector that is already deleted returns `404`.
+Creating an alert or a dashboard widget is not idempotent: each retry creates a new one. Deleting a detector that is already deleted returns `404`.
 
 ## Self-hosted
 
