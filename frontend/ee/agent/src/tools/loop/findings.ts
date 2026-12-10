@@ -37,11 +37,11 @@ export function noteReadTraces(state: LoopRunState, data: unknown): { openedTrac
 export function plainFindingText(value: unknown): string {
   return (
     String(value ?? "")
-      // Match HTML tags (name + valid attribute/close boundary), comments,
-      // declarations, and autolinks without eating comparisons like
-      // "latency < 500ms vs > 3s" or "latency <p95; actual >p99".
+      // Match Markdown URI/email autolinks, HTML tags (name + valid
+      // attribute/close boundary), comments, and declarations without eating
+      // comparisons like "latency < 500ms vs > 3s" or "latency <p95: 200ms vs >p99".
       .replace(
-        /<(?:[a-zA-Z][a-zA-Z0-9:-]*(?=[\s/>])[^>]*|\/\s*[a-zA-Z][a-zA-Z0-9:-]*\s*|!--[\s\S]*?--|![a-zA-Z][^>]*|\?[\s\S]*?\?)>/g,
+        /<(?:[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\p{Cc}<>\s]*|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*|[a-zA-Z][a-zA-Z0-9-]*(?::[a-zA-Z][a-zA-Z0-9-]*)?(?=[\s/>])[^>]*|\/\s*[a-zA-Z][a-zA-Z0-9-]*(?::[a-zA-Z][a-zA-Z0-9-]*)?\s*|!--[\s\S]*?--|![a-zA-Z][^>]*|\?[\s\S]*?\?)>/gu,
         " ",
       )
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")

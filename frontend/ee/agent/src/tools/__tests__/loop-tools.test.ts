@@ -573,9 +573,9 @@ describe("loop_record_finding", () => {
       "p95 < baseline when retries > max",
     ],
     [
-      "unspaced identifier comparisons",
-      "latency <p95; actual >p99 and range <a,b>",
-      "latency <p95; actual >p99 and range <a,b>",
+      "unspaced identifier and colon comparisons",
+      "latency <p95; actual >p99, <p95: 200ms vs >p99, time <12:30 vs >14:00, range <a,b>",
+      "latency <p95; actual >p99, <p95: 200ms vs >p99, time <12:30 vs >14:00, range <a,b>",
     ],
     [
       "numeric and currency bounds",
@@ -593,8 +593,8 @@ describe("loop_record_finding", () => {
       "prompt contained <|endoftext|> marker",
     ],
     [
-      "HTML tags, comments, and autolinks still stripped",
-      '<!-- note --><b>Slow</b> <a href="https://x.test">calls</a> <https://evil.test/x> (< 2s vs > 5s)',
+      "HTML tags, comments, and URI/email autolinks still stripped",
+      '<!-- note --><b>Slow</b> <a href="https://x.test">calls</a> <https://evil.test/x> <mailto:foo@example.com> <tel:+1-555-0100> <foo@bar.example.com> (< 2s vs > 5s)',
       "Slow calls (< 2s vs > 5s)",
     ],
   ])("plainFindingText preserves non-tag angle brackets (%s)", (_label, input, expected) => {
