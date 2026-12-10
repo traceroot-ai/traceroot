@@ -69,6 +69,9 @@ describe("requests without the internal credential", () => {
     ["POST", `${P}/sessions/s1/decisions`],
     ["POST", `${P}/loop-runs/r1`],
     ["POST", "/api/v1/cache/invalidate-provider"],
+    ["GET", "/api/v1/repair/capabilities"],
+    ["POST", `${P}/repair/check`],
+    ["POST", `${P}/repair-attempts/a1/reproduce`],
   ];
 
   it("covers every route the service registers", () => {
@@ -80,7 +83,8 @@ describe("requests without the internal credential", () => {
         `${m} ${p
           .replace("/p1/", "/:projectId/")
           .replace("/s1", "/:sessionId")
-          .replace("/r1", "/:runId")}`,
+          .replace("/r1", "/:runId")
+          .replace("/a1/", "/:attemptId/")}`,
     );
     expect(registered.sort()).toEqual(covered.sort());
   });

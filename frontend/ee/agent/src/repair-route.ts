@@ -1,0 +1,250 @@
+/**
+ * The agent service's repair routes. Host-only: like every route here they sit
+ * behind the internal credential, and none is reachable from a sandbox or a model
+ * tool.
+ *
+ *   GET  /api/v1/repair/capabilities
+ *        Which repair operations this agent speaks. An agent built before repairs
+ *        answers 404, and callers then treat repairs as unavailable rather than
+ *        falling back to a chat session.
+ *   POST /api/v1/projects/:projectId/repair/check
+ *        The start check at a base commit (the web app's prepare and start).
+ *   POST /api/v1/projects/:projectId/repair-attempts/:attemptId/reproduce
+ *        One reproduction, for the worker holding the attempt's lease. The stored
+ *        attempt must be this project's, in `reproducing`, at the row version and
+ *        under the live lease the worker names; anything else is refused before any
+ *        side effect. The worker owns the attempt's state: this route never writes
+ *        it, and answers with the outcome and the retained evidence's digests.
+ */
+import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
+import { prisma } from "@traceroot/core";
+import {
+  isRepairLeaseLive,
+  parseStoredRepairInput,
+  REPAIR_AGENT_PROTOCOL,
+  REPAIR_CAPABILITIES_PATH,
+  REPAIR_CHECK_OPERATION,
+  REPAIR_REPRODUCE_MAX_DEADLINE_MS,
+  REPAIR_REPRODUCE_OPERATION,
+  RepairReproduceRequestSchema,
+  RepairStartCheckRequestSchema,
+  repairAttemptsEnabledFor,
+  boundedDetail,
+  type RepairAgentCapabilities,
+  type RepairReproduceAnswer,
+} from "@traceroot/core/repair-attempts";
+import { callerIdentity } from "./internal-auth.js";
+import { REPAIR_NODE_VERSION } from "./executors/repair-profile.js";
+import { webAppInstallationTokens, type InstallationTokenSource } from "./repair/github-reader.js";
+import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "./repair/harness-allowlist.js";
+import {
+  backendEvidenceStore,
+  reproduceRepairAttempt,
+  type ReproduceDeps,
+  type ReproduceResult,
+} from "./repair/reproduce.js";
+import { checkRepairStart, publicStartCheck, type StartCheckDeps } from "./repair/start-check.js";
+
+type Db = Pick<typeof prisma, "project" | "repairAttempt">;
+
+export interface RepairRouteDeps {
+  db: Db;
+  /** The installation tokens of a workspace (the web app's internal token route). */
+  tokens: (workspaceId: string) => InstallationTokenSource;
+  fetch: typeof fetch;
+  /** Builds a reproduction's dependencies; tests replace the sandbox and evidence store. */
+  reproduceDeps: (params: {
+    projectId: string;
+    attemptId: string;
+    tokens: InstallationTokenSource;
+    check: StartCheckDeps;
+  }) => ReproduceDeps;
+  reproduce?: typeof reproduceRepairAttempt;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** What this agent advertises; the worker and web app compare it with their own protocol. */
+export function repairCapabilities(): RepairAgentCapabilities {
+  return {
+    repair: {
+      protocol: REPAIR_AGENT_PROTOCOL,
+      operations: [REPAIR_CHECK_OPERATION, REPAIR_REPRODUCE_OPERATION],
+      harnessVersions: Object.keys(HARNESS_ALLOWLIST),
+      toolchain: {
+        cli: TOOLCHAIN_PINS["traceroot-cli"],
+        sdk: TOOLCHAIN_PINS["@traceroot-ai/traceroot"],
+        tsx: TOOLCHAIN_PINS.tsx,
+      },
+      sandboxNode: REPAIR_NODE_VERSION,
+    },
+  };
+}
+
+const INSTANCE = `agent-repair:${randomUUID()}`;
+
+/** Attempts this process is reproducing now; a second request for one is refused. */
+const running = new Set<string>();
+
+async function liveWorkspaceId(db: Db, projectId: string): Promise<string | null> {
+  const project = await db.project.findFirst({
+    where: { id: projectId, deleteTime: null },
+    select: { workspaceId: true },
+  });
+  return project?.workspaceId ?? null;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return undefined;
+  }
+}
+
+export function createRepairRoute(deps: RepairRouteDeps): Hono {
+  const route = new Hono();
+  const env = () => deps.env ?? process.env;
+
+  route.get(REPAIR_CAPABILITIES_PATH, (c) => c.json(repairCapabilities()));
+
+  route.post("/api/v1/projects/:projectId/repair/check", async (c) => {
+    const projectId = c.req.param("projectId");
+    if (!callerIdentity(c, { allowSystem: true })) {
+      return c.json({ error: "a user or system identity is required" }, 400);
+    }
+    if (!repairAttemptsEnabledFor(projectId, env())) {
+      return c.json({ error: "repairs are not enabled for this project" }, 403);
+    }
+    const parsed = RepairStartCheckRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return c.json({ error: "invalid check request" }, 400);
+    const workspaceId = await liveWorkspaceId(deps.db, projectId);
+    if (!workspaceId) return c.json({ error: "project not found" }, 404);
+    const check = await checkRepairStart(parsed.data, {
+      tokens: deps.tokens(workspaceId),
+      fetch: deps.fetch,
+    });
+    return c.json(publicStartCheck(check));
+  });
+
+  route.post("/api/v1/projects/:projectId/repair-attempts/:attemptId/reproduce", async (c) => {
+    const projectId = c.req.param("projectId");
+    const attemptId = c.req.param("attemptId");
+    // Only the worker starts a reproduction, as the platform, never for a user.
+    if (!callerIdentity(c, { allowSystem: true })?.system) {
+      return c.json({ error: "a system call is required" }, 400);
+    }
+    const parsed = RepairReproduceRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return c.json({ error: "invalid reproduce request" }, 400);
+    const request = parsed.data;
+
+    const attempt = await deps.db.repairAttempt.findFirst({
+      where: { id: attemptId, projectId, project: { deleteTime: null } },
+      select: {
+        id: true,
+        state: true,
+        rowVersion: true,
+        leaseOwner: true,
+        leaseExpiresAt: true,
+        input: true,
+        inputVersion: true,
+        project: { select: { workspaceId: true } },
+      },
+    });
+    // Another project's attempt is as missing as no attempt at all.
+    if (!attempt) return c.json({ error: "repair attempt not found" }, 404);
+    if (attempt.state !== "reproducing") {
+      return c.json({ error: `repair attempt is ${attempt.state}, not reproducing` }, 409);
+    }
+    if (attempt.rowVersion !== request.rowVersion) {
+      return c.json({ error: "repair attempt changed since the lease was claimed" }, 409);
+    }
+    if (attempt.leaseOwner !== request.leaseOwner || !isRepairLeaseLive(attempt, new Date())) {
+      return c.json({ error: "the caller does not hold this attempt's lease" }, 409);
+    }
+    if (running.has(attempt.id)) {
+      return c.json({ error: "this attempt is already being reproduced" }, 409);
+    }
+
+    const answer = (result: ReproduceResult): RepairReproduceAnswer => ({
+      protocol: REPAIR_AGENT_PROTOCOL,
+      attemptId: attempt.id,
+      projectId,
+      leaseOwner: request.leaseOwner,
+      rowVersion: request.rowVersion,
+      outcome: result.outcome,
+      reason: result.reason,
+      detail: boundedDetail(result.detail),
+      evidence: result.evidence,
+    });
+    const refuse = (reason: string, detail: string) =>
+      c.json(
+        answer({
+          outcome: "blocked",
+          reason,
+          detail,
+          evidence: { reproduction_run: null, reproduction_cases: null, reproduction_output: null },
+        }),
+      );
+
+    if (!repairAttemptsEnabledFor(projectId, env())) {
+      return refuse("repairs_disabled", "Repairs are not enabled for this project");
+    }
+    const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
+    if (!stored.supported) {
+      return refuse(
+        "input_unsupported",
+        "This agent cannot read the attempt's pinned input version",
+      );
+    }
+
+    running.add(attempt.id);
+    // The worker is the only client: when its request goes away (it stopped, lost
+    // the lease or was cancelled), the reproduction stops and its sandbox goes.
+    const stop = new AbortController();
+    const request_ = c.req.raw.signal;
+    const onAbort = () => stop.abort("cancelled");
+    if (request_.aborted) onAbort();
+    request_.addEventListener("abort", onAbort, { once: true });
+    try {
+      const tokens = deps.tokens(attempt.project.workspaceId);
+      const check: StartCheckDeps = { tokens, fetch: deps.fetch };
+      const result = await (deps.reproduce ?? reproduceRepairAttempt)(
+        { projectId, attemptId: attempt.id, input: stored.input },
+        deps.reproduceDeps({ projectId, attemptId: attempt.id, tokens, check }),
+        {
+          deadlineMs: Math.min(request.deadlineMs, REPAIR_REPRODUCE_MAX_DEADLINE_MS),
+          signal: stop.signal,
+        },
+      );
+      return c.json(answer(result));
+    } catch (error) {
+      console.error(`[Agent] Repair reproduction ${attempt.id} failed:`, error);
+      return refuse("agent_error", "The agent service failed while reproducing");
+    } finally {
+      request_.removeEventListener("abort", onAbort);
+      running.delete(attempt.id);
+    }
+  });
+
+  return route;
+}
+
+/** The production dependencies: the database, the web app's tokens and the backend's evidence store. */
+export const repairRoute = createRepairRoute({
+  db: prisma,
+  tokens: (workspaceId) => webAppInstallationTokens(workspaceId),
+  fetch: (input, init) => fetch(input, init),
+  reproduceDeps: ({ projectId, attemptId, tokens, check }) => ({
+    check,
+    evidence: backendEvidenceStore(projectId, attemptId),
+    runtime: {
+      source: {
+        fetch: (input, init) => fetch(input, init),
+        token: async (repository) => (await tokens(repository)).token,
+      },
+      env: process.env,
+      ownerId: INSTANCE,
+    },
+  }),
+});
