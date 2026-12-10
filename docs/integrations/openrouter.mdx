@@ -3,7 +3,7 @@ title: OpenRouter
 description: Trace OpenRouter calls through the OpenAI-compatible SDK
 ---
 
-OpenRouter is OpenAI-compatible: use the standard `openai` SDK with the OpenRouter base URL (`https://openrouter.ai/api/v1`). traceroot captures these calls through the existing OpenAI instrumentation — no new OpenRouter-specific instrumentor or enum is required. The same approach works for xAI, Moonshot, Z.AI and other [OpenAI-compatible providers](/integrations/openai-compatible).
+traceroot traces [OpenRouter](https://openrouter.ai) calls in Python and TypeScript through its OpenAI integration: use the `openai` SDK with the base URL `https://openrouter.ai/api/v1`. Each call records the model, input messages, the response with tool calls, token counts and the request latency. Cost is calculated when the routed model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -111,19 +111,31 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute  | Description                                                                                                              |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Model      | Any OpenRouter model string, such as `openai/gpt-4o-mini`, `anthropic/claude-sonnet-4`, or `meta-llama/llama-4-maverick` |
-| Messages   | Input messages array                                                                                                     |
-| Response   | Completion content                                                                                                       |
-| Tool calls | Function/tool call inputs and outputs when using the OpenAI SDK tool-calling API                                         |
-| Tokens     | Prompt, completion, and total tokens when returned by the provider                                                       |
-| Cost       | Calculated when the routed model ID matches traceroot's pricing table (for example, supported `openai/...`, `anthropic/...`, or `google/...` IDs); otherwise tokens are captured without cost |
-| Latency    | Request duration                                                                                                         |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each Chat Completions call through the OpenAI client | Model name (`llm.model_name`), such as `openai/gpt-4o-mini`, input messages, output messages and the tool calls the model requested, invocation parameters, and token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) when OpenRouter returns usage |
+
+Spans for calls made inside an agent framework sit under that framework's spans.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
-- OpenRouter requests are traced through the standard OpenAI integration; token pricing requires provider-returned usage headers or recognized model mappings.
+- OpenRouter requests are traced through the standard OpenAI integration. Token counts come from the usage in OpenRouter's response, and cost is calculated only when the routed model ID matches a pricing entry.
+
+## Troubleshooting
+
+### No spans for OpenRouter calls
+
+OpenRouter calls are traced by the OpenAI integration. Pass `Integration.OPENAI` in Python, or the `openai` module as `instrumentModules.openAI` in TypeScript, and create the client with the OpenRouter base URL. In TypeScript, `TraceRoot.initialize()` without an API key logs `[traceroot] No API key provided`, and the spans it creates are not exported.
+
+### Spans show tokens but no cost
+
+Cost needs the model ID in the response to match an entry in the [pricing table](/tracing/cost-tracking#pricing-coverage), including supported provider-prefixed IDs. Unmatched models keep their token counts with no cost. To show spend for them, [report the cost directly](/tracing/cost-tracking#report-cost-directly).
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end. The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which doesn't fire on `process.exit()`, on signals such as SIGINT, or in serverless runtimes that freeze the process. Await `TraceRoot.flush()` or `TraceRoot.shutdown()` before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown).
 
 ## Run the example
 
@@ -145,6 +157,26 @@ Clone the repo and run a complete OpenRouter agent end-to-end.
     Run the TypeScript OpenRouter example
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's OpenRouter tracing based on OpenTelemetry?">
+    Yes. In Python, `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference OpenAI instrumentation. In TypeScript, `TraceRoot.initialize()` registers an OpenTelemetry tracer provider and instruments the `openai` module you pass in `instrumentModules`. Both SDKs batch spans and send them over OTLP, by default every 5 seconds or every 100 spans. Each OpenRouter call becomes an LLM span.
+  </Accordion>
+  <Accordion title="How is the cost of OpenRouter calls calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. OpenRouter model IDs carry a provider prefix such as `openai/`, and a routed model is priced only when its ID matches an entry.
+  </Accordion>
+  <Accordion title="Can I trace OpenRouter on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

@@ -3,7 +3,7 @@ title: TinyFish
 description: Record the cost of TinyFish browser sessions on their tool spans
 ---
 
-Record what each [TinyFish](https://tinyfish.ai) remote browser session costs next to your LLM spend. Every session becomes a tool span with its URL, result, duration and dollar cost, and the cost counts toward the trace total.
+Record what each [TinyFish](https://tinyfish.ai) remote browser session costs next to your LLM spend. Every session becomes a tool span with its URL, result, duration and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 <Note>
   traceroot does not auto-instrument TinyFish and does not know your rate. You trace the session with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
@@ -123,16 +123,45 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Input | The URL passed to `browse` |
-| Output | What `browse` returns, such as the page title |
-| Cost | Session minutes × your price per minute, in USD |
-| Latency | Session duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `browse`, named `tinyfish_open_page` | The URL (`input.value`), what `browse` returns (`output.value`) and the cost you report: session minutes × your price per minute, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
 
 ## Limitations
 
 - The cost is an estimate: TinyFish bills from its own usage records, which can run a little longer.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+### Failed sessions have no cost
+
+Report the cost in a `finally` block, as the example does, so a session that raises an error is still priced.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate TinyFish costs by itself?">
+    No. traceroot does not instrument TinyFish, and TinyFish returns no price for a session. The example times each session, multiplies the minutes by the rate you set in `PRICE_PER_MINUTE`, and reports the result on the session's tool span. The cost is an estimate, because TinyFish bills from its own usage records.
+  </Accordion>
+  <Accordion title="How does the TinyFish cost count toward the trace total?">
+    The cost you report is stored on the TinyFish tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record TinyFish costs on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

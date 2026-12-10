@@ -3,7 +3,7 @@ title: Google Gemini
 description: Auto-instrument Google Gemini API calls via the GenAI SDK
 ---
 
-Automatically capture all Gemini model calls made through the `google-genai` SDK.
+traceroot traces Gemini calls made through the `google-genai` Python SDK. Each call records the model, the input contents, the response with any function calls, token counts including cached and thinking tokens, and the request latency. Cost is calculated for Gemini models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -70,18 +70,32 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Model | `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`, etc. |
-| Contents | Input messages |
-| Response | Generated text and function calls |
-| Tokens | Input and output token counts |
-| Cost | Calculated when the model ID matches traceroot's pricing table |
-| Latency | Request duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each `generate_content` call, sync or async, streamed or not (`GenerateContent`, `GenerateContentStream`, `AsyncGenerateContent`, `AsyncGenerateContentStream`) | Model name (`llm.model_name`), input messages, output messages with function calls, invocation parameters, tool declarations, token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`), cached content tokens (`llm.token_count.prompt_details.cache_read`) and thinking tokens (`llm.token_count.completion_details.reasoning`) |
+| LLM (embedding) | Each `embed_content` call (`EmbedContent`, `AsyncEmbedContent`) | Embedding model name and input text |
+
+Thinking tokens are also counted in the output token count. Spans for Gemini calls made inside an agent framework sit under that framework's spans.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - When passing Python functions as `tools`, the SDK's automatic function calling executes the entire tool loop inside a single `generate_content` call, which produces one span priced on the final model call only. For accurate per-step spans and cost, pass function declarations or set `automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True)` and run the loop manually.
+
+## Troubleshooting
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the framework package isn't installed in the same environment, it logs `traceroot: skipping google_genai integration` and runs without it. Set `TRACEROOT_API_KEY` and install the package next to `traceroot`.
+
+### Tool calls don't get their own spans
+
+With Python functions passed as `tools`, the SDK runs the whole tool loop inside one `generate_content` call, so the trace shows one span. Turn off automatic function calling and run the loop yourself, as described under [Limitations](#limitations), to get a span per model call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -90,6 +104,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/gemini-tool-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Gemini tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Google GenAI instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider. Each Gemini call becomes an LLM span.
+  </Accordion>
+  <Accordion title="How is the token cost of Gemini calls calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Gemini's cached content tokens are recorded as cache reads and priced at the model's cache-read rate. Thinking tokens are part of the output count.
+  </Accordion>
+  <Accordion title="Can I trace Gemini on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

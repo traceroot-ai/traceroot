@@ -3,7 +3,7 @@ title: Tavily
 description: Record the cost of Tavily searches on their tool spans
 ---
 
-Record what each [Tavily](https://tavily.com) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total.
+Record what each [Tavily](https://tavily.com) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
 
 <Note>
   traceroot does not auto-instrument Tavily and does not know your plan's price. You trace the search with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
@@ -109,17 +109,46 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Input | The query passed to `web_search` |
-| Output | The search response |
-| Cost | Credits used × your price per credit, in USD |
-| Latency | Request duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `web_search`, named `tavily_search` | The query (`input.value`), the search response (`output.value`) and the cost you report: credits used × your price per credit, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
 
 ## Limitations
 
 - Tavily returns credits only when the search asks for usage; without it the span records no cost.
 - Set `PRICE_PER_CREDIT` to your own plan's rate.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+### Credits are missing from the response
+
+Tavily returns the credits a search used only when the request asks for usage. Pass `include_usage=True` in Python or `includeUsage: true` in TypeScript; without it the example reports no cost.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate Tavily costs by itself?">
+    No. traceroot does not instrument Tavily and does not know your plan's price per credit. The example reads the credits each search used from Tavily's response, multiplies them by the rate you set in `PRICE_PER_CREDIT`, and reports the result on the search's tool span. traceroot stores that number as the span's cost.
+  </Accordion>
+  <Accordion title="How does the Tavily cost count toward the trace total?">
+    The cost you report is stored on the Tavily tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record Tavily costs on the free plan or self-host traceroot?">
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 
