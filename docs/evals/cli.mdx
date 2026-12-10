@@ -135,7 +135,7 @@ traceroot evals run evals/routing_eval.py --gate --baseline evals/baselines/rout
 | 18 | A case and scorer pair newly fails, or a case newly errors | A required check fails, errors or is missing |
 | 130 | Ctrl+C. `SIGTERM` exits 143 and `SIGHUP` 129 | The same |
 
-Under `--gate`, `18` outranks `17`, which outranks `2`, and every reason is still printed. A `--summary-file` that can't be written exits `17`, unless a check failed (`18`) or the run was interrupted.
+Under `--gate`, `18` outranks `17`, which outranks `2`, and every reason is still printed. A `--summary-file` that can't be written after the evaluation ran exits `17`, unless a check failed (`18`) or the run was interrupted. The run is still saved, and the `--json` document's `outcome` agrees with the exit code: `failed` with `17`, `regressed` with `18`. A run refused before the evaluation runs keeps its `2` or `4`.
 
 ## Find a run
 
