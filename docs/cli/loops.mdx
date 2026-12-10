@@ -4,9 +4,7 @@ sidebarTitle: Loops
 description: Read loops and their runs, and create, change, pause, run, and delete loops with the traceroot CLI
 ---
 
-A loop is an agent that runs on a schedule, reads your project's recent traces with your instructions, and records what it finds as [signals](/signals/introduction). Read loops, their runs, and their memory with any credential, and create, change, pause, run, or delete them with [a browser login](/cli/authentication#browser-login-and-api-keys).
-
-A run calls a model, so it spends model budget, unless it's skipped.
+A loop is an agent that runs on a schedule, reads your project's recent traces with your instructions, and records what it finds as [signals](/signals/introduction). Each run calls a model, so runs cost money. Read loops, their runs, and their memory with any credential, and create, change, pause, run, or delete them with [a browser login](/cli/authentication#browser-login-and-api-keys).
 
 ## Read loops
 
@@ -73,7 +71,7 @@ The required fields have flags too: `--name`, `--instructions`, and `--schedule`
 
 ### Summary-only loops
 
-A summary-only loop runs as usual but raises no signals. Each run lists what it would have recorded in its summary, so you can try instructions on real traces before the loop raises signals. Its runs still read traces, call the model, and save memory notes, so they cost the same. The web app calls this **Dry run**.
+A summary-only loop runs as usual but raises no signals. Each run lists what it would have recorded in its summary, so you can try instructions on real traces before the loop raises signals. Its runs still read traces, call the model, and save memory notes, so they still cost. The web app calls this **Dry run**, and `loops list` and `loops get` show the status with `(dry run)`.
 
 To turn it off:
 
@@ -89,10 +87,10 @@ traceroot loops update <loop-id> --lookback-hours 168
 
 Send only what changes. A new `--schedule` replaces the whole schedule. To pause or resume, use [`loops status`](#pause-or-resume).
 
-To go back to the project's Agent model, set `model` to null in a file:
+To go back to the project's Agent model, set all three model fields to null in a file:
 
 ```json model.json
-{ "model": null }
+{ "model": null, "provider": null, "source": null }
 ```
 
 ```bash
@@ -116,7 +114,7 @@ After 5 scheduled runs in a row fail or time out, the loop is paused for you, wi
 traceroot loops run <loop-id>
 ```
 
-The run is queued outside the schedule. It's refused, and exits 6, while a run is in progress, while the loop is paused, or when a Free plan's loop runs are used up. A project runs at most 24 times in 24 hours. Past that, the run is queued and then skipped, with the status `skipped_blocked`. Read how it went with `loops runs get`.
+The run is queued outside the schedule. It's refused, and exits 6, while a run is in progress, while the loop is paused, or when a Free plan's loop runs are used up. A run that's over a limit when it starts is skipped, with the status `skipped_blocked`.
 
 ## Delete a loop
 
