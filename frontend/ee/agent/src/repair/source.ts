@@ -1,0 +1,339 @@
+/**
+ * Host-side acquisition of an attempt's pinned base commit.
+ *
+ * The sandbox never clones and never holds a GitHub credential. The host
+ * downloads the commit's archive with its own installation token, reads the
+ * entries in memory (nothing is extracted on the host, so no link is ever
+ * followed), checks the archive is the pinned commit of the pinned
+ * repository, drops the recipe files, harness, healthy dataset and baseline
+ * pair, and hands back a plain tree with no `.git` to upload.
+ */
+import { manifestDigest, sha256Hex, type ManifestItem } from "./manifest.js";
+import {
+  parseRecipeConfig,
+  RECIPE_CONFIG_PATH,
+  RecipeConfigError,
+  type RepairRecipeConfig,
+} from "./recipe.js";
+import { gunzipBounded, parseTar, TarFormatError, type PackEntry } from "./tar.js";
+
+export interface RepositoryRef {
+  owner: string;
+  name: string;
+  /** GitHub's numeric repository id, when the attempt pinned it; survives renames. */
+  id?: number;
+}
+
+export interface SourceRequest {
+  repository: RepositoryRef;
+  /** The pinned base commit, 40 hex characters. */
+  baseSha: string;
+}
+
+export interface SourceDeps {
+  fetch: typeof fetch;
+  /** A host-side GitHub App installation token for the repository. Never sent to the sandbox. */
+  token: (repository: RepositoryRef) => Promise<string>;
+  apiBaseUrl?: string;
+}
+
+export interface SourceLimits {
+  maxArchiveBytes: number;
+  maxExpandedBytes: number;
+  maxEntries: number;
+  maxPathBytes: number;
+}
+
+export const DEFAULT_SOURCE_LIMITS: SourceLimits = {
+  maxArchiveBytes: 100 * 1024 * 1024,
+  maxExpandedBytes: 512 * 1024 * 1024,
+  maxEntries: 100_000,
+  maxPathBytes: 1024,
+};
+
+export type SourceBlockedReason =
+  | "fetch_failed"
+  | "wrong_repository"
+  | "wrong_base"
+  | "unsafe_entry"
+  | "too_large"
+  | "recipe_invalid";
+
+/** The base cannot be used; the attempt is blocked with this reason. */
+export class SourceBlockedError extends Error {
+  constructor(
+    readonly reason: SourceBlockedReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SourceBlockedError";
+  }
+}
+
+export interface SourceTree {
+  repository: RepositoryRef;
+  baseSha: string;
+  /** What goes into the sandbox, sorted by path; directories, files and links only. */
+  entries: PackEntry[];
+  /** Digest of the files and links in `entries`, as the in-sandbox manifest computes it. */
+  manifest: { sha256: string; count: number };
+  /** Paths removed before upload (recipe files, local eval runs, `.git`). */
+  stripped: string[];
+  recipe: RepairRecipeConfig;
+  recipeSha256: string;
+  /** A regular file's bytes from the base, including stripped ones; undefined otherwise. */
+  file(path: string): Buffer | undefined;
+}
+
+const SHA = /^[0-9a-f]{40}$/;
+const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+
+/** Download the pinned base through the GitHub API and build its sandbox tree. */
+export async function acquireBaseSource(
+  request: SourceRequest,
+  deps: SourceDeps,
+  limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
+): Promise<SourceTree> {
+  const { repository, baseSha } = request;
+  if (!SHA.test(baseSha))
+    throw new SourceBlockedError("wrong_base", "Base must be a full commit SHA");
+  if (!NAME.test(repository.owner) || !NAME.test(repository.name)) {
+    throw new SourceBlockedError("wrong_repository", "Repository owner or name is not valid");
+  }
+  const api = deps.apiBaseUrl ?? "https://api.github.com";
+  const token = await deps.token(repository);
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "traceroot-repair",
+  };
+  const repoPath = `${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
+
+  if (repository.id !== undefined) {
+    const res = await deps.fetch(`${api}/repos/${repoPath}`, { headers });
+    if (!res.ok) {
+      throw new SourceBlockedError(
+        "fetch_failed",
+        `Repository lookup failed with HTTP ${res.status}`,
+      );
+    }
+    const body = (await res.json()) as { id?: unknown };
+    if (body.id !== repository.id) {
+      throw new SourceBlockedError(
+        "wrong_repository",
+        `Repository ${repository.owner}/${repository.name} is not the pinned repository`,
+      );
+    }
+  }
+
+  const res = await deps.fetch(`${api}/repos/${repoPath}/tarball/${baseSha}`, {
+    headers,
+    redirect: "follow",
+  });
+  if (!res.ok || !res.body) {
+    throw new SourceBlockedError("fetch_failed", `Archive download failed with HTTP ${res.status}`);
+  }
+  const gz = await readBounded(res.body, limits.maxArchiveBytes);
+  let tar: Buffer;
+  try {
+    tar = gunzipBounded(gz, limits.maxExpandedBytes);
+  } catch (error) {
+    throw new SourceBlockedError("too_large", (error as Error).message);
+  }
+  return buildSourceTree(tar, request, limits);
+}
+
+async function readBounded(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer> {
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new SourceBlockedError("too_large", `Archive is larger than ${maxBytes} bytes`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Build the sandbox tree from an uncompressed GitHub archive. Pure: tests feed
+ * it hand-made archives.
+ */
+export function buildSourceTree(
+  tar: Buffer,
+  request: SourceRequest,
+  limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
+): SourceTree {
+  let parsed;
+  try {
+    parsed = parseTar(tar, { maxEntries: limits.maxEntries });
+  } catch (error) {
+    if (error instanceof TarFormatError)
+      throw new SourceBlockedError("unsafe_entry", error.message);
+    throw error;
+  }
+
+  // GitHub writes the commit into the archive's pax global header.
+  if (parsed.globalHeaders.comment !== request.baseSha) {
+    throw new SourceBlockedError(
+      "wrong_base",
+      `Archive is commit ${parsed.globalHeaders.comment ?? "(unknown)"}, not the pinned base ${request.baseSha}`,
+    );
+  }
+  const top = parsed.entries[0]?.path.split("/")[0] ?? "";
+  const expectedTop = `${request.repository.owner}-${request.repository.name}-`.toLowerCase();
+  const topSha = top.slice(expectedTop.length);
+  if (!top.toLowerCase().startsWith(expectedTop) || !/^[0-9a-f]{7,40}$/.test(topSha)) {
+    throw new SourceBlockedError(
+      "wrong_repository",
+      `Archive folder ${JSON.stringify(top)} is not ${request.repository.owner}/${request.repository.name}`,
+    );
+  }
+  if (!request.baseSha.startsWith(topSha)) {
+    throw new SourceBlockedError("wrong_base", `Archive folder ${top} is not the pinned base`);
+  }
+
+  const kept = new Map<string, PackEntry>();
+  const files = new Map<string, Buffer>();
+  const symlinks = new Set<string>();
+  const stripped: string[] = [];
+
+  for (const entry of parsed.entries) {
+    const rawPath = entry.path;
+    if (rawPath.startsWith("/")) unsafe(`Absolute path ${JSON.stringify(rawPath)}`);
+    const segments = rawPath.replace(/\/+$/, "").split("/");
+    if (segments[0] !== top)
+      unsafe(`Entry ${JSON.stringify(rawPath)} is outside the archive folder`);
+    const rel = segments.slice(1);
+    if (rel.length === 0) continue; // the archive folder itself
+    if (rel.some((s) => s === "" || s === "." || s === "..")) {
+      unsafe(`Path ${JSON.stringify(rawPath)} has an empty, "." or ".." segment`);
+    }
+    const path = rel.join("/");
+    if (Buffer.byteLength(path) > limits.maxPathBytes || path.includes("\0")) {
+      unsafe(`Path ${JSON.stringify(path)} is too long or contains NUL`);
+    }
+    if (rel.includes(".git")) {
+      stripped.push(path);
+      continue;
+    }
+    for (let i = 1; i < rel.length; i += 1) {
+      const parent = rel.slice(0, i).join("/");
+      if (symlinks.has(parent))
+        unsafe(`Path ${JSON.stringify(path)} goes through the link ${parent}`);
+    }
+    if (kept.has(path)) unsafe(`Path ${JSON.stringify(path)} appears twice`);
+
+    switch (entry.type) {
+      case "directory":
+        kept.set(path, { path, type: "directory" });
+        break;
+      case "file":
+        kept.set(path, {
+          path,
+          type: "file",
+          data: entry.data,
+          executable: (entry.mode & 0o111) !== 0,
+        });
+        files.set(path, entry.data ?? Buffer.alloc(0));
+        break;
+      case "symlink":
+        // Kept as a link with its target unchanged; nothing on the host reads through it.
+        if (!entry.linkpath || entry.linkpath.includes("\0")) unsafe(`Link ${path} has no target`);
+        kept.set(path, { path, type: "symlink", linkpath: entry.linkpath });
+        symlinks.add(path);
+        break;
+      default:
+        unsafe(
+          `Entry ${JSON.stringify(path)} is a ${entry.type} (type ${entry.typeflag}), which is not supported`,
+        );
+    }
+  }
+  // A directory entry for a path that a link also claims, or a link above a later file, is refused above.
+  for (const path of symlinks) {
+    for (const other of kept.keys()) {
+      if (other.startsWith(`${path}/`))
+        unsafe(`Path ${JSON.stringify(other)} goes through the link ${path}`);
+    }
+  }
+
+  const recipeBytes = files.get(RECIPE_CONFIG_PATH);
+  if (!recipeBytes) {
+    throw new SourceBlockedError(
+      kept.has(RECIPE_CONFIG_PATH) ? "unsafe_entry" : "recipe_invalid",
+      `${RECIPE_CONFIG_PATH} is missing or not a regular file`,
+    );
+  }
+  let recipe: RepairRecipeConfig;
+  try {
+    recipe = parseRecipeConfig(recipeBytes);
+  } catch (error) {
+    if (error instanceof RecipeConfigError)
+      throw new SourceBlockedError("recipe_invalid", error.message);
+    throw error;
+  }
+
+  // The proof's expected values, its scorer and the reviewed baseline never enter the sandbox.
+  const protectedFiles = [
+    RECIPE_CONFIG_PATH,
+    recipe.harness,
+    recipe.healthyDataset,
+    recipe.baseline.run,
+    recipe.baseline.cases,
+  ];
+  for (const path of protectedFiles) {
+    const entry = kept.get(path);
+    if (entry?.type !== "file") {
+      throw new SourceBlockedError(
+        entry ? "unsafe_entry" : "recipe_invalid",
+        `${path} named by the recipe must be a regular file in the base`,
+      );
+    }
+    kept.delete(path);
+    stripped.push(path);
+  }
+  // Local evaluation runs hold full case payloads; they are not source.
+  for (const path of [...kept.keys()]) {
+    if (path === ".traceroot/eval" || path.startsWith(".traceroot/eval/")) {
+      kept.delete(path);
+      stripped.push(path);
+    }
+  }
+
+  const entries = [...kept.values()].sort((a, b) =>
+    Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)),
+  );
+  const items: ManifestItem[] = entries
+    .filter((e) => e.type !== "directory")
+    .map((e) =>
+      e.type === "file"
+        ? {
+            path: e.path,
+            kind: "file",
+            executable: e.executable === true,
+            digestOrTarget: sha256Hex(e.data!),
+          }
+        : { path: e.path, kind: "symlink", executable: false, digestOrTarget: e.linkpath! },
+    );
+
+  return {
+    repository: request.repository,
+    baseSha: request.baseSha,
+    entries,
+    manifest: manifestDigest(items),
+    stripped: stripped.sort(),
+    recipe,
+    recipeSha256: sha256Hex(recipeBytes),
+    file: (path) => files.get(path),
+  };
+}
+
+function unsafe(message: string): never {
+  throw new SourceBlockedError("unsafe_entry", message);
+}

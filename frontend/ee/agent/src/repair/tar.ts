@@ -205,7 +205,8 @@ function parsePax(data: Buffer): Record<string, string> {
 /** An entry to write. Paths are relative and already validated by the caller. */
 export interface PackEntry {
   path: string;
-  type: "file" | "directory" | "symlink";
+  /** `hardlink` exists so tests can build archives the source reader must refuse. */
+  type: "file" | "directory" | "symlink" | "hardlink";
   /** Only the executable bit of a file is kept; directories are 0755, links 0777. */
   executable?: boolean;
   data?: Buffer;
@@ -216,12 +217,21 @@ export interface PackEntry {
 const PACK_MTIME = 946_684_800;
 
 /** Pack `entries` into an uncompressed tar archive. */
-export function packTar(entries: readonly PackEntry[]): Buffer {
+export function packTar(entries: readonly PackEntry[], options: { comment?: string } = {}): Buffer {
   const blocks: Buffer[] = [];
+  if (options.comment !== undefined) {
+    // A pax global header, as `git archive` writes the commit id.
+    const globalData = encodePax({ comment: options.comment });
+    blocks.push(
+      header({ name: "pax_global_header", mode: 0o666, size: globalData.length, typeflag: "g" }),
+    );
+    blocks.push(padded(globalData));
+  }
   for (const entry of entries) {
     const data = entry.type === "file" ? (entry.data ?? Buffer.alloc(0)) : Buffer.alloc(0);
+    const isLink = entry.type === "symlink" || entry.type === "hardlink";
     const pax: Record<string, string> = { path: entry.path };
-    if (entry.type === "symlink") pax.linkpath = entry.linkpath ?? "";
+    if (isLink) pax.linkpath = entry.linkpath ?? "";
     const paxData = encodePax(pax);
     blocks.push(header({ name: "PaxHeader", mode: 0o644, size: paxData.length, typeflag: "x" }));
     blocks.push(padded(paxData));
@@ -234,14 +244,14 @@ export function packTar(entries: readonly PackEntry[]): Buffer {
           : entry.executable
             ? 0o755
             : 0o644;
-    const typeflag = entry.type === "directory" ? "5" : entry.type === "symlink" ? "2" : "0";
+    const typeflag = { directory: "5", symlink: "2", hardlink: "1", file: "0" }[entry.type];
     blocks.push(
       header({
         name: asciiFallback(entry.path, 100),
         mode,
         size: data.length,
         typeflag,
-        linkname: entry.type === "symlink" ? asciiFallback(entry.linkpath ?? "", 100) : "",
+        linkname: isLink ? asciiFallback(entry.linkpath ?? "", 100) : "",
       }),
     );
     if (data.length > 0) blocks.push(padded(data));

@@ -1,0 +1,192 @@
+/**
+ * The repair recipe config a repository checks in, as far as the attempt
+ * runtime needs it.
+ *
+ * This is deliberately minimal: the runtime reads it to know which files to
+ * keep out of the sandbox and how to install dependencies. Starting an attempt
+ * validates the rest (harness digest, toolchain pins in the lockfile, the CI
+ * workflow) before anything runs.
+ */
+
+/** Where the recipe config lives in the repository. */
+export const RECIPE_CONFIG_PATH = ".traceroot/repair.json";
+export const RECIPE_CONFIG_VERSION = 1;
+const MAX_RECIPE_BYTES = 64 * 1024;
+
+export interface RepairInstallRecipe {
+  /** The npm major the sandbox image must carry; never upgraded at install time. */
+  npmMajor: number;
+  /** Extra `npm ci` flags, exactly as the CI job passes them. */
+  flags: string[];
+  /** Whether `npm ci` runs lifecycle scripts (`ignore` adds `--ignore-scripts`). */
+  lifecycleScripts: "run" | "ignore";
+}
+
+export interface RepairRecipeConfig {
+  version: 1;
+  /** The adapter entry, run as `node <entry> <input-file>` from the repository root. */
+  entry: string;
+  /** Folders the candidate may change. Never the repository root. */
+  sourceRoots: string[];
+  /** The committed copy of the TraceRoot harness. */
+  harness: string;
+  /** The healthy dataset JSONL the gate runs. */
+  healthyDataset: string;
+  /** The reviewed baseline pair. */
+  baseline: { run: string; cases: string };
+  /** The workflow running the harness gate, under `.github/workflows/`. */
+  workflow: string;
+  /** The literal name of the gate job's check. */
+  requiredCheck: string;
+  install: RepairInstallRecipe;
+}
+
+export class RecipeConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RecipeConfigError";
+  }
+}
+
+/**
+ * `npm ci` flags that change only what is installed from the lockfile, never
+ * where it comes from or which config is read. Anything else (a registry, a
+ * userconfig, a cache path, `--ignore-scripts` outside `lifecycleScripts`) is
+ * refused.
+ */
+export const ALLOWED_NPM_CI_FLAGS: readonly string[] = [
+  "--legacy-peer-deps",
+  "--strict-peer-deps",
+  "--omit=dev",
+  "--omit=optional",
+  "--omit=peer",
+  "--include=dev",
+  "--include=optional",
+  "--include=peer",
+  "--no-audit",
+  "--no-fund",
+  "--foreground-scripts",
+];
+
+/** The exact `npm` arguments for the recipe's install. */
+export function npmCiArgs(install: RepairInstallRecipe): string[] {
+  return [
+    "ci",
+    ...(install.lifecycleScripts === "ignore" ? ["--ignore-scripts"] : []),
+    ...install.flags,
+  ];
+}
+
+/**
+ * A repository-relative path: no leading `/`, no `.`/`..`/empty segments, no
+ * NUL, at most 1024 bytes. Returned unchanged when valid.
+ */
+export function checkRepoPath(path: unknown, field: string): string {
+  if (typeof path !== "string" || path === "") {
+    throw new RecipeConfigError(`${field} must be a non-empty path`);
+  }
+  if (Buffer.byteLength(path) > 1024 || path.includes("\0") || path.startsWith("/")) {
+    throw new RecipeConfigError(`${field} must be a relative path`);
+  }
+  if (path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new RecipeConfigError(`${field} must not contain empty, "." or ".." segments`);
+  }
+  return path;
+}
+
+const TOP_LEVEL = new Set([
+  "version",
+  "entry",
+  "sourceRoots",
+  "harness",
+  "healthyDataset",
+  "baseline",
+  "workflow",
+  "requiredCheck",
+  "install",
+]);
+
+function exactKeys(value: unknown, allowed: Set<string>, field: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new RecipeConfigError(`${field} must be an object`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new RecipeConfigError(`Unknown field ${field}.${key}`);
+  }
+  for (const key of allowed) {
+    if (!(key in value)) throw new RecipeConfigError(`Missing field ${field}.${key}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Parse and check the recipe config's bytes. Unknown fields and versions fail. */
+export function parseRecipeConfig(bytes: Buffer): RepairRecipeConfig {
+  if (bytes.length > MAX_RECIPE_BYTES) {
+    throw new RecipeConfigError(`${RECIPE_CONFIG_PATH} is larger than ${MAX_RECIPE_BYTES} bytes`);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new RecipeConfigError(`${RECIPE_CONFIG_PATH} is not valid UTF-8 JSON`);
+  }
+  const config = exactKeys(raw, TOP_LEVEL, "recipe");
+  if (config.version !== RECIPE_CONFIG_VERSION) {
+    throw new RecipeConfigError(`Unsupported recipe version ${JSON.stringify(config.version)}`);
+  }
+  if (!Array.isArray(config.sourceRoots) || config.sourceRoots.length === 0) {
+    throw new RecipeConfigError("recipe.sourceRoots must list at least one folder");
+  }
+  const sourceRoots = config.sourceRoots.map((root, i) =>
+    checkRepoPath(root, `recipe.sourceRoots[${i}]`),
+  );
+  const baseline = exactKeys(config.baseline, new Set(["run", "cases"]), "recipe.baseline");
+  const install = exactKeys(
+    config.install,
+    new Set(["npmMajor", "flags", "lifecycleScripts"]),
+    "recipe.install",
+  );
+  if (!Number.isInteger(install.npmMajor) || (install.npmMajor as number) < 1) {
+    throw new RecipeConfigError("recipe.install.npmMajor must be a positive integer");
+  }
+  if (!Array.isArray(install.flags) || install.flags.some((f) => typeof f !== "string")) {
+    throw new RecipeConfigError("recipe.install.flags must be a list of strings");
+  }
+  for (const flag of install.flags as string[]) {
+    if (!ALLOWED_NPM_CI_FLAGS.includes(flag)) {
+      throw new RecipeConfigError(`npm ci flag ${JSON.stringify(flag)} is not supported`);
+    }
+  }
+  if (install.lifecycleScripts !== "run" && install.lifecycleScripts !== "ignore") {
+    throw new RecipeConfigError('recipe.install.lifecycleScripts must be "run" or "ignore"');
+  }
+  const workflow = checkRepoPath(config.workflow, "recipe.workflow");
+  if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(workflow)) {
+    throw new RecipeConfigError("recipe.workflow must be a file in .github/workflows/");
+  }
+  if (
+    typeof config.requiredCheck !== "string" ||
+    config.requiredCheck.trim() === "" ||
+    config.requiredCheck.length > 200
+  ) {
+    throw new RecipeConfigError("recipe.requiredCheck must be a non-empty name");
+  }
+  return {
+    version: RECIPE_CONFIG_VERSION,
+    entry: checkRepoPath(config.entry, "recipe.entry"),
+    sourceRoots,
+    harness: checkRepoPath(config.harness, "recipe.harness"),
+    healthyDataset: checkRepoPath(config.healthyDataset, "recipe.healthyDataset"),
+    baseline: {
+      run: checkRepoPath(baseline.run, "recipe.baseline.run"),
+      cases: checkRepoPath(baseline.cases, "recipe.baseline.cases"),
+    },
+    workflow,
+    requiredCheck: config.requiredCheck,
+    install: {
+      npmMajor: install.npmMajor as number,
+      flags: [...(install.flags as string[])],
+      lifecycleScripts: install.lifecycleScripts,
+    },
+  };
+}
