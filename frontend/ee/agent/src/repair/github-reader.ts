@@ -79,15 +79,33 @@ export function webAppInstallationTokens(
         `The web app answered HTTP ${res.status} for a GitHub token`,
       );
     }
-    const body = (await res.json()) as { token?: unknown; installation_id?: unknown };
-    if (typeof body.token !== "string" || typeof body.installation_id !== "number") {
+    const body = (await res.json().catch(() => null)) as {
+      token?: unknown;
+      installation_id?: unknown;
+    } | null;
+    const installationId = parseInstallationId(body?.installation_id);
+    if (typeof body?.token !== "string" || installationId === null) {
       throw new GithubReadError(
         "github_unavailable",
         "The web app's GitHub token answer is malformed",
       );
     }
-    return { token: body.token, installationId: body.installation_id };
+    return { token: body.token, installationId };
   };
+}
+
+/**
+ * The installation id as the web app sends it: a decimal string (it is a string
+ * column there) or a number. Only a positive safe integer is an id.
+ */
+export function parseInstallationId(value: unknown): number | null {
+  const id =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^[1-9][0-9]*$/.test(value)
+        ? Number(value)
+        : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 function encodePath(path: string): string {

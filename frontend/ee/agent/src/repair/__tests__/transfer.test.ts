@@ -109,6 +109,63 @@ describe("tar writer and reader", () => {
     expect(() => parseTar(good, { maxEntries: 3 })).toThrow(/more than 3 entries/);
   });
 
+  /** One raw ustar header block with a correct checksum, as other tar writers produce. */
+  function rawHeader(fields: { name: string; typeflag: string; size: number; linkname?: string }) {
+    const block = Buffer.alloc(512);
+    block.write(fields.name, 0, 100, "latin1");
+    block.write("0000644\0", 100, "latin1");
+    block.write(`${fields.size.toString(8).padStart(11, "0")}\0`, 124, "latin1");
+    block.write(fields.typeflag, 156, "latin1");
+    block.write(fields.linkname ?? "", 157, 100, "latin1");
+    block.write("ustar\u000000", 257, "latin1");
+    return withChecksum(block);
+  }
+
+  function withChecksum(block: Buffer): Buffer {
+    block.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    return block;
+  }
+
+  function padded(data: Buffer): Buffer {
+    return Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+  }
+
+  it("reads GNU long names and long link names", () => {
+    const longPath = `pkg/${"d".repeat(150)}/file.txt`;
+    const longTarget = `../${"t".repeat(140)}/target.txt`;
+    const archive = Buffer.concat([
+      rawHeader({ name: "././@LongLink", typeflag: "L", size: longPath.length + 1 }),
+      padded(Buffer.from(`${longPath}\0`)),
+      rawHeader({ name: longPath.slice(0, 99), typeflag: "0", size: 2 }),
+      padded(Buffer.from("hi")),
+      rawHeader({ name: "././@LongLink", typeflag: "L", size: 9 }),
+      padded(Buffer.from("pkg/link\0")),
+      rawHeader({ name: "././@LongLink", typeflag: "K", size: longTarget.length + 1 }),
+      padded(Buffer.from(`${longTarget}\0`)),
+      rawHeader({ name: "pkg/lin", typeflag: "2", size: 0, linkname: longTarget.slice(0, 99) }),
+      Buffer.alloc(1024),
+    ]);
+    const { entries } = parseTar(archive, { maxEntries: 10 });
+    expect(entries.map((e) => [e.path, e.type])).toEqual([
+      [longPath, "file"],
+      ["pkg/link", "symlink"],
+    ]);
+    expect(entries[0].data?.toString()).toBe("hi");
+    expect(entries[1].linkpath).toBe(longTarget);
+  });
+
+  it("refuses a base-256 size instead of guessing it", () => {
+    const header = rawHeader({ name: "big.bin", typeflag: "0", size: 0 });
+    header.fill(0, 124, 136);
+    header[124] = 0x80;
+    header[135] = 0x01;
+    const archive = Buffer.concat([withChecksum(header), Buffer.alloc(1024)]);
+    expect(() => parseTar(archive, { maxEntries: 10 })).toThrow(/Unsupported base-256 size/);
+  });
+
   it("caps gzip expansion", () => {
     const bomb = gzipSync(Buffer.alloc(5 * 1024 * 1024));
     expect(() => gunzipBounded(bomb, 1024 * 1024)).toThrow(/more than 1048576 bytes/);
@@ -184,7 +241,8 @@ describe("verified transfer", () => {
   });
 
   // macOS's bsdtar rewrites non-ASCII names to NFD on extraction, so this
-  // host-side test uses ASCII names; the real-Docker tests extract the full tree.
+  // host-side test uses ASCII names; non-ASCII names are covered by the
+  // round-trip and system-tar tests above, which compare bytes, not names on disk.
   const asciiTree = tree.filter((entry) => /^[\x20-\x7e]*$/.test(entry.path));
 
   it("uploads a tree and checks the extracted manifest against the host's", async () => {
