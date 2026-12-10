@@ -3,7 +3,7 @@ title: Notte
 description: Record the cost of Notte browser sessions on their tool spans
 ---
 
-Record what each [Notte](https://www.notte.cc) cloud browser session costs next to your LLM spend. Every session becomes one tool span with its URL, the scraped page, duration and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
+Record what each [Notte](https://www.notte.cc) cloud browser session costs next to your LLM spend. Every session becomes one tool span with its URL, the scraped page, duration and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 <Note>
   traceroot does not auto-instrument Notte. You trace the session with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
@@ -150,7 +150,7 @@ Report the cost in a `finally` block, as the example does, so a session that rai
     The cost you report is stored on the Notte tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
   </Accordion>
   <Accordion title="Can I record Notte costs on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

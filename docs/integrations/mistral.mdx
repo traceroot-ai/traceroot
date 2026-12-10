@@ -3,7 +3,7 @@ title: Mistral
 description: Auto-instrument Mistral AI API calls
 ---
 
-traceroot traces Mistral AI chat and agent completions made through the `mistralai` Python SDK, including streamed responses. Each call records the model, input messages, the response with any tool calls the model requested, token counts and the request latency. Mistral models have no pricing entries, so no cost is calculated. The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
+traceroot traces Mistral AI chat and agent completions made through the `mistralai` Python SDK, including streamed responses. Each call records the model, input messages, the response with any tool calls the model requested, token counts and the request latency. Mistral models have no pricing entries, so no cost is calculated. The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -106,7 +106,7 @@ Clone the repo and run a complete agent end-to-end.
     Not by itself. traceroot calculates cost by matching a span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage), and that table has no Mistral models. Mistral spans still record prompt, completion and total token counts. To see spend, compute the cost of each call yourself and report it with `update_current_span(cost=...)`; a reported cost counts toward the trace total.
   </Accordion>
   <Accordion title="Can I trace Mistral on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

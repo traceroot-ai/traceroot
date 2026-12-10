@@ -96,7 +96,7 @@ If a setup step fails, the agent deletes the machine and reports the step's comm
     The agent deletes the machine when the session's sandbox is torn down or the agent shuts down. On smol cloud, a machine also stops after 15 minutes without a command and is deleted 24 hours after it was created, even while a session is still using it. Start a new session to get a new machine.
   </Accordion>
   <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
-    No. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats. traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+    No. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
   </Accordion>
 </AccordionGroup>
 

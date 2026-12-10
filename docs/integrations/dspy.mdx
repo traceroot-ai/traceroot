@@ -3,7 +3,7 @@ title: DSPy
 description: Auto-instrument DSPy modules, signatures, and chain-of-thought reasoning
 ---
 
-traceroot traces [DSPy](https://github.com/stanfordnlp/dspy) programs in Python. Each run records module calls, predictor calls with their inputs and outputs, the language model calls underneath with prompts, responses and token counts, retriever and tool calls, and the latency of every step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
+traceroot traces [DSPy](https://github.com/stanfordnlp/dspy) programs in Python. Each run records module calls, predictor calls with their inputs and outputs, the language model calls underneath with prompts, responses and token counts, retriever and tool calls, and the latency of every step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -121,7 +121,7 @@ Clone the repo and run a complete agent end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache reads and writes are used when the LM response reports them, and the trace total adds up every LM call in the program.
   </Accordion>
   <Accordion title="Can I trace DSPy on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 
