@@ -1,7 +1,7 @@
 ---
 title: AI Agent Observability & Debugging Docs
 sidebarTitle: Introduction
-description: Open-source AI agent observability built on OpenTelemetry. Trace LLM and tool calls, investigate recurring failures with Signals, and run evaluations to verify fixes.
+description: Open-source AI agent observability with OpenTelemetry. Trace LLM and tool calls, investigate failures with Signals, and verify fixes with evaluations.
 ---
 
 traceroot is an open-source observability and debugging platform for AI agents. The Python and TypeScript SDKs record instrumented LLM calls, tool calls and agent steps as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. Recurring problems are grouped into Signals with a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
