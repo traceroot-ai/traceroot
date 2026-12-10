@@ -33,7 +33,7 @@ def ingest(monkeypatch):
 class TestEnqueueFailure:
     def test_enqueue_failure_is_503_with_retry_after(self, ingest):
         client, _, task = ingest
-        task.delay.side_effect = Exception("Redis down")
+        task.apply_async.side_effect = Exception("Redis down")
 
         response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
 
@@ -45,7 +45,7 @@ class TestEnqueueFailure:
 
     def test_enqueue_failure_is_logged_with_the_key(self, ingest, caplog):
         client, s3, task = ingest
-        task.delay.side_effect = Exception("Redis down")
+        task.apply_async.side_effect = Exception("Redis down")
 
         with caplog.at_level(logging.ERROR, logger="rest.routers.public.traces"):
             client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
@@ -57,7 +57,7 @@ class TestEnqueueFailure:
     def test_staged_object_is_left_in_place(self, ingest):
         """The batch was stored before the enqueue failed; nothing deletes it."""
         client, s3, task = ingest
-        task.delay.side_effect = Exception("Redis down")
+        task.apply_async.side_effect = Exception("Redis down")
 
         client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
 
@@ -74,8 +74,8 @@ class TestEnqueueFailure:
         body = response.json()
         assert body["status"] == "ok"
         assert body["file_key"] == s3.upload_bytes.call_args[0][0]
-        task.delay.assert_called_once()
-        kwargs = task.delay.call_args.kwargs
+        task.apply_async.assert_called_once()
+        kwargs = task.apply_async.call_args.kwargs["kwargs"]
         assert kwargs["s3_key"] == body["file_key"]
         assert kwargs["project_id"] == "test-project"
 

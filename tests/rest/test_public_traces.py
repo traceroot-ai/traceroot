@@ -51,7 +51,7 @@ class TestIngestTraces:
         assert "file_key" in data
         mock_s3.ensure_bucket_exists.assert_called_once()
         mock_s3.upload_bytes.assert_called_once()
-        mock_task.delay.assert_called_once()
+        mock_task.apply_async.assert_called_once()
 
     def test_gzip_compressed(self, client):
         test_client, mock_s3, _mock_task = client
@@ -87,7 +87,7 @@ class TestIngestTraces:
         )
         assert response.status_code == 200
         assert mock_s3.upload_bytes.call_args[0][1] == b"garbage-data"
-        mock_task.delay.assert_called_once()
+        mock_task.apply_async.assert_called_once()
 
     def test_invalid_gzip_returns_400(self):
         app.dependency_overrides[authenticate_api_key] = lambda: make_auth_result()
@@ -144,7 +144,7 @@ class TestIngestTraces:
         s3_key = mock_s3.upload_bytes.call_args[0][0]
         assert s3_key.startswith("events/ingest/proj-42/")
         assert response.json()["file_key"] == s3_key
-        assert mock_task.delay.call_args.kwargs["s3_key"] == s3_key
+        assert mock_task.apply_async.call_args.kwargs["kwargs"]["s3_key"] == s3_key
 
     def test_celery_task_receives_correct_args(self, client):
         test_client, _mock_s3, mock_task = client
@@ -153,7 +153,7 @@ class TestIngestTraces:
             content=b"fake-protobuf",
             headers={"Content-Type": "application/x-protobuf"},
         )
-        kw = mock_task.delay.call_args.kwargs
+        kw = mock_task.apply_async.call_args.kwargs["kwargs"]
         assert kw["project_id"] == "test-project"
         assert kw["s3_key"].startswith("events/ingest/test-project/")
 

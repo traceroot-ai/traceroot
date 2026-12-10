@@ -11,10 +11,12 @@ Authentication is via API key in the Authorization header:
     Authorization: Bearer <api_key>
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
@@ -30,7 +32,7 @@ from rest.routers.public.deps import (
     authenticate_api_key,
 )
 from rest.routers.public.request_body import read_capped_body
-from rest.services.s3 import get_s3_service
+from rest.services.s3 import get_s3_service, is_missing_bucket
 from shared.bounded_gzip import GzipTooLargeError, iter_gunzip
 from shared.config import settings
 from worker.ingest_tasks import process_s3_traces
@@ -84,6 +86,53 @@ def _is_gzipped(content_encoding: str) -> bool:
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="Content-Encoding must be gzip or omitted",
+    )
+
+
+# The ingest steps below block (zlib, S3, the Redis broker), so the route runs each
+# in a thread with ``asyncio.to_thread``: on the event loop, one slow call would
+# stall every other request this process serves.
+
+
+def _check_gzip(body: bytes, max_bytes: int) -> None:
+    """Unzip ``body`` within ``max_bytes``, only counting the output; run in a thread.
+
+    Raises whatever ``iter_gunzip`` raises: ``GzipTooLargeError`` past the cap,
+    another error for gzip that is invalid or truncated.
+    """
+    for _ in iter_gunzip(body, max_bytes):
+        pass
+
+
+def _stage_batch(s3_key: str, body: bytes) -> None:
+    """Store the request body as received; run in a thread.
+
+    The bucket is checked once per process (see ``S3Service.ensure_bucket_exists``),
+    so if it was deleted since, the upload fails with a missing bucket: the bucket is
+    then checked, created if missing, and the upload tried once more.
+    """
+    s3_service = get_s3_service()
+    s3_service.ensure_bucket_exists()
+    try:
+        s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
+    except ClientError as e:
+        if not is_missing_bucket(e):
+            raise
+        logger.warning("Bucket missing while staging %s; checking it again", s3_key)
+        s3_service.ensure_bucket_exists(recheck=True)
+        s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
+
+
+def _queue_batch(s3_key: str, project_id: str, received_at: str) -> None:
+    """Queue ``process_s3_traces`` for a staged batch; run in a thread.
+
+    ``ignore_result`` because nothing reads the task's result: without it Celery
+    subscribes to the result backend before it publishes, and while Redis is down
+    that subscription alone retries for about 20 seconds before the call fails.
+    """
+    process_s3_traces.apply_async(
+        kwargs={"s3_key": s3_key, "project_id": project_id, "received_at": received_at},
+        ignore_result=True,
     )
 
 
@@ -172,8 +221,7 @@ async def ingest_traces(
     #    counted, never kept: the worker decodes the batch from the body as sent.
     if gzipped:
         try:
-            for _ in iter_gunzip(body, settings.ingest.max_unzipped_bytes):
-                pass
+            await asyncio.to_thread(_check_gzip, body, settings.ingest.max_unzipped_bytes)
         except GzipTooLargeError as e:
             raise _body_too_large(
                 f"Decompressed request body exceeds {settings.ingest.max_unzipped_bytes} bytes"
@@ -196,9 +244,7 @@ async def ingest_traces(
 
     # 4. Upload the body to S3 exactly as received
     try:
-        s3_service = get_s3_service()
-        s3_service.ensure_bucket_exists()
-        s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
+        await asyncio.to_thread(_stage_batch, s3_key, body)
         logger.info(f"Stored OTLP batch to {s3_key} for project {project_id}")
     except Exception as e:
         logger.error(f"Failed to upload OTLP batch to S3: {e}")
@@ -209,9 +255,7 @@ async def ingest_traces(
 
     # 5. Enqueue Celery task for async processing (S3 reference only, not full payload)
     try:
-        process_s3_traces.delay(
-            s3_key=s3_key, project_id=project_id, received_at=received_at.isoformat()
-        )
+        await asyncio.to_thread(_queue_batch, s3_key, project_id, received_at.isoformat())
         logger.info(f"Enqueued Celery task for {s3_key}")
     except Exception as e:
         # Only a queued task ever reads the staged object, so answering 200 here
