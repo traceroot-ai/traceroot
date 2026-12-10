@@ -3,7 +3,7 @@ title: Microsoft Agent Framework
 description: Auto-instrument Microsoft Agent Framework agent runs, model calls, and tool executions
 ---
 
-traceroot traces [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) in Python through the framework's built-in OpenTelemetry spans. Each run records agent invocations, model calls with prompts, responses and token counts, tool executions with arguments and results, workflow steps, and the latency of every span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
+traceroot traces [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) in Python through the framework's built-in OpenTelemetry spans. Each run records agent invocations, model calls with prompts, responses and token counts, tool executions with arguments and results, workflow steps, and the latency of every span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -86,7 +86,7 @@ Run your code and confirm the trace arrives:
 | Tool | Each tool execution (`execute_tool <tool name>`) | Tool name, description, the call's arguments (`tool.parameters`, `input.value`) and its result (`output.value`) |
 | Span | Workflow runs and executor steps | Input and output |
 
-traceroot turns on the framework's sensitive-data setting, so messages, arguments and results are recorded in full.
+traceroot turns on the framework's sensitive-data setting, so the framework includes message content, tool arguments and tool results on its spans instead of leaving them out.
 
 Every span also records its start and end time, so the latency of each step shows in the trace.
 
@@ -127,7 +127,7 @@ Clone the repo and run a complete multi-agent example end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. The trace total adds up every model call the agents made.
   </Accordion>
   <Accordion title="Can I trace Agent Framework on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

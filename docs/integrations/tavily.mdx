@@ -3,7 +3,7 @@ title: Tavily
 description: Record the cost of Tavily searches on their tool spans
 ---
 
-Record what each [Tavily](https://tavily.com) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
+Record what each [Tavily](https://tavily.com) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
 
 <Note>
   traceroot does not auto-instrument Tavily and does not know your plan's price. You trace the search with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
@@ -140,7 +140,7 @@ Tavily returns the credits a search used only when the request asks for usage. P
     The cost you report is stored on the Tavily tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
   </Accordion>
   <Accordion title="Can I record Tavily costs on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

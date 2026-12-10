@@ -3,7 +3,7 @@ title: Google Gemini
 description: Auto-instrument Google Gemini API calls via the GenAI SDK
 ---
 
-traceroot traces Gemini calls made through the `google-genai` Python SDK. Each call records the model, the input contents, the response with any function calls, token counts including cached and thinking tokens, and the request latency. Cost is calculated for Gemini models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events per month, or [self-host](/developer/self-hosting) it.
+traceroot traces Gemini calls made through the `google-genai` Python SDK. Each call records the model, the input contents, the response with any function calls, token counts including cached and thinking tokens, and the request latency. Cost is calculated for Gemini models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -115,7 +115,7 @@ Clone the repo and run a complete agent end-to-end.
     traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Gemini's cached content tokens are recorded as cache reads and priced at the model's cache-read rate. Thinking tokens are part of the output count.
   </Accordion>
   <Accordion title="Can I trace Gemini on the free plan or self-host traceroot?">
-    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events per month and 2 seats; once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The integration is the same on every plan. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats; traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`, so a few more events can arrive before the block starts. [Pricing](https://traceroot.ai/pricing) lists the paid plans. To run traceroot yourself, follow [Self-Hosting](/developer/self-hosting) (Docker Compose or Helm) and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
   </Accordion>
 </AccordionGroup>
 

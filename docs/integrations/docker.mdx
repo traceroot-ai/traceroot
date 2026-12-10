@@ -93,7 +93,7 @@ With `SANDBOX_RECLAIM_ON_START=true`, a starting agent removes every `traceroot-
     After 30 minutes without a request, or the number of minutes in `SANDBOX_IDLE_TTL_MINUTES` (`0` turns this off). A sandbox serving a request is never removed for being idle. The agent also removes its containers when it shuts down, and with `SANDBOX_RECLAIM_ON_START` it removes containers an earlier agent process left behind.
   </Accordion>
   <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
-    No. The traceroot Cloud free plan includes 50k events per month and 2 seats, and once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+    No. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats. traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
   </Accordion>
 </AccordionGroup>
 

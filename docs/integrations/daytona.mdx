@@ -70,7 +70,7 @@ The agent creates the sandbox in Daytona's `us` target with `DAYTONA_API_KEY` fr
 
 ### The repository clone is gone
 
-A sandbox idle for 15 minutes stops, and Daytona deletes it because it is ephemeral, along with the clone and notes in it. The next sandbox call in the session creates a fresh sandbox.
+A sandbox idle for 15 minutes stops, and Daytona deletes it because it is ephemeral, along with the clone and notes in it. The session keeps pointing at the deleted sandbox, so its later sandbox calls fail. Start a new session to get a new sandbox.
 
 ## FAQ
 
@@ -82,7 +82,7 @@ A sandbox idle for 15 minutes stops, and Daytona deletes it because it is epheme
     The agent deletes the sandbox when the session's sandbox is torn down or the agent shuts down. If no call reaches it for 15 minutes, Daytona stops it, and because it is created as ephemeral, Daytona then deletes it with the repository clone and notes in it. `SANDBOX_IDLE_TTL_MINUTES` does not apply to Daytona.
   </Accordion>
   <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
-    No. The traceroot Cloud free plan includes 50k events per month and 2 seats, and once a month's events are used up, ingestion is refused with `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+    No. The traceroot Cloud free plan includes 50k events (traces plus spans, counted over the workspace's whole lifetime) and 2 seats. traceroot checks usage hourly by default, and once a check finds the 50k used up, ingestion is refused with HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
   </Accordion>
 </AccordionGroup>
 
