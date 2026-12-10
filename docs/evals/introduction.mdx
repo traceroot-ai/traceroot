@@ -82,7 +82,7 @@ traceroot checks agent quality in two places. Evaluations test a version of your
 | What runs | Your task, on each case of a dataset | A judge model, on each production trace that matches the detector's filter and sampling |
 | When | When you call `evaluate()`, locally or in CI | About a minute after a trace's last span arrives |
 | How it scores | Your scorers: code, LLM-as-a-judge, or a deferred score | A yes or no answer and a one-sentence summary |
-| Result | One metric per scorer for the run, plus a result per case | A finding, grouped into a [signal](/signals/introduction) |
+| Result | One or more metrics per scorer for the run, plus a result per case | A finding, grouped into a [signal](/signals/introduction) when **Generate signals** is on |
 | Traces | One trace per case, kept out of the Traces list by default | The production trace it checked |
 
 Detectors skip traces that come from evaluations, so running evals does not create findings.

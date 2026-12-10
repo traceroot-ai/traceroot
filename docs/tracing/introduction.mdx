@@ -9,7 +9,7 @@ Tracing records what your AI agent does on each run: every LLM call, tool invoca
 Once tracing is active, traceroot gives you:
 - **Full span hierarchy**: how your agent executed, call by call
 - **Token usage and cost**: per LLM call and summed per trace
-- **Source code correlation**: each span links back to the file and line that produced it
+- **Source code correlation**: spans from functions you wrap with `observe` link back to the file and line that produced them
 
 <Frame caption="Trace viewer: Trace Tree, LLM span details, Usage breakdown and Input">
   <img src="/images/traces_v2.png" alt="traceroot trace viewer with a multi-step agent trace and an LLM span selected showing latency, tokens and cost" />
@@ -30,7 +30,7 @@ Session  (session_id, e.g. one chat conversation)
     └── ...
 ```
 
-- A **span** is one operation: a model call, a tool call, or any function you wrap with `observe`. It has a start and end time, a status, an input and output, and its parent span.
+- A **span** is one operation: a model call, a tool call, or any function you wrap with `observe`. It has a start and end time and a status. Most spans also record an input and output (you can turn capture off), and every span except the root has a parent span.
 - A **trace** is one run, made of a root span and everything it called. Traces carry the run-level fields: user ID, session ID, environment, metadata, and the git repository and commit that ran.
 - A **session** groups traces that share a session ID, such as the turns of one conversation or the steps of a multi-agent workflow. See [Sessions](/tracing/sessions).
 

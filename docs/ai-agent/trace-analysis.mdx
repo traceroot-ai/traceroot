@@ -14,7 +14,7 @@ Ask the traceroot Agent questions about your traces directly from the chat inter
 The agent answers from your project's data through the same read tools that back the [MCP server](/mcp/get-started) and the [CLI](/cli/get-started):
 
 - **Traces and sessions**: it lists and filters traces, reads a trace's spans, and opens every trace in a session.
-- **Detector findings and signals**: it reads what detectors flagged and the root cause analysis written for a signal.
+- **Detector findings**: it reads what detectors flagged and the root cause analysis attached to a finding.
 - **Dashboards and metrics**: it reads your dashboards and widgets, or runs a metric query when no widget exists.
 - **Alerts, datasets, and evaluation runs**: it reads alert rules, dataset versions, and the scores of an evaluation run.
 
@@ -42,10 +42,10 @@ Numbers in an answer come from the results of those reads. The agent names the t
 - "Which model accounts for most of the cost over the last 7 days?"
 - "Show me the 10 most expensive traces from yesterday and what they were doing"
 
-**Detectors and signals**
+**Detectors**
 - "What did detector findings flag this week?"
-- "Which signals are open, and how many traces does each affect?"
-- "Explain the root cause analysis for this signal and show me one affected trace"
+- "Which detectors flagged the most traces this week?"
+- "Explain the root cause analysis for this finding and show me the trace"
 
 **Users and sessions**
 - "How many traces did user-123 generate today?"

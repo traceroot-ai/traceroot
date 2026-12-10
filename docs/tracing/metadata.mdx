@@ -78,7 +78,7 @@ Add metadata you only know at run time to the current span with `update_current_
     ```typescript
     import { observe, updateCurrentSpan, updateCurrentTrace } from '@traceroot-ai/traceroot';
 
-    async function answer(request: Request) {
+    async function answer(request: { id: string; query: string }) {
       return observe({ name: 'answer', type: 'agent' }, async () => {
         updateCurrentTrace({ metadata: { request_id: request.id } });
         const docs = await retrieve(request.query);

@@ -208,7 +208,7 @@ Both `update_current_span` and `update_current_trace` accept **keyword-only argu
 | `user_id` | `str \| None` | User identifier who initiated the trace. |
 | `session_id` | `str \| None` | Session identifier for grouping related traces into a conversation. |
 | `metadata` | `dict[str, Any] \| None` | Trace-level metadata key-value pairs. |
-| `tags` | `list[str] \| None` | Tags to categorize and filter the trace in the UI. |
+| `tags` | `list[str] \| None` | Tags to categorize the trace. There is no tag filter yet; see [Tags](/tracing/tags). |
 
 ## SDK Utilities and Context
 

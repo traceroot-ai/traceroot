@@ -31,15 +31,15 @@ Root cause analysis only needs to read. Write access to contents and pull reques
 
 ## How the agent uses access
 
-1. **Checks access first.** Before cloning, the agent asks GitHub whether the App's installation can see the repository named on the trace. If it can't, the agent stops, tells you to add the repository to the GitHub App, and continues with the trace data alone.
-2. **Clones the commit that ran.** It clones the repository at the commit recorded on the trace, with a shallow clone (`--depth 1`), into its sandbox.
+1. **Checks access first.** The agent is instructed to ask GitHub, before cloning, whether the App's installation can see the repository named on the trace. If it can't, the agent is instructed to stop, tell you to add the repository to the GitHub App, and continue with the trace data alone. The clone itself only works for repositories the installation covers.
+2. **Clones the commit that ran.** It clones the repository at the commit recorded on the trace into its sandbox. A clone of a commit SHA fetches the full history and then checks out that commit; a clone of a branch, a tag, or the default branch is shallow (`--depth 1`).
 3. **Reads code and history.** It opens the file and line from the failing span, then uses the GitHub CLI in the sandbox to look at recent commits, merged and open pull requests, and open issues.
 
 The agent gets a token for your workspace's installation each time it needs one, so it can only reach repositories the installation covers. The token reaches git through the environment: it is never written into the clone URL, the command line, or the repository's `.git/config`, and credential helpers and repository hooks are turned off for the clone.
 
 ## Private repositories
 
-Private repositories work the same way as public ones once they are part of the App's installation. Their code is cloned only into the agent's isolated sandbox, which has no access to your production databases, APIs, or infrastructure. A repository you leave out of the installation stays invisible to the agent, even if a trace names it.
+Private repositories work the same way as public ones once they are part of the App's installation. Their code is cloned only into the agent's sandbox, a separate container. The sandbox has outbound network access, which git and the GitHub CLI need, and the agent gets a GitHub token but no credentials for your other systems. A repository you leave out of the installation stays invisible to the agent, even if a trace names it.
 
 ## Requirements
 
