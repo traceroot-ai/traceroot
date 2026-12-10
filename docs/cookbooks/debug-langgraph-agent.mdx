@@ -294,7 +294,7 @@ The finding points at a trace; the cause is in your code. Hand both to the codin
     # The flagged trace with every span's input and output
     traceroot traces get <trace-id> --fields full --json
 
-    # Or the whole trace on disk, including finding.json
+    # Or the whole trace on disk, including finding.json when the trace has a finding
     traceroot traces export <trace-id> --output ./mrr-trace
     ```
   </Tab>
@@ -439,8 +439,5 @@ Detectors skip traces that come from evaluations, so these runs add no findings.
   </Card>
   <Card title="Coding agents" icon="terminal" href="/getting-started/coding-agents">
     Give your coding agent the traceroot CLI, skills and MCP.
-  </Card>
-  <Card title="Evaluate a RAG agent" icon="flask" href="/cookbooks/evaluate-rag-agents">
-    Trace retrieval and score answers against a dataset.
   </Card>
 </CardGroup>
