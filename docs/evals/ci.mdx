@@ -11,8 +11,8 @@ This page sets it up in GitHub Actions for a Python and a TypeScript project, on
 ## What you need
 
 - traceroot-cli 0.11.0 or later. The workflow installs it at a pinned version.
-- traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later, pinned exactly in the project's own dependencies: `traceroot==0.5.3` in `requirements.txt`, or `"@traceroot-ai/traceroot": "0.8.4"` in `package.json` with the lockfile committed. These are the first releases that record what the gate reads: each scorer's policy, the metrics each scorer gave, and the SDK that recorded the run. An older SDK is refused before the evaluation runs.
-- Node 22 for the CLI, and Python 3.12 for a Python project. The workflow below sets up both. A TypeScript project also needs tsx 4.10.4 or later in its own dependencies.
+- traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later. These are the first releases that record what the gate reads: each scorer's policy, the metrics each scorer gave, and the SDK that recorded the run. An older SDK is refused before the evaluation runs. The workflow pins the SDK, and tsx for TypeScript, on top of the project's own dependencies. Pin the same versions in the project, so a baseline recorded on your machine matches CI.
+- Node 20.6 or later for the CLI and the TypeScript runner, and Python 3.12 for a Python project. The workflow below sets up Node 20 and Python 3.12.
 - One evaluation per gated file. A file that runs several evaluations is refused, so each language gets its own job.
 - Checks that give the same result on every run. The gate has no retries, so a check that flips between runs fails pull requests at random. A check whose model can answer differently from one run to the next belongs in a diagnostic evaluation, run without `--gate`.
 
@@ -138,7 +138,7 @@ The baseline is one run of the evaluation, reviewed and committed, that every la
     traceroot evals run evals/routing_eval.py
     ```
 
-    In Python, activate the project's virtual environment first, unless it's beside the evaluation file or at the repository root: `evals run` looks there, then in `$VIRTUAL_ENV`. Add `--upload` to record the run on traceroot too, so the job summary can link to it.
+    In Python, activate the project's virtual environment first, or set `VIRTUAL_ENV` to it, unless it's beside the evaluation file or at the repository root: `evals run` looks there, then in `$VIRTUAL_ENV`. Add `--upload` to record the run on traceroot too, so the job summary can link to it.
 
 2. Read the summary: every case ran, nothing raised, and every check passes. Then read the case file it names, since it's what the gate compares against.
 3. Copy the pair out of `.traceroot/eval/runs/`:
@@ -169,17 +169,23 @@ on:
 permissions:
   contents: read
 
+# Every step runs as `bash --noprofile --norc -eo pipefail`. Without a shell set, a step runs as
+# `bash -e`, without pipefail, and the gate piped through `tee` below would exit with tee's 0, so
+# a failed gate would leave its step green.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    # bash -eo pipefail, so `| tee` keeps the gate's exit code
-    shell: bash
-
 env:
   TRACEROOT_CLI_VERSION: "0.11.0"
+  # The first SDK releases that record what the gate reads in their run files.
+  TRACEROOT_PYTHON_SDK: "0.5.3"
+  TRACEROOT_TYPESCRIPT_SDK: "0.8.4"
+  TSX_VERSION: "4.23.15"
 
 jobs:
   gate:
@@ -199,11 +205,11 @@ jobs:
     env:
       PROJECT: ${{ matrix.project }}
       EVAL_FILE: ${{ matrix.file }}
-      # The reviewed baseline pair, relative to the project: this run file and its .cases.jsonl
+      # The reviewed baseline pair, relative to the project: this run file and its .cases.jsonl.
       BASELINE: evals/baselines/routing.json
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: candidate
           persist-credentials: false
@@ -222,15 +228,15 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
       - name: Check out the base commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.base.outputs.sha }}
           path: base
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version: 20
 
       - if: matrix.language == 'python'
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -240,20 +246,24 @@ jobs:
       - name: Install the traceroot CLI
         run: npm install --global --no-audit --no-fund "traceroot-cli@$TRACEROOT_CLI_VERSION"
 
-      - name: Install the Python project
+      - name: Install the Python project and the pinned traceroot
         if: matrix.language == 'python'
         working-directory: candidate/${{ matrix.project }}
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
-          # evals run looks for a venv beside the evaluation file and at the repository root,
-          # then uses $VIRTUAL_ENV
+          .venv/bin/python -m pip install --quiet --disable-pip-version-check \
+            -r requirements.txt "traceroot==$TRACEROOT_PYTHON_SDK"
+          # The checkout is a git repository, so evals run looks for a venv beside the evaluation
+          # file and at the repository root, then in $VIRTUAL_ENV: name this one.
           echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
 
-      - name: Install the TypeScript project
+      - name: Install the TypeScript project and the pinned @traceroot-ai/traceroot
         if: matrix.language == 'typescript'
         working-directory: candidate/${{ matrix.project }}
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund --ignore-scripts \
+            "@traceroot-ai/traceroot@$TRACEROOT_TYPESCRIPT_SDK" "tsx@$TSX_VERSION"
 
       - name: Choose the baseline pair
         id: baseline
@@ -319,7 +329,8 @@ jobs:
       - name: Keep the run files
         # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
         # no new run, and this step's own error is expected. The files hold every case's input,
-        # output and expected value.
+        # output and expected value: the artifact is visible to whoever can read this repository's
+        # runs.
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -337,9 +348,9 @@ What each part does:
 
 - The workflow checks out the pull request, and separately the base commit it merges into: `pull_request.base.sha`, or `merge_group.base_sha` in a merge queue. An event that names neither fails the job, since there's no reviewed baseline to read.
 - When the pull request's baseline pair is byte for byte the base commit's, the job gates against the base commit's copy. When the pull request adds or replaces the pair, it's gated against its own new pair, and its review approves that pair. The first pull request that adds a baseline works this way. A pull request that deletes the pair fails with exit `4`.
-- The CLI is the released package at the pinned version. The SDKs come from the project's own lockfile or requirements, so CI runs the same versions as your machine.
+- The CLI is the released package at the pinned version. Each project installs its own dependencies, then the pinned SDK. The Python step names its virtual environment through `VIRTUAL_ENV`, since the checkout is a git repository and `evals run` otherwise looks only beside the evaluation file and at the repository root.
 - Every action is pinned to a commit, with its release tag in a comment.
-- The job fails on any exit but `0`. [Exit codes](/evals/cli#exit-codes) lists what each one means.
+- The job fails on any exit but `0`. Every step runs under `bash` with `pipefail`, so piping the gate's output through `tee` can't hide a failing exit code. [Exit codes](/evals/cli#exit-codes) lists what each one means.
 - The workflow never writes a baseline. Replacing one is always a reviewed commit.
 
 Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
