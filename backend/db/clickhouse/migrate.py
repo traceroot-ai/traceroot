@@ -96,6 +96,16 @@ def _goose_candidates(env: dict[str, str] | None = None) -> list[Path]:
     return deduped
 
 
+def _probe_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment a goose candidate is identified with, without credentials.
+
+    Any binary named goose on PATH is run to find out whether it is pressly/goose, so it
+    must not receive the DSN or a password; only the binary chosen to migrate gets them.
+    """
+    merged = {**os.environ, **(env or {})}
+    return {k: v for k, v in merged.items() if k != "GOOSE_DBSTRING" and "PASSWORD" not in k}
+
+
 def is_pressly_goose(executable: str | Path, env: dict[str, str] | None = None) -> bool:
     candidate = Path(executable)
     if not candidate.exists():
@@ -106,7 +116,7 @@ def is_pressly_goose(executable: str | Path, env: dict[str, str] | None = None) 
             [str(candidate), "--help"],
             check=False,
             capture_output=True,
-            env={**os.environ, **(env or {})},
+            env=_probe_env(env),
         )
     except OSError:
         return False

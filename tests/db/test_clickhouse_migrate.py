@@ -128,3 +128,28 @@ def test_goose_command_leaves_the_dbstring_to_the_environment():
 
     assert command == ["goose", "-dir", str(migrate.migrations_dir()), "up"]
     assert not any(fake in arg for arg in command)
+
+
+def test_goose_candidates_are_probed_without_credentials(monkeypatch, tmp_path):
+    """Only the goose that runs the migration gets the DSN; a probed candidate gets none."""
+    candidate = tmp_path / "goose"
+    candidate.write_text("stub", encoding="utf-8")
+    fake = "test-pw-placeholder"
+    monkeypatch.setenv("CLICKHOUSE_PASSWORD", "test-app-pw-placeholder")
+    monkeypatch.setattr(migrate, "_goose_candidates", lambda env=None: [candidate])
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def record(command, **kwargs):
+        calls.append((command, kwargs["env"]))
+        return CompletedProcess(command, 0, stdout="GOOSE_DRIVER\n-dir string", stderr="")
+
+    monkeypatch.setattr(migrate, "_run_command", record)
+
+    migrate.run_goose("up", env=migrate.bootstrap_goose_env(fake, "events"), dbstring_in_env=True)
+
+    (probe, probe_env), (_, run_env) = calls
+    assert probe == [str(candidate), "--help"]
+    assert "GOOSE_DBSTRING" not in probe_env
+    assert not [key for key in probe_env if "PASSWORD" in key]
+    assert probe_env.get("PATH") == run_env.get("PATH")  # everything else is kept
+    assert "GOOSE_DBSTRING" in run_env
