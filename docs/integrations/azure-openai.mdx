@@ -108,7 +108,7 @@ Run your code and confirm the trace arrives:
 
 | Attribute | Description |
 |-----------|-------------|
-| Model | The model name Azure returns in the response, such as `gpt-4o-2024-11-20` |
+| Model | The model name in Azure's response, such as `gpt-4o-2024-11-20` |
 | Messages | Input messages array |
 | Response | Completion content |
 | Tokens | Prompt, completion, and total tokens |
@@ -119,7 +119,7 @@ Your deployment name stays in the span's input, which holds the request body.
 
 ## Deployment names and cost
 
-Azure responses carry the name of the model behind your deployment, and traceroot records that name as the span's model. A deployment called `my-gpt-4o` that runs GPT-4o is recorded as `gpt-4o-2024-11-20` (or whichever version you deployed) and priced as GPT-4o, so you don't need to name deployments after models. In Python this also holds for streamed responses.
+traceroot records the model name in Azure's response as the span's model. Chat completion responses usually name the model behind your deployment: a deployment called `my-gpt-4o` that runs GPT-4o is then recorded as `gpt-4o-2024-11-20` (or whichever version you deployed) and priced as GPT-4o. In Python this also holds for streamed responses. If a response carries only your deployment name, the span keeps that name and has no cost unless the deployment name itself is in the pricing table.
 
 Cost is calculated only for model names in traceroot's pricing table. Names that Azure spells differently from OpenAI, such as `gpt-35-turbo`, have no pricing entry, so those spans have tokens but no cost. See [Cost Tracking](/tracing/cost-tracking).
 
@@ -134,7 +134,7 @@ Cost is calculated only for model names in traceroot's pricing table. Names that
     No. The `AzureOpenAI` client is part of the `openai` SDK and goes through the same code path as `OpenAI`, so `Integration.OPENAI` in Python or `instrumentModules: { openAI: OpenAI }` in TypeScript traces it. Your Azure endpoint, API key and API version stay in your client configuration.
   </Accordion>
   <Accordion title="Why does a span show a model name I didn't use in my code?">
-    Your code sends a deployment name, but Azure answers with the name and version of the model that the deployment runs, such as `gpt-4o-2024-11-20`. traceroot records the answered name, which is what lets it match the call to a price. The deployment name you sent is still visible in the span input.
+    Your code sends a deployment name, and Azure's response usually names the model and version that the deployment runs, such as `gpt-4o-2024-11-20`. traceroot records the name from the response, which is what lets it match the call to a price. The deployment name you sent is still visible in the span input.
   </Accordion>
 </AccordionGroup>
 

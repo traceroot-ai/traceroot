@@ -1,10 +1,10 @@
 ---
 title: Amazon Bedrock tracing and cost tracking
 sidebarTitle: Amazon Bedrock
-description: Trace Amazon Bedrock Converse and InvokeModel calls from boto3 or the AWS SDK for JavaScript, with messages, token counts, latency and cost.
+description: Trace Amazon Bedrock Converse and InvokeModel calls from boto3 or the AWS SDK for JavaScript, with inputs, outputs, token counts, latency and cost.
 ---
 
-Capture every Amazon Bedrock model call made through `boto3` in Python or `@aws-sdk/client-bedrock-runtime` in TypeScript. Each Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream call becomes an LLM span with its messages, token counts and latency.
+Capture every Amazon Bedrock model call made through `boto3` in Python or `@aws-sdk/client-bedrock-runtime` in TypeScript. Each Converse, ConverseStream, InvokeModel and InvokeModelWithResponseStream call becomes an LLM span with its input, output, token counts and latency.
 
 ## Install
 
@@ -100,8 +100,8 @@ Run your code and confirm the trace arrives:
 | Attribute | Description |
 |-----------|-------------|
 | Model | The Bedrock model ID. See [Model IDs and cost](#model-ids-and-cost) for how each SDK records it |
-| Messages | Input messages |
-| Response | Output message and stop reason |
+| Input | Messages for Converse calls; the request body for InvokeModel calls, with messages extracted when the body uses a chat format such as Anthropic's |
+| Output | Output message for Converse calls; the response body for InvokeModel calls; the stop reason |
 | Tokens | Input, output and total tokens from the Bedrock response |
 | Cost | Calculated when the recorded model ID matches traceroot's pricing table |
 | Latency | Request duration |

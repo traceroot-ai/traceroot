@@ -54,7 +54,7 @@ Change `model` to call another provider, for example `anthropic/claude-sonnet-4-
 ### Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `litellm_request` and a child span `raw_gen_ai_request`.
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `litellm_request`. Depending on LiteLLM's content capture settings, it can also have a child span `raw_gen_ai_request`.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ### What gets captured
@@ -72,7 +72,24 @@ LiteLLM also computes a cost of its own and adds it to the span. traceroot doesn
 
 ## LiteLLM Proxy
 
-If your application calls a LiteLLM Proxy, trace the calls on the client side. Point the `openai` SDK at the proxy and enable the OpenAI integration:
+If your application calls a LiteLLM Proxy, trace the calls on the client side. Point the `openai` SDK at the proxy and enable the OpenAI integration.
+
+Install the traceroot SDK and the `openai` client for your language:
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot openai
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
+
+Then create the client:
 
 <Tabs>
   <Tab title="Python">
