@@ -136,7 +136,6 @@ export function buildSignalDigestEmail(params: {
       `<p style="margin: 12px 0 0 0; color: ${C.muted}; font-size: 13px;">${more}</p>`,
     );
   }
-  const safeProject = escapeHtml(params.projectName);
   const footerSentence = `You are receiving this because signal notifications are on for the ${params.projectName} project on traceroot.`;
   const manageUrl = `${APP_BASE_URL}/projects/${encodeURIComponent(params.projectId)}/settings/notifications`;
   text.push(footerSentence, `Manage notifications: ${manageUrl}`);
@@ -164,7 +163,7 @@ ${htmlSections.join("\n")}
       </tr>`,
     buttonLabel: "View signals",
     buttonUrl: `${APP_BASE_URL}/projects/${encodeURIComponent(params.projectId)}/signals`,
-    footerText: `You are receiving this because signal notifications are on for the ${safeProject} project on traceroot. <a href="${escapeHtml(manageUrl)}" style="color: ${C.muted}; text-decoration: underline;">Manage notifications</a>`,
+    footerText: `${escapeHtml(footerSentence)} <a href="${escapeHtml(manageUrl)}" style="color: ${C.muted}; text-decoration: underline;">Manage notifications</a>`,
   });
   return { subject: `[traceroot] ${headline}`, text: text.join("\n"), html };
 }
