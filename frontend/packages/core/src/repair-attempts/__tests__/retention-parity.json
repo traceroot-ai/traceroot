@@ -1,19 +1,66 @@
 {
-  "_comment": "Shared by core/src/repair-attempts/__tests__/rules.test.ts and tests/rest/test_repair_evidence.py: the backend sweep and the web app must agree on when evidence expires and which states the sweep moves to expired.",
-  "retentionDays": [
-    [null, 90],
-    [0, 90],
-    [-5, 90],
-    [1, 1],
-    [7, 7],
-    [20, 20],
-    [29, 29],
-    [30, 30],
-    [89, 89],
-    [90, 90],
-    [91, 90],
-    [120, 90],
-    [3650, 90]
+  "_comment": "Shared by core/src/repair-attempts/__tests__/rules.test.ts, tests/rest/test_repair_evidence.py and the sweep's SQL test: the web app, the backend and the sweep must agree on when evidence expires and which states the sweep moves to expired. expiresAt = min(lastStateChangeAt + 90 days, sourceTraceStartTime + traceTtlDays days), the second only when traceTtlDays > 0.",
+  "expiryVectors": [
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-01T00:00:00.000Z",
+      "traceTtlDays": null,
+      "expiresAt": "2027-03-01T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-01T00:00:00.000Z",
+      "traceTtlDays": 0,
+      "expiresAt": "2027-03-01T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-01T00:00:00.000Z",
+      "traceTtlDays": -3,
+      "expiresAt": "2027-03-01T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-02T00:00:00.000Z",
+      "traceTtlDays": 7,
+      "expiresAt": "2026-11-09T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-10-03T00:00:00.000Z",
+      "traceTtlDays": 60,
+      "expiresAt": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-15T00:00:00.000Z",
+      "traceTtlDays": 120,
+      "expiresAt": "2027-03-01T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-01T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-12-01T00:00:00.000Z",
+      "traceTtlDays": 90,
+      "expiresAt": "2027-03-01T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-05T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-12-01T12:34:56.789Z",
+      "traceTtlDays": 1,
+      "expiresAt": "2026-12-02T12:34:56.789Z"
+    },
+    {
+      "lastStateChangeAt": "2026-11-20T06:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-20T00:00:00.000Z",
+      "traceTtlDays": 30,
+      "expiresAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "lastStateChangeAt": "2026-12-10T00:00:00.000Z",
+      "sourceTraceStartTime": "2026-11-11T00:00:00.000Z",
+      "traceTtlDays": 29,
+      "expiresAt": "2026-12-10T00:00:00.000Z"
+    }
   ],
   "sweepExpiresStates": ["pending", "reproduced", "verified", "awaiting_approval"],
   "evidenceKinds": [

@@ -1756,13 +1756,17 @@ model RepairAttempt {
   input             Json      @db.JsonB
   // SHA-256 (hex) of the canonical input JSON: a repeated create must match it.
   inputSha256       String    @map("input_sha256") @db.VarChar(64)
+  // When the trace being repaired started (traces.trace_start_time). Evidence holds
+  // payloads copied from it, so it expires no later than that trace does under the
+  // project's trace_ttl_days.
+  sourceTraceStartTime DateTime @map("source_trace_start_time") @db.Timestamp(6)
   // See REPAIR_ATTEMPT_STATES; a code in state_reason, never free text.
   state             String    @default("pending") @db.VarChar(32)
   stateReason       String?   @map("state_reason") @db.VarChar(64)
   rowVersion        Int       @default(0) @map("row_version")
   leaseOwner        String?   @map("lease_owner") @db.VarChar(128)
   leaseExpiresAt    DateTime? @map("lease_expires_at") @db.Timestamp(6)
-  // Retention runs from here: evidence expires min(90, trace_ttl_days) days later.
+  // Evidence expires 90 days after this, or with the source trace, whichever is first.
   lastStateChangeAt DateTime  @default(now()) @map("last_state_change_at") @db.Timestamp(6)
   // Set by the retention sweep once the attempt's objects are deleted.
   evidenceExpiredAt DateTime? @map("evidence_expired_at") @db.Timestamp(6)

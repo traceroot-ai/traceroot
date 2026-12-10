@@ -66,20 +66,30 @@ class Seed:
         self.conn.commit()
         return project
 
-    def attempt(self, project: str, state: str = "pending", changed: datetime | None = None) -> str:
+    def attempt(
+        self,
+        project: str,
+        state: str = "pending",
+        changed: datetime | None = None,
+        trace_start: datetime | None = None,
+    ) -> str:
+        """An attempt last changed at ``changed``, copied from a trace started at
+        ``trace_start`` (by default the same instant)."""
         attempt = f"att_{uuid.uuid4().hex[:12]}"
         changed = changed or utc_now()
         with self.conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO repair_attempts (id, project_id, initiator_user_id, idempotency_key, "
-                "input_version, input, input_sha256, state, last_state_change_at, create_time) "
-                "VALUES (%s, %s, 'u1', %s, 1, %s, %s, %s, %s, %s)",
+                "input_version, input, input_sha256, source_trace_start_time, state, "
+                "last_state_change_at, create_time) "
+                "VALUES (%s, %s, 'u1', %s, 1, %s, %s, %s, %s, %s, %s)",
                 (
                     attempt,
                     project,
                     attempt,
                     json.dumps({"version": 1}),
                     "f" * 64,
+                    trace_start or changed,
                     state,
                     changed,
                     changed,
@@ -221,6 +231,19 @@ def test_soft_deleted_project_evidence_is_unreadable_at_once(seed, store):
         with pytest.raises(RepairEvidenceError) as raised:
             call()
         assert raised.value.status == 404
+
+
+def test_evidence_expires_with_the_trace_it_was_copied_from(seed, store):
+    # A case copied 29 days into a trace's life under a 7-day TTL: the trace's copy
+    # is already past the trace's own expiry, however recent the attempt is.
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace(), ttl=7)
+    attempt = seed.attempt(project, changed=now, trace_start=now - timedelta(days=29))
+    with pytest.raises(RepairEvidenceError) as raised:
+        write_evidence(store, s3, project, attempt, "original_case", b"{}\n", None, now)
+    assert raised.value.status == 410
+    assert s3.objects == {}
 
 
 def test_project_retention_below_thirty_days_expires_reads_and_writes(seed, store):
