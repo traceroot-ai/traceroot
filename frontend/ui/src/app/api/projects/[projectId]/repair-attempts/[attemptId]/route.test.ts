@@ -84,11 +84,20 @@ describe("GET /api/projects/[projectId]/repair-attempts/[attemptId]", () => {
     expect(core.getRepairAttempt).not.toHaveBeenCalled();
   });
 
-  it("passes through the project check: soft-deleted or unknown 404, non-member 403", async () => {
-    for (const status of [404, 403]) {
-      auth.requireProjectAccess.mockResolvedValue({ error: { status, data: { error: "no" } } });
-      expect((await call()).status).toBe(status);
-    }
+  it("answers 404 for a soft-deleted or unknown project, from the project check", async () => {
+    // requireProjectAccess looks the project up with deleteTime: null.
+    auth.requireProjectAccess.mockResolvedValue({
+      error: { status: 404, data: { error: "Project not found" } },
+    });
+    expect((await call()).status).toBe(404);
+    expect(core.getRepairAttempt).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 to a non-member, from the project check", async () => {
+    auth.requireProjectAccess.mockResolvedValue({
+      error: { status: 403, data: { error: "Not a member of this workspace" } },
+    });
+    expect((await call()).status).toBe(403);
     expect(core.getRepairAttempt).not.toHaveBeenCalled();
   });
 
@@ -104,11 +113,18 @@ describe("GET /api/projects/[projectId]/repair-attempts/[attemptId]", () => {
     expect((await call()).status).toBe(200);
   });
 
-  it("answers 404 for an attempt of another project or none at all", async () => {
+  it("answers 404 for another project's attempt: the read is scoped to the URL's project", async () => {
+    // getRepairAttempt filters on projectId and the project's deleteTime, so an
+    // attempt id from another project reads as missing (covered on Postgres in
+    // core's repair-attempts.db.test.ts).
     core.getRepairAttempt.mockResolvedValue(null);
-    const res = await call("att_other");
+    const res = await call("att_of_proj_2");
     expect(res.status).toBe(404);
     expect(res.data).toEqual({ error: "Repair attempt not found" });
+    expect(core.getRepairAttempt).toHaveBeenCalledWith(core.prisma, {
+      projectId: "proj-1",
+      attemptId: "att_of_proj_2",
+    });
   });
 
   it.each([".", "..", "a/b", "a".repeat(129), "has space"])(
