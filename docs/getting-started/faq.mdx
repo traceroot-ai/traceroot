@@ -39,7 +39,7 @@ Short answers to the questions developers ask most often, with links to the page
 
 <AccordionGroup>
   <Accordion title="How much does traceroot cost?">
-    traceroot Cloud has a Free plan with 50k events and 2 seats, Starter at $30 per month with 150k events and $4 per additional 50k, Pro at $200 per month, and custom Enterprise plans. Every plan can use your own model keys. [Pricing and limits](/getting-started/pricing-and-limits) explains each billable unit and quota, and [traceroot.ai/pricing](https://traceroot.ai/pricing) has the current prices.
+    traceroot Cloud has a Free plan with 50k events per month and 2 seats, Starter at $30 per month with 150k events and $4 per additional 50k, Pro at $200 per month, and custom Enterprise plans. Every plan can use your own model keys. [Pricing and limits](/getting-started/pricing-and-limits) explains each billable unit and quota, and [traceroot.ai/pricing](https://traceroot.ai/pricing) has the current prices.
   </Accordion>
   <Accordion title="What counts as an event?">
     An event is one trace or one span stored in a project, so a trace with 20 spans counts as 21 events. Traces and spans that traceroot writes in your project when it runs detector scans and agent analyses count too, and the billing tab shows them as **Platform events**. Chat, RCA, detector and loop runs are counted separately. See [Pricing and limits](/getting-started/pricing-and-limits#billable-units).
@@ -48,7 +48,7 @@ Short answers to the questions developers ask most often, with links to the page
     Yes. Run `make prod` to start the full stack with Docker Compose, or deploy to Kubernetes with the [traceroot-k8s](https://github.com/traceroot-ai/traceroot-k8s) Helm chart. On AWS, the [traceroot-terraform-aws](https://github.com/traceroot-ai/traceroot-terraform-aws) module provisions the infrastructure and installs the chart. Self-hosted deployments with billing off have no quotas or seat limits. See [Self-Hosting](/developer/self-hosting).
   </Accordion>
   <Accordion title="What is traceroot's license?">
-    Code in the traceroot repository is under Apache-2.0, except directories named `ee`, which are under the traceroot Enterprise License. The `ee` code includes the traceroot Agent service, Signals and billing, and needs an Enterprise license key for production use. The SDKs and the CLI are under Apache-2.0. See [License](/developer/open-source-license) for the full split and FAQ.
+    Code in the traceroot repository is under Apache-2.0, except directories named `ee`, which are under the traceroot Enterprise License. The Enterprise License says code in `ee` directories may be used in production only with a valid Enterprise Edition license key. The SDKs and the CLI are under Apache-2.0. See [License](/developer/open-source-license) for the full split and FAQ.
   </Accordion>
 </AccordionGroup>
 
