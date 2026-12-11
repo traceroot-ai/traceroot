@@ -497,6 +497,11 @@ class SqlRequest(BaseModel):
         strict=True,
         description="Rows to return, clamped down to the server ceiling",
     )
+    start_after: datetime | None = Field(
+        default=None,
+        description="Earliest start time the query may read, applied to every table it "
+        "references. A start bound only; the plan's retention cutoff still applies",
+    )
 
 
 class SqlColumn(BaseModel):
