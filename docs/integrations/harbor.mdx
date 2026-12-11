@@ -76,12 +76,12 @@ codex                        # AGENT span — one per trial, named after the age
 <Tabs>
   <Tab title="Pi">
     <Frame caption="Pi trace with model calls and tool steps">
-      <img src="/images/harbor-pi-trace.jpg" alt="Pi trace tree with model calls and the write and read tools" />
+      <img src="/images/harbor_trace_pi_v1.jpg" alt="Pi trace tree with model calls and the write and read tools" />
     </Frame>
   </Tab>
   <Tab title="OpenCode">
     <Frame caption="OpenCode trace with model calls and tool steps">
-      <img src="/images/harbor-opencode-trace.jpg" alt="OpenCode trace tree with model calls and the apply_patch and read tools" />
+      <img src="/images/harbor_trace_opencode_v1.jpg" alt="OpenCode trace tree with model calls and the apply_patch and read tools" />
     </Frame>
   </Tab>
 </Tabs>
@@ -92,9 +92,8 @@ A trial without a trajectory file still gets a root span, which says that no tra
 
 An agent that Harbor doesn't ship can still be imported:
 
-1. Write it as a [Harbor custom agent](https://docs.harborframework.com/agents/custom-agents) and pass its import path to `-a`, for example `-a my_package.harbor_agent:MyAgent`.
+1. Write it as a [Harbor custom agent](https://docs.harborframework.com/agents/custom-agents) and pass its import path to `-a` in either command above, for example `-a my_package.harbor_agent:MyAgent`.
 2. Have it write an [ATIF trajectory](https://docs.harborframework.com/agents/atif) to `self.logs_dir / "trajectory.json"`. Harbor saves it as `agent/trajectory.json` in each trial directory.
-3. Run with `--plugin traceroot`, or import the saved job with `traceroot-harbor import <job-dir>`.
 
 ## Verify
 
@@ -103,7 +102,7 @@ Run one job and confirm it arrives:
 2. **Via the CLI**: Run `traceroot evals list` to list your evaluations from the terminal (see [Evals CLI](/evals/cli)), and `traceroot-harbor verify <job-dir>` to check the import against the saved job.
 
 <Frame caption="Pi and OpenCode runs in Evaluations">
-  <img src="/images/harbor-evaluations.jpg" alt="Evaluations list with imported Pi and OpenCode runs" />
+  <img src="/images/harbor_evaluations_v1.jpg" alt="Evaluations list with imported Pi and OpenCode runs" />
 </Frame>
 
 ## What gets captured
@@ -129,6 +128,7 @@ Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor rec
 - The plugin keeps Harbor from exiting until the upload is confirmed, which can take a few minutes.
 - Each import replaces the dataset's task list with that job's tasks.
 - Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
+- Tool calls have no duration of their own; a model call's duration runs until the next step, so it includes the tools it called.
 - Size limits, exit codes and resuming an import are covered in the repo's [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) and [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes).
 
 ## Run the example
