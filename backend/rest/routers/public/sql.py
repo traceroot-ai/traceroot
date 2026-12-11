@@ -16,6 +16,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, MutableMapping
+from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -29,7 +30,7 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.retention import get_retention_cutoff
+from rest.retention import _to_naive_utc, get_retention_cutoff
 from rest.routers.public.deps import DualStampedAuth
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public import (
@@ -206,6 +207,97 @@ class _QueryGate:
 
 _gate = _QueryGate(_MAX_CONCURRENT_QUERIES, _MAX_CONCURRENT_QUERIES_PER_PROJECT)
 
+
+def _read_floor(billing_plan: str, start_after: datetime | None) -> datetime | None:
+    """The later of the plan's retention cutoff and the caller's start bound, naive UTC."""
+    bounds = [
+        _to_naive_utc(bound)
+        for bound in (get_retention_cutoff(billing_plan), start_after)
+        if bound is not None
+    ]
+    return max(bounds, default=None)
+
+
+async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> SqlResponse:
+    """Run one query for a project through the shared gate; the public and internal routes' body.
+
+    Raises:
+        HTTPException: 400 when the query breaks the read-only contract or asks
+            for more than the server allows, 429 when no query slot is free,
+            500 when execution fails for a reason the caller cannot act on.
+    """
+    if not _gate.try_claim(project_id):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=_BUSY,
+            headers={"Retry-After": "1"},
+        )
+    try:
+        service = SqlQueryService()
+        # Lists clamp start_after silently to the plan's retention cutoff. The SQL
+        # route does the equivalent by flooring every view call's start bound at
+        # the later of that cutoff and the caller's start_after, so a query
+        # reaching before it simply sees no older rows.
+        retention_floor = _read_floor(billing_plan, body.start_after)
+        # Offloaded to a worker thread. The ClickHouse driver is synchronous, and a
+        # blocking call made directly inside an async handler runs on the event loop
+        # itself: one query held for the full execution cap would stall every other
+        # request this worker is serving, including requests that have nothing to do
+        # with SQL. The thread comes from the gate's own lane rather than the pool
+        # shared with other handlers, for the reason given on _QueryGate.
+        result = await anyio.to_thread.run_sync(
+            partial(
+                service.run,
+                body.query,
+                project_id,
+                parameters=body.parameters,
+                max_rows=body.max_rows,
+                retention_floor=retention_floor,
+            ),
+            limiter=_gate.limiter,
+        )
+    except SqlValidationError as exc:
+        # Validation messages are written to be safe to return: they never echo
+        # the SQL, the project, or an internal view name.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except SqlExecutionError as exc:
+        if exc.is_client_error:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_GENERIC_FAILURE
+        ) from exc
+    except Exception as exc:
+        # Nothing else should reach here. If it does, the caller learns nothing
+        # from it, and the detail goes to the log instead.
+        logger.exception("unexpected failure running sql")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_GENERIC_FAILURE
+        ) from exc
+    finally:
+        _gate.release(project_id)
+
+    return SqlResponse(
+        columns=[SqlColumn(name=c.name, type=c.type) for c in result.columns],
+        rows=result.rows,
+        row_count=result.row_count,
+        truncated=result.truncated,
+        elapsed_ms=result.elapsed_ms,
+    )
+
+
+def sql_schema() -> SqlSchemaResponse:
+    """The curated tables and columns a query may reference."""
+    return SqlSchemaResponse(
+        tables=[
+            SqlSchemaTable(
+                name=table.name,
+                columns=[SqlSchemaColumn(name=c.name, type=c.type) for c in table.columns],
+            )
+            for table in PUBLIC_TABLES.values()
+        ]
+    )
+
+
 #: Errors both operations share. Declared so the published contract matches what
 #: the routes actually return: the CLI generates its client from this spec, so an
 #: undocumented status is an error shape a generated client has no type for. The
@@ -256,8 +348,9 @@ async def run_sql(
     Args:
         auth (DualStampedAuth): Resolved credential context. Its ``project_id``
             is the only project this query can ever see.
-        body (SqlRequest): The query, optional parameter values, and an optional
-            row cap that the service clamps down to the server ceiling.
+        body (SqlRequest): The query, optional parameter values, an optional
+            row cap that the service clamps down to the server ceiling, and an
+            optional start bound.
 
     Returns:
         SqlResponse: Columns, rows, and whether more rows matched than were
@@ -268,62 +361,7 @@ async def run_sql(
             for more than the server allows, 429 when no query slot is free,
             500 when execution fails for a reason the caller cannot act on.
     """
-    if not _gate.try_claim(auth.project_id):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=_BUSY,
-            headers={"Retry-After": "1"},
-        )
-    try:
-        service = SqlQueryService()
-        # Lists clamp start_after silently to the plan's retention cutoff. The SQL
-        # route does the equivalent by flooring every view call's start bound at
-        # that cutoff, so a query reaching before it simply sees no older rows.
-        retention_floor = get_retention_cutoff(auth.billing_plan)
-        # Offloaded to a worker thread. The ClickHouse driver is synchronous, and a
-        # blocking call made directly inside an async handler runs on the event loop
-        # itself: one query held for the full execution cap would stall every other
-        # request this worker is serving, including requests that have nothing to do
-        # with SQL. The thread comes from the gate's own lane rather than the pool
-        # shared with other handlers, for the reason given on _QueryGate.
-        result = await anyio.to_thread.run_sync(
-            partial(
-                service.run,
-                body.query,
-                auth.project_id,
-                parameters=body.parameters,
-                max_rows=body.max_rows,
-                retention_floor=retention_floor,
-            ),
-            limiter=_gate.limiter,
-        )
-    except SqlValidationError as exc:
-        # Validation messages are written to be safe to return: they never echo
-        # the SQL, the project, or an internal view name.
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except SqlExecutionError as exc:
-        if exc.is_client_error:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_GENERIC_FAILURE
-        ) from exc
-    except Exception as exc:
-        # Nothing else should reach here. If it does, the caller learns nothing
-        # from it, and the detail goes to the log instead.
-        logger.exception("unexpected failure running public sql")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_GENERIC_FAILURE
-        ) from exc
-    finally:
-        _gate.release(auth.project_id)
-
-    return SqlResponse(
-        columns=[SqlColumn(name=c.name, type=c.type) for c in result.columns],
-        rows=result.rows,
-        row_count=result.row_count,
-        truncated=result.truncated,
-        elapsed_ms=result.elapsed_ms,
-    )
+    return await execute_sql(auth.project_id, auth.billing_plan, body)
 
 
 @router.get(
@@ -345,12 +383,4 @@ async def get_sql_schema(
     Read from the same contract the validator and the rewriter derive from, so
     what this advertises and what a query may reference cannot drift apart.
     """
-    return SqlSchemaResponse(
-        tables=[
-            SqlSchemaTable(
-                name=table.name,
-                columns=[SqlSchemaColumn(name=c.name, type=c.type) for c in table.columns],
-            )
-            for table in PUBLIC_TABLES.values()
-        ]
-    )
+    return sql_schema()
