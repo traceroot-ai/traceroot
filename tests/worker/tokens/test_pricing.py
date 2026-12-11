@@ -2009,6 +2009,16 @@ class TestBedrockRegionalPremium:
         assert price is not None
         assert price["input"] == pytest.approx(3.3e-6)
 
+    def test_a_cleared_premium_of_zero_stays_on_the_card(self):
+        from worker.tokens.pricing import _rates_for
+
+        card = {"input": 3e-6, "output": 1.5e-5}
+        priced = _rates_for(
+            {"prices": card, "regional_premium": 0},
+            "us.anthropic.claude-sonnet-4-6",
+        )
+        assert priced["input"] == card["input"]
+
     def test_catalogue_region_prefixes_match_the_premium_constant(self):
         # A prefix in a pattern that the constant does not list is billed at
         # the global rate and nothing fails. global. is in the patterns and

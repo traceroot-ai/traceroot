@@ -97,7 +97,8 @@ function scaleRate(rate: number | null, premium: number): number | null {
 
 function ratesFor(modelId: string, model: CachedModel): ModelPricing {
   const premium = model.regionalPremium;
-  if (premium == null || !REGIONAL_PROFILE.test(modelId)) return model.prices;
+  // 0 is unset, matching Python's `if not premium`. A cleared column must not price at $0.
+  if (!premium || !REGIONAL_PROFILE.test(modelId)) return model.prices;
   return {
     input: model.prices.input * premium,
     output: model.prices.output * premium,

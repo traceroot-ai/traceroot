@@ -225,6 +225,13 @@ describe("getModelPricing — Bedrock regional premium", () => {
     expect(regional?.cacheWrite).toBeCloseTo(0.000004125, 12);
     expect(regional?.cacheWrite1h).toBeCloseTo(0.0000066, 12);
   });
+
+  it("treats a cleared premium of 0 as the base rate", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([{ ...row, regionalPremium: 0 }]);
+    const regional = await lookup("jp.anthropic.claude-sonnet-4-6");
+    expect(regional?.input).toBeCloseTo(0.000003, 12);
+    expect(regional?.output).toBeCloseTo(0.000015, 12);
+  });
 });
 
 describe("regional prefix list", () => {
