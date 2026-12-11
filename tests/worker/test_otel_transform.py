@@ -142,6 +142,9 @@ class TestNanosToDatetime:
         assert len(spans) == 1
         assert transform_otel_to_clickhouse({"resourceSpans": None}, "proj-1") == ([], [])
         assert attributes_to_dict(None) == {}
+        assert attributes_to_dict([{"key": "missing", "value": None}]) == {"missing": None}
+        assert extract_attribute_value({"arrayValue": {"values": None}}) == []
+        assert extract_attribute_value({"kvlistValue": {"values": None}}) == {}
 
 
 # ── extract_attribute_value ─────────────────────────────────────────────
