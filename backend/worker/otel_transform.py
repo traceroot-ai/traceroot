@@ -562,7 +562,10 @@ def nanos_to_datetime(nanos: int | str | None) -> datetime | None:
     Returns:
         datetime object, or None if input is None/empty or invalid/out-of-range
     """
-    if nanos is None or isinstance(nanos, bool):
+    if nanos is None:
+        return None
+    if isinstance(nanos, bool):
+        logger.warning("Invalid OTEL timestamp %r; ignoring boolean input", nanos)
         return None
     # MessageToDict converts large ints to strings to preserve precision
     if isinstance(nanos, str) and not nanos.strip():
