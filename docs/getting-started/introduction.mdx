@@ -1,10 +1,10 @@
 ---
-title: AI Agent Observability & Debugging Docs
+title: Open-Source AI Agent Improvement Platform Docs
 sidebarTitle: Introduction
 description: Open-source AI agent observability with OpenTelemetry. Trace LLM and tool calls, investigate failures with Signals, and verify fixes with evaluations.
 ---
 
-traceroot is an open-source observability and debugging platform for AI agents. The Python and TypeScript SDKs record instrumented LLM calls, tool calls and agent steps as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) review recent traces on a schedule and record recurring problems that no detector covers. Problems from both are grouped into Signals, detector signals get a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
+traceroot is the open-source platform that continuously improves your AI agents. The Python and TypeScript SDKs record instrumented LLM calls, tool calls and agent steps as OpenTelemetry traces. Detectors judge production traces with an LLM and flag the ones that failed, including runs that returned `200 OK` with a wrong answer. [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) review recent traces on a schedule and record recurring problems that no detector covers. Problems from both are grouped into Signals, detector signals get a root cause analysis, and your coding agent fixes them with the evidence from the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started). Offline evaluations confirm the fix before you release it.
 
 Use [traceroot Cloud](https://app.traceroot.ai) or [self-host](/developer/self-hosting) it with Docker Compose or Helm.
 
