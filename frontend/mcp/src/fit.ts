@@ -73,7 +73,8 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   };
 
   let cap = Math.max(options.maxValueChars ?? DEFAULT_MAX_VALUE_CHARS, MIN_VALUE_CHARS);
-  root = capStrings(root, cap);
+  const originals: CutOriginals = new Map();
+  root = capStrings(root, cap, originals);
   // Each round either drops array items or halves the cap, so it terminates;
   // the bound is a guard, not the expected exit.
   for (let round = 0; round < 200; round++) {
@@ -92,7 +93,7 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
     }
     if (cap > MIN_VALUE_CHARS) {
       cap = Math.max(Math.floor(cap / 2), MIN_VALUE_CHARS);
-      root = capStrings(root, cap);
+      root = capStrings(root, cap, originals);
       continue;
     }
     break;
@@ -115,23 +116,34 @@ function isObject(value: unknown): value is { [key: string]: Json } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Cut every string longer than `cap`, keys untouched. */
-function capStrings(value: Json, cap: number): Json {
+/** Each string `capStrings` produced, mapped to the string it was cut from. */
+type CutOriginals = Map<string, string>;
+
+/**
+ * Cut every string longer than `cap`, keys untouched.
+ *
+ * When the cap halves, a string cut earlier is cut again from its original,
+ * found in `originals`, so the marker counts every character that went rather
+ * than only those cut from the shorter string the previous round left.
+ */
+function capStrings(value: Json, cap: number, originals: CutOriginals): Json {
   if (typeof value === "string") {
-    if (value.length <= cap) return value;
+    const source = originals.get(value) ?? value;
+    if (source.length <= cap) return value;
     // Never end on the first half of a surrogate pair: a lone surrogate is not
     // valid UTF-16 text, and strict clients refuse it.
-    const end = /[\uD800-\uDBFF]/.test(value[cap - 1] ?? "") ? cap - 1 : cap;
-    const kept = value.slice(0, end);
-    return `${kept}…[truncated ${value.length - end} chars]`;
+    const end = /[\uD800-\uDBFF]/.test(source[cap - 1] ?? "") ? cap - 1 : cap;
+    const cut = `${source.slice(0, end)}…[truncated ${source.length - end} chars]`;
+    originals.set(cut, source);
+    return cut;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => capStrings(item, cap));
+    return value.map((item) => capStrings(item, cap, originals));
   }
   if (isObject(value)) {
     const out: { [key: string]: Json } = {};
     for (const [key, item] of Object.entries(value)) {
-      out[key] = capStrings(item, cap);
+      out[key] = capStrings(item, cap, originals);
     }
     return out;
   }

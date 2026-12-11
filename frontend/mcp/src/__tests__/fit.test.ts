@@ -64,7 +64,22 @@ describe("fitToBudget", () => {
     expect(fitted.text.length).toBeLessThanOrEqual(4_000);
     const parsed = JSON.parse(fitted.text);
     for (const key of ["a", "b", "c"]) {
-      expect(parsed[key]).toMatch(/^[abc]+…\[truncated \d+ chars\]$/);
+      const [, kept, count] = /^([abc]+)…\[truncated (\d+) chars\]$/.exec(parsed[key])!;
+      // Counted against the original 9,000, not the string an earlier round left.
+      expect(kept!.length + Number(count)).toBe(9_000);
+    }
+  });
+
+  it("counts every character that went when a string is cut in two rounds", () => {
+    const value = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [`field_${i}`, "x".repeat(20_000)]),
+    );
+    const fitted = fitToBudget(value, 80_000, { hint });
+    expect(fitted.text.length).toBeLessThanOrEqual(80_000);
+    const parsed = JSON.parse(fitted.text);
+    for (let i = 0; i < 12; i++) {
+      // The first cap (10,000) leaves 120,000 characters, so it halves to 5,000.
+      expect(parsed[`field_${i}`]).toBe("x".repeat(5_000) + "…[truncated 15000 chars]");
     }
   });
 
