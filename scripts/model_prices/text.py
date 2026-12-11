@@ -225,7 +225,9 @@ def _tokens(count: float | None) -> str:
     "none" for a count a row leaves out."""
     if count is None:
         return "none"
-    return f"{count / 1000:g}K" if count % 1000 == 0 else f"{count:,g}"
+    if count % 1000 == 0:
+        return f"{int(count) // 1000:,}K"
+    return f"{int(count):,}" if float(count).is_integer() else f"{count:,}"
 
 
 def _catalog_amount(item: dict, amount: Callable[[float | None], str] = _amount) -> str:

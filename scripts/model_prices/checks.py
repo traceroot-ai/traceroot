@@ -491,7 +491,7 @@ def _long_context_problems(row: dict) -> list[str]:
         return ["longContext has no prices object"]
     found = []
     threshold = card["thresholdTokens"]
-    if threshold is None or threshold <= 0 or not threshold.is_integer():
+    if threshold is None or threshold <= 0 or not float(threshold).is_integer():
         found.append("longContext thresholdTokens is not a whole number above 0")
     for field, rate in card["prices"].items():
         label = FIELD_LABELS[field]

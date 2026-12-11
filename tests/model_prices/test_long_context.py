@@ -8,7 +8,7 @@ from scripts.model_prices.catalogs import index_litellm, index_modelsdev
 from scripts.model_prices.checks import find_row_problems
 from scripts.model_prices.page import build_html
 from scripts.model_prices.slack import build_payload
-from scripts.model_prices.text import format_report
+from scripts.model_prices.text import _tokens, format_report
 from tests.model_prices.samples import (
     DATE,
     LITELLM_FILLER,
@@ -334,3 +334,36 @@ def test_a_long_context_row_problem_explains_the_change_and_lists_the_row_as_one
         "fixes": [],
         "adds": ["gpt-r: longContext has no prices object", "gpt-r long-context rate"],
     }
+
+
+def test_a_long_rate_the_card_leaves_out_shows_what_is_billed_instead():
+    # With no long cache read rate the worker bills the row's own, 0.20, above 272K.
+    report = report_for([gpt(272_000, cacheRead=None)], LITELLM, MODELSDEV)
+
+    assert "\n• gpt-r: cache read none (billed 0.20) → 0.40\n" in format_report(report)
+    assert _block_text(build_payload(report)["blocks"][1]).endswith(
+        "e.g. `gpt-r` cache read none (billed 0.20) → 0.40"
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "shown"),
+    [
+        (272_000, "272K"),
+        (272_000.0, "272K"),
+        (1_000_000, "1,000K"),
+        (272_001, "272,001"),
+        (1_048_576, "1,048,576"),
+    ],
+)
+def test_a_threshold_shows_in_thousands_only_when_it_is_a_whole_number_of_them(count, shown):
+    assert _tokens(count) == shown
+
+
+def test_a_whole_number_threshold_written_as_a_float_is_a_whole_number():
+    report = report_for([gpt(200_000.0, input=5e-6)], LITELLM, MODELSDEV)
+    threshold = next(i for i in report["long_context"] if i.get("field") == "thresholdTokens")
+
+    assert threshold["ours"] == 200_000
+    assert isinstance(threshold["ours"], int)
+    assert find_row_problems([gpt(272_000.0)]) == []
