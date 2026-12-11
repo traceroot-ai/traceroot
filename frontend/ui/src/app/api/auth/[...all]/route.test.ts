@@ -94,3 +94,15 @@ it("does not mask non-outage errors on /oauth2/token as 503", async () => {
     POST(new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" })),
   ).rejects.toThrow("unexpected failure");
 });
+
+it("does not treat PrismaClientInitializationError P1000 (bad credentials) as a retryable 503", async () => {
+  mocks.session.mockResolvedValue(null);
+  const authError = Object.assign(new Error("Authentication failed"), {
+    name: "PrismaClientInitializationError",
+    errorCode: "P1000",
+  });
+  mocks.post.mockRejectedValue(authError);
+  await expect(
+    POST(new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" })),
+  ).rejects.toThrow("Authentication failed");
+});

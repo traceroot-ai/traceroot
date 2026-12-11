@@ -77,7 +77,12 @@ function isDatabaseOutageError(error: unknown, depth = 0): boolean {
   if (!error || typeof error !== "object" || depth > 3) return false;
   const err = error as { code?: unknown; name?: unknown; cause?: unknown };
   if (typeof err.code === "string" && DB_OUTAGE_CODES.has(err.code)) return true;
-  if (err.name === "PrismaClientInitializationError") return true;
+  if (
+    err.name === "PrismaClientInitializationError" &&
+    DB_OUTAGE_CODES.has(String((err as { errorCode?: unknown }).errorCode))
+  ) {
+    return true;
+  }
   return isDatabaseOutageError(err.cause, depth + 1);
 }
 
@@ -108,6 +113,7 @@ async function handle(request: NextRequest) {
     return await (request.method === "GET" ? handlers.GET(request) : handlers.POST(request));
   } catch (error) {
     if (path === "/oauth2/token" && isDatabaseOutageError(error)) {
+      console.error("[oauth] token endpoint database outage:", error);
       return Response.json(
         {
           error: "temporarily_unavailable",
