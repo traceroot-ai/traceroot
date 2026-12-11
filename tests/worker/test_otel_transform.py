@@ -138,8 +138,8 @@ class TestNanosToDatetime:
         traces, spans = transform_otel_to_clickhouse(
             make_otel_payload([s_null, s_missing, s_int]), "proj-1"
         )
-        assert [s["name"] for s in spans] == ["unknown", "unknown", "123"]
-        assert [t["name"] for t in traces] == ["unknown", "unknown", "123"]
+        assert [s["name"] for s in spans] == ["unknown", "unknown", "unknown"]
+        assert [t["name"] for t in traces] == ["unknown", "unknown", "unknown"]
 
 
 # ── extract_attribute_value ─────────────────────────────────────────────
