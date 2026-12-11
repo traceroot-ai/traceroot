@@ -3,6 +3,7 @@ import { LOOP_LIMITS } from "@traceroot/core/loops";
 import {
   DEFAULT_LOOP_RUN_CONCURRENCY,
   DEFAULT_LOOP_TICK_CRON,
+  isFirstLookSchedulerEnabled,
   isLoopSchedulerEnabled,
   loopRunConcurrency,
   loopRunTimeoutMs,
@@ -20,6 +21,17 @@ describe("isLoopSchedulerEnabled", () => {
     expect(isLoopSchedulerEnabled("false")).toBe(false);
     expect(isLoopSchedulerEnabled("TRUE")).toBe(true);
     expect(isLoopSchedulerEnabled("1")).toBe(true);
+  });
+});
+
+describe("isFirstLookSchedulerEnabled", () => {
+  it("is enabled by default unless explicitly disabled", () => {
+    expect(isFirstLookSchedulerEnabled(undefined)).toBe(true);
+    expect(isFirstLookSchedulerEnabled("")).toBe(true);
+    expect(isFirstLookSchedulerEnabled("   ")).toBe(true);
+    expect(isFirstLookSchedulerEnabled("false")).toBe(false);
+    expect(isFirstLookSchedulerEnabled("true")).toBe(true);
+    expect(isFirstLookSchedulerEnabled("1")).toBe(true);
   });
 });
 
