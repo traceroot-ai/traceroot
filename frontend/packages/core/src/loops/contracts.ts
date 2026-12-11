@@ -124,6 +124,9 @@ export const LOOP_INSTRUCTIONS_REQUIRED =
 /** Why a create or rename is refused: another Loop has the name. The form shows it under Name. */
 export const LOOP_NAME_TAKEN = "A loop with this name already exists";
 
+/** A write route's 409 when its re-read finds the Loop gone after the write. */
+export const LOOP_DELETED_MID_WRITE = "Loop was deleted while it was being written";
+
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";
 export const LOOP_RUN_PAUSED = "Resume this loop to run it.";
@@ -155,6 +158,12 @@ export type UpdateLoopInput = z.input<typeof updateLoopSchema>;
 export const loopStatusActionSchema = z.object({
   action: z.enum(["pause", "resume"], 'action must be "pause" or "resume"'),
 });
+
+// "paused_by_system" is the scheduler's verdict, not something a caller sets.
+const LOOP_STATUS_ACTIONS = { active: "resume", paused: "pause" } as const;
+export const loopStatusToActionSchema = z
+  .enum(["active", "paused"], 'status must be "active" or "paused"')
+  .transform((status) => LOOP_STATUS_ACTIONS[status]);
 
 // ---------------------------------------------------------------------------
 // Findings: agent service → worker → signals round

@@ -172,10 +172,11 @@ export const SEAT_LIMITS: Record<PlanType, number> = {
 // =============================================================================
 // DATA RETENTION
 // =============================================================================
-// Query-access window per plan, in days. null = unlimited. Data is never
-// deleted — retention only restricts how far back a query may reach. This is
-// the single source of truth for the numbers; the backend gate mirrors them in
-// backend/rest/retention.py (Python cannot import this module).
+// Query-access window per plan, in days. null = unlimited. Plans never delete
+// data; retention only restricts how far back a query may reach. A project's
+// trace_ttl_days is what deletes old traces (backend/rest/services/trace_ttl.py).
+// This is the single source of truth for the numbers; the backend gate mirrors
+// them in backend/rest/retention.py (Python cannot import this module).
 export const RETENTION_DAYS: Record<PlanType, number | null> = {
   [PlanType.FREE]: 15,
   [PlanType.STARTER]: 30,

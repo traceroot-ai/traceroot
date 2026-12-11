@@ -17,7 +17,8 @@ const { tx, root, listWorkspaceModels, billing } = vi.hoisted(() => ({
   billing: { enabled: true },
 }));
 vi.mock("@traceroot/core", async (importOriginal) => {
-  const { detectorModelProblem } = await importOriginal<typeof import("@traceroot/core")>();
+  const { detectorModelProblem, LOOP_MODEL_FIELDS } =
+    await importOriginal<typeof import("@traceroot/core")>();
   return {
     prisma: {
       $transaction: (fn: (t: unknown) => unknown) => fn(tx),
@@ -33,6 +34,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     isLoopRunBlocked: (plan: string, runsUsed: number) =>
       billing.enabled && plan === "free" && runsUsed >= 30,
     detectorModelProblem,
+    LOOP_MODEL_FIELDS,
     listWorkspaceModels,
   };
 });
@@ -234,7 +236,11 @@ describe("createLoop", () => {
       ...base,
       body: { ...newLoop, source: "byok", provider: "gone", model: "m" },
     });
-    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(result).toMatchObject({
+      ok: false,
+      status: 400,
+      error: expect.stringMatching(/^provider "gone" is not an enabled model provider/),
+    });
     expect(listWorkspaceModels).toHaveBeenCalledWith("w1", { db: tx });
     expect(tx.loop.create).not.toHaveBeenCalled();
   });
@@ -354,7 +360,7 @@ describe("updateLoop", () => {
     ).toMatchObject({
       ok: false,
       status: 400,
-      error: expect.stringContaining("not a system model"),
+      error: expect.stringMatching(/^model "m" is not a system model/),
     });
     expect(tx.loop.update).not.toHaveBeenCalled();
   });

@@ -12,7 +12,9 @@ find out whether it is privileged. Reporting it to the key's own holder disclose
 nothing they could not already establish that way.
 
 ``/check`` is the MCP server's credential probe: it takes every credential the
-tools take and answers only whether the backend accepts it.
+tools take, answers whether the backend accepts it, and names its holder (the
+person's name and email, looked up on this call only, or the API key's name) and
+its project (name and UI link).
 """
 
 from typing import Literal
@@ -27,8 +29,10 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
+from rest.routers.public.auth_core import post_internal_auth
 from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
 from rest.schemas.public import WhoamiResponse
+from rest.url_utils import build_project_url
 from shared.config import settings
 
 router = APIRouter(prefix="/public/whoami", tags=["Whoami"])
@@ -65,11 +69,31 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
     )
 
 
+class CredentialIdentity(BaseModel):
+    """Who holds an accepted credential, as far as the backend knows; unknowns are null.
+
+    A person (``user``/``oauth``) is named by ``user_id``/``name``/``email``; an
+    API key, which records no creator, only by ``api_key_name``.
+    """
+
+    user_id: str | None
+    name: str | None
+    email: str | None
+    api_key_name: str | None
+
+
 class CredentialCheckResponse(BaseModel):
-    """An accepted credential's class and the project it resolved to."""
+    """An accepted credential's class, the project it resolved to and its holder.
+
+    ``project_name`` is null when the backend could not learn it; ``project_url``
+    is the project's page in the app, for a person to open.
+    """
 
     kind: Literal["api_key", "user", "oauth"]
     project_id: str
+    project_name: str | None
+    project_url: str
+    identity: CredentialIdentity
 
 
 # Not in the public spec: a contract with the MCP server, not a tool.
@@ -80,12 +104,15 @@ class CredentialCheckResponse(BaseModel):
 async def check_credential(
     request: Request, response: Response, auth: DualStampedAuth
 ) -> CredentialCheckResponse:
-    """Report whether the backend accepts a credential, through the tools' own auth.
+    """Report whether the backend accepts a credential, and who holds it.
 
     The answer is the read routes' answer, so it is about the credential alone:
     401 when it is invalid, expired or revoked (an OAuth grant is checked live),
     403 when it is genuine but has no access, 400 when a user credential names
-    no ``project_id``.
+    no ``project_id``. For a person's credential, their name and email are
+    looked up here, not carried in every access answer, together with the
+    project's name (an API key's answer already carries it); a person who no
+    longer exists is 401.
 
     Args:
         request (Request): The incoming request (rate-limit bookkeeping).
@@ -93,6 +120,25 @@ async def check_credential(
         auth (DualStampedAuth): The resolved credential.
 
     Returns:
-        CredentialCheckResponse: The credential's class and project.
+        CredentialCheckResponse: The credential's class, project and holder.
     """
-    return CredentialCheckResponse(kind=auth.kind, project_id=auth.project_id)
+    person: dict = {}
+    if auth.user_id:
+        person = await post_internal_auth(
+            "/api/internal/user-identity",
+            {"userId": auth.user_id, "projectId": auth.project_id},
+            log_label="user identity",
+            invalid_detail="Invalid token",
+        )
+    return CredentialCheckResponse(
+        kind=auth.kind,
+        project_id=auth.project_id,
+        project_name=auth.project_name or person.get("projectName"),
+        project_url=build_project_url(settings.traceroot_public_ui_url, auth.project_id),
+        identity=CredentialIdentity(
+            user_id=auth.user_id,
+            name=person.get("name"),
+            email=person.get("email"),
+            api_key_name=auth.key_name,
+        ),
+    )

@@ -5,11 +5,11 @@ description: Ask Claude, ChatGPT, Cursor or Gemini about your traces, findings, 
 
 The TraceRoot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "which datasets do I have, and what changed in the latest version?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
 
-It is **read-only**, and each connection can read **one project**. You choose which when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
+It is **read-only** for your data, and each connection can read **one project**. You choose which when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
 
 ## What it can do
 
-It offers 24 tools: list and read traces, sessions, findings, detectors, alerts, dashboards (and their widgets), datasets and their versions, and evaluation runs, and run read-only SQL against your project's data. Large fields, such as a trace's input and output, are left out unless the assistant asks for them.
+It offers 25 tools: list and read traces, sessions, findings, detectors, alerts, dashboards (and their widgets), datasets and their versions, and evaluation runs, run read-only SQL against your project's data, and [send feedback](#sending-feedback) to the TraceRoot team. Large fields, such as a trace's input and output, are left out unless the assistant asks for them.
 
 ## Connect
 
@@ -126,6 +126,12 @@ Ask the assistant:
 - "Which alert rules do I have, and what are their thresholds?"
 - "What tables can I query with SQL? Then count my errors by model this week."
 
+## Sending feedback
+
+Ask the assistant, for example, "send TraceRoot feedback that the trace list should show cost per trace". It calls the `submit_feedback` tool, and only when you ask. The TraceRoot team receives your message with who sent it, so they can follow up: when you are signed in to your TraceRoot account, your name, email and project; when the assistant connects with a project API key, the key's name and its project. The assistant tells you whether it arrived. Credentials in the text are redacted before anything is sent.
+
+To also file it as a public issue, ask for a GitHub issue: the team still receives it, and the assistant gives you a link that opens a prefilled issue in [traceroot-ai/traceroot](https://github.com/traceroot-ai/traceroot), without your name, email or project. You read it, change what you like and submit it yourself.
+
 ## Disconnect
 
 **Account settings → Connected assistants** lists every assistant you have connected and the project each can read. Choose **Disconnect** and it loses access on its next request. Removing someone from a workspace also ends their assistants' access to its projects.
@@ -141,6 +147,8 @@ The MCP server is one more container in the production compose file. To turn on 
 | `rest` | `TRACEROOT_OAUTH_ISSUER` (your `BETTER_AUTH_URL` plus `/api/auth`) and `TRACEROOT_OAUTH_AUDIENCES` (the MCP server's public URL) |
 
 Leave `MCP_RESOURCE_URL` blank to run key-only. To list the server in ChatGPT's app directory, set `MCP_OPENAI_APPS_CHALLENGE` on `mcp` to the domain-verification token OpenAI gives you; the server then serves it at `/.well-known/openai-apps-challenge`. For Gemini's connected apps, set `MCP_GOOGLE_CONNECTED_APPS_TOKENS` to the token from the Google Connected Console; it is served at `/.well-known/google-connected-apps`. The MCP server's URL must be reachable by whoever connects: from the internet for Claude's and ChatGPT's web apps, or just your machine for Claude Code, Cursor and the Gemini CLI.
+
+Feedback is off unless `MCP_FEEDBACK_SLACK_WEBHOOK_URL` is set on `mcp`; without it, `submit_feedback` sends nothing and says so.
 
 Behind a proxy or load balancer, also set `AUTH_TRUSTED_PROXY_CIDRS` on `web` to the proxy's address range. Assistants register themselves when they connect, and registration is rate limited per caller; without the setting, the caller's address is taken from an `X-Forwarded-For` header the caller can write itself, so the limit cannot tell callers apart.
 

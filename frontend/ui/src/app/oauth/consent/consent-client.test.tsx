@@ -110,6 +110,16 @@ describe("ConsentClient", () => {
     expect(screen.getByText("Access").nextElementSibling?.textContent).toContain("Read-only.");
   });
 
+  it("says the assistant can also send feedback when asked, and what a prefilled public issue leaves out", async () => {
+    renderConsent({ client: CLAUDE });
+
+    await screen.findByTestId("consent-project");
+    expect(screen.getByText("Can also").nextElementSibling?.textContent).toBe(
+      "Send feedback you ask it to send to the traceroot team, with your name, email and project, if this server has feedback set up. " +
+        "If you ask, it also prefills a public GitHub issue with the feedback, without your name, email or project, for you to submit yourself.",
+    );
+  });
+
   it("names the action on the primary button and approves with it", async () => {
     mocks.consent.mockResolvedValue({ data: { url: "https://claude.ai/cb?code=x" }, error: null });
     renderConsent({ client: CLAUDE });

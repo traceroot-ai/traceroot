@@ -334,7 +334,9 @@ describe("createLoopTools", () => {
     const { tool, db } = build();
     const text = textOf(await tool("loop_recall").execute("tc", {}));
     expect(db.loopMemory.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { projectId: "p1" } }),
+      expect.objectContaining({
+        where: { projectId: "p1", OR: [{ expiresAt: null }, { expiresAt: { gt: NOW } }] },
+      }),
     );
     expect(text).toContain("## baseline");
     expect(text.match(/<\/untrusted_data>/g)).toHaveLength(1);

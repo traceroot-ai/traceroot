@@ -262,7 +262,12 @@ describe("POST model-providers/test - network providers succeed", () => {
     {
       name: "azure",
       body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/" },
-      url: "https://my.openai.azure.com/models?api-version=2024-06-01",
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    },
+    {
+      name: "azure (already /openai/v1)",
+      body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/openai/v1" },
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
     },
   ];
 
