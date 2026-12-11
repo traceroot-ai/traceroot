@@ -4,7 +4,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import type { TraceSource } from "@/lib/api/traces";
 import { ApiError } from "@/lib/api/errors";
 import { X, Inbox, AlertTriangle, Plus } from "lucide-react";

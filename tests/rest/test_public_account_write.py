@@ -537,7 +537,47 @@ def _mock_internal(method, url, body):
 
 
 @respx.mock
-@pytest.mark.parametrize(("method", "path", "body", "write_url"), _OTHER_WRITE_ROUTES)
+@pytest.mark.parametrize(
+    ("method", "path", "body", "write_url"),
+    _OTHER_WRITE_ROUTES
+    + [
+        (
+            "POST",
+            "/api/v1/public/loops",
+            {
+                "project_id": "proj-1",
+                "name": "Triage",
+                "instructions": "Find failures",
+                "schedule": {"kind": "interval", "interval_hours": 6},
+            },
+            f"{INTERNAL}/loops",
+        ),
+        (
+            "PATCH",
+            "/api/v1/public/loops/loop-1",
+            {"project_id": "proj-1", "name": "Updated"},
+            f"{INTERNAL}/loops/loop-1",
+        ),
+        (
+            "PATCH",
+            "/api/v1/public/loops/loop-1/status",
+            {"project_id": "proj-1", "status": "paused"},
+            f"{INTERNAL}/loops/loop-1/status",
+        ),
+        (
+            "POST",
+            "/api/v1/public/loops/loop-1/runs",
+            {"project_id": "proj-1"},
+            f"{INTERNAL}/loops/loop-1/runs",
+        ),
+        (
+            "DELETE",
+            f"/api/v1/public/loops/loop-1?{DELETE_QUERY}",
+            None,
+            f"{INTERNAL}/loops/loop-1",
+        ),
+    ],
+)
 def test_jwt_write_with_revoked_session_is_401_on_every_write_route(
     monkeypatch, method, path, body, write_url
 ):

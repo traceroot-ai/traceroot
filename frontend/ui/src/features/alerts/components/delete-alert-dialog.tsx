@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 
 interface DeleteAlertDialogProps {
   alertName: string;
-  /** Whether the rule has an alert open, which deleting it closes in Slack. */
+  /** Whether the rule has an alert open, which deleting it closes for its recipients. */
   hasOpenPage?: boolean;
   isOpen: boolean;
   onClose: () => void;
@@ -53,7 +53,8 @@ export function DeleteAlertDialog({
 
         {hasOpenPage && (
           <p className="text-[12px] text-muted-foreground">
-            This alert is open. Deleting it will close it and post an [OK] to Slack.
+            This alert is open. Deleting it will send a closure notification to its previous
+            recipients.
           </p>
         )}
 

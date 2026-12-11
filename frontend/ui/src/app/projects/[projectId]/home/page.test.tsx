@@ -44,7 +44,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "proj-1" }),
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     registerAiHost: mocks.registerAiHost,
     aiContext: mocks.aiContext,

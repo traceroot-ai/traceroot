@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { prisma } from "@traceroot/core";
 import { DELETE_REASON_MESSAGE, NO_FIELDS_MESSAGE } from "./update-support";
 
 // The transaction client and the root client carry separate auditLog mocks so
@@ -16,11 +17,11 @@ const { tx, root, order } = vi.hoisted(() => ({
 vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
-    $transaction: async (fn: (t: unknown) => unknown) => {
+    $transaction: vi.fn(async (fn: (t: unknown) => unknown) => {
       const outcome = await fn(tx);
       order.push("commit");
       return outcome;
-    },
+    }),
     auditLog: root.auditLog,
   },
 }));
@@ -109,7 +110,16 @@ describe("updateProject", () => {
     });
     expect(tx.project.findUnique).toHaveBeenCalledWith({
       where: { id: "p1" },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
     tx.project.findUnique.mockResolvedValue({ ...storedProject, deleteTime: new Date() });
     expect(await runUpdate({ name: "New" })).toEqual({
@@ -125,7 +135,16 @@ describe("updateProject", () => {
     await runUpdate({ name: "New" }, { workspaceId: "w1" });
     expect(tx.project.findUnique).toHaveBeenCalledWith({
       where: { id: "p1", workspaceId: "w1" },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
   });
 
@@ -289,7 +308,16 @@ describe("updateProject", () => {
     expect(tx.project.update).toHaveBeenCalledWith({
       where: { id: "p1", deleteTime: null },
       data: { name: "Checkout v2", traceTtlDays: null, updateTime: expect.any(Date) },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
     expect(order).toEqual(["update", "commit", "audit"]);
     expect(root.auditLog.create).toHaveBeenCalledWith({
@@ -330,7 +358,63 @@ describe("updateProject", () => {
         alertConfig: { upsert: { create: { alertWindow: "30m" }, update: { alertWindow: "30m" } } },
         updateTime: expect.any(Date),
       },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
+    });
+  });
+
+  it("keeps the creator automatic when adding another address and detaches it when cleared", async () => {
+    mockAccess();
+    const creator = "creator@example.com";
+    const oncall = "oncall@example.com";
+    tx.project.findUnique.mockResolvedValue({
+      ...storedProject,
+      alertConfig: {
+        emailAddresses: [],
+        autoRecipientMemberId: "m1",
+        autoRecipientEmail: creator,
+      },
+    });
+    for (const [emails, write] of [
+      [[creator, oncall], { emailAddresses: [oncall] }],
+      [[], { emailAddresses: [], autoRecipientMemberId: null, autoRecipientEmail: null }],
+    ] as const) {
+      expect(
+        await runUpdate({ alertEmails: emails }, { expectedAlertEmails: [creator] }),
+      ).toMatchObject({ ok: true });
+      expect(tx.project.update.mock.lastCall?.[0].data.alertConfig.upsert.update).toEqual(write);
+    }
+  });
+
+  it("rejects a stale form after removal, but lets an admin explicitly add that same address again", async () => {
+    mockAccess();
+    const creator = "creator@example.com";
+    tx.project.findUnique.mockResolvedValue({
+      ...storedProject,
+      alertConfig: {
+        emailAddresses: [],
+        autoRecipientMemberId: null,
+        autoRecipientEmail: creator,
+      },
+    });
+    expect(
+      await runUpdate(
+        { alertEmails: [creator, "ops@example.com"] },
+        { expectedAlertEmails: [creator] },
+      ),
+    ).toMatchObject({ ok: false, status: 409 });
+    expect(tx.project.update).not.toHaveBeenCalled();
+    expect(await runUpdate({ alertEmails: [creator] }, { expectedAlertEmails: [] })).toMatchObject({
+      ok: true,
+      data: { alertEmails: [creator] },
     });
   });
 
@@ -353,6 +437,19 @@ describe("updateProject", () => {
       await expect(runUpdate({ name: "Taken" })).rejects.toMatchObject({ code: "P2002" });
     }
     expect(root.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("reports a concurrent recipient edit as a conflict without changing unrelated writes", async () => {
+    mockAccess();
+    tx.project.update.mockRejectedValue(prismaError("P2034"));
+    expect(
+      await runUpdate({ alertEmails: ["ops@example.com"] }, { expectedAlertEmails: [] }),
+    ).toMatchObject({ ok: false, status: 409 });
+    expect(prisma.$transaction).toHaveBeenLastCalledWith(expect.any(Function), {
+      isolationLevel: "Serializable",
+    });
+    await expect(runUpdate({ name: "Renamed" })).rejects.toMatchObject({ code: "P2034" });
+    expect(prisma.$transaction).toHaveBeenLastCalledWith(expect.any(Function), undefined);
   });
 
   it("writes only a live row, so a project soft-deleted after the read is a 404, and propagates other failures", async () => {

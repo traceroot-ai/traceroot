@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emailHeaderLines } from "@traceroot/core";
 import { renderFounderEmail } from "../founder-email";
 import { founderWelcomeCopy, type FounderWelcomeInput } from "./founder-copy";
 
@@ -16,6 +17,7 @@ const render = (overrides: Partial<FounderWelcomeInput> = {}, firstName: string 
   renderFounderEmail(founderWelcomeCopy({ ...BASE, ...overrides }), {
     firstName,
     unsubscribeUrl: UNSUB,
+    header: emailHeaderLines.welcome(overrides.variant ?? BASE.variant),
   });
 const SIGNOFF = "Best,\nXinwei He\ntraceroot | CEO";
 
