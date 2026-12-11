@@ -35,7 +35,10 @@ export function AuthLayout({
         </div>
       )}
       <AuthBrandPanel />
-      <main className="flex justify-center px-5 py-7 lg:items-center lg:p-8 lg:pb-[34px]">
+      {/* Side by side, the form is centred with room above it for the top-right
+          action, so on a short window the title never reaches it; the page
+          scrolls instead. */}
+      <main className="flex justify-center px-5 py-7 lg:items-center lg:px-8 lg:py-[84px]">
         <div className="w-full max-w-[360px]">{children}</div>
       </main>
     </div>
@@ -44,11 +47,15 @@ export function AuthLayout({
 
 const LOOP = ["trace", "detect", "signals", "verify"];
 
-/** Left side of the auth pages: the website's pixel art, tagline and improvement loop. */
+/**
+ * Left side of the auth pages: the website's pixel art, tagline and improvement loop.
+ * Stacked on small screens, the art is a band between the logo row (with the top
+ * action) and the wordmark, so neither sits on the pixels.
+ */
 export function AuthBrandPanel() {
   return (
     <section className="relative flex min-h-[264px] flex-col justify-between overflow-hidden border-b border-border px-5 py-5 lg:min-h-screen lg:justify-start lg:border-b-0 lg:border-r lg:px-10 lg:py-10">
-      <PixelField />
+      <PixelField className="max-lg:relative max-lg:order-1 max-lg:-mx-5 max-lg:mt-4 max-lg:aspect-auto max-lg:h-[120px] max-lg:w-auto max-lg:bg-cover" />
 
       {/* The pixel wordmark below names the product to screen readers; this
           small logo would only say it a second time. */}
@@ -56,7 +63,7 @@ export function AuthBrandPanel() {
         <Logo size="sm" />
       </div>
 
-      <div className="relative mt-[100px] max-w-[560px] lg:mt-auto">
+      <div className="relative order-2 mt-5 max-w-[560px] lg:order-none lg:mt-auto">
         <PixelWordmark className="lg:max-w-[538px]" />
         <p className="mt-5 hidden max-w-[560px] text-[17px] leading-[26px] text-muted-foreground lg:-ml-px lg:block">
           The open-source platform that{" "}

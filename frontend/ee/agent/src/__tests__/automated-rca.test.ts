@@ -107,6 +107,9 @@ describe("automatic RCA message boundary", () => {
       role: "toolResult",
       content: [{ type: "text", text: JSON.stringify({ request: payload }) }],
     });
-    expect(inputs[1].at(-1)).toMatchObject({ role: "user", content: "Show the source file" });
+    expect(inputs[1].at(-1)).toMatchObject({
+      role: "user",
+      content: [{ type: "text", text: "Show the source file" }],
+    });
   });
 });

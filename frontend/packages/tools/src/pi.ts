@@ -1,13 +1,11 @@
-import type { ApiClient } from "./client.js";
+import { callArgs, visibleSchema, type TextContent } from "./adapter.js";
+import { humanizeName } from "./annotations.js";
+import { ApiError, type ApiClient } from "./client.js";
 import { dispatch } from "./dispatch.js";
-import { stripOversizedNumericBounds } from "./sanitize.js";
 import type { ParamSchema, RegistryEntry } from "./types.js";
 
 /** One text block of a pi tool result. */
-export interface PiToolResultContent {
-  type: "text";
-  text: string;
-}
+export type PiToolResultContent = TextContent;
 
 export interface PiToolResult {
   content: PiToolResultContent[];
@@ -70,12 +68,8 @@ export interface ToPiAgentToolOptions {
    * named. Read on every call because the window changes per message.
    */
   defaults?: (supplied: Readonly<Record<string, unknown>>) => Record<string, unknown>;
-}
-
-/** "list_traces" -> "List traces" for the tool's human-readable label. */
-function humanizeName(name: string): string {
-  const words = name.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  /** Custom handler for API errors; return a string to override error rendering as a plain result. */
+  formatError?: (error: ApiError) => string | undefined;
 }
 
 /**
@@ -93,54 +87,47 @@ export function toPiAgentTool(entry: RegistryEntry, options: ToPiAgentToolOption
     details,
     defaults,
     description,
+    formatError,
   } = options;
 
   // The registry keeps agentHiddenParams in inputSchema/bodyParams for full
   // API/CLI parity and leaves the stripping to consumers — this adapter is the
   // model-facing consumer, so it must neither show them nor accept them back.
-  const hidden = new Set(entry.agentHiddenParams ?? []);
-  const isHidden = (name: string) => name in fixedArgs || hidden.has(name);
-
-  const properties: Record<string, ParamSchema> = {
-    label: {
-      type: "string",
-      description: "Brief description of what this call is doing (shown to the user)",
-    },
-  };
-  for (const [name, schema] of Object.entries(entry.inputSchema.properties)) {
-    if (isHidden(name)) {
-      continue;
-    }
-    // Generated entries are already clean; this also covers hand-authored ones.
-    properties[name] = stripOversizedNumericBounds(schema);
-  }
-  const required = ["label", ...entry.inputSchema.required.filter((name) => !isHidden(name))];
+  const hidden = new Set([...(entry.agentHiddenParams ?? []), ...Object.keys(fixedArgs)]);
+  const visible = visibleSchema(entry, hidden);
 
   return {
     name: entry.name,
     label: humanizeName(entry.name),
     description: description ?? entry.description,
-    parameters: { type: "object", properties, required, additionalProperties: false },
+    parameters: {
+      type: "object",
+      properties: {
+        label: {
+          type: "string",
+          description: "Brief description of what this call is doing (shown to the user)",
+        },
+        ...visible.properties,
+      },
+      required: ["label", ...visible.required],
+      additionalProperties: false,
+    },
     execute: async (_toolCallId, rawParams, signal): Promise<PiToolResult> => {
       const { label: _label, ...params } = (rawParams ?? {}) as Record<string, unknown>;
-      // Drop anything hidden that the model invented anyway — the schema says
-      // these fields do not exist, so a value for one is never the caller's.
-      for (const name of hidden) {
-        delete params[name];
-      }
-      // Defaults under the model's args, fixedArgs over them; a param the
-      // model sent as undefined counts as omitted.
-      const supplied = Object.fromEntries(
-        Object.entries(params).filter(([, value]) => value !== undefined),
-      );
       try {
         // Inside the boundary: a defaults callback that throws is reported to
         // the model like any other failure, not surfaced as a rejected call.
-        const args = { ...(defaults?.(supplied) ?? {}), ...supplied, ...fixedArgs };
+        const args = callArgs(params, hidden, defaults, fixedArgs);
         const result = await dispatch(entry, args, client, { pathOverride, signal });
         const text = formatResult ? formatResult(result) : JSON.stringify(result, null, 2);
         return { content: [{ type: "text", text }], details: details?.(result) };
       } catch (error) {
+        if (error instanceof ApiError && formatError) {
+          const customText = formatError(error);
+          if (customText !== undefined) {
+            return { content: [{ type: "text", text: customText }], details: undefined };
+          }
+        }
         // Deliberate divergence from the runtime's throw-on-failure contract:
         // errors are returned as tool-result text so the model can read the
         // failure (status, detail) and adapt — matching how the in-app agent's

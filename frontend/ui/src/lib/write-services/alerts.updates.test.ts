@@ -51,6 +51,8 @@ const T0 = new Date("2026-08-12T10:00:00.000Z");
 const baseRow = {
   id: "alert-1",
   projectId: "p1",
+  slackEnabled: true,
+  emailRecipient: null as string | null,
   name: "P95 latency",
   view: "SPANS",
   measure: "latency",
@@ -143,10 +145,12 @@ beforeEach(() => {
     order.push("lock");
     return [];
   });
-  tx.alert.findFirst.mockImplementation(async ({ where }: { where: Where }) => {
-    const [found] = rowsMatching(where);
-    return found === undefined ? null : { ...found };
-  });
+  tx.alert.findFirst.mockImplementation(
+    async ({ where, select }: { where: Where; select: Record<string, boolean> }) => {
+      const [found] = rowsMatching(where);
+      return found ? Object.fromEntries(Object.keys(select).map((key) => [key, found[key]])) : null;
+    },
+  );
   tx.alert.updateMany.mockImplementation(async ({ where, data }: { where: Where; data: Where }) => {
     order.push("write");
     const rows = rowsMatching(where);
@@ -160,7 +164,7 @@ beforeEach(() => {
     return { count: rows.length };
   });
   postDeletedAlertClose.mockReset();
-  slack.resolveAlertChannel.mockReset();
+  slack.resolveAlertChannel.mockReset().mockResolvedValue({ ok: true });
   slack.postMessage.mockReset();
   postDeletedAlertClose.mockImplementation(async () => {
     order.push("slack");
@@ -173,7 +177,189 @@ beforeEach(() => {
   });
 });
 
+it("protects saved recipients across demo member writes and permits the demo admin", async () => {
+  vi.stubEnv("DEMO_WORKSPACE_ID", "w1");
+  try {
+    mockAccess("MEMBER");
+    store.set("alert-1", row({ emailRecipient: "pager@example.com" }));
+    const forbidden = { ok: false, status: 403, error: "Not available in the demo workspace" };
+    expect(await update({ name: baseRow.name })).toEqual(forbidden);
+    expect(await setStatus("ACTIVE")).toEqual(forbidden);
+    expect(await remove()).toEqual(forbidden);
+    expect(tx.alert.findFirst).not.toHaveBeenCalled();
+    mockAccess("ADMIN");
+    expect(await update({ name: baseRow.name })).toMatchObject({
+      ok: true,
+      data: { channels: { email: "pager@example.com" } },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 describe("updateAlert", () => {
+  it("changes only this rule's channels, retains them on rename, and skips unchanged channel checks", async () => {
+    mockAccess();
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      const channels = { slack: false, email: "oncall@example.com" };
+      expect(await update({ channels })).toMatchObject({
+        ok: true,
+        changed: ["channels"],
+        stateReset: false,
+        data: { channels },
+      });
+      expect(current()).toMatchObject({ slackEnabled: false, emailRecipient: channels.email });
+      vi.stubEnv("TRACEROOT_SMTP_URL", "");
+      expect(await update({ name: "Renamed", channels })).toMatchObject({
+        ok: true,
+        changed: ["name"],
+      });
+      expect(await update({ name: "New name" })).toMatchObject({ ok: true, data: { channels } });
+      expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+        ok: true,
+        data: { channels: { slack: true, email: null } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("rejects an unavailable selected Slack channel when changing or resuming the rule", async () => {
+    mockAccess();
+    slack.resolveAlertChannel.mockResolvedValue({ ok: false, reason: "no-channel" });
+    store.set("alert-1", row({ slackEnabled: false, emailRecipient: "me@example.com" }));
+    expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(current().emailRecipient).toBe("me@example.com");
+    store.set("alert-1", row({ status: "PAUSED" }));
+    expect(await setStatus("ACTIVE")).toMatchObject({ ok: false, status: 400 });
+    expect(current().status).toBe("PAUSED");
+    store.set("alert-1", row({ status: "PARKED" }));
+    expect(await update({ threshold: 900 })).toMatchObject({ ok: false, status: 400 });
+    expect(current().status).toBe("PARKED");
+  });
+
+  it.each([
+    {
+      state: "after an SMTP 550",
+      lastNotifyStatus: "FAILED",
+      lastNotifyError: "permanent-email-error",
+    },
+    { state: "while the original job is in flight", lastNotifyStatus: null, lastNotifyError: null },
+  ])("re-arms a wholly undelivered breach $state when its email is corrected", async (delivery) => {
+    mockAccess();
+    store.set("alert-1", {
+      ...row({ slackEnabled: false, emailRecipient: "typo@example.com", pageDeliveredAt: null }),
+      renotify: { mode: "OFF" },
+      lastNotifyStatus: delivery.lastNotifyStatus,
+      lastNotifyError: delivery.lastNotifyError,
+    });
+    const channels = { slack: false, email: "oncall@example.com" };
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels })).toMatchObject({
+        ok: true,
+        changed: ["channels"],
+        stateReset: true,
+        pageCleared: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // The old job loses its emission stamp, and a fresh reading can open a page
+    // even with renotify off. No recipient needs a close for the discarded page.
+    expect(current()).toMatchObject({
+      severity: "UNKNOWN",
+      alertedAt: null,
+      pageDeliveredAt: null,
+      pendingClose: null,
+      lastClaimedAt: null,
+      lastNotifyError: null,
+      emailRecipient: channels.email,
+    });
+  });
+
+  it("invalidates a claim made before the first page without changing its reading", async () => {
+    mockAccess();
+    store.set(
+      "alert-1",
+      row({
+        severity: "OK",
+        alertedAt: null,
+        pageDeliveredAt: null,
+        slackEnabled: false,
+        emailRecipient: "old@example.com",
+      }),
+    );
+    const editedAt = Date.now();
+    expect(await update({ channels: { slack: true, email: null } })).toMatchObject({
+      ok: true,
+      stateReset: false,
+      pageCleared: false,
+    });
+    // The evaluation that captured the old address cannot write a breach for it.
+    expect(current()).toMatchObject({ severity: "OK", lastEvaluatedAt: T0, lastClaimedAt: null });
+    expect(current().nextRunAt!.getTime()).toBeGreaterThanOrEqual(editedAt);
+  });
+
+  it("keeps a delivered opening page and its recipient when adding a second channel", async () => {
+    mockAccess();
+    const email = "oncall@example.com";
+    store.set("alert-1", {
+      ...row({ slackEnabled: false, emailRecipient: email }),
+      pageEmailRecipient: email,
+      pageSlackChannelId: null,
+      renotify: { mode: "OFF" },
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels: { slack: true, email } })).toMatchObject({
+        ok: true,
+        stateReset: false,
+        pageCleared: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(current()).toMatchObject({
+      severity: "ALERT",
+      alertedAt: T0,
+      pageDeliveredAt: T0,
+      lastClaimedAt: null,
+      pageEmailRecipient: email,
+      pageSlackChannelId: null,
+      pendingClose: null,
+    });
+    expect(tx.alert.findFirst.mock.calls[0][0].select).toMatchObject({
+      pageDeliveredAt: true,
+      pageEmailRecipient: true,
+      pageSlackChannelId: true,
+    });
+  });
+
+  it("clears a pending email retry when the editor replaces that recipient", async () => {
+    mockAccess();
+    store.set("alert-1", {
+      ...row({ emailRecipient: "old@example.com" }),
+      pageSlackChannelId: "C_ONCALL",
+      lastNotifyStatus: "DELIVERED",
+      lastNotifyError: "partial-smtp-not-configured",
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      expect(await update({ channels: { slack: true, email: "new@example.com" } })).toMatchObject({
+        ok: true,
+        stateReset: false,
+      });
+      expect(current()).toMatchObject({ lastNotifyError: null, pageSlackChannelId: "C_ONCALL" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns 404 for a missing project, the same 404 for a non-member, and 403 for a VIEWER", async () => {
     tx.project.findUnique.mockResolvedValue(null);
     expect(await update({ name: "New" })).toEqual({
@@ -317,6 +503,7 @@ describe("updateAlert", () => {
         reason: "edited",
         actorUserId: "u7",
         at: expect.any(String),
+        targets: { slack: "" },
       });
       // The marker is the last write before the commit: neither lands without the other.
       expect(order.slice(-3)).toEqual(["write", "commit", "audit"]);
@@ -892,9 +1079,33 @@ describe("deleteAlert", () => {
           name: "P95 latency",
           reason: "the rule was replaced by a detector",
           pageCleared: true,
+          slackEnabled: true,
         },
       }),
     });
+  });
+
+  it("keeps only the final email route fingerprint for a close already taken by a worker", async () => {
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    mockAccess();
+    const email = "oncall@example.com";
+    store.set(
+      "alert-1",
+      row({
+        severity: "UNKNOWN",
+        alertedAt: null,
+        pageDeliveredAt: null,
+        pendingClose: null,
+        emailRecipient: email,
+        slackEnabled: false,
+      }),
+    );
+    await remove();
+    expect(postDeletedAlertClose).not.toHaveBeenCalled();
+    const { summary } = root.auditLog.create.mock.lastCall![0].data;
+    expect(summary.slackEnabled).toBe(false);
+    expect(summary.emailRoute).toBe(deletedAlertEmailFingerprint("alert-1", email));
+    expect(JSON.stringify(summary)).not.toContain(email);
   });
 
   it("reports no page when none was open, and 404s a second delete of the same id", async () => {
@@ -914,6 +1125,7 @@ describe("deleteAlert", () => {
         alertId: "alert-1",
         name: "P95 latency",
         actorName: "Ada",
+        targets: { slack: "" },
       });
       // The channel's readers need not have access to the project, so the address
       // the app would fall back to is not even selected.
