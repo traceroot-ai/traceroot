@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
@@ -65,6 +65,7 @@ function makeParams() {
 }
 
 beforeEach(() => {
+  vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
   workspaceFindUniqueMock.mockReset();
   modelProviderFindUniqueMock.mockReset();
   modelProviderCreateMock.mockReset();
@@ -79,6 +80,8 @@ beforeEach(() => {
     ...(args.data as object),
   }));
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("POST model-providers", () => {
   it("saves a TypeSafe AI provider with an encrypted key", async () => {
@@ -168,5 +171,74 @@ describe("POST model-providers", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "API key is required" });
     expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST model-providers - local address protection", () => {
+  it("saves a private IP endpoint authorized by the deployment", async () => {
+    vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "http://10.0.1.20:8000");
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Private",
+        apiKey: "test-key",
+        baseUrl: "http://10.0.1.20:8000/v1",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data).toMatchObject({
+      baseUrl: "http://10.0.1.20:8000/v1",
+      keyCipher: "enc(test-key)",
+    });
+  });
+
+  it("does not accept private endpoint authorization from the request body", async () => {
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Private",
+        apiKey: "test-key",
+        baseUrl: "http://10.0.1.20:8000/v1",
+        PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: "http://10.0.1.20:8000",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target before storing it (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Probe", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
+    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
+  ])("preserves a custom public URL without rewriting it (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Custom", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe(baseUrl);
   });
 });
