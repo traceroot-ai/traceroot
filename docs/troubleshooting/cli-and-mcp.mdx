@@ -51,6 +51,12 @@ device login expired before approval — run `traceroot login` again
 
 **Fix:** sign in with `traceroot login` for writes and account reads. A write also needs a [role](/getting-started/concepts#roles) that allows it. The [credential table](/cli/authentication#browser-login-and-api-keys) shows what each credential can do.
 
+### `traceroot evals run` exits with code 18
+
+**Cause:** the run was compared with a baseline (`--baseline <run-id>`), and at least one case that passed in the baseline now fails or errors.
+
+**Fix:** read the summary the command prints. It names each case that passed in the baseline and doesn't now. Fix the regression and run the command again. Exit code `0` means nothing newly fails or errors.
+
 ## Projects
 
 ### "project_id query parameter is required for user credentials"
