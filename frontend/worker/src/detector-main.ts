@@ -33,10 +33,7 @@ import {
   startTraceDeletionWorker,
 } from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
-import {
-  isFirstLookSchedulerEnabled,
-  isLoopSchedulerEnabled,
-} from "./loops/config.js";
+import { isFirstLookSchedulerEnabled, isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
 import {
   closeFirstLookWorker,
