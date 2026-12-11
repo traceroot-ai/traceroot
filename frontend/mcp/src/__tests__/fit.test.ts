@@ -83,6 +83,22 @@ describe("fitToBudget", () => {
     }
   });
 
+  it("counts a field that holds another field's cut text against its own length", () => {
+    // `b` is exactly what the first pass leaves of `a`, so it must not be read as `a`'s cut.
+    const a = "x".repeat(20_000);
+    const b = "x".repeat(DEFAULT_MAX_VALUE_CHARS) + "…[truncated 10000 chars]";
+    const fitted = fitToBudget({ a, b, c: "y".repeat(20_000) }, 1_500, { hint });
+    expect(fitted.text.length).toBeLessThanOrEqual(1_500);
+    const parsed = JSON.parse(fitted.text);
+    for (const [key, original] of [
+      ["a", a],
+      ["b", b],
+    ] as const) {
+      const [, kept, count] = /^(x+)…\[truncated (\d+) chars\]$/.exec(parsed[key])!;
+      expect(kept!.length + Number(count)).toBe(original.length);
+    }
+  });
+
   it("always returns parseable JSON within the limit, however small", () => {
     const value = { rows: Array.from({ length: 50 }, (_, i) => ({ i, v: "w".repeat(300) })) };
     for (const limit of [10_000, 2_000, 600, 300, 100, 30]) {
