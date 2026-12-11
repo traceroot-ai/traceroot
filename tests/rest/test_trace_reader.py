@@ -46,6 +46,39 @@ def test_span_cost_details_reconciles_to_cost():
     assert details["input_uncached_cost"] == pytest.approx(2000 * 0.000003)
 
 
+@pytest.mark.parametrize(
+    ("flag", "suffix"), [("service_tier_fast", "Fast"), ("service_tier_flex", "Flex")]
+)
+def test_span_cost_details_uses_the_stored_service_tier(flag, suffix):
+    from rest.services.trace_reader import span_cost_details
+
+    prices = {
+        **CLAUDE_PRICES,
+        "inputFast": 0.000006,
+        "outputFast": 0.00003,
+        "cacheReadFast": 0.0000006,
+        "inputFlex": 0.0000015,
+        "outputFlex": 0.0000075,
+        "cacheReadFlex": 0.00000015,
+    }
+    cost = (
+        1000 * prices[f"input{suffix}"]
+        + 3000 * prices[f"cacheRead{suffix}"]
+        + 500 * prices[f"output{suffix}"]
+    )
+    usage_details = {"cache_read_tokens": 3000, "cache_write_tokens": 0, flag: 1}
+    with patch("rest.services.trace_reader.get_model_price", return_value=prices):
+        details = span_cost_details("gpt-x", 4000, 500, usage_details, cost)
+        # Without the stored tier, the Standard rebuild can't match the tier cost.
+        no_tier = span_cost_details(
+            "gpt-x", 4000, 500, {"cache_read_tokens": 3000, "cache_write_tokens": 0}, cost
+        )
+
+    assert sum(details.values()) == pytest.approx(cost)
+    assert details["output_cost"] == pytest.approx(500 * prices[f"output{suffix}"])
+    assert no_tier == {}
+
+
 def test_span_cost_details_rebuilds_1h_portion():
     from rest.services.trace_reader import span_cost_details
     from worker.tokens.buckets import TokenBuckets

@@ -1093,6 +1093,21 @@ def transform_otel_to_clickhouse(
                         ],
                     )
 
+                    # The service tier that served the call. OpenAI bills the same
+                    # model at a premium in Fast mode (named Priority until July
+                    # 2026) and at a discount in Flex, and only the RESPONSE says
+                    # which tier ran: a request can ask for "auto" or inherit a
+                    # project default. Read from the OTel GenAI conventions' name,
+                    # then the older gen_ai.openai.* spelling. Pricing treats any
+                    # value it doesn't know as the standard tier.
+                    service_tier = first_present(
+                        span_attrs,
+                        [
+                            "openai.response.service_tier",
+                            "gen_ai.openai.response.service_tier",
+                        ],
+                    )
+
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
                     # Aggregate wrappers take no counts, so theirs is not read.
@@ -1150,6 +1165,7 @@ def transform_otel_to_clickhouse(
                         from worker.tokens.pricing import (
                             cost_from_buckets,
                             get_model_price,
+                            service_tier_usage_details,
                         )
 
                         buckets = normalize_token_usage(
@@ -1188,7 +1204,12 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        # Record a Fast or Flex tier with the counts, so the read path
+                        # rebuilds the cost breakdown at the rates priced here.
+                        span_record["usage_details"].update(
+                            service_tier_usage_details(service_tier)
+                        )
+                        cost = cost_from_buckets(get_model_price(model_name), buckets, service_tier)
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1241,6 +1262,7 @@ def transform_otel_to_clickhouse(
                         # on a failure is reporting real ones.
                         from worker.attachment_extraction import without_inline_images
                         from worker.tokens import calculate_cost
+                        from worker.tokens.pricing import service_tier_usage_details
 
                         input_text = span_record.get("input")
                         output_text = span_record.get("output")
@@ -1248,6 +1270,7 @@ def transform_otel_to_clickhouse(
                             model=model_name,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
+                            service_tier=service_tier,
                         )
                         if usage["input_tokens"] is not None:
                             span_record["input_tokens"] = usage["input_tokens"]
@@ -1257,6 +1280,10 @@ def transform_otel_to_clickhouse(
                             span_record["total_tokens"] = usage["total_tokens"]
                         if usage["cost"] is not None:
                             span_record["cost"] = usage["cost"]
+                            # Same tier record as the reported-usage path above.
+                            tier_details = service_tier_usage_details(service_tier)
+                            if tier_details:
+                                span_record.setdefault("usage_details", {}).update(tier_details)
 
                 # A reported cost (llm.cost.total) replaces any list price, with or
                 # without a model, so tool and API calls are costed too.

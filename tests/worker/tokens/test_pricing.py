@@ -2485,3 +2485,271 @@ def test_the_price_check_picks_the_row_the_worker_prices_with(real_cache):
 
     assert script == worker
     assert sum(name is not None for name in worker.values()) > len(ids) // 2
+
+
+# ---------------------------------------------------------------------------
+# OpenAI service tiers. A response served at Fast mode (formerly Priority) or Flex
+# is billed at that tier's rates, kept in the price file as "<key>Fast" and
+# "<key>Flex". Any other tier, or a missing rate, prices at the standard rate.
+# ---------------------------------------------------------------------------
+
+# gpt-6.1-sol-shaped rates: Fast is 2x standard, Flex is 0.5x standard.
+TIER_PRICES = {
+    "input": 0.000002,
+    "output": 0.00001,
+    "cacheRead": 0.0000002,
+    "cacheWrite": 0.0000025,
+    "inputFast": 0.000004,
+    "outputFast": 0.00002,
+    "cacheReadFast": 0.0000004,
+    "cacheWriteFast": 0.000005,
+    "inputFlex": 0.000001,
+    "outputFlex": 0.000005,
+    "cacheReadFlex": 0.0000001,
+    "cacheWriteFlex": 0.00000125,
+}
+
+TIER_BUCKETS_KWARGS = {
+    "input_uncached": 1000,
+    "output": 500,
+    "cache_read": 4000,
+    "cache_write": 200,
+}
+
+
+def _tier_cost(suffix: str = "") -> float:
+    p = TIER_PRICES
+    return (
+        1000 * p[f"input{suffix}"]
+        + 500 * p[f"output{suffix}"]
+        + 4000 * p[f"cacheRead{suffix}"]
+        + 200 * p[f"cacheWrite{suffix}"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("service_tier", "suffix"),
+    [
+        ("fast", "Fast"),
+        # OpenAI renamed Priority to Fast mode; both values bill at the Fast rates.
+        ("priority", "Fast"),
+        ("Priority", "Fast"),
+        (" FAST ", "Fast"),
+        ("flex", "Flex"),
+    ],
+)
+def test_cost_from_buckets_prices_at_the_service_tier(service_tier, suffix):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    buckets = TokenBuckets(**TIER_BUCKETS_KWARGS)
+    assert cost_from_buckets(TIER_PRICES, buckets, service_tier) == pytest.approx(
+        _tier_cost(suffix)
+    )
+
+
+@pytest.mark.parametrize(
+    "service_tier", [None, "", "default", "auto", "scale", "turbo", 7, ["fast"]]
+)
+def test_cost_from_buckets_prices_other_tiers_at_standard(service_tier):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    buckets = TokenBuckets(**TIER_BUCKETS_KWARGS)
+    assert cost_from_buckets(TIER_PRICES, buckets, service_tier) == pytest.approx(_tier_cost())
+    assert cost_from_buckets(TIER_PRICES, buckets, service_tier) == pytest.approx(
+        cost_from_buckets(TIER_PRICES, buckets)
+    )
+
+
+def test_service_tier_without_tier_rates_prices_at_standard():
+    # A model the price file has no tier rates for (or a non-OpenAI model) is billed
+    # at its Standard rates, whatever tier the span reports.
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    prices = {"input": 0.0000025, "output": 0.00001, "cacheRead": 0.00000125}
+    buckets = TokenBuckets(input_uncached=300, output=100, cache_read=700)
+    for tier in ("fast", "priority", "flex"):
+        assert cost_from_buckets(prices, buckets, tier) == pytest.approx(
+            cost_from_buckets(prices, buckets)
+        )
+
+
+def test_missing_tier_rate_falls_back_to_standard_for_that_key_only():
+    # gpt-5.5-pro-shaped: Flex has input and output rates but no cached-input rate,
+    # so cached tokens keep the standard rate while input and output use Flex.
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    prices = {
+        "input": 0.00003,
+        "output": 0.00018,
+        "cacheRead": 0.000003,
+        "inputFlex": 0.000015,
+        "outputFlex": 0.00009,
+        "cacheReadFlex": 0,  # zero means unset, like every other rate
+    }
+    buckets = TokenBuckets(input_uncached=100, output=10, cache_read=1000)
+    expected = 100 * 0.000015 + 10 * 0.00009 + 1000 * 0.000003
+    assert cost_from_buckets(prices, buckets, "flex") == pytest.approx(expected)
+
+
+def test_cache_write_1h_portion_uses_the_tier_write_rate():
+    # A 1-hour write portion has no tier rate of its own, so it falls back to the
+    # tier's cacheWrite rate before the standard one.
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    buckets = TokenBuckets(cache_write=300, cache_write_1h=100)
+    expected = 300 * TIER_PRICES["cacheWriteFast"]
+    assert cost_from_buckets(TIER_PRICES, buckets, "fast") == pytest.approx(expected)
+
+
+def test_tier_breakdown_sums_to_tier_cost():
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_breakdown_from_buckets, cost_from_buckets
+
+    buckets = TokenBuckets(**TIER_BUCKETS_KWARGS)
+    breakdown = cost_breakdown_from_buckets(TIER_PRICES, buckets, "priority")
+    assert breakdown == {
+        "input_uncached_cost": pytest.approx(1000 * TIER_PRICES["inputFast"]),
+        "cache_read_cost": pytest.approx(4000 * TIER_PRICES["cacheReadFast"]),
+        "cache_write_cost": pytest.approx(200 * TIER_PRICES["cacheWriteFast"]),
+        "output_cost": pytest.approx(500 * TIER_PRICES["outputFast"]),
+    }
+    assert sum(breakdown.values()) == pytest.approx(
+        cost_from_buckets(TIER_PRICES, buckets, "priority")
+    )
+
+
+def test_calculate_cost_prices_estimated_tokens_at_the_service_tier():
+    with (
+        patch("worker.tokens.pricing.get_model_price", return_value=TIER_PRICES),
+        patch("worker.tokens.pricing.count_tokens", side_effect=[1000, 500]),
+    ):
+        result = calculate_cost("gpt-6.1-sol", "in", "out", service_tier="flex")
+
+    assert result["input_tokens"] == 1000
+    assert result["output_tokens"] == 500
+    assert result["cost"] == pytest.approx(1000 * 0.000001 + 500 * 0.000005)
+
+
+def test_openai_tier_rates_are_consistent_with_standard_rates():
+    # Every tier rate in the price file must have a standard rate beside it, Fast
+    # rates may never be cheaper than standard, and Flex rates never dearer.
+    tier_keys = 0
+    for entry in _standard_price_entries():
+        prices = entry["prices"]
+        for key, rate in prices.items():
+            for suffix, cmp in (("Fast", "ge"), ("Flex", "le")):
+                if not key.endswith(suffix):
+                    continue
+                base = key[: -len(suffix)]
+                name = f"{entry['modelName']}.{key}"
+                assert prices.get(base), f"{name} has no standard {base} rate"
+                assert rate > 0, name
+                if cmp == "ge":
+                    assert rate >= prices[base], name
+                else:
+                    assert rate <= prices[base], name
+                tier_keys += 1
+    assert tier_keys > 0, "expected OpenAI service-tier rates in the price table"
+
+
+def test_real_gpt_5_mini_fast_mode_costs_more_than_standard(real_cache):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+        prices = get_model_price("gpt-5-mini-2025-08-07")
+
+    buckets = TokenBuckets(input_uncached=1_000_000, output=1_000_000)
+    assert cost_from_buckets(prices, buckets) == pytest.approx(2.25)
+    assert cost_from_buckets(prices, buckets, "priority") == pytest.approx(4.05)
+    assert cost_from_buckets(prices, buckets, "flex") == pytest.approx(1.125)
+
+
+# Fast rates on OpenAI's pricing page, per token: input, cached input, output, and
+# cache write where the page lists one. Pinned per row, because neighbouring rows in
+# the price file share their surrounding lines, so a merge can move one row's rates
+# onto the next row.
+_PINNED_FAST_RATES = {
+    "gpt-6.2-astra": (0.000016, 0.0000008, 0.00008, 0.00002),
+    "gpt-6.2-astra-healthcare": (0.000016, 0.0000008, 0.00008, None),
+    "gpt-6-astra-healthcare": (0.00002, 0.000002, 0.0001, None),
+    "gpt-6.1-sol-healthcare": (0.000004, 0.0000002, 0.00002, None),
+    "gpt-6.2-sol-healthcare": (0.000004, 0.0000002, 0.00002, None),
+    "gpt-5.3-codex": (0.0000035, 0.00000035, 0.000028, None),
+}
+
+
+@pytest.mark.parametrize("model", sorted(_PINNED_FAST_RATES))
+def test_each_row_carries_its_own_fast_rates(model):
+    (entry,) = [e for e in _standard_price_entries() if e["modelName"] == model]
+    prices = entry["prices"]
+    input_fast, cache_read_fast, output_fast, cache_write_fast = _PINNED_FAST_RATES[model]
+    assert prices["inputFast"] == pytest.approx(input_fast)
+    assert prices["cacheReadFast"] == pytest.approx(cache_read_fast)
+    assert prices["outputFast"] == pytest.approx(output_fast)
+    assert prices.get("cacheWriteFast") == (
+        None if cache_write_fast is None else pytest.approx(cache_write_fast)
+    )
+
+
+def test_real_gpt_6_2_astra_fast_mode_uses_its_own_row(real_cache):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+        prices = get_model_price("gpt-6.2-astra")
+
+    assert prices[MATCHED_MODEL_NAME] == "gpt-6.2-astra"
+    buckets = TokenBuckets(input_uncached=1_000_000, output=1_000_000)
+    assert cost_from_buckets(prices, buckets) == pytest.approx(48)
+    assert cost_from_buckets(prices, buckets, "fast") == pytest.approx(96)
+
+
+@pytest.mark.parametrize(
+    ("service_tier", "expected"),
+    [
+        ("fast", {"service_tier_fast": 1}),
+        ("priority", {"service_tier_fast": 1}),
+        (" Priority ", {"service_tier_fast": 1}),
+        ("flex", {"service_tier_flex": 1}),
+        ("default", {}),
+        ("auto", {}),
+        (None, {}),
+        (3, {}),
+    ],
+)
+def test_service_tier_usage_details_records_only_fast_and_flex(service_tier, expected):
+    from worker.tokens.pricing import service_tier_usage_details
+
+    assert service_tier_usage_details(service_tier) == expected
+
+
+@pytest.mark.parametrize("service_tier", ["fast", "priority", "flex", "default", None])
+def test_stored_service_tier_prices_the_same_as_the_served_one(service_tier):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import (
+        cost_from_buckets,
+        service_tier_from_usage_details,
+        service_tier_usage_details,
+    )
+
+    buckets = TokenBuckets(**TIER_BUCKETS_KWARGS)
+    stored = service_tier_from_usage_details(
+        {"cache_read_tokens": 4000, **service_tier_usage_details(service_tier)}
+    )
+    assert cost_from_buckets(TIER_PRICES, buckets, stored) == pytest.approx(
+        cost_from_buckets(TIER_PRICES, buckets, service_tier)
+    )
+
+
+def test_service_tier_from_usage_details_without_a_flag_is_none():
+    from worker.tokens.pricing import service_tier_from_usage_details
+
+    assert service_tier_from_usage_details({}) is None
+    assert service_tier_from_usage_details({"service_tier_fast": 0}) is None
+    assert service_tier_from_usage_details({"cache_read_tokens": 5}) is None

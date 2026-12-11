@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 
 import psycopg2
@@ -119,8 +120,76 @@ def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:
     return Decimal(0)
 
 
+# OpenAI bills the same model at different per-token rates by service tier: Fast
+# mode (called Priority until July 2026) at a premium, Flex at a discount. The tier
+# that actually served a call is reported on the response, and maps here to the
+# suffix of that tier's rate keys in the price file (``inputFast``, ``outputFlex``,
+# ...). Any other value ("default", "scale", "auto", unknown) prices at the Standard
+# rates.
+_SERVICE_TIER_RATE_SUFFIX: dict[str, str] = {
+    "fast": "Fast",
+    "priority": "Fast",
+    "flex": "Flex",
+}
+
+
+def service_tier_rate_suffix(service_tier: object) -> str:
+    """Rate-key suffix for a served tier, or "" for the standard rates.
+
+    ``service_tier`` comes from untrusted OTLP, so anything but a known tier name,
+    a non-string included, means the standard rates.
+    """
+    if not isinstance(service_tier, str):
+        return ""
+    return _SERVICE_TIER_RATE_SUFFIX.get(service_tier.strip().lower(), "")
+
+
+# The served tier is stored with the span, so the read path can rebuild the span's
+# cost breakdown at the rates it was priced at. ``usage_details`` is a
+# Map(String, Int64), so a Fast or Flex span carries one flag key set to 1. Spans
+# priced at the Standard rates get no key, so their map is unchanged.
+_SERVICE_TIER_USAGE_KEYS: dict[str, str] = {
+    "Fast": "service_tier_fast",
+    "Flex": "service_tier_flex",
+}
+
+
+def service_tier_usage_details(service_tier: object) -> dict[str, int]:
+    """The ``usage_details`` entry that records a served tier: one flag key, or {}.
+
+    ``priority`` is stored as Fast mode, since it prices the same. Any tier priced
+    at the Standard rates stores nothing.
+    """
+    key = _SERVICE_TIER_USAGE_KEYS.get(service_tier_rate_suffix(service_tier))
+    return {key: 1} if key else {}
+
+
+def service_tier_from_usage_details(usage_details: Mapping[str, int]) -> str | None:
+    """The served tier a span's ``usage_details`` records ("fast" or "flex"), or None."""
+    for suffix, key in _SERVICE_TIER_USAGE_KEYS.items():
+        if usage_details.get(key):
+            return suffix.lower()
+    return None
+
+
+def _tier_rate(prices: dict[str, float], tier: str, key: str, *fallbacks: str) -> Decimal:
+    """``_rate`` for a service tier: each key's tier rate first, then its standard rate.
+
+    A rate the price file has no tier price for is priced at its Standard rate. With
+    no tier this is ``_rate`` unchanged.
+    """
+    names: list[str] = []
+    for name in (key, *fallbacks):
+        if tier:
+            names.append(f"{name}{tier}")
+        names.append(name)
+    return _rate(prices, *names)
+
+
 def _bucket_cost_terms(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
 ) -> dict[str, Decimal] | None:
     """Per-category cost terms as exact Decimals, or None when no prices are known.
 
@@ -141,9 +210,14 @@ def _bucket_cost_terms(
     1-hour portion is reported the remainder equals the whole write total, so the term
     is identical to ``cache_write * cacheWrite``. ``cache_write_cost`` stays a single
     canonical term, so the total never double-counts.
+
+    ``service_tier`` is the tier that served the call, as the provider reported it.
+    Fast and Flex calls are priced at that tier's rates where the price file has
+    them, and every other rate falls back to the standard one.
     """
     if not prices:
         return None
+    tier = service_tier_rate_suffix(service_tier)
 
     # Reconcile the 1-hour portion here too — this is the single source of truth for
     # the cost formula, so it must price each write token once for ANY TokenBuckets,
@@ -154,41 +228,51 @@ def _bucket_cost_terms(
     cache_write_total = max(buckets.cache_write, 0)
     cache_write_1h = reconcile_cache_write_1h(cache_write_total, buckets.cache_write_1h)
     cache_write_remainder = cache_write_total - cache_write_1h
-    cache_write_cost = Decimal(cache_write_remainder) * _rate(prices, "cacheWrite") + Decimal(
-        cache_write_1h
-    ) * _rate(prices, "cacheWrite1h", "cacheWrite")
+    cache_write_cost = Decimal(cache_write_remainder) * _tier_rate(
+        prices, tier, "cacheWrite"
+    ) + Decimal(cache_write_1h) * _tier_rate(prices, tier, "cacheWrite1h", "cacheWrite")
 
     return {
-        "input_uncached_cost": Decimal(max(buckets.input_uncached, 0)) * _rate(prices, "input"),
-        "cache_read_cost": Decimal(max(buckets.cache_read, 0)) * _rate(prices, "cacheRead"),
+        "input_uncached_cost": Decimal(max(buckets.input_uncached, 0))
+        * _tier_rate(prices, tier, "input"),
+        "cache_read_cost": Decimal(max(buckets.cache_read, 0))
+        * _tier_rate(prices, tier, "cacheRead"),
         "cache_write_cost": cache_write_cost,
-        "output_cost": Decimal(max(buckets.output, 0)) * _rate(prices, "output"),
+        "output_cost": Decimal(max(buckets.output, 0)) * _tier_rate(prices, tier, "output"),
     }
 
 
-def cost_from_buckets(prices: dict[str, float] | None, buckets: TokenBuckets) -> float | None:
+def cost_from_buckets(
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
+) -> float | None:
     """Price DISJOINT token buckets — the single source of truth for total cost.
 
     Returns None when no prices are known, so callers can leave cost unset rather
     than recording $0. Both the inline ingest path (otel_transform.py) and
     calculate_cost() call this, so the cost formula lives in exactly one place.
+    ``service_tier`` selects Fast or Flex rates where the model has them.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, service_tier)
     if terms is None:
         return None
     return float(sum(terms.values()))
 
 
 def cost_breakdown_from_buckets(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    service_tier: str | None = None,
 ) -> dict[str, float] | None:
     """Per-category dollar breakdown behind a span's single `cost`.
 
     Returns a dict keyed input_uncached_cost / cache_read_cost / cache_write_cost /
     output_cost, or None when no prices are known (same contract as
-    cost_from_buckets). Summing the values reproduces cost_from_buckets. Display-only.
+    cost_from_buckets). Summing the values reproduces cost_from_buckets for the same
+    ``service_tier``. Display-only.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, service_tier)
     if terms is None:
         return None
     return {key: float(value) for key, value in terms.items()}
@@ -198,8 +282,12 @@ def calculate_cost(
     model: str,
     input_text: str | None,
     output_text: str | None,
+    service_tier: str | None = None,
 ) -> dict[str, int | float | None]:
     """Calculate token usage and cost.
+
+    ``service_tier`` is the tier that served the call (Fast and Flex have their own
+    rates); None prices at the standard rates.
 
     Returns:
         Dict with input_tokens, output_tokens, total_tokens, cost.
@@ -235,6 +323,7 @@ def calculate_cost(
                 cache_read=0,
                 cache_write=0,
             ),
+            service_tier,
         )
 
     return result
