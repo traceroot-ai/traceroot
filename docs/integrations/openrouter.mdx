@@ -1,6 +1,7 @@
 ---
-title: OpenRouter
-description: Trace OpenRouter calls through the OpenAI-compatible SDK
+title: "Trace OpenRouter LLM Calls & Model Costs"
+sidebarTitle: OpenRouter
+description: "Trace OpenRouter requests in Python or TypeScript through traceroot's OpenAI integration. Capture model, messages, tool calls, tokens and latency."
 ---
 
 OpenRouter is OpenAI-compatible: use the standard `openai` SDK with the OpenRouter base URL (`https://openrouter.ai/api/v1`). traceroot captures these calls through the existing OpenAI instrumentation — no new OpenRouter-specific instrumentor or enum is required. The same approach works for xAI, Moonshot, Z.AI and other [OpenAI-compatible providers](/integrations/openai-compatible).

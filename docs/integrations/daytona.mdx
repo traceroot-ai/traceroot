@@ -1,6 +1,7 @@
 ---
-title: Daytona
-description: Run the traceroot Agent's sandbox on Daytona, with nothing to host yourself
+title: Run the traceroot Agent Sandbox on Daytona
+sidebarTitle: Daytona
+description: "Set SANDBOX_PROVIDER=daytona in self-hosted traceroot so the Agent clones your repository, reads code, and runs commands in a hosted Daytona sandbox."
 ---
 
 Run the traceroot Agent's sandbox on [Daytona](https://www.daytona.io), a hosted sandbox service. The agent clones your repository into the sandbox, reads the code behind a failing span and runs commands there. With `SANDBOX_PROVIDER=daytona`, each session's sandbox is created in your Daytona account, and the machine that runs traceroot needs no Docker access for it.

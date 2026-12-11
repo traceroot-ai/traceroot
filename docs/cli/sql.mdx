@@ -1,6 +1,7 @@
 ---
-title: Read-only SQL
-description: Query your project's spans and traces from the CLI or public API
+title: Query AI Agent Traces with Read-Only SQL (CLI/API)
+sidebarTitle: Read-only SQL
+description: "Run read-only ClickHouse SQL over your project's traces and spans, including latency, token cost and error status, from the traceroot CLI or REST API."
 ---
 
 traceroot's SQL gateway runs analytical queries against your project's trace data. It is read-only and project-scoped: the project is resolved during authentication, and SQL text and parameters cannot override it.
