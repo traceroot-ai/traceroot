@@ -62,7 +62,9 @@ it("recovers an expired session on get-session using only a restore-cookie hint"
 
 it("answers 503 temporarily_unavailable when /oauth2/token hits a database outage", async () => {
   mocks.session.mockResolvedValue(null);
-  mocks.post.mockRejectedValue(Object.assign(new Error("Can't reach database server"), { code: "P1001" }));
+  mocks.post.mockRejectedValue(
+    Object.assign(new Error("Can't reach database server"), { code: "P1001" }),
+  );
   const response = await POST(
     new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" }),
   );
