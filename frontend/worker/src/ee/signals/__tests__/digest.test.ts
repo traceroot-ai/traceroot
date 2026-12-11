@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockAdd, mockRecipients, mockSlack, mockEmail, mockAlertConfig } = vi.hoisted(() => ({
-  mockAdd: vi.fn(),
-  mockRecipients: vi.fn(),
-  mockSlack: vi.fn(),
-  mockEmail: vi.fn(),
-  mockAlertConfig: vi.fn(),
-}));
+const { mockAdd, mockRecipients, mockSlack, mockEmail, mockAlertConfig, mockWebhook } = vi.hoisted(
+  () => ({
+    mockAdd: vi.fn(),
+    mockWebhook: vi.fn(),
+    mockRecipients: vi.fn(),
+    mockSlack: vi.fn(),
+    mockEmail: vi.fn(),
+    mockAlertConfig: vi.fn(),
+  }),
+);
+vi.mock("../webhook.js", () => ({ deliverSignalWebhook: mockWebhook }));
 vi.mock("../../../notifications/digest-schedule.js", () => ({
   getDigestQueue: () => ({ add: mockAdd }),
   // The real token table is in core; these are the windows the tests use.
@@ -71,6 +75,7 @@ beforeEach(() => {
   mockAdd.mockResolvedValue(undefined);
   mockSlack.mockResolvedValue(true);
   mockEmail.mockResolvedValue(true);
+  mockWebhook.mockResolvedValue(true);
   mockAlertConfig.mockResolvedValue(null);
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -272,8 +277,11 @@ describe("recordDigest", () => {
       [1, true, new Date(T0), "a"],
       [0, false, new Date(T0), "b"],
     ]);
+    // Counted down from hit_count, so hits deleted since don't leave it behind.
     expect(raws.at(-1)).toEqual({
-      sql: expect.stringContaining("h.reported_at IS NOT NULL"),
+      sql: expect.stringMatching(
+        /notified_hit_count = signals\.hit_count - \([\s\S]*h\.reported_at IS NULL/,
+      ),
       values: [["a", "b", "moved-target"]],
     });
   });
@@ -352,6 +360,141 @@ describe("flushSignalDigest", () => {
     await flushSignalDigest("p1", T0, db as never);
     expect(updates).toHaveLength(1);
     log.mockRestore();
+  });
+
+  describe("signal webhook", () => {
+    const webhook = { url: "https://hooks.example.com/in", encryptedSecret: "enc" };
+    const withHook = { ...recipients, webhook };
+    const quiet = () => [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+
+    it("sends the announced signals to the webhook alongside Slack and email", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig(), sig({ id: "s2", title: "Second" })]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(mockSlack).toHaveBeenCalled();
+      expect(mockEmail).toHaveBeenCalled();
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(mockWebhook.mock.calls[0][0]).toMatchObject({ projectId: "p1", webhook });
+      expect(mockWebhook.mock.calls[0][0].items.map((i: { title: string }) => i.title)).toEqual([
+        "Timeout swallowed",
+        "Second",
+      ]);
+      expect(updates).toHaveLength(2); // one recorded update per announced signal
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("does not call a webhook the project does not have", async () => {
+      mockRecipients.mockResolvedValue({ ...recipients, webhook: null });
+      const spies = quiet();
+      const { db } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(mockWebhook).not.toHaveBeenCalled();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("still delivers a webhook-only project and records its changes", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: null,
+        encryptedBotToken: null,
+        emailAddresses: [],
+        webhook,
+      });
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(mockSlack).not.toHaveBeenCalled();
+      expect(mockEmail).not.toHaveBeenCalled();
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(updates).toHaveLength(1);
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("lets Slack, email and the digest finish when the webhook fails", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockWebhook.mockResolvedValue(false);
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(mockSlack).toHaveBeenCalled();
+      expect(mockEmail).toHaveBeenCalled();
+      expect(updates).toHaveLength(1);
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("records the digest even if the webhook sender throws", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockWebhook.mockRejectedValue(new Error("unexpected"));
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(updates).toHaveLength(1);
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("records a webhook-only project even when its webhook fails (no retry)", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: null,
+        encryptedBotToken: null,
+        emailAddresses: [],
+        webhook,
+      });
+      mockWebhook.mockResolvedValue(false);
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(updates).toHaveLength(1);
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("waits for the sweeper retry before sending to the webhook, so it never gets a repeat", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValue(new Error("slack down"));
+      mockEmail.mockRejectedValue(new Error("smtp down"));
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db as never);
+      expect(updates).toHaveLength(0);
+      expect(mockWebhook).not.toHaveBeenCalled();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("records the digest first, then sends to the webhook, after Slack and email have settled", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      let release: (v: boolean) => void = () => {};
+      mockSlack.mockReturnValue(new Promise<boolean>((r) => (release = r)));
+      const spies = quiet();
+      const { db, updates } = fakeDb([sig()]);
+      let recordedWhenSent = -1;
+      mockWebhook.mockImplementation(async () => {
+        recordedWhenSent = updates.length;
+        return true;
+      });
+      const flushed = flushSignalDigest("p1", T0, db as never);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mockWebhook).not.toHaveBeenCalled(); // Slack has not settled
+      release(true);
+      await flushed;
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(recordedWhenSent).toBe(1); // the digest was already recorded
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("does not send to the webhook when recording the digest fails", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      const spies = quiet();
+      const { db } = fakeDb([sig()]);
+      db.$transaction.mockRejectedValueOnce(new Error("db down"));
+      await expect(flushSignalDigest("p1", T0, db as never)).rejects.toThrow("db down");
+      expect(mockWebhook).not.toHaveBeenCalled();
+      spies.forEach((s) => s.mockRestore());
+    });
   });
 
   it("does nothing when no signal changed", async () => {

@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { seedDefaultDashboard } from "@/lib/dashboard-seed";
-import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
+import { registeredEmailUserFilter } from "@/lib/registered-notification-email";
 
 /** Initialize project-owned settings once, in the project creation transaction. */
 export async function createProjectWithDefaults(
@@ -8,17 +8,11 @@ export async function createProjectWithDefaults(
   input: { workspaceId: string; name: string; traceTtlDays: number | null; actorUserId: string },
 ) {
   const { actorUserId, ...projectData } = input;
-  // AgentID-only identities do not establish ownership of the email they supply.
   const creator = await tx.workspaceMember.findFirst({
     where: {
       workspaceId: input.workspaceId,
       userId: actorUserId,
-      user: {
-        OR: [
-          { accounts: { none: {} } },
-          { accounts: { some: { providerId: { not: AGENTID_PROVIDER_ID } } } },
-        ],
-      },
+      user: registeredEmailUserFilter,
     },
     select: { id: true, user: { select: { email: true } } },
   });

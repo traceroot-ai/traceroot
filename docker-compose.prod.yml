@@ -321,6 +321,14 @@ services:
       # audience of the tokens issued), for example https://mcp.example.com/mcp.
       # Blank leaves it off.
       MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      # "true" lets the listed assistants connect without signing their token
+      # requests (PKCE only) when their metadata document declares private_key_jwt
+      # but also lists "none". Off unless set to "true".
+      MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
+      # --- Content-Security-Policy ---
+      # HTTPS origins the trace viewer may load span image and video previews
+      # from, comma-separated. Read at request time, so no rebuild is needed.
+      CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
       # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
       # For production, rebuild the image with the correct value or use
@@ -332,6 +340,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # --- Model providers ---
       MODEL_PROVIDER_TEST_TIMEOUT_MS: ${MODEL_PROVIDER_TEST_TIMEOUT_MS:-10000}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Encryption ---
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
       # --- Loops (off unless "true") ---
@@ -565,6 +574,7 @@ services:
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -591,6 +601,17 @@ services:
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}
+      # --- Trace TTL config ---
+      # Once a day, deletes the trace data of every project that sets
+      # trace_ttl_days once it is older than that many days (30 at least),
+      # except in Free workspaces while ENABLE_BILLING is on (its default here).
+      # Off unless "true"; deleted data cannot be recovered.
+      TRACE_TTL_SCHEDULER_ENABLED: ${TRACE_TTL_SCHEDULER_ENABLED:-false}
+      # --- Trace deletion config ---
+      # Every five minutes, moves requests to delete one user's trace data
+      # forward. Requests are accepted while this is off and wait. Off unless
+      # "true"; deleted data cannot be recovered.
+      TRACE_DELETION_SCHEDULER_ENABLED: ${TRACE_DELETION_SCHEDULER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -628,6 +649,7 @@ services:
       AGENT_SELF_TRACE: ${AGENT_SELF_TRACE:-1}
       AGENT_SELF_TRACE_KINDS: ${AGENT_SELF_TRACE_KINDS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Sandbox ---
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}

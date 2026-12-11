@@ -28,6 +28,7 @@ import {
   type ModelSelection,
 } from "@/features/ai-assistant/components/model-selector";
 import { AlertChannelsEditor } from "@/features/detectors/components/alert-channels-editor";
+import { SignalWebhookSection } from "./SignalWebhookSection";
 
 interface DetectorsTabProps {
   projectId: string;
@@ -214,6 +215,9 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
             </Link>
           )}
         </div>
+
+        {/* Webhook subsection */}
+        <SignalWebhookSection workspaceId={project?.workspace_id} projectId={projectId} />
 
         {/* Alert window subsection */}
         <div className="border-t border-border px-4 py-3">

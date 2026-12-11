@@ -6,6 +6,7 @@ import {
   requireAuth,
   requireProjectAccess,
   type AuthenticatedUser,
+  type WorkspaceMembership,
   type Role,
 } from "@/lib/auth-helpers";
 
@@ -21,7 +22,7 @@ export async function requireProjectAuth<P extends { projectId: string }>(
   params: Promise<P>,
   minRole?: Role,
 ): Promise<
-  | { user: AuthenticatedUser; params: P; error?: never }
+  | { user: AuthenticatedUser; params: P; membership: WorkspaceMembership; error?: never }
   | { user?: never; params?: never; error: NextResponse }
 > {
   const authResult = await requireAuth();
@@ -29,7 +30,7 @@ export async function requireProjectAuth<P extends { projectId: string }>(
   const resolved = await params;
   const accessResult = await requireProjectAccess(authResult.user.id, resolved.projectId, minRole);
   if (accessResult.error) return { error: accessResult.error };
-  return { user: authResult.user, params: resolved };
+  return { user: authResult.user, params: resolved, membership: accessResult.membership };
 }
 
 /** The highest `page` a list read accepts, so `page * limit` stays a small, safe offset. */

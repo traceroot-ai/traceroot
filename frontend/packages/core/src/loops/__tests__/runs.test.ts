@@ -146,6 +146,22 @@ describe("listLoopRuns", () => {
 });
 
 describe("listLoops", () => {
+  it("breaks ties in creation time by id, so paging never repeats or skips a Loop", async () => {
+    const findMany = vi.fn(async () => []);
+    const db = {
+      loop: { findMany, count: vi.fn(async () => 0) },
+    } as unknown as Prisma.TransactionClient;
+
+    await listLoops(db, { projectId: "p1", page: 1, limit: 2 });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { projectId: "p1" },
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
+      skip: 2,
+      take: 2,
+    });
+  });
+
   it("reads each Loop's last run with its own indexed lookup, not the whole run history", async () => {
     const at = new Date("2026-11-11T10:00:00Z");
     const loop = (id: string) => ({

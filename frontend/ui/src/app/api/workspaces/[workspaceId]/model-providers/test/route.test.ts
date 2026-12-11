@@ -706,6 +706,47 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
   );
 });
 
+describe("POST model-providers/test - local address protection", () => {
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target before sending credentials (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it.each(["https://llm.customer.test/custom/v2/", "http://8.8.8.8:8080/custom/v1"])(
+    "still checks the caller's custom public URL (%s)",
+    async (baseUrl) => {
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+        makeParams(),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${baseUrl.replace(/\/$/, "")}/models`,
+        expect.objectContaining({
+          headers: { Authorization: "Bearer test-key" },
+          redirect: "error",
+        }),
+      );
+    },
+  );
+});
+
 describe("provider check rate limiting", () => {
   it("rejects a throttled operation before decrypting or opening a connection", async () => {
     const denied = new Response(null, { status: 429, headers: { "retry-after": "30" } });

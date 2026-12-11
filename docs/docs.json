@@ -156,7 +156,8 @@
           {
             "group": "Signals",
             "pages": [
-              "signals/introduction"
+              "signals/introduction",
+              "signals/webhook"
             ]
           },
           {
@@ -262,6 +263,12 @@
               "integrations/claude-code",
               "integrations/codex",
               "integrations/pi-cli"
+            ]
+          },
+          {
+            "group": "Evaluation Frameworks",
+            "pages": [
+              "integrations/harbor"
             ]
           },
           {

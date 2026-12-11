@@ -24,6 +24,7 @@ import {
   settledFindings,
   type SignalRcaContext,
 } from "../ee/signals/rca.js";
+import { isFindingDeleted } from "../trace-deletions/deleted-findings.js";
 import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
@@ -304,6 +305,12 @@ Output your findings in this format:
 }
 
 export async function processRcaJob(job: Job<RcaJob>, token?: string) {
+  // Before any read or write: a finding whose trace is being deleted must not be
+  // recreated (its RCA row, session or messages). Returning completes the job.
+  if (await isFindingDeleted(job.data.projectId, job.data.findingId)) {
+    console.log(`[RCA] finding ${job.data.findingId}: its trace is being deleted; skipped`);
+    return;
+  }
   // A signal RCA carries only the finding: which hits to analyse is read now,
   // so signals opened for this trace since the job was enqueued are included.
   let signalContext: SignalRcaContext | null = null;

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 
 vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
 
@@ -14,6 +15,8 @@ const allocateExecutionMock = vi
   .fn()
   .mockResolvedValue({ executionId: "exec-1", attempt: 1, traceId: "f".repeat(32) });
 const detectorRcaExecutionUpdateMock = vi.fn().mockResolvedValue({});
+// No trace deletion request holds the finding unless a test says so.
+const traceDeletionFindFirstMock = vi.fn().mockResolvedValue(null);
 // Default true: every test in this file has a single attempt, which is always
 // the latest. The older-attempt cases live in rca-execution-allocation.test.ts.
 const finishFindingIfLatestMock = vi.fn().mockResolvedValue(true);
@@ -64,6 +67,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
         ...actual.prisma.modelProvider,
         findMany: (...a: any[]) => modelProviderFindMany(...a),
       },
+      traceDeletion: { findFirst: (...a: any[]) => traceDeletionFindFirstMock(...a) },
       detectorRcaExecution: {
         ...actual.prisma.detectorRcaExecution,
         update: (...a: any[]) => detectorRcaExecutionUpdateMock(...a),
@@ -85,6 +89,7 @@ afterEach(() => {
     .mockReset()
     .mockResolvedValue({ executionId: "exec-1", attempt: 1, traceId: "f".repeat(32) });
   detectorRcaExecutionUpdateMock.mockReset().mockResolvedValue({});
+  traceDeletionFindFirstMock.mockReset().mockResolvedValue(null);
   finishFindingIfLatestMock.mockReset().mockResolvedValue(true);
   markFindingRunningIfLatestMock.mockReset().mockResolvedValue(true);
   loadSignalRcaContextMock.mockReset();
@@ -185,6 +190,19 @@ describe("resolveProjectModel", () => {
     expect(modelProviderFindMany).toHaveBeenCalled();
     expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws-123", "my-deepseek");
     expect(res).toEqual({ model: "deepseek-chat", providerName: "my-deepseek", source: "byok" });
+  });
+
+  it("propagates blocked legacy provider errors instead of selecting the default model", async () => {
+    modelProviderFindMany.mockResolvedValue([
+      { provider: "legacy-private", customModels: ["legacy-custom"] },
+    ]);
+    const error = new InvalidProviderUrlError();
+    fetchProviderConfigMock.mockRejectedValue(error);
+
+    const { resolveProjectModel } = await import("../../agent/resolve-model.js");
+    await expect(resolveProjectModel("legacy-custom", null, null, "ws-123")).rejects.toBe(error);
+    expect(fetchProviderConfigMock).toHaveBeenCalledWith("ws-123", "legacy-private");
+    expect(resolvePiModelMock).not.toHaveBeenCalled();
   });
 
   it("returns null for unknown models not in system catalog", async () => {
@@ -636,6 +654,59 @@ describe("runRcaSession", () => {
 });
 
 describe("processRcaJob", () => {
+  describe("a finding held by a trace deletion request", () => {
+    const legacyJob = {
+      data: {
+        findingId: "f1",
+        projectId: "p1",
+        traceId: "t1",
+        workspaceId: "ws1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      },
+    } as any;
+    const signalJob = { data: { kind: "signals", findingId: "f1", projectId: "p1" } } as any;
+
+    it.each([
+      ["legacy", legacyJob],
+      ["signal", signalJob],
+    ])("skips a %s job without writing anything", async (_name, job) => {
+      const { prisma: p } = await import("@traceroot/core");
+      const upsert = vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+      mockFetch.mockClear();
+      traceDeletionFindFirstMock.mockResolvedValue({ id: "del-1" });
+
+      const { processRcaJob } = await import("../detector-rca-processor.js");
+      await expect(processRcaJob(job)).resolves.toBeUndefined();
+
+      expect(traceDeletionFindFirstMock).toHaveBeenCalledWith({
+        where: { projectId: "p1", findingIds: { has: "f1" } },
+        select: { id: true },
+      });
+      expect(upsert).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(closeEmptySignalRcaMock).not.toHaveBeenCalled();
+      expect(settledFindingsMock).not.toHaveBeenCalled();
+      expect(loadSignalRcaContextMock).not.toHaveBeenCalled();
+      expect(allocateExecutionMock).not.toHaveBeenCalled();
+    });
+
+    it("runs a finding no request holds as before", async () => {
+      const { prisma: p } = await import("@traceroot/core");
+      const upsert = vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+      vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
+        billingPlan: "free",
+        rcaBlocked: true,
+      } as any);
+
+      const { processRcaJob } = await import("../detector-rca-processor.js");
+      await processRcaJob(legacyJob);
+
+      expect(traceDeletionFindFirstMock).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalled();
+      expect(allocateExecutionMock).toHaveBeenCalled();
+    });
+  });
+
   it("reads rcaProvider and rcaSource from project select", async () => {
     const { prisma: p } = await import("@traceroot/core");
     vi.spyOn(p.workspace, "findUnique").mockResolvedValue({

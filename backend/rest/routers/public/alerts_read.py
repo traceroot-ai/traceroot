@@ -63,7 +63,7 @@ async def get_alert(
     alert_id: str,
 ) -> AlertDetail:
     """Get one alert with its full rule for the caller's project."""
-    detail = await get_alert_detail(auth.project_id, alert_id)
+    detail = await get_alert_detail(auth.project_id, alert_id, auth.user_id)
     if auth.kind == "api_key":
         detail.creator = None
     return detail
