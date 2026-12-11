@@ -18,7 +18,7 @@ traceroot uses a judge in two places:
 
 ## Judging production traces with detectors
 
-A detector is a judge that runs on live traffic. For each trace that matches its filter and sampling rate, the detector's model reads the trace and answers whether the problem in its prompt is present. A yes is a **finding**, and findings of the same problem are grouped into a [signal](/signals/introduction).
+A detector is a judge that runs on live traffic. For each trace that matches its filter and sampling rate, the detector's model reads the trace and answers whether the problem in its prompt is present. A yes is a **finding**, and findings of the same problem are grouped into a [signal](/signals/introduction). Signals also come from [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent), scheduled background agents that review recent traces for recurring problems no detector covers.
 
 To create one, open **Detectors** in your project and click **New Detector**. Pick a template (**Failure**, **Hallucination**, **Logic Error**, **Task Completion**, **Safety** or **Blank**), pick the judge model, and edit the prompt. The prompt is the rubric, written in plain language. **Sampling** sets the share of matching traces the judge reads, which is how you control judge cost on high-volume projects.
 
