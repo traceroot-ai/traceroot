@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .catalogs import FIELD_LABELS, FIELDS, CheckError
-from .checks import LONG_CONTEXT_PARTS, REGIONAL_PROFILE, _matches, lookup
+from .checks import REGIONAL_PROFILE, _matches, lookup
 from .text import _amount, _catalog_amount, _join, _tokens
 
 
@@ -28,11 +28,8 @@ def finding_keys(report: dict) -> dict[tuple, dict]:
     for item in report["missing"]:
         keys[("missing", item["provider"], item["model"])] = item
     for item in report["long_context"]:
-        if "field" in item:
-            key = ("long_context", item["model"], item["field"], item["ours"], item["billed"])
-            keys[key] = item
-        else:
-            keys[("long_context", item["model"])] = item
+        part = (item["field"], item["ours"], item["billed"]) if "field" in item else ()
+        keys[("long_context", item["model"], *part)] = item
     return keys
 
 
@@ -115,7 +112,7 @@ def _identities(key: tuple) -> set[tuple]:
         case ("id", *_):
             return {key[:2]}
         case ("long_context", model):
-            return {("long_context", model, part) for part in LONG_CONTEXT_PARTS}
+            return {("long_context", model, part) for part in ("thresholdTokens", *FIELDS)}
         case ("long_context", *_):
             return {key[:3]}
     return {key}

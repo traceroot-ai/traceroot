@@ -127,8 +127,8 @@ def sections(report: dict) -> list[Section]:
         Section(
             "long_context",
             "Long-context rates",
-            "Models a catalog charges more for above a prompt size. The price file has one "
-            "rate per token type, so longer prompts are recorded at the lower rate.",
+            "Models a catalog charges more for above a prompt size. Their rows have no "
+            "long-context rates, so longer prompts are recorded at the lower rate.",
             [item for item in long if "field" not in item],
         ),
     ]
@@ -221,30 +221,34 @@ def _amount(per_token: float | None) -> str:
 
 
 def _tokens(count: float | None) -> str:
-    """A token count in thousands, e.g. "272K", or "none" for a count a row leaves out."""
-    return "none" if count is None else f"{count / 1000:g}K"
+    """A token count, in thousands when it is a whole number of them, e.g. "272K", or
+    "none" for a count a row leaves out."""
+    if count is None:
+        return "none"
+    return f"{count / 1000:g}K" if count % 1000 == 0 else f"{count:,g}"
 
 
 def _catalog_amount(item: dict, amount: Callable[[float | None], str] = _amount) -> str:
     """The catalogs' rate, or the range they span when they disagree with each other,
     each written by amount."""
     values = sorted(item[name] for name in ("litellm", "modelsdev") if item[name] is not None)
+    values = values or [None]
     low, high = amount(values[0]), amount(values[-1])
     return low if low == high else f"{low}-{high}"
 
 
-def _long_values(item: dict) -> tuple[str, str, str]:
+def _long_values(
+    item: dict, amount: Callable[[float | None], str] = _amount
+) -> tuple[str, str, str]:
     """A flagged part of a row's longContext as (the part, ours, the catalogs'): the
-    threshold in tokens, or a rate as we bill it, in USD per 1M tokens. A threshold no
-    catalog lists is "none"."""
+    threshold in tokens, or a rate in USD per 1M tokens written by amount. A threshold no
+    catalog lists is "none", and a rate the card leaves out shows what we bill instead."""
     if item["field"] == "thresholdTokens":
-        listed = item["litellm"] is not None or item["modelsdev"] is not None
-        return (
-            "threshold",
-            _tokens(item["ours"]),
-            _catalog_amount(item, _tokens) if listed else "none",
-        )
-    return FIELD_LABELS[item["field"]], _amount(item["billed"]), _catalog_amount(item)
+        return "threshold", _tokens(item["ours"]), _catalog_amount(item, _tokens)
+    ours = amount(item["billed"])
+    if item["ours"] is None:
+        ours = f"none (billed {ours})"
+    return FIELD_LABELS[item["field"]], ours, _catalog_amount(item, amount)
 
 
 def _priced_as(item: dict) -> str:

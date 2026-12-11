@@ -222,7 +222,7 @@ def _needs_line(section: Section, items: list[dict]) -> str:
         case "wrong" | "problems":
             return f"• *{phrase}*, e.g. {_problem_text(items[0], _code)}"
         case "long_rates":
-            part, ours, theirs = _long_values(items[0])
+            part, ours, theirs = _long_values(items[0], _rate)
             return f"• *{phrase}*, e.g. {_code(items[0]['model'])} {part} {ours} → {theirs}"
         case _:  # missing
             return f"• *{phrase}:* {_by_provider(items)}"

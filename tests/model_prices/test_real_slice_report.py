@@ -8,14 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.model_prices.catalogs import index_hosted, index_litellm, index_modelsdev
-from scripts.model_prices.checks import build_report
 from scripts.model_prices.text import format_report
+from tests.model_prices.samples import DATE, report_for
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LITELLM = json.loads((FIXTURES / "litellm_slice.json").read_text(encoding="utf-8"))
 MODELSDEV = json.loads((FIXTURES / "modelsdev_slice.json").read_text(encoding="utf-8"))
-DATE = "2026-11-08"
 
 REGIONS = r"(eu\.|us\.|apac\.|global\.|jp\.|au\.|in\.)?"
 CLAUDE = (
@@ -60,23 +58,12 @@ ROWS = [
 ]
 
 
-def report_for(rows):
-    return build_report(
-        rows,
-        index_litellm(LITELLM),
-        index_modelsdev(MODELSDEV),
-        date=DATE,
-        hosted=index_hosted(LITELLM, MODELSDEV),
-        min_compared=1,
-    )
-
-
 def host_rate(field, ours, litellm=None, modelsdev=None):
     return {"field": field, "ours": ours, "litellm": litellm, "modelsdev": modelsdev}
 
 
 def test_rows_with_neither_field_get_the_pinned_report():
-    report = report_for(ROWS)
+    report = report_for(ROWS, LITELLM, MODELSDEV)
 
     # Bedrock's regional profiles bill 10% over the rows' own rates, and the plain
     # anthropic.claude-sonnet-5-5 is listed only under a GovCloud route.
@@ -122,8 +109,8 @@ def test_rows_with_neither_field_get_the_pinned_report():
         "• *zai* (1): glm-4.7\n"
         "\n"
         "*Long-context rates* (2): Models a catalog charges more for above a prompt size. "
-        "The price file has one rate per token type, so longer prompts are recorded at the "
-        "lower rate.\n"
+        "Their rows have no long-context rates, so longer prompts are recorded at the lower "
+        "rate.\n"
         "gpt-5.5 over 272K, gemini-2.5-pro over 200K\n"
         "\n"
         "_Checked 4 of 4 rows against LiteLLM and models.dev._"
@@ -153,7 +140,7 @@ def test_a_premium_and_long_context_on_the_same_rows_price_what_the_catalogs_lis
         },
     ]
 
-    report = report_for(rows)
+    report = report_for(rows, LITELLM, MODELSDEV)
 
     # The plain ID is not a regional profile, so it stays at the row's own rates.
     assert list(report["host_rates"]) == ["anthropic.claude-sonnet-5-5"]

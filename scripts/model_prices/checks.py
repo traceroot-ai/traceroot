@@ -4,6 +4,7 @@ patterns, problems in the file itself and long-context rates."""
 
 import functools
 import re
+from collections.abc import Iterator
 from datetime import datetime
 
 from .catalogs import FIELD_LABELS, FIELDS, OUR_PROVIDERS, CheckError, _number
@@ -22,15 +23,12 @@ ONE_MILLION = 1_000_000
 
 # Bedrock's regional and country inference profiles, such as us.anthropic.claude-x. The
 # worker bills an ID that starts with one of these at its row's rates times the row's
-# regionalPremium; a global. or bare ID bills the row's own rates. Must match
-# _REGIONAL_PREFIXES in backend/worker/tokens/pricing.py.
+# regionalPremium; a global. or bare ID bills the row's own rates. Must match the
+# regional prefixes in the worker's pricing (backend/worker/tokens/pricing.py).
 REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in")
 REGIONAL_PROFILE = re.compile(rf"^(?:{'|'.join(REGIONAL_PREFIXES)})\.", re.IGNORECASE)
 # The highest regionalPremium a row may set.
 MAX_PREMIUM = 2
-
-# The parts of a row's longContext a flag can be about: its threshold, then its rates.
-LONG_CONTEXT_PARTS = ("thresholdTokens", *FIELDS)
 
 # The values of a flag a reviewed entry must copy to settle it.
 REVIEWED_MATCH = ("model", "field", "ours", "billed", "litellm", "modelsdev")
@@ -128,15 +126,17 @@ def regional_premium(row: dict, model_id: str) -> float | None:
     return premium if premium and REGIONAL_PROFILE.match(model_id) else None
 
 
-def _scaled(rate: float | None, premium: float | None) -> float | None:
-    return rate * premium if rate is not None and premium else rate
+def prices_for(row: dict, model_id: str) -> dict[str, float | None]:
+    """The row's rates for model_id, each as a number or None: times the row's
+    regionalPremium for a regional profile ID."""
+    premium = regional_premium(row, model_id) or 1
+    rates = {field: _number(row["prices"].get(field)) for field in FIELDS}
+    return {field: None if rate is None else rate * premium for field, rate in rates.items()}
 
 
 def billed_for(row: dict, model_id: str) -> dict[str, float]:
-    """The rates production bills model_id at when row prices it: billed_rates, times
-    the row's regionalPremium for a regional profile ID."""
-    premium = regional_premium(row, model_id)
-    return {field: _scaled(rate, premium) for field, rate in billed_rates(row["prices"]).items()}
+    """The rates production bills model_id at when row prices it (see billed_rates)."""
+    return billed_rates(prices_for(row, model_id))
 
 
 def long_context(row: dict) -> dict | None:
@@ -146,23 +146,27 @@ def long_context(row: dict) -> dict | None:
     long = row.get("longContext")
     if not isinstance(long, dict) or not isinstance(long.get("prices"), dict):
         return None
+    threshold = _number(long.get("thresholdTokens"))
+    if threshold is not None and float(threshold).is_integer():
+        threshold = int(threshold)
     return {
-        "thresholdTokens": _number(long.get("thresholdTokens")),
+        "thresholdTokens": threshold,
         "prices": {field: _number(long["prices"].get(field)) for field in FIELDS},
     }
-
-
-def long_billed_rates(prices: dict, long_prices: dict) -> dict[str, float]:
-    """The rates production bills a prompt above a row's long-context threshold at: each
-    long rate the row sets, else the row's own rate, then read as billed_rates reads them."""
-    return billed_rates(
-        {**prices, **{field: rate for field, rate in long_prices.items() if rate is not None}}
-    )
 
 
 def differs(ours: float, theirs: float, tolerance: float = TOLERANCE) -> bool:
     """True when two rates differ by more than tolerance, relative to the larger."""
     return abs(ours - theirs) > tolerance * max(abs(ours), abs(theirs))
+
+
+def _disagreements(billed: dict[str, float], found: dict[str, dict]) -> Iterator[tuple[str, dict]]:
+    """Each field whose billed rate every catalog in found that lists it disagrees with,
+    and those catalogs' rates."""
+    for field in FIELDS:
+        theirs = {name: rates[field] for name, rates in found.items() if rates[field] is not None}
+        if theirs and all(differs(billed[field], value) for value in theirs.values()):
+            yield field, theirs
 
 
 def _flag_rates(
@@ -176,34 +180,31 @@ def _flag_rates(
     flags = []
     # A rate our row leaves out or sets to null is compared as production bills it, and
     # so is a regional profile ID's.
-    premium = regional_premium(row, model)
-    billed = billed_for(row, model)
+    prices = prices_for(row, model)
+    billed = billed_rates(prices)
     # Only a -latest alias or a dated snapshot is the row's own model; a -live or
     # realtime model keeps its suffix and is another model the pattern absorbs.
     snapshot = priced_as is None or _family(SNAPSHOT_SUFFIX.sub("", model)) == _family(priced_as)
-    for field in FIELDS:
-        ours = _scaled(_number(row["prices"].get(field)), premium)
-        theirs = {name: rates[field] for name, rates in found.items() if rates[field] is not None}
-        if theirs and all(differs(billed[field], value) for value in theirs.values()):
-            flags.append(
-                {
-                    "model": model,
-                    "provider": provider,
-                    "field": field,
-                    "ours": ours,
-                    "billed": billed[field],
-                    "litellm": theirs.get("litellm"),
-                    "modelsdev": theirs.get("modelsdev"),
-                    "pricing_page": PRICING_PAGES.get(provider),
-                    "priced_as": priced_as,
-                    "fix": "rate" if snapshot else "pattern",
-                    "catalogs_agree": (
-                        not differs(theirs["litellm"], theirs["modelsdev"])
-                        if len(theirs) == 2
-                        else None
-                    ),
-                }
-            )
+    for field, theirs in _disagreements(billed, found):
+        flags.append(
+            {
+                "model": model,
+                "provider": provider,
+                "field": field,
+                "ours": prices[field],
+                "billed": billed[field],
+                "litellm": theirs.get("litellm"),
+                "modelsdev": theirs.get("modelsdev"),
+                "pricing_page": PRICING_PAGES.get(provider),
+                "priced_as": priced_as,
+                "fix": "rate" if snapshot else "pattern",
+                "catalogs_agree": (
+                    not differs(theirs["litellm"], theirs["modelsdev"])
+                    if len(theirs) == 2
+                    else None
+                ),
+            }
+        )
     return flags
 
 
@@ -471,10 +472,7 @@ def find_row_problems(rows: list[dict]) -> list[dict]:
         premium = row.get("regionalPremium")
         if premium is not None and not 1 < (_number(premium) or 0) <= MAX_PREMIUM:
             found.append(
-                (
-                    f"regionalPremium is not a number above 1 and up to {MAX_PREMIUM}",
-                    ["regionalPremium"],
-                )
+                ("regionalPremium is not a number above 1 and up to 2", ["regionalPremium"])
             )
         if row.get("longContext") is not None:
             found += [(problem, ["longContext"]) for problem in _long_context_problems(row)]
@@ -533,9 +531,9 @@ def _flag_long_context(
 ) -> list[dict]:
     """A flag for the row's long-context threshold when every catalog listing the model
     gives another one or none, and one for each long rate, compared as production bills
-    it (see long_billed_rates), that every catalog listing that rate disagrees with. Each
-    names the part in field, as LONG_CONTEXT_PARTS does, with our value, the value we
-    bill, and each catalog's."""
+    it, that every catalog listing that rate disagrees with. Each names the part in
+    field (thresholdTokens or a rate) with our value, the value we bill, and each
+    catalog's."""
     base = {"model": row["modelName"], "provider": row["provider"], "above": above}
     flags = []
     ours = card["thresholdTokens"]
@@ -553,25 +551,21 @@ def _flag_long_context(
                 "modelsdev": thresholds.get("modelsdev"),
             }
         )
-    billed = long_billed_rates(row["prices"], card["prices"])
-    for field in FIELDS:
-        theirs = {
-            name: entry["long_rates"][field]
-            for name, entry in listed.items()
-            if entry["long_rates"] and entry["long_rates"][field] is not None
+    # Above the threshold, a long rate the row leaves out bills the row's own.
+    long = {field: rate for field, rate in card["prices"].items() if rate is not None}
+    billed = billed_rates({**row["prices"], **long})
+    found = {name: entry["long_rates"] for name, entry in listed.items() if entry["long_rates"]}
+    return flags + [
+        {
+            **base,
+            "field": field,
+            "ours": card["prices"][field],
+            "billed": billed[field],
+            "litellm": theirs.get("litellm"),
+            "modelsdev": theirs.get("modelsdev"),
         }
-        if theirs and all(differs(billed[field], value) for value in theirs.values()):
-            flags.append(
-                {
-                    **base,
-                    "field": field,
-                    "ours": card["prices"][field],
-                    "billed": billed[field],
-                    "litellm": theirs.get("litellm"),
-                    "modelsdev": theirs.get("modelsdev"),
-                }
-            )
-    return flags
+        for field, theirs in _disagreements(billed, found)
+    ]
 
 
 def _checked_row(row: dict) -> dict:

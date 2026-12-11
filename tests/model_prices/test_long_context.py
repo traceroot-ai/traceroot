@@ -54,10 +54,10 @@ def run(tmp_path, monkeypatch):
     return runner(tmp_path, monkeypatch)
 
 
-def gpt(threshold=None, **long_prices):
-    """gpt-r's row; with a threshold, with a longContext at the catalogs' long rates, or
-    at the ones given."""
-    found = row("gpt-r", "openai", input_=2e-6, output=8e-6, cache_read=2e-7)
+def gpt(threshold=None, name="gpt-r", **long_prices):
+    """gpt-r's row, or one named name at its rates; with a threshold, with a longContext
+    at the catalogs' long rates, or at the ones given."""
+    found = row(name, "openai", input_=2e-6, output=8e-6, cache_read=2e-7)
     if threshold is None:
         return found
     prices = {"input": 4e-6, "output": 1.2e-5, "cacheRead": 4e-7, **long_prices}
@@ -170,7 +170,7 @@ def test_a_long_1h_cache_write_the_row_leaves_out_is_billed_at_its_long_cache_wr
 
 def test_a_long_context_on_a_model_listed_without_one_is_flagged_and_unlisted_is_not():
     litellm = {"gpt-r": ll_entry("openai", input_=2e-6, output=8e-6, cache_read=2e-7)}
-    unlisted = {**gpt(272_000), "modelName": "gpt-z", "matchPattern": "(?i)^gpt-z$"}
+    unlisted = gpt(272_000, name="gpt-z")
 
     report = report_for([gpt(272_000), unlisted], litellm, md_catalog())
 
@@ -181,8 +181,7 @@ def test_a_long_context_on_a_model_listed_without_one_is_flagged_and_unlisted_is
 def test_long_context_flags_are_shown_and_counted_in_every_format():
     # gpt-s has no longContext, so it is listed apart and not counted.
     litellm = {**LITELLM, "gpt-s": LITELLM["gpt-r"]}
-    plain = {**gpt(), "modelName": "gpt-s", "matchPattern": "(?i)^gpt-s$"}
-    report = report_for([gpt(200_000, input=5e-6), plain], litellm, MODELSDEV)
+    report = report_for([gpt(200_000, input=5e-6), gpt(name="gpt-s")], litellm, MODELSDEV)
     text = format_report(report)
     page = build_html(report)
     needs = _block_text(build_payload(report)["blocks"][1])
@@ -256,9 +255,8 @@ def test_baseline_runs_on_a_saved_report_count_a_long_context(run, tmp_path):
 
 def test_a_long_context_change_no_finding_shows_is_listed_by_baseline_only():
     # Inside the tolerance on a compared row, and anything on a row no catalog lists.
-    unlisted = {**gpt(272_000), "modelName": "gpt-z", "matchPattern": "(?i)^gpt-z$"}
-    moved = {**unlisted, "longContext": {**unlisted["longContext"], "thresholdTokens": 200_000}}
-    before, after = [gpt(272_000), unlisted], [gpt(272_000, input=4.05e-6), moved]
+    before = [gpt(272_000), gpt(272_000, name="gpt-z")]
+    after = [gpt(272_000, input=4.05e-6), gpt(200_000, name="gpt-z")]
 
     assert compare(before, after, LITELLM, MODELSDEV) == {
         "fixes": [],
