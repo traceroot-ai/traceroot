@@ -124,8 +124,8 @@ afterEach(() => {
 describe("Home page", () => {
   it("renders the assistant in page variant: New and History present, Close absent", () => {
     render(<HomePage />);
-    expect(screen.getByTitle("New session")).not.toBeNull();
-    expect(screen.getByTitle("History")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "New session" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "History" })).not.toBeNull();
     // The Close button is the only header control rendering an X icon.
     expect(document.querySelector("svg.lucide-x")).toBeNull();
   });
@@ -152,7 +152,7 @@ describe("Home page", () => {
 
   it("renders the greeting inside the panel, centered after the toolbar", () => {
     render(<HomePage />);
-    const toolbarButton = screen.getByTitle("New session");
+    const toolbarButton = screen.getByRole("button", { name: "New session" });
     const heading = screen.getByText("How can I help?");
     // The greeting follows the toolbar in DOM order (it lives in the message
     // region, not above the panel) and sits in the margin-auto-centered child
@@ -286,8 +286,8 @@ it.each(["VIEWER", "MEMBER"])(
     mocks.projectData = { workspace_id: "demo" };
     render(<HomePage />);
     expect(screen.getByText("How can I help?")).toBeTruthy();
-    expect(screen.queryByTitle("New session")).toBeNull();
-    expect(screen.getByTitle("History")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
+    expect(screen.getByRole("button", { name: "History" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     for (const text of [
       "Investigate the most recent errored trace",

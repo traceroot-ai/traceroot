@@ -214,12 +214,12 @@ describe("AppLayout navbar AI button", () => {
 
   it("hides the AI button while a viewer panel owns the AI slot", () => {
     renderLayout(true);
-    expect(screen.queryByTitle("AI Assistant")).toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).toBeNull();
   });
 
   it("restores the AI button when the viewer panel unmounts", () => {
     const { rerender } = renderLayout(true);
-    expect(screen.queryByTitle("AI Assistant")).toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).toBeNull();
     rerender(
       <AppLayout>
         <ObservabilityPageStub />
