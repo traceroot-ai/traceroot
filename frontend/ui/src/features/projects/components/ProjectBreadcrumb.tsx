@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { Breadcrumb, type BreadcrumbItem } from "@/components/layout/breadcrumb";
 import { useProject } from "../hooks";
 import { projectSwitchHref } from "../utils";

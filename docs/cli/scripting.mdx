@@ -26,7 +26,7 @@ An API key can't [list workspaces or projects, or change resources](/cli/authent
 
 ## JSON output
 
-With `--json`, a command writes one JSON document to stdout. If it fails, stdout is empty and stderr gets `{"error":{"code":"...","message":"..."}}`.
+With `--json`, a command writes one JSON document to stdout. If it fails, stdout is empty and stderr gets `{"error":{"code":"...","message":"..."}}`. Stderr can also carry plain-text notices when a command succeeds, so read it line by line, as the second example below does.
 
 Three commands are different. `doctor` and `setup doctor` write their report to stdout and exit 1 if a check fails. `setup` writes one JSON event per line, ending in a `result` event with `ok` and `data.trace_url`. If it fails, `result` carries an `error` in setup's own codes. Stderr gets no JSON error unless the run never started, though progress text still goes there. Without `--json`, all its messages, including the link to your first trace, go to stderr.
 
@@ -42,7 +42,7 @@ Three commands are different. `doctor` and `setup doctor` write their report to 
 
 ```bash
 traceroot traces list --since 1h --json | jq -r '.data[] | select(.error_count > 0) | .trace_id'
-traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -r '.error.code'
+traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .error.code // empty'
 ```
 
 ## Exit codes

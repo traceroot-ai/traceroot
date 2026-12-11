@@ -11,8 +11,13 @@
  * call the same diff-and-write core; the core is shared on purpose.
  */
 import { Prisma } from "@prisma/client";
+import { resolveAlertChannel } from "@traceroot/slack";
 import {
   canonicalizeAlertFilters,
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
+  deliveredAlertTargets,
+  parseAlertPendingClose,
+  type AlertDeliveryTargets,
   hasOutstandingAlertPage,
   prisma,
   STOPPED_ALERT_STATUSES,
@@ -20,6 +25,7 @@ import {
   type AlertFilter,
   type AlertPendingClose,
 } from "@traceroot/core";
+import { deletedAlertEmailFingerprint } from "@traceroot/core/email";
 import {
   alertCreateSchema,
   alertPauseSchema,
@@ -30,6 +36,7 @@ import {
   MAX_ALERTS_PER_PROJECT,
   thresholdProblemForMeasure,
   toAlertFilters,
+  type AlertChannels,
   type AlertCreateInput,
   type AlertUpdateInput,
 } from "@/app/api/projects/[projectId]/alerts/schema";
@@ -86,6 +93,22 @@ export function validateAlertCreate(
   return { ok: true, rule: { ...rule, filters } };
 }
 
+/** Callers omitting channels on create retain the legacy Slack default. */
+export async function alertChannelProblem(
+  projectId: string,
+  channels: AlertChannels | undefined,
+  db: Pick<Prisma.TransactionClient, "project"> = prisma,
+): Promise<string | null> {
+  if (!channels) return null;
+  if (channels.email && !process.env.TRACEROOT_SMTP_URL?.trim()) {
+    return "Email delivery is unavailable. Configure SMTP or select Slack.";
+  }
+  if (channels.slack && !(await resolveAlertChannel(projectId, db)).ok) {
+    return "Connect Slack and select a channel, or use email.";
+  }
+  return null;
+}
+
 /** The cap message both surfaces return; the public proxy passes it through. */
 export const ALERT_CAP_MESSAGE = `This project has reached its limit of ${MAX_ALERTS_PER_PROJECT} alerts`;
 
@@ -101,6 +124,8 @@ export function alertCreateData(
   return {
     projectId,
     name: rule.name,
+    slackEnabled: rule.channels?.slack,
+    emailRecipient: rule.channels?.email,
     view: rule.view,
     measure: rule.measure,
     aggregation: rule.aggregation,
@@ -145,8 +170,13 @@ export async function createAlert(input: {
   const { rule } = validated;
 
   const outcome = await prisma.$transaction(async (tx): TxOutcome => {
-    const access = await requireProjectMember(tx, input.projectId, input.actorUserId);
+    const access = await requireProjectMember(tx, input.projectId, input.actorUserId, {
+      restrictDemoSettings: true,
+    });
     if (!access.ok) return { result: access };
+
+    const channelProblem = await alertChannelProblem(input.projectId, rule.channels, tx);
+    if (channelProblem) return { result: { ok: false, status: 400, error: channelProblem } };
 
     // Advisory, not enforced: racing creates can both pass this count and
     // leave a project a slot or two over, which this cap tolerates.
@@ -233,6 +263,10 @@ export function validateAlertPatch(
  */
 export function alertUpdateData(patch: ValidatedAlertPatch): Prisma.AlertUpdateManyMutationInput {
   const data: Prisma.AlertUpdateManyMutationInput = {};
+  if (patch.channels) {
+    data.slackEnabled = patch.channels.slack;
+    data.emailRecipient = patch.channels.email;
+  }
   if (patch.name !== undefined) data.name = patch.name;
   if (patch.view !== undefined) data.view = patch.view;
   if (patch.measure !== undefined) data.measure = patch.measure;
@@ -317,8 +351,9 @@ async function leavePendingClose(
   target: { projectId: string; alertId: string },
   reason: AlertCloseReason,
   actorUserId: string,
+  targets: AlertDeliveryTargets,
 ): Promise<void> {
-  const marker: AlertPendingClose = { reason, actorUserId, at: new Date().toISOString() };
+  const marker: AlertPendingClose = { reason, actorUserId, at: new Date().toISOString(), targets };
   await tx.alert.updateMany({
     where: {
       id: target.alertId,
@@ -348,7 +383,9 @@ export async function updateAlert(input: {
 }): Promise<UpdateResult<AlertRecord>> {
   const { projectId, alertId } = input;
   const outcome = await prisma.$transaction(async (tx): EditOutcome<UpdateResult<AlertRecord>> => {
-    const access = await requireProjectMember(tx, projectId, input.actorUserId);
+    const access = await requireProjectMember(tx, projectId, input.actorUserId, {
+      restrictDemoSettings: true,
+    });
     if (!access.ok) return { result: access };
 
     const validated = validateAlertPatch(input.patch);
@@ -363,11 +400,21 @@ export async function updateAlert(input: {
     await tx.$queryRaw`SELECT id FROM alerts WHERE id = ${alertId} AND project_id = ${projectId} FOR UPDATE`;
     const row = await tx.alert.findFirst({
       where: { id: alertId, projectId },
-      select: { ...alertSelect, pageDeliveredAt: true },
+      select: {
+        ...alertSelect,
+        pageDeliveredAt: true,
+        pageEmailRecipient: true,
+        pageSlackChannelId: true,
+      },
     });
     if (!row) return { result: ALERT_NOT_FOUND };
     // Read for the close gate only; kept off `existing` so no answer built from it carries it.
-    const { pageDeliveredAt: _pageDeliveredAt, ...existing } = row;
+    const {
+      pageDeliveredAt: _pageDeliveredAt,
+      pageEmailRecipient: _pageEmailRecipient,
+      pageSlackChannelId: _pageSlackChannelId,
+      ...existing
+    } = row;
 
     // Merged with the stored rule: an aggregation-only edit still has to hold
     // against the stored measure, and a filters-only edit against both.
@@ -390,9 +437,11 @@ export async function updateAlert(input: {
     }
 
     const snapshot = toRuleSnapshot(existing);
+    const currentChannels = { slack: existing.slackEnabled, email: existing.emailRecipient };
     const { changed, data: edit } = diffPatch(patch, {
       ...snapshot,
       name: existing.name,
+      channels: currentChannels,
       renotify: existing.renotify,
     });
 
@@ -441,9 +490,24 @@ export async function updateAlert(input: {
       noDataMode: edit.noDataMode,
     };
     const rewritesRule = hasRuleChanged(snapshot, nextRule);
+    // A queued or rejected opening page still belongs to the old routes. Start
+    // fresh so a continuing breach can page the corrected destination with renotify
+    // off. Once any route received it, keep the incident and its recovery receipts.
+    const resetsEvaluation =
+      rewritesRule ||
+      (edit.channels !== undefined &&
+        hasOutstandingAlertPage(existing) &&
+        row.pageDeliveredAt === null);
     const data: Prisma.AlertUpdateManyMutationInput = {
       ...alertUpdateData(edit),
-      ...(rewritesRule ? alertStateReset() : {}),
+      // A newly chosen recipient starts with the next notification.
+      ...(edit.channels &&
+        ((edit.channels.email !== currentChannels.email &&
+          existing.lastNotifyError === ALERT_PARTIAL_SMTP_NOT_CONFIGURED) ||
+          (!edit.channels.slack && existing.lastNotifyError === "partial-slack-failed")) && {
+          lastNotifyError: null,
+        }),
+      ...(resetsEvaluation ? alertStateReset() : {}),
     };
 
     // The edit is how a parked rule re-arms: parking is a verdict about the
@@ -458,6 +522,13 @@ export async function updateAlert(input: {
     // commit has to catch that at write time or a rule this very edit fixes is
     // left parked on a stale read.
     const reArmsParked = rewritesRule || edit.renotify !== undefined;
+    const activates = reArmsParked && existing.status === "PARKED";
+    const channelProblem = await alertChannelProblem(
+      projectId,
+      edit.channels ?? (activates ? currentChannels : undefined),
+      tx,
+    );
+    if (channelProblem) return { result: { ok: false, status: 400, error: channelProblem } };
     const reArmFields = { status: "ACTIVE" as const, ...alertStateReset() };
     const tryReArm = () =>
       tx.alert.updateMany({
@@ -473,16 +544,12 @@ export async function updateAlert(input: {
     // it whenever the re-arm CAS above did not apply: the row was not actually
     // PARKED at that check, so this edit's ordinary fields still have to land.
     if (count !== 1) {
-      // An edit that would re-arm a parked rule also has to void the claim a tick
-      // may still hold on the row, in this same write. A rule rewrite already does
-      // through `alertStateReset`; a renotify-only edit does not reset state, so
-      // without this a park still in flight from that claim matches the old
-      // `lastClaimedAt` after this returns and parks the rule this edit repaired.
-      // `nextRunAt` moves with it, because the voided claim's evaluation will not
-      // write back and the next tick should redo it rather than wait the cadence.
-      const fallback = reArmsParked
-        ? { ...data, lastClaimedAt: null, nextRunAt: new Date() }
-        : data;
+      // Claims snapshot the routes and renotify settings. Invalidate that snapshot
+      // even when the standing page stays open, so the next tick uses the edit.
+      const fallback =
+        reArmsParked || edit.channels !== undefined
+          ? { ...data, lastClaimedAt: null, nextRunAt: new Date() }
+          : data;
       ({ count } = await tx.alert.updateMany({
         where: { id: alertId, projectId },
         data: fallback,
@@ -499,10 +566,10 @@ export async function updateAlert(input: {
     }
     if (count === 0) return { result: ALERT_NOT_FOUND };
 
-    const stateReset = rewritesRule || reArmed;
+    const stateReset = resetsEvaluation || reArmed;
     const pageCleared = stateReset && hasOutstandingAlertPage(existing);
     if (pageCleared && hasDeliveredAlertPage(row)) {
-      await leavePendingClose(tx, input, "edited", input.actorUserId);
+      await leavePendingClose(tx, input, "edited", input.actorUserId, deliveredAlertTargets(row));
     }
 
     const alert = await tx.alert.findFirst({
@@ -546,7 +613,9 @@ export async function setAlertStatus(input: {
 }): Promise<UpdateResult<AlertRecord>> {
   const { projectId, alertId } = input;
   const outcome = await prisma.$transaction(async (tx): EditOutcome<UpdateResult<AlertRecord>> => {
-    const access = await requireProjectMember(tx, projectId, input.actorUserId);
+    const access = await requireProjectMember(tx, projectId, input.actorUserId, {
+      restrictDemoSettings: true,
+    });
     if (!access.ok) return { result: access };
 
     const parsed = alertPauseSchema.safeParse({ status: input.status });
@@ -559,11 +628,21 @@ export async function setAlertStatus(input: {
     await tx.$queryRaw`SELECT id FROM alerts WHERE id = ${alertId} AND project_id = ${projectId} FOR UPDATE`;
     const row = await tx.alert.findFirst({
       where: { id: alertId, projectId },
-      select: { ...alertSelect, pageDeliveredAt: true },
+      select: {
+        ...alertSelect,
+        pageDeliveredAt: true,
+        pageEmailRecipient: true,
+        pageSlackChannelId: true,
+      },
     });
     if (!row) return { result: ALERT_NOT_FOUND };
     // Read for the close gate only; kept off `existing` so no answer built from it carries it.
-    const { pageDeliveredAt: _pageDeliveredAt, ...existing } = row;
+    const {
+      pageDeliveredAt: _pageDeliveredAt,
+      pageEmailRecipient: _pageEmailRecipient,
+      pageSlackChannelId: _pageSlackChannelId,
+      ...existing
+    } = row;
     if (existing.status === status) {
       return {
         result: {
@@ -579,6 +658,15 @@ export async function setAlertStatus(input: {
     // the owner chose and hide the reason the rule gives for not running.
     if (status === "PAUSED" && existing.status === "PARKED") {
       return { result: { ok: false, status: 409, error: PARKED_MESSAGE } };
+    }
+
+    if (status === "ACTIVE") {
+      const channelProblem = await alertChannelProblem(
+        projectId,
+        { slack: row.slackEnabled, email: row.emailRecipient },
+        tx,
+      );
+      if (channelProblem) return { result: { ok: false, status: 400, error: channelProblem } };
     }
 
     // The transition is the WHERE, not the read above, which a tick could
@@ -620,7 +708,7 @@ export async function setAlertStatus(input: {
     const stateReset = status === "ACTIVE";
     const pageCleared = stateReset && hasOutstandingAlertPage(existing);
     if (pageCleared && hasDeliveredAlertPage(row)) {
-      await leavePendingClose(tx, input, "resumed", input.actorUserId);
+      await leavePendingClose(tx, input, "resumed", input.actorUserId, deliveredAlertTargets(row));
     }
     return {
       result: {
@@ -671,7 +759,9 @@ export async function deleteAlert(input: {
 
   const { projectId, alertId } = input;
   const outcome = await prisma.$transaction(async (tx): DeleteAlertOutcome => {
-    const access = await requireProjectMember(tx, projectId, input.actorUserId);
+    const access = await requireProjectMember(tx, projectId, input.actorUserId, {
+      restrictDemoSettings: true,
+    });
     if (!access.ok) return { result: access };
 
     // Locked for the same reason an edit locks it: the delete reads the page and
@@ -686,6 +776,10 @@ export async function deleteAlert(input: {
         severity: true,
         alertedAt: true,
         pendingClose: true,
+        pageEmailRecipient: true,
+        pageSlackChannelId: true,
+        emailRecipient: true,
+        slackEnabled: true,
         pageDeliveredAt: true,
       },
     });
@@ -702,7 +796,13 @@ export async function deleteAlert(input: {
         select: { name: true },
       });
       // || not ??: an empty-string name is no name, and the channel never gets an email.
-      close = { projectId, alertId, name: existing.name, actorName: actor?.name || null };
+      const pending = parseAlertPendingClose(existing.pendingClose);
+      const targets = hasDeliveredAlertPage(existing)
+        ? deliveredAlertTargets(existing)
+        : (pending?.targets ?? { slack: "" });
+      if (targets.email !== existing.emailRecipient) delete targets.email;
+      if (existing.slackEnabled === false) delete targets.slack;
+      close = { projectId, alertId, name: existing.name, actorName: actor?.name || null, targets };
     }
     return {
       close,
@@ -716,6 +816,12 @@ export async function deleteAlert(input: {
         name: existing.name,
         reason: reason.reason,
         pageCleared,
+        slackEnabled: existing.slackEnabled,
+        ...(existing.emailRecipient
+          ? {
+              emailRoute: deletedAlertEmailFingerprint(alertId, existing.emailRecipient),
+            }
+          : {}),
       }),
     };
   });

@@ -10,10 +10,11 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { MarkdownView } from "@/components/ui/markdown-view";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TR } from "@/components/ui/table";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { QueryWidgetRenderer } from "@/features/dashboards/components/renderers";
 import { cn, formatCost, formatDate, formatDuration, formatRelativeTime } from "@/lib/utils";
+import { LOOP_LIMITS } from "@traceroot/core/loops/pure";
 import {
   rcaInProgress,
   useSignal,
@@ -21,6 +22,7 @@ import {
   type SignalDetail,
   type SignalTimeRange,
 } from "../hooks";
+import { SignalSourceSummary, hitNoun } from "./signal-source";
 import { RunRca } from "./run-rca";
 import { SignalStatusControl } from "./signal-status-control";
 
@@ -142,14 +144,27 @@ export function SignalDetailPanel({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* A container, so the header fits the panel's own width: the body never
+          shows the title, so a narrow panel drops the label and the id first
+          and shortens the title; the copy button and actions always stay in view. */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4 @container">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <DOMAIN_ICONS.signal className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 text-[13px] font-medium">Signal</span>
+          <span className="hidden shrink-0 text-[13px] font-medium @[420px]:inline">Signal</span>
           {detail && (
-            <h2 className="truncate text-[13px] text-muted-foreground">{detail.signal.title}</h2>
+            <h2
+              className="min-w-0 truncate text-[13px] text-muted-foreground"
+              title={detail.signal.title}
+            >
+              {detail.signal.title}
+            </h2>
           )}
-          <span className="shrink-0 text-[12px] text-muted-foreground">{signalId}</span>
+          <span
+            className="hidden min-w-0 max-w-[16rem] truncate text-[12px] text-muted-foreground @[640px]:inline"
+            title={signalId}
+          >
+            {signalId}
+          </span>
           <CopyButton
             value={signalId}
             className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
@@ -299,7 +314,9 @@ function SignalBlocks({
   const mergedIn =
     !!rca?.result && rca.reopenSeq < 0 && (ownState === "failed" || rcaInProgress(ownState));
   const affected = hitSeries.reduce((sum, b) => sum + b.hits, 0);
-  // The traces the signal's detector checked in the window; null when that count is unavailable.
+  const noun = hitNoun(signal.source);
+  // The traces the signal's detector checked in the window; null when that count is
+  // unavailable, and always for a Loop's signal, whose detector checks no traces.
   const total = hitSeries.some((b) => b.unaffected === null)
     ? null
     : hitSeries.reduce((sum, b) => sum + b.hits + (b.unaffected ?? 0), 0);
@@ -319,6 +336,7 @@ function SignalBlocks({
 
       <Block title="Summary">
         <p className="px-3 py-2.5 text-[13px] text-foreground">{signal.criteriaCovers}</p>
+        <SignalSourceSummary projectId={projectId} source={signal.source} signalId={signal.id} />
         {signal.criteriaValidated === false && (
           // A diagnostic only: the signal was created anyway.
           <p className="px-3 pb-2.5 text-[12px] text-muted-foreground">
@@ -328,87 +346,83 @@ function SignalBlocks({
         )}
       </Block>
 
-      <Block
-        title="Root Cause Analysis"
-        headerAction={
-          rca?.sessionId ? (
-            <button
-              type="button"
-              onClick={() => onOpenAgent(rca.sessionId ?? undefined)}
-              className="flex items-center gap-0.5 text-[12px] font-medium text-foreground hover:underline"
-            >
-              Open in agent <ArrowUpRight className="h-3 w-3" />
-            </button>
-          ) : undefined
-        }
-      >
-        <div className="px-4 py-3">
-          {rca?.result ? (
-            <div className="space-y-3">
-              {(earlier || mergedIn) && (
-                <div className="space-y-2">
-                  <p className="text-[12px] text-muted-foreground">
-                    {earlier ? (
-                      <>
-                        This analysis is from{" "}
-                        {earlierAt ? (
-                          <span title={formatDate(earlierAt)}>{formatRelativeTime(earlierAt)}</span>
-                        ) : (
-                          "earlier"
-                        )}
-                        , before the signal reopened. {reopeningState(ownState, detail.grouping)}
-                      </>
-                    ) : (
-                      <>
-                        This analysis is from a signal merged into this one. This signal&apos;s own
-                        analysis {ownState === "failed" ? "failed" : "is running"}.
-                      </>
-                    )}
-                  </p>
-                  <RunRca
-                    projectId={projectId}
-                    signalId={signal.id}
-                    state={ownState}
-                    available={detail.grouping}
-                    showState={false}
-                  />
-                </div>
-              )}
-              <MarkdownView
-                content={rca.result}
-                className="text-[13px] leading-6 [&_code]:text-[12px] [&_h1]:text-[15px] [&_h2]:text-[14px] [&_h3]:text-[13px] [&_ol]:mb-3 [&_p]:mb-3 [&_ul]:mb-3"
+      {signal.source.kind === "detector" && (
+        <Block
+          title="Root Cause Analysis"
+          headerAction={
+            rca?.sessionId ? (
+              <button
+                type="button"
+                onClick={() => onOpenAgent(rca.sessionId ?? undefined)}
+                className="flex items-center gap-0.5 text-[12px] font-medium text-foreground hover:underline"
+              >
+                Open in agent <ArrowUpRight className="h-3 w-3" />
+              </button>
+            ) : undefined
+          }
+        >
+          <div className="px-4 py-3">
+            {rca?.result ? (
+              <div className="space-y-3">
+                {(earlier || mergedIn) && (
+                  <div className="space-y-2">
+                    <p className="text-[12px] text-muted-foreground">
+                      {earlier ? (
+                        <>
+                          This analysis is from{" "}
+                          {earlierAt ? (
+                            <span title={formatDate(earlierAt)}>
+                              {formatRelativeTime(earlierAt)}
+                            </span>
+                          ) : (
+                            "earlier"
+                          )}
+                          , before the signal reopened. {reopeningState(ownState, detail.grouping)}
+                        </>
+                      ) : (
+                        <>
+                          This analysis is from a signal merged into this one. This signal&apos;s
+                          own analysis {ownState === "failed" ? "failed" : "is running"}.
+                        </>
+                      )}
+                    </p>
+                    <RunRca
+                      projectId={projectId}
+                      signalId={signal.id}
+                      state={ownState}
+                      available={detail.grouping}
+                      showState={false}
+                    />
+                  </div>
+                )}
+                <MarkdownView
+                  content={rca.result}
+                  className="text-[13px] leading-6 [&_code]:text-[12px] [&_h1]:text-[15px] [&_h2]:text-[14px] [&_h3]:text-[13px] [&_ol]:mb-3 [&_p]:mb-3 [&_ul]:mb-3"
+                />
+              </div>
+            ) : (
+              <RunRca
+                projectId={projectId}
+                signalId={signal.id}
+                state={signal.rca.currentState}
+                available={detail.grouping}
               />
-            </div>
-          ) : (
-            <RunRca
-              projectId={projectId}
-              signalId={signal.id}
-              state={signal.rca.currentState}
-              available={detail.grouping}
-            />
-          )}
-        </div>
-      </Block>
+            )}
+          </div>
+        </Block>
+      )}
 
-      <Block title="Count over time" plain headerAction={rangePicker}>
+      <Block
+        title={noun === "example" ? "Examples over time" : "Count over time"}
+        plain
+        headerAction={rangePicker}
+      >
         <div
           className={cn("px-3 pb-2.5 pt-1 transition-opacity", refreshing && "opacity-50")}
           aria-busy={refreshing}
         >
           <p className="pb-2 text-[13px] text-muted-foreground">
-            {total !== null ? (
-              <>
-                <span className="font-medium text-foreground">
-                  {total > 0 ? Math.round((affected / total) * 100) : 0}%
-                </span>{" "}
-                {affected} of {total} traces affected
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-foreground">{affected}</span>{" "}
-                {affected === 1 ? "trace" : "traces"} affected
-              </>
-            )}
+            <HitCount noun={noun} affected={affected} total={total} />
           </p>
           <div className="h-72">
             <QueryWidgetRenderer
@@ -426,7 +440,7 @@ function SignalBlocks({
                 // Affected first, so it draws at the bottom of the stack.
                 rows: hitSeries.flatMap((b) =>
                   total === null
-                    ? [[b.bucket, "Affected", b.hits]]
+                    ? [[b.bucket, noun === "example" ? "Examples" : "Affected", b.hits]]
                     : [
                         [b.bucket, "Affected", b.hits],
                         [b.bucket, "Unaffected", b.unaffected ?? 0],
@@ -440,12 +454,56 @@ function SignalBlocks({
       </Block>
 
       <AffectedTraces
+        title={noun === "example" ? "Example traces" : "Affected traces"}
         projectId={projectId}
         hits={hits}
         refreshing={refreshing}
         viewAllHref={tracesHref}
         onOpenTrace={onOpenTrace}
       />
+    </>
+  );
+}
+
+/** The window's hit count: a share of the traces the detector checked when that is known. */
+function HitCount({
+  noun,
+  affected,
+  total,
+}: {
+  noun: "affected" | "example";
+  affected: number;
+  total: number | null;
+}) {
+  if (noun === "example") {
+    // A Loop's hits are the example traces its runs cited, not every trace that had
+    // the problem, so they are never shown as a share of the traces in the window.
+    return (
+      <>
+        <span
+          className="font-medium text-foreground"
+          title={`A loop cites up to ${LOOP_LIMITS.tracesPerFinding} example traces per finding.`}
+        >
+          {affected}
+        </span>{" "}
+        example {affected === 1 ? "trace" : "traces"}
+      </>
+    );
+  }
+  if (total === null) {
+    return (
+      <>
+        <span className="font-medium text-foreground">{affected}</span>{" "}
+        {affected === 1 ? "trace" : "traces"} affected
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="font-medium text-foreground">
+        {total > 0 ? Math.round((affected / total) * 100) : 0}%
+      </span>{" "}
+      {affected} of {total} traces affected
     </>
   );
 }
@@ -463,12 +521,15 @@ const TD = "px-3 py-1.5 text-[12px]";
  * a new window loads, the previous window's rows stay up, faded like the chart.
  */
 function AffectedTraces({
+  title,
   projectId,
   hits,
   refreshing = false,
   viewAllHref,
   onOpenTrace,
 }: {
+  /** "Example traces" for a Loop's signal, whose hits are the traces its runs cited. */
+  title: string;
   projectId: string;
   hits: SignalDetail["hits"];
   refreshing?: boolean;
@@ -481,7 +542,7 @@ function AffectedTraces({
 
   return (
     <Block
-      title="Affected traces"
+      title={title}
       plain
       headerAction={
         <Link
