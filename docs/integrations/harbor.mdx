@@ -73,14 +73,7 @@ codex                        # AGENT span — one per trial, named after the age
 
 A trial without a trajectory file still gets a root span, which says that no trajectory was recorded.
 
-Any Harbor agent that writes an ATIF trajectory (`<trial>/agent/trajectory.json`) should import.
-
-| Harbor agent | Status |
-|---|---|
-| `codex` | Tested |
-| `claude-code` | Tested |
-| `pi` | Not yet tested |
-| `opencode` | Not yet tested |
+Any Harbor agent that writes an ATIF trajectory should import; the [README](https://github.com/traceroot-ai/traceroot-harbor#harbor-agent-import-status) lists which agents have been tested.
 
 ## Verify
 
@@ -109,11 +102,9 @@ Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor rec
 
 - Imports run after the job finishes; there is no live tracing. If `harbor run` crashes or is interrupted, nothing is imported. Run `traceroot-harbor import <job-dir>` afterwards.
 - The plugin keeps Harbor from exiting until the upload is confirmed, which can take a few minutes.
-- Tool inputs and outputs are truncated to 2 KB. Tool spans have no real duration, because Harbor doesn't record tool timings.
-- Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
 - Each import replaces the dataset's task list with that job's tasks.
-- One trial's trace must fit in 16 MiB; run `traceroot-harbor import --no-traces <job-dir>` to import results only. Each run can have at most 1,000 tasks.
-- See the [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes) for exit codes and [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) for resuming an import.
+- Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
+- Size limits, exit codes and resuming an import are covered in the repo's [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) and [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes).
 
 ## Run the example
 
