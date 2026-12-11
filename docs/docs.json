@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "traceroot",
-  "description": "Open-source AI agent observability and debugging platform built on OpenTelemetry. Trace LLM and tool calls, detect silent failures into Signals, run evaluations, and debug via CLI or MCP.",
+  "description": "The open-source platform that continuously improves your ai agents. Trace LLM and tool calls with OpenTelemetry, catch recurring failures as Signals, and verify fixes with evaluations.",
   "markdown": {
     "instructions": [
       "To set up traceroot in a repository, follow the setup prompt in https://traceroot.ai/docs/getting-started/coding-agents.md."

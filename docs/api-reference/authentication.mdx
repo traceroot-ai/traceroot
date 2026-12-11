@@ -91,12 +91,14 @@ The SDKs send traces and evaluation results with a project API key. These routes
 
 traceroot Cloud limits requests per minute for each workspace, so creating more API keys does not raise the limit. Reads made with a user login, such as from the CLI, are also counted per member, so one teammate's scripts do not use up everyone's reads.
 
-| Requests | Free | Starter | Pro and Enterprise |
+| Requests | Free | Starter | Pro |
 | --- | --: | --: | --: |
 | Ingest with a project API key: traces, evaluation runs and results, production labels | 1,000 | 5,000 | 20,000 |
 | Reads (list, get, `whoami`) | 60 | 300 | 1,000 |
 | Trace export | 30 | 100 | 1,000 |
 | Other writes (create, update, delete) | 60 | 300 | 1,000 |
+
+Enterprise limits are set per contract.
 
 Writes made with a user login, such as from the CLI, are counted at the Free rate on every plan for now. Read-only SQL has its own, lower limits. See [Read-only SQL](/cli/sql#execution-and-rate-limits).
 
