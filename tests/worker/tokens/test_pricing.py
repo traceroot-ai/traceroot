@@ -130,6 +130,12 @@ OPENAI_MODEL_CASES = [
     ("gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("openai/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("azure/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("gpt-6.3-astra", "gpt-6.3-astra"),
+    ("openai/gpt-6.3-astra", "gpt-6.3-astra"),
+    ("azure/gpt-6.3-astra", "gpt-6.3-astra"),
+    ("global.openai.gpt-6.3-astra", "gpt-6.3-astra"),
+    ("gpt-6-3-astra", "gpt-6.3-astra"),
+    ("gpt-6.3-astra-2026-12-01", "gpt-6.3-astra"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
@@ -763,6 +769,7 @@ GPT6_PUBLISHED_RATES = {
     "gpt-6.2-sol": (2.00, 0.10, 2.50, 10.00),
     "gpt-6-astra": (10.00, 1.00, 12.50, 50.00),
     "gpt-6.2-astra": (8.00, 0.40, 10.00, 40.00),
+    "gpt-6.3-astra": (8.00, 0.40, 10.00, 40.00),
     "gpt-6-sol": (2.00, 0.20, 2.50, 10.00),
     "gpt-6-luna": (0.10, 0.01, 0.125, 0.50),
     "gpt-6.1-terra": (1.00, 0.05, 1.25, 5.00),
@@ -786,6 +793,11 @@ GPT_6_2_ASTRA_NON_MATCHES = [
     ("gpt-6.2-astra", "gpt-6.2-astra-law"),
     ("gpt-6.2-astra", "gpt-6.2-sol"),
     ("gpt-6.2-astra", "gpt-6-astra"),
+    ("gpt-6.2-astra", "gpt-6.3-astra"),
+    ("gpt-6.3-astra", "gpt-6.2-astra"),
+    ("gpt-6.3-astra", "gpt-6.3-astra-law"),
+    ("gpt-6.3-astra", "gpt-6.2-astra-law"),
+    ("gpt-6.3-astra", "gpt-6.2-astra-healthcare"),
 ]
 
 

@@ -502,6 +502,18 @@
     }
   },
   {
+    "id": "tr-gpt-6-3-astra",
+    "modelName": "gpt-6.3-astra",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]3-astra)(-[\\d-]+)?$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
