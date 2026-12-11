@@ -11,8 +11,8 @@ This page sets it up in GitHub Actions for a Python and a TypeScript project, on
 ## What you need
 
 - traceroot-cli 0.11.0 or later. The workflow installs it at a pinned version.
-- traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later. These are the first releases that record what the gate reads: each scorer's policy, the metrics each scorer gave, and the SDK that recorded the run. An older SDK is refused before the evaluation runs. The workflow pins the SDK, and tsx for TypeScript, on top of the project's own dependencies. Pin the same versions in the project, so a baseline recorded on your machine matches CI.
-- Node 20.6 or later for the CLI and the TypeScript runner, and Python 3.12 for a Python project. The workflow below sets up Node 22 and Python 3.12.
+- traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later: the first releases whose [run files](/evals/cli#files-it-writes) record what the gate reads. An older SDK, or a pre-release of either version such as 0.5.3rc1, is refused before the evaluation runs. Pin in the project the versions the workflow installs, tsx included for TypeScript, so a baseline recorded on your machine matches CI.
+- Node 20.6 or later for the CLI and the TypeScript runner, and Python 3.11 or later for a Python project. The workflow below sets up Node 22 and Python 3.12.
 - One evaluation per gated file. A file that runs several evaluations is refused, so each language gets its own job.
 - Checks that give the same result on every run. The gate has no retries, so a check that flips between runs fails pull requests at random. A check whose model can answer differently from one run to the next belongs in a diagnostic evaluation, run without `--gate`.
 
@@ -24,6 +24,7 @@ The gate holds every metric in the file to its scorer's pass mark, so write the 
 - Every metric is a required check, so each one has to give a pass or a fail: a true/false value, or a number from a scorer with a `threshold` and a direction other than `"none"`. Put a diagnostic metric, such as a length or a score with no pass mark, in an evaluation file of its own and run it without `--gate`. That file runs the task again.
 - A scorer that returns several metrics can give true/false values under any names. Name a number after its scorer: under another name, the run may record no pass or fail for it, and the gate refuses it with that fix.
 - Every case gives every metric. A metric that only some cases give is refused in the baseline.
+- In TypeScript, give the cases as a `Dataset`, as below. The gate refuses cases given as a plain list, since the dataset revision their run records only counts them.
 
 <Tabs>
   <Tab title="Python">
@@ -155,6 +156,8 @@ The run file may be renamed: the gate names the baseline by the run id inside it
 
 The committed files hold every case's input, output and expected value, every score, and each scorer's policy and source. Anyone who can read the repository can read them. That's why `.traceroot/eval/runs/` has a `.gitignore` that says "Do not commit": copy a pair out on purpose, and never un-ignore the folder. Commit a pair only of synthetic or non-sensitive cases, or keep it in a private repository.
 
+A case file also keeps, word for word, the message of anything a task or scorer raised, which can quote a key or a case's data. The gate refuses a baseline with such an error, but only after the pair is pushed, so review the case file like code before you commit it.
+
 ## Add the workflow
 
 Save this as `.github/workflows/evaluation-gate.yml`, and set each matrix entry's `project` to the directory the project runs from and `file` to its evaluation file, relative to that directory.
@@ -162,8 +165,32 @@ Save this as `.github/workflows/evaluation-gate.yml`, and set each matrix entry'
 ```yaml .github/workflows/evaluation-gate.yml
 name: Evaluation gate
 
+# Trust model. On pull_request, this workflow, the evaluation file, its scorers, the install steps
+# and every module the evaluation imports come from the pull request, and all of that code runs
+# inside the scoring process: a pull request that touches only application code can change any
+# score, for instance by patching a scorer when it is imported. So the gate catches an accidental
+# regression, not an author who works around it. The control is required review:
+# - an approving review on every pull request, whatever files it touches, that covers what merges:
+#   turn on "Dismiss stale pull request approvals when new commits are pushed" or "Require approval
+#   of the most recent reviewable push", or a commit pushed after the approval merges unreviewed;
+# - CODEOWNERS on .github/workflows/**, the evaluation and scorer files, the datasets, the baseline
+#   pairs, and the dependency manifests, lockfiles and environment folders (pyproject.toml, uv.lock,
+#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/, venv/,
+#   env/, node_modules/): a committed environment, or a requirement that names another traceroot,
+#   can replace the pinned SDK this job installs;
+# - both enforced by branch protection or a ruleset, with no admin bypass.
+# `npm ci` below runs the install scripts of the project and of the packages in its lockfile: add
+# --ignore-scripts to it if they install without them. The baseline pair is read from a checkout
+# of the base commit, and a pull request that changes it is gated against its own new pair, which
+# that review approves.
+#
+# A check that passed stays green when the base branch moves on, as when another pull request
+# replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
+# merge queue. The `edited` type reruns the check when a pull request's base branch changes.
+
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 permissions:
@@ -209,7 +236,7 @@ jobs:
       BASELINE: evals/baselines/routing.json
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
@@ -228,18 +255,18 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
       - name: Check out the base commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.base.outputs.sha }}
           path: base
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: 22
 
       - if: matrix.language == 'python'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -299,20 +326,14 @@ jobs:
             --json > .traceroot/eval/gate.json
 
       - name: Check that both run files exist
-        if: always()
+        if: ${{ !cancelled() }}
         working-directory: candidate/${{ matrix.project }}
         env:
           BASELINE_RUN: ${{ steps.baseline.outputs.run }}
           BASELINE_CASES: ${{ steps.baseline.outputs.cases }}
         run: |
-          new_run=$(node -e '
-            const fs = require("node:fs");
-            try {
-              const document = JSON.parse(fs.readFileSync(".traceroot/eval/gate.json", "utf8"));
-              console.log(document.runs?.[0]?.path ?? "");
-            } catch {
-              console.log("");
-            }')
+          # Empty when the gate wrote no document, or one that names no new run.
+          new_run=$(node -p 'require("./.traceroot/eval/gate.json").runs?.[0]?.path ?? ""' 2>/dev/null || true)
           missing=0
           files=("$BASELINE_RUN" "$BASELINE_CASES")
           if [ -n "$new_run" ]; then
@@ -331,11 +352,13 @@ jobs:
 
       - name: Keep the run files
         # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
-        # no new run, and this step's own error is expected. The files hold every case's input,
-        # output and expected value: the artifact is visible to whoever can read this repository's
-        # runs.
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # no new run: the step above fails, and this one keeps what there is, gate.json and the
+        # baseline pair. It fails only when there are no files at all, as when the event named no
+        # base commit. The files hold every case's input, output and expected value, and every
+        # error a task or scorer raised: the artifact is visible to whoever can read this
+        # repository's runs.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-gate-${{ matrix.language }}
           path: |
@@ -347,28 +370,27 @@ jobs:
           retention-days: 14
 ```
 
-What each part does:
+The job fails on any exit but `0`; [Exit codes](/evals/cli#exit-codes) lists what each one means. A pull request whose baseline pair differs from the base commit's, including the first one that adds a baseline, is gated against its own pair, and its review approves that pair. One that deletes the pair fails with exit `4`. The workflow never writes a baseline: replacing one is always a reviewed commit, as in [Change the baseline](#change-the-baseline).
 
-- The workflow checks out the pull request, and separately the base commit it merges into: `pull_request.base.sha`, or `merge_group.base_sha` in a merge queue. An event that names neither fails the job, since there's no reviewed baseline to read.
-- When the pull request's baseline pair is byte for byte the base commit's, the job gates against the base commit's copy. When the pull request adds or replaces the pair, it's gated against its own new pair, and its review approves that pair. The first pull request that adds a baseline works this way. A pull request that deletes the pair fails with exit `4`.
-- The CLI is the released package at the pinned version. Each project installs its own dependencies, then the pinned SDK. The Python step names its virtual environment through `VIRTUAL_ENV`, since the checkout is a git repository and `evals run` otherwise looks only beside the evaluation file and at the repository root.
-- Every action is pinned to a commit, with its release tag in a comment.
-- The job fails on any exit but `0`. The gate's output goes to a file, never through a pipe, and every step runs under `bash` with `pipefail`, so a failure inside any pipe you add still fails its step. [Exit codes](/evals/cli#exit-codes) lists what each one means.
-- It runs on every pull request. Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge.
-- The workflow never writes a baseline. Replacing one is always a reviewed commit.
+Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge.
 
 Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
 
 ## Who the gate trusts
 
-On `pull_request`, the workflow file, the evaluation, its scorers and the install steps all come from the pull request. The gate catches an evaluation that got worse. It doesn't stop an author who edits the gate itself: who drops `--gate` from the workflow, edits a scorer without changing its version, or replaces the baseline pair.
+On `pull_request`, the workflow file, the evaluation, its scorers, the install steps and the code under test all come from the pull request. The gate catches an evaluation that got worse. It doesn't stop an author who edits the gate itself: who drops `--gate` from the workflow, edits a scorer without changing its version, or replaces the baseline pair.
 
-Required review is the control for that:
+Nor does it stop a change to the code it runs. The task, the scorers and everything they import run in the process that scores the run, so any code the evaluation imports can change any result: a pull request that touches only application code can make a failing check pass. So can the install. A manifest or lockfile can point a dependency at another build, a committed `.venv`, `venv`, `env` or `node_modules` folder can replace what the workflow installs, and `npm ci` runs the install scripts of the project and of its dependencies. The workflow keeps those scripts, since a dependency can need its install script to build; add `--ignore-scripts` to `npm ci` if yours install without them.
 
-- CODEOWNERS entries for `.github/workflows/**`, the evaluation and scorer files, the datasets they read, and the baseline pairs.
-- A branch protection rule or ruleset on the default branch that requires code-owner review and both gate checks, with no bypass for administrators.
+Required review is the control for all of it:
+
+- An approving review on every pull request, not only on the ones that touch the paths below.
+- CODEOWNERS entries for `.github/workflows/**`, the evaluation and scorer files, the datasets they read, the baseline pairs, the dependency manifests and lockfiles, such as `pyproject.toml`, `requirements.txt`, `package.json` and `package-lock.json`, and the folder names `.venv`, `venv`, `env` and `node_modules`.
+- A branch protection rule or ruleset on the default branch that requires that review, code-owner review and both gate checks, with no bypass for administrators. Turn on **Dismiss stale pull request approvals when new commits are pushed** or **Require approval of the most recent reviewable push**, so that an approval covers what merges: without either, a commit pushed after the approval merges unreviewed.
 
 The baseline is read from the base commit, so a pull request can't weaken it without changing the pair, and a change to the pair goes through code-owner review.
+
+A passing check holds for the base commit it ran against. A later change to the base branch, such as a stricter baseline, doesn't rerun it, so also turn on **Require branches to be up to date before merging**, or use a [merge queue](#merge-queues), which runs the check on the merged result. Changing the pull request's base branch does rerun it, since the workflow lists `edited` among its `pull_request` types, and so does editing its title or description.
 
 The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger. Any code in the pull request can read a secret that step gets, which is one more reason the review above is required. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
 
@@ -378,7 +400,7 @@ Before the evaluation runs, the gate checks the baseline. It has to be a full ru
 
 Then it judges the new run against it:
 
-- The checks have to match. The new run declares the baseline's scorers, and each gives the same metrics. A scorer or metric only the new run has is refused, even when it passes: adding a check takes a pull request that replaces the baseline, even under an unchanged version. A scorer or metric only the baseline has is a missing check, which fails the gate (exit `18`). A renamed metric is both, so it's refused, with both reasons.
+- The checks have to match. The new run declares the baseline's scorers, and each gives the same metrics. A scorer or metric only the new run has is refused, even when it passes: adding a check means [replacing the baseline](#change-the-baseline). A scorer or metric only the baseline has is a missing check, which fails the gate (exit `18`). A renamed metric is both, so it's refused, with both reasons.
 - The policy has to match. Each scorer's `key`, `name`, `scorer_type`, `version`, `value_type`, `direction`, `threshold`, `output_type` and `required_inputs`, and a judge's `model` and `messages`, must equal the baseline's. A change is refused, even under the same version, and so is a score recorded under another version. A judge with no explicit version derives one from its configuration, metadata included, so even a cosmetic edit to it is refused.
 - Every check passes on every case. The gate recomputes each verdict from the scorer's threshold and direction, and refuses a recorded verdict that disagrees. A NaN or infinite value never passes: it's a missing check in the new run, and refused in the baseline. A check a case doesn't give, or one whose task or scorer raised, fails.
 - The counts add up. The run file's counts have to match its case lines, so a case file cut short can't pass. A run that stored truncated payloads is refused, since its cases can't be matched to the baseline's in full.
@@ -399,13 +421,13 @@ Adding or removing a check works the same way, even when no scorer's version cha
 
 ## Read the result
 
-Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages, any value that isn't a number or true/false, and the API key.
+Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages, any value that isn't a number or true/false, and the API key. When the run fails for a reason other than its checks, such as an evaluation file that can't be imported or an upload that fails, the summary names the kind of failure, never its message. The message is in the job log when the run stopped before any evaluation finished, and in `gate.json` otherwise.
 
-The gate step writes its `--json` document to `.traceroot/eval/gate.json`, not to the job log, because it carries what a task or scorer raised, which can quote a case's input. The log keeps the CLI's own progress lines and whatever your task prints.
+The gate step writes its `--json` document to `.traceroot/eval/gate.json`, not to the job log, because it carries what a task or scorer raised, which can quote a case's input. The log keeps the CLI's own progress lines, whatever your task prints, and the error that stops a run before any evaluation finishes, such as an import error.
 
 A run shows a link only when its file saved one: the baseline when it was uploaded and traceroot confirmed closing it, and the new run under `--upload`. A baseline recorded locally has no link. The summary says so, and the job's artifact holds its files instead.
 
-The last step keeps the run files as an artifact, whatever the gate decided: the new run's pair, the baseline pair it was gated against, and the `--json` document. `include-hidden-files: true` is needed because `.traceroot` is a hidden folder, and `if-no-files-found: error` fails the step when nothing was saved. The case files hold every case's payloads, so anyone who can read the repository's Actions runs can read the artifact.
+The last step keeps the run files as an artifact, whatever the gate decided: the new run's pair, the baseline pair it was gated against, and the `--json` document. When the gate refused before the evaluation ran, there's no new run, and the document holds the reasons. `include-hidden-files: true` is needed because `.traceroot` is a hidden folder, and `if-no-files-found: error` fails the step when nothing was saved. The case files hold every case's payloads and, word for word, what a task or scorer raised, so anyone who can read the repository's Actions runs can read them in the artifact.
 
 ## Merge queues
 
@@ -417,7 +439,7 @@ The workflow runs on `merge_group` as well as `pull_request`. A required check t
 
 ## What a passing check means
 
-A passing gate says that every check in the evaluation passed on the dataset's cases, against the reviewed baseline. It doesn't show that the cause of an earlier failure is understood or fixed outside those cases, and it doesn't deploy anything. `--gate` never uploads on its own: add `--upload` to record the run on traceroot as well. Under `--gate`, a run traceroot didn't receive in full exits `17`.
+A passing gate says that every check in the evaluation passed on the dataset's cases, against the reviewed baseline. It doesn't show that the cause of an earlier failure is understood or fixed outside those cases, and it doesn't deploy anything. `--gate` never uploads on its own: add `--upload` to record the run on traceroot as well. Under `--gate`, a run whose upload traceroot didn't confirm in full exits `17`.
 
 ## Next steps
 

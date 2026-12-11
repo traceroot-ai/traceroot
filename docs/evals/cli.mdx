@@ -79,7 +79,7 @@ The summary gives each evaluation's run id, its case and error counts, each scor
 
 Each evaluation's run is saved under `.traceroot/eval/runs/` in the directory you ran from, as two files named after its run id:
 
-- `<run id>.json`, the run file: the evaluation, its dataset revision, and its counts and score summaries. From traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 it also records each scorer's declared policy, which metrics each scorer gave, and the SDK and version that recorded the run.
+- `<run id>.json`, the run file: the evaluation, its dataset revision, and its counts and score summaries. From traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 it also records which metrics each scorer gave and the SDK and version that recorded the run; @traceroot-ai/traceroot 0.8.4 adds each scorer's declared policy, which traceroot already records.
 - `<run id>.cases.jsonl`, the case file: one line per case, with its input, output, expected value, scores, and anything its task or scorers raised.
 
 The runner puts a `.gitignore` in that folder that ignores everything in it, and says "Do not commit", because case payloads can hold private data. To commit a run as a CI baseline, copy it out deliberately, as in [Record the baseline](/evals/ci#record-the-baseline).
@@ -103,7 +103,7 @@ traceroot evals run evals/capitals_eval.py --baseline <run-id>
 - It needs a project API key, from `--api-key`, `--env-file`, `TRACEROOT_API_KEY`, the config file `traceroot login --api-key` writes, or `./.env`. A browser login can't upload. The key is checked before any case runs: a key traceroot rejects exits `3`, and a host it can't reach exits `5`.
 - The cases have to be a `Dataset`, which the runner publishes first if traceroot doesn't have it. An evaluation whose cases are a plain list exits `17` before its cases run.
 - An evaluation defined with `local=True` (`local: true` in TypeScript) finishes without a traceroot run id, and exits `17`.
-- When every case ran but traceroot didn't confirm completing the run, traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 keep the run. The command says it was saved on this machine and not uploaded, and exits `17`.
+- When every case ran but traceroot didn't confirm completing the run, traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 keep the run. The command says it was saved on this machine, and that traceroot didn't confirm completing the run it registered: its results may already be there, shown as running, or as completed if only the reply was lost. It exits `17`.
 
 ### Gate a pull request
 
@@ -114,11 +114,11 @@ traceroot evals run evals/routing_eval.py --gate --baseline evals/baselines/rout
   --summary-file "$GITHUB_STEP_SUMMARY"
 ```
 
-- Under `--gate`, `--baseline` takes the path of a run file, such as a baseline committed to the repository, with its `.cases.jsonl` beside it. A run id is refused.
+- Under `--gate`, `--baseline` takes the path of a run file, such as a baseline committed to the repository, with its `.cases.jsonl` beside it. A run id is a usage error.
 - The baseline has to be a full run in which every check passes. The new run has to have the same scorers, metrics and scorer policy, and pass every check, each verdict recomputed from its scorer's threshold.
 - The file has to run one evaluation, and every metric in it is a required check.
-- `--gate` needs traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later. An older SDK is refused before the evaluation runs.
-- The summary file gets the decision, both runs and the SDK that recorded each, and the checks that don't pass, case by case. It leaves out case payloads, error messages and the API key. It works without `--gate` too.
+- `--gate` needs traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later. An older SDK, or a pre-release of either version such as 0.5.3rc1, is refused before the evaluation runs.
+- `--summary-file` works without `--gate` too. It leaves out case payloads, error messages and the API key; [Read the result](/evals/ci#read-the-result) shows what it holds.
 
 [Evaluations in CI](/evals/ci) covers the gate's rules, the baseline and a complete GitHub Actions workflow.
 
@@ -127,11 +127,11 @@ traceroot evals run evals/routing_eval.py --gate --baseline evals/baselines/rout
 | Exit code | Meaning | Under `--gate` |
 | :- | :- | :- |
 | 0 | Nothing newly fails or newly errors, or no baseline was given | Every required check passes |
-| 2 | Invalid arguments, or a baseline the new run can't be compared with | Refused, with no quality verdict: no `--baseline`, a run id, an SDK too old, a baseline in which not every check passes, or a new run whose checks or scorer policy changed |
+| 2 | Invalid arguments, or a baseline the new run can't be compared with | A usage error, such as no `--baseline` or a run id, or refused with no quality verdict: an SDK too old, a baseline in which not every check passes, or a new run whose checks or scorer policy changed |
 | 3 | `--upload` found no project API key, or traceroot rejected it. Nothing ran | The same |
-| 4 | The baseline run doesn't exist | Nothing at the baseline's path |
+| 4 | The baseline run doesn't exist, or with `--upload`, traceroot answered the key check with a 404 | Nothing at the baseline's path, or with `--upload`, the same 404 |
 | 5 | `--upload` couldn't reach traceroot. Nothing ran | The same |
-| 17 | The evaluation couldn't run, or with `--upload` wasn't uploaded | The same, and with `--upload`, a run traceroot didn't receive in full |
+| 17 | The evaluation couldn't run, or with `--upload` wasn't uploaded | The same, and with `--upload`, a run whose upload traceroot didn't confirm in full |
 | 18 | A case and scorer pair newly fails, or a case newly errors | A required check fails, errors or is missing |
 | 130 | Ctrl+C. `SIGTERM` exits 143 and `SIGHUP` 129 | The same |
 
@@ -215,6 +215,10 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 ```bash
 traceroot evals run evals/capitals_eval.py --baseline <run-id> --json | jq '.verdict.newly_failing'
 ```
+
+Under `--gate`, a baseline the gate can't use, or an SDK too old, is refused before the runner starts. The document still goes to stdout, with `outcome` `refused`, the `gate` reasons and no new run: `sdk_too_old` for the SDK, `baseline_unreadable` for a file that can't be read as a run file, and otherwise each reason the baseline can't be used. An argument error, such as `--gate` without `--baseline`, a run id, or no file at the baseline's path, prints the CLI's [error document](/cli/scripting#json-output) on stderr instead.
+
+Only the exit code and `outcome` say whether the run was accepted. `gate.decision` is the quality verdict alone: it can be `pass` while the command exits `17`, for example when the upload or the summary file failed.
 
 ## Two things to know about the output
 
