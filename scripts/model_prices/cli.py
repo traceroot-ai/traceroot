@@ -21,9 +21,17 @@ LiteLLM's model_prices_and_context_window.json and models.dev's api.json, and re
 - row problems: a pattern that does not compile, uses syntax the UI's JavaScript regex
   rejects or reads differently, or misses its own modelName; a modelName listed twice;
   a rate below zero or above $1,000 per million tokens; a cache read rate above the
-  input rate;
-- long-context rates: models a catalog charges more for above a prompt size, which the
-  price file has no field for;
+  input rate; a regionalPremium that is not a number above 1 and up to 2; a longContext
+  with no prices object, a threshold that is not a whole number above 0, a rate that is
+  not a number or is out of range, or an input or output rate missing or below the
+  row's own;
+- long-context rates to check: a row's longContext threshold that differs from every
+  catalog's that lists the model, or a long-context rate that differs by more than 3%
+  from every catalog that lists it, compared as production bills it (a rate the
+  longContext leaves out bills the row's own); a longContext on a model the catalogs
+  list with no long-context rates is flagged too;
+- long-context rates: models a catalog charges more for above a prompt size whose row
+  has no longContext, so long prompts are recorded at the lower rates;
 - rows with no exact-ID match in either catalog, which are not compared.
 
 With --track, each finding also names the open pull requests that would clear it: the
@@ -69,27 +77,33 @@ OpenRouter ID that a row newly prices is an add when every catalog that lists th
 ID charges other input or output rates, as Bedrock does for GovCloud and regional
 profiles. So is a dotted version's dash spelling that a row priced before the edit and
 none prices after it, such as grok-4-20 once a narrowed grok-4 row stops matching it.
+A Bedrock regional or country profile ID, such as us. or jp., is compared at the row's
+rates times its regionalPremium, as the worker bills it: a row given the premium the
+host charges prices those IDs right, and one whose premium changes to another the host
+disagrees with adds them.
 --track lists the same adds for each open PR. --baseline also lists each change to a row
 that no finding explains, as no catalog compares about a quarter of the rows and a rate
 changed inside the 3% tolerance shows no flag: a row removed or moved to another
 provider; a rate changed with no flag on that rate of that row, or of a dated snapshot
 or -latest alias it prices, fixed or added (another model its pattern prices needs a
-narrower pattern, not a new rate); a matchPattern change that moves no ID to or out of
+narrower pattern, not a new rate); a longContext change with no long-context finding of
+the row fixed or added; a regionalPremium change that changes no finding or host rate of
+a regional profile ID the row prices; a matchPattern change that moves no ID to or out of
 the row. An ID moves to the row when the new pattern starts matching it and the worker
 newly picks the row for it, and out of it when the new pattern stops matching it and the
 worker stops picking the row, or when narrowing the row fixes its "matched by two rows"
 finding. The IDs that count are those a finding fixed or added is about, dash spellings
 and host IDs priced another way, and the names of rows the edit adds. A row problem
 fixed or added explains any new value of what it is about: a pattern problem the
-pattern, a rate out of range that rate, and a cache read rate above the input rate those
-two rates. Each later row of a name listed twice is compared too, as "<name> (2)" and so
-on; if another row already has that name, the run fails. A row named after a [1m] or
-host ID is checked only through that ID, so its own finding, or a host rate on that
-field, fixed or added explains its rates. --track leaves these out, as an open PR is
-judged by its findings. Pass the same saved --litellm, --modelsdev and --reviewed files
-to both runs, so only the price file differs between them. For the same reason, the
-second run judges which models are retired as of the baseline report's date, and reports
-that date.
+pattern, a rate out of range that rate, a cache read rate above the input rate those two
+rates, and a regionalPremium or longContext problem that field. Each later row of a name
+listed twice is compared too, as "<name> (2)" and so on; if another row already has that
+name, the run fails. A row named after a [1m] or host ID is checked only through that
+ID, so its own finding, or a host rate on that field, fixed or added explains its rates.
+--track leaves these out, as an open PR is judged by its findings. Pass the same saved
+--litellm, --modelsdev and --reviewed files to both runs, so only the price file differs
+between them. For the same reason, the second run judges which models are retired as of
+the baseline report's date, and reports that date.
 
 Exit codes: 0 when a report was produced and none of the cases below applies. 1 when a
 catalog could not be loaded, a file's format changed, a row is named like a repeated
