@@ -5,16 +5,18 @@ description: How the traceroot Agent identifies the root cause of failures in yo
 
 When a trace shows a failure, the traceroot Agent finds the root cause by reading the trace data, the production source code that ran, and the recent activity in your GitHub repository. Reading code and GitHub activity requires the [GitHub Integration](/ai-agent/github-integration). Without it, the agent explains what it can from the trace alone.
 
-Root cause analysis is one step in the loop traceroot is built around: trace your agent, let [detectors](/detectors/introduction) find problems, review them as [signals](/signals/introduction), then fix the cause and verify the fix. The analysis tells you what to change. Making the change is up to you and your coding agent. The traceroot Agent can also [open a pull request](/ai-agent/pr-creation) with a fix.
+Root cause analysis is one step in the workflow traceroot is built around: trace your agent, let [detectors](/detectors/introduction) and [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) find problems, review them as [signals](/signals/introduction), then fix the cause and verify the fix. The analysis tells you what to change. Making the change is up to you and your coding agent. The traceroot Agent can also [open a pull request](/ai-agent/pr-creation) with a fix.
 
 ## Two ways to start an analysis
 
-**From a signal.** Each detector's **Root cause analysis** setting decides when the agent analyzes its signals:
+**From a detector's signal.** Each detector's **Root cause analysis** setting decides when the agent analyzes its signals:
 
 - **Automatic** (the default): on each new signal, and on a reopened signal when the last analysis is more than 24 hours old.
 - **Manual**: only when you click **Run root cause analysis** on the signal's panel.
 
 A run starts within about two minutes. The agent reads one of the signal's traces and writes the analysis on the signal. **Open in agent** opens it in the traceroot Agent for follow-up questions. See [Signals](/signals/introduction#root-cause-analysis).
+
+Root cause analysis runs on detector signals only. A signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent) describes a pattern across many traces, and an analysis explains one trace, so traceroot refuses an analysis request for a loop signal. A loop's signal comes with the change the loop proposes.
 
 **From the chat.** Open **Agent** in the project sidebar, or the assistant drawer on any page, and paste a trace ID or describe the failure, for example "Investigate the most recent errored trace". The agent finds the trace and runs the same investigation.
 
@@ -75,6 +77,9 @@ After the fix ships, resolve the signal. If a trace that started after you resol
   </Accordion>
   <Accordion title="When does an automatic analysis run, and what does it cost?">
     With **Automatic** set on the detector, the agent analyzes each new signal, and a reopened signal when its last analysis is more than 24 hours old. A run starts within about two minutes. Free includes 30 analyses, Starter and Pro include 100 per billing period with extra analyses billed, and Enterprise and self-hosted deployments are unlimited.
+  </Accordion>
+  <Accordion title="Can I run root cause analysis on a signal from a loop?">
+    No. Root cause analysis is available for detector signals. A loop's signal already describes a pattern across many traces and comes with the change the loop proposes.
   </Accordion>
 </AccordionGroup>
 
