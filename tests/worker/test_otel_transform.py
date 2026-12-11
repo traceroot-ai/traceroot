@@ -127,6 +127,20 @@ class TestNanosToDatetime:
         result = nanos_to_datetime(0)
         assert result == datetime(1970, 1, 1, 0, 0, 0)
 
+    def test_null_or_non_string_span_name_never_emits_none(self):
+        s_null = make_span("0" * 31 + "1", "0" * 15 + "1")
+        s_null["name"] = None
+        s_missing = make_span("0" * 31 + "2", "0" * 15 + "2")
+        del s_missing["name"]
+        s_int = make_span("0" * 31 + "3", "0" * 15 + "3")
+        s_int["name"] = 123
+
+        traces, spans = transform_otel_to_clickhouse(
+            make_otel_payload([s_null, s_missing, s_int]), "proj-1"
+        )
+        assert [s["name"] for s in spans] == ["unknown", "unknown", "123"]
+        assert [t["name"] for t in traces] == ["unknown", "unknown", "123"]
+
 
 # ── extract_attribute_value ─────────────────────────────────────────────
 
