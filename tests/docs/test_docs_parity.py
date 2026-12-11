@@ -98,7 +98,7 @@ def test_integrations_overview_parity() -> None:
     picker_integrations = set(re.findall(r'id:\s*"([a-zA-Z0-9-]+)"', picker_content))
 
     missing_in_docs = picker_integrations - docs_integrations
-    # Tools, coding agents, sign-in and sandbox providers documented in overview.mdx:
+    # Tools, coding agents, sign-in, sandboxes and eval frameworks documented in overview.mdx:
     tools_and_agents_docs = {
         "agentid",
         "docker",
@@ -106,6 +106,7 @@ def test_integrations_overview_parity() -> None:
         "smol-machines",
         "claude-code",
         "codex",
+        "harbor",
         "pi-cli",
         "exa",
         "notte",
