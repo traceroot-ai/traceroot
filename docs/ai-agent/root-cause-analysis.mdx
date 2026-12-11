@@ -16,7 +16,7 @@ Root cause analysis is one step in the workflow traceroot is built around: trace
 
 A run starts within about two minutes. The agent reads one of the signal's traces and writes the analysis on the signal. **Open in agent** opens it in the traceroot Agent for follow-up questions. See [Signals](/signals/introduction#root-cause-analysis).
 
-Root cause analysis runs on detector signals only. A signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent) describes a pattern across many traces, and an analysis explains one trace, so traceroot refuses an analysis request for a loop signal. A loop's signal comes with the change the loop proposes.
+Root cause analysis runs on detector signals only. A signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent) describes a pattern across many traces, and an analysis explains one trace, so traceroot refuses an analysis request for a loop signal. A loop's signal carries the loop's own evidence: a summary with counts and example traces.
 
 **From the chat.** Open **Agent** in the project sidebar, or the assistant drawer on any page, and paste a trace ID or describe the failure, for example "Investigate the most recent errored trace". The agent finds the trace and runs the same investigation.
 
@@ -79,7 +79,7 @@ After the fix ships, resolve the signal. If a trace that started after you resol
     With **Automatic** set on the detector, the agent analyzes each new signal, and a reopened signal when its last analysis is more than 24 hours old. A run starts within about two minutes. Free includes 30 analyses, Starter and Pro include 100 per billing period with extra analyses billed, and Enterprise and self-hosted deployments are unlimited.
   </Accordion>
   <Accordion title="Can I run root cause analysis on a signal from a loop?">
-    No. Root cause analysis is available for detector signals. A loop's signal already describes a pattern across many traces and comes with the change the loop proposes.
+    No. Root cause analysis is available for detector signals. A loop's signal already describes a pattern across many traces, with counts and example traces as evidence.
   </Accordion>
 </AccordionGroup>
 
