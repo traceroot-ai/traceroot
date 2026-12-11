@@ -129,6 +129,8 @@ Then run `/mcp` inside Claude Code and sign in. The [MCP server](/mcp/get-starte
 
 ## 4. Catch failures in production
 
+Detectors check each sampled trace for a problem you describe. [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) review recent traces on a schedule and record recurring problems you have not described. Both report to Signals.
+
 <CardGroup cols={3}>
   <Card title="Detectors" icon="shield-halved" href="/detectors/introduction#how-to-create-a-detector">
     Create your first detector and start surfacing failures, hallucinations, and missed tasks.
