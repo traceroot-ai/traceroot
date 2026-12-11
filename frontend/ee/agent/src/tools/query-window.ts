@@ -80,7 +80,7 @@ export interface LookbackWindow {
 
 /**
  * A run's fixed window: the `hours` before `now`, clamped to 1..maxHours.
- * The Loop agent's trace reads default to it.
+ * The Loop agent's list reads are pinned to it.
  */
 export function lookbackWindow(hours: number, now: Date, maxHours: number): LookbackWindow {
   const clamped = Math.min(Math.max(Math.floor(hours) || 1, 1), maxHours);
@@ -100,16 +100,6 @@ export function inWindow(instant: string, window: LookbackWindow): boolean | nul
   const at = Date.parse(instant);
   if (!Number.isFinite(at)) return null;
   return at >= Date.parse(window.start_after) && at < Date.parse(window.end_before);
-}
-
-/**
- * The per-call defaults for a read bounded by `start_after`/`end_before`: the
- * run's window, unless the model named either bound itself — then its own
- * bounds stand, as with the page window below.
- */
-export function lookbackDefaults(window: LookbackWindow) {
-  return (supplied: Readonly<Record<string, unknown>>): Record<string, unknown> =>
-    "start_after" in supplied || "end_before" in supplied ? {} : { ...window };
 }
 
 /**

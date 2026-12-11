@@ -4,6 +4,8 @@ import { inWindow, type LookbackWindow } from "../query-window.js";
 import { truncateHead } from "../truncate.js";
 
 const OUTSIDE_WINDOW = "(outside this run's window)";
+/** get_trace's mark for such a trace: read to compare, never cited (see noteReadTraces). */
+const OUTSIDE_WINDOW_TRACE = "(outside this run's window: not citable)";
 
 /** A start time in UTC, marked when it lies outside the run's window. */
 export function startTime(value: unknown, window: LookbackWindow): string {
@@ -80,7 +82,7 @@ export function formatTraceDetail(data: unknown, window?: LookbackWindow): strin
   const started = utcInstant(body.trace_start_time);
   const placed = window ? inWindow(started, window) : null;
   const where =
-    placed === null ? "" : placed ? " (inside this run's window)" : ` ${OUTSIDE_WINDOW}`;
+    placed === null ? "" : placed ? " (inside this run's window)" : ` ${OUTSIDE_WINDOW_TRACE}`;
   const lines = [
     `Trace ${body.trace_id} — ${body.name || "(unnamed)"} | started ${started}${where}` +
       ` | session ${body.session_id ?? "none"} | user ${body.user_id ?? "none"} | ${spans.length} spans`,
@@ -120,6 +122,7 @@ export function formatTraceDetail(data: unknown, window?: LookbackWindow): strin
         parts.push(`${span.input_tokens ?? 0} in / ${span.output_tokens ?? 0} out tokens`);
       }
       if (span.error_type) parts.push(`error ${span.error_type}`);
+      if (span.span_id) parts.push(`span_id ${span.span_id}`);
       lines.push(parts.join(" | "));
       if (span.status_message) {
         lines.push(`${pad}  status: ${clip(span.status_message, SPAN_TEXT_CHARS)}`);
@@ -135,4 +138,64 @@ export function formatTraceDetail(data: unknown, window?: LookbackWindow): strin
   }
   const out = truncateHead(lines.join("\n"), { maxBytes: TRACE_TEXT_BYTES });
   return out.truncated ? `${out.content}\n(trace text truncated)` : out.content;
+}
+
+/** Characters kept of each SQL cell; full span text comes from loop_read_span. */
+const SQL_CELL_CHARS = 1_000;
+
+/** A run_sql result: one line per row, every cell as text, within the trace text budget. */
+export function formatSqlResult(data: unknown): string {
+  const body = (data ?? {}) as {
+    columns?: Array<{ name?: string; type?: string }>;
+    rows?: unknown[][];
+    row_count?: number;
+    truncated?: boolean;
+  };
+  const columns = Array.isArray(body.columns) ? body.columns : [];
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  const cell = (value: unknown) =>
+    clip(
+      typeof value === "string" ? value : (JSON.stringify(value) ?? "null"),
+      SQL_CELL_CHARS,
+    ).replace(/\r?\n/g, "\\n");
+  const lines = [
+    `row_count ${body.row_count ?? rows.length} | truncated ${body.truncated === true}` +
+      (body.truncated === true ? " (more rows matched: aggregate to count them)" : ""),
+    columns.map((c) => `${c.name ?? "?"} (${c.type ?? "?"})`).join(" | "),
+    ...rows.map((row) => (Array.isArray(row) ? row.map(cell).join(" | ") : cell(row))),
+  ];
+  const out = truncateHead(lines.join("\n"), { maxBytes: TRACE_TEXT_BYTES });
+  return out.truncated ? `${out.content}\n(result text truncated)` : out.content;
+}
+
+/** get_sql_schema: each table with its columns and types. */
+export function formatSqlSchema(data: unknown): string {
+  const tables = (
+    (data ?? {}) as {
+      tables?: Array<{ name?: string; columns?: Array<{ name?: string; type?: string }> }>;
+    }
+  ).tables;
+  if (!Array.isArray(tables) || tables.length === 0) return "No tables.";
+  return tables
+    .map((t) => `${t.name}: ${(t.columns ?? []).map((c) => `${c.name} ${c.type}`).join(", ")}`)
+    .join("\n");
+}
+
+/** Characters kept of a span's input, output and metadata in loop_read_span. */
+export const SPAN_READ_CHARS = 8_000;
+
+/** loop_read_span: one span's full texts, each clipped. */
+export function formatSpanIo(data: unknown): string {
+  const body = (data ?? {}) as Record<string, unknown>;
+  const field = (name: string) => {
+    const value = body[name];
+    if (value === null || value === undefined || value === "") return `${name}: (none)`;
+    return `${name}:\n${clip(typeof value === "string" ? value : JSON.stringify(value), SPAN_READ_CHARS)}`;
+  };
+  return [
+    `Span ${body.span_id ?? "?"} of trace ${body.trace_id ?? "?"}`,
+    field("input"),
+    field("output"),
+    field("metadata"),
+  ].join("\n");
 }

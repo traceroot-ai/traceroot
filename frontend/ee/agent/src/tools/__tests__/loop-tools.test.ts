@@ -5,7 +5,7 @@ import { UNTRUSTED_TAG } from "../../untrusted.js";
 import { BLOCKED_CALLS_BEFORE_STOP, newLoopRunState } from "../loop/budget.js";
 import { LOOP_TOOL_NAMES, createLoopTools, type LoopToolsParams } from "../loop/index.js";
 import { utcInstant } from "../formatters.js";
-import { TRACE_SPAN_CAP, clip, formatTraceDetail } from "../loop/format.js";
+import { TRACE_SPAN_CAP, clip, formatSqlResult, formatTraceDetail } from "../loop/format.js";
 import { SIGNAL_READ_PATH } from "../loop/signals.js";
 
 const NOW = new Date("2026-11-18T12:00:00.000Z");
@@ -96,6 +96,9 @@ describe("createLoopTools", () => {
       "list_sessions",
       "get_session",
       "get_trace",
+      "run_sql",
+      "get_sql_schema",
+      "loop_read_span",
       "list_signals",
       "get_signal",
       "loop_recall",
@@ -106,15 +109,13 @@ describe("createLoopTools", () => {
     ]);
   });
 
-  it("offers no SQL, sandbox, download, git or registry write tool", () => {
+  it("offers no sandbox, download, git or registry write tool", () => {
     const names = build().tools.map((t) => t.name);
     for (const name of names) {
-      expect(name).not.toMatch(/sql|bash|^read$|^write$|download|git|clone/i);
+      expect(name).not.toMatch(/bash|^read$|^write$|download|git|clone/i);
       expect(name).not.toMatch(/^(create|update|delete|set)_/);
     }
     for (const forbidden of [
-      "run_sql",
-      "get_sql_schema",
       "bash",
       "read",
       "write",
@@ -161,15 +162,96 @@ describe("createLoopTools", () => {
     expect(text.match(/<\/untrusted_data>/g)).toHaveLength(1);
   });
 
-  it("keeps the model's own bounds and caps the lookback at 720 hours", async () => {
+  it("pins the list reads to the window, hidden from the model, and caps the lookback at 720 hours", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
     vi.stubGlobal("fetch", fetchImpl);
     const { tool } = build({ lookbackHours: 10_000 });
-    expect(tool("list_traces").description).toContain("2026-10-19T12:00:00.000Z");
+    for (const name of ["list_traces", "list_sessions", "get_session"]) {
+      expect(tool(name).parameters.properties).not.toHaveProperty("start_after");
+      expect(tool(name).parameters.properties).not.toHaveProperty("end_before");
+      expect(tool(name).description).not.toMatch(/time range|leave start_after/i);
+    }
     await tool("list_sessions").execute("tc", { label: "x", start_after: "2026-11-18T00:00:00Z" });
     const url = new URL(String((fetchImpl.mock.calls[0] as unknown[])[0]));
-    expect(url.searchParams.get("start_after")).toBe("2026-11-18T00:00:00Z");
-    expect(url.searchParams.get("end_before")).toBeNull();
+    expect(url.searchParams.get("start_after")).toBe("2026-10-19T12:00:00.000Z");
+    expect(url.searchParams.get("end_before")).toBe(NOW.toISOString());
+  });
+
+  it("pins run_sql to the window's start and 100 rows, hidden from the model", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ columns: [{ name: "n", type: "UInt64" }], rows: [[3]], row_count: 1 }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const { tool } = build();
+    const sql = tool("run_sql");
+    expect(sql.parameters.properties).not.toHaveProperty("start_after");
+    expect(sql.parameters.properties).not.toHaveProperty("max_rows");
+    expect(sql.description).toContain("from this run's window start (2026-11-16T12:00:00.000Z) on");
+    expect(sql.description).toContain("may include traces that arrived after the run started");
+    const result = await sql.execute("tc", {
+      label: "x",
+      query: "SELECT count() AS n FROM traces",
+      start_after: "2020-01-01T00:00:00Z",
+      max_rows: 5000,
+    });
+    const [input, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URL(input).pathname).toBe("/api/v1/internal/projects/p1/sql");
+    expect(JSON.parse(String(init.body))).toEqual({
+      query: "SELECT count() AS n FROM traces",
+      start_after: "2026-11-16T12:00:00.000Z",
+      max_rows: 100,
+    });
+    expect(textOf(result)).toMatch(new RegExp(`^<${UNTRUSTED_TAG} label="run_sql result">`));
+  });
+
+  it("charges SQL and span reads to the tool calls, and only trace reads to the trace reads", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1", spans: [], tables: [] }))),
+    );
+    const { tool, state } = build();
+    await tool("run_sql").execute("tc", { label: "x", query: "SELECT 1" });
+    await tool("get_sql_schema").execute("tc", { label: "x" });
+    await tool("loop_read_span").execute("tc", { trace_id: "t1", span_id: "s1" });
+    expect(state).toMatchObject({ toolCalls: 3, tracesRead: 0 });
+    await tool("get_trace").execute("tc", { label: "x", trace_id: "t1" });
+    expect(state).toMatchObject({ toolCalls: 4, tracesRead: 1 });
+  });
+
+  it("loop_read_span reads only a trace this run opened, each text clipped", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) =>
+      String(input).endsWith("/io")
+        ? new Response(
+            JSON.stringify({
+              span_id: "s1",
+              trace_id: "t1",
+              input: "i".repeat(9000),
+              output: "done",
+              metadata: null,
+            }),
+          )
+        : new Response(JSON.stringify({ trace_id: "t1", spans: [] })),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const { tool } = build();
+    const refused = textOf(
+      await tool("loop_read_span").execute("tc", { trace_id: "t1", span_id: "s1" }),
+    );
+    expect(refused).toContain("was not opened inside this run's window");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await tool("get_trace").execute("tc", { label: "x", trace_id: "t1" });
+    const read = textOf(
+      await tool("loop_read_span").execute("tc", { trace_id: "t1", span_id: "s1" }),
+    );
+    const url = new URL(String((fetchImpl.mock.calls[1] as unknown[])[0]));
+    expect(url.pathname).toBe("/api/v1/projects/p1/traces/t1/spans/s1/io");
+    expect(read).toContain(`input:\n${"i".repeat(8000)}… (1000 more chars)`);
+    expect(read).toContain("output:\ndone");
+    expect(read).toContain("metadata: (none)");
+    expect(read).toMatch(new RegExp(`^<${UNTRUSTED_TAG} label="loop_read_span result">`));
   });
 
   it("reads one trace through the internal project route", async () => {
@@ -453,7 +535,9 @@ describe("loop_record_finding", () => {
       traceIds: ["failing-1", "healthy-1"],
     });
     expect(textOf(refused)).toContain("were not read this run: failing-1, healthy-1");
-    expect(textOf(refused)).toContain("Cite only traces you opened with get_trace.");
+    expect(textOf(refused)).toContain(
+      "Cite only traces inside this run's window that you opened with get_trace.",
+    );
     expect(state.findings.size).toBe(0);
 
     vi.stubGlobal(
@@ -493,6 +577,36 @@ describe("loop_record_finding", () => {
     expect(textOf(result)).toContain("were not read this run: listed-1");
     expect(state.openedTraceIds.size).toBe(0);
     expect(state.findings.size).toBe(0);
+  });
+
+  it("reads a trace outside the window without making it citable or readable by span", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              trace_id: "old-1",
+              trace_start_time: "2026-11-01T00:00:00Z",
+              spans: [],
+            }),
+          ),
+      ),
+    );
+    const { tool, state } = build();
+    const read = textOf(await tool("get_trace").execute("tc", { label: "x", trace_id: "old-1" }));
+    expect(read).toContain("(outside this run's window: not citable)");
+    expect(state.openedTraceIds.size).toBe(0);
+    const refused = await tool("loop_record_finding").execute("tc", {
+      key: "old-failures",
+      title: "Old failures",
+      covers: "Failures.",
+      summary: "1 of 1 traces.",
+      traceIds: ["old-1"],
+    });
+    expect(textOf(refused)).toContain("were not read this run: old-1");
+    const span = await tool("loop_read_span").execute("tc", { trace_id: "old-1", span_id: "s1" });
+    expect(textOf(span)).toContain("was not opened inside this run's window");
   });
 
   it("notes nothing for a trace read that failed", async () => {
@@ -724,6 +838,38 @@ describe("formatTraceDetail's limits and gaps", () => {
   });
 });
 
+describe("formatSqlResult", () => {
+  it("stringifies and clips each cell, keeps a row on one line and says when rows were cut", () => {
+    const text = formatSqlResult({
+      columns: [
+        { name: "id", type: "String" },
+        { name: "n", type: "UInt64" },
+        { name: "attrs", type: "Map(String, String)" },
+      ],
+      rows: [
+        ["a\nb", 3, { k: "v" }],
+        ["x".repeat(1200), null, []],
+      ],
+      row_count: 2,
+      truncated: true,
+    });
+    const lines = text.split("\n");
+    expect(lines[0]).toBe(
+      "row_count 2 | truncated true (more rows matched: aggregate to count them)",
+    );
+    expect(lines[1]).toBe("id (String) | n (UInt64) | attrs (Map(String, String))");
+    expect(lines[2]).toBe('a\\nb | 3 | {"k":"v"}');
+    expect(lines[3]).toBe(`${"x".repeat(1000)}… (200 more chars) | null | []`);
+  });
+});
+
+describe("formatTraceDetail's span ids", () => {
+  it("names each span's id on its line, for loop_read_span", () => {
+    const text = formatTraceDetail({ trace_id: "t1", spans: [{ span_id: "abc", name: "llm" }] });
+    expect(text).toContain("- llm [?] | ? | ? | span_id abc");
+  });
+});
+
 describe("clip", () => {
   it("keeps a short text and cuts a long one, saying how much it cut", () => {
     expect(clip("short", 10)).toBe("short");
@@ -841,7 +987,7 @@ describe("times the Loop agent sees", () => {
     const { tool } = build();
     for (const name of ["list_traces", "list_sessions", "get_session"]) {
       expect(tool(name).description).toContain(
-        "[2026-11-16T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC: every trace it returns started inside it.",
+        "Reads only this run's window [2026-11-16T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC: every trace it returns started inside it.",
       );
     }
   });
@@ -930,7 +1076,7 @@ describe("times the Loop agent sees", () => {
       "started 2026-11-18T00:20:00.000Z (inside this run's window)",
     );
     expect(await read("2026-11-17T01:30:00")).toContain(
-      "started 2026-11-17T01:30:00.000Z (outside this run's window)",
+      "started 2026-11-17T01:30:00.000Z (outside this run's window: not citable)",
     );
   });
 });
