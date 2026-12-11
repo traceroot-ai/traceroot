@@ -56,5 +56,5 @@ export function loopRunConcurrency(): number {
 export function isFirstLookSchedulerEnabled(
   value: string | undefined = process.env.FIRST_LOOK_SCHEDULER_ENABLED,
 ): boolean {
-  return value === undefined || isTruthyEnvValue(value);
+  return !value?.trim() || isTruthyEnvValue(value);
 }
