@@ -73,8 +73,6 @@ codex                        # AGENT span — one per trial, named after the age
 
 A trial without a trajectory file still gets a root span, which says that no trajectory was recorded.
 
-Any Harbor agent that writes an ATIF trajectory should import; the [README](https://github.com/traceroot-ai/traceroot-harbor#harbor-agent-import-status) lists which agents have been tested.
-
 ## Verify
 
 Run one job and confirm it arrives:
@@ -97,6 +95,50 @@ Run one job and confirm it arrives:
 | Environment | Environment type and MCP server names |
 
 Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor recorded them. Nothing is redacted beyond metadata fields whose names look like credentials. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+
+## Pi and OpenCode examples
+
+Configure your TraceRoot project and the credentials for your chosen model
+provider. See [TraceRoot setup](#set-up) and [Harbor authentication](https://docs.harborframework.com/agents/agent-auth-resolution).
+
+Replace `<task-dir>` with your Harbor task directory and `<provider>/<model>`
+with a model ID supported by the agent.
+
+<Tabs>
+  <Tab title="Pi">
+    ```bash
+    harbor run -p "<task-dir>" -a pi \
+      -m "<provider>/<model>" --plugin traceroot
+    ```
+
+    <Frame caption="Pi trace with model calls and tool steps">
+      <img src="/images/harbor-pi-trace.jpg" alt="Pi trace tree with model calls and the write and read tools" />
+    </Frame>
+  </Tab>
+  <Tab title="OpenCode">
+    ```bash
+    harbor run -p "<task-dir>" -a opencode \
+      -m "<provider>/<model>" --plugin traceroot
+    ```
+
+    <Frame caption="OpenCode trace with model calls and tool steps">
+      <img src="/images/harbor-opencode-trace.jpg" alt="OpenCode trace tree with model calls and the apply_patch and read tools" />
+    </Frame>
+  </Tab>
+</Tabs>
+
+The plugin imports each finished run into **Evaluations**. To verify the import
+from the CLI, run `traceroot-harbor verify "<job-dir>"` with the saved job directory.
+
+<Frame caption="Pi and OpenCode runs in Evaluations">
+  <img src="/images/harbor-evaluations.jpg" alt="Evaluations list with imported Pi and OpenCode runs" />
+</Frame>
+
+## Bring your own agent harness
+
+1. Run your harness as a Harbor custom agent. Pass its import path, such as `my_package.harbor_agent:MyAgent`, to `harbor run -a`. See the [Harbor custom agent guide](https://docs.harborframework.com/agents/custom-agents).
+2. Write a valid ATIF trajectory to `self.logs_dir / "trajectory.json"` in the adapter. Harbor saves it as `agent/trajectory.json` inside each trial directory, alongside the trial result. See the [Harbor ATIF format](https://docs.harborframework.com/agents/atif).
+3. Add `--plugin traceroot` to import when the job finishes. To import later, pass the finished job directory containing `result.json` to `traceroot-harbor import`.
 
 ## Limitations
 
