@@ -112,6 +112,14 @@ A boolean score passes or fails on its own value. A numeric score needs a `thres
 - Pass `complete=` (Python) or `complete:` (TypeScript) to an LLM judge to stub the model call, so judge scorers run in tests without a model provider key.
 - Set `candidate_version` to the commit or build you are testing, so each run is labelled with what it measured.
 
+To fail a CI job on a regression, run the evaluation file through the CLI against a baseline run:
+
+```bash
+traceroot evals run evals/checkout.py --baseline <run-id>
+```
+
+The command runs the cases on the CI machine and compares them with the baseline run. It exits `18` when a case that passed in the baseline now fails or errors, and `0` when nothing regressed. It needs `traceroot-cli` 0.8.0 or later.
+
 To report runs from CI, export the same `TRACEROOT_API_KEY` the tracing SDK uses. Read past runs from the terminal with [`traceroot evals`](/evals/cli).
 
 ## Where to start
