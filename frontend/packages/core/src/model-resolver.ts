@@ -62,7 +62,10 @@ export function isSystemModelId(modelId: string): boolean {
 }
 
 // These hosted models are absent from the pinned pi-ai registry.
-type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
+type HostedFallback = Pick<
+  Model<Api>,
+  "contextWindow" | "reasoning" | "compat" | "headers" | "thinkingLevelMap"
+>;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
 // Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
 const anthropicAdaptiveHostedFallback = {
@@ -77,6 +80,10 @@ const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-6-sol": openAIHostedFallback,
   "claude-opus-5-5": anthropicAdaptiveHostedFallback,
   "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
+};
+// BYOK-only models absent from the pinned registry; "off" maps to effort "low" here.
+const byokFallbacks: Partial<Record<string, HostedFallback>> = {
+  "gpt-6.3-astra": { ...openAIHostedFallback, thinkingLevelMap: { off: "low" } },
 };
 
 /**
@@ -201,7 +208,12 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
-      const model = buildFallbackModel(fallbackModelId, apiProtocol, piAIProvider);
+      const model = buildFallbackModel(
+        fallbackModelId,
+        apiProtocol,
+        piAIProvider,
+        providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
+      );
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;
