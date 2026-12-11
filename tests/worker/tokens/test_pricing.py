@@ -2564,7 +2564,7 @@ def test_cost_from_buckets_prices_other_tiers_at_standard(service_tier):
 
 def test_service_tier_without_tier_rates_prices_at_standard():
     # A model the price file has no tier rates for (or a non-OpenAI model) is billed
-    # exactly as before, whatever tier the span reports.
+    # at its Standard rates, whatever tier the span reports.
     from worker.tokens.buckets import TokenBuckets
     from worker.tokens.pricing import cost_from_buckets
 
@@ -2668,3 +2668,88 @@ def test_real_gpt_5_mini_fast_mode_costs_more_than_standard(real_cache):
     assert cost_from_buckets(prices, buckets) == pytest.approx(2.25)
     assert cost_from_buckets(prices, buckets, "priority") == pytest.approx(4.05)
     assert cost_from_buckets(prices, buckets, "flex") == pytest.approx(1.125)
+
+
+# Fast rates on OpenAI's pricing page, per token: input, cached input, output, and
+# cache write where the page lists one. Pinned per row, because neighbouring rows in
+# the price file share their surrounding lines, so a merge can move one row's rates
+# onto the next row.
+_PINNED_FAST_RATES = {
+    "gpt-6.2-astra": (0.000016, 0.0000008, 0.00008, 0.00002),
+    "gpt-6.2-astra-healthcare": (0.000016, 0.0000008, 0.00008, None),
+    "gpt-6-astra-healthcare": (0.00002, 0.000002, 0.0001, None),
+    "gpt-6.1-sol-healthcare": (0.000004, 0.0000002, 0.00002, None),
+    "gpt-6.2-sol-healthcare": (0.000004, 0.0000002, 0.00002, None),
+    "gpt-5.3-codex": (0.0000035, 0.00000035, 0.000028, None),
+}
+
+
+@pytest.mark.parametrize("model", sorted(_PINNED_FAST_RATES))
+def test_each_row_carries_its_own_fast_rates(model):
+    (entry,) = [e for e in _standard_price_entries() if e["modelName"] == model]
+    prices = entry["prices"]
+    input_fast, cache_read_fast, output_fast, cache_write_fast = _PINNED_FAST_RATES[model]
+    assert prices["inputFast"] == pytest.approx(input_fast)
+    assert prices["cacheReadFast"] == pytest.approx(cache_read_fast)
+    assert prices["outputFast"] == pytest.approx(output_fast)
+    assert prices.get("cacheWriteFast") == (
+        None if cache_write_fast is None else pytest.approx(cache_write_fast)
+    )
+
+
+def test_real_gpt_6_2_astra_fast_mode_uses_its_own_row(real_cache):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+        prices = get_model_price("gpt-6.2-astra")
+
+    assert prices[MATCHED_MODEL_NAME] == "gpt-6.2-astra"
+    buckets = TokenBuckets(input_uncached=1_000_000, output=1_000_000)
+    assert cost_from_buckets(prices, buckets) == pytest.approx(48)
+    assert cost_from_buckets(prices, buckets, "fast") == pytest.approx(96)
+
+
+@pytest.mark.parametrize(
+    ("service_tier", "expected"),
+    [
+        ("fast", {"service_tier_fast": 1}),
+        ("priority", {"service_tier_fast": 1}),
+        (" Priority ", {"service_tier_fast": 1}),
+        ("flex", {"service_tier_flex": 1}),
+        ("default", {}),
+        ("auto", {}),
+        (None, {}),
+        (3, {}),
+    ],
+)
+def test_service_tier_usage_details_records_only_fast_and_flex(service_tier, expected):
+    from worker.tokens.pricing import service_tier_usage_details
+
+    assert service_tier_usage_details(service_tier) == expected
+
+
+@pytest.mark.parametrize("service_tier", ["fast", "priority", "flex", "default", None])
+def test_stored_service_tier_prices_the_same_as_the_served_one(service_tier):
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import (
+        cost_from_buckets,
+        service_tier_from_usage_details,
+        service_tier_usage_details,
+    )
+
+    buckets = TokenBuckets(**TIER_BUCKETS_KWARGS)
+    stored = service_tier_from_usage_details(
+        {"cache_read_tokens": 4000, **service_tier_usage_details(service_tier)}
+    )
+    assert cost_from_buckets(TIER_PRICES, buckets, stored) == pytest.approx(
+        cost_from_buckets(TIER_PRICES, buckets, service_tier)
+    )
+
+
+def test_service_tier_from_usage_details_without_a_flag_is_none():
+    from worker.tokens.pricing import service_tier_from_usage_details
+
+    assert service_tier_from_usage_details({}) is None
+    assert service_tier_from_usage_details({"service_tier_fast": 0}) is None
+    assert service_tier_from_usage_details({"cache_read_tokens": 5}) is None

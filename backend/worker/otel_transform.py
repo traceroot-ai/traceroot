@@ -1165,6 +1165,7 @@ def transform_otel_to_clickhouse(
                         from worker.tokens.pricing import (
                             cost_from_buckets,
                             get_model_price,
+                            service_tier_usage_details,
                         )
 
                         buckets = normalize_token_usage(
@@ -1203,6 +1204,11 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
+                        # Record a Fast or Flex tier with the counts, so the read path
+                        # rebuilds the cost breakdown at the rates priced here.
+                        span_record["usage_details"].update(
+                            service_tier_usage_details(service_tier)
+                        )
                         cost = cost_from_buckets(get_model_price(model_name), buckets, service_tier)
                         if cost is not None:
                             span_record["cost"] = cost
@@ -1256,6 +1262,7 @@ def transform_otel_to_clickhouse(
                         # on a failure is reporting real ones.
                         from worker.attachment_extraction import without_inline_images
                         from worker.tokens import calculate_cost
+                        from worker.tokens.pricing import service_tier_usage_details
 
                         input_text = span_record.get("input")
                         output_text = span_record.get("output")
@@ -1273,6 +1280,10 @@ def transform_otel_to_clickhouse(
                             span_record["total_tokens"] = usage["total_tokens"]
                         if usage["cost"] is not None:
                             span_record["cost"] = usage["cost"]
+                            # Same tier record as the reported-usage path above.
+                            tier_details = service_tier_usage_details(service_tier)
+                            if tier_details:
+                                span_record.setdefault("usage_details", {}).update(tier_details)
 
                 # A reported cost (llm.cost.total) replaces any list price, with or
                 # without a model, so tool and API calls are costed too.

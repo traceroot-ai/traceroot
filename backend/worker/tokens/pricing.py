@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 
 import psycopg2
@@ -123,8 +124,8 @@ def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:
 # mode (called Priority until July 2026) at a premium, Flex at a discount. The tier
 # that actually served a call is reported on the response, and maps here to the
 # suffix of that tier's rate keys in the price file (``inputFast``, ``outputFlex``,
-# ...). Any other value ("default", "scale", "auto", unknown) prices at the standard
-# rates, as before.
+# ...). Any other value ("default", "scale", "auto", unknown) prices at the Standard
+# rates.
 _SERVICE_TIER_RATE_SUFFIX: dict[str, str] = {
     "fast": "Fast",
     "priority": "Fast",
@@ -143,11 +144,39 @@ def service_tier_rate_suffix(service_tier: object) -> str:
     return _SERVICE_TIER_RATE_SUFFIX.get(service_tier.strip().lower(), "")
 
 
+# The served tier is stored with the span, so the read path can rebuild the span's
+# cost breakdown at the rates it was priced at. ``usage_details`` is a
+# Map(String, Int64), so a Fast or Flex span carries one flag key set to 1. Spans
+# priced at the Standard rates get no key, so their map is unchanged.
+_SERVICE_TIER_USAGE_KEYS: dict[str, str] = {
+    "Fast": "service_tier_fast",
+    "Flex": "service_tier_flex",
+}
+
+
+def service_tier_usage_details(service_tier: object) -> dict[str, int]:
+    """The ``usage_details`` entry that records a served tier: one flag key, or {}.
+
+    ``priority`` is stored as Fast mode, since it prices the same. Any tier priced
+    at the Standard rates stores nothing.
+    """
+    key = _SERVICE_TIER_USAGE_KEYS.get(service_tier_rate_suffix(service_tier))
+    return {key: 1} if key else {}
+
+
+def service_tier_from_usage_details(usage_details: Mapping[str, int]) -> str | None:
+    """The served tier a span's ``usage_details`` records ("fast" or "flex"), or None."""
+    for suffix, key in _SERVICE_TIER_USAGE_KEYS.items():
+        if usage_details.get(key):
+            return suffix.lower()
+    return None
+
+
 def _tier_rate(prices: dict[str, float], tier: str, key: str, *fallbacks: str) -> Decimal:
     """``_rate`` for a service tier: each key's tier rate first, then its standard rate.
 
-    A model the price file gives no rate for this tier is priced at its standard rate,
-    exactly as before tiers were read. With no tier this is ``_rate`` unchanged.
+    A rate the price file has no tier price for is priced at its Standard rate. With
+    no tier this is ``_rate`` unchanged.
     """
     names: list[str] = []
     for name in (key, *fallbacks):

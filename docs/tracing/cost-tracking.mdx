@@ -69,7 +69,7 @@ Coverage is based on model-ID patterns, not merely the provider or integration n
 
 ### OpenAI service tiers
 
-OpenAI bills the same model at different rates depending on the service tier that served the call: Fast mode (named Priority before July 2026) costs more than Standard, and Flex costs less. When a span records the tier from the response, in `openai.response.service_tier` or `gen_ai.openai.response.service_tier`, traceroot prices it at that tier's rates. A value of `priority` is read as Fast mode. Spans with no tier, or with any other tier, are priced at Standard rates, and so is any rate a tier has no price for.
+OpenAI bills the same model at different rates depending on the service tier that served the call: Fast mode (named Priority before July 2026) costs more than Standard, and Flex costs less. Instrumentations that record the response tier, such as OpenTelemetry's OpenAI instrumentation, store it in `openai.response.service_tier` (older versions use `gen_ai.openai.response.service_tier`), and traceroot prices those spans at that tier's rates. A value of `priority` is read as Fast mode. The traceroot SDK's OpenAI integration doesn't record the tier yet, so its spans are priced at Standard rates. Spans with no tier, or with any other tier, are priced at Standard rates, and so is any rate a tier has no price for.
 
 ## What Gets Tracked
 
