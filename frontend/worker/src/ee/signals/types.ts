@@ -29,6 +29,8 @@ export interface ModelUsage {
   /** Cache tokens on this call. They count toward the long-context threshold. */
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** 1-hour writes inside cacheWriteTokens. The rest use the 5-minute rate. */
+  cacheWrite1hTokens?: number;
 }
 
 export interface ChatAssignAnswer {

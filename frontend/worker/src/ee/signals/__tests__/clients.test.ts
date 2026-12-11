@@ -166,6 +166,7 @@ describe("chat models", () => {
         outputTokens: 20,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheWrite1hTokens: 0,
         cost: 0,
       },
     ]);

@@ -175,13 +175,19 @@ def _prompt_tokens(buckets: TokenBuckets) -> int:
     return max(buckets.input_uncached, 0) + max(buckets.cache_read, 0) + max(buckets.cache_write, 0)
 
 
-def _prices_for_prompt_length(prices: dict, buckets: TokenBuckets) -> dict:
+def _prices_for_prompt_length(
+    prices: dict, buckets: TokenBuckets, *, long_context: bool = True
+) -> dict:
     """Short card at or under the threshold, long card one token past it.
 
     No long card prices exactly as before. A missing long rate keeps that
     category on the short rate. A long rate of 0 is a real rate, matching
     the TypeScript ``??`` fallback, and a threshold of 0 is a real threshold.
+    ``long_context=False`` stays on the short card: the counts are a sum of
+    calls, not one prompt.
     """
+    if not long_context:
+        return prices
     long = prices.get("long")
     if not isinstance(long, dict):
         return prices
@@ -196,7 +202,10 @@ def _prices_for_prompt_length(prices: dict, buckets: TokenBuckets) -> dict:
 
 
 def _bucket_cost_terms(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    *,
+    long_context: bool = True,
 ) -> dict[str, Decimal] | None:
     """Per-category cost terms as exact Decimals, or None when no prices are known.
 
@@ -221,7 +230,7 @@ def _bucket_cost_terms(
     if not prices:
         return None
 
-    prices = _prices_for_prompt_length(prices, buckets)
+    prices = _prices_for_prompt_length(prices, buckets, long_context=long_context)
 
     # Reconcile the 1-hour portion here too — this is the single source of truth for
     # the cost formula, so it must price each write token once for ANY TokenBuckets,
@@ -244,21 +253,30 @@ def _bucket_cost_terms(
     }
 
 
-def cost_from_buckets(prices: dict[str, float] | None, buckets: TokenBuckets) -> float | None:
+def cost_from_buckets(
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    *,
+    long_context: bool = True,
+) -> float | None:
     """Price DISJOINT token buckets — the single source of truth for total cost.
 
     Returns None when no prices are known, so callers can leave cost unset rather
     than recording $0. Both the inline ingest path (otel_transform.py) and
     calculate_cost() call this, so the cost formula lives in exactly one place.
+    ``long_context=False`` keeps a summed span on the short card.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, long_context=long_context)
     if terms is None:
         return None
     return float(sum(terms.values()))
 
 
 def cost_breakdown_from_buckets(
-    prices: dict[str, float] | None, buckets: TokenBuckets
+    prices: dict[str, float] | None,
+    buckets: TokenBuckets,
+    *,
+    long_context: bool = True,
 ) -> dict[str, float] | None:
     """Per-category dollar breakdown behind a span's single `cost`.
 
@@ -266,7 +284,7 @@ def cost_breakdown_from_buckets(
     output_cost, or None when no prices are known (same contract as
     cost_from_buckets). Summing the values reproduces cost_from_buckets. Display-only.
     """
-    terms = _bucket_cost_terms(prices, buckets)
+    terms = _bucket_cost_terms(prices, buckets, long_context=long_context)
     if terms is None:
         return None
     return {key: float(value) for key, value in terms.items()}

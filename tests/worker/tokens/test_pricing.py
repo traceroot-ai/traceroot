@@ -2606,7 +2606,6 @@ class TestLongContextTiers:
     def test_gpt_5_6_sol_over_272k_is_double_input_and_one_and_a_half_output(self, real_cache):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             # $10/MTok input and $45/MTok output: 2x and 1.5x the $5/$30 card.
-            # The old long card was $8/$30, from the promotional $4/$20 rate.
             assert _priced("gpt-5.6-sol", input_uncached=300_000, output=10_000) == pytest.approx(
                 3.45
             )
@@ -2616,7 +2615,7 @@ class TestLongContextTiers:
 
     @pytest.mark.parametrize(
         "model",
-        ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-cyber"],
+        ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"],
     )
     def test_gpt_5_6_family_boundary(self, real_cache, model):
         card = next(e for e in real_cache if e["model_name"] == model)["prices"]
@@ -2624,6 +2623,16 @@ class TestLongContextTiers:
             assert _priced(model, input_uncached=272_000) == pytest.approx(272_000 * card["input"])
             assert _priced(model, input_uncached=272_001) == pytest.approx(
                 272_001 * card["input"] * 2
+            )
+
+    def test_gpt_5_6_cyber_has_no_long_card(self, real_cache):
+        # OpenAI publishes no long-context rate and caps input at 272K tokens.
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "gpt-5.6-cyber")
+        assert "longContext" not in entry
+        card = next(e for e in real_cache if e["model_name"] == "gpt-5.6-cyber")["prices"]
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced("gpt-5.6-cyber", input_uncached=272_001) == pytest.approx(
+                272_001 * card["input"]
             )
 
     def test_prompt_counts_cache_tokens_toward_the_threshold(self, real_cache):

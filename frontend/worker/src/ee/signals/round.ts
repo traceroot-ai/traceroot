@@ -544,6 +544,7 @@ async function recordUsage(db: RoundDb, workspaceId: string, usage: ModelUsage[]
         output: u.outputTokens,
         cacheRead: u.cacheReadTokens ?? 0,
         cacheWrite: u.cacheWriteTokens ?? 0,
+        cacheWrite1h: u.cacheWrite1hTokens ?? 0,
         cost: u.cost,
       }).catch(() => 0);
       return { ...u, cost };

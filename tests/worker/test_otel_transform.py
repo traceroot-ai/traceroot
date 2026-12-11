@@ -1107,6 +1107,49 @@ class TestTransformOtelToClickhouse:
         expected = 100 * prices["input"] + 300 * prices["cacheWrite"] + 600 * prices["cacheWrite1h"]
         assert spans[0]["cost"] == pytest.approx(expected)
 
+    def test_claude_agent_sdk_session_total_stays_on_the_short_card(self):
+        """The Python SDK's result span carries the query total, not one prompt.
+
+        A total past 100K stays on the short card. The same counts from another
+        scope are one call and use the long card.
+        """
+        from unittest.mock import patch
+
+        prices = {
+            "input": 0.0000001,
+            "output": 0.0000005,
+            "long": {
+                "threshold": 100_000,
+                "prices": {"input": 0.0000005, "output": 0.0000025},
+            },
+        }
+        short = 150_000 * prices["input"] + 2_000 * prices["output"]
+        long = (
+            150_000 * prices["long"]["prices"]["input"] + 2_000 * prices["long"]["prices"]["output"]
+        )
+
+        def cost_for(scope_name: str) -> float:
+            payload = make_otel_payload(
+                [
+                    make_span(
+                        "aa" * 16,
+                        "bb" * 8,
+                        attributes=[
+                            make_attr("gen_ai.request.model", "claude-haiku-5-5"),
+                            make_attr("llm.token_count.prompt", 150_000),
+                            make_attr("llm.token_count.completion", 2_000),
+                        ],
+                    )
+                ],
+                scope_name=scope_name,
+            )
+            with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+                _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+            return spans[0]["cost"]
+
+        assert cost_for("traceroot.claude-agent-sdk") == pytest.approx(short)
+        assert cost_for("openinference.instrumentation.anthropic") == pytest.approx(long)
+
     def test_no_1h_portion_omits_key_and_prices_at_combined_rate(self):
         """Regression guard: a span with no 1-hour portion keeps an identical
         usage_details map (key absent, not zero) and the whole write total prices at

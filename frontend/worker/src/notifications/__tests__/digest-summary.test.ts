@@ -8,6 +8,15 @@ import {
 
 const complete = vi.fn();
 const resolveDetectorApiKey = vi.fn();
+const priceReportedCall = vi.hoisted(() =>
+  vi.fn(async (_model: string, call: { input: number; cost: number }) =>
+    call.cost > 0 ? call.cost : call.input * 1e-7,
+  ),
+);
+vi.mock("@traceroot/core", () => ({
+  priceReportedCall: (model: string, call: { input: number; cost: number }) =>
+    priceReportedCall(model, call),
+}));
 vi.mock("@earendil-works/pi-ai/compat", () => ({
   complete: (...a: any[]) => complete(...a),
   getEnvApiKey: vi.fn(),
@@ -167,6 +176,10 @@ describe("generateDigestSummary", () => {
     const r = await callGenerate();
     const { resolvePiModel } = await import("@traceroot/core/model-resolver");
     expect(resolvePiModel).toHaveBeenCalledWith("claude-haiku-4-5", null);
+    expect(priceReportedCall).toHaveBeenCalledWith(
+      "claude-haiku-4-5",
+      expect.objectContaining({ input: 900, output: 60, cost: 0.001 }),
+    );
     expect(r).toEqual({
       summary: "Payments API is down.",
       usage: {
@@ -178,6 +191,24 @@ describe("generateDigestSummary", () => {
         cost: 0.001,
       },
     });
+  });
+
+  it("prices a zero stream total from the catalogue", async () => {
+    complete.mockResolvedValue({
+      stopReason: "toolUse",
+      model: "gpt-5.6-sol",
+      provider: "openai",
+      usage: { input: 300_000, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+      content: [
+        { type: "toolCall", name: "submit_digest_summary", arguments: { summary: "Down." } },
+      ],
+    });
+    const r = await callGenerate();
+    expect(r?.usage?.cost).toBeCloseTo(300_000 * 1e-7);
+    expect(priceReportedCall).toHaveBeenCalledWith(
+      "gpt-5.6-sol",
+      expect.objectContaining({ input: 300_000, cost: 0 }),
+    );
   });
 
   it("returns null when the model never calls the tool", async () => {

@@ -1182,7 +1182,13 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        # This scope's result span carries the query total, not one
+                        # prompt, so a sum past the threshold is not a long prompt.
+                        cost = cost_from_buckets(
+                            get_model_price(model_name),
+                            buckets,
+                            long_context=not _scope_skips_text_token_estimation(scope_name),
+                        )
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (

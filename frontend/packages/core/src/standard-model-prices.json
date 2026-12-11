@@ -458,15 +458,6 @@
     "modelName": "gpt-5.6-cyber",
     "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.)?(gpt-5\\.6-cyber)(-[\\d-]+)?$",
     "provider": "openai",
-    "longContext": {
-      "thresholdTokens": 272000,
-      "prices": {
-        "input": 0.000025,
-        "output": 0.0001125,
-        "cacheRead": 0.0000025,
-        "cacheWrite": 0.00003125
-      }
-    },
     "prices": {
       "input": 0.0000125,
       "output": 0.000075,
