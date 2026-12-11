@@ -380,6 +380,45 @@ describe("getModelPricing — long rows", () => {
     );
   });
 
+  it("prices output and cache on the long card", async () => {
+    const { priceReportedCall: priceCall } = await loadWithCatalogue([
+      {
+        modelName: "gpt-5.6-sol",
+        matchPattern: "(?i)^gpt-5\\.6-sol$",
+        longContextThreshold: 272_000,
+        prices: [
+          { usageType: "input", price: 0.000005 },
+          { usageType: "output", price: 0.00003 },
+          { usageType: "cacheRead", price: 0.0000005 },
+          { usageType: "cacheWrite", price: 0.00000625 },
+          { usageType: "cacheWrite1h", price: 0.0000125 },
+          { usageType: "input_long", price: 0.00001 },
+          { usageType: "output_long", price: 0.000045 },
+          { usageType: "cacheRead_long", price: 0.000001 },
+          { usageType: "cacheWrite_long", price: 0.0000125 },
+          { usageType: "cacheWrite1h_long", price: 0.000025 },
+        ],
+      },
+    ]);
+
+    // 300k uncached + 2k read + 1k write is past 272k. Of the 1k write, 400 is
+    // the 1-hour portion. Dropping output, cache, or the 1-hour rate changes
+    // this total.
+    expect(
+      await priceCall("gpt-5.6-sol", {
+        input: 300_000,
+        output: 1_000,
+        cacheRead: 2_000,
+        cacheWrite: 1_000,
+        cacheWrite1h: 400,
+        cost: 0,
+      }),
+    ).toBeCloseTo(
+      300_000 * 0.00001 + 1_000 * 0.000045 + 2_000 * 0.000001 + 600 * 0.0000125 + 400 * 0.000025,
+      12,
+    );
+  });
+
   it("applies the regional premium to a long prompt", async () => {
     const { getModelPricing: lookup, calculateCostFromPricing: price } = await loadWithCatalogue([
       {
