@@ -596,6 +596,8 @@ services:
       # The Loop tick and run worker share this worker. Off unless "true"
       # (LOOPS_ENABLED on the web service only shows the UI).
       LOOP_SCHEDULER_ENABLED: ${LOOP_SCHEDULER_ENABLED:-false}
+      # First Look can be disabled independently of the Loop scheduler.
+      FIRST_LOOK_SCHEDULER_ENABLED: ${FIRST_LOOK_SCHEDULER_ENABLED:-true}
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}
