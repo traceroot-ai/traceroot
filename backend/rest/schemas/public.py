@@ -38,6 +38,9 @@ class WhoamiResponse(BaseModel):
     key_scope: Literal["ingest", "admin"]
     host: str
     ui_base_url: str
+    integrations_url: str = Field(
+        description="Public UI link to the authenticated key's workspace Integrations page."
+    )
 
 
 class PublicTraceListItem(TraceListItem):
