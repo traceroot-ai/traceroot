@@ -1835,13 +1835,18 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic.claude-3-opus-20240229-v1:0", "claude-3-opus"),
     ("anthropic.claude-3-sonnet-20240229-v1:0", "claude-3-sonnet"),
     ("anthropic.claude-3-haiku-20240307-v1:0", "claude-3-haiku"),
-    # Vertex AI — number-first ordering for 4.x families, @date separator
+    # Number-first 4.x aliases, also accepted alongside the IDs Vertex AI serves
     ("claude-4-5-haiku@20251001", "claude-haiku-4-5"),
     ("claude-4-5-sonnet@20250929", "claude-sonnet-4-5"),
     ("claude-4-5-opus@20251101", "claude-opus-4-5"),
     ("claude-4-6-sonnet@20251015", "claude-sonnet-4-6"),
     ("claude-4-6-opus@20251015", "claude-opus-4-6"),
     ("claude-4-sonnet@20250514", "claude-sonnet-4"),
+    # Vertex AI — the IDs Agent Platform actually serves: Anthropic order, @date
+    ("claude-haiku-4-5@20251001", "claude-haiku-4-5"),
+    ("claude-sonnet-4-5@20250929", "claude-sonnet-4-5"),
+    ("claude-opus-4-5@20251101", "claude-opus-4-5"),
+    ("claude-sonnet-4@20250514", "claude-sonnet-4"),
     # Vertex AI — 3.x families keep number-first ordering, @date separator
     ("claude-3-5-sonnet@20241022", "claude-3-5-sonnet"),
     ("claude-3-5-haiku@20241022", "claude-3-5-haiku"),
