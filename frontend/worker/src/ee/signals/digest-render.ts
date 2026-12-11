@@ -1,4 +1,4 @@
-import { EMAIL_COLORS as C, escapeHtml, renderEmailCard } from "@traceroot/core";
+import { EMAIL_COLORS as C, emailHeaderLines, escapeHtml, renderEmailCard } from "@traceroot/core";
 import { signalDeepLinkPath } from "@traceroot/core/signals";
 import { escapeMrkdwn, truncate, truncateEscaped } from "@traceroot/slack";
 import type { DigestItem } from "./digest.js";
@@ -138,6 +138,11 @@ export function buildSignalDigestEmail(params: {
   }
   const safeProject = escapeHtml(params.projectName);
   const html = renderEmailCard({
+    // Every item counts, including those past the rows the email lists.
+    header: emailHeaderLines.signals(
+      params.items.filter((i) => i.kind === "new").length,
+      params.items.filter((i) => i.kind === "reopened").length,
+    ),
     title: "Signals update",
     bodyHtml: `
       <tr>

@@ -17,6 +17,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -63,19 +64,19 @@ export function isSystemModelId(modelId: string): boolean {
 // These hosted models are absent from the pinned pi-ai registry.
 type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
+// Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
+const anthropicAdaptiveHostedFallback = {
+  contextWindow: 1_000_000,
+  reasoning: false,
+  headers: { "anthropic-beta": "" },
+  compat: { supportsTemperature: false },
+};
 const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-5.6-sol": openAIHostedFallback,
   "gpt-5.6-terra": openAIHostedFallback,
   "gpt-6-sol": openAIHostedFallback,
-  "claude-sonnet-5-5": {
-    contextWindow: 1_000_000,
-    // The Agent SDK sends an unsupported explicit thinking mode for reasoning
-    // models. Omit it so Sonnet uses the provider's adaptive thinking default.
-    reasoning: false,
-    // Both pinned SDKs otherwise opt into the legacy interleaved-thinking beta.
-    headers: { "anthropic-beta": "" },
-    compat: { supportsTemperature: false },
-  },
+  "claude-opus-5-5": anthropicAdaptiveHostedFallback,
+  "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
 };
 
 /**
@@ -161,6 +162,7 @@ export function resolvePiModel(
 
   // 1. BYOK
   if (providerConfig) {
+    if (providerConfig.baseUrl) assertPublicProviderUrl(providerConfig.baseUrl);
     // A decision adapter has no chat model; falling through would silently run
     // a system model on the workspace's behalf.
     if (isDecisionAdapter(providerConfig.adapter)) {
@@ -231,12 +233,17 @@ export function resolvePiModel(
   return getModel("anthropic" as any, "claude-sonnet-4-5" as any) as Model<Api>;
 }
 
+/** The user-facing error for a BYOK provider that fetchProviderConfig cannot resolve. */
+export function byokProviderMissingMessage(providerName: string): string {
+  return `BYOK provider "${providerName}" not found or disabled in workspace settings`;
+}
+
 const configCache = new Map<string, { config: ProviderModelConfig; expiresAt: number }>();
 const CONFIG_CACHE_TTL_MS = 60_000;
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
- * Cached for 60s. Returns null when row missing, disabled, its key is blank, or DB error.
+ * Cached for 60s. Unsafe URLs throw; missing, disabled or blank-key rows and DB errors return null.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
@@ -245,6 +252,7 @@ export async function fetchProviderConfig(
   const cacheKey = `${workspaceId}:${providerName}`;
   const cached = configCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    if (cached.config.baseUrl) assertPublicProviderUrl(cached.config.baseUrl);
     return cached.config;
   }
 
@@ -261,6 +269,7 @@ export async function fetchProviderConfig(
     });
 
     if (row?.enabled && row.keyCipher) {
+      if (row.baseUrl) assertPublicProviderUrl(row.baseUrl);
       const key = decryptKey(row.keyCipher);
       // A blank key must never reach pi-ai: it fills a blank key from this
       // process's environment, which holds the platform's own provider keys.
@@ -283,6 +292,7 @@ export async function fetchProviderConfig(
       return providerConfig;
     }
   } catch (err) {
+    if (err instanceof InvalidProviderUrlError) throw err;
     console.error(`[model-resolver] Failed to fetch BYOK config for ${providerName}:`, err);
   }
 
@@ -320,8 +330,12 @@ export async function findByokKeyForPiProvider(
         ? row.adapter === piProvider
         : ADAPTER_TO_PI_AI[row.adapter] === piProvider;
       if (matches) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) return cfg.key;
+        try {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) return cfg.key;
+        } catch (err) {
+          if (!(err instanceof InvalidProviderUrlError)) throw err;
+        }
       }
     }
   } catch (err) {

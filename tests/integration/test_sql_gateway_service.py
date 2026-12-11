@@ -48,7 +48,8 @@ SQL_URL = "/api/v1/public/sql"
 AUTH_HEADER = {"Authorization": "Bearer tr_integration"}
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1970-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3)"
+    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 #: Nothing a caller receives may contain these. The raw ClickHouse errors do, which is
@@ -190,6 +191,26 @@ def test_the_route_answers_only_for_the_credential_s_project(http, gateway, proj
     assert traces.status_code == 200 and count.status_code == 200
     assert {row[0] for row in traces.json()["rows"]} == seeded.traces[project]
     assert count.json()["rows"] == [[len(seeded.spans[project])]]
+
+
+@pytest.mark.parametrize(
+    "table,time_column", [("spans", "span_start_time"), ("traces", "trace_start_time")]
+)
+@pytest.mark.parametrize(
+    "predicate",
+    ["", " WHERE {time_column} >= now() - INTERVAL 1 DAY", " WHERE name = 'zzz-nonexistent-zzz'"],
+)
+def test_an_empty_project_cannot_read_shared_scan_statistics(
+    http, gateway, table, time_column, predicate
+):
+    assert gateway.seeded.spans[PROJECT_B]
+    query = f"SELECT count() FROM {table}" + predicate.format(time_column=time_column)
+    response = http("proj_empty_sql").post(SQL_URL, json={"query": query}, headers=AUTH_HEADER)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rows"] == [[0]]
+    assert body["row_count"] == 1
+    assert "statistics" not in body
 
 
 # ---------------------------------------------------------------------------

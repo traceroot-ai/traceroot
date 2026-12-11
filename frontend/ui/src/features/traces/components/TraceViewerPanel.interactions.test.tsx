@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   rca: undefined as unknown,
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: mocks.aiPanelOpen,
     setAiPanelOpen: mocks.setAiPanelOpen,

@@ -59,6 +59,8 @@ function fullRow(overrides: Record<string, unknown> = {}): AlertRow {
     filters: [{ field: "model_name", op: "=", value: "gpt-4o" }],
     renotify: { mode: "EVERY", intervalMinutes: 60 },
     noDataMode: "HOLD",
+    slackEnabled: false,
+    emailRecipient: "me@example.com",
     ...overrides,
   } as unknown as AlertRow;
 }
@@ -191,6 +193,8 @@ describe("serializeAlert", () => {
     expect(alert.filters).toEqual([{ field: "model_name", op: "=", value: "gpt-4o" }]);
     expect(alert.renotify).toEqual({ mode: "EVERY", intervalMinutes: 60 });
     expect(alert.noDataMode).toBe("HOLD");
+    expect(alert.channels).toEqual({ slack: false, email: "me@example.com" });
+    expect(alert).not.toHaveProperty("emailRecipient");
     expect(alert.creator).toBe("Ada");
     expect(alert.threshold).toBe(500);
     expect("createdBy" in alert).toBe(false);
@@ -211,11 +215,14 @@ describe("select shapes", () => {
     expect("filters" in alertSummarySelect).toBe(false);
     expect("renotify" in alertSummarySelect).toBe(false);
     expect("noDataMode" in alertSummarySelect).toBe(false);
+    expect("emailRecipient" in alertSummarySelect).toBe(false);
   });
 
-  it("adds only those three to the detail select", () => {
+  it("includes rule settings and notification channels in the detail select", () => {
     expect(alertSelect).toEqual({
       ...alertSummarySelect,
+      slackEnabled: true,
+      emailRecipient: true,
       filters: true,
       renotify: true,
       noDataMode: true,

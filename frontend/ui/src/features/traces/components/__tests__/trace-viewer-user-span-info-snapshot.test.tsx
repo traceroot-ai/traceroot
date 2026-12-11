@@ -54,7 +54,7 @@ vi.mock("@/features/detectors/hooks/use-findings", () => ({
   useTraceFindings: () => ({ data: { findings: [] } }),
   useRca: () => ({ data: { rca: null } }),
 }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: false,
     setAiPanelOpen: vi.fn(),

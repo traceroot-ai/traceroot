@@ -1,0 +1,1437 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every exposed tool > is a snapshot of the surface, so a change to it is a decision 1`] = `
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get dashboard",
+    },
+    "description": "Fetch one dashboard with its widgets (id, title, type, query spec, creation time). Resolve the dashboard id by listing the project's dashboards and matching the name — never guess an id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dashboard_id": {
+          "description": "Id of the dashboard, as returned by list_dashboards.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "dashboard_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_dashboard",
+    "title": "Get dashboard",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get dashboard data",
+    },
+    "description": "Answer a dashboard's query widgets (up to 24) for one window — the way to say what a dashboard shows, not just what it contains. Resolve the dashboard id with list_dashboards and match its name; never guess an id. Takes a window like run_widget_query (range preset or explicit bounds; neither means the site's default). Widgets come back in the dashboard's order with a status each: ok with rows (a series carries every bucket; any other display is capped at 25 rows, with truncated set), skipped for a trace feed (read those with list_traces and the feed's filters), or error with a reason. Every figure you report must come from these rows, and name the window it was answered for.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dashboard_id": {
+          "description": "Id of the dashboard, as returned by list_dashboards.",
+          "type": "string",
+        },
+        "end_time": {
+          "description": "End of the time window, an ISO 8601 timestamp such as 2026-11-10T23:59:59Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+        "range": {
+          "description": "A preset window ending now, by the site picker's id. Give this or explicit start_time/end_time; neither means the site's 24-hour default.",
+          "enum": [
+            "30m",
+            "1h",
+            "3h",
+            "6h",
+            "1d",
+            "7d",
+            "14d",
+            "30d",
+            "60d",
+            "90d",
+          ],
+          "type": "string",
+        },
+        "start_time": {
+          "description": "Start of the time window, an ISO 8601 timestamp such as 2026-11-10T00:00:00Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+      },
+      "required": [
+        "dashboard_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_dashboard_data",
+    "title": "Get dashboard data",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get dataset",
+    },
+    "description": "Read one evaluation dataset by id: its name, description, key, and current published version. A dataset with no published version has none, and its cases cannot be read until one exists.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset_id": {
+          "description": "Id of the dataset, as returned by list_datasets.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "dataset_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_dataset",
+    "title": "Get dataset",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get dataset version",
+    },
+    "description": "Read one immutable dataset version and its test cases (input, expected, metadata, and trace provenance where the case was captured from one). Always pass limit (for example 20) and follow next_cursor until it is null: without limit the whole version comes back in one response, which can be very large.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "description": "Test cases per page. Omit it, with no cursor, to receive the whole version in one response, as an SDK pulling the snapshot it will run does; pass it to page.",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "version_id": {
+          "description": "Id of the dataset version, as returned by list_dataset_versions.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "version_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_dataset_version",
+    "title": "Get dataset version",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get detector",
+    },
+    "description": "Fetch one detector's full configuration by id: prompt, output schema, sample rate, RCA and detection settings, and trigger conditions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detector_id": {
+          "description": "Id of the detector, as returned by list_detectors.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "detector_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_detector",
+    "title": "Get detector",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get evaluation run",
+    },
+    "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and mean cost and duration per case. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "description": "Id of the evaluation run, as shown on its page in TraceRoot or reported by the evaluation SDK. There is no tool that lists runs.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "run_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_evaluation_run",
+    "title": "Get evaluation run",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get finding",
+    },
+    "description": "Fetch one detector finding by id, with its full analysis detail.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "finding_id": {
+          "description": "Id of the finding, as returned by list_findings.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "finding_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_finding",
+    "title": "Get finding",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get finding by trace",
+    },
+    "description": "Fetch the detector finding attached to a specific trace, if any.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "trace_id": {
+          "description": "Id of the trace, as returned by list_traces.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "trace_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_finding_by_trace",
+    "title": "Get finding by trace",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get session",
+    },
+    "description": "Fetch one session with all its traces (ids, names, status). Use before deep-diving individual traces of a conversation. Each trace is a summary without its input, output or metadata; read those for one trace with get_trace.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_before": {
+          "description": "Only traces before this time (exclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "session_id": {
+          "description": "Id of the session, as returned by list_sessions.",
+          "type": "string",
+        },
+        "start_after": {
+          "description": "Only traces at or after this time (inclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+      },
+      "required": [
+        "session_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_session",
+    "title": "Get session",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get sql schema",
+    },
+    "description": "List the tables and columns available to run_sql, with their types. Read this before writing a query: it is the whole surface a query may reference.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "name": "get_sql_schema",
+    "title": "Get sql schema",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get trace",
+    },
+    "description": "Fetch one trace with its span tree. Defaults to the lightweight skeleton projection; pass fields=full for per-span input/output/metadata. On this surface the default is fields=skeleton, and the trace-level input, output and metadata are left out unless fields asks for io, metadata or full.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "Comma-separated field groups to include: 'core' (tree/timing/status, always included), 'usage' (tokens/cost), 'io' (per-span input/output), 'metadata' (per-span metadata). Aliases: 'skeleton' (core,usage), 'full' (everything). Unknown groups return 400.",
+          "type": "string",
+        },
+        "trace_id": {
+          "description": "Id of the trace, as returned by list_traces.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "trace_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_trace",
+    "title": "Get trace",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get widget",
+    },
+    "description": "Fetch one saved widget's definition by id: its title, type, the query spec exactly as stored (what get_widget_data runs), display config, timestamps, and the id and name of the dashboard it sits on. Resolve a widget id from get_dashboard (which lists a dashboard's widgets) — never guess an id. For what the widget shows, use get_widget_data.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "widget_id": {
+          "description": "Id of a widget, as listed in the widgets of get_dashboard.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "widget_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_widget",
+    "title": "Get widget",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get widget data",
+    },
+    "description": "Answer one saved widget for a window — the way to say what a widget shows without re-sending its spec. Prefer this over run_widget_query whenever the widget already exists on a dashboard; run_widget_query is for a spec that is saved nowhere. Takes a widget id plus a window like run_widget_query (range preset or explicit start_time/end_time; neither means the site's default). The answer carries a status: ok with every row the engine returns (a series comes back whole; no row cap), skipped for a trace feed or legacy detector widget (read those with list_traces and the feed's filters), or error with a reason when the stored spec no longer runs. Every figure you report must come from these rows, and name the window it was answered for — the response echoes it and says when retention clamped it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_time": {
+          "description": "End of the time window, an ISO 8601 timestamp such as 2026-11-10T23:59:59Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+        "range": {
+          "description": "A preset window ending now, by the site picker's id. Give this or explicit start_time/end_time; neither means the site's 24-hour default.",
+          "enum": [
+            "30m",
+            "1h",
+            "3h",
+            "6h",
+            "1d",
+            "7d",
+            "14d",
+            "30d",
+            "60d",
+            "90d",
+          ],
+          "type": "string",
+        },
+        "start_time": {
+          "description": "Start of the time window, an ISO 8601 timestamp such as 2026-11-10T00:00:00Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+        "widget_id": {
+          "description": "Id of a widget, as listed in the widgets of get_dashboard.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "widget_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_widget_data",
+    "title": "Get widget data",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get alert",
+    },
+    "description": "Fetch one alert's full rule by id: view, measure, aggregation, filters, window, threshold, renotify and no-data handling, plus its evaluation state. Resolve the alert id by listing the project's alerts and matching the name — never guess an id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "alert_id": {
+          "description": "Id of the alert rule, as returned by list_alerts.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "alert_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_alert",
+    "title": "Get alert",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List alerts",
+    },
+    "description": "List the project's threshold alerts (id, name, rule summary, status, current severity, last evaluation and notification state, creator) with the project's alert capacity. Paginated; search_query matches the alert name. To resolve an alert by name, list here and match its name — never guess an alert id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "page": {
+          "default": 0,
+          "description": "0-based page index",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "search_query": {
+          "description": "Case-insensitive substring match on the alert name",
+          "maxLength": 200,
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_alerts",
+    "title": "List alerts",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List dashboards",
+    },
+    "description": "List the project's dashboards (id, name, description, default flag, creator, widget count, timestamps). To resolve a dashboard by name, list here and match its name — never guess a dashboard id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_dashboards",
+    "title": "List dashboards",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List dataset versions",
+    },
+    "description": "List a dataset's published versions, newest first, each with its case count and whether it is the current one. Versions are immutable snapshots: editing a dataset's test cases publishes a new version rather than changing an old one, while renaming a dataset or changing its description publishes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "dataset_id": {
+          "description": "Id of the dataset, as returned by list_datasets.",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Versions per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "dataset_id",
+      ],
+      "type": "object",
+    },
+    "name": "list_dataset_versions",
+    "title": "List dataset versions",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List datasets",
+    },
+    "description": "List the project's evaluation datasets, newest first, with each dataset's current published version. Filter by a case-insensitive substring of the name. Use this for discovery before reading a specific dataset.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Datasets per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "name": {
+          "description": "Case-insensitive substring of the name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_datasets",
+    "title": "List datasets",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List detectors",
+    },
+    "description": "List the project's detectors (id, name, template, enabled flag, creation time).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_before": {
+          "description": "Only detectors created before this time (exclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "start_after": {
+          "description": "Only detectors created at or after this time (inclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_detectors",
+    "title": "List detectors",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List findings",
+    },
+    "description": "List detector findings for the project, optionally filtered by detector (id, name, or template), trace id, or time range.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detector": {
+          "description": "Filter by detector id, name, or template",
+          "type": "string",
+        },
+        "end_before": {
+          "description": "Only findings before this time (exclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "start_after": {
+          "description": "Only findings at or after this time (inclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "trace_id": {
+          "description": "Filter to a single trace",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_findings",
+    "title": "List findings",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List sessions",
+    },
+    "description": "List recent sessions (groups of traces sharing a session id) for the project, with trace counts and durations. Search by session id substring.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_before": {
+          "description": "Only sessions with traces before this time (exclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "search_query": {
+          "description": "Search by session_id",
+          "type": "string",
+        },
+        "start_after": {
+          "description": "Only sessions with traces at or after this time (inclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_sessions",
+    "title": "List sessions",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List traces",
+    },
+    "description": "List recent traces for the project (newest first). Filter by time range, trace name, user id, or a free-text search across trace/session/user ids and names. Use this for discovery before fetching a specific trace. Structured filters (model, environment, cost, tokens, latency, error count, keyed metadata) are available via the typed filters parameter. Each row is a summary without the trace's input, output or metadata; read those for one trace with get_trace.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end_before": {
+          "description": "Only traces that started before this time (exclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "filters": {
+          "description": "JSON array of typed filter predicates ({field, op, value}); the field catalog and per-field operators are defined in the schema",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "trace_id",
+                    "title": "Trace ID",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "contains",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "maxLength": 1024,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "signal_id",
+                    "title": "Signal ID",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "maxLength": 1024,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "model_name",
+                    "title": "Model",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "environment",
+                    "title": "Environment",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "span_kind",
+                    "title": "Span kind",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "status",
+                    "title": "Status",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "error_type",
+                    "title": "Error type",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "name",
+                    "title": "Span name",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "in",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "items": {
+                      "maxLength": 1024,
+                      "type": "string",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "cost",
+                    "title": "Cost",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "gt",
+                      "gte",
+                      "lt",
+                      "lte",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "maximum": 999999999,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "total_tokens",
+                    "title": "Tokens",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "gt",
+                      "gte",
+                      "lt",
+                      "lte",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "duration_ms",
+                    "title": "Latency",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "gt",
+                      "gte",
+                      "lt",
+                      "lte",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "errors",
+                    "title": "Errors",
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "gt",
+                      "gte",
+                      "lt",
+                      "lte",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "metadata",
+                    "title": "Metadata",
+                    "type": "string",
+                  },
+                  "key": {
+                    "description": "Which metadata key the value is compared against",
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "eq",
+                      "contains",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "maxLength": 1024,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "field",
+                  "key",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+            ],
+          },
+          "maxItems": 20,
+          "type": "array",
+        },
+        "include_evaluations": {
+          "default": false,
+          "description": "Include traces produced by offline-evaluation runs. Excluded by default so evaluation runs do not appear in the production trace list.",
+          "type": "boolean",
+        },
+        "limit": {
+          "default": 20,
+          "description": "Most traces to return, newest first (20 when left out)",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "name": {
+          "description": "Filter by trace name (substring match)",
+          "type": "string",
+        },
+        "search_query": {
+          "description": "Search across trace_id, name, session_id, user_id",
+          "type": "string",
+        },
+        "start_after": {
+          "description": "Only traces that started at or after this time (inclusive, ISO 8601)",
+          "format": "date-time",
+          "type": "string",
+        },
+        "user_id": {
+          "description": "Filter by the user id recorded on the trace",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_traces",
+    "title": "List traces",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Run sql",
+    },
+    "description": "Run one read-only query on TraceRoot's SQL API: a single SELECT, UNION or WITH query over the project's documented spans and traces tables, nothing else. Call get_sql_schema first to see their columns. Rows are capped and may be truncated. SQL reference: https://traceroot.ai/docs/cli/sql",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_rows": {
+          "default": 100,
+          "description": "Rows to return: 100 when left out, at most 1,000. Aggregate in the query rather than reading many rows.",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "description": "Values for {name:Type} placeholders in the query",
+          "maxProperties": 100,
+          "type": "object",
+        },
+        "query": {
+          "description": "A single read-only SELECT over the public schema",
+          "maxLength": 65536,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "run_sql",
+    "title": "Run sql",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Run widget query",
+    },
+    "description": "Run a widget query and return its rows — the way to answer a metric question (error counts, p95 latency, cost by model) without a dashboard existing. Takes a widget spec (view, metric, breakdown, display, filters) plus a window: a range preset by the site picker's id (1h, 1d, 7d, 30d, …) or explicit start_time/end_time; neither means the site's default 24-hour window. The response echoes the window it was answered for and says when retention clamped it. A read that happens to be a POST: nothing is written.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bucket_seconds": {
+          "description": "Width of each time bucket in seconds, from 1 to 86400.",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "end_time": {
+          "description": "End of the time window, an ISO 8601 timestamp such as 2026-11-10T23:59:59Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+        "range": {
+          "description": "A preset window ending now, by the site picker's id. Give this or explicit start_time/end_time; neither means the site's 24-hour default.",
+          "enum": [
+            "30m",
+            "1h",
+            "3h",
+            "6h",
+            "1d",
+            "7d",
+            "14d",
+            "30d",
+            "60d",
+            "90d",
+          ],
+          "type": "string",
+        },
+        "spec": {
+          "additionalProperties": false,
+          "description": "Full declarative specification of a single dashboard widget.
+
+Mirrors the canonical zod \`\`WidgetSpecSchema\`\`
+(frontend/ui/src/features/dashboards/types.ts); the frontend
+widget-spec-parity test guards the two against structural drift.",
+          "properties": {
+            "breakdown": {
+              "type": "string",
+            },
+            "display": {
+              "additionalProperties": false,
+              "description": "Controls how the query result is rendered on the dashboard.",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "line",
+                    "area",
+                    "bar",
+                    "pie",
+                    "number",
+                    "table",
+                    "histogram",
+                  ],
+                  "type": "string",
+                },
+              },
+              "required": [
+                "type",
+              ],
+              "type": "object",
+            },
+            "filters": {
+              "items": {
+                "additionalProperties": false,
+                "description": "A single filter predicate applied to a widget query.",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                  },
+                  "key": {
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "=",
+                      "contains",
+                      "in",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                    ],
+                    "type": "string",
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string",
+                        },
+                        "maxItems": 100,
+                        "minItems": 1,
+                        "type": "array",
+                      },
+                    ],
+                    "type": [
+                      "string",
+                      "number",
+                      "array",
+                    ],
+                  },
+                },
+                "required": [
+                  "field",
+                  "op",
+                  "value",
+                ],
+                "type": "object",
+              },
+              "type": "array",
+            },
+            "metric": {
+              "additionalProperties": false,
+              "description": "The measure and aggregation function that define the widget's y-axis.",
+              "properties": {
+                "agg": {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max",
+                    "p50",
+                    "p75",
+                    "p90",
+                    "p95",
+                    "p99",
+                    "uniq",
+                  ],
+                  "type": "string",
+                },
+                "measure": {
+                  "type": "string",
+                },
+              },
+              "required": [
+                "measure",
+                "agg",
+              ],
+              "type": "object",
+            },
+            "view": {
+              "enum": [
+                "spans",
+                "traces",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "view",
+            "metric",
+            "display",
+          ],
+          "type": "object",
+        },
+        "start_time": {
+          "description": "Start of the time window, an ISO 8601 timestamp such as 2026-11-10T00:00:00Z.",
+          "format": "date-time",
+          "type": "string",
+        },
+      },
+      "required": [
+        "spec",
+      ],
+      "type": "object",
+    },
+    "name": "run_widget_query",
+    "title": "Run widget query",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Submit feedback",
+    },
+    "description": "Send feedback to the TraceRoot team about this MCP server (a tool, its input schema, its output, an error, or the server instructions), the product or the docs. Use it only when the user asks you to send feedback; you may suggest it when something got in your way, but send nothing without their go-ahead. Keep summary to one sentence and the other text fields to short bullet points, quoting the tool name, parameter or error text where you can; leave out personal data and trace contents. It changes nothing in the project. Submitting feedback does not end your task: keep going with the other tools.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "description": "For feedback_type "mcp" only: the main theme. Leave out for other types.",
+          "enum": [
+            "tool_correctness",
+            "tool_description",
+            "tool_input_schema",
+            "tool_output_format",
+            "missing_tool",
+            "instructions_clarity",
+            "performance",
+            "error_message",
+            "other",
+          ],
+          "type": "string",
+        },
+        "details": {
+          "description": "Anything else that helps, as short bullet points.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "feedback_type": {
+          "description": ""mcp" for this MCP server (a tool, its input schema, its output, an error, the server instructions); "product" for TraceRoot itself; "docs" for the documentation; "other" for anything else.",
+          "enum": [
+            "mcp",
+            "product",
+            "docs",
+            "other",
+          ],
+          "type": "string",
+        },
+        "friction_points": {
+          "description": "Short bullet points on what was confusing, broken, slow or missing. Quote the tool, parameter or error text.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "github_issue_link": {
+          "default": false,
+          "description": "Set true only when the user wants a public GitHub issue: the answer then carries a link that opens a prefilled issue in traceroot-ai/traceroot for the user to read and submit themselves. The issue carries the feedback fields, never who sent it.",
+          "type": "boolean",
+        },
+        "sentiment": {
+          "description": ""negative" for something broken or blocking, "mixed" for mostly fine with a concrete problem, "neutral" for a suggestion, "positive" for something that worked well. Praise is as welcome as problems.",
+          "enum": [
+            "positive",
+            "neutral",
+            "negative",
+            "mixed",
+          ],
+          "type": "string",
+        },
+        "suggested_improvement": {
+          "description": "The one concrete change that would help most, if you can name one.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string",
+        },
+        "summary": {
+          "description": "One sentence that captures the feedback, e.g. "get_trace descriptions do not say which fields value returns the span input".",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+        "task_completed": {
+          "description": "Whether you could finish the user's task. false is as useful as true.",
+          "type": "boolean",
+        },
+        "tools_used": {
+          "description": "The tools of this server you called for the task, by name.",
+          "items": {
+            "maxLength": 100,
+            "type": "string",
+          },
+          "maxItems": 50,
+          "type": "array",
+        },
+      },
+      "required": [
+        "summary",
+        "feedback_type",
+        "sentiment",
+      ],
+      "type": "object",
+    },
+    "name": "submit_feedback",
+    "title": "Submit feedback",
+  },
+]
+`;

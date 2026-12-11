@@ -1,6 +1,6 @@
 // Sends the welcome once per user through sendOnce, which owns the claim, the
 // config refusals (sender, reply-to, topic) and the stamp. Never throws.
-import { prisma } from "@traceroot/core";
+import { emailHeaderLines, prisma } from "@traceroot/core";
 import {
   resendConfig,
   sendOnce,
@@ -58,7 +58,11 @@ export async function sendWelcomeEmail(
               followUpLine: followUpMode() === "send",
               slackInviteLine: slackInviteLineFor(email),
             }),
-            { firstName, unsubscribeUrl },
+            {
+              firstName,
+              unsubscribeUrl,
+              header: emailHeaderLines.welcome(input.variant ?? "generic"),
+            },
           )
         : renderWelcome({ firstName, appUrl: env.NEXT_PUBLIC_APP_URL, unsubscribeUrl });
       return {

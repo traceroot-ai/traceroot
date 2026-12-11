@@ -35,7 +35,7 @@ vi.mock("@/features/detectors/hooks/use-findings", () => ({
   useRca: () => ({ data: { rca: null } }),
 }));
 const layoutMocks = vi.hoisted(() => ({ registerAiHost: vi.fn(() => () => {}) }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     // Deliberately true: the state a real host page is in while the sheet is open.
     aiPanelOpen: true,
