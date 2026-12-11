@@ -183,6 +183,77 @@ describe("resolvePiModel", () => {
     const m = resolvePiModel("gpt-5", cfg);
     expect(m.baseUrl).toBe("https://custom.example.com/v1");
   });
+
+  it("disables OpenRouter compat and uses Groq catalog when openrouter adapter targets Groq", () => {
+    const cfg: ProviderModelConfig = {
+      adapter: "openrouter",
+      key: "gsk-test",
+      baseUrl: "https://api.groq.com/openai/v1",
+      config: null,
+    };
+    const m = resolvePiModel("openai/gpt-oss-120b", cfg);
+    expect(m.provider).toBe("openrouter");
+    expect(m.baseUrl).toBe("https://api.groq.com/openai/v1");
+    expect(m.api).toBe("openai-completions");
+    expect(m).toMatchObject({
+      compat: {
+        thinkingFormat: "openai",
+        supportsDeveloperRole: false,
+        supportsStore: false,
+      },
+    });
+  });
+
+  it("caps unknown BYOK fallback maxTokens at 8192 and avoids OpenRouter metadata for custom endpoints", () => {
+    const groqCfg: ProviderModelConfig = {
+      adapter: "openrouter",
+      key: "gsk-test",
+      baseUrl: "https://api.groq.com/openai/v1",
+      config: null,
+    };
+    const qwen = resolvePiModel("qwen/qwen3.8-27b", groqCfg);
+    expect(qwen.provider).toBe("openrouter");
+    expect(qwen.maxTokens).toBe(8_192);
+    expect(qwen.reasoning).toBe(false);
+    expect(qwen).toMatchObject({
+      compat: {
+        thinkingFormat: "openai",
+        supportsDeveloperRole: false,
+        supportsStore: false,
+      },
+    });
+
+    const ollamaCfg: ProviderModelConfig = {
+      adapter: "openrouter",
+      key: "ollama",
+      baseUrl: "http://localhost:11434/v1",
+      config: null,
+    };
+    const oss = resolvePiModel("openai/gpt-oss-120b", ollamaCfg);
+    expect(oss.reasoning).toBe(false);
+    expect(oss.maxTokens).toBe(8_192);
+    expect(oss).toMatchObject({
+      compat: {
+        thinkingFormat: "openai",
+        supportsDeveloperRole: false,
+        supportsStore: false,
+      },
+    });
+  });
+
+  it("preserves OpenRouter catalog and compat when openrouter uses its default or openrouter.ai URL", () => {
+    const defaultCfg: ProviderModelConfig = {
+      adapter: "openrouter",
+      key: "sk-or-test",
+      baseUrl: null,
+      config: null,
+    };
+    const m = resolvePiModel("openai/gpt-oss-120b", defaultCfg);
+    expect(m.provider).toBe("openrouter");
+    expect(m.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(m.reasoning).toBe(true);
+    expect(m).toMatchObject({ compat: { thinkingFormat: "openrouter" } });
+  });
 });
 
 describe("fetchProviderConfig", () => {
