@@ -16,7 +16,7 @@ The workflow has four steps: trace, detect, signal and verify.
 | :-- | :-- | :-- |
 | **Trace** | The SDK records model calls, tool calls, token usage, cost and latency for each run of your agent. | [Tracing](/tracing/introduction) |
 | **Detect** | Detectors read a sample of production traces with an LLM judge and record a finding for each trace that shows a problem. [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) are background agents that review recent traces on a schedule and record recurring problems you have not written a detector for. | [Detectors](/detectors/introduction) |
-| **Signal** | Findings for the same problem are grouped into one signal, with a summary and a count over time. Detector signals can also get a root cause analysis that can read your repository, and loop signals carry the loop's evidence, with counts and example traces. | [Signals](/signals/introduction) |
+| **Signal** | Findings for the same problem are grouped into one signal with a summary. A detector's signal shows a count of affected and unaffected traces over time and can get a root cause analysis that can read your repository. A loop's signal shows the example traces its runs cited, with the loop's evidence. | [Signals](/signals/introduction) |
 | **Verify** | Read the signal with `traceroot signals get <signal-id>` and inspect its traces and findings through the CLI or MCP. After applying a fix, compare it against a baseline on a versioned dataset. | [Evaluations](/evals/introduction) |
 
 ## Key Capabilities
