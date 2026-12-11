@@ -79,27 +79,28 @@ State the window and total spend, and what changed against the previous window i
     id: "tool-call-health",
     name: "Tool call health",
     description:
-      "Finds tools whose failure rate rose against their own previous week while call volume held, and where agents struggle with a tool.",
-    defaultInstructions: `Find tools whose calls fail or get retried more than they used to, and places where an agent struggles with a tool.
+      "Finds tools that appear in more traces with an error than in their own previous week while traffic held, and where agents struggle with a tool.",
+    defaultInstructions: `Find tools that show up in more traces with an error than they used to, and places where an agent struggles with a tool.
 
 ## How to investigate
 
-- Compare each tool with itself: the last 7 days against the 7 days before, both inside the window. list_traces with filters name in [tool] gives that tool's trace count, and adding status in [ERROR] gives the failing count.
+- Measure traces, not calls. Compare each tool with itself: the last 7 days against the 7 days before, both inside the window. list_traces with filters name in [tool] counts traces where the tool was called, and adding status in [ERROR] counts those that had an error.
+- That error can be on any span: a trace with ten successful search calls and one unrelated failing span matches both filters. Before blaming the tool, open example traces with get_trace and confirm a span of that tool itself has the error. Drop the case if not.
 - Find tool names by listing traces with span_kind in [TOOL] and status in [ERROR] and reading a few.
 - In the span trees, look for struggle: the same tool called 3 or more times in a row, and a failed call followed by the same call again.
-- The test: the failure rate rose while call volume held, across several distinct sessions. Count sessions, not traces.
-- If no tool's failing total moved and the trees you read show no struggle, say so and stop.
+- The test: the share of the tool's traces that had an error rose while its trace count held, across several distinct sessions. Count sessions, not traces.
+- If no tool's error count moved and the trees you read show no struggle, say so and stop.
 - Leave out failures from one session or one user (check with user_id), validation errors the agent routinely fixes on its next try, and rate limiting.
 
 ## For each finding
 
-- The tool, its failure rate in both weeks with call counts, and how many sessions it hit.
+- The tool, traces where it was called that had an error in both weeks, out of all traces where it was called, and how many sessions it hit.
 - What the failure or retry looks like in the span tree, and the first thing that went wrong.
-- One change: the tool's input checks, its output size, its retry rule, or the agent's instructions for it.
+- One change: the tool's input checks, its retry rule, or the agent's instructions for it.
 
 ## Report
 
-Lead with the tools that changed. Keep notes such as pattern:tool-health:<tool> with that tool's usual failure rate, and noise:tool-health:<tool> for failures you ruled out and why.`,
+Lead with the tools that changed. Keep notes such as pattern:tool-health:<tool> with the usual share of that tool's traces that had an error, and noise:tool-health:<tool> for failures you ruled out and why.`,
     defaultSchedule: { kind: "daily", hour: 8, timezone: "UTC" },
   },
   {
@@ -139,7 +140,7 @@ Lead with the worst runaway by extra tokens. Keep pattern:runaway:<agent> with i
 ## How to investigate
 
 - Compare the last 7 days with the 7 days before, both inside the window.
-- For each model and environment, list_traces with model_name or environment in [value] gives traffic, and adding status in [ERROR] gives the failing total.
+- For each model and environment, list_traces with model_name or environment in [value] counts traces, and adding status in [ERROR] counts those that had an error. That error can be on any span, so before blaming a model, open examples with get_trace and confirm a span of that model has the error. Drop the case if not.
 - For new types: open recent failing traces and note each error_type, then list traces with error_type in [type] over the earlier week. A total of 0 there, and no memory note naming it, makes it new.
 - In each trace, find the first failing span. Later errors usually follow from it.
 - The test: a new type in several sessions, or a rate that rose while traffic held. A rate that rose because traffic fell is not a regression.
@@ -148,7 +149,7 @@ Lead with the worst runaway by extra tokens. Keep pattern:runaway:<agent> with i
 
 ## For each finding
 
-- The error type, model or environment, the rate in both weeks with counts, and the sessions affected.
+- The error type, model or environment, traces with that error in both weeks out of all its traces, and the sessions affected.
 - The first failing span and its status message.
 - What changed around it, if the traces show it: a new model, a new tool, a new kind of input.
 
@@ -168,7 +169,7 @@ Lead with the largest step up. Keep pattern:error-regressions:known-types listin
 
 - Call list_signals with status resolved, then get_signal on each to read its resolve time. Keep the ones resolved inside the window. Skip this loop's own signals: they reopen by themselves when this loop records their key again.
 - Rebuild each pattern from its title. For examples, list traces with signal_id eq the signal's id and end_before its resolve time, and open one. If the title and examples are too vague to tell what to look for, say so and move on.
-- Choose filters that catch the pattern (span name, status, error_type, model_name) and a denominator (the same agent's traces). Count both over equal spans of time before and after the resolve time.
+- Choose filters that catch the pattern (span name, status, error_type, model_name) and a denominator (the same agent's traces). Count both over equal spans of time before and after the resolve time. These are trace counts, and filters can match different spans of one trace, so check in opened traces that one span shows the pattern.
 - The test: the after rate is close to or above the before rate, and at least one trace you opened from after the resolve time shows the problem.
 - Quiet is not fixed. If after-resolve traffic is too thin for the old rate to have produced a few cases, call it too early to tell.
 - If nothing was resolved in the window, say so and stop.
