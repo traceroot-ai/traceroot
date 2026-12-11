@@ -16,7 +16,7 @@ Root cause analysis is one step in the workflow traceroot is built around: trace
 
 A run starts within about two minutes. The agent reads one of the signal's traces and writes the analysis on the signal. **Open in agent** opens it in the traceroot Agent for follow-up questions. See [Signals](/signals/introduction#root-cause-analysis).
 
-Root cause analysis runs on detector signals only. A signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent) describes a pattern across many traces, and an analysis explains one trace, so traceroot refuses an analysis request for a loop signal. A loop's signal carries the loop's own evidence: a summary with counts and example traces.
+Root cause analysis runs on detector signals only. traceroot refuses an analysis request for a signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent). A loop's signal carries the loop's own evidence: a summary with counts and example traces.
 
 **From the chat.** Open **Agent** in the project sidebar, or the assistant drawer on any page, and paste a trace ID or describe the failure, for example "Investigate the most recent errored trace". The agent finds the trace and runs the same investigation.
 
