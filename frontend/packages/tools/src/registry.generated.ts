@@ -347,6 +347,8 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         trace_ttl_days: {
           type: "integer",
+          description:
+            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED",
         },
         workspace_id: {
           type: "string",
@@ -912,7 +914,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "delete_project",
     description:
-      "Delete a project: it drops out of every list and read and its API keys stop authenticating (its data stays for the retention window). Requires ADMIN in the workspace and a reason (3-500 characters) that is recorded on the audit row.",
+      "Delete a project: it drops out of every list and read and its API keys stop authenticating (its data stays, apart from what trace_ttl_days deletes). Requires ADMIN in the workspace and a reason (3-500 characters) that is recorded on the audit row.",
     method: "delete",
     path: "/api/v1/public/projects/{project_id}",
     inputSchema: {
@@ -3033,7 +3035,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "update_project",
     description:
-      "Edit a project's name (or, via the API, its trace retention). Fields left out are untouched; a null trace_ttl_days returns retention to the plan default. Requires ADMIN in the workspace. The response lists the fields that actually changed.",
+      "Edit a project's name (or, via the API, its trace retention). Fields left out are untouched; a null trace_ttl_days stops deleting old traces. Requires ADMIN in the workspace. The response lists the fields that actually changed.",
     method: "patch",
     path: "/api/v1/public/projects/{project_id}",
     inputSchema: {
@@ -3047,7 +3049,8 @@ export const REGISTRY: readonly RegistryEntry[] = [
         },
         trace_ttl_days: {
           type: ["integer", "null"],
-          description: "Trace retention in days (1-365); null returns to the plan default",
+          description:
+            "Days a trace is kept before it is deleted (1-365; deletion starts at 30, so a smaller value deletes at 30). Not applied to Free-plan workspaces while billing is on, as on traceroot Cloud. Self-hosted deployments delete only with TRACE_TTL_SCHEDULER_ENABLED; null stops deleting",
         },
       },
       required: ["project_id"],

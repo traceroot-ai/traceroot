@@ -517,7 +517,7 @@ async def update_project(
     """Edit a project's name or trace retention.
 
     Requires ADMIN role in the project's workspace (the write service
-    decides). A null ``trace_ttl_days`` returns retention to the plan default.
+    decides). A null ``trace_ttl_days`` stops deleting old traces.
 
     Args:
         request (Request): Incoming request (rate-limit plumbing).
@@ -636,7 +636,8 @@ async def delete_project(
 
     Requires ADMIN role in the project's workspace (the write service
     decides). The project drops out of every list and read and its access
-    keys stop authenticating; its data stays for the retention window.
+    keys stop authenticating; its data stays, apart from what
+    ``trace_ttl_days`` deletes.
 
     Args:
         request (Request): Incoming request (rate-limit plumbing).
