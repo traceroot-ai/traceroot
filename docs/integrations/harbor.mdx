@@ -96,6 +96,31 @@ Run one job and confirm it arrives:
 
 Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor recorded them. Nothing is redacted beyond metadata fields whose names look like credentials. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
 
+## Limitations
+
+- Imports run after the job finishes; there is no live tracing. If `harbor run` crashes or is interrupted, nothing is imported. Run `traceroot-harbor import <job-dir>` afterwards.
+- The plugin keeps Harbor from exiting until the upload is confirmed, which can take a few minutes.
+- Each import replaces the dataset's task list with that job's tasks.
+- Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
+- Size limits, exit codes and resuming an import are covered in the repo's [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) and [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes).
+
+## Run the example
+
+<Card title="traceroot-harbor" icon="github" href="https://github.com/traceroot-ai/traceroot-harbor">
+  Source, CLI reference and import behavior
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
+    Per-metric summaries and per-case results.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    How traceroot counts tokens and cost.
+  </Card>
+</CardGroup>
+
 ## Pi and OpenCode examples
 
 Configure your TraceRoot project and the credentials for your chosen model
@@ -139,28 +164,3 @@ from the CLI, run `traceroot-harbor verify "<job-dir>"` with the saved job direc
 1. Run your harness as a Harbor custom agent. Pass its import path, such as `my_package.harbor_agent:MyAgent`, to `harbor run -a`. See the [Harbor custom agent guide](https://docs.harborframework.com/agents/custom-agents).
 2. Write a valid ATIF trajectory to `self.logs_dir / "trajectory.json"` in the adapter. Harbor saves it as `agent/trajectory.json` inside each trial directory, alongside the trial result. See the [Harbor ATIF format](https://docs.harborframework.com/agents/atif).
 3. Add `--plugin traceroot` to import when the job finishes. To import later, pass the finished job directory containing `result.json` to `traceroot-harbor import`.
-
-## Limitations
-
-- Imports run after the job finishes; there is no live tracing. If `harbor run` crashes or is interrupted, nothing is imported. Run `traceroot-harbor import <job-dir>` afterwards.
-- The plugin keeps Harbor from exiting until the upload is confirmed, which can take a few minutes.
-- Each import replaces the dataset's task list with that job's tasks.
-- Reasoning tokens are not captured. For Claude Code, cost is recorded on the trace's root span rather than on each model call.
-- Size limits, exit codes and resuming an import are covered in the repo's [import behavior](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/import-behavior.md#limits) and [CLI reference](https://github.com/traceroot-ai/traceroot-harbor/blob/main/doc/cli-reference.md#exit-codes).
-
-## Run the example
-
-<Card title="traceroot-harbor" icon="github" href="https://github.com/traceroot-ai/traceroot-harbor">
-  Source, CLI reference and import behavior
-</Card>
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
-    Per-metric summaries and per-case results.
-  </Card>
-  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
-    How traceroot counts tokens and cost.
-  </Card>
-</CardGroup>
