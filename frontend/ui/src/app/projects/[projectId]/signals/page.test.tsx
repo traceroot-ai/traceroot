@@ -350,6 +350,7 @@ describe("Signals page provenance", () => {
       row("s2", "det-loop-2", null, { id: "loop-2", name: "Coding agents" }),
     ];
     list.meta = { page: 0, limit: 50, total: 2 };
+    window.history.replaceState(null, "", "/");
     render(<SignalsPage />);
     const pills = screen.getAllByRole("button", { name: "By TraceRoot" });
     expect(pills).toHaveLength(1);
@@ -359,7 +360,10 @@ describe("Signals page provenance", () => {
         "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
       ),
     ).toBeTruthy();
-    expect(screen.queryByTestId("signal-panel")).toBeNull();
+    expect(new URLSearchParams(window.location.search).has("signalId")).toBe(false);
+    // An ordinary row click does open the signal.
+    fireEvent.click(screen.getByText("Signal s2"));
+    expect(new URLSearchParams(window.location.search).get("signalId")).toBe("s2");
   });
 
   it("says a deleted Loop found a signal, muted and with no link", () => {
