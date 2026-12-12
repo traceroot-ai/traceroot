@@ -52,3 +52,9 @@ export function loopRunTimeoutMs(): number {
 export function loopRunConcurrency(): number {
   return positiveInt(process.env.LOOP_RUN_CONCURRENCY, DEFAULT_LOOP_RUN_CONCURRENCY);
 }
+/** First Look scheduler is enabled by default unless explicitly disabled. */
+export function isFirstLookSchedulerEnabled(
+  value: string | undefined = process.env.FIRST_LOOK_SCHEDULER_ENABLED,
+): boolean {
+  return !value?.trim() || isTruthyEnvValue(value);
+}

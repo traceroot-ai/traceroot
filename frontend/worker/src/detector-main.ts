@@ -33,7 +33,7 @@ import {
   startTraceDeletionWorker,
 } from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
-import { isLoopSchedulerEnabled } from "./loops/config.js";
+import { isFirstLookSchedulerEnabled, isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
 import {
   closeFirstLookWorker,
@@ -203,6 +203,15 @@ async function main(): Promise<void> {
   } else {
     void removeFirstLookScheduler();
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
+  }
+
+  // First Look has its own opt-out. It requires the Loop scheduler to be enabled.
+  if (isLoopSchedulerEnabled() && isFirstLookSchedulerEnabled()) {
+    firstLookWorker = startFirstLookWorker();
+    console.log("[Detector Worker] First look sweep started");
+  } else {
+    void removeFirstLookScheduler();
+    console.log("[Detector Worker] First look sweep disabled");
   }
 
   // Construct the self-trace emitter up front so the first detector run does
