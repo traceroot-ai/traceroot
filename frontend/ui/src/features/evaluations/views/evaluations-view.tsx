@@ -77,7 +77,7 @@ export function formatElapsed(ms: number | null | undefined): string {
 /** Total run cost; "—" when no case reported a cost (never a misleading $0). */
 export function formatCost(cost: number | null | undefined): React.ReactNode {
   if (cost === null || cost === undefined) return <span className="text-muted-foreground">—</span>;
-  return `$${cost < 1 ? cost.toFixed(4) : cost.toFixed(2)}`;
+  return `$${Number(cost.toFixed(4)) < 1 ? cost.toFixed(4) : cost.toFixed(2)}`;
 }
 
 export function EvaluationsView({ projectId }: { projectId: string }) {
