@@ -244,19 +244,27 @@ def _is_constant_bound(node: exp.Expression) -> bool:
     return not any(isinstance(n, (exp.Column, exp.Select, exp.Subquery)) for n in node.walk())
 
 
-def _is_time_column(node: exp.Expression, column: str, aliases: set[str], qualified: bool) -> bool:
+def _is_time_column(
+    node: exp.Expression,
+    column: str,
+    aliases: set[str],
+    qualified: bool,
+    shadowed: bool = False,
+) -> bool:
     """True if *node* is the bounding column for the table being rewritten.
 
     *qualified* is set when the scope selects from more than one public table, in
     which case a bare column reference is ambiguous and is refused rather than
     guessed at. Guessing wrong here would bound one view by the other's predicate.
+    *shadowed* means ClickHouse resolves a bare name to a SELECT/WITH alias first;
+    qualified references still identify the underlying table column.
     """
     if not isinstance(node, exp.Column) or node.name.lower() != column:
         return False
     table = node.table.lower()
     if table:
         return table in aliases
-    return not qualified
+    return not qualified and not shadowed
 
 
 def _narrowest(bounds: list[exp.Expression], func: str) -> exp.Expression | None:
@@ -285,7 +293,11 @@ def _closed_range(
 
 
 def _desugar_equivalents(
-    where: exp.Expression, column: str, aliases: set[str], qualified: bool
+    where: exp.Expression,
+    column: str,
+    aliases: set[str],
+    qualified: bool,
+    shadowed: bool = False,
 ) -> exp.Expression:
     """Expand ``BETWEEN`` and ``=`` on the time column into the pair of
     comparisons each one means, on a copy of *where*.
@@ -320,11 +332,13 @@ def _desugar_equivalents(
         # extraction ever learns to descend into ``Not``.
         if node.find_ancestor(exp.Not) is not None:
             return node
-        if isinstance(node, exp.Between) and _is_time_column(node.this, column, aliases, qualified):
+        if isinstance(node, exp.Between) and _is_time_column(
+            node.this, column, aliases, qualified, shadowed
+        ):
             return _closed_range(node.this, node.args["low"], node.args["high"])
         if isinstance(node, exp.EQ):
             for time_side, value in ((node.this, node.expression), (node.expression, node.this)):
-                if _is_time_column(time_side, column, aliases, qualified):
+                if _is_time_column(time_side, column, aliases, qualified, shadowed):
                     return _closed_range(time_side, value, value)
         return node
 
@@ -332,7 +346,11 @@ def _desugar_equivalents(
 
 
 def _extract_time_bounds(
-    where: exp.Expression | None, column: str, aliases: set[str], qualified: bool
+    where: exp.Expression | None,
+    column: str,
+    aliases: set[str],
+    qualified: bool,
+    shadowed: bool = False,
 ) -> tuple[exp.Expression | None, exp.Expression | None]:
     """Read the caller's time window out of one scope's WHERE clause.
 
@@ -366,7 +384,7 @@ def _extract_time_bounds(
     if where is None:
         return None, None
 
-    where = _desugar_equivalents(where, column, aliases, qualified)
+    where = _desugar_equivalents(where, column, aliases, qualified, shadowed)
 
     starts: list[exp.Expression] = []
     ends: list[exp.Expression] = []
@@ -392,33 +410,41 @@ def _extract_time_bounds(
             visit(node.this)
             return
         # col >= X, or the mirrored X <= col
-        if isinstance(node, exp.GTE) and _is_time_column(node.this, column, aliases, qualified):
+        if isinstance(node, exp.GTE) and _is_time_column(
+            node.this, column, aliases, qualified, shadowed
+        ):
             keep(starts, node.expression, node.this)
         elif isinstance(node, exp.LTE) and _is_time_column(
-            node.expression, column, aliases, qualified
+            node.expression, column, aliases, qualified, shadowed
         ):
             keep(starts, node.this, node.expression)
         # col < X, or the mirrored X > col
-        elif isinstance(node, exp.LT) and _is_time_column(node.this, column, aliases, qualified):
+        elif isinstance(node, exp.LT) and _is_time_column(
+            node.this, column, aliases, qualified, shadowed
+        ):
             keep(ends, node.expression, node.this)
         elif isinstance(node, exp.GT) and _is_time_column(
-            node.expression, column, aliases, qualified
+            node.expression, column, aliases, qualified, shadowed
         ):
             keep(ends, node.this, node.expression)
         # col > X, or the mirrored X < col. The view's lower bound is inclusive,
         # so an exclusive one becomes the next millisecond.
-        elif isinstance(node, exp.GT) and _is_time_column(node.this, column, aliases, qualified):
+        elif isinstance(node, exp.GT) and _is_time_column(
+            node.this, column, aliases, qualified, shadowed
+        ):
             keep(starts, node.expression, node.this, exclusive=True)
         elif isinstance(node, exp.LT) and _is_time_column(
-            node.expression, column, aliases, qualified
+            node.expression, column, aliases, qualified, shadowed
         ):
             keep(starts, node.this, node.expression, exclusive=True)
         # col <= X, or the mirrored X >= col. The view's upper bound is exclusive
         # and subtracts the millisecond back off, so this lands on exactly X.
-        elif isinstance(node, exp.LTE) and _is_time_column(node.this, column, aliases, qualified):
+        elif isinstance(node, exp.LTE) and _is_time_column(
+            node.this, column, aliases, qualified, shadowed
+        ):
             keep(ends, node.expression, node.this, exclusive=True)
         elif isinstance(node, exp.GTE) and _is_time_column(
-            node.expression, column, aliases, qualified
+            node.expression, column, aliases, qualified, shadowed
         ):
             keep(ends, node.this, node.expression, exclusive=True)
 
@@ -435,7 +461,7 @@ def _extract_time_bounds(
     # message names the rule this loop enforces rather than the mistake it would
     # otherwise have to guess at.
     for node in where.walk():
-        if _is_time_column(node, column, aliases, qualified) and id(node) not in consumed:
+        if _is_time_column(node, column, aliases, qualified, shadowed) and id(node) not in consumed:
             raise SqlValidationError(
                 "Query filters on a time column in a form that cannot be scoped. A filter "
                 f"on `{column}` has to compare it directly against a constant, using `>=`, "
@@ -529,6 +555,9 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     # query returns. Such a query hoists no trace IDs at all, which costs it only
     # the pruning.
     aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
+    # The bare alias predicate stays in WHERE and cannot bound the view's dedup
+    # input safely: it constrains an expression, not raw time. Qualified
+    # references still name the real column and keep their existing bounds.
 
     for scope in root.traverse():
         select = scope.expression
@@ -561,7 +590,9 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
-            start, end = _extract_time_bounds(where, column, aliases, qualified)
+            start, end = _extract_time_bounds(
+                where, column, aliases, qualified, shadowed=column in aliased
+            )
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
             if alone and trace_column is not None and trace_column not in aliased:
