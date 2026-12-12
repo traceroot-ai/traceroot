@@ -14,6 +14,7 @@ should not rest on any single one of them holding.
 
 import json
 import logging
+import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, MutableMapping
 from datetime import datetime
@@ -78,14 +79,19 @@ _TOO_LARGE = "Request body too large."
 
 
 class SqlBodyLimitMiddleware:
-    """Refuse an oversized body on the SQL route before anything parses it.
+    """Refuse an oversized body on the SQL routes before anything parses it.
 
     Reads at most ``max_bytes + 1`` and answers 413 as soon as the body passes
     the cap, so the rest is never read into this process. Written as raw ASGI
     rather than a ``BaseHTTPMiddleware``, which would buffer the body itself.
+
+    ``path`` is matched as the router matches a route, anchored with ``^`` and ``$``,
+    so every path that reaches a route is capped, one ending in a newline included.
     """
 
-    def __init__(self, app: Any, path: str, max_bytes: int = SQL_REQUEST_MAX_BYTES) -> None:
+    def __init__(
+        self, app: Any, path: re.Pattern[str], max_bytes: int = SQL_REQUEST_MAX_BYTES
+    ) -> None:
         self.app = app
         self.path = path
         self.max_bytes = max_bytes
@@ -99,7 +105,7 @@ class SqlBodyLimitMiddleware:
         if (
             scope["type"] != "http"
             or scope.get("method") != "POST"
-            or scope.get("path") != self.path
+            or self.path.match(scope.get("path", "")) is None
         ):
             await self.app(scope, receive, send)
             return
@@ -208,14 +214,25 @@ class _QueryGate:
 _gate = _QueryGate(_MAX_CONCURRENT_QUERIES, _MAX_CONCURRENT_QUERIES_PER_PROJECT)
 
 
+#: What ClickHouse's DateTime64(3) can hold. A start bound before it hides no row and
+#: one after it hides every row, so holding the floor to this range changes no answer.
+_FLOOR_MIN = datetime(1900, 1, 1)
+_FLOOR_MAX = datetime(2299, 12, 31, 23, 59, 59, 999_000)
+
+
 def _read_floor(billing_plan: str, start_after: datetime | None) -> datetime | None:
     """The later of the plan's retention cutoff and the caller's start bound, naive UTC."""
-    bounds = [
-        _to_naive_utc(bound)
-        for bound in (get_retention_cutoff(billing_plan), start_after)
-        if bound is not None
-    ]
-    return max(bounds, default=None)
+    try:
+        bounds = [
+            _to_naive_utc(bound)
+            for bound in (get_retention_cutoff(billing_plan), start_after)
+            if bound is not None
+        ]
+    except OverflowError as exc:
+        raise SqlValidationError("start_after is outside the supported range.") from exc
+    if not bounds:
+        return None
+    return min(max(*bounds, _FLOOR_MIN), _FLOOR_MAX)
 
 
 async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> SqlResponse:

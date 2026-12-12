@@ -11,6 +11,8 @@ import {
   LOOP_LIMITS,
   type LoopFinding,
 } from "@traceroot/core/loops/pure";
+import { utcInstant } from "../formatters.js";
+import { inWindow, type LookbackWindow } from "../query-window.js";
 import { RECORD_FINDING_TOOL, SUBMIT_SUMMARY_TOOL, type LoopRunState } from "./budget.js";
 
 export const DRY_RUN_FINDING_REPLY =
@@ -25,10 +27,19 @@ export function openedTraceId(data: unknown): string | undefined {
   return typeof id === "string" && id !== "" ? id : undefined;
 }
 
-/** Note the trace a successful get_trace call returned, as that call's details. */
-export function noteReadTraces(state: LoopRunState, data: unknown): { openedTraceIds: string[] } {
+/**
+ * Note the trace a successful get_trace call returned, as that call's details.
+ * A trace that started outside the run's window, or at no known time, stays readable
+ * but is not noted: a finding cannot cite it and loop_read_span refuses it.
+ */
+export function noteReadTraces(
+  state: LoopRunState,
+  data: unknown,
+  window: LookbackWindow,
+): { openedTraceIds: string[] } {
   const id = openedTraceId(data);
-  if (id === undefined) return { openedTraceIds: [] };
+  const started = utcInstant((data as { trace_start_time?: unknown } | null)?.trace_start_time);
+  if (id === undefined || inWindow(started, window) !== true) return { openedTraceIds: [] };
   state.openedTraceIds.add(id);
   return { openedTraceIds: [id] };
 }
@@ -63,13 +74,13 @@ const recordFindingSchema = Type.Object({
   traceIds: Type.Array(Type.String(), {
     minItems: 1,
     maxItems: LOOP_LIMITS.tracesPerFinding,
-    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem themselves, each one you opened this run with get_trace. These become the signal's examples.`,
+    description: `1-${LOOP_LIMITS.tracesPerFinding} ids of traces that show the problem themselves, each one inside this run's window that you opened with get_trace. These become the signal's examples.`,
   }),
   comparisonTraceIds: Type.Optional(
     Type.Array(Type.String(), {
       maxItems: LOOP_LIMITS.tracesPerFinding,
       description:
-        "Ids of traces you opened with get_trace and compared against: healthy or baseline traces " +
+        "Ids of traces inside this run's window you opened with get_trace and compared against: healthy or baseline traces " +
         "that do not show the problem. Never put such a trace in traceIds. They support the " +
         "finding but are not its examples, and never count as affected.",
     }),
@@ -154,16 +165,16 @@ export function createRecordFindingTool(
       const unread = traceIds.filter((id) => !state.openedTraceIds.has(id));
       if (unread.length > 0) {
         return notRecorded(
-          `these traces were not read this run: ${unread.join(", ")}. ` +
-            "Cite only traces you opened with get_trace.",
+          `these traces were not opened inside this run's window: ${unread.join(", ")}. ` +
+            "Cite only traces inside this run's window that you opened with get_trace.",
         );
       }
       const comparisons = cleanIds(args.comparisonTraceIds);
       const unreadComparisons = comparisons.filter((id) => !state.openedTraceIds.has(id));
       if (unreadComparisons.length > 0) {
         return notRecorded(
-          `these comparison traces were not read this run: ${unreadComparisons.join(", ")}. ` +
-            "Compare only against traces you opened with get_trace.",
+          `these comparison traces were not opened inside this run's window: ${unreadComparisons.join(", ")}. ` +
+            "Compare only against traces inside this run's window that you opened with get_trace.",
         );
       }
 

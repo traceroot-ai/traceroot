@@ -51,7 +51,7 @@ describe("getLoopSystemPrompt", () => {
     expect(prompt).toContain("creates no findings");
   });
 
-  it("states the window as [start, end) in UTC and says the windowed reads return only it", () => {
+  it("states the window as [start, end) in UTC and says which reads are fixed to it", () => {
     const prompt = getLoopSystemPrompt({
       ...CTX,
       // Spans midnight UTC: the time of day alone would put 23:10 after the end.
@@ -61,8 +61,10 @@ describe("getLoopSystemPrompt", () => {
       "- Window: the last 24 hours, [2026-11-17T22:00:00.000Z, 2026-11-18T22:00:00.000Z) UTC: " +
         "from 2026-11-17T22:00:00.000Z (included) to 2026-11-18T22:00:00.000Z (not included).",
     );
-    expect(prompt).toContain("return only traces that started inside it");
-    expect(prompt).toContain("do not filter them by time again");
+    expect(prompt).toContain("list_traces, list_sessions and get_session read only this window.");
+    expect(prompt).toContain("Pass them start_after and end_before to read part of it");
+    expect(prompt).toContain("run_sql reads from its start on, with no end bound");
+    expect(prompt).toContain("join spans to traces whenever you count spans");
     expect(prompt).toContain("Compare full dates and times, never the time of day alone");
   });
 
