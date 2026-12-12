@@ -213,7 +213,7 @@ function runUsage(sums: UsageSums, counts: UsageCounts): RunUsage {
 export async function readRunSummary(input: {
   projectId: string;
   runId: string;
-}): Promise<EvalReadResult<ReadRunResponse>> {
+}): Promise<EvalReadResult<ReadRunResponse & { usage: RunUsage }>> {
   const { projectId, runId } = input;
 
   // The run's header only. Its results are read after the retention gate, so a refused
@@ -363,7 +363,7 @@ export async function readRunSummary(input: {
     // The run's LLM spend, with the coverage that says how far to trust it. Unlike the
     // `cost` mean above, it includes the scorers' calls, in their own bucket.
     usage,
-  } satisfies ReadRunResponse;
+  } satisfies ReadRunResponse & { usage: RunUsage };
 
   return { ok: true, body };
 }

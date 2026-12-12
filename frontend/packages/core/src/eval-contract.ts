@@ -556,7 +556,11 @@ export const ReadRunResponseSchema = z.object({
   not_scored_count: z.number().int().nonnegative(),
   scores: z.array(RunMetricItemSchema).default([]),
   metrics: z.array(RunMetricItemSchema).default([]),
-  usage: RunUsageSchema,
+  /**
+   * This service always sends it. Optional for the gateway, which has to accept the body of
+   * a service older than the field while an update rolls out.
+   */
+  usage: RunUsageSchema.nullable().optional(),
 });
 export type RunUsage = z.infer<typeof RunUsageSchema>;
 export type RunUsageState = z.infer<typeof RunUsageStateSchema>;
