@@ -8,8 +8,10 @@
  * repository, drops the recipe files, harness, healthy dataset and baseline
  * pair, and hands back a plain tree with no `.git` to upload.
  */
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import { RepairBlocked } from "./blocked.js";
-import { GITHUB_API, githubHeaders, readBounded } from "./github-http.js";
+import { boundedChunks, GITHUB_API, githubHeaders } from "./github-http.js";
 import { manifestDigest, sha256Hex, type ManifestItem } from "./manifest.js";
 import {
   parseRecipeConfig,
@@ -17,7 +19,13 @@ import {
   RecipeConfigError,
   type RepairRecipeConfig,
 } from "./recipe.js";
-import { gunzipBounded, parseTar, TarFormatError, type PackEntry } from "./tar.js";
+import {
+  TarFormatError,
+  TarReader,
+  TarTooLargeError,
+  type PackEntry,
+  type ParsedTar,
+} from "./tar.js";
 
 export interface RepositoryRef {
   owner: string;
@@ -40,16 +48,21 @@ export interface SourceDeps {
 }
 
 export interface SourceLimits {
+  /** The compressed archive. */
   maxArchiveBytes: number;
+  /** The uncompressed archive: every file rounded up to 512 bytes, plus 512 bytes or more per entry. */
   maxExpandedBytes: number;
+  /** Files, links and folders, the archive's own top folder included. */
   maxEntries: number;
+  /** One path, without the archive's top folder. */
   maxPathBytes: number;
 }
 
 /**
- * The base is held in memory while it is checked and packed (about twice its
- * unpacked size at the peak), so the default caps keep one preparation well
- * inside the agent's memory alongside its chat sessions.
+ * The expanded base is held in memory while it is checked and uploaded, once,
+ * plus one upload part (the compressed archive never is). The default caps keep
+ * one preparation well inside the agent's memory alongside its chat sessions.
+ * Exported so the start check applies the same limits.
  */
 export const DEFAULT_SOURCE_LIMITS: SourceLimits = {
   maxArchiveBytes: 64 * 1024 * 1024,
@@ -129,8 +142,25 @@ export async function acquireBaseSource(
   if (!NAME.test(repository.owner) || !NAME.test(repository.name)) {
     throw new SourceBlockedError("wrong_repository", "Repository owner or name is not valid");
   }
-  const api = deps.apiBaseUrl ?? GITHUB_API;
   const token = await deps.token(repository);
+  let parsed: ParsedTar;
+  try {
+    parsed = await downloadArchive(request, token, deps, limits, signal);
+  } catch (error) {
+    throw signal?.aborted ? error : downloadProblem(error);
+  }
+  return buildSourceTree(parsed, request, limits);
+}
+
+/** The pinned commit's archive, read as it downloads, after checking the repository is the pinned one. */
+async function downloadArchive(
+  { repository, baseSha }: SourceRequest,
+  token: string,
+  deps: SourceDeps,
+  limits: SourceLimits,
+  signal?: AbortSignal,
+): Promise<ParsedTar> {
+  const api = deps.apiBaseUrl ?? GITHUB_API;
   const headers = githubHeaders(token);
   const repoPath = `${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
 
@@ -163,39 +193,44 @@ export async function acquireBaseSource(
   if (!res.ok || !res.body) {
     throw new SourceBlockedError("fetch_failed", `Archive download failed with HTTP ${res.status}`);
   }
-  const gz = await readBounded(
-    res.body,
-    limits.maxArchiveBytes,
-    () =>
-      new SourceBlockedError("too_large", `Archive is larger than ${limits.maxArchiveBytes} bytes`),
+  const tar = new TarReader({
+    maxEntries: limits.maxEntries,
+    maxBytes: limits.maxExpandedBytes,
+  });
+  await pipeline(
+    boundedChunks(
+      res.body,
+      limits.maxArchiveBytes,
+      () =>
+        new SourceBlockedError(
+          "too_large",
+          `Archive is larger than ${limits.maxArchiveBytes} bytes`,
+        ),
+    ),
+    createGunzip(),
+    async (chunks: AsyncIterable<Buffer>) => {
+      for await (const chunk of chunks) tar.push(chunk);
+    },
   );
-  let tar: Buffer;
-  try {
-    tar = gunzipBounded(gz, limits.maxExpandedBytes);
-  } catch (error) {
-    throw new SourceBlockedError("too_large", (error as Error).message);
-  }
-  return buildSourceTree(tar, request, limits);
+  return tar.end();
 }
 
-/**
- * Build the sandbox tree from an uncompressed GitHub archive. Pure: tests feed
- * it hand-made archives.
- */
-export function buildSourceTree(
-  tar: Buffer,
-  request: SourceRequest,
-  limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
-): SourceTree {
-  let parsed;
-  try {
-    parsed = parseTar(tar, { maxEntries: limits.maxEntries });
-  } catch (error) {
-    if (error instanceof TarFormatError)
-      throw new SourceBlockedError("unsafe_entry", error.message);
-    throw error;
-  }
+/** The blocked reason for a download that failed. */
+function downloadProblem(error: unknown): SourceBlockedError {
+  if (error instanceof SourceBlockedError) return error;
+  const { message } = error as Error;
+  if (error instanceof TarTooLargeError) return new SourceBlockedError("too_large", message);
+  if (error instanceof TarFormatError) return new SourceBlockedError("unsafe_entry", message);
+  // A request or its body failed, or the body isn't gzip.
+  return new SourceBlockedError("fetch_failed", `The base could not be downloaded: ${message}`);
+}
 
+/** Build the sandbox tree from a GitHub archive's entries. Pure: tests feed it hand-made archives. */
+export function buildSourceTree(
+  parsed: ParsedTar,
+  request: SourceRequest,
+  limits: Pick<SourceLimits, "maxPathBytes"> = DEFAULT_SOURCE_LIMITS,
+): SourceTree {
   // GitHub writes the commit into the archive's pax global header.
   if (parsed.globalHeaders.comment !== request.baseSha) {
     throw new SourceBlockedError(

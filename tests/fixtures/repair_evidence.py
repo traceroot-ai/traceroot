@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from botocore.exceptions import ClientError
@@ -101,7 +101,7 @@ class FakeStore:
     due: list[tuple[str, str]] = field(default_factory=list)
     # Attempts another, overlapping sweep has already marked.
     marked_elsewhere: set[str] = field(default_factory=set)
-    receipts_expired_for: list[str] = field(default_factory=list)
+    receipts_expired_for: list[tuple[str, str]] = field(default_factory=list)
 
     def add_attempt(self, project_id="proj-1", attempt_id="att_1", **kwargs) -> None:
         record = {
@@ -154,11 +154,17 @@ class FakeStore:
         if attempt_id in self.expired or attempt_id in self.marked_elsewhere:
             return False
         self.expired.append(attempt_id)
+        for pair, attempt in self.attempts.items():
+            if pair[1] == attempt_id:
+                self.attempts[pair] = replace(attempt, evidence_expired_at=now)
+        for key, receipt in self.receipts.items():
+            if key[0] == attempt_id and receipt.expired_at is None:
+                self.receipts[key] = replace(receipt, expired_at=now)
         return True
 
-    def mark_receipts_expired(self, attempt_ids, now) -> int:
-        self.receipts_expired_for.extend(attempt_ids)
-        return len(attempt_ids)
+    def mark_receipts_expired(self, pairs, now) -> int:
+        self.receipts_expired_for.extend(pairs)
+        return len(pairs)
 
     def live_attempts(self, pairs):
         return {

@@ -9,6 +9,7 @@
  */
 
 import { isRepoPath } from "@traceroot/core/repair-attempts";
+import { describeJson } from "./blocked.js";
 
 /** Where the recipe config lives in the repository. */
 export const RECIPE_CONFIG_PATH = ".traceroot/repair.json";
@@ -28,7 +29,7 @@ export interface RepairRecipeConfig {
   version: 1;
   /** The adapter entry, run as `node <entry> <input-file>` from the repository root. */
   entry: string;
-  /** Folders the candidate may change. Never the repository root. */
+  /** Folders the candidate may change. Never the repository root, the gate's files or the adapter. */
   sourceRoots: string[];
   /** The committed copy of the TraceRoot harness. */
   harness: string;
@@ -110,6 +111,33 @@ export function baselineCasesPath(run: string): string | null {
   return `${run.slice(0, -5)}.cases.jsonl`;
 }
 
+/**
+ * Why a source root would let a candidate change what checks it, or null: the
+ * workflows and the files the gate reads (CI takes them from the pull request's
+ * own tree), the adapter, and the files `npm ci` installs from. A root may not
+ * be, contain or lie inside any of them.
+ */
+function sourceRootProblem(
+  root: string,
+  recipe: Pick<RepairRecipeConfig, "entry" | "harness" | "healthyDataset" | "baseline">,
+): string | null {
+  const fixed = [
+    ".github",
+    ".traceroot",
+    recipe.entry,
+    recipe.harness,
+    recipe.healthyDataset,
+    recipe.baseline.run,
+    recipe.baseline.cases,
+    "package.json",
+    "package-lock.json",
+  ];
+  const clash = fixed.find(
+    (path) => `${path}/`.startsWith(`${root}/`) || root.startsWith(`${path}/`),
+  );
+  return clash ? `${root} overlaps ${clash}, which a repair must not change` : null;
+}
+
 const TOP_LEVEL = new Set([
   "version",
   "entry",
@@ -148,7 +176,7 @@ export function parseRecipeConfig(bytes: Buffer): RepairRecipeConfig {
   }
   const config = exactKeys(raw, TOP_LEVEL, "recipe");
   if (config.version !== RECIPE_CONFIG_VERSION) {
-    throw new RecipeConfigError(`Unsupported recipe version ${JSON.stringify(config.version)}`);
+    throw new RecipeConfigError(`Unsupported recipe version ${describeJson(config.version)}`);
   }
   if (!Array.isArray(config.sourceRoots) || config.sourceRoots.length === 0) {
     throw new RecipeConfigError("recipe.sourceRoots must list at least one folder");
@@ -198,13 +226,20 @@ export function parseRecipeConfig(bytes: Buffer): RepairRecipeConfig {
       `recipe.baseline.cases must be ${expectedCases}, the file the gate reads beside the run`,
     );
   }
-  return {
-    version: RECIPE_CONFIG_VERSION,
+  const files = {
     entry: checkRepoPath(config.entry, "recipe.entry"),
-    sourceRoots,
     harness: checkRepoPath(config.harness, "recipe.harness"),
     healthyDataset: checkRepoPath(config.healthyDataset, "recipe.healthyDataset"),
     baseline: { run, cases },
+  };
+  for (const root of sourceRoots) {
+    const problem = sourceRootProblem(root, files);
+    if (problem) throw new RecipeConfigError(`recipe.sourceRoots: ${problem}`);
+  }
+  return {
+    version: RECIPE_CONFIG_VERSION,
+    sourceRoots,
+    ...files,
     workflow,
     requiredCheck: config.requiredCheck,
     install: {
