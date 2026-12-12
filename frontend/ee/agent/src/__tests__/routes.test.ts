@@ -41,6 +41,7 @@ vi.mock("../agent.js", () => ({
   }),
   runAgent: mocks.runAgent,
   removeAgent: () => {},
+  markAgentIdle: vi.fn(),
   invalidateProviderCache: () => {},
 }));
 vi.mock("../executors/index.js", () => ({

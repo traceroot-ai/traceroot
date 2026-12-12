@@ -1,5 +1,5 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { runAgent } from "./agent.js";
+import { markAgentIdle, runAgent } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
 import {
   CLIENT_DISCONNECTED_SKIP_REASON,
@@ -76,8 +76,12 @@ export function claimRun(sessionId: string): boolean {
   return true;
 }
 
+export function isRunActive(sessionId: string): boolean {
+  return activeRuns.has(sessionId);
+}
+
 export function releaseRun(sessionId: string): void {
-  activeRuns.delete(sessionId);
+  if (activeRuns.delete(sessionId)) markAgentIdle(sessionId);
   // The run is over, so the fence it was raised against has nothing left to
   // stop. Dropping it here — not in the delete route — is what bounds it: a
   // run that outlived the route's wait still releases its own mark.
