@@ -14,6 +14,7 @@ import {
   npmrcProblem,
   otherLockfile,
   parseNpmLockfile,
+  registryPackages,
   sandboxToolVersions,
   type InstallReceipt,
   type SandboxToolVersions,
@@ -21,7 +22,7 @@ import {
 import { INSTALL_DIGEST_SCRIPT } from "../sandbox-scripts.js";
 import { buildSourceTree } from "../source.js";
 import { packTar } from "../tar.js";
-import { BASE_SHA, fixtureFiles, OWNER, REPO } from "./fixture-repo.js";
+import { BASE_SHA, fixtureFiles, OWNER, parseTar, REPO, TOP } from "./fixture-repo.js";
 import { LocalTestExecutor } from "./local-executor.js";
 
 const request = { repository: { owner: OWNER, name: REPO }, baseSha: BASE_SHA };
@@ -36,7 +37,10 @@ function lockWith(packages: Record<string, unknown>, lockfileVersion = 3) {
 }
 
 function treeWith(overrides: Record<string, string | null>) {
-  return buildSourceTree(packTar(fixtureFiles(overrides), { comment: BASE_SHA }), request);
+  return buildSourceTree(
+    parseTar(packTar(fixtureFiles(overrides), { comment: BASE_SHA })),
+    request,
+  );
 }
 
 const registryDep = {
@@ -110,6 +114,42 @@ describe("install policy (host, before any sandbox)", () => {
         checkInstallPolicy(treeWith({ "package-lock.json": lockWith(packages) })),
       ),
     ).toBe("private_dependency");
+    // The start check reads the lockfile alone and gets the same answer.
+    expect(
+      blockedReason(() =>
+        registryPackages(parseNpmLockfile(Buffer.from(lockWith({ ...registryDep, ...packages })))),
+      ),
+    ).toBe("private_dependency");
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "1.0.0"],
+  ])("blocks a package entry that is %s", (_label, entry) => {
+    const lock = parseNpmLockfile(Buffer.from(lockWith({ "node_modules/x": entry })));
+    expect(blockedReason(() => registryPackages(lock))).toBe("lockfile_unsupported");
+  });
+
+  it("lists the packages a lockfile takes from the public registry", () => {
+    const lock = parseNpmLockfile(
+      Buffer.from(
+        lockWith({
+          ...registryDep,
+          "packages/lib": { version: "1.0.0" },
+          "node_modules/lib": { resolved: "packages/lib", link: true },
+        }),
+      ),
+    );
+    expect(registryPackages(lock)).toEqual(["node_modules/is-number"]);
+  });
+
+  it("blocks an .npmrc that is a link, which npm would follow", () => {
+    const files = [
+      ...fixtureFiles({ "ci/npmrc": "https-proxy=http://proxy.internal:3128\n" }),
+      { path: `${TOP}/.npmrc`, type: "symlink" as const, linkpath: "ci/npmrc" },
+    ];
+    const tree = buildSourceTree(parseTar(packTar(files, { comment: BASE_SHA })), request);
+    expect(blockedReason(() => checkInstallPolicy(tree))).toBe("private_dependency");
   });
 
   it.each([
@@ -187,6 +227,7 @@ describe("install policy (host, before any sandbox)", () => {
     ["no packages", JSON.stringify({ lockfileVersion: 3 })],
     ["packages as a list", JSON.stringify({ lockfileVersion: 3, packages: [] })],
     ["JSON null", "null"],
+    ["a deeply nested version", `{"lockfileVersion":${"[".repeat(2e5)}${"]".repeat(2e5)}}`],
   ])("parseNpmLockfile refuses %s as lockfile_unsupported", (_label, text) => {
     expect(blockedReason(() => parseNpmLockfile(Buffer.from(text)))).toBe("lockfile_unsupported");
   });
@@ -274,6 +315,21 @@ describe("registry package digests (the in-sandbox script)", () => {
     expect(first.extraFiles).toEqual({ "node_modules/addon": 1 });
     expect(first.packages["node_modules/other-platform"]).toBe("absent");
     expect(first.uncached).toEqual([]);
+  });
+
+  it("digests every package the policy requires, a dependency the root bundles included", () => {
+    const a = join(root, "a");
+    install(a, join(root, "cache"), "x");
+    const path = join(a, "package-lock.json");
+    const lock = JSON.parse(readFileSync(path, "utf8"));
+    // npm marks a dependency in the root's bundleDependencies `inBundle` and still resolves it.
+    lock.packages["node_modules/addon"].inBundle = true;
+    // One shipped inside its parent's tarball has no `resolved`.
+    lock.packages["node_modules/addon/node_modules/inner"] = { version: "1.0.0", inBundle: true };
+    writeFileSync(path, JSON.stringify(lock));
+    const required = registryPackages(parseNpmLockfile(readFileSync(path)));
+    expect(required).toContain("node_modules/addon");
+    expect(Object.keys(digest(a, join(root, "cache")).packages)).toEqual(required);
   });
 
   it("changes the digest when an install script rewrites a registry file", () => {
@@ -425,7 +481,22 @@ describe("npm ci in the sandbox", () => {
       scratchDir: join(root, "scratch"),
     }).catch((e: unknown) => e);
     expect(error).toMatchObject({ reason: "install_failed" });
-    expect((error as Error).message).toMatch(/npm ci exited/);
+    expect((error as Error).message).toMatch(/npm ci exited with \d+: [^]*is-number@7\.0\.0/);
+  });
+
+  it("blocks when a package the policy requires was not digested", async () => {
+    await expect(
+      installDependencies(new LocalTestExecutor(), {
+        workdir: workdir(),
+        install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "ignore" },
+        policy: { ...policy, registryPackages: ["node_modules/is-number"] },
+        versions,
+        scratchDir: join(root, "scratch"),
+      }),
+    ).rejects.toMatchObject({
+      reason: "digest_failed",
+      message: "node_modules/is-number has no installed digest",
+    });
   });
 });
 
