@@ -3,7 +3,7 @@ title: OpenAI Agents SDK
 description: Auto-instrument OpenAI Agents SDK agents, tools, and multi-turn conversations
 ---
 
-Automatically capture agent runs, tool executions, and handoff transitions within the OpenAI Agents SDK ([Python](https://github.com/openai/openai-agents-python), [TypeScript](https://github.com/openai/openai-agents-js)).
+traceroot traces the OpenAI Agents SDK in [Python](https://github.com/openai/openai-agents-python) and [TypeScript](https://github.com/openai/openai-agents-js). Each run records agent steps, handoffs between agents, tool calls with inputs and outputs, model calls with prompts, responses and token counts, and the latency of every span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -128,19 +128,34 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent runs | Each `Runner.run()` / `run()` invocation |
-| Agent steps | Individual turns within the agent loop |
-| Tool calls | Each tool invocation with name, input, and output |
-| Handoffs | Multi-agent transitions and handoff decisions |
-| LLM calls | Raw completion requests to OpenAI |
-| Tokens & Cost | Aggregated token usage; cost when the model ID matches traceroot's pricing table |
-| Latency | Duration per agent run and per span |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each agent that runs | Agent name (`agent.name`) |
+| LLM | Each model call | Model name (`llm.model_name`), input and output, token counts (`llm.token_count.prompt`, `llm.token_count.completion`). Python also records cache read and reasoning token counts |
+| Tool | Each function tool call | Tool name (`tool.name`), arguments and result |
+| Handoff | Each handoff between agents | Python: a Tool span with the agent handing off as input and the receiving agent as output. TypeScript: an Agent span named `handoff -> <agent>` |
+| Span | The workflow root, custom spans and guardrails | Workflow or span name |
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
-None known.
+- The TypeScript integration records input and output token counts only. Cache read and reasoning token counts are recorded in Python.
+- Handoffs are recorded differently: Python records a Tool span with the agent handing off as input and the receiving agent as output; TypeScript records an Agent span named `handoff -> <agent>`.
+
+## Troubleshooting
+
+### Install `openai-agents`, import `agents`
+
+The Python package is `openai-agents` and its import name is `agents`. The SDK checks for the `openai-agents` package; if it isn't installed, it logs `traceroot: skipping openai_agents integration` and the run is not traced.
+
+### The root span has a generic name
+
+The root span takes the run's workflow name, which is `Agent workflow` unless you set one. Give each kind of run its own workflow name, or wrap the run with `observe`, so traces are easy to tell apart in **Tracing > Traces**.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does. The TypeScript example awaits `TraceRoot.shutdown()` for the same reason.
 
 ## Run the example
 
@@ -154,6 +169,26 @@ Clone the repo and run a complete agent end-to-end.
     Run the TypeScript example
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's OpenAI Agents SDK tracing based on OpenTelemetry?">
+    Yes. In Python, `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference OpenAI Agents instrumentation. In TypeScript, `TraceRoot.initialize()` registers an OpenTelemetry tracer provider and adds a trace processor to the `@openai/agents` module you pass in `instrumentModules`. Both SDKs batch spans and send them over OTLP, by default every 5 seconds or every 100 spans. Each SDK span becomes an OpenTelemetry span.
+  </Accordion>
+  <Accordion title="How is the token cost of OpenAI Agents SDK runs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. In Python, cached input tokens reported by the Responses API are recorded as cache reads and priced at the cache rate. The TypeScript integration records input and output tokens only.
+  </Accordion>
+  <Accordion title="Can I trace OpenAI Agents SDK runs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

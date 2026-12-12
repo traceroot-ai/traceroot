@@ -3,7 +3,7 @@ title: LlamaIndex
 description: Auto-instrument LlamaIndex RAG pipelines and query engines
 ---
 
-Automatically capture document ingestion, embedding, retrieval, and LLM synthesis within LlamaIndex pipelines.
+traceroot traces LlamaIndex pipelines in Python. Each index build and query records document chunking, embedding calls, retrieval with the retrieved nodes, LLM synthesis with prompts, responses and token counts, and the latency of every stage. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -68,18 +68,33 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Document chunking | Each `SentenceSplitter` call as a span |
-| Embedding calls | Each batch embedding with text inputs and vector outputs |
-| Retrieval | Top-k retrieval with query and retrieved documents |
-| LLM synthesis | Response generation with context and final answer |
-| Tokens & Cost | Input/output tokens; cost when the model ID matches traceroot's pricing table |
-| Latency | Duration of each pipeline stage |
+| Span type | Created for | What it records |
+|---|---|---|
+| Span | Each query engine, chunking step (such as `SentenceSplitter`), retrieval and reranking step | Input and output; retrieval spans list the retrieved documents with content, ID and score |
+| LLM | Each LLM call | Model name (`llm.model_name`), input and output messages, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and cache read and write counts when reported |
+| LLM (embedding) | Each embedding batch | Embedding model name, input texts and output vectors |
+| Agent | Each LlamaIndex agent run | Input and output |
+| Tool | Each tool call | Tool name (`tool.name`), description, arguments and result |
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - Initializing both `Integration.LLAMA_INDEX` and your underlying LLM provider integration (such as `Integration.OPENAI`) is recommended to capture full token usage and pricing.
+
+## Troubleshooting
+
+### Token counts or cost are missing on some spans
+
+Initialize your LLM provider integration, such as `Integration.OPENAI`, next to `Integration.LLAMA_INDEX`, as the [Set up](#set-up) section does. The provider span records the usage the provider returns.
+
+### Integrations from a second `initialize()` call are ignored
+
+Only the first `traceroot.initialize()` call takes effect. Later calls log a warning and return the existing client, so list every integration you need, including any LLM provider integration, in that first call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -88,6 +103,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/llamaindex-rag">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's LlamaIndex tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference LlamaIndex instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
+  </Accordion>
+  <Accordion title="How is the token cost of a LlamaIndex query calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache read and cache write counts are priced at the model's cache rates when the LLM reports them. Embedding calls record their model, but the current pricing table has no embedding models.
+  </Accordion>
+  <Accordion title="Can I trace LlamaIndex on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

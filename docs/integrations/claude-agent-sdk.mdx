@@ -3,7 +3,7 @@ title: Claude Agent SDK
 description: Auto-instrument the Claude Agent SDK for agent and tool tracing
 ---
 
-Automatically capture agent invocations, subagent delegations, tool calls, and token usage from the Claude Agent SDK (Claude Code as a library).
+traceroot traces the Claude Agent SDK (Claude Code as a library) in Python and TypeScript. Each `query()` records the agent run, subagent delegations, every Claude model call with token counts including prompt cache reads and writes, built-in and custom tool calls with inputs and outputs, and the latency of each span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -107,18 +107,33 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent queries | Each `query()` call as a top-level agent span |
-| Subagent invocations | Each subagent delegation via the Agent tool |
-| Tool calls | Built-in tools (Read, Write, Bash, Glob, Grep, WebSearch) |
-| Token usage | Aggregated input/output tokens per query |
-| Cost | Aggregated when the model ID matches traceroot's pricing table |
-| Model name | The model used (e.g., claude-sonnet-4-6, claude-haiku-4-5) |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `query()` call (`ClaudeAgent.query`) and each subagent delegation | Prompt as input, final result as output, session ID; the query span also records the SDK's reported total cost and number of turns |
+| LLM | Each assistant message (`anthropic.messages.create`) | Model name (`llm.model_name`), input and output, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), cache reads and cache writes |
+| Tool | Each tool call, such as Read, Bash, Grep or WebSearch | Tool name (`tool.name`), tool call ID, input and result |
+
+Tool spans sit under the model call that requested them, and a subagent's spans sit under the Agent tool call that started it.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 None known.
+
+## Troubleshooting
+
+### Token counts look higher than Anthropic's `input_tokens`
+
+traceroot's input count includes cached tokens: it adds `cache_read_input_tokens` and `cache_creation_input_tokens` to `input_tokens`, and records the cache counts separately so they are priced at their own rates. The total matches what the model processed.
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the framework package isn't installed in the same environment, it logs `traceroot: skipping claude_agent_sdk integration` and runs without it. Set `TRACEROOT_API_KEY` and install the package next to `traceroot`.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end. In TypeScript, `TraceRoot.initialize()` without an API key logs `[traceroot] No API key provided`, and the spans it creates are not exported.
 
 ## Run the example
 
@@ -132,6 +147,26 @@ Clone the repo and run a complete agent end-to-end.
     Run the TypeScript example
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Claude Agent SDK tracing based on OpenTelemetry?">
+    Yes. traceroot wraps `query()` in both SDKs and records the messages it yields as OpenTelemetry spans with OpenInference attributes: assistant messages become LLM spans, tool use and tool results become Tool spans, and subagent tasks become Agent spans. The spans are batched and sent over OTLP, by default every 5 seconds or every 100 spans.
+  </Accordion>
+  <Accordion title="How is the token cost of Claude Agent SDK runs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Prompt cache reads and cache writes from each assistant message are recorded and priced at the model's cache rates. The SDK's own reported total is also stored on the query span.
+  </Accordion>
+  <Accordion title="Can I trace the Claude Agent SDK on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

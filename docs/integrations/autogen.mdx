@@ -3,7 +3,7 @@ title: AutoGen
 description: Auto-instrument AutoGen multi-agent conversations and tool calls
 ---
 
-Automatically capture agent loops, message histories, and tool executions within the AutoGen framework.
+traceroot traces AutoGen conversations in Python through [AG2](https://github.com/ag2ai/ag2), the community-maintained `autogen` package. Each chat records agent turns with their messages, tool calls with arguments and results, and the latency of each step. With your LLM provider integration enabled, model calls and token counts are recorded too, and cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -103,18 +103,31 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Conversation Loop | The overarching `initiate_chat` session |
-| Agent Steps | Individual spans for each `AssistantAgent` or `UserProxyAgent` turn |
-| Messages | Full chat history, input messages, and agent replies |
-| Tool calls | Function names, input arguments, and execution outputs |
-| LLM calls | Raw completion requests to the provider |
-| Tokens & Cost | Aggregated usage; cost when the model ID matches traceroot's pricing table |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each `initiate_chat` (`<agent>.initiate_chat`) and each agent reply | Agent name (`agent.name`), the other agent in the exchange, input messages and output |
+| Tool | Each function the executor agent runs | Tool name (`tool.name`), call ID, parameters, arguments and result; failed executions are marked as errors |
+| LLM | Each model call, from your provider integration (for example `Integration.GOOGLE_GENAI`) | Model name, messages, and token counts used for cost |
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - AutoGen (AG2) requires initializing both `Integration.AUTOGEN` and your underlying LLM provider integration (such as `Integration.GOOGLE_GENAI` or `Integration.OPENAI`) to capture full token usage and pricing.
+
+## Troubleshooting
+
+### Microsoft's `autogen-agentchat` isn't traced
+
+This integration instruments AG2, which provides the `autogen` package. Microsoft's newer `autogen-agentchat` package uses a different API and is not supported. The SDK checks for the `ag2` package; without it, it logs `traceroot: skipping autogen integration`.
+
+### No token counts or cost
+
+AG2 calls the model through the provider SDK. Initialize that provider's integration next to `Integration.AUTOGEN`, such as `Integration.GOOGLE_GENAI` for Gemini or `Integration.OPENAI`, in the same `traceroot.initialize()` call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -123,6 +136,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/autogen-tool-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's AutoGen tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference AutoGen instrumentation for AG2, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
+  </Accordion>
+  <Accordion title="How is the token cost of an AutoGen conversation calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Token counts come from the provider integration's LLM spans, so cache counts are included only when that provider's instrumentation reports them.
+  </Accordion>
+  <Accordion title="Can I trace AutoGen on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

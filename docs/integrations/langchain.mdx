@@ -3,7 +3,7 @@ title: LangChain & LangGraph
 description: Auto-instrument LangChain and LangGraph agent frameworks
 ---
 
-Automatically capture agent steps, tool calls, and LLM invocations within LangChain chains and LangGraph graphs.
+traceroot traces LangChain chains and LangGraph graphs in Python and TypeScript. Each run records LLM calls with prompts, responses and token counts, tool calls with inputs and outputs, chain and graph steps, and the latency of every step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -140,18 +140,34 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent steps | Each agent iteration as a span |
-| Tool calls | Each tool invocation with input/output |
-| LLM calls | All LLM calls within the chain/graph |
-| Graph structure | Parent-child relationships between steps |
-| Token usage | Aggregated across all LLM calls |
-| Cost | Aggregated when the underlying model IDs match traceroot's pricing table |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each chat model or LLM call | Model name (`llm.model_name`), input and output messages, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and cache read and write counts when the provider reports them |
+| Tool | Each tool call | Tool name (`tool.name`), description, input and output |
+| Agent | Agent runs | Input and output. Python marks a run as an agent when its name contains `agent`; TypeScript uses the run type |
+| Span | Chains, graph nodes, retrievers and other runs | Input and output (`input.value`, `output.value`), and retrieved documents on retriever runs |
+
+Parent-child links follow LangChain's run tree, so a LangGraph node's LLM and tool calls sit under that node. Token counts and cost add up from the LLM spans to the trace.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - For TypeScript, `instrumentModules` must be configured with `@langchain/core/callbacks/manager` to enable automatic callback tracing.
+
+## Troubleshooting
+
+### LangGraph apps without the `langchain` package
+
+The Python integration hooks into `langchain-core`, so an app that installs only `langchain-core`, `langgraph` and a provider package is traced. If `langchain-core` is missing from the environment, the SDK logs `traceroot: skipping langchain integration` and nothing from LangChain is traced.
+
+### No spans in TypeScript
+
+Pass the `@langchain/core/callbacks/manager` module as `instrumentModules.langchain`, as in [Set up](#set-up). Tracing hooks into LangChain's callback manager, and without that module reference no LangChain runs are recorded.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end. In TypeScript, await `TraceRoot.shutdown()` before the process ends.
 
 ## Run the example
 
@@ -165,6 +181,26 @@ Clone the repo and run a complete agent end-to-end.
     Run the TypeScript example
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's LangChain tracing based on OpenTelemetry?">
+    Yes. In Python, `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference LangChain instrumentation. In TypeScript, `TraceRoot.initialize()` registers an OpenTelemetry tracer provider and instruments the LangChain callback manager you pass in `instrumentModules`. Both SDKs batch spans and send them over OTLP, by default every 5 seconds or every 100 spans. Every LangChain run becomes a span.
+  </Accordion>
+  <Accordion title="How is the token cost of LangChain and LangGraph calls calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache read and write counts are used when the chat model reports them, for example with OpenAI or Anthropic models.
+  </Accordion>
+  <Accordion title="Can I trace LangChain on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Tracing a silent failure in a LangGraph SQL agent](https://traceroot.ai/blog/langgraph-sql-agent-wrong-answer)
+- [Testing a LangGraph SQL agent fix with a regression eval](https://traceroot.ai/blog/testing-a-langgraph-sql-agent-fix)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 
