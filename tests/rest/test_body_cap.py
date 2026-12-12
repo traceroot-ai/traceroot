@@ -207,10 +207,13 @@ async def test_a_disconnect_while_reading_is_a_client_error() -> None:
     assert excinfo.value.status_code == 400
 
 
-@pytest.mark.parametrize("declared", ["\N{SUPERSCRIPT TWO}", "1\N{SUPERSCRIPT THREE}"])
-async def test_a_non_ascii_digit_content_length_is_not_trusted(declared: str) -> None:
-    # str.isdigit() accepts superscripts that int() refuses. uvicorn rejects such
-    # a header before the app, so this is only reachable in process.
+@pytest.mark.parametrize(
+    "declared",
+    # Leading zeros are valid, and uvicorn passes on more digits than int() reads.
+    ["\N{SUPERSCRIPT TWO}", "1\N{SUPERSCRIPT THREE}", "0" * 4300 + "2"],
+    ids=["superscript", "digit and superscript", "more digits than int() reads"],
+)
+async def test_a_content_length_int_cannot_read_leaves_the_count_to_decide(declared: str) -> None:
     request = _request(
         [(b"content-length", declared.encode("latin-1"))],
         [{"type": "http.request", "body": b"{}"}],

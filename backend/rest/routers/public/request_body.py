@@ -44,14 +44,12 @@ async def read_capped_body(
         HTTPException: The one ``too_large`` builds, if the body exceeds ``max_bytes``;
             400 if the client disconnects before the body is complete.
     """
-    declared = request.headers.get("content-length")
-    # isdigit() alone also accepts digits int() refuses, such as superscripts.
-    if (
-        declared is not None
-        and declared.isascii()
-        and declared.isdigit()
-        and int(declared) > max_bytes
-    ):
+    try:
+        declared = int(request.headers.get("content-length", ""))
+    except ValueError:
+        # Absent or unreadable: int() also refuses over 4300 digits, leading zeros included.
+        declared = 0
+    if declared > max_bytes:
         raise too_large()
     chunks: list[bytes] = []
     total = 0
