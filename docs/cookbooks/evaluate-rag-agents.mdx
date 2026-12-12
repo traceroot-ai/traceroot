@@ -1,0 +1,330 @@
+---
+title: Trace and evaluate a RAG agent
+sidebarTitle: Evaluate a RAG agent
+description: Trace the retrieval and generation steps of a Python RAG agent, then score context recall, faithfulness and answer correctness on a dataset.
+---
+
+A RAG agent can fail in two places: retrieval returns the wrong passages, or generation ignores or stretches the passages it got. A single quality score hides which one broke. This cookbook traces each step as its own span, then scores them separately on a dataset with expected answers:
+
+| Metric | Kind | Checks |
+| :-- | :-- | :-- |
+| `context_recall` | Code | Retrieval returned every article the answer needs |
+| `faithfulness` | LLM-as-a-judge | Every claim in the answer is stated in the retrieved articles |
+| `answer_correctness` | LLM-as-a-judge | The answer gives the same facts as the expected answer |
+
+You then run the evaluation with two retrieval settings and read the scores of each run.
+
+## 1. Install and set keys
+
+```bash
+pip install traceroot openai python-dotenv
+```
+
+Set your keys in the shell or in a `.env` file. Create a traceroot API key under your project's **Settings → API Keys**.
+
+```bash
+export TRACEROOT_API_KEY="your-api-key"
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin
+export OPENAI_API_KEY="your-openai-key"
+```
+
+## 2. Trace retrieval and generation
+
+The agent answers customer questions from six help-center articles of a fictional outdoor gear shop. Retrieval ranks articles by the words they share with the question, so the example runs without a vector database. Swap in your own retriever and keep the `@observe` decorators.
+
+Save it as `rag_agent.py`:
+
+```python rag_agent.py
+"""A small RAG agent over a help center, traced with traceroot."""
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+import traceroot
+from openai import OpenAI
+from traceroot import Integration, observe, update_current_span
+
+# Initialize before the first model call, so each OpenAI call becomes an LLM span.
+traceroot.initialize(integrations=[Integration.OPENAI])
+
+client = OpenAI()
+
+ARTICLES = [
+    {"id": "kb-returns", "title": "Return policy",
+     "body": "Items can be returned within 30 days of delivery in original condition. "
+             "Worn footwear can be returned only if defective."},
+    {"id": "kb-refunds", "title": "Refunds",
+     "body": "Support agents can issue refunds up to $200 without approval. Larger refunds need "
+             "a supervisor review, which takes 1-2 business days. Refunds go back to the "
+             "original payment method within 5-7 business days."},
+    {"id": "kb-shipping", "title": "Shipping times",
+     "body": "Standard shipping takes 3-5 business days. Express takes 1-2 business days. "
+             "Orders ship from Denver, CO."},
+    {"id": "kb-warranty", "title": "Warranty",
+     "body": "Tents, backpacks and sleeping bags have a 2-year warranty against manufacturing "
+             "defects. Normal wear and tear is not covered."},
+    {"id": "kb-loyalty", "title": "Loyalty tiers",
+     "body": "Gold and platinum members get free express shipping and extended 60-day returns."},
+    {"id": "kb-sizing", "title": "Sizing help",
+     "body": "Our jackets run true to size. Base layers have an athletic fit; size up for a "
+             "relaxed fit."},
+]
+
+
+@observe(name="retrieve", type="tool")
+def retrieve(question: str, top_k: int) -> list[dict]:
+    """Return the top_k articles that share the most words with the question."""
+    words = {w.strip("?.,!'").lower() for w in question.split() if len(w) > 2}
+
+    def score(article: dict) -> int:
+        text = f"{article['title']} {article['body']}".lower()
+        return sum(1 for w in words if w in text)
+
+    ranked = sorted(ARTICLES, key=score, reverse=True)
+    hits = [a for a in ranked[:top_k] if score(a) > 0]
+    update_current_span(metadata={"top_k": top_k, "hit_ids": [a["id"] for a in hits]})
+    return hits
+
+
+@observe(name="generate", type="span")
+def generate(question: str, contexts: list[dict], model: str) -> str:
+    sources = "\n\n".join(f"[{a['id']}] {a['title']}: {a['body']}" for a in contexts)
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": "Answer the customer's question using only the help "
+             "center articles below. If they do not answer it, say you don't know.\n\n" + sources},
+            {"role": "user", "content": question},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@observe(name="rag_agent", type="agent")
+def answer_question(question: str, top_k: int = 3, model: str = "gpt-4o-mini") -> dict:
+    contexts = retrieve(question, top_k)
+    answer = generate(question, contexts, model)
+    return {"answer": answer, "contexts": contexts}
+
+
+if __name__ == "__main__":
+    result = answer_question("I'm a gold member. Can I return a jacket 45 days after delivery?")
+    print(result["answer"])
+    traceroot.flush()
+```
+
+Each question produces one trace:
+
+- `rag_agent` (agent span): the question in, the answer and the retrieved articles out.
+- `retrieve` (tool span): the question and `top_k` in, the articles out. `update_current_span` adds `top_k` and the hit IDs to the span's metadata.
+- `generate`: the prompt built from the articles, with the OpenAI call under it as an LLM span that carries the model, tokens and [cost](/tracing/cost-tracking).
+
+Run it once:
+
+```bash
+python rag_agent.py
+```
+
+Open **Tracing → Traces** in [traceroot Cloud](https://app.traceroot.ai) and select the trace. When an answer is wrong, open `retrieve` first. If the right article isn't in its output, the problem is retrieval; if it is, the problem is generation. In production, wrap requests in `using_attributes(session_id=..., user_id=...)` to group them by [session](/tracing/sessions) and [user](/tracing/users).
+
+## 3. Build a dataset with expected answers
+
+Each case has the customer's question as `input`. `expected` holds the reference answer and the IDs of the articles that answer needs, so one case can grade both steps. Two cases need two articles each, which is where a small `top_k` falls short.
+
+Build `eval_rag.py` from the next three code blocks, in order. It starts with the dataset:
+
+```python eval_rag.py
+"""Evaluate the RAG agent with two retrieval settings and print each run's scores."""
+
+import traceroot
+from traceroot import Dataset, Scorer, evaluate
+
+from rag_agent import answer_question
+
+ds = Dataset("Help center QA", key="help-center-qa")
+ds.add(
+    {"question": "How long do I have to return an item?"},
+    expected={"answer": "30 days from delivery, in original condition.",
+              "sources": ["kb-returns"]},
+    id="return-window",
+)
+ds.add(
+    {"question": "Can support refund $350 right away?"},
+    expected={"answer": "No. Refunds above $200 need a supervisor review, "
+              "which takes 1-2 business days.", "sources": ["kb-refunds"]},
+    id="large-refund",
+)
+ds.add(
+    {"question": "I'm a gold member. Can I return a jacket 45 days after delivery?"},
+    expected={"answer": "Yes. Gold members get extended 60-day returns.",
+              "sources": ["kb-returns", "kb-loyalty"]},
+    id="gold-late-return",
+)
+ds.add(
+    {"question": "Is a broken tent pole covered by the warranty?"},
+    expected={"answer": "Yes, if it is a manufacturing defect: tents have a 2-year warranty. "
+              "Normal wear and tear is not covered.", "sources": ["kb-warranty"]},
+    id="tent-warranty",
+)
+ds.add(
+    {"question": "How fast is express shipping, and do platinum members pay for it?"},
+    expected={"answer": "Express takes 1-2 business days, and it is free for platinum members.",
+              "sources": ["kb-shipping", "kb-loyalty"]},
+    id="express-platinum",
+)
+```
+
+Set `key` on a dataset you'll rerun, so its history survives a rename. Case IDs make each case easy to find in results. `evaluate()` publishes the dataset for you as a version, so you don't need a separate publish step. See [Datasets](/evals/datasets) to save it to a `.jsonl` file or pull a published version.
+
+## 4. Write the scorers
+
+Add the scorers to `eval_rag.py`:
+
+```python
+@Scorer.code(key="context_recall", value_type="numeric",
+             direction="higher_is_better", threshold=1.0)
+def context_recall(ctx):
+    """Share of the articles the answer needs that retrieval returned."""
+    needed = ctx.expected["sources"]
+    found = {a["id"] for a in ctx.output["contexts"]}
+    return sum(s in found for s in needed) / len(needed)
+
+
+@Scorer.llm_judge(
+    name="faithfulness",
+    model="gpt-4o",
+    messages=[
+        {"role": "system", "content": "You check answers from a support agent. Reply 1.0 if "
+         "every claim in ANSWER is stated in CONTEXT, or 0.0 if any claim is missing from it "
+         "or contradicts it. Reply with the number only."},
+        {"role": "user", "content": "CONTEXT:\n{{context}}\n\nANSWER:\n{{answer}}"},
+    ],
+    value_type="numeric",
+    threshold=1.0,
+)
+def faithfulness(ctx):
+    context = "\n".join(f"{a['title']}: {a['body']}" for a in ctx.output["contexts"])
+    return {"context": context or "(nothing retrieved)", "answer": ctx.output["answer"]}
+
+
+@Scorer.llm_judge(
+    name="answer_correctness",
+    model="gpt-4o",
+    messages=[
+        {"role": "system", "content": "You compare a support answer with a reference answer. "
+         "Reply 1.0 if ANSWER gives the same facts as REFERENCE and contradicts none of them, "
+         "or 0.0 otherwise. Extra wording is fine. Reply with the number only."},
+        {"role": "user", "content": "QUESTION:\n{{question}}\n\nREFERENCE:\n{{reference}}"
+         "\n\nANSWER:\n{{answer}}"},
+    ],
+    value_type="numeric",
+    threshold=1.0,
+)
+def answer_correctness(ctx):
+    return {
+        "question": ctx.input["question"],
+        "reference": ctx.expected["answer"],
+        "answer": ctx.output["answer"],
+    }
+```
+
+- `context_recall` is plain code. `Scorer.code` gives it a threshold, so a case passes only when retrieval found every needed article.
+- `faithfulness` grades generation against what was retrieved. It doesn't need an expected answer, so you can reuse its criteria on production traces in a [detector](/detectors/introduction), written as plain-language instructions.
+- `answer_correctness` grades the answer against the reference.
+
+Both judges are dynamic: the decorated function builds the template variables (`{{context}}`, `{{answer}}`, `{{reference}}`) from the case, because the task's output is a dict. Each judge's prompt asks for a single number; the SDK reads it as the score and keeps the judge's reply as the score's comment. Pass `complete=` to stub the model call in tests. [Scorers](/evals/scorers) covers every option.
+
+## 5. Run two retrieval settings
+
+Finish `eval_rag.py` with the runs. Each run uses the same `evaluation_key` and labels its setting with `candidate_version`:
+
+```python
+def make_task(top_k):
+    def task(input):
+        return answer_question(input["question"], top_k=top_k)
+    return task
+
+
+for top_k in (1, 3):
+    result = evaluate(
+        name="Help center RAG",
+        dataset=ds,
+        task=make_task(top_k),
+        scorers=[context_recall, faithfulness, answer_correctness],
+        candidate_version=f"top_k={top_k}",
+        evaluation_key="help-center-rag",
+    )
+    print(f"\n{result.candidate_version}")
+    print(result.summary())
+    for item in result.results:
+        failed = [s.name for s in item.scores if s.value < 1]
+        if failed:
+            print(f"  {item.case_id}: below 1.0 on {', '.join(failed)}")
+    if result.upload_state.dashboard_url:
+        print(f"  {result.upload_state.dashboard_url}")
+
+traceroot.flush()
+```
+
+```bash
+python eval_rag.py
+```
+
+Each case runs as its own trace, with the retrieval and generation spans under it. `context_recall` is deterministic for this dataset, so you can check your output against it (other lines omitted):
+
+```
+top_k=1
+  context_recall: mean=0.8 pass=3/5 count=5
+top_k=3
+  context_recall: mean=1 pass=5/5 count=5
+```
+
+With `top_k=1`, the two cases that need two articles get only one, so recall drops to 0.5 on each, and the case lines list `gold-late-return` and `express-platinum` below 1.0 on `context_recall`. Read `faithfulness` and `answer_correctness` on those same cases: a faithful answer from too little context usually misses a fact, while an unfaithful one adds a fact the articles don't state. The judge scores depend on the model, so your numbers for them will vary between runs.
+
+## 6. Read each run's results
+
+Each run reports to traceroot. Open **Evaluations** in your project, select **Help center RAG**, and open a run. Its table shows each case's input, output, expected answer and scores, and each case links to its trace.
+
+From the terminal, list the runs and read each one:
+
+```bash
+traceroot evals list --name "Help center RAG"
+traceroot evals runs list --evaluation-id <evaluation-id>
+traceroot evals runs get <run-id>
+```
+
+`evals runs get` prints the run's candidate version, its counts, and each scorer's mean over the cases that carried it, plus mean cost and duration per case. Run it once per run ID to read `top_k=1` and `top_k=3` side by side in your terminal. Add `--json` to load the numbers into a script. [Evaluations from the terminal](/evals/cli) explains each field.
+
+Use the same loop to test any other change: a chunk size, an embedding model, a generation model (`answer_question(..., model=...)`), or a prompt. Give each run its own `candidate_version`, keep the `evaluation_key`, and add a case to the dataset each time you find a new failure in production.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Why score retrieval and generation separately?">
+    A single score can't tell you which step failed. If `context_recall` is low, the right article never reached the model, and changing the prompt won't help. If recall is perfect but `faithfulness` or `answer_correctness` is low, the model had the facts and used them badly. Separate metrics point you at the step to change and show when a fix to one step breaks the other.
+  </Accordion>
+  <Accordion title="Should faithfulness be a code scorer or an LLM judge?">
+    Use code when the check is mechanical, such as whether a retrieved ID is present or a number appears in the answer. Faithfulness asks whether each claim is supported by the passages, which needs reading, so an LLM judge fits. Keep the judge's prompt narrow and ask for a single number. Check a few of its scores by hand before you trust them across a whole dataset.
+  </Accordion>
+  <Accordion title="Can I run this without a traceroot API key?">
+    Yes. Pass `local=True` to `evaluate()` and the run executes in full, prints its summary, and reports nowhere. You still need an OpenAI key, because the agent and both judges call a model. To run without any key, pass `complete=` to each judge to stub its model call, set a placeholder `OPENAI_API_KEY` before importing `rag_agent` (it creates its `OpenAI()` client on import), and replace `rag_agent.client` in your tests.
+  </Accordion>
+  <Accordion title="Does this work with LlamaIndex or LangChain retrievers?">
+    Yes. Initialize traceroot with `Integration.LLAMA_INDEX` or `Integration.LANGCHAIN` and their retrieval and LLM steps are traced for you. The scorers only read the task's output, so return the answer and the retrieved passages from your task in the same shape. The [LlamaIndex RAG example](https://github.com/traceroot-ai/traceroot/tree/main/examples/python/llamaindex-rag) shows the tracing side.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Scorers" icon="ruler" href="/evals/scorers">
+    Code scorers, LLM-as-a-judge and what a scorer can return.
+  </Card>
+  <Card title="Reading results" icon="list-check" href="/evals/reading-results">
+    Summaries, per-case results and saving a run to upload later.
+  </Card>
+  <Card title="Agent evaluation framework" icon="book-open" href="https://traceroot.ai/blog/agent-evaluation-framework">
+    How to build an evaluation you can trust.
+  </Card>
+</CardGroup>
