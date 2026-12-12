@@ -154,6 +154,8 @@ Behind a proxy or load balancer, also set `AUTH_TRUSTED_PROXY_CIDRS` on `web` to
 
 The `web` container also needs outbound HTTPS. Claude, Claude Code and ChatGPT identify themselves by the URL of a small public document that names them and their sign-in callback, and `web` fetches it when they connect. If `web` cannot reach it, the connection fails with `invalid_client`.
 
+A ChatGPT connector that has its own client document (`https://chatgpt.com/oauth/<id>/client.json`) declares signed token requests but sends unsigned ones, so it also fails with `invalid_client`. To let these connectors sign in, set `MCP_OAUTH_UNSIGNED_CLIENTS=true` on `web`. They are then registered as public clients that must still use PKCE, and a signed token request from one of them is refused. Custom MCP servers added in ChatGPT use its shared client document (`https://chatgpt.com/oauth/client.json`) and are not affected. The setting is off unless set to `true`.
+
 <Note>
   The MCP server never holds your data or a login of its own. It forwards the assistant's credential to the TraceRoot API, which checks the token, the project it was granted for, and that the connection is still allowed on every request.
 </Note>
