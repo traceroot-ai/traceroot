@@ -897,12 +897,12 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     );
 
     it("does not retry once someone paused, resumed or edited the Loop", async () => {
-  const { projectId, loopId } = await firstLookEnded("failed");
-  await prisma.loop.update({ where: { id: loopId }, data: { userTouchTime: NOW } });
-  await runFirstLookSweep(NOW);
-  expect(await firstLookRuns(projectId)).toHaveLength(1);
-  expect(await retryFirstLook(projectId)).toBe("not_needed");
-});
+      const { projectId, loopId } = await firstLookEnded("failed");
+      await prisma.loop.update({ where: { id: loopId }, data: { userTouchTime: NOW } });
+      await runFirstLookSweep(NOW);
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
+      expect(await retryFirstLook(projectId)).toBe("not_needed");
+    });
     it("does not retry when an edit commits while the retry waits for the Loop lock", async () => {
       const { projectId, loopId } = await firstLookEnded("failed");
       let retry: ReturnType<typeof retryFirstLook> | undefined;
