@@ -246,3 +246,39 @@ describe("buildCloneCommand", () => {
     expect(command).toContain("core.hooksPath=/dev/null");
   });
 });
+
+describe("repo validation", () => {
+  it.each([
+    ["../foo", "dot-dot owner segment"],
+    ["owner/..", "dot-dot repo segment"],
+    ["./.", "dot segments"],
+    ["./foo", "dot owner segment"],
+    ["owner/.", "dot repo segment"],
+    ["a/b/c", "extra slash"],
+    ["onlyowner", "missing repo segment"],
+    ["", "empty"],
+  ])("rejects %j (%s)", (repo) => {
+    expect(isValidRepo(repo)).toBe(false);
+  });
+
+  it.each(["owner/repo", "owner/.github", "my-org/my.repo_1"])(
+    "accepts legitimate repo %j",
+    (repo) => {
+      expect(isValidRepo(repo)).toBe(true);
+    },
+  );
+
+  it.each(["../foo", "owner/..", "./."])(
+    "git_clone rejects %j before touching the sandbox or network",
+    async (repo) => {
+      const { executor } = stubExecutor();
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+      const result = await tool.execute({} as never, { label: "clone", repo } as never);
+      const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+      expect(text).toContain("Invalid repository");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});
