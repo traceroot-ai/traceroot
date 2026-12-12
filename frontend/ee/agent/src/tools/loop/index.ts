@@ -11,7 +11,7 @@ import {
   type TimeText,
 } from "../formatters.js";
 import { describeLoopWindow, lookbackWindow, type LookbackWindow } from "../query-window.js";
-import { backendClient, createRegistryBinder } from "../registry-tools.js";
+import { backendClient, createRegistryBinder, replaceOnce } from "../registry-tools.js";
 import {
   BLOCKED_CALLS_BEFORE_STOP,
   RECORD_FINDING_TOOL,
@@ -178,12 +178,16 @@ export const SQL_MAX_ROWS = 100;
 export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   const db = params.db ?? prisma;
   const window = loopWindow(params);
-  // The list reads are pinned to the window, so the registry's time-filter advice is dropped.
-  const describeWindow = (registryText: string) =>
-    `${registryText.replace("Filter by time range, ", "Filter by ")} Reads only this run's window ` +
-    `${describeLoopWindow(window)}: every trace it returns started inside it. Times are UTC.`;
+  const windowNote =
+    ` Reads only this run's window ${describeLoopWindow(window)}: every trace it returns ` +
+    "started inside it. Times are UTC.";
+  const windowed = {
+    pinned: { ...window },
+    describe: (registryText: string) => `${registryText}${windowNote}`,
+  };
   const describeSql = (registryText: string) =>
-    registryText.replace(
+    replaceOnce(
+      registryText,
       / Rows are capped.*$/,
       ` Returns at most ${SQL_MAX_ROWS} rows and says when more matched, so count and group in ` +
         `the query. Reads only rows from this run's window start (${window.start_after}) on; ` +
@@ -199,18 +203,14 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
   const reads = [
+    // The window is pinned, so list_traces' own time-filter advice is dropped.
     bind("list_traces", (data) => formatTraceList(data, time), {
-      pinned: { ...window },
-      describe: describeWindow,
+      ...windowed,
+      describe: (registryText: string) =>
+        `${replaceOnce(registryText, "Filter by time range, ", "Filter by ")}${windowNote}`,
     }),
-    bind("list_sessions", (data) => formatSessionList(data, time), {
-      pinned: { ...window },
-      describe: describeWindow,
-    }),
-    bind("get_session", (data) => formatSessionDetail(data, time), {
-      pinned: { ...window },
-      describe: describeWindow,
-    }),
+    bind("list_sessions", (data) => formatSessionList(data, time), windowed),
+    bind("get_session", (data) => formatSessionDetail(data, time), windowed),
     bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {
       defaults: traceFields,
       describe: describeTraceFields,

@@ -180,22 +180,3 @@ export function formatSqlSchema(data: unknown): string {
     .map((t) => `${t.name}: ${(t.columns ?? []).map((c) => `${c.name} ${c.type}`).join(", ")}`)
     .join("\n");
 }
-
-/** Characters kept of a span's input, output and metadata in loop_read_span. */
-export const SPAN_READ_CHARS = 8_000;
-
-/** loop_read_span: one span's full texts, each clipped. */
-export function formatSpanIo(data: unknown): string {
-  const body = (data ?? {}) as Record<string, unknown>;
-  const field = (name: string) => {
-    const value = body[name];
-    if (value === null || value === undefined || value === "") return `${name}: (none)`;
-    return `${name}:\n${clip(typeof value === "string" ? value : JSON.stringify(value), SPAN_READ_CHARS)}`;
-  };
-  return [
-    `Span ${body.span_id ?? "?"} of trace ${body.trace_id ?? "?"}`,
-    field("input"),
-    field("output"),
-    field("metadata"),
-  ].join("\n");
-}

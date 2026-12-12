@@ -2,7 +2,7 @@ import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ApiClient } from "@traceroot-ai/tools";
 import type { LoopRunState } from "./budget.js";
-import { SPAN_READ_CHARS, formatSpanIo } from "./format.js";
+import { clip } from "./format.js";
 
 export const READ_SPAN_TOOL = "loop_read_span";
 
@@ -50,4 +50,23 @@ export function createReadSpanTool(
       }
     },
   };
+}
+
+/** Characters kept of a span's input, output and metadata in loop_read_span. */
+const SPAN_READ_CHARS = 8_000;
+
+/** loop_read_span: one span's full texts, each clipped. */
+function formatSpanIo(data: unknown): string {
+  const body = (data ?? {}) as Record<string, unknown>;
+  const field = (name: string) => {
+    const value = body[name];
+    if (value === null || value === undefined || value === "") return `${name}: (none)`;
+    return `${name}:\n${clip(typeof value === "string" ? value : JSON.stringify(value), SPAN_READ_CHARS)}`;
+  };
+  return [
+    `Span ${body.span_id ?? "?"} of trace ${body.trace_id ?? "?"}`,
+    field("input"),
+    field("output"),
+    field("metadata"),
+  ].join("\n");
 }
