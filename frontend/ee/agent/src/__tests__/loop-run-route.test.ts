@@ -295,7 +295,7 @@ describe("POST loop-runs/:runId — the turn", () => {
       source: "byok",
     });
     expect(config!.tools.map((t) => t.name)).toContain("loop_submit_summary");
-    expect(config!.tools.map((t) => t.name)).not.toContain("run_sql");
+    expect(config!.tools.map((t) => t.name)).not.toContain("download_traces");
     expect(config!.systemPrompt).toContain("Look for timeouts.");
     expect(config!.systemPrompt).toContain("Run: #7 of this loop, started by hand (Run now)");
     // The worker titles the session when it creates it.

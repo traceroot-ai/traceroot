@@ -67,6 +67,14 @@ export interface BindOptions {
   formatError?: (error: ApiError) => string | undefined;
 }
 
+/** The internal FastAPI client with service auth, acting as `userId` (empty for the system). */
+export function backendClient(userId: string): ApiClient {
+  return new ApiClient({
+    baseUrl: process.env.BACKEND_INTERNAL_URL || "http://localhost:8000",
+    headers: internalAuth(agentInternalSecret(), userId),
+  });
+}
+
 export type RegistryBinder = (
   name: string,
   formatResult: (data: unknown) => string,
@@ -83,10 +91,7 @@ export function createRegistryBinder(
   userId: string,
   window?: QueryWindow,
 ): RegistryBinder {
-  const client = new ApiClient({
-    baseUrl: process.env.BACKEND_INTERNAL_URL || "http://localhost:8000",
-    headers: internalAuth(agentInternalSecret(), userId),
-  });
+  const client = backendClient(userId);
   return (name, formatResult, options = {}) => {
     const { defaults, details, pinned = {}, describe, formatError } = options;
     const entry = requireEntry(name);
