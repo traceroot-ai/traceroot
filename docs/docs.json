@@ -93,6 +93,12 @@
             ]
           },
           {
+            "group": "Migrate",
+            "pages": [
+              "migrate/helicone"
+            ]
+          },
+          {
             "group": "Tracing",
             "pages": [
               "tracing/introduction",
