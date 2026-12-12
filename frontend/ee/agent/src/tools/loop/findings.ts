@@ -29,8 +29,8 @@ export function openedTraceId(data: unknown): string | undefined {
 
 /**
  * Note the trace a successful get_trace call returned, as that call's details.
- * A trace that started outside the run's window stays readable but is not noted:
- * a finding cannot cite it and loop_read_span refuses it.
+ * A trace that started outside the run's window, or at no known time, stays readable
+ * but is not noted: a finding cannot cite it and loop_read_span refuses it.
  */
 export function noteReadTraces(
   state: LoopRunState,
@@ -39,7 +39,7 @@ export function noteReadTraces(
 ): { openedTraceIds: string[] } {
   const id = openedTraceId(data);
   const started = utcInstant((data as { trace_start_time?: unknown } | null)?.trace_start_time);
-  if (id === undefined || inWindow(started, window) === false) return { openedTraceIds: [] };
+  if (id === undefined || inWindow(started, window) !== true) return { openedTraceIds: [] };
   state.openedTraceIds.add(id);
   return { openedTraceIds: [id] };
 }
@@ -165,7 +165,7 @@ export function createRecordFindingTool(
       const unread = traceIds.filter((id) => !state.openedTraceIds.has(id));
       if (unread.length > 0) {
         return notRecorded(
-          `these traces were not read this run: ${unread.join(", ")}. ` +
+          `these traces were not opened inside this run's window: ${unread.join(", ")}. ` +
             "Cite only traces inside this run's window that you opened with get_trace.",
         );
       }
@@ -173,7 +173,7 @@ export function createRecordFindingTool(
       const unreadComparisons = comparisons.filter((id) => !state.openedTraceIds.has(id));
       if (unreadComparisons.length > 0) {
         return notRecorded(
-          `these comparison traces were not read this run: ${unreadComparisons.join(", ")}. ` +
+          `these comparison traces were not opened inside this run's window: ${unreadComparisons.join(", ")}. ` +
             "Compare only against traces inside this run's window that you opened with get_trace.",
         );
       }

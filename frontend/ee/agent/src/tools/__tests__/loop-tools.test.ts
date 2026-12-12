@@ -141,7 +141,15 @@ describe("createLoopTools", () => {
 
   it("reads one trace through the internal project route", async () => {
     const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ trace_id: "t1", name: "agent", spans: [] })),
+      async () =>
+        new Response(
+          JSON.stringify({
+            trace_id: "t1",
+            name: "agent",
+            trace_start_time: "2026-11-18T00:00:00",
+            spans: [],
+          }),
+        ),
     );
     vi.stubGlobal("fetch", fetchImpl);
     const result = await build().tool("get_trace").execute("tc", { label: "x", trace_id: "t1" });
@@ -152,7 +160,10 @@ describe("createLoopTools", () => {
   });
 
   it("keeps the fields the model asks for on a trace read", async () => {
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" })));
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ trace_id: "t1", trace_start_time: "2026-11-18T00:00:00" })),
+    );
     vi.stubGlobal("fetch", fetchImpl);
     const { tool } = build();
     expect(tool("get_trace").description).toContain("Leave fields out to read core,usage,io");
@@ -360,7 +371,14 @@ describe("loop_record_finding", () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
       const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
-      return new Response(JSON.stringify({ trace_id, name: "agent", spans: [] }));
+      return new Response(
+        JSON.stringify({
+          trace_id,
+          name: "agent",
+          trace_start_time: "2026-11-18T00:00:00",
+          spans: [],
+        }),
+      );
     });
     vi.stubGlobal("fetch", fetchImpl);
     const built = build(overrides);
@@ -419,7 +437,9 @@ describe("loop_record_finding", () => {
       ...finding,
       traceIds: ["failing-1", "healthy-1"],
     });
-    expect(textOf(refused)).toContain("were not read this run: failing-1, healthy-1");
+    expect(textOf(refused)).toContain(
+      "were not opened inside this run's window: failing-1, healthy-1",
+    );
     expect(textOf(refused)).toContain(
       "Cite only traces inside this run's window that you opened with get_trace.",
     );
@@ -429,7 +449,14 @@ describe("loop_record_finding", () => {
       "fetch",
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ trace_id: "failing-1", name: "agent", spans: [] })),
+          new Response(
+            JSON.stringify({
+              trace_id: "failing-1",
+              name: "agent",
+              trace_start_time: "2026-11-18T00:00:00",
+              spans: [],
+            }),
+          ),
       ),
     );
     await tool("get_trace").execute("tc", { label: "x", trace_id: "failing-1" });
@@ -459,7 +486,7 @@ describe("loop_record_finding", () => {
       summary: "1 of 1 traces.",
       traceIds: ["listed-1"],
     });
-    expect(textOf(result)).toContain("were not read this run: listed-1");
+    expect(textOf(result)).toContain("were not opened inside this run's window: listed-1");
     expect(state.openedTraceIds.size).toBe(0);
     expect(state.findings.size).toBe(0);
   });
@@ -500,7 +527,9 @@ describe("loop_record_finding", () => {
   it("refuses a comparison trace the run did not open", async () => {
     const { record, state } = await readRun();
     const result = await record({ comparisonTraceIds: ["unread-1"] });
-    expect(textOf(result)).toContain("comparison traces were not read this run: unread-1");
+    expect(textOf(result)).toContain(
+      "comparison traces were not opened inside this run's window: unread-1",
+    );
     expect(state.findings.size).toBe(0);
   });
 

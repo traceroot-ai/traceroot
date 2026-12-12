@@ -69,7 +69,9 @@ describe("Loop SQL and span reads", () => {
               metadata: null,
             }),
           )
-        : new Response(JSON.stringify({ trace_id: "t1", spans: [] })),
+        : new Response(
+            JSON.stringify({ trace_id: "t1", trace_start_time: "2026-11-18T00:00:00", spans: [] }),
+          ),
     );
     vi.stubGlobal("fetch", fetchImpl);
     const { tool } = build();
@@ -104,7 +106,13 @@ describe("Loop SQL and span reads", () => {
                 metadata: null,
               }),
             )
-          : new Response(JSON.stringify({ trace_id: "t1", spans: [] })),
+          : new Response(
+              JSON.stringify({
+                trace_id: "t1",
+                trace_start_time: "2026-11-18T00:00:00",
+                spans: [],
+              }),
+            ),
       ),
     );
     const { tool } = build();
@@ -116,6 +124,22 @@ describe("Loop SQL and span reads", () => {
     expect(read).toContain("output: (none past character 8000; 4 in all)");
     expect(read).toContain("metadata: (none)");
   });
+
+  it.each([undefined, "not a time"])(
+    "does not make a trace citable or readable by span when its start is %s",
+    async (trace_start_time) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify({ trace_id: "undated", trace_start_time, spans: [] })),
+        ),
+      );
+      const { tool, state } = build();
+      await tool("get_trace").execute("tc", { label: "x", trace_id: "undated" });
+      expect(state.openedTraceIds.size).toBe(0);
+    },
+  );
 
   it("reads a trace outside the window without making it citable or readable by span", async () => {
     vi.stubGlobal(
@@ -142,7 +166,7 @@ describe("Loop SQL and span reads", () => {
       summary: "1 of 1 traces.",
       traceIds: ["old-1"],
     });
-    expect(textOf(refused)).toContain("were not read this run: old-1");
+    expect(textOf(refused)).toContain("were not opened inside this run's window: old-1");
     const span = await tool("loop_read_span").execute("tc", { trace_id: "old-1", span_id: "s1" });
     expect(textOf(span)).toContain("was not opened inside this run's window");
   });

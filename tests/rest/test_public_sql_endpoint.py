@@ -246,15 +246,20 @@ class TestScopeIsServerSide:
         assert not stub.calls
         assert post(SQL_MAX_PARAMETERS).status_code == 200
 
+    @pytest.mark.parametrize(
+        "path", ["/api/v1/public/sql", f"/api/v1/internal/projects/{CALLER_PROJECT}/sql"]
+    )
+    # The router accepts a path with a trailing newline, so the cap must too.
+    @pytest.mark.parametrize("suffix", ["", "%0A"])
     def test_a_body_past_the_size_cap_never_reaches_the_parser(
-        self, stub: StubService, client: TestClient
+        self, stub: StubService, client: TestClient, path: str, suffix: str
     ) -> None:
         # The field limits run after the body is read and parsed, so only a bound
         # on the body keeps an oversized request out of this process.
         from rest.routers.public.sql import SQL_REQUEST_MAX_BYTES
 
         resp = client.post(
-            "/api/v1/public/sql",
+            path + suffix,
             content=b'{"query": "SELECT 1 FROM spans", "parameters": {"p": "'
             + b"x" * SQL_REQUEST_MAX_BYTES
             + b'"}}',
@@ -750,6 +755,41 @@ class TestStartAfterFloor:
             )
         assert resp.status_code == 200
         assert floor_recorder.calls[0]["retention_floor"] == expected
+
+    @pytest.mark.parametrize(
+        ("start_after", "expected"),
+        [
+            ("0500-01-01T00:00:00Z", datetime(1900, 1, 1)),
+            ("9999-12-31T23:59:59.999999Z", datetime(2299, 12, 31, 23, 59, 59, 999_000)),
+        ],
+    )
+    def test_a_start_after_no_stored_row_can_have_is_held_to_the_storable_range(
+        self, floor_recorder: FloorRecordingService, start_after: str, expected: datetime
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = make_auth
+        resp = TestClient(app).post(
+            "/api/v1/public/sql",
+            json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == expected
+
+    @pytest.mark.parametrize(
+        "start_after", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-01:00"]
+    )
+    def test_a_start_after_with_no_utc_equivalent_is_a_client_error(
+        self, floor_recorder: FloorRecordingService, start_after: str
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = make_auth
+        resp = TestClient(app).post(
+            "/api/v1/public/sql",
+            json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 400
+        assert resp.json() == {"detail": "start_after is outside the supported range."}
+        assert not floor_recorder.calls
 
     def test_on_the_internal_route_start_after_is_the_only_floor(
         self, floor_recorder: FloorRecordingService, monkeypatch: pytest.MonkeyPatch

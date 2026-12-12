@@ -51,6 +51,8 @@ import { TIMED_OUT_ERROR } from "../loop-run-route.js";
 
 const URL_ = "/api/v1/projects/p1/loop-runs/run-1";
 const SYSTEM = { ...AUTH, "content-type": "application/json", "x-agent-system-call": "1" };
+/** A trace start inside the run's window. */
+const AN_HOUR_AGO = new Date(Date.now() - 3_600_000).toISOString();
 
 const RUN = {
   id: "run-1",
@@ -368,7 +370,7 @@ describe("POST loop-runs/:runId — the turn", () => {
       vi.fn(async (input: string | URL | Request) => {
         const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
         const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
-        return new Response(JSON.stringify({ trace_id, spans: [] }));
+        return new Response(JSON.stringify({ trace_id, trace_start_time: AN_HOUR_AGO, spans: [] }));
       }),
     );
     runs(async () => {
@@ -470,7 +472,9 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     const replies: string[] = [];
     let recordCalls = 0;
@@ -506,7 +510,9 @@ describe("POST loop-runs/:runId — the turn", () => {
     mocks.findRuns.mockResolvedValue([{ findingKeys: ["recorded-only", "known-timeouts"] }]);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     const replies: string[] = [];
     runs(async () => {
@@ -545,7 +551,9 @@ describe("POST loop-runs/:runId — the turn", () => {
   it("answers no findings on a dry run", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     let reply = "";
     runs(async () => {

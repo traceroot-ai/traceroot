@@ -7,6 +7,7 @@ This server handles:
 
 import math
 import os
+import re
 from typing import Any
 
 from dotenv import load_dotenv
@@ -76,9 +77,12 @@ app = FastAPI(
 # CORS wraps it and its headers apply to every response, including gzipped
 # ones.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
-# One route reads a caller-authored query, and its field limits only apply once
-# the body has been read and parsed. This bounds the body itself.
-app.add_middleware(SqlBodyLimitMiddleware, path=f"{PUBLIC_PREFIX}sql")
+# The public SQL route and its internal mirror read a caller-authored query, and its
+# field limits only apply once the body has been read and parsed. This bounds the body itself.
+app.add_middleware(
+    SqlBodyLimitMiddleware,
+    path=re.compile(rf"^(?:{PUBLIC_PREFIX}sql|/api/v1/internal/projects/[^/]+/sql)$"),
+)
 
 # Rate limiting. Enforcement + X-RateLimit-* headers are handled by the
 # per-route @limiter decorators (see rest.rate_limit); SlowAPIMiddleware is
