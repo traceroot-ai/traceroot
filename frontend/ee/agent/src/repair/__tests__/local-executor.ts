@@ -22,14 +22,25 @@ export const TEST_PROFILE: RepairSandboxProfile = {
   deadlineMs: 60_000,
   network: "none",
   networkTier: "unknown",
+  deploymentId: "dep-test",
 };
 
 export class LocalTestExecutor implements RepairExecutor {
   readonly repair = TEST_PROFILE;
   readonly commands: string[] = [];
+  /** Every env passed to exec, to check what would reach a sandbox. */
+  readonly envs: Array<Record<string, string>> = [];
   /** Corrupt every readBytes result, to exercise the digest check. */
   corruptReads = false;
+  destroyCalls = 0;
   private ready = true;
+  private readonly workspace: string;
+  private readonly pathPrefix: string;
+
+  constructor(options: { workspace?: string; pathPrefix?: string } = {}) {
+    this.workspace = options.workspace ?? "/workspace";
+    this.pathPrefix = options.pathPrefix ? `${options.pathPrefix}:` : "";
+  }
 
   async init(): Promise<void> {
     this.ready = true;
@@ -37,15 +48,17 @@ export class LocalTestExecutor implements RepairExecutor {
 
   exec(command: string, options?: ExecOptions): Promise<ExecResult> {
     this.commands.push(command);
+    this.envs.push({ ...options?.env });
     return new Promise((resolve) => {
-      const child = spawn("sh", ["-c", command], {
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...options?.env },
+      const child = spawn("/bin/sh", ["-c", command], {
+        env: { PATH: this.pathPrefix + (process.env.PATH ?? "/usr/bin:/bin"), ...options?.env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (d: Buffer) => out.push(d));
       child.stderr.on("data", (d: Buffer) => err.push(d));
+      child.on("error", (error) => resolve({ stdout: "", stderr: error.message, code: 127 }));
       child.on("close", (code) =>
         resolve({
           stdout: Buffer.concat(out).toString("utf8"),
@@ -57,7 +70,7 @@ export class LocalTestExecutor implements RepairExecutor {
   }
 
   getWorkspacePath(): string {
-    return "/workspace";
+    return this.workspace;
   }
 
   async writeFile(path: string, content: string): Promise<void> {
@@ -84,6 +97,7 @@ export class LocalTestExecutor implements RepairExecutor {
   }
 
   async destroy(): Promise<void> {
+    this.destroyCalls += 1;
     this.ready = false;
   }
 
