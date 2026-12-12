@@ -53,9 +53,6 @@ export function isAlertCloseReason(value: string): value is AlertCloseReason {
 /** Destinations that received a page. An empty Slack ID denotes a legacy workspace route. */
 export type AlertDeliveryTargets = { email?: string; slack?: string };
 
-/** Persisted when Slack delivered but the email transport was not configured. */
-export const ALERT_PARTIAL_SMTP_NOT_CONFIGURED = "partial-smtp-not-configured";
-
 export function deliveredAlertTargets(row: {
   pageEmailRecipient: string | null;
   pageSlackChannelId: string | null;
@@ -608,3 +605,11 @@ export function describeAlertFilter(filter: AlertFilter): string {
     filter.key !== undefined && filter.key !== "" ? `${filter.field}[${filter.key}]` : filter.field;
   return `${subject} ${filter.op} ${String(filter.value)}`;
 }
+
+// The delivery-reason vocabulary lives in `./alert-delivery.ts`, a leaf module
+// with no imports, so client and worker consumers read it through the
+// `@traceroot/core/alert-delivery` subpath without evaluating this file's
+// `./constants.ts` import chain (which reaches `@prisma/client`). The partial
+// delivery marker is re-exported for the server-only callers that already read
+// it from this barrel.
+export { ALERT_PARTIAL_SMTP_NOT_CONFIGURED } from "./alert-delivery.ts";

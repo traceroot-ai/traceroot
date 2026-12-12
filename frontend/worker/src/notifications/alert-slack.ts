@@ -1,13 +1,18 @@
 import { Queue, Worker, type Job } from "bullmq";
 import {
   ALERT_CLOSE_MAX_RESENDS,
-  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
   decryptKey,
   prisma,
   deliveredAlertTargets,
   type AlertDeliveryTargets,
   type AlertStatus,
 } from "@traceroot/core";
+import {
+  ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
+  PERMANENT_SLACK_ERROR,
+  RETRIES_EXHAUSTED,
+  SLACK_CONFIGURATION_FAILURES,
+} from "@traceroot/core/alert-delivery";
 import {
   deletedAlertEmailFingerprint,
   metricAlertEmail,
@@ -44,7 +49,6 @@ import {
   type AlertNotifyOutcome,
   type AlertNotifyStatus,
 } from "../alerts/claim.js";
-import { RETRIES_EXHAUSTED, SLACK_CONFIGURATION_FAILURES } from "../alerts/delivery.js";
 import { revertAlertEmission } from "../alerts/emission.js";
 import { sendEmail } from "./email.js";
 import { logError, logInfo } from "../alerts/log.js";
@@ -324,7 +328,7 @@ async function compensateNonDelivery(payload: AlertNotificationJob, reason: stri
  */
 const PERMANENT_DELIVERY_FAILURES = new Set([
   ...SLACK_CONFIGURATION_FAILURES,
-  "permanent-slack-error",
+  PERMANENT_SLACK_ERROR,
   "smtp-not-configured",
   "permanent-email-error",
 ]);
