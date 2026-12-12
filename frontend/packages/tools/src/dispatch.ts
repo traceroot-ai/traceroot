@@ -11,7 +11,17 @@ export function fillPath(template: string, args: Record<string, unknown>): strin
     if (value === undefined || value === null || value === "") {
       throw new Error(`Missing or empty path parameter "${name}" for path template "${template}"`);
     }
-    return encodeURIComponent(String(value));
+    const segment = encodeURIComponent(String(value));
+    // encodeURIComponent leaves "." and ".." as they are, and URL parsing then
+    // resolves them as dot segments: "." leaves `/traces/` (the same wrong
+    // resource as an empty value) and ".." climbs to the parent route.
+    // Percent-encoding them would not help, since "%2e" is a dot segment too.
+    if (segment === "." || segment === "..") {
+      throw new Error(
+        `Path parameter "${name}" cannot be "${segment}" for path template "${template}"`,
+      );
+    }
+    return segment;
   });
 }
 
