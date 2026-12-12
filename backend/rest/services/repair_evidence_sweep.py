@@ -52,8 +52,9 @@ logger = logging.getLogger(__name__)
 
 # Attempts per expiry batch; batches repeat until nothing is due or time runs out.
 EXPIRE_BATCH = 500
-# Keys checked against the database at once in the orphan pass.
-ORPHAN_BATCH = 1_000
+# Keys checked against the database at once in the orphan pass. The time budget is
+# read between batches, so a batch is small enough to finish soon after it runs out.
+ORPHAN_BATCH = 250
 # Keys the orphan pass lists per sweep; the next sweep resumes after the last one.
 MAX_LISTED_KEYS = 200_000
 # Seconds each pass may run, inside the detector service's 5-minute request timeout.
@@ -70,7 +71,7 @@ class SweepStore(Protocol):
 
     def live_attempts(self, pairs: list[tuple[str, str]]) -> set[tuple[str, str]]: ...
 
-    def mark_receipts_expired(self, attempt_ids: list[str], now: datetime) -> int: ...
+    def mark_receipts_expired(self, pairs: list[tuple[str, str]], now: datetime) -> int: ...
 
 
 class SweepObjects(Protocol):
@@ -173,7 +174,7 @@ def _settle(
     if not batch:
         return
     live = store.live_attempts(list(batch))
-    emptied: list[str] = []
+    emptied: list[tuple[str, str]] = []
     for pair in batch:
         if pair in live:
             continue
@@ -188,7 +189,7 @@ def _settle(
                     continue
             report.orphan_objects += 1
         if report.failed_objects == failed:
-            emptied.append(pair[1])
+            emptied.append(pair)
     if emptied and not report.dry_run:
         # An attempt still on record (its evidence expired, or its project is
         # soft-deleted) has had its objects removed: its receipts say so too.
