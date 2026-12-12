@@ -215,6 +215,16 @@ make prod-lite
 
 > 没有看到你使用的框架或模型厂商？欢迎[提交集成请求](https://github.com/traceroot-ai/traceroot/issues)。
 
+## MCP Server
+
+traceroot 提供 [Model Context Protocol](https://modelcontextprotocol.io)（MCP）server，Claude、Cursor 等助手可以在对话中读取你的 traceroot 数据。源码在 [`frontend/mcp`](frontend/mcp)。
+
+- **工具：** 共 25 个，可以列出和读取 trace、会话、finding、detector、告警、看板和数据集，按 id 读取单个评测运行，对单个项目执行只读 SQL，以及向 traceroot 团队发送反馈。你的项目数据只读。
+- **托管版：** 连接 `https://mcp.traceroot.ai/mcp`（Streamable HTTP），用 OAuth 登录并选择允许助手读取的项目，无需 API key。
+- **自托管：** 用 [`docker/Dockerfile.mcp`](docker/Dockerfile.mcp) 构建，和你的 traceroot 实例一起运行。
+
+客户端配置见 [MCP server 指南](https://traceroot.ai/docs/mcp/get-started)。
+
 ## 安全与隐私
 
 我们高度重视用户的数据安全与隐私。详情请见我们的[安全与隐私](SECURITY.md)文档。
