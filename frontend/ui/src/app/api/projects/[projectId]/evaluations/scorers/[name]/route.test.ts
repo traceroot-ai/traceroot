@@ -113,6 +113,20 @@ it("counts family errors and tolerates scores with no linked result", async () =
   expect(b.usage.runCount).toBe(1);
 });
 
+it("counts only observed values across the family's versions", async () => {
+  prismaMock.score.findMany.mockResolvedValue([
+    scoreRow({ numericValue: 0 }),
+    scoreRow({ scorerVersion: "v2", numericValue: null, passed: null }),
+    scoreRow({ scorerVersion: "v2", numericValue: null, error: "", passed: null }),
+  ]);
+  const b = await detail(await GET({} as never, params()));
+  expect(b.usage).toMatchObject({ scoreCount: 1, errorCount: 1 });
+  expect(b.versions).toMatchObject([
+    { version: "v1", scoreCount: 1, errorCount: 0 },
+    { version: "v2", scoreCount: 0, errorCount: 1 },
+  ]);
+});
+
 it("narrows the score read to this scorer name and keeps manifests project-wide", async () => {
   prismaMock.score.findMany.mockResolvedValue([scoreRow()]);
   await GET({} as never, params());

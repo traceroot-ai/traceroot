@@ -67,6 +67,24 @@ describe("aggregateScorers", () => {
     expect(r.numeric).toBeNull();
   });
 
+  it("counts explicit values, empty rows and errored attempts separately", () => {
+    const identity = { scorerName: "judge", scorerVersion: "v1" };
+    const [row] = aggregateScorers(
+      [
+        score(identity),
+        score({ ...identity, numericValue: 0 }),
+        score({ ...identity, boolValue: false }),
+        score({ ...identity, stringValue: "" }),
+        score({ ...identity, error: "", numericValue: 1 }),
+      ],
+      [],
+    );
+    expect(row.scoreCount).toBe(3);
+    expect(row.errorCount).toBe(1);
+    expect(row.errorRate).toBe(1 / 5);
+    expect(row.numeric?.mean).toBe(0);
+  });
+
   it("handles a project's worth of numeric scores without a stack overflow", () => {
     // Regression for the Math.min(...nums)/Math.max(...nums) spread, which blows
     // the engine's argument limit well before this many scores for one scorer.
