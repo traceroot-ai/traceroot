@@ -1,0 +1,242 @@
+---
+title: Migrate LLM tracing from PostHog to traceroot
+sidebarTitle: From PostHog
+description: Move agent tracing from PostHog LLM analytics to traceroot, run both while you compare, and copy datasets, while PostHog keeps your product analytics.
+---
+
+This guide moves the LLM tracing part of an application that uses the PostHog Python SDK to traceroot. Product analytics, feature flags and the rest of your PostHog setup don't change. Only the calls that capture AI events move.
+
+Events you already sent to PostHog stay there. traceroot has no import for them, so your traceroot project starts with the traces your application sends after the switch.
+
+## Concept mapping
+
+| PostHog LLM analytics | traceroot | Notes |
+|-----------------------|-----------|-------|
+| Project | [Project](/getting-started/concepts) | A traceroot API key belongs to one project, so the key decides where traces go. |
+| Trace (`$ai_trace_id`) | Trace | One request or agent run, with all of its spans. |
+| Generation and span events (`$ai_generation`, `$ai_span`) | Span | Model calls from an instrumented client become `llm` spans. `@observe` adds `agent`, `tool` or `span` spans for your own functions. |
+| Session (`$ai_session_id`) | [Session](/tracing/sessions) | Set `session_id` to group the traces of one conversation. |
+| `distinct_id` | [User](/tracing/users) | Set `user_id`. |
+| Dataset and items | [Dataset](/evals/datasets) and cases | `expected_output` becomes `expected`. Each `push()` publishes an immutable version. |
+| Offline experiment | Evaluation run | `evaluate()` runs your task over each case as its own trace, scores it, and reports the run. |
+| Scorer | [Scorer](/evals/scorers) | A function of `input`, `output`, `expected` and `metadata`, or an LLM-as-a-judge scorer. |
+| Evaluations on captured AI events | [Detector](/detectors/introduction) | A detector's model reads incoming traces and answers yes or no. Findings of the same problem group into a [signal](/signals/introduction). |
+
+## Swap the SDK
+
+Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
+
+```bash
+export TRACEROOT_API_KEY="your-api-key"
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin, e.g. http://localhost:8000
+```
+
+### Before: PostHog
+
+The PostHog OpenAI wrapper captures each call as an event, with the user and trace passed on every request:
+
+```python
+from posthog import Posthog
+from posthog.ai.openai import OpenAI
+
+posthog = Posthog("<project-api-key>", host="https://us.i.posthog.com")
+client = OpenAI(posthog_client=posthog)
+
+def answer_question(question: str, user_id: str, trace_id: str) -> str:
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": question}],
+        posthog_distinct_id=user_id,
+        posthog_trace_id=trace_id,
+    )
+    return response.choices[0].message.content
+```
+
+### After: traceroot
+
+The client goes back to the plain `openai` package, and the per-call `posthog_*` arguments go away. `initialize()` instruments the OpenAI client, `@observe` gives the request its own span with the model call nested inside, and `using_attributes` sets the user and session for everything in the block. The trace id comes from OpenTelemetry, so you no longer pass one.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration, observe, using_attributes
+
+    client = OpenAI()
+
+    @observe(name="answer_question", type="agent")
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+
+    if __name__ == "__main__":
+        traceroot.initialize(integrations=[Integration.OPENAI])
+        with using_attributes(user_id="user-42", session_id="chat-abc-123"):
+            answer_question("What is OpenTelemetry?")
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { TraceRoot, observe, usingAttributes } from "@traceroot-ai/traceroot";
+
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });
+    const client = new OpenAI();
+
+    async function answerQuestion(question: string) {
+      return observe({ name: "answer_question", type: "agent" }, async () => {
+        const response = await client.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: question }],
+        });
+        return response.choices[0].message.content;
+      });
+    }
+
+    await usingAttributes({ userId: "user-42", sessionId: "chat-abc-123" }, async () => {
+      await answerQuestion("What is OpenTelemetry?");
+    });
+    ```
+  </Tab>
+</Tabs>
+
+Tool calls, retrieval steps and background jobs that ran outside a model call can each get their own `@observe` span, so they appear in the same trace as the model calls around them. For work that continues in another process, see [Python SDK](/tracing/python-sdk#sdk-utilities-and-context) for reading the current trace id.
+
+## Run both during the transition
+
+Both setups below keep PostHog capturing while traceroot receives the same calls. Your `posthog.capture(...)` calls for product events are untouched in either case.
+
+<Tabs>
+  <Tab title="PostHog OpenAI wrapper">
+    The PostHog wrapper sends events through the PostHog client, and traceroot sends spans over OpenTelemetry, so they don't interfere. The wrapper's `OpenAI` class subclasses `openai.OpenAI`, so `Integration.OPENAI` records calls made through it too. Keep the wrapper and add `traceroot.initialize(...)` at startup:
+
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.OPENAI])
+    ```
+
+    When the traceroot traces have what you need, switch the import back to `from openai import OpenAI` and drop the `posthog_*` arguments.
+  </Tab>
+  <Tab title="PostHog span processor">
+    If you send OpenTelemetry spans to PostHog with `PostHogSpanProcessor`, set up that provider first and call `traceroot.initialize()` after it. The traceroot Python SDK adds its span processor to the tracer provider that is already installed, so one set of spans reaches both backends:
+
+    ```python
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from posthog.ai.otel import PostHogSpanProcessor
+
+    import traceroot
+
+    provider = TracerProvider()
+    provider.add_span_processor(PostHogSpanProcessor(api_key="<project-api-key>"))
+    trace.set_tracer_provider(provider)
+
+    traceroot.initialize()  # joins the provider above
+    ```
+
+    Keep your existing instrumentors and leave `integrations` empty, so each model call is recorded once. traceroot reads the `gen_ai.*` attributes those instrumentors set. PostHog's processor forwards only AI spans, while traceroot receives every span on the provider, including your `@observe` spans.
+  </Tab>
+</Tabs>
+
+In TypeScript, call `TraceRoot.initialize()` before any other OpenTelemetry SDK registers a tracer provider. If another provider registered first, traceroot logs an error at startup.
+
+## Move datasets
+
+Read the dataset with the PostHog SDK's `OfflineEvaluations` client, add its items to a traceroot `Dataset`, and publish it. The key needs dataset read access in PostHog. Passing the PostHog item id as the case `id` means re-running the script updates the same cases instead of adding new ones.
+
+```python
+from posthog.ai.evaluations import OfflineEvaluations
+from traceroot import Dataset
+from traceroot.eval import PlatformDatasetSync
+
+ds = Dataset("Support golden set", key="support-golden-set")
+
+with OfflineEvaluations(project_id=12345, secret_key="<secret-api-key>") as posthog_evals:
+    snapshot = posthog_evals.datasets.snapshot("<dataset-id>")
+    for item in snapshot.iter_items():
+        ds.add(
+            item.input,
+            expected=item.expected_output,
+            metadata=item.metadata or None,
+            id=item.id,
+        )
+
+ds.save("support-golden-set.jsonl")  # a reviewable copy for your repository
+push = ds.push(PlatformDatasetSync(), on_existing=lambda info: True)
+print(push.status, push.version_number)
+```
+
+A snapshot reads the dataset's active items at one revision. PostHog items can point at the event they came from. Those ids refer to PostHog events, so the script doesn't carry them over. Check the published dataset with the CLI:
+
+```bash
+traceroot datasets list --name "Support golden set"
+traceroot datasets versions list <dataset-id>
+```
+
+Then run your agent against it:
+
+```python
+from traceroot import Dataset, evaluate
+
+ds = Dataset.load("support-golden-set.jsonl")
+
+def task(input):
+    return answer_question(input["question"])
+
+def matches_expected(input, output, expected=None):
+    return expected is not None and output == expected
+
+result = evaluate(
+    name="support-golden-set",
+    dataset=ds,
+    task=task,
+    scorers=[matches_expected],
+    candidate_version="gpt-4o-mini",
+)
+print(result.summary())
+```
+
+`evaluate()` runs the task and the scorers itself and reports each case as a trace, so you don't upload results separately.
+
+## What's different
+
+- **Traces are span trees.** Each trace is built from OpenTelemetry spans with parent and child links, so a tool call or retrieval step sits under the agent step that made it. See [Timeline](/tracing/timeline).
+- **Production checks are detectors.** A detector's model reads each sampled trace and records a finding when the problem is present. traceroot groups findings into signals and can run [root cause analysis](/detectors/introduction#root-cause-analysis) on them.
+- **Datasets are authored in code.** You build, save and diff a dataset in your repository, and `push()` or `evaluate()` publishes an immutable version.
+- **Traces are readable from your terminal and coding agent.** Use the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started).
+
+For a feature-level comparison, see [traceroot vs. PostHog](https://traceroot.ai/blog/posthog-ai-observability-alternatives). For plan limits, see [pricing](https://traceroot.ai/pricing).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can I keep PostHog for product analytics?">
+    Yes. This migration only touches the calls that capture AI events, such as the PostHog OpenAI wrapper or the PostHog span processor. Your `posthog.capture()` calls, feature flags and other PostHog features keep working as before. To connect a user's product events with their agent traces, use the same identifier as the PostHog `distinct_id` and the traceroot `user_id`, then filter traces by that user in traceroot.
+  </Accordion>
+  <Accordion title="Can I import my existing PostHog AI events into traceroot?">
+    No. traceroot has no import for events recorded by another tool, so historical AI events stay in PostHog. Your traceroot project starts with the traces your application sends after you add the traceroot SDK. Run both setups side by side during the transition if you want an overlap period, then remove the PostHog AI capture.
+  </Accordion>
+  <Accordion title="Do I still need to pass a trace id to every model call?">
+    No. traceroot builds traces from OpenTelemetry context, so every span created inside an `@observe` function, including instrumented model calls, joins the same trace automatically. You pass `session_id` and `user_id` once with `using_attributes`. To read the current trace id, for example to log it or hand it to another service, call `get_current_trace_id()`.
+  </Accordion>
+</AccordionGroup>
