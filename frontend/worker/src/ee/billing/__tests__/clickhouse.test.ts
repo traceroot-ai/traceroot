@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getWorkspaceUsageDetails } from "../clickhouse.js";
+import { getUsageLogCounts, getUsageLogRepeats, getWorkspaceUsageDetails } from "../clickhouse.js";
 
 // getWorkspaceUsageDetails talks to the internal REST API over fetch; stub the
 // transport to pin the request contract (path, query, auth header) and the
@@ -66,5 +66,85 @@ describe("getWorkspaceUsageDetails", () => {
     const usage = await getWorkspaceUsageDetails({ projectIds: ["p1"], ...WINDOW });
 
     expect(usage.detectorRuns).toBe(0);
+  });
+
+  it("aborts the request after timeoutMs when given one, and never otherwise", async () => {
+    const fetchMock = stubFetch({ traces: 0, spans: 0, by_source: {} });
+
+    await getWorkspaceUsageDetails({ projectIds: ["p1"], ...WINDOW });
+    await getWorkspaceUsageDetails({ projectIds: ["p1"], ...WINDOW, timeoutMs: 1000 });
+
+    const signals = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
+      ([, init]) => init.signal,
+    );
+    expect(signals[0]).toBeUndefined();
+    expect(signals[1]).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("getUsageLogCounts", () => {
+  const HOUR = {
+    start: new Date("2026-12-03T10:00:00Z"),
+    end: new Date("2026-12-03T11:00:00Z"),
+  };
+
+  it("requests /usage/log for the window and maps the counts", async () => {
+    const fetchMock = stubFetch({
+      counts: [{ project_id: "p1", source: "user", traces: 2, spans: 5 }],
+    });
+
+    const result = await getUsageLogCounts({ ...HOUR, timeoutMs: 1000 });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe("/api/v1/internal/usage/log");
+    expect(parsed.searchParams.get("start")).toBe("2026-12-03T10:00:00.000Z");
+    expect(parsed.searchParams.get("end")).toBe("2026-12-03T11:00:00.000Z");
+    expect([...parsed.searchParams.keys()]).toEqual(["start", "end"]);
+    expect(init.headers).toMatchObject({ "X-Internal-Secret": expect.any(String) });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(result).toEqual({
+      counts: [{ projectId: "p1", source: "user", traces: 2, spans: 5 }],
+    });
+  });
+
+  it("throws on an error status, so the ledger never mistakes a failure for no usage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 404, text: async () => "Not Found" })),
+    );
+
+    await expect(getUsageLogCounts(HOUR)).rejects.toThrow("Backend API error: 404");
+  });
+});
+
+describe("getUsageLogRepeats", () => {
+  const DAY = {
+    start: new Date("2026-12-02T00:00:00Z"),
+    end: new Date("2026-12-03T00:00:00Z"),
+  };
+
+  it("requests /usage/log/repeats for the window and maps the repeats", async () => {
+    const fetchMock = stubFetch({ repeats: [{ project_id: "p1", traces: 1, spans: 3 }] });
+
+    const result = await getUsageLogRepeats({ ...DAY, timeoutMs: 1000 });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe("/api/v1/internal/usage/log/repeats");
+    expect(parsed.searchParams.get("start")).toBe("2026-12-02T00:00:00.000Z");
+    expect(parsed.searchParams.get("end")).toBe("2026-12-03T00:00:00.000Z");
+    expect(init.headers).toMatchObject({ "X-Internal-Secret": expect.any(String) });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(result).toEqual([{ projectId: "p1", traces: 1, spans: 3 }]);
+  });
+
+  it("throws on an error status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 400, text: async () => "on the hour" })),
+    );
+
+    await expect(getUsageLogRepeats(DAY)).rejects.toThrow("Backend API error: 400");
   });
 });
