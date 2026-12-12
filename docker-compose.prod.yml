@@ -504,6 +504,8 @@ services:
     depends_on:
       preflight:
         condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
       migrate-clickhouse:
         condition: service_completed_successfully
       redis:
