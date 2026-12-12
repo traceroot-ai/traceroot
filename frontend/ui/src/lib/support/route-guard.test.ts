@@ -126,6 +126,16 @@ describe("support policy", () => {
       );
     }
   });
+  it.each(["support", "admin"])("denies repair writes, not reads, to %s staff", (role) => {
+    for (const path of [
+      "/api/projects/p/repair-attempts",
+      "/api/projects/p/repair-attempts/prepare",
+      "/api/projects/p/repair-attempts/a1/cancel",
+    ]) {
+      expect(impersonationDenial(path, "POST", role)).toMatch(/members themselves/);
+    }
+    expect(impersonationDenial("/api/projects/p/repair-attempts/a1", "GET", role)).toBeNull();
+  });
   it("leaves other project routes readable while impersonating", () => {
     expect(impersonationDenial("/api/workspaces/w/projects/p", "GET", "support")).toBeNull();
     expect(

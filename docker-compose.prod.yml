@@ -345,6 +345,10 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
       # --- Loops (off unless "true") ---
       LOOPS_ENABLED: ${LOOPS_ENABLED:-false}
+      # --- Repairs (off unless "true", and then only for the listed projects) ---
+      # Set the same two values on the detector and agent services.
+      REPAIR_ATTEMPTS_ENABLED: ${REPAIR_ATTEMPTS_ENABLED:-false}
+      REPAIR_ATTEMPTS_PROJECT_IDS: ${REPAIR_ATTEMPTS_PROJECT_IDS:-}
       # --- Billing ---
       ENABLE_BILLING: ${ENABLE_BILLING:-true}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
@@ -618,6 +622,15 @@ services:
       # trace_ttl_days, whichever is first) or of a deleted project. On unless
       # "false": evidence must expire whether or not repairs are enabled.
       REPAIR_EVIDENCE_SCHEDULER_ENABLED: ${REPAIR_EVIDENCE_SCHEDULER_ENABLED:-true}
+      # --- Repair reproductions ---
+      # The worker that runs repair reproductions through the agent service, off
+      # unless "true" and then only for the listed projects. Its dispatch tick
+      # always runs, so a reproduction cut off by switching repairs off still ends.
+      REPAIR_ATTEMPTS_ENABLED: ${REPAIR_ATTEMPTS_ENABLED:-false}
+      REPAIR_ATTEMPTS_PROJECT_IDS: ${REPAIR_ATTEMPTS_PROJECT_IDS:-}
+      REPAIR_DISPATCH_CRON: ${REPAIR_DISPATCH_CRON:-*/15 * * * * *}
+      REPAIR_REPRODUCE_TIMEOUT_MS: ${REPAIR_REPRODUCE_TIMEOUT_MS:-1200000}
+      REPAIR_REPRODUCE_CONCURRENCY: ${REPAIR_REPRODUCE_CONCURRENCY:-2}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -662,6 +675,12 @@ services:
       SANDBOX_RECLAIM_ON_START: ${SANDBOX_RECLAIM_ON_START:-true}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
       SMOL_CLOUD_TOKEN: ${SMOL_CLOUD_TOKEN:-}
+      # --- Repairs (off unless "true", and then only for the listed projects) ---
+      # Self-hosted repairs are not supported yet: this switch alone does not let a
+      # repair run in the Docker sandbox above, which the agent refuses for real
+      # repair attempts.
+      REPAIR_ATTEMPTS_ENABLED: ${REPAIR_ATTEMPTS_ENABLED:-false}
+      REPAIR_ATTEMPTS_PROJECT_IDS: ${REPAIR_ATTEMPTS_PROJECT_IDS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

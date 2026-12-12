@@ -1,0 +1,163 @@
+/**
+ * The dispatch tick: a pending attempt is enqueued under one job id until a worker
+ * claims it (so a lost enqueue only delays it), stale or disabled attempts are
+ * blocked, and a reproduction whose worker died is interrupted once its lease runs
+ * out.
+ */
+import { beforeEach, describe, expect, it } from "vitest";
+import type { JobsOptions } from "bullmq";
+import { runRepairDispatchTick, type DispatchDeps } from "../dispatch.js";
+import type { RepairReproduceJob } from "../../queues/repair-reproduce-queue.js";
+import { repairReproduceJobId } from "../../queues/repair-reproduce-queue.js";
+import { FakeStore } from "./fake-store.js";
+
+const ENV = { REPAIR_ATTEMPTS_ENABLED: "true", REPAIR_ATTEMPTS_PROJECT_IDS: "proj_1" };
+
+/** A queue that, like BullMQ, keeps one job per id until the job is removed. */
+class FakeQueue {
+  readonly jobs = new Map<string, RepairReproduceJob>();
+  adds = 0;
+  failNext = false;
+  async add(_name: string, data: RepairReproduceJob, opts: JobsOptions) {
+    this.adds += 1;
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error("Redis connection lost");
+    }
+    if (!this.jobs.has(opts.jobId!)) this.jobs.set(opts.jobId!, data);
+    expect(opts).toMatchObject({ attempts: 1, removeOnComplete: true, removeOnFail: true });
+  }
+}
+
+let store: FakeStore;
+let queue: FakeQueue;
+
+function deps(env: Record<string, string> = ENV): DispatchDeps {
+  return {
+    db: store.db as never,
+    queue: () => queue,
+    env,
+    listExpired: store.listExpired as never,
+    interrupt: store.interrupt as never,
+    transition: store.transition as never,
+  };
+}
+
+beforeEach(() => {
+  store = new FakeStore();
+  queue = new FakeQueue();
+});
+
+describe("the repair dispatch tick", () => {
+  it("enqueues a pending attempt once per job id, however many ticks see it", async () => {
+    store.add();
+    await runRepairDispatchTick(store.now, deps());
+    await runRepairDispatchTick(store.now, deps());
+    expect([...queue.jobs.keys()]).toEqual([repairReproduceJobId("att_1")]);
+    expect(queue.jobs.get(repairReproduceJobId("att_1"))).toEqual({
+      attemptId: "att_1",
+      projectId: "proj_1",
+    });
+  });
+
+  it("recovers a lost enqueue on the next tick", async () => {
+    store.add();
+    queue.failNext = true;
+    const first = await runRepairDispatchTick(store.now, deps());
+    expect(first.enqueued).toBe(0);
+    expect(queue.jobs.size).toBe(0);
+    const second = await runRepairDispatchTick(store.now, deps());
+    expect(second.enqueued).toBe(1);
+    expect(queue.jobs.size).toBe(1);
+  });
+
+  it("stops enqueueing once a worker claimed the attempt", async () => {
+    store.add();
+    await store.claim(null, {
+      projectId: "proj_1",
+      attemptId: "att_1",
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "w",
+      ttlMs: 60_000,
+    });
+    expect((await runRepairDispatchTick(store.now, deps())).enqueued).toBe(0);
+  });
+
+  it("blocks pending attempts of projects that left the rollout, and stale ones", async () => {
+    store.add({ id: "att_off", projectId: "proj_off" });
+    store.add({ id: "att_old", createTime: new Date(store.now.getTime() - 31 * 60_000) });
+    store.add({ id: "att_ok" });
+    const result = await runRepairDispatchTick(store.now, deps());
+    expect(result).toMatchObject({ enqueued: 1, blocked: 2 });
+    expect(store.get("att_off")).toMatchObject({
+      state: "blocked",
+      stateReason: "repairs_disabled",
+    });
+    expect(store.get("att_old")).toMatchObject({
+      state: "blocked",
+      stateReason: "dispatch_expired",
+    });
+    expect(store.get("att_ok").state).toBe("pending");
+  });
+
+  it("interrupts a reproduction whose worker died once its lease runs out", async () => {
+    store.add();
+    await store.claim(null, {
+      projectId: "proj_1",
+      attemptId: "att_1",
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "dead-worker",
+      ttlMs: 60_000,
+    });
+    // Still within its lease: left alone.
+    expect((await runRepairDispatchTick(store.now, deps())).interrupted).toBe(0);
+    expect(store.get().state).toBe("reproducing");
+    // Past it: interrupted, and a late answer from the dead worker cannot apply.
+    const later = new Date(store.now.getTime() + 61_000);
+    expect((await runRepairDispatchTick(later, deps())).interrupted).toBe(1);
+    expect(store.get()).toMatchObject({ state: "interrupted", stateReason: "lease_expired" });
+    const late = await store.transition(null, {
+      projectId: "proj_1",
+      attemptId: "att_1",
+      expectedRowVersion: 1,
+      to: "reproduced",
+      leaseOwner: "dead-worker",
+    });
+    expect(late.ok).toBe(false);
+  });
+
+  it("with repairs switched off, still ends expired leases and pending attempts, and opens no queue", async () => {
+    store.add({ id: "att_running" });
+    await store.claim(null, {
+      projectId: "proj_1",
+      attemptId: "att_running",
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "worker-before-rollback",
+      ttlMs: 60_000,
+    });
+    store.add({ id: "att_pending" });
+    let opened = 0;
+    const off: DispatchDeps = {
+      ...deps({}),
+      queue: () => {
+        opened += 1;
+        return queue as never;
+      },
+    };
+    const later = new Date(store.now.getTime() + 61_000);
+    expect(await runRepairDispatchTick(later, off)).toEqual({
+      enqueued: 0,
+      blocked: 1,
+      interrupted: 1,
+    });
+    expect(store.get("att_running")).toMatchObject({ state: "interrupted" });
+    expect(store.get("att_pending")).toMatchObject({
+      state: "blocked",
+      stateReason: "repairs_disabled",
+    });
+    expect(opened).toBe(0);
+  });
+});
