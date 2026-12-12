@@ -367,3 +367,109 @@ def test_a_whole_number_threshold_written_as_a_float_is_a_whole_number():
     assert threshold["ours"] == 200_000
     assert isinstance(threshold["ours"], int)
     assert find_row_problems([gpt(272_000.0)]) == []
+
+
+# Bedrock lists claude-r, which LiteLLM bills at twice its rates above 200K prompt
+# tokens. claude-a's pattern matches its Bedrock ID too, and sorts first, so it prices it.
+HOSTED = "us.anthropic.claude-r"
+HOSTED_LITELLM = {
+    "claude-r": ll_entry(
+        "anthropic",
+        input_cost_per_token_above_200k_tokens=2e-6,
+        output_cost_per_token_above_200k_tokens=4e-6,
+        cache_read_input_token_cost_above_200k_tokens=2e-7,
+    ),
+    "claude-a": ll_entry("anthropic"),
+    HOSTED: ll_entry("bedrock_converse"),
+}
+
+
+def claude(name, names, threshold=None, **prices):
+    """A row at 1.00 in, 2.00 out and 0.10 cache read for the model names its pattern
+    takes, bare or on Bedrock; with a threshold, with a longContext at prices."""
+    found = row(name, "anthropic", pattern=rf"(?i)^((us\.)?anthropic\.)?claude-({names})$")
+    if threshold is None:
+        return found
+    return {**found, "longContext": {"thresholdTokens": threshold, "prices": prices}}
+
+
+LONG = {"input": 2e-6, "output": 4e-6, "cacheRead": 2e-7}
+
+
+def misses(report):
+    """Whether report lists HOSTED as priced by the wrong row, and as an overlap."""
+    return (
+        [(i["model"], i["row"], i["priced_as"]) for i in report["unpriced_ids"]],
+        [(i["model"], i["rows"]) for i in report["overlaps"]],
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "missed"),
+    [
+        (claude("claude-a", "a|r"), True),
+        (claude("claude-a", "a|r", 200_000, **LONG), False),
+        (claude("claude-a", "a|r", 300_000, **LONG), True),
+        (claude("claude-a", "a|r", 200_000, **{**LONG, "output": 5e-6}), True),
+    ],
+    ids=["no-card", "same-card", "other-threshold", "other-rate"],
+)
+def test_an_id_another_row_bills_differently_above_the_threshold_is_not_priced_by_its_row(
+    other, missed
+):
+    # The two rows' own rates are the same, so only their long contexts can differ.
+    report = report_for(
+        [other, claude("claude-r", "r", 200_000, **LONG)], HOSTED_LITELLM, md_catalog()
+    )
+
+    assert misses(report) == (
+        ([(HOSTED, "claude-r", "claude-a")], [(HOSTED, ["claude-a", "claude-r"])])
+        if missed
+        else ([], [])
+    )
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        # A long rate left out bills the row's own.
+        ({"input": 2e-6, "output": 4e-6}, {**LONG, "cacheRead": 1e-7}),
+        # A null long rate is one left out.
+        ({**LONG, "cacheWrite": None}, LONG),
+    ],
+)
+def test_long_contexts_that_bill_the_same_are_the_same(left, right):
+    rows = [claude("claude-a", "a|r", 200_000, **left), claude("claude-r", "r", 200_000, **right)]
+
+    assert misses(report_for(rows, HOSTED_LITELLM, md_catalog())) == ([], [])
+
+
+def test_a_long_context_that_changes_no_rate_is_the_same_as_none():
+    own = {"input": 1e-6, "output": 2e-6}
+    rows = [claude("claude-a", "a|r"), claude("claude-r", "r", 200_000, **own)]
+
+    assert misses(report_for(rows, HOSTED_LITELLM, md_catalog())) == ([], [])
+
+
+@pytest.mark.parametrize(("times", "missed"), [(1, True), (1.1, False)])
+def test_long_rates_are_compared_times_the_regional_premium(times, missed):
+    # claude-a's own rates are claude-r's times its premium, so the two bill HOSTED the
+    # same below the threshold, and above it only when claude-a's long rates are too.
+    scaled = {field: rate * times for field, rate in LONG.items()}
+    dear = claude("claude-a", "a|r", 200_000, **scaled)
+    dear["prices"] = {
+        field: rate if rate is None else rate * 1.1 for field, rate in dear["prices"].items()
+    }
+    regional = {**claude("claude-r", "r", 200_000, **LONG), "regionalPremium": 1.1}
+
+    wrong, _ = misses(report_for([dear, regional], HOSTED_LITELLM, md_catalog()))
+    assert wrong == ([(HOSTED, "claude-r", "claude-a")] if missed else [])
+
+
+def test_baseline_counts_an_id_a_new_long_context_leaves_behind():
+    before = [claude("claude-a", "a|r"), claude("claude-r", "r")]
+    after = [before[0], claude("claude-r", "r", 200_000, **LONG)]
+    found = compare(before, after, HOSTED_LITELLM, md_catalog())
+
+    assert found["fixes"] == ["claude-r long-context rate"]
+    assert any(add.startswith(HOSTED) for add in found["adds"])

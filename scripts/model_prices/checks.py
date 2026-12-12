@@ -155,6 +155,26 @@ def long_context(row: dict) -> dict | None:
     }
 
 
+def long_billed_rates(row: dict, card: dict) -> dict[str, float]:
+    """The rates production bills at above the threshold of card, row's longContext. A
+    long rate the card leaves out bills the row's own."""
+    long = {field: rate for field, rate in card["prices"].items() if rate is not None}
+    return billed_rates({**row["prices"], **long})
+
+
+def billing_for(row: dict, model_id: str) -> tuple[float, ...]:
+    """Everything that decides what production bills model_id when row prices it, to
+    compare with another row's: the rates billed_for gives, then the threshold and rates
+    of the row's longContext when it changes any of them."""
+    short = tuple(billed_for(row, model_id).values())
+    card = long_context(row)
+    if card is None or card["thresholdTokens"] is None:
+        return short
+    premium = regional_premium(row, model_id) or 1
+    long = tuple(rate * premium for rate in long_billed_rates(row, card).values())
+    return short if long == short else (*short, card["thresholdTokens"], *long)
+
+
 def differs(ours: float, theirs: float, tolerance: float = TOLERANCE) -> bool:
     """True when two rates differ by more than tolerance, relative to the larger."""
     return abs(ours - theirs) > tolerance * max(abs(ours), abs(theirs))
@@ -337,15 +357,15 @@ def find_unpriced_ids(
     another row billed at different rates matches, so they get the wrong price. A row named
     exactly a host ID prices it on purpose, so the ID counts as priced: mispriced_host_ids
     compares that row's rates with the host's. No catalog lists a [1m] ID, so a row named
-    one prices it right only at the model's own rates. Each row's rates for the ID are
-    compared as billed_for bills them."""
+    one prices it right only at the model's own rates. The two rows are compared on all
+    they bill the ID, long-context rates included (see billing_for)."""
     found = []
     checked = {model_id for model_id, _ in _live_hosted(hosted, today)}
     for model_id, source, row in _variant_ids(rows, catalogs, hosted, today):
         priced_by = lookup(rows, model_id)
         if model_id in checked and priced_by is not None and priced_by["modelName"] == model_id:
             continue
-        if priced_by is None or billed_for(priced_by, model_id) != billed_for(row, model_id):
+        if priced_by is None or billing_for(priced_by, model_id) != billing_for(row, model_id):
             found.append(
                 {
                     "model": model_id,
@@ -394,16 +414,16 @@ def mispriced_host_ids(
 def find_overlaps(
     rows: list[dict], catalogs: dict[str, dict], hosted: dict[str, dict], today: datetime
 ) -> list[dict]:
-    """Model IDs that two or more rows' patterns match at different rates, as billed_for
-    bills them, with no row named exactly that. The worker picks the first by modelName;
-    the UI picks by database order, so the two can disagree."""
+    """Model IDs that two or more rows' patterns match at different rates, long-context
+    ones included (see billing_for), with no row named exactly that. The worker picks the
+    first by modelName; the UI picks by database order, so the two can disagree."""
     names = {row["modelName"] for row in rows}
     candidates = {model for _, model in _live_text_models(catalogs, today)}
     candidates |= {model_id for model_id, _, _ in _variant_ids(rows, catalogs, hosted, today)}
     overlaps = []
     for model_id in sorted(candidates - names):
         matched = [row for row in _by_name(rows) if _matches(row, model_id)]
-        prices = {tuple(billed_for(row, model_id).values()) for row in matched}
+        prices = {billing_for(row, model_id) for row in matched}
         if len(matched) > 1 and len(prices) > 1:
             overlaps.append({"model": model_id, "rows": [row["modelName"] for row in matched]})
     return overlaps
@@ -551,9 +571,7 @@ def _flag_long_context(
                 "modelsdev": thresholds.get("modelsdev"),
             }
         )
-    # Above the threshold, a long rate the row leaves out bills the row's own.
-    long = {field: rate for field, rate in card["prices"].items() if rate is not None}
-    billed = billed_rates({**row["prices"], **long})
+    billed = long_billed_rates(row, card)
     found = {name: entry["long_rates"] for name, entry in listed.items() if entry["long_rates"]}
     return flags + [
         {
