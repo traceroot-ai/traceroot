@@ -6992,6 +6992,19 @@
             "minLength": 1,
             "title": "Query",
             "type": "string"
+          },
+          "start_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies",
+            "title": "Start After"
           }
         },
         "required": [
