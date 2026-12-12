@@ -259,7 +259,8 @@ export class SessionManager {
    * Like Mom's sessionManager.buildSessionContext() — loads persisted
    * messages from DB and converts them to AgentMessage format.
    *
-   * Human turns are restored verbatim; automatic RCA turns retain their data role.
+   * Restore turns by their recorded attribution. Legacy RCA rows were backfilled as
+   * executions even when the original speaker could no longer be determined.
    * Assistant turns are restored as plain
    * text messages with synthesized LLM metadata (zero usage, "stop") — enough
    * for the model to see what it previously said, which it cannot infer.
