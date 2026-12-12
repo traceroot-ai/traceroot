@@ -1156,7 +1156,6 @@ model EvaluationResult {
   // Set whenever the LLM metrics above are derived for this result. Separate from
   // `costDerivedAt` because a worker that predates the metrics still stamps that one
   // after writing cost alone; it never sets this, so the backfill can still find the row.
-  // Its partial index (`ix_eval_result_metrics_backfill`) lives in the migration.
   metricsDerivedAt DateTime? @map("metrics_derived_at") @db.Timestamp(6)
   createTime       DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime       DateTime  @updatedAt @map("update_time") @db.Timestamp(6)

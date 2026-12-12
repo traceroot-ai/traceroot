@@ -484,7 +484,7 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     a worker that does not derive them (``metrics_derived_at IS NULL``). That selection has
     no time window: the marker is stamped whatever the outcome, including for a trace whose
     spans are gone, so each pass shrinks the set by up to ``batch_size`` rows until it is
-    empty, backed by ``ix_eval_result_metrics_backfill``.
+    empty. No index backs it, so each pass scans the table once.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
@@ -519,8 +519,8 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
             )
             rows = list(cur.fetchall())
             # Results whose LLM metrics were never derived, of any age. A separate query so
-            # each selection stays on its own partial index and a backlog of one cannot
-            # take the other's batch.
+            # the one above stays on its partial index and a backlog of one cannot take the
+            # other's batch.
             cur.execute(
                 "SELECT project_id, trace_id FROM evaluation_results "
                 "WHERE metrics_derived_at IS NULL AND trace_id IS NOT NULL "
