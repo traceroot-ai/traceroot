@@ -287,8 +287,7 @@ def test_reasoning_tokens_do_not_change_cost():
 
 def test_cache_columns_are_stored_uncapped():
     """Cache is an additive bucket stored uncapped — even when it exceeds the
-    reported input. Net/exclusive emitters (e.g. claude-agent-sdk) report a small
-    input with large additive cache; the uncached input just floors to zero."""
+    reported input, as it does for net/exclusive emitters."""
     payload = _otel_payload(
         [
             _attr("llm.model_name", "claude-3-5-sonnet-20241022"),
@@ -326,7 +325,7 @@ def test_net_emitter_input_stored_as_reconstructed_gross():
     assert s["usage_details"]["cache_read_tokens"] == 29956
     assert s["usage_details"]["cache_write_tokens"] == 2560
     # input is the reconstructed gross (was understated at 2), reconciling with cache.
-    assert s["input_tokens"] == 29956 + 2560
+    assert s["input_tokens"] == 2 + 29956 + 2560
     assert s["total_tokens"] == s["input_tokens"] + 2342
 
 

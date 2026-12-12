@@ -2086,11 +2086,11 @@ class TestManualUsageAttribute:
 
         assert spans[0].get("cost") == pytest.approx(expected)
 
-    def test_manual_net_input_floors_uncached_and_prices_cache_in_full(self):
+    def test_manual_net_input_prices_uncached_and_cache_in_full(self):
         from unittest.mock import patch
 
-        # Anthropic-style NET report: input_tokens excludes cache. The uncached
-        # bucket floors to zero and the gross input reconstructs from the buckets.
+        # Anthropic-style NET report: input_tokens excludes cache, which is larger
+        # than it. The gross input reconstructs from the buckets.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2108,9 +2108,10 @@ class TestManualUsageAttribute:
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
 
         span = spans[0]
-        assert span["input_tokens"] == 950  # 0 uncached + 900 + 50
+        assert span["input_tokens"] == 952  # 2 uncached + 900 + 50
         expected = (
-            900 * MANUAL_USAGE_PRICES["cacheRead"]
+            2 * MANUAL_USAGE_PRICES["input"]
+            + 900 * MANUAL_USAGE_PRICES["cacheRead"]
             + 50 * MANUAL_USAGE_PRICES["cacheWrite"]
             + 204 * MANUAL_USAGE_PRICES["output"]
         )
@@ -2495,9 +2496,13 @@ class TestPiExtensionCacheWrite:
         )
         assert s["usage_details"]["cache_read_tokens"] == 0
         assert s["usage_details"]["cache_write_tokens"] == 3326
-        assert s["input_tokens"] == 3326  # gross = uncached(0, floored) + read + write
+        assert s["input_tokens"] == 3329  # gross = uncached 3 + read + write
         assert s["output_tokens"] == 224
-        expected = 3326 * self.PRICES["cacheWrite"] + 224 * self.PRICES["output"]
+        expected = (
+            3 * self.PRICES["input"]
+            + 3326 * self.PRICES["cacheWrite"]
+            + 224 * self.PRICES["output"]
+        )
         assert s["cost"] == pytest.approx(expected)
 
     def test_steady_state_read_and_write_both_stored(self):
@@ -2508,9 +2513,10 @@ class TestPiExtensionCacheWrite:
         )
         assert s["usage_details"]["cache_read_tokens"] == 3581
         assert s["usage_details"]["cache_write_tokens"] == 834
-        assert s["input_tokens"] == 4415
+        assert s["input_tokens"] == 4418
         expected = (
-            3581 * self.PRICES["cacheRead"]
+            3 * self.PRICES["input"]
+            + 3581 * self.PRICES["cacheRead"]
             + 834 * self.PRICES["cacheWrite"]
             + 27 * self.PRICES["output"]
         )

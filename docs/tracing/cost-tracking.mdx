@@ -179,9 +179,9 @@ Providers count prompt tokens in two ways. Gross input includes cached tokens, a
 | --- | --- | --- |
 | `false` | Includes cache | Input minus cache reads and cache writes; next to attribute counts, cache counts that are only in `traceroot.llm.usage` are not added if their reads and writes add up to more than the input |
 | `true` | Excludes cache | All of the input |
-| Not set | Read as including cache | Input minus cache reads and cache writes; next to attribute counts, cache counts that are only in `traceroot.llm.usage` are not added |
+| Not set | Read as including cache, unless cache reads and cache writes add up to more than the input | Input minus cache reads and cache writes. When those add up to more than the input: input minus cache reads, or all of the input if the cache reads alone are more than it. Next to attribute counts, cache counts that are only in `traceroot.llm.usage` are not added |
 
-Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, and the input is read as including cache.
+Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, as if the attribute were not set.
 
 Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
