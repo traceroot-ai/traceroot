@@ -185,10 +185,86 @@ Set it on the span, not as a key in the `usage` object. When the span has instru
 
 Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
-Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
+Set the attribute to `true` on spans from your own tracer, or from [another instrumentation library](#spans-from-an-instrumentation-library), whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.
 
 - In Python, when `update_current_span(usage=...)` is the span's only source of token counts, `input_tokens` must include cached tokens. When the span also has attribute counts, those are used for input and output, and an `input_tokens` you report is only compared with the attribute's count as sent, so report the same count or leave it out.
 - In TypeScript, pass `usage.input` without cached tokens and the cache counts in `cacheRead` and `cacheWrite`. The SDK adds them together before it writes `llm.token_count.prompt`. Other keys in a TypeScript `usage` object are not part of the prompt count.
+
+### Spans from an instrumentation library
+
+A library usually starts and ends its spans inside its own calls, so `update_current_span` and `updateCurrentSpan` can't reach them. Instead, add a span processor after `initialize()` that sets the attribute when a span from the library's instrumentation scope starts:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+
+    import traceroot
+
+    # Scope names of the libraries whose input count excludes cache
+    NET_INPUT_SCOPES = {"my-llm-library"}
+
+
+    class DeclareNetInput(SpanProcessor):
+        def on_start(self, span, parent_context=None):
+            scope = span.instrumentation_scope
+            if scope and scope.name in NET_INPUT_SCOPES:
+                span.set_attribute("traceroot.llm.usage.input_is_net", True)
+
+
+    traceroot.initialize()
+
+    provider = trace.get_tracer_provider()
+    # With tracing disabled, there is no SDK provider to add the processor to
+    if isinstance(provider, TracerProvider):
+        provider.add_span_processor(DeclareNetInput())
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @opentelemetry/api @opentelemetry/sdk-trace-base@^1.30.1
+    ```
+
+    ```typescript
+    import { trace, type ProxyTracerProvider } from '@opentelemetry/api';
+    import type { BasicTracerProvider, Span, SpanProcessor } from '@opentelemetry/sdk-trace-base';
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    // Scope names of the libraries whose input count excludes cache
+    const NET_INPUT_SCOPES = new Set(['my-llm-library']);
+
+    const declareNetInput: SpanProcessor = {
+      onStart(span: Span) {
+        if (NET_INPUT_SCOPES.has(span.instrumentationLibrary.name)) {
+          span.setAttribute('traceroot.llm.usage.input_is_net', true);
+        }
+      },
+      onEnd() {},
+      async forceFlush() {},
+      async shutdown() {},
+    };
+
+    TraceRoot.initialize();
+
+    const provider = (trace.getTracerProvider() as ProxyTracerProvider).getDelegate();
+    // With tracing disabled, this is a no-op provider without addSpanProcessor
+    if ('addSpanProcessor' in provider) {
+      (provider as BasicTracerProvider).addSpanProcessor(declareNetInput);
+    }
+    ```
+
+    This relies on two OpenTelemetry JS 1.x APIs, the major version the SDK uses: `addSpanProcessor` and `span.instrumentationLibrary`. OpenTelemetry JS 2.x removes `addSpanProcessor` and renames `instrumentationLibrary` to `instrumentationScope`.
+  </Tab>
+</Tabs>
+
+A library's scope name is the name it passes to OpenTelemetry's `get_tracer` in Python or `getTracer` in TypeScript. Search the library's source for that call, or print `span.instrumentation_scope.name` or `span.instrumentationLibrary.name` from the processor.
+
+Declare a scope only when its input count excludes cache for every model call, at the library and provider versions you use. A library can change its convention between versions, or between the provider packages it calls, and keep the same scope name. The Vercel AI SDK, for example, calls `getTracer('ai')` in both versions 5 and 6. Its input count excludes cache with `@ai-sdk/anthropic` 2.x, and includes it with `@ai-sdk/anthropic` 3.x and with `@ai-sdk/openai` 2.x. Declare `ai` only if all of your AI SDK calls go through `@ai-sdk/anthropic` 2.x.
+
+Don't set the attribute to `true` on every span, for example with `globalAttributes` in TypeScript. Spans whose input already includes cache, such as those whose input count comes from `update_current_span` or `updateCurrentSpan`, would have their cached tokens priced twice.
+
+The attribute must be on the span itself. A key in [metadata](/tracing/metadata), such as one passed to `update_current_span(metadata=...)` or `updateCurrentSpan({ metadata })`, has no effect.
 
 ### Spans from plain OpenTelemetry
 
