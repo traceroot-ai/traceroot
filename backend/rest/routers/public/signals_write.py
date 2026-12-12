@@ -33,10 +33,11 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import SignalStatusRequest, SignalStatusResponse, SignalStatusRow
 
-router = APIRouter(prefix="/public", tags=["Signals"])
+router = APIRouter(prefix="/public", tags=["Signals"], route_class=CappedBodyRoute)
 
 
 def _change_body(payload: SignalStatusRequest) -> dict[str, Any]:

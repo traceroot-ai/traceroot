@@ -34,6 +34,7 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateDashboardRequest,
@@ -58,7 +59,7 @@ from rest.schemas.public_write import (
 
 # Each route carries its resource's tag (not one router-wide tag), so the API
 # reference groups these writes with the reads of the same resource.
-router = APIRouter(prefix="/public")
+router = APIRouter(prefix="/public", route_class=CappedBodyRoute)
 
 
 def _detector_fields(detector: Any) -> dict[str, Any]:

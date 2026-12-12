@@ -28,6 +28,7 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateLoopRequest,
@@ -41,7 +42,7 @@ from rest.schemas.public_write import (
     UpdateLoopResponse,
 )
 
-router = APIRouter(prefix="/public", tags=["Loops"])
+router = APIRouter(prefix="/public", tags=["Loops"], route_class=CappedBodyRoute)
 
 
 def _schedule_body(schedule: LoopScheduleRequest) -> dict[str, Any]:

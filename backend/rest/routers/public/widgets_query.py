@@ -23,9 +23,10 @@ from rest.rate_limit import (
 )
 from rest.routers.dashboard_read_common import run_widget_query_page
 from rest.routers.public.deps import DualStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.dashboards import WidgetQueryRequest, WidgetQueryResponse
 
-router = APIRouter(prefix="/public/widgets", tags=["Widgets"])
+router = APIRouter(prefix="/public/widgets", tags=["Widgets"], route_class=CappedBodyRoute)
 
 
 @router.post("/query", response_model=WidgetQueryResponse, operation_id="run_widget_query")

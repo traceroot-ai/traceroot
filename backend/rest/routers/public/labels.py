@@ -15,9 +15,10 @@ from rest.rate_limit import (
 from rest.routers.labels_common import MAX_LABEL_LENGTH, require_label_target
 from rest.routers.public.account_write import _send_internal_write, _write_service_error
 from rest.routers.public.deps import KeyStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 
-router = APIRouter(prefix="/public", tags=["Labels"])
+router = APIRouter(prefix="/public", tags=["Labels"], route_class=CappedBodyRoute)
 
 TargetId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
