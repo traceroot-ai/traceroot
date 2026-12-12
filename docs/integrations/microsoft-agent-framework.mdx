@@ -3,7 +3,7 @@ title: Microsoft Agent Framework
 description: Auto-instrument Microsoft Agent Framework agent runs, model calls, and tool executions
 ---
 
-Automatically capture agent runs, model calls, and tool executions from [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) through its built-in OpenTelemetry emission — no manual instrumentation of the framework required.
+traceroot traces [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) in Python through the framework's built-in OpenTelemetry spans. Each run records agent invocations, model calls with prompts, responses and token counts, tool executions with arguments and results, workflow steps, and the latency of every span. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -79,20 +79,35 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Agent run | Each agent invocation as a span (nested for delegated agents) |
-| Model | The chat model used for each call |
-| Tool calls | An `execute_tool` span per tool execution, with arguments |
-| Response | Generated text and tool outputs |
-| Tokens | Input and output token counts |
-| Cost | Calculated when the model ID matches traceroot's pricing table |
-| Latency | Request duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| Agent | Each agent run (`invoke_agent <agent name>`) | Input and output |
+| LLM | Each model call (`chat <model>`) | Model name (`llm.model_name`), input and output messages, invocation parameters and token counts (`llm.token_count.prompt`, `llm.token_count.completion`) |
+| Tool | Each tool execution (`execute_tool <tool name>`) | Tool name, description, the call's arguments (`tool.parameters`, `input.value`) and its result (`output.value`) |
+| Span | Workflow runs and executor steps | Input and output |
+
+traceroot turns on the framework's sensitive-data setting, so the framework includes message content, tool arguments and tool results on its spans instead of leaving them out.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - Requires installing the `agent-framework` extra via `pip install "traceroot[agent-framework]"`.
 - traceroot must be initialized before importing `agent_framework` so that OpenTelemetry listeners are attached before spans are generated. Requires OpenTelemetry >= 1.39.
+
+## Troubleshooting
+
+### Agent Framework calls aren't traced
+
+Install the extra with `pip install "traceroot[agent-framework]"`, which adds the OpenInference processor and needs OpenTelemetry 1.39 or later. Without it, `initialize()` logs `Failed to instrument agent_framework`. If `agent-framework-core` is missing, the SDK logs `traceroot: skipping agent_framework integration` instead.
+
+### Spans are missing when `agent_framework` is imported first
+
+Call `traceroot.initialize()` before importing `agent_framework`, as in the example above, so the framework's telemetry is on before it creates its first span.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -101,6 +116,26 @@ Clone the repo and run a complete multi-agent example end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/microsoft-agent-framework">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Agent Framework tracing based on OpenTelemetry?">
+    Yes. Agent Framework emits OpenTelemetry GenAI spans of its own once its instrumentation is on. `traceroot.initialize()` turns it on, adds a processor that maps the spans to OpenInference attributes, and sends them over OTLP, by default every 5 seconds or every 100 spans. Agent, model and tool spans become agent, LLM and tool spans in traceroot.
+  </Accordion>
+  <Accordion title="How is the token cost of Agent Framework runs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. The trace total adds up every model call the agents made.
+  </Accordion>
+  <Accordion title="Can I trace Agent Framework on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

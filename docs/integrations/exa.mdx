@@ -3,7 +3,7 @@ title: Exa
 description: Record the cost of Exa searches on their tool spans
 ---
 
-Record what each [Exa](https://exa.ai) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total.
+Record what each [Exa](https://exa.ai) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 <Note>
   traceroot does not auto-instrument Exa. You trace the search with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
@@ -103,16 +103,41 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Input | The query passed to `web_search` |
-| Output | The search response |
-| Cost | The `costDollars.total` you report, in USD |
-| Latency | Request duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `web_search`, named `exa_search` | The query (`input.value`), the search response (`output.value`) and the cost you report: `costDollars.total` from the response, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
 
 ## Limitations
 
 - A response without `costDollars` records no cost on the span.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate Exa costs by itself?">
+    No. traceroot does not instrument Exa. Exa returns the dollar cost of each request in `costDollars`, and the example reads `costDollars.total` and reports it on the search's tool span with `update_current_span(cost=...)`. traceroot stores that number as the span's cost, so it matches what Exa says the request cost.
+  </Accordion>
+  <Accordion title="How does the Exa cost count toward the trace total?">
+    The cost you report is stored on the Exa tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record Exa costs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

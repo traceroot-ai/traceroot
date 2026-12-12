@@ -69,6 +69,40 @@ Repository credentials reach `git` through environment variables and never appea
 - A command the agent runs with no timeout of its own ends after 30 seconds.
 - Output from a single command is cut off at 10 MB.
 
+## Troubleshooting
+
+### The sandbox fails with `Unknown sandbox provider`
+
+`SANDBOX_PROVIDER` accepts `docker`, `daytona` or `smol`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
+
+### The agent can't start a container
+
+The agent starts each sandbox with `docker run`. Under `make dev`, the `docker` CLI must be on the agent's `PATH` and the Docker daemon must be running. In the Docker Compose stack, the agent service needs the `/var/run/docker.sock` mount from `docker-compose.prod.yml`.
+
+### Another agent's sandboxes disappear
+
+With `SANDBOX_RECLAIM_ON_START=true`, a starting agent removes every `traceroot-sandbox-` container it did not create. Set it to `false` on every agent that shares the Docker host.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which sandbox provider does a self-hosted traceroot use?">
+    `docker`, the default value of `SANDBOX_PROVIDER`. Each session's sandbox is an `ubuntu:24.04` container on the Docker host that runs traceroot, with no extra account or API key. To use a hosted sandbox or a microVM instead, set `SANDBOX_PROVIDER` to `daytona` or `smol` and restart the agent; see [Daytona](/integrations/daytona) and [smol machines](/integrations/smol-machines).
+  </Accordion>
+  <Accordion title="When does the agent remove a sandbox container?">
+    After 30 minutes without a request, or the number of minutes in `SANDBOX_IDLE_TTL_MINUTES` (`0` turns this off). A sandbox serving a request is never removed for being idle. The agent also removes its containers when it shuts down, and with `SANDBOX_RECLAIM_ON_START` it removes containers an earlier agent process left behind.
+  </Accordion>
+  <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
+    No. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Fixing the reporting query behind the agent's answer](https://traceroot.ai/blog/root-cause-analysis-reporting-query)
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
 ## Next steps
 
 <CardGroup cols={2}>

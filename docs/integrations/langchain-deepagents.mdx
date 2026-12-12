@@ -3,7 +3,7 @@ title: LangChain DeepAgents
 description: Trace multi-agent research pipelines built with DeepAgents
 ---
 
-Automatically capture the full multi-agent hierarchy of [DeepAgents](https://github.com/langchain-ai/deepagentsjs) pipelines. DeepAgents builds on LangChain, so traceroot instruments it via the LangChain callback manager.
+traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Python) and [DeepAgents JS](https://github.com/langchain-ai/deepagentsjs) (TypeScript) supervisors and their sub-agents. DeepAgents builds on LangChain, so the LangChain integration records every LLM call with prompts, responses and token counts, every tool call including the `task` handoffs to sub-agents, and the latency of each step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -121,18 +121,34 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Supervisor steps | Each supervisor reasoning and delegation step |
-| Sub-agent calls | Each sub-agent invocation with its own span |
-| Tool calls | Tool inputs and outputs within sub-agents |
-| LLM calls | All LLM calls across the full agent hierarchy |
-| Token usage | Aggregated across all agents and LLM calls |
-| Cost | Aggregated when the underlying model IDs match traceroot's pricing table |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each chat model call, in the supervisor and in every sub-agent | Model name (`llm.model_name`), input and output messages, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and cache read and write counts when the provider reports them |
+| Tool | Each tool call, including the `task` tool the supervisor uses to hand work to a sub-agent | Tool name, input and output |
+| Agent | Agent runs | Input and output. Python marks a run as an agent when its name contains `agent`; TypeScript uses the run type |
+| Span | Graph steps and other LangChain runs | Input and output (`input.value`, `output.value`) |
+
+A sub-agent runs inside the supervisor's `task` tool call, so its LLM and tool calls sit under that tool span. Token counts and cost add up from the LLM spans to the trace.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - DeepAgents is built on LangChain. For TypeScript projects, `instrumentModules` must be configured with `@langchain/core/callbacks/manager`.
+
+## Troubleshooting
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the framework package isn't installed in the same environment, it logs `traceroot: skipping langchain integration` and runs without it. Set `TRACEROOT_API_KEY` and install the package next to `traceroot`.
+
+### No spans in TypeScript
+
+Pass the `@langchain/core/callbacks/manager` module as `instrumentModules.langchain`, as in [Set up](#set-up). Without that module reference no DeepAgents runs are recorded. In TypeScript, `TraceRoot.initialize()` without an API key logs `[traceroot] No API key provided`, and the spans it creates are not exported.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end. The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which doesn't fire on `process.exit()`, on signals such as SIGINT, or in serverless runtimes that freeze the process. Await `TraceRoot.flush()` or `TraceRoot.shutdown()` before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown).
 
 ## Run the example
 
@@ -146,6 +162,26 @@ Clone the repo and run a complete agent end-to-end.
     Run the TypeScript example
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's DeepAgents tracing based on OpenTelemetry?">
+    Yes. In Python, `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference LangChain instrumentation. In TypeScript, `TraceRoot.initialize()` registers an OpenTelemetry tracer provider and instruments the LangChain callback manager you pass in `instrumentModules`. Both SDKs batch spans and send them over OTLP, by default every 5 seconds or every 100 spans. Every LangChain run becomes a span.
+  </Accordion>
+  <Accordion title="How is the token cost of a DeepAgents run calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. The trace total adds up the LLM calls of the supervisor and every sub-agent.
+  </Accordion>
+  <Accordion title="Can I trace DeepAgents on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Tracing a silent failure in a LangGraph SQL agent](https://traceroot.ai/blog/langgraph-sql-agent-wrong-answer)
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

@@ -54,6 +54,35 @@ AUTH_AGENTID_CLIENT_SECRET=your-agentid-client-secret
 - Accepting a workspace invitation takes a verified email address or a password account. An AgentID account has neither, so team access goes through a project API key.
 - traceroot treats the email address AgentID reports as unverified, which is why a matching address never links two accounts.
 
+## Troubleshooting
+
+### Sign-in ends with "An account with this email already exists"
+
+The inbox address already belongs to a traceroot account. traceroot doesn't link a new AgentID identity to an existing account on a matching email, because AgentID reports the email as unverified. A returning agent still signs in to its own account through its AgentID identifier. Sign the agent in with an inbox that has no traceroot account.
+
+### Continue with AgentID is disabled on a self-hosted traceroot
+
+The button becomes active only when both `AUTH_AGENTID_CLIENT_ID` and `AUTH_AGENTID_CLIENT_SECRET` are set in `.env`. Set both and restart the web service. The callback registered in the AgentID console must be `<BETTER_AUTH_URL>/api/auth/callback/agentid`.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can an agent signed in with AgentID see my team's projects?">
+    Not through its account. A new agent account starts without access to your team's projects, and accepting a workspace invitation needs a verified email address or a password account, which an AgentID account doesn't have. Give the agent a project API key instead; [Workspaces, projects, and access](/getting-started/concepts) explains how keys are scoped.
+  </Accordion>
+  <Accordion title="What does traceroot store from AgentID?">
+    The sign-in asks for the `openid`, `email` and `profile` scopes and uses three claims. The identifier (`sub`) matches a returning agent to its account, the email becomes the account's email address, and the name is shown as the account's name. Without a name, traceroot uses the part of the email before `@`.
+  </Accordion>
+  <Accordion title="Can I use Sign in with AgentID on a self-hosted traceroot?">
+    Yes. Register traceroot as an application in the AgentID console with the callback `<BETTER_AUTH_URL>/api/auth/callback/agentid`, set **Maximum signups per owner**, then add `AUTH_AGENTID_CLIENT_ID` and `AUTH_AGENTID_CLIENT_SECRET` to `.env` and restart the web service. Until both are set, the button stays off. See [Self-Hosting](/developer/self-hosting) to run traceroot.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+
 ## Next steps
 
 <CardGroup cols={2}>

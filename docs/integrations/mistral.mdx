@@ -3,7 +3,7 @@ title: Mistral
 description: Auto-instrument Mistral AI API calls
 ---
 
-Automatically capture all Mistral AI chat completion calls, including tool/function calls and streaming responses.
+traceroot traces Mistral AI chat and agent completions made through the `mistralai` Python SDK, including streamed responses. Each call records the model, input messages, the response with any tool calls the model requested, token counts and the request latency. Mistral models have no pricing entries, so no cost is calculated. The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -57,24 +57,36 @@ print(response.choices[0].message.content)
 ## Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `Chat.complete` (or `Chat.stream` when streaming).
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `MistralClient.chat`. Streamed calls use the same name, and async calls use `MistralAsyncClient.chat`.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Model | `mistral-large-latest`, `mistral-small-latest`, etc. |
-| Messages | Input messages array |
-| Response | Completion content |
-| Tool calls | Function calls emitted by the model |
-| Tokens | Input and output tokens |
-| Cost | Not currently calculated for Mistral model IDs; token usage is still captured |
-| Latency | Request duration |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each `chat.complete`, `chat.stream`, `agents.complete` or `agents.stream` call, sync or async (`MistralClient.chat`, `MistralClient.agents`, and `MistralAsyncClient` for async calls) | Model name (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason and token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) |
+
+Cost is not calculated, because the [pricing table](/tracing/cost-tracking#pricing-coverage) has no Mistral models. Token counts are still recorded.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 None known.
+
+## Troubleshooting
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the framework package isn't installed in the same environment, it logs `traceroot: skipping mistral integration` and runs without it. Set `TRACEROOT_API_KEY` and install the package next to `traceroot`.
+
+### Spans show tokens but no cost
+
+traceroot has no pricing entries for Mistral models. To show spend, [report the cost directly](/tracing/cost-tracking#report-cost-directly) with `update_current_span(cost=...)` on the span that made the call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
 
 ## Run the example
 
@@ -83,6 +95,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/mistral-tool-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Mistral tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Mistral AI instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider. Each chat or agent call becomes an LLM span.
+  </Accordion>
+  <Accordion title="Does traceroot calculate the cost of Mistral calls?">
+    Not by itself. traceroot calculates cost by matching a span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage), and that table has no Mistral models. Mistral spans still record prompt, completion and total token counts. To see spend, compute the cost of each call yourself and report it with `update_current_span(cost=...)`; a reported cost counts toward the trace total.
+  </Accordion>
+  <Accordion title="Can I trace Mistral on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

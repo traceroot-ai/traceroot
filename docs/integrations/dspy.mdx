@@ -3,7 +3,7 @@ title: DSPy
 description: Auto-instrument DSPy modules, signatures, and chain-of-thought reasoning
 ---
 
-Automatically capture module executions, signature predictions, and underlying LLM calls in [DSPy](https://github.com/stanfordnlp/dspy) programs.
+traceroot traces [DSPy](https://github.com/stanfordnlp/dspy) programs in Python. Each run records module calls, predictor calls with their inputs and outputs, the language model calls underneath with prompts, responses and token counts, retriever and tool calls, and the latency of every step. Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). The integration is available in Python only. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -74,18 +74,34 @@ Run your code and confirm the trace arrives:
 
 ## What gets captured
 
-| Attribute | Description |
-|-----------|-------------|
-| Module calls | Each `Module.__call__` / `Module.forward` invocation |
-| Predictors | `Predict`, `ChainOfThought`, `ReAct`, etc. as nested spans |
-| Signatures | Input/output fields declared on each signature |
-| LLM calls | Raw completion requests to the configured `dspy.LM` |
-| Tokens & Cost | Aggregated token usage; cost when the model ID matches traceroot's pricing table |
-| Latency | Duration per module call and per LLM call |
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each `dspy.LM` call (`LM.__call__`, `LM.acall`) | Model name (`llm.model_name`), provider, input and output messages, invocation parameters, tool schemas, and token counts with cache reads, cache writes and reasoning tokens (from `openinference-instrumentation-dspy` 0.1.55) |
+| Span | Each module call (`<Module>.forward`), predictor (`Predict(<Signature>).forward`, `ChainOfThought.forward`) and adapter call | Input and output (`input.value`, `output.value`); a predictor's input and output hold its signature's fields |
+| Span | Each retriever call (`Retrieve.forward`, `ColBERTv2.__call__`) | The query and the retrieved documents |
+| Tool | Each `dspy.Tool` call | Tool name, input and output |
+
+Spans nest the way your modules call each other, so the LM calls sit under the predictor that made them.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
 
 ## Limitations
 
 - Requires installing the `dspy` extra via `pip install "traceroot[dspy]"`.
+
+## Troubleshooting
+
+### DSPy calls aren't traced
+
+Install the extra with `pip install "traceroot[dspy]"`. It adds `openinference-instrumentation-dspy`; without it, `initialize()` logs `Failed to instrument dspy` and DSPy runs untraced. If DSPy itself is missing, the SDK logs `traceroot: skipping dspy integration` instead.
+
+### LM spans have no tokens or cost
+
+`openinference-instrumentation-dspy` records token counts from version 0.1.55. Earlier versions record the LM call without token counts, so no cost is calculated. Upgrade with `pip install -U openinference-instrumentation-dspy`.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does.
 
 ## Run the example
 
@@ -94,6 +110,26 @@ Clone the repo and run a complete agent end-to-end.
 <Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/dspy-agent">
   Run the Python example
 </Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's DSPy tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference DSPy instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider. Each module, predictor and LM call becomes a span.
+  </Accordion>
+  <Accordion title="How is the token cost of DSPy programs calculated?">
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Cache reads and writes are used when the LM response reports them, and the trace total adds up every LM call in the program.
+  </Accordion>
+  <Accordion title="Can I trace DSPy on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [An agent evaluation framework you can trust](https://traceroot.ai/blog/agent-evaluation-framework)
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 

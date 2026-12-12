@@ -72,6 +72,40 @@ Repository credentials reach `git` through environment variables and never appea
 - On smol cloud, a command the agent runs with no timeout of its own ends after 600 seconds.
 - If a setup step fails, the agent deletes the machine and reports the command and its output. The session's next sandbox call creates a new machine.
 
+## Troubleshooting
+
+### The sandbox fails with `Unknown sandbox provider`
+
+`SANDBOX_PROVIDER` accepts `docker`, `daytona` or `smol`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
+
+### `SMOL_TARGET=local` doesn't work in Docker Compose
+
+The Docker Compose stack passes `SMOL_CLOUD_TOKEN` to the agent but not `SMOL_TARGET`, so machines run on smol cloud there. Use `SMOL_TARGET=local` under `make dev`, on macOS on Apple Silicon or on Linux with KVM.
+
+### Machine setup fails
+
+If a setup step fails, the agent deletes the machine and reports the step's command and output as `Machine setup failed at "<command>"`. The machine needs outbound network access to install its tools. The session's next sandbox call creates a new machine.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which sandbox provider does a self-hosted traceroot use?">
+    `docker`, unless `SANDBOX_PROVIDER` says otherwise. Set `SANDBOX_PROVIDER=smol` in `.env` to run each session's sandbox as a smol machine with its own Linux kernel, on smol cloud with `SMOL_CLOUD_TOKEN` or on your computer with `SMOL_TARGET=local`. The agent reads these settings when it starts, so restart traceroot after changing them.
+  </Accordion>
+  <Accordion title="What happens to a smol machine after a session?">
+    The agent deletes the machine when the session's sandbox is torn down or the agent shuts down. On smol cloud, a machine also stops after 15 minutes without a command and is deleted 24 hours after it was created, even while a session is still using it. Start a new session to get a new machine.
+  </Accordion>
+  <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
+    No. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Fixing the reporting query behind the agent's answer](https://traceroot.ai/blog/root-cause-analysis-reporting-query)
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
 ## Next steps
 
 <CardGroup cols={2}>
