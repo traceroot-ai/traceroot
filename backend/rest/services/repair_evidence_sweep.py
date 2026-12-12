@@ -6,9 +6,9 @@ it depends on each attempt's last state change, the source trace's start time an
 the project's current ``trace_ttl_days``.
 
 1. **Expiry.** Attempts whose evidence is due (see ``RepairEvidenceStore.due_attempts``:
-   90 days after the last state change, or when the source trace expires under the
-   project's raw ``trace_ttl_days``, whichever is first; at once for a soft-deleted
-   project) have their current objects deleted first. Only once every delete
+   90 days after the last state change, or the project's raw ``trace_ttl_days`` after
+   the source trace's start, whichever is first; at once for a soft-deleted project)
+   have their current objects deleted first. Only once every delete
    succeeded are their receipts marked expired, so a receipt never claims an object
    is gone while it is still stored. An attempt whose listing or delete fails is left
    for the next sweep, and the others go on. Batches repeat until nothing is due or
@@ -20,14 +20,16 @@ the project's current ``trace_ttl_days``.
    that raced the expiry) are deleted, and the receipts of an attempt still on record
    are marked expired. A key outside the scheme is logged and left alone. A run that
    stops early (key cap or time budget) saves the last key it settled, and the next
-   run resumes after it, so every key is reached however many there are.
+   run resumes after it, so every key is reached however many there are. Without that
+   key (Redis unreachable, or a week without a sweep) a run starts over.
 
 On a versioned bucket a delete removes the current object only: older versions stay
 until a bucket lifecycle rule for ``repair-evidence/`` expires them.
 
 Payload-free rows stay: receipts keep their digests until the workspace cascade
-removes them. Running the sweep twice, or two at once, is harmless; each attempt is
-counted by the sweep that marked it.
+removes them. Running the sweep twice, or two at once, is harmless. Each attempt is
+counted by the sweep that marked it; object counts are per sweep, so two at once can
+each count an object both deleted.
 """
 
 from __future__ import annotations
@@ -97,15 +99,18 @@ class SweepReport:
     failed_attempts: int = 0
     # Due attempts left for the next sweep because the time budget was spent.
     expiry_incomplete: bool = False
-    # Objects no live attempt owns, deleted (or counted), and those that failed.
+    # Objects no live attempt owns: deleted (or would be, in a dry run), and those
+    # whose delete failed.
     orphan_objects: int = 0
     failed_objects: int = 0
     # Keys under the prefix that are not in the scheme; never deleted.
     unrecognized_keys: int = 0
     # The orphan pass stopped before the end of the prefix; the next sweep resumes.
     orphans_incomplete: bool = False
-    # The orphan listing failed; the next sweep resumes after the last settled key.
+    # The orphan listing failed, or checking and marking a batch in the database did;
+    # the next sweep resumes after the last settled key.
     orphan_listing_failed: bool = False
+    orphan_settle_failed: bool = False
 
 
 def _expire(
@@ -168,21 +173,35 @@ def _settle(
     if not batch:
         return
     live = store.live_attempts(list(batch))
-    orphaned = [pair for pair in batch if pair not in live]
-    for pair in orphaned:
+    emptied: list[str] = []
+    for pair in batch:
+        if pair in live:
+            continue
+        failed = report.failed_objects
         for key in batch[pair]:
+            if not report.dry_run:
+                try:
+                    s3.delete_object(key)
+                except Exception:
+                    logger.exception("repair evidence sweep: deleting orphan %s failed", key)
+                    report.failed_objects += 1
+                    continue
             report.orphan_objects += 1
-            if report.dry_run:
-                continue
-            try:
-                s3.delete_object(key)
-            except Exception:
-                logger.exception("repair evidence sweep: deleting orphan %s failed", key)
-                report.failed_objects += 1
-    if orphaned and not report.dry_run:
+        if report.failed_objects == failed:
+            emptied.append(pair[1])
+    if emptied and not report.dry_run:
         # An attempt still on record (its evidence expired, or its project is
         # soft-deleted) has had its objects removed: its receipts say so too.
-        store.mark_receipts_expired([attempt_id for _, attempt_id in orphaned], now)
+        store.mark_receipts_expired(emptied, now)
+
+
+def _listed(s3: SweepObjects, start_after: str | None, report: SweepReport) -> Iterator[str]:
+    """The keys under the prefix. A listing that fails ends there and is reported."""
+    try:
+        yield from s3.list_keys(REPAIR_EVIDENCE_PREFIX, start_after=start_after)
+    except Exception:
+        logger.exception("repair evidence sweep: listing %s failed", REPAIR_EVIDENCE_PREFIX)
+        report.orphan_listing_failed = True
 
 
 def _reconcile(
@@ -198,10 +217,11 @@ def _reconcile(
     batch: dict[tuple[str, str], list[str]] = defaultdict(list)
     batched = 0
     last_key: str | None = None
+    settled_key: str | None = None
     listed = 0
     reached_end = False
     try:
-        for key in s3.list_keys(REPAIR_EVIDENCE_PREFIX, start_after=start_after):
+        for key in _listed(s3, start_after, report):
             listed += 1
             last_key = key
             parsed = parse_evidence_key(key)
@@ -214,24 +234,26 @@ def _reconcile(
                 batched += 1
             if batched >= ORPHAN_BATCH:
                 _settle(store, s3, batch, now, report)
+                settled_key = key
                 batch.clear()
                 batched = 0
             if listed >= MAX_LISTED_KEYS or clock() >= deadline:
                 report.orphans_incomplete = True
                 break
         else:
-            reached_end = True
+            reached_end = not report.orphan_listing_failed
+        _settle(store, s3, batch, now, report)
+        settled_key = last_key
     except Exception:
-        logger.exception("repair evidence sweep: listing %s failed", REPAIR_EVIDENCE_PREFIX)
-        report.orphan_listing_failed = True
-    # Every key listed so far is now settled; the next sweep resumes after the last.
-    _settle(store, s3, batch, now, report)
+        logger.exception("repair evidence sweep: settling orphaned objects failed")
+        report.orphan_settle_failed = True
+        reached_end = False
     if report.dry_run or cursor is None:
         return
     if reached_end:
         cursor.clear()
-    elif last_key is not None:
-        cursor.set(last_key)
+    elif settled_key is not None:
+        cursor.set(settled_key)
 
 
 def sweep(

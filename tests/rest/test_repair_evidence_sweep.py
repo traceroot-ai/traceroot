@@ -84,7 +84,7 @@ class TestExpiry:
         assert store.expired == ["att_2"]
 
     def test_a_failed_listing_skips_only_that_attempt(self, store, s3):
-        # One failed listing used to abort the whole sweep, orphan pass included.
+        # One failed listing must not stop the sweep, its orphan pass included.
         store.add_attempt(attempt_id="att_2")
         _write(store, s3)
         _write(store, s3, attempt="att_2")
@@ -217,8 +217,39 @@ class TestOrphans:
         s3.fail_list_after = 2
         cursor = FakeCursor()
         report = sweep(store, s3, NOW, cursor=cursor)
-        assert report.orphan_listing_failed is True
+        assert (report.orphan_listing_failed, report.orphan_settle_failed) == (True, False)
         assert report.orphan_objects == 2
+        assert cursor.value == "repair-evidence/proj-gone/att_1/gate_output"
+
+    def test_counts_only_the_orphans_it_deleted(self, store, s3):
+        for n in range(3):
+            s3.objects[f"repair-evidence/proj-gone/att_{n}/gate_output"] = (b"x", "x")
+        s3.fail_delete_prefix = "repair-evidence/proj-gone/att_1/"
+        report = sweep(store, s3, NOW)
+        assert (report.orphan_objects, report.failed_objects) == (2, 1)
+        assert list(s3.objects) == ["repair-evidence/proj-gone/att_1/gate_output"]
+        # A receipt whose object stayed is not marked gone.
+        assert store.receipts_expired_for == ["att_0", "att_2"]
+
+    def test_a_database_failure_is_not_reported_as_a_listing_failure(self, store, s3, monkeypatch):
+        # Two keys settle, then the database fails on the third: the next sweep
+        # resumes after the second.
+        monkeypatch.setattr(repair_evidence_sweep, "ORPHAN_BATCH", 2)
+        for n in range(3):
+            s3.objects[f"repair-evidence/proj-gone/att_{n}/gate_output"] = (b"x", "x")
+        answers = [set()]
+
+        def live_attempts(pairs):
+            if not answers:
+                raise RuntimeError("database is down")
+            return answers.pop()
+
+        monkeypatch.setattr(store, "live_attempts", live_attempts)
+        cursor = FakeCursor()
+        report = sweep(store, s3, NOW, cursor=cursor)
+        assert (report.orphan_listing_failed, report.orphan_settle_failed) == (False, True)
+        assert report.orphan_objects == 2
+        assert list(s3.objects) == ["repair-evidence/proj-gone/att_2/gate_output"]
         assert cursor.value == "repair-evidence/proj-gone/att_1/gate_output"
 
 
@@ -310,4 +341,5 @@ class TestRoute:
             "unrecognized_keys": 0,
             "orphans_incomplete": False,
             "orphan_listing_failed": False,
+            "orphan_settle_failed": False,
         }
