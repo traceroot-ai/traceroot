@@ -75,6 +75,8 @@ export const NORMALISE = {
   "elapsed-ms": ["elapsed_ms"],
   // MCP lists traces as summaries; get_trace returns one trace's content.
   "mcp-compact-list": ["data[].input", "data[].output", "data[].metadata_map"],
+  // Likewise for sessions, whose rows carry the first input and last output.
+  "mcp-compact-sessions": ["data[].input", "data[].output"],
   // Likewise for the traces of one session.
   "mcp-compact-session": ["traces[].input", "traces[].output", "traces[].metadata"],
 } as const;
@@ -111,6 +113,7 @@ export const CASES: ParityCase[] = [
     tool: "list_sessions",
     args: () => ({ limit: 5 }),
     baseline: { http: () => ({ method: "GET", path: "/sessions", query: { limit: "5" } }) },
+    normaliseBaseline: ["mcp-compact-sessions"],
   },
   {
     label: "get_session",

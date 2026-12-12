@@ -19,6 +19,8 @@ const GET_TRACE_NOTE =
   " On this surface the default is fields=skeleton, and the trace-level input, output and metadata are left out unless fields asks for io, metadata or full.";
 const LIST_TRACES_NOTE =
   " Each row is a summary without the trace's input, output or metadata; read those for one trace with get_trace.";
+const LIST_SESSIONS_NOTE =
+  " Each row is a summary without the session's input or output; get_session lists its traces and get_trace reads one trace's content.";
 const GET_SESSION_NOTE =
   " Each trace is a summary without its input, output or metadata; read those for one trace with get_trace.";
 
@@ -97,6 +99,10 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
         description: `Rows to return: ${SQL_DEFAULT_ROWS} when left out, at most ${SQL_MAX_ROWS.toLocaleString("en-US")}. Aggregate in the query rather than reading many rows.`,
       },
     },
+  },
+  list_sessions: {
+    transformResult: dropFields("data", ["input", "output"]),
+    describe: (description) => description + LIST_SESSIONS_NOTE,
   },
   get_session: {
     transformResult: dropFields("traces", ["input", "output", "metadata"]),
