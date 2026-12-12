@@ -313,6 +313,7 @@ export function MetadataKeyCombobox({
   projectId,
   startAfter,
   endBefore,
+  spanTimeBasis,
   value,
   onValue,
   onEnter,
@@ -320,6 +321,7 @@ export function MetadataKeyCombobox({
   projectId: string;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
   value: string;
   onValue: (v: string) => void;
   // Optional: the trace-list builder submits its row on Enter; a row that applies
@@ -328,7 +330,7 @@ export function MetadataKeyCombobox({
 }) {
   const [open, setOpen] = useState(false);
   const textSize = useTextSize();
-  const { keys } = useMetadataKeys(projectId, startAfter, endBefore, true);
+  const { keys } = useMetadataKeys(projectId, startAfter, endBefore, true, spanTimeBasis);
 
   const query = value.trim().toLowerCase();
   // A key already chosen is not a search term: reopening the list after picking

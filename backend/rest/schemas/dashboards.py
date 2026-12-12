@@ -148,6 +148,21 @@ class WidgetQueryRequest(_StrictModel):
     # 86_400 (one day) is the coarsest grain the range-derived path ever picks,
     # so an explicit bucket may refine the automatic grain but never exceed it.
     bucket_seconds: int | None = Field(default=None, ge=1, le=86_400)
+    # Which span time buckets the window. Default is the dashboard's start-time
+    # semantics. Alerts and their previews ask for "span_end": a completed span
+    # belongs to the window in which it ENDED, with a bounded start-time
+    # lookback applied only to bound the ClickHouse scan.
+    time_basis: Literal["span_start", "span_end"] = Field(
+        default="span_start",
+        description=(
+            "span_start (default) buckets spans by their start time, as dashboards do. "
+            "span_end buckets by end time with a bounded start-time scan lookback, "
+            "matching alert evaluation and its live preview. On the traces view only "
+            "uniq(user_id) and uniq(session_id) are supported with span_end: other "
+            "trace measures describe only spans ending in the window, not the whole "
+            "trace, and are refused."
+        ),
+    )
 
 
 class QueryWindow(BaseModel):

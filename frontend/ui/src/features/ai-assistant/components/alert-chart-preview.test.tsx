@@ -99,6 +99,8 @@ describe("AlertChartPreview", () => {
     });
     expect(range.end.getTime() - range.start.getTime()).toBe(24 * 60 * 60 * 1000);
     expect(bucketSeconds).toBe(600);
+    // The card reads the same end-keyed population the alert evaluates.
+    expect(mocks.useWidgetPreview.mock.calls[0]![5]).toBe("span_end");
     // A snapshot: frozen, never refetched on its own.
     expect(options).toEqual({
       staleTime: Infinity,

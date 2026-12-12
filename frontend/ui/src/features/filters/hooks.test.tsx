@@ -57,12 +57,21 @@ function ValuesProbe({
   enabled,
   startAfter,
   endBefore,
+  spanTimeBasis,
 }: {
   enabled: boolean;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
 }) {
-  const { values } = useFilterValues("p1", "model_name", startAfter, endBefore, enabled);
+  const { values } = useFilterValues(
+    "p1",
+    "model_name",
+    startAfter,
+    endBefore,
+    enabled,
+    spanTimeBasis,
+  );
   return <div data-testid="values">{values.map((v) => v.value).join(",")}</div>;
 }
 
@@ -70,12 +79,14 @@ function MetadataKeysProbe({
   enabled = true,
   startAfter,
   endBefore,
+  spanTimeBasis,
 }: {
   enabled?: boolean;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
 }) {
-  const { keys } = useMetadataKeys("p1", startAfter, endBefore, enabled);
+  const { keys } = useMetadataKeys("p1", startAfter, endBefore, enabled, spanTimeBasis);
   return <div data-testid="keys">{keys.map((k) => `${k.value}:${k.count}`).join(",")}</div>;
 }
 
@@ -115,6 +126,29 @@ describe("useFilterValues", () => {
         "2026-06-01T00:00:00Z",
         "2026-06-02T00:00:00Z",
         expect.anything(),
+        undefined,
+      ),
+    );
+  });
+
+  it("threads span_end into discovery and into the cache key", async () => {
+    render(
+      <ValuesProbe
+        enabled
+        startAfter="2026-06-01T00:00:00Z"
+        endBefore="2026-06-02T00:00:00Z"
+        spanTimeBasis="span_end"
+      />,
+      { wrapper: wrapper() },
+    );
+    await waitFor(() =>
+      expect(getFilterValues).toHaveBeenCalledWith(
+        "p1",
+        "model_name",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        expect.anything(),
+        "span_end",
       ),
     );
   });
@@ -143,6 +177,27 @@ describe("useMetadataKeys", () => {
         "2026-06-01T00:00:00Z",
         "2026-06-02T00:00:00Z",
         expect.anything(),
+        undefined,
+      ),
+    );
+  });
+
+  it("threads span_end into metadata-key discovery", async () => {
+    render(
+      <MetadataKeysProbe
+        startAfter="2026-06-01T00:00:00Z"
+        endBefore="2026-06-02T00:00:00Z"
+        spanTimeBasis="span_end"
+      />,
+      { wrapper: wrapper() },
+    );
+    await waitFor(() =>
+      expect(getMetadataKeys).toHaveBeenCalledWith(
+        "p1",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        expect.anything(),
+        "span_end",
       ),
     );
   });

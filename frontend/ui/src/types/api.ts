@@ -241,6 +241,9 @@ export interface TraceQueryOptions {
   // Include offline-evaluation traces, which the backend excludes from the default
   // list. Keyed off the dedicated `is_evaluation` flag, not `environment`.
   include_evaluations?: boolean;
+  // "span_end" makes the date bounds describe when spans COMPLETED (alert
+  // evaluation semantics); omitted/"span_start" is the ordinary trace-list view.
+  span_time_basis?: "span_start" | "span_end";
 }
 
 /**

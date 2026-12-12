@@ -69,6 +69,8 @@ interface FilterBuilderProps {
   fields: FilterFieldDef[];
   startAfter?: string;
   endBefore?: string;
+  /** Alert trace lists discover filter values by span end time, not start time. */
+  spanTimeBasis?: "span_start" | "span_end";
   onSubmit: (predicate: Predicate) => void;
 }
 
@@ -77,6 +79,7 @@ export function FilterBuilder({
   fields,
   startAfter,
   endBefore,
+  spanTimeBasis,
   onSubmit,
 }: FilterBuilderProps) {
   const [field, setField] = useState<FilterFieldDef | null>(null);
@@ -155,6 +158,7 @@ export function FilterBuilder({
           projectId={projectId}
           startAfter={startAfter}
           endBefore={endBefore}
+          spanTimeBasis={spanTimeBasis}
           value={metadataKey}
           onValue={setMetadataKey}
           onEnter={submit}
@@ -188,6 +192,7 @@ export function FilterBuilder({
         field={field}
         startAfter={startAfter}
         endBefore={endBefore}
+        spanTimeBasis={spanTimeBasis}
         value={value}
         onValue={setValue}
         onEnter={submit}
@@ -209,6 +214,7 @@ function ValueControl({
   field,
   startAfter,
   endBefore,
+  spanTimeBasis,
   value,
   onValue,
   onEnter,
@@ -217,6 +223,7 @@ function ValueControl({
   field: FilterFieldDef | null;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
   value: string;
   onValue: (v: string) => void;
   onEnter: () => void;
@@ -231,6 +238,7 @@ function ValueControl({
         field={field}
         startAfter={startAfter}
         endBefore={endBefore}
+        spanTimeBasis={spanTimeBasis}
         value={value}
         onValue={onValue}
       />
@@ -265,6 +273,7 @@ function CategoricalValue({
   field,
   startAfter,
   endBefore,
+  spanTimeBasis,
   value,
   onValue,
 }: {
@@ -272,6 +281,7 @@ function CategoricalValue({
   field: FilterFieldDef;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
   value: string;
   onValue: (v: string) => void;
 }) {
@@ -284,6 +294,7 @@ function CategoricalValue({
     startAfter,
     endBefore,
     !isStatic && !isLabel,
+    spanTimeBasis,
   );
   const options = isLabel
     ? labels.map(({ name }) => ({ value: name }))

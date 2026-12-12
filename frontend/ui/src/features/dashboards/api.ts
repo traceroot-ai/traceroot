@@ -105,6 +105,7 @@ export function runWidgetQuery(
   range: TimeRange,
   user?: TraceApiUser,
   bucketSeconds?: number,
+  timeBasis?: "span_start" | "span_end",
 ) {
   return fetchTraceApi<WidgetQueryResult>(
     `/projects/${projectId}/widgets/query`,
@@ -115,6 +116,7 @@ export function runWidgetQuery(
         start_time: range.start.toISOString(),
         end_time: range.end.toISOString(),
         ...(bucketSeconds === undefined ? {} : { bucket_seconds: bucketSeconds }),
+        ...(timeBasis === undefined ? {} : { time_basis: timeBasis }),
       }),
     },
     user,

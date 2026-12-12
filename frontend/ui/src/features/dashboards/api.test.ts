@@ -142,4 +142,27 @@ describe("runWidgetQuery", () => {
       { id: "u1", email: "u@example.com" },
     );
   });
+
+  it("omits time_basis for dashboard calls and sends it for alert previews", async () => {
+    const spec: WidgetSpec = {
+      view: "spans",
+      filters: [],
+      metric: { measure: "duration_ms", agg: "p95" },
+      breakdown: null,
+      display: { type: "line" },
+    };
+    const range = {
+      start: new Date("2026-06-01T00:00:00Z"),
+      end: new Date("2026-06-02T00:00:00Z"),
+    };
+    await runWidgetQuery("p1", spec, range);
+    const lastBody = () =>
+      JSON.parse(vi.mocked(fetchTraceApi).mock.calls.at(-1)![1]!.body as string);
+    expect(lastBody()).not.toHaveProperty("time_basis");
+    await runWidgetQuery("p1", spec, range, undefined, 60, "span_end");
+    expect(lastBody()).toMatchObject({
+      bucket_seconds: 60,
+      time_basis: "span_end",
+    });
+  });
 });

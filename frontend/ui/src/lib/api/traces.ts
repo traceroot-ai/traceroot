@@ -28,6 +28,7 @@ export async function getTraces(
   if (options.end_before) params.set("end_before", options.end_before);
   if (options.search_query) params.set("search_query", options.search_query);
   if (options.include_evaluations) params.set("include_evaluations", "true");
+  if (options.span_time_basis) params.set("span_time_basis", options.span_time_basis);
   const filtersParam = serializeFiltersParam(options.filters);
   if (filtersParam) params.set("filters", filtersParam);
 
@@ -110,10 +111,14 @@ export async function getFilterValues(
   startAfter: string | undefined,
   endBefore: string | undefined,
   user?: TraceApiUser,
+  spanTimeBasis?: "span_start" | "span_end",
 ): Promise<FilterValuesResponse> {
   const params = new URLSearchParams();
   if (startAfter) params.set("start_after", startAfter);
   if (endBefore) params.set("end_before", endBefore);
+  // Alert trace links ask for end-keyed suggestions so a value found only on a
+  // span that started before the window can still be selected from the list.
+  if (spanTimeBasis === "span_end") params.set("span_time_basis", "span_end");
   const query = params.toString() ? `?${params.toString()}` : "";
   return fetchTraceApi<FilterValuesResponse>(
     `/projects/${projectId}/traces/filter-values/${encodeURIComponent(field)}${query}`,
@@ -136,10 +141,12 @@ export async function getMetadataKeys(
   startAfter: string | undefined,
   endBefore: string | undefined,
   user?: TraceApiUser,
+  spanTimeBasis?: "span_start" | "span_end",
 ): Promise<MetadataKeysResponse> {
   const params = new URLSearchParams();
   if (startAfter) params.set("start_after", startAfter);
   if (endBefore) params.set("end_before", endBefore);
+  if (spanTimeBasis === "span_end") params.set("span_time_basis", "span_end");
   const query = params.toString() ? `?${params.toString()}` : "";
   return fetchTraceApi<MetadataKeysResponse>(
     `/projects/${projectId}/traces/metadata-keys${query}`,

@@ -582,6 +582,29 @@ class TestRetentionGate:
         expected = _now_naive() - timedelta(days=15, hours=1)
         assert abs((kw["start_after"] - expected).total_seconds()) < 2
 
+    def test_end_basis_clamp_and_cutoff_reach_the_reader(self, free_plan_client, mock_trace_reader):
+        """The span_end trace link cannot use its lookback to read before the cutoff."""
+        mock_trace_reader.list_traces.return_value = {
+            "data": [],
+            "meta": {"page": 0, "limit": 50, "total": 0},
+        }
+        old = (_now_naive() - timedelta(days=30)).isoformat()
+        response = free_plan_client.get(
+            "/api/v1/projects/test-project/traces",
+            params={
+                "span_time_basis": "span_end",
+                "start_after": old,
+                "end_before": _now_naive().isoformat(),
+            },
+        )
+        assert response.status_code == 200
+        kw = mock_trace_reader.list_traces.call_args.kwargs
+        expected = _now_naive() - timedelta(days=15, hours=1)
+        assert abs((kw["start_after"] - expected).total_seconds()) < 2
+        assert kw["span_time_basis"] == "span_end"
+        assert kw["retention_cutoff"] is not None
+        assert abs((kw["retention_cutoff"] - expected).total_seconds()) < 2
+
     def test_trace_ids_lookup_still_clamped_on_free_plan(self, free_plan_client, mock_trace_reader):
         """An id-only lookup is not a loophole around retention: a signal's older
         member traces stay out of reach on a finite-retention plan, same as any

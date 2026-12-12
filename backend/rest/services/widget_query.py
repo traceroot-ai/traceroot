@@ -8,13 +8,20 @@ never appear in SQL text, so injection is structurally impossible.
 import math
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.schemas.dashboards import WidgetFilter, WidgetSpec
+from rest.services.alert_window import alert_scan_start, alert_trace_scan_start
 from rest.services.filters.translate import MAX_KEY_LENGTH, keyed_map_match
-from rest.services.widget_registry import KEYED_COLUMN_SLOT, REGISTRY, FieldDef, ViewDef
+from rest.services.widget_registry import (
+    ALERT_REGISTRY,
+    KEYED_COLUMN_SLOT,
+    REGISTRY,
+    FieldDef,
+    ViewDef,
+)
 from rest.sql_utils import escape_ilike, to_utc_naive
 
 MAX_GROUPS = 50  # top-N breakdown groups; remainder folds into "other"
@@ -27,6 +34,11 @@ HOUR_BUCKET_MAX = timedelta(days=2)
 # result at (MAX_GROUPS + 1) * 500 rows — the same order as the widest
 # range-derived query — so one tile cannot become an unbounded read.
 MAX_EXPLICIT_BUCKETS = 500
+
+# "span_start" is the dashboard's semantics and stays the default for every
+# existing caller. "span_end" is the alert's: completed spans bucket by end time
+# with the shared bounded start-time lookback.
+TimeBasis = Literal["span_start", "span_end"]
 
 _AGG_SQL = {
     "count": "count({expr})",
@@ -187,6 +199,8 @@ def compile_widget_query(
     bucket_seconds: int | None = None,
     include_row_count: bool = False,
     max_rows: int | None = None,
+    time_basis: TimeBasis = "span_start",
+    retention_cutoff: datetime | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Return (sql, params) for the spec. Raises WidgetSpecError on bad specs.
 
@@ -207,6 +221,14 @@ def compile_widget_query(
             keep fewer rows than the display needs and should not make the
             engine materialize the rest. Ignored by histogram, whose output
             is bounded by its bin count.
+        time_basis: "span_start" (default, dashboard semantics) or "span_end"
+            (alert semantics: end-time window, bounded start-time lookback).
+            The window arguments still describe the window — the lookback is a
+            separate, explicit scan bound, not a widening of the window.
+        retention_cutoff: Naive-UTC plan cutoff, when the caller has one. Caps
+            both end-keyed scan bounds so the lookback cannot reach data the
+            plan is not allowed to read. Internal callers (alert evaluation,
+            which resolves no principal) pass None.
 
     Returns:
         The SQL string and its bound parameters.
@@ -241,12 +263,47 @@ def compile_widget_query(
                 f" {MAX_EXPLICIT_BUCKETS} buckets",
             )
 
-    view = REGISTRY[spec.view]
+    registry = ALERT_REGISTRY if time_basis == "span_end" else REGISTRY
+    view = registry[spec.view]
+    if time_basis == "span_end" and spec.view == "traces":
+        # The alert trace base groups by trace_id AFTER the end-time span
+        # filter, so only the distinct-count measures have honest end-keyed
+        # semantics: "a user/session is present in each window in which one of
+        # its spans completed". Duration, error, cost, token and count measures
+        # would describe only the spans that ended in the window, not the
+        # complete trace, and must stay on the dashboard's start basis.
+        if spec.metric.measure not in ("user_id", "session_id") or spec.metric.agg != "uniq":
+            raise WidgetSpecError(
+                "time_basis",
+                "span_end on the traces view supports only uniq(user_id) and "
+                "uniq(session_id); use span_start for trace-level duration, "
+                "error, cost, token or count measures",
+            )
+        if spec.filters:
+            raise WidgetSpecError(
+                "time_basis", "span_end on the traces view does not support filters"
+            )
     params: dict[str, Any] = {
         "project_id": project_id,
         "start_time": start_time,
         "end_time": end_time,
     }
+    if time_basis == "span_end":
+        # The alert base relations bind these for partition/granule pruning.
+        # A caller whose window was clamped to the plan cutoff must not get the
+        # one-hour lookback for free below that cutoff: the scan floor is the
+        # later of the two instants, while windows that start after the cutoff
+        # keep the full documented lookback.
+        cutoff = to_utc_naive(retention_cutoff) if retention_cutoff is not None else None
+        scan_start = alert_scan_start(start_time)
+        if cutoff is not None:
+            scan_start = max(scan_start, cutoff)
+        params["scan_start_time"] = scan_start
+        if spec.view == "traces":
+            trace_scan_start = alert_trace_scan_start(start_time)
+            if cutoff is not None:
+                trace_scan_start = max(trace_scan_start, cutoff)
+            params["trace_scan_start_time"] = trace_scan_start
 
     # --- filters ---
     conditions: list[str] = []
@@ -444,6 +501,8 @@ def run_widget_query(
     bucket_seconds: int | None = None,
     include_row_count: bool = False,
     max_rows: int | None = None,
+    time_basis: TimeBasis = "span_start",
+    retention_cutoff: datetime | None = None,
 ) -> dict[str, Any]:
     """Compile and execute, returning the response contract dict.
 
@@ -457,6 +516,10 @@ def run_widget_query(
         include_row_count: Adds ``count() AS row_count`` beside a number
             display's scalar; see compile_widget_query.
         max_rows: Optional ceiling on the row limit; see compile_widget_query.
+        time_basis: "span_start" (dashboard default) or "span_end" (alerts);
+            see compile_widget_query.
+        retention_cutoff: Naive-UTC plan cutoff capping the end-keyed scan;
+            see compile_widget_query.
 
     Returns:
         A dict with ``columns``, ``rows`` and ``meta``.
@@ -466,7 +529,15 @@ def run_widget_query(
     start_time = to_utc_naive(start_time)
     end_time = to_utc_naive(end_time)
     sql, params = compile_widget_query(
-        spec, project_id, start_time, end_time, bucket_seconds, include_row_count, max_rows=max_rows
+        spec,
+        project_id,
+        start_time,
+        end_time,
+        bucket_seconds,
+        include_row_count,
+        max_rows=max_rows,
+        time_basis=time_basis,
+        retention_cutoff=retention_cutoff,
     )
     client = get_clickhouse_client()
     # Execution bounds (readonly, timeout, GROUP BY spill ceiling) are the shared read
