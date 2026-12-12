@@ -16,6 +16,18 @@ vi.mock("@/features/projects/hooks", () => ({
 }));
 vi.mock("@/lib/api", () => ({
   updateProject: (...a: any[]) => mocks.updateProject(...a),
+  getSignalWebhook: () => Promise.resolve({ enabled: false, url: null, secret_last4: null }),
+  saveSignalWebhook: vi.fn(),
+  deleteSignalWebhook: vi.fn(),
+  testSignalWebhook: vi.fn(),
+  ApiError: class ApiError extends Error {
+    constructor(
+      public status: number,
+      message: string,
+    ) {
+      super(message);
+    }
+  },
 }));
 vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
   useSlackStatus: () => ({ data: undefined }),

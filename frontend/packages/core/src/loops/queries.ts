@@ -64,6 +64,26 @@ export function runToDto(run: LoopRun): LoopRunDto {
   };
 }
 
+/** A run as the public API answers it: no session id, retry count or raw metadata (it holds pendingFindings). */
+export function runToPublic(run: LoopRunDto) {
+  const { sessionId: _sessionId, attempts: _attempts, metadata, ...rest } = run;
+  const meta = metadata ?? {};
+  const pick = (key: string) => (typeof meta[key] === "string" ? (meta[key] as string) : null);
+  const [model, provider, source] = [pick("model"), pick("provider"), pick("source")];
+  return {
+    ...rest,
+    toolCalls: typeof meta.toolCalls === "number" ? meta.toolCalls : null,
+    modelUsed:
+      model === null && provider === null && source === null ? null : { model, provider, source },
+  };
+}
+
+/** A Loop as the public API answers it: no creator, and its last run as runToPublic shapes it. */
+export function loopToPublic(loop: LoopSummaryDto) {
+  const { createdBy: _createdBy, lastRun, ...rest } = loop;
+  return { ...rest, lastRun: lastRun ? runToPublic(lastRun) : null };
+}
+
 /**
  * Attach each Loop's last run, run count, mean cost and signal count. The last
  * run is one indexed lookup per Loop (a project has at most five), so the read
@@ -119,7 +139,7 @@ export async function listLoops(
   const [loops, total] = await Promise.all([
     db.loop.findMany({
       where,
-      orderBy: { createTime: "asc" },
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: input.page * input.limit,
       take: input.limit,
     }),
@@ -139,6 +159,12 @@ export async function getLoopSummary(
   const loop = await db.loop.findFirst({ where: { id: loopId, projectId } });
   if (!loop) return null;
   return (await summarize(db, [loop]))[0];
+}
+
+/** A Loop as the public API answers it, or null when it is not in the project. */
+export async function getPublicLoop(db: Db, projectId: string, loopId: string) {
+  const loop = await getLoopSummary(db, projectId, loopId);
+  return loop ? loopToPublic(loop) : null;
 }
 
 /**
@@ -269,26 +295,30 @@ export function isExpired(memory: { expiresAt: Date | null }, now: Date): boolea
  */
 export async function listMemory(
   db: Db,
-  input: { projectId: string; now: Date; includeExpired?: boolean },
+  input: { projectId: string; now: Date; includeExpired?: boolean; limit?: number },
 ): Promise<LoopMemoryDto[]> {
   const rows = await db.loopMemory.findMany({
-    where: { projectId: input.projectId },
+    where: {
+      projectId: input.projectId,
+      ...(input.includeExpired
+        ? {}
+        : { OR: [{ expiresAt: null }, { expiresAt: { gt: input.now } }] }),
+    },
     include: { loop: { select: { name: true } } },
     orderBy: { updateTime: "desc" },
+    take: input.limit,
   });
-  return rows
-    .map((row) => ({
-      id: row.id,
-      loopId: row.loopId,
-      loopName: row.loop?.name ?? null,
-      key: row.key,
-      content: row.content,
-      expiresAt: row.expiresAt?.toISOString() ?? null,
-      expired: isExpired(row, input.now),
-      updatedByRunId: row.updatedByRunId,
-      updateTime: row.updateTime.toISOString(),
-    }))
-    .filter((memory) => input.includeExpired || !memory.expired);
+  return rows.map((row) => ({
+    id: row.id,
+    loopId: row.loopId,
+    loopName: row.loop?.name ?? null,
+    key: row.key,
+    content: row.content,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    expired: isExpired(row, input.now),
+    updatedByRunId: row.updatedByRunId,
+    updateTime: row.updateTime.toISOString(),
+  }));
 }
 
 /**

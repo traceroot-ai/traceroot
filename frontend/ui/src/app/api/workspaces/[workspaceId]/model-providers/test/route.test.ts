@@ -262,7 +262,12 @@ describe("POST model-providers/test - network providers succeed", () => {
     {
       name: "azure",
       body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/" },
-      url: "https://my.openai.azure.com/models?api-version=2024-06-01",
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    },
+    {
+      name: "azure (already /openai/v1)",
+      body: { adapter: "azure", apiKey: "k", baseUrl: "https://my.openai.azure.com/openai/v1" },
+      url: "https://my.openai.azure.com/openai/v1/models?api-version=v1",
     },
   ];
 
@@ -697,6 +702,47 @@ describe("POST model-providers/test - timeout (acceptance criteria)", () => {
       const res = await POST(makeRequest({ adapter: "openai", apiKey: "bad" }), makeParams());
       const body = (await res.json()) as { success: boolean; error: string };
       expect(body).toEqual({ success: false, error: expected });
+    },
+  );
+});
+
+describe("POST model-providers/test - local address protection", () => {
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target before sending credentials (%s)", async (baseUrl) => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it.each(["https://llm.customer.test/custom/v2/", "http://8.8.8.8:8080/custom/v1"])(
+    "still checks the caller's custom public URL (%s)",
+    async (baseUrl) => {
+      fetchMock.mockResolvedValue(okResponse());
+      const res = await POST(
+        makeRequest({ adapter: "openai", apiKey: "test-key", baseUrl }),
+        makeParams(),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${baseUrl.replace(/\/$/, "")}/models`,
+        expect.objectContaining({
+          headers: { Authorization: "Bearer test-key" },
+          redirect: "error",
+        }),
+      );
     },
   );
 });

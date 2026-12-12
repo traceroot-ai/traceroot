@@ -26,6 +26,10 @@ export interface CspOptions {
   // NEXT_PUBLIC_APP_URL, which the auth client calls (lib/auth-client.ts). It
   // matches the page's own origin unless the app is reached by another name.
   appUrl?: string;
+  // Comma-separated https origins the trace viewer may load span image and video
+  // previews from (CSP_MEDIA_ORIGINS). Added to img-src and media-src only; empty
+  // by default. Anything that is not a plain https origin is ignored.
+  mediaOrigins?: string;
   // Whether the page is served over HTTPS, the only case in which the policy
   // also reports through report-to (see REPORTING_ENDPOINTS).
   https?: boolean;
@@ -38,6 +42,7 @@ export function buildContentSecurityPolicy({
   posthogHost,
   apiUrl,
   appUrl,
+  mediaOrigins,
   https = false,
 }: CspOptions): string {
   const connectSrc = new Set([
@@ -49,6 +54,7 @@ export function buildContentSecurityPolicy({
     ...absoluteOrigin(apiUrl),
     ...(isDev ? ["ws:"] : []),
   ]);
+  const externalMedia = httpsOrigins(mediaOrigins);
   const directives = [
     ["default-src", "'self'"],
     [
@@ -59,10 +65,11 @@ export function buildContentSecurityPolicy({
       ...(isDev ? ["'unsafe-eval'"] : []),
     ],
     ["style-src", "'self'", "'unsafe-inline'"],
-    ["img-src", "'self'", "data:", "blob:"],
+    ["img-src", "'self'", "data:", "blob:", ...externalMedia],
     // The trace viewer plays audio from span I/O as data: URIs
-    // (features/traces/components/inline-media.tsx).
-    ["media-src", "'self'", "data:", "blob:"],
+    // (features/traces/components/inline-media.tsx) and, on demand, images and
+    // videos from the confirmed origins in mediaOrigins.
+    ["media-src", "'self'", "data:", "blob:", ...externalMedia],
     ["font-src", "'self'"],
     ["connect-src", ...connectSrc],
     ["worker-src", "'self'", "blob:"],
@@ -114,4 +121,24 @@ function absoluteOrigin(url: string | undefined): string[] {
     // A relative URL such as /api/v1 is same-origin, which 'self' covers.
     return [];
   }
+}
+
+// A host-only https origin: a name or a bracketed IPv6 address, with an optional
+// port. The origin is checked against this after parsing, because a hostname may
+// contain characters such as ";" that would end the source list and start
+// another directive.
+const PLAIN_HTTPS_ORIGIN =
+  /^https:\/\/([a-z0-9]([a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(:\d{1,5})?$/i;
+
+function httpsOrigins(list: string | undefined): string[] {
+  if (!list) return [];
+  const origins = new Set<string>();
+  for (const entry of list.split(",")) {
+    const value = entry.trim();
+    // Check the configured form before URL parsing can normalize paths.
+    if (!PLAIN_HTTPS_ORIGIN.test(value.replace(/\/$/, ""))) continue;
+    const [origin] = absoluteOrigin(value);
+    if (origin && PLAIN_HTTPS_ORIGIN.test(origin)) origins.add(origin);
+  }
+  return [...origins];
 }

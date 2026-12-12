@@ -1238,6 +1238,26 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
 
+    def test_mcp_method_name_tools_call_is_tool(self):
+        assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
+
+    def test_mcp_method_name_non_tool_is_span(self):
+        for method in ("tools/list", "resources/read", "prompts/get", "initialize", "", None):
+            assert get_span_kind({"mcp.method.name": method}, None) == "SPAN"
+
+    def test_traceroot_type_takes_priority_over_mcp_method(self):
+        assert (
+            get_span_kind({"traceroot.span.type": "SPAN", "mcp.method.name": "tools/call"}, None)
+            == "SPAN"
+        )
+
+    def test_mcp_tools_call_wins_over_gen_ai_operation_name(self):
+        for op in ("chat", "embeddings", "invoke_agent"):
+            assert (
+                get_span_kind({"mcp.method.name": "tools/call", "gen_ai.operation.name": op}, None)
+                == "TOOL"
+            )
+
     def test_invoke_agent_wins_over_model_presence(self):
         # Semconv agent-invocation roots carry gen_ai.request.model too; the
         # operation name must decide the kind before the model fallback flips
@@ -1664,6 +1684,26 @@ class TestGenAIInputOutputFallback:
         _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         assert spans[0]["name"] == "get_stock_price"
 
+    def test_mcp_tools_call_classified_as_tool_with_name(self):
+        trace_hex = "aa" * 16
+        span_hex = "bb" * 8
+        payload = make_otel_payload(
+            [
+                make_span(
+                    trace_hex,
+                    span_hex,
+                    name="tools/call get_weather",
+                    attributes=[
+                        make_attr("mcp.method.name", "tools/call"),
+                        make_attr("gen_ai.tool.name", "get_weather"),
+                    ],
+                )
+            ]
+        )
+        _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "TOOL"
+        assert spans[0]["name"] == "get_weather"
+
     def test_non_tool_span_name_not_overridden(self):
         # tool.name present but span is LLM kind — name should not change
         trace_hex = "aa" * 16
@@ -1896,7 +1936,8 @@ class TestManualUsageAttribute:
     — the documented token source for self-instrumented spans (custom clients,
     gateways, proxies), where no instrumentor maps the provider response. These
     tests pin that the dict feeds the same bucket/pricing pipeline as instrumentor
-    attributes, loses to them whole-dict, and degrades safely when malformed."""
+    attributes, loses input and output to them, and degrades safely when malformed.
+    When its cache counts can fill in: test_otel_transform_manual_cache.py."""
 
     @staticmethod
     def _manual_span(usage, *extra):
@@ -2120,7 +2161,7 @@ class TestManualUsageAttribute:
 
         # A span carrying both instrumentor totals and a conflicting manual dict
         # must be priced from the instrumentor values only — including the cache
-        # fields, which must NOT be merged in from the manual dict.
+        # fields: totals that disagree mean the dict describes another call.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2143,8 +2184,8 @@ class TestManualUsageAttribute:
         from unittest.mock import patch
 
         # Even a single instrumentor total (only output here) means the span IS
-        # instrumented, so the manual dict must be suppressed whole — not used
-        # to fill the missing input or merge in cache fields.
+        # instrumented, so the manual dict must not fill the missing input. With
+        # no input attribute, its cache fields are not added either.
         payload = make_otel_payload(
             [
                 self._manual_span(
@@ -2243,23 +2284,18 @@ class TestManualUsageAttribute:
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
-        manual = [
-            r.getMessage()
-            for r in caplog.records
-            if "were ignored because the span also carries instrumentor token counts"
-            in r.getMessage()
-        ]
+        manual = [r.getMessage() for r in caplog.records if "were not used" in r.getMessage()]
         return spans[0], manual
 
     def test_manual_fields_ignored_by_instrumentor_counts_are_reported(self, caplog):
-        """Instrumentor counts win whole-dict, so cache counts in the manual blob
-        are dropped. That discard must be diagnosable from the logs."""
+        """Without a declared input convention, instrumentor counts win, so cache
+        counts in the manual blob are dropped. That discard must be diagnosable
+        from the logs."""
         span, manual = self._transform_with_instrumentor_counts(
             {"input_tokens": 1000, "output_tokens": 50, "cache_read_tokens": 900}, caplog
         )
         assert len(manual) == 1
-        assert "cache_read_tokens" in manual[0]
-        assert "take precedence" in manual[0]
+        assert "['cache_read_tokens']" in manual[0]
         assert span["usage_details"]["cache_read_tokens"] == 0
 
     def test_the_ignored_fields_warning_names_the_span(self, caplog):
@@ -2320,7 +2356,7 @@ class TestManualUsageAttribute:
     def test_typescript_shaped_blob_with_instrumentor_counts_logs_nothing(self, caplog):
         """The TypeScript SDK writes a camelCase blob on spans that report usage,
         next to the OpenInference counts it also stamps; that must not warn on
-        every such span, neither with the precedence warning nor with the
+        every such span, neither with the not-used warning nor with the
         unrecognized-fields one."""
         _, manual = self._transform_with_instrumentor_counts(
             {"input": 1000, "output": 50, "cacheRead": 900, "total": 1050}, caplog
@@ -2356,8 +2392,9 @@ class TestManualUsageAttribute:
 
     def test_usage_without_priceable_totals_is_reported(self, caplog):
         """A dict of only cache or reasoning counts parses cleanly but cannot be
-        priced, so the adoption guard drops it. Say so, rather than repeating the
-        silent discard the field-level warnings exist to prevent."""
+        priced, so the adoption guard drops it. Say so, naming the span and its
+        trace, rather than repeating the silent discard the field-level warnings
+        exist to prevent."""
         import logging
         from unittest.mock import patch
 
@@ -2369,10 +2406,11 @@ class TestManualUsageAttribute:
             caplog.at_level(logging.WARNING),
             patch("worker.tokens.pricing.get_model_price", return_value=MANUAL_USAGE_PRICES),
         ):
-            transform_otel_to_clickhouse(payload, "proj-1")
-        logged = "\n".join(r.getMessage() for r in caplog.records)
-        assert "cache_read_tokens" in logged
-        assert "no input_tokens or output_tokens" in logged
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        (warning,) = [r.getMessage() for r in caplog.records if "no_input_count" in r.getMessage()]
+        assert "cache_read_tokens" in warning
+        assert spans[0]["trace_id"] in warning
+        assert spans[0]["span_id"] in warning
 
     def test_model_parameters_and_prompt_flow_to_metadata(self):
         import json

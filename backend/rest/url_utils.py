@@ -36,3 +36,18 @@ def build_project_url(ui_base_url: str, project_id: str) -> str:
     """
     base = ui_base_url.rstrip("/")
     return f"{base}/projects/{quote(project_id, safe='')}/home"
+
+
+def build_workspace_integrations_url(ui_base_url: str, workspace_id: str) -> str:
+    """Build the UI link to a workspace's Integrations settings.
+
+    Args:
+        ui_base_url (str): The public UI base URL, including any path prefix.
+        workspace_id (str): The workspace ID to encode as a single path segment.
+
+    Returns:
+        str: The absolute URL of the workspace's Integrations page.
+    """
+    base = ui_base_url.rstrip("/")
+    workspace_segment = quote(workspace_id, safe="")
+    return f"{base}/workspaces/{workspace_segment}/settings/integrations"

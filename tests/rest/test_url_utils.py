@@ -2,13 +2,18 @@
 
 import inspect
 
-from rest.url_utils import build_trace_url
+from rest.url_utils import build_trace_url, build_workspace_integrations_url
 
 
 def test_builds_trace_detail_url():
     """Basic shape: {ui_base_url}/projects/{project_id}/traces?traceId={trace_id}."""
     url = build_trace_url("https://app.traceroot.ai", "proj1", "abc123")
     assert url == "https://app.traceroot.ai/projects/proj1/traces?traceId=abc123"
+
+
+def test_workspace_integrations_url_encodes_workspace_as_one_segment():
+    url = build_workspace_integrations_url("https://example.test/traceroot/", "team/workspace")
+    assert url == "https://example.test/traceroot/workspaces/team%2Fworkspace/settings/integrations"
 
 
 def test_strips_trailing_slash_on_base_url():
