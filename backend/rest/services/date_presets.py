@@ -17,6 +17,8 @@ and a dashboard page that was never touched describe the same data.
 
 from datetime import UTC, datetime, timedelta
 
+from rest.sql_utils import to_utc_naive
+
 RANGE_PRESET_MINUTES: dict[str, int] = {
     "30m": 30,
     "1h": 60,
@@ -53,7 +55,8 @@ def as_utc(value: datetime) -> datetime:
     """
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+    # Not astimezone(UTC): it overflows for an offset instant past datetime's range.
+    return to_utc_naive(value).replace(tzinfo=UTC)
 
 
 def resolve_window(

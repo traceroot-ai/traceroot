@@ -1,6 +1,6 @@
 """Unit tests for the retention access-window module."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -105,3 +105,16 @@ class TestClampRetentionWindow:
         result_sa, _ = clamp_retention_window("free", old)
         expected = _now_naive() - timedelta(days=15, hours=1)
         assert abs((result_sa - expected).total_seconds()) < 2
+
+    def test_offset_start_after_below_datetime_min_clamps_instead_of_500(self):
+        """0001-01-01T00:00+01:00 is before datetime.min in UTC; astimezone overflows."""
+        sa = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+        result_sa, _ = clamp_retention_window("free", sa)
+        expected = _now_naive() - timedelta(days=15, hours=1)
+        assert abs((result_sa - expected).total_seconds()) < 2
+
+    def test_offset_start_after_above_datetime_max_passes_through_instead_of_500(self):
+        """9999-12-31T23:00-02:00 is after datetime.max in UTC; astimezone overflows."""
+        sa = datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-2)))
+        result_sa, _ = clamp_retention_window("free", sa)
+        assert result_sa == sa
