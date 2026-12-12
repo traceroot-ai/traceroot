@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, within } from "@testing-library/react";
 import type { Loop } from "@/features/loops/hooks/use-loops";
-import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
 
 const mocks = vi.hoisted(() => ({
   loop: { data: undefined as unknown, isLoading: false, error: null as Error | null },
@@ -272,9 +272,7 @@ describe("Loop detail", () => {
       error: null,
     };
     render(<LoopDetailPage />);
-    const note = screen.getByText(
-      "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
-    );
+    const note = screen.getByText(FIRST_LOOK_NOTICE);
     expect(note.className).toContain("text-muted-foreground");
   });
 
