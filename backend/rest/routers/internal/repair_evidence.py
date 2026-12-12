@@ -139,6 +139,7 @@ class RepairEvidenceSweepResponse(BaseModel):
     unrecognized_keys: int
     orphans_incomplete: bool
     orphan_listing_failed: bool
+    orphan_settle_failed: bool
 
 
 def get_sweep_cursor() -> RedisSweepCursor:
@@ -153,9 +154,9 @@ def get_sweep_cursor() -> RedisSweepCursor:
 def sweep_repair_evidence(body: RepairEvidenceSweepRequest) -> RepairEvidenceSweepResponse:
     """Delete expired repair evidence, then objects no live attempt owns.
 
-    Evidence expires 90 days after its attempt's last state change, or when its source
-    trace expires under the project's raw ``trace_ttl_days``, whichever is first; at
-    once when the project is soft-deleted. Current objects are deleted before their
+    Evidence expires 90 days after its attempt's last state change, or the project's
+    raw ``trace_ttl_days`` after its source trace's start, whichever is first; at once
+    when the project is soft-deleted. Current objects are deleted before their
     receipts are marked expired (on a versioned bucket, older versions need a bucket
     lifecycle rule). The orphan pass resumes where the last sweep stopped.
     """
