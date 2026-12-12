@@ -21,31 +21,30 @@ type ToneProps = { tone: AlertTone };
  * A status pill in one of the four alert tones; the Alerts and Loops lists share it.
  * With `detail` it is a button that opens the detail in a popover.
  */
-export function TonePill({
-  tone,
-  detail,
-  className,
-  children,
-  ...props
-}: ToneProps & { detail?: ReactNode } & React.ComponentProps<"span">) {
-  if (detail === undefined) {
-    return (
-      <span className={cn(PILL, TONE_STYLES[tone], className)} {...props}>
-        {children}
-      </span>
-    );
+export function TonePill(
+  props: ToneProps &
+    (
+      | ({ detail?: undefined } & React.ComponentProps<"span">)
+      | ({ detail: Exclude<ReactNode, undefined> } & React.ComponentProps<"button">)
+    ),
+) {
+  if (props.detail === undefined) {
+    const { tone, detail: _detail, className, ...rest } = props;
+    return <span className={cn(PILL, TONE_STYLES[tone], className)} {...rest} />;
   }
+  const { tone, detail, onClick, ...rest } = props;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <TonePillButton
           tone={tone}
-          className={className}
+          {...rest}
           // The pill may sit in a clickable table row; opening the detail must not open the row.
-          onClick={(e) => e.stopPropagation()}
-        >
-          {children}
-        </TonePillButton>
+          onClick={(e) => {
+            e.stopPropagation();
+            onClick?.(e);
+          }}
+        />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-3" onClick={(e) => e.stopPropagation()}>
         <p className="text-[12px] leading-relaxed text-muted-foreground">{detail}</p>
