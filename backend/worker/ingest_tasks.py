@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from rest.sql_utils import to_utc_naive
 from shared.enums import SpanKind
 from worker.celery_app import app
+from worker.delivery_guard import TooManyDeliveriesError, begin_delivery, end_delivery
 from worker.staged_batch import UndecodableBatchError, load_staged_batch
 from worker.trace_activity import schedule_trace_activity_report
 
@@ -382,8 +383,9 @@ def _quarantine_on_failure(self, exc, task_id, args, kwargs, einfo) -> None:
 @app.task(
     bind=True,
     autoretry_for=(Exception,),
-    # Stored bytes that don't decode fail the same way on every attempt.
-    dont_autoretry_for=(UndecodableBatchError,),
+    # Stored bytes that don't decode fail the same way on every attempt, and a batch
+    # whose worker process died on every delivery would kill it again.
+    dont_autoretry_for=(UndecodableBatchError, TooManyDeliveriesError),
     retry_backoff=True,
     retry_backoff_max=600,  # Max 10 minutes between retries
     max_retries=5,
@@ -408,11 +410,21 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
 
     Returns:
         Dict with counts of inserted traces and spans
+
+    Raises:
+        TooManyDeliveriesError: If this attempt was already delivered
+            ``WORKER_MAX_DELIVERIES`` times without finishing, because its worker
+            process died each time. The task then fails without a retry and
+            ``on_failure`` quarantines the batch.
     """
     # Import here to avoid circular imports and ensure fresh connections
     from db.clickhouse.client import get_clickhouse_client
     from rest.services.s3 import get_s3_service
+    from shared.config import settings
     from worker.otel_transform import transform_otel_to_clickhouse
+
+    # Before any work: a delivery past the limit must not load the batch again.
+    delivery = begin_delivery(self.request.id, self.request.retries, settings.worker.max_deliveries)
 
     logger.info(f"Processing S3 traces: {s3_key} for project {project_id}")
 
@@ -428,8 +440,6 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
 
         # Before anything reads the rows, so every reader sees references, not images.
         # Off unless ATTACHMENT_ENABLED is set; ATTACHMENT_PROJECT_IDS can narrow it.
-        from shared.config import settings
-
         if settings.attachments.applies_to(project_id):
             from worker.attachment_extraction import extract_attachments
 
@@ -549,3 +559,6 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
     except Exception as e:
         logger.error(f"Failed to process {s3_key}: {e}", exc_info=True)
         raise  # Re-raise to trigger Celery retry
+    finally:
+        # The delivery finished, however it ended; only a dead process skips this.
+        end_delivery(delivery)
