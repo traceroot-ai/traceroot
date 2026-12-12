@@ -33,7 +33,11 @@ type ReadinessFields = Pick<
 >;
 
 /** When the attempt's evidence expires, and whether it already has, by sweep or by time. */
-function storedEvidenceExpiry(attempt: ReadinessFields, traceTtlDays: number | null, now: Date) {
+export function storedEvidenceExpiry(
+  attempt: Pick<RepairAttempt, "evidenceExpiredAt" | "lastStateChangeAt" | "sourceTraceStartTime">,
+  traceTtlDays: number | null,
+  now: Date,
+) {
   const expiresAt = repairEvidenceExpiresAt({
     lastStateChangeAt: attempt.lastStateChangeAt,
     sourceTraceStartTime: attempt.sourceTraceStartTime,
