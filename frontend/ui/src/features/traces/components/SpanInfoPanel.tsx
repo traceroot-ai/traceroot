@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronRight, EyeOff, GitBranch, GitCommitHorizontal, FileCode } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDuration, formatDate, buildUrlWithFilters } from "@/lib/utils";
 import { TokenChip } from "./TokenChip";
 import { CostChip } from "./CostChip";
@@ -173,15 +174,23 @@ export function SpanInfoPanel({
       <div className="sticky top-0 z-10 border-b border-border bg-background px-4 py-3">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="min-w-0 flex-[1_1_14rem]">
-            <div className="mb-1 flex items-center gap-2">
-              <SpanKindIcon kind={kind} size="md" selected />
-              <h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{name}</h3>
-              <CopyButton
-                value={isTrace ? trace.trace_id : selection.span.span_id}
-                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                title="Copy ID"
-              />
-            </div>
+            <TooltipProvider delayDuration={150}>
+              <div className="mb-1 flex items-center gap-2">
+                <SpanKindIcon kind={kind} size="md" selected />
+                <h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{name}</h3>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <CopyButton
+                      value={isTrace ? trace.trace_id : selection.span.span_id}
+                      className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                      aria-label="Copy ID"
+                      title={null}
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent>Copy ID</TooltipContent>
+                </Tooltip>
+              </div>
+            </TooltipProvider>
             <div className="text-xs text-muted-foreground">{formatDate(timestamp)}</div>
           </div>
           {headerAction && <div className="max-w-full">{headerAction}</div>}

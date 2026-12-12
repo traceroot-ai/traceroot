@@ -6,17 +6,22 @@ import { Button, type ButtonProps } from "./button";
 import { Popover, PopoverAnchor, PopoverContent } from "./popover";
 import { cn } from "@/lib/utils";
 
-export interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
+export interface CopyButtonProps extends Omit<ButtonProps, "onClick" | "title"> {
   value: string;
   onCopy?: () => void;
   iconClassName?: string;
+  /** Set to null to suppress the native title, e.g. when a Tooltip labels the button. */
+  title?: string | null;
 }
 
 /**
  * Copy button that shows a check icon after copying
  */
 const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
-  ({ value, onCopy, className, iconClassName, variant = "ghost", size = "sm", ...props }, ref) => {
+  (
+    { value, onCopy, className, iconClassName, variant = "ghost", size = "sm", title, ...props },
+    ref,
+  ) => {
     const [copied, setCopied] = React.useState(false);
     const [copyError, setCopyError] = React.useState(false);
     const errorId = React.useId();
@@ -58,8 +63,8 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             className={cn("h-7 w-7 p-0", className)}
             onClick={handleCopy}
             {...props}
-            aria-label={props["aria-label"] ?? props.title ?? "Copy"}
-            title={props.title ?? props["aria-label"] ?? "Copy"}
+            aria-label={props["aria-label"] ?? title ?? "Copy"}
+            title={title === null ? undefined : (title ?? props["aria-label"] ?? "Copy")}
             aria-describedby={
               copyError
                 ? [props["aria-describedby"], errorId].filter(Boolean).join(" ")
