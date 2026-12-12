@@ -272,6 +272,8 @@ describe("INTERNAL_BINDINGS", () => {
       list_dataset_versions:
         "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions",
       get_dataset_version: "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}",
+      run_sql: "/api/v1/internal/projects/{project_id}/sql",
+      get_sql_schema: "/api/v1/internal/projects/{project_id}/sql/schema",
     });
   });
 });
