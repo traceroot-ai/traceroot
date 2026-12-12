@@ -15,8 +15,16 @@ RUN go mod download \
       -o /go/bin/goose github.com/pressly/goose/v3/cmd/goose
 
 FROM alpine:3.24
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache && \
+    addgroup -S -g 1001 traceroot && \
+    adduser -S -u 1001 -G traceroot -H -D traceroot
 COPY --from=build /go/bin/goose /usr/local/bin/goose
 COPY backend/db/clickhouse/migrations /migrations
+
+# Run unprivileged, like the postgres migration and long-running service
+# images: this one-shot container still starts with the pod's network and the
+# ClickHouse credentials, and a numeric UID lets Kubernetes enforce
+# runAsNonRoot on the migration job.
+USER 1001:1001
 
 ENTRYPOINT ["goose", "-dir", "/migrations", "clickhouse"]
