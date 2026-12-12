@@ -344,4 +344,31 @@ describe("getSystemPrompt", () => {
     const prompt = getSystemPrompt({ projectId: "proj-123" });
     expect(prompt).toContain(`- Current date: ${today} (UTC)`);
   });
+
+  it("emits compact domain-scoped prompts when domains is passed", () => {
+    const simplePrompt = getSystemPrompt({ projectId: "proj-123", domains: new Set() });
+    expect(simplePrompt.length).toBeLessThan(2_500);
+    expect(simplePrompt).toContain("search_tools");
+    expect(simplePrompt).not.toContain("## GitHub Integration");
+    expect(simplePrompt).not.toContain("## Dashboards & Widgets");
+
+    const tracePrompt = getSystemPrompt({
+      projectId: "proj-123",
+      domains: new Set(["traces_sandbox", "detectors"]),
+    });
+    expect(tracePrompt.length).toBeLessThan(6_000);
+    expect(tracePrompt).toContain("## Trace & Sandbox Investigation");
+    expect(tracePrompt).toContain("## Detectors & Findings");
+    expect(tracePrompt).not.toContain("## GitHub Integration");
+
+    const allDomainPrompt = getSystemPrompt({
+      projectId: "proj-123",
+      domains: new Set(["dashboards", "alerts", "datasets_evals", "writes", "github"]),
+    });
+    expect(allDomainPrompt).toContain("## Dashboards & Widgets");
+    expect(allDomainPrompt).toContain("## Alerts");
+    expect(allDomainPrompt).toContain("## Evaluations & Datasets");
+    expect(allDomainPrompt).toContain("## Write Confirmations");
+    expect(allDomainPrompt).toContain("## GitHub Integration");
+  });
 });

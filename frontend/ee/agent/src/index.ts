@@ -3,7 +3,6 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
-import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   createSession,
   getSession,
@@ -51,6 +50,10 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { createSearchToolsTool } from "./tools/bm25-search.js";
+import { compactToolForChat } from "./tools/compact-schema.js";
+import { checkUserInputGuardrail } from "./guardrails.js";
+import { routeTurnTools } from "./intent-router.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
@@ -58,7 +61,7 @@ import {
   rememberListener,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
-import type { Agent } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
 import type { SessionManager } from "./session.js";
 
 const app = new Hono();
@@ -272,14 +275,67 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
-  const systemPrompt = getSystemPrompt({
-    projectId: ownedSession.projectId,
-    traceId: body.traceId,
-    traceSessionId: body.traceSessionId,
-    // The same window the read tools default to, stated in the prompt so the
-    // model can tell whether omitting it actually answers the question.
-    window,
-  });
+  const guardrail = checkUserInputGuardrail(body.message);
+  if (!guardrail.allowed) {
+    if (guardrail.code === "empty") {
+      return c.json({ error: guardrail.reason }, 400);
+    }
+    const reason = guardrail.reason ?? "Request blocked by input guardrail.";
+    console.warn(`[Agent] Guardrail blocked turn: session=${sessionId}, code=${guardrail.code}`);
+    return streamSSE(c, async (stream) => {
+      const zeroUsage = {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      };
+      const assistantMessage = {
+        role: "assistant",
+        content: [{ type: "text", text: reason }],
+        api: "guardrail",
+        provider: "guardrail",
+        model: "input-guardrail",
+        usage: zeroUsage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+      await stream.writeSSE({
+        event: "agent_start",
+        data: JSON.stringify({ type: "agent_start" }),
+      });
+      await stream.writeSSE({ event: "turn_start", data: JSON.stringify({ type: "turn_start" }) });
+      await stream.writeSSE({
+        event: "message_start",
+        data: JSON.stringify({
+          type: "message_start",
+          message: { ...assistantMessage, content: [] },
+        }),
+      });
+      await stream.writeSSE({
+        event: "message_update",
+        data: JSON.stringify({
+          type: "message_update",
+          message: assistantMessage,
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: reason },
+        }),
+      });
+      await stream.writeSSE({
+        event: "message_end",
+        data: JSON.stringify({ type: "message_end", message: assistantMessage }),
+      });
+      await stream.writeSSE({
+        event: "turn_end",
+        data: JSON.stringify({ type: "turn_end", message: assistantMessage, toolResults: [] }),
+      });
+      await stream.writeSSE({
+        event: "agent_end",
+        data: JSON.stringify({ type: "agent_end", messages: [assistantMessage] }),
+      });
+      await stream.writeSSE({ event: "done", data: "{}" });
+    });
+  }
 
   // Get or create executor for this session (lazy — not initialized until tool
   // use). This also marks the session as active for the idle sweep.
@@ -290,13 +346,73 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // another workspace, and projectId/workspaceId can't name two unrelated
   // tenancies. (getSession already guarantees session.projectId matches the
   // path; deriving from the row makes that structural.)
-  const tools = createTools({
+  const allTools = createTools({
     projectId: ownedSession.projectId,
     userId,
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
     window,
+  });
+
+  let tools = allTools;
+  let promptDomains: ReturnType<typeof routeTurnTools>["domains"] | undefined;
+  let syncLiveTools: ((contextTools: AgentTool[]) => void) | undefined;
+
+  if (allTools.length > 0) {
+    const plan = routeTurnTools({
+      message: body.message,
+      allTools,
+      traceId: body.traceId,
+      traceSessionId: body.traceSessionId,
+    });
+    promptDomains = plan.domains;
+
+    const routedTools = plan.tools.map(compactToolForChat);
+    let liveContextTools: AgentTool[] | null = null;
+    const pendingUnlock: AgentTool[] = [];
+
+    const searchTool = createSearchToolsTool(allTools, routedTools, (unlocked) => {
+      const compactUnlocked = unlocked.map(compactToolForChat);
+      for (const tool of compactUnlocked) {
+        const idx = routedTools.findIndex((existing) => existing.name === tool.name);
+        if (idx >= 0) routedTools[idx] = tool;
+        else routedTools.push(tool);
+        if (liveContextTools) {
+          if (!liveContextTools.some((existing) => existing.name === tool.name)) {
+            liveContextTools.push(tool);
+          }
+        } else {
+          pendingUnlock.push(tool);
+        }
+      }
+    });
+    routedTools.push(searchTool);
+    tools = routedTools;
+
+    syncLiveTools = (contextTools: AgentTool[]) => {
+      liveContextTools = contextTools;
+      while (pendingUnlock.length > 0) {
+        const next = pendingUnlock.shift()!;
+        if (!contextTools.some((existing) => existing.name === next.name)) {
+          contextTools.push(next);
+        }
+      }
+    };
+
+    console.log(
+      `[Agent] Routed turn: intent=${plan.intent}, tools=${tools.length}/${allTools.length}, domains=[${[...plan.domains].join(",")}]`,
+    );
+  }
+
+  const systemPrompt = getSystemPrompt({
+    projectId: ownedSession.projectId,
+    traceId: body.traceId,
+    traceSessionId: body.traceSessionId,
+    // The same window the read tools default to, stated in the prompt so the
+    // model can tell whether omitting it actually answers the question.
+    window,
+    ...(promptDomains !== undefined ? { domains: promptDomains } : {}),
   });
 
   console.log(
@@ -331,6 +447,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
       userId,
       systemPrompt,
       tools,
+      ...(syncLiveTools ? { syncLiveTools } : {}),
       model: body.model,
       providerName: body.providerName,
       source: body.source,
