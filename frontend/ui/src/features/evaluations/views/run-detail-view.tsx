@@ -16,7 +16,7 @@ import type { Span, TraceDetail } from "@/types/api";
 import type { SpanKind, SpanStatus } from "@traceroot/core";
 import { cn } from "@/lib/utils";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
-import { useEvaluationRun } from "../hooks";
+import { runLoadError, useEvaluationRun } from "../hooks";
 import { SaveTestCaseDrawer } from "../components/trace-integration";
 import type { ResultRow, RunDetail, ScoreRow } from "../types";
 
@@ -159,16 +159,6 @@ function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
     metadata: JSON.stringify({ evaluation: run.evaluationName, test_case: result.testCaseId }),
     spans,
   };
-}
-
-type RunLoadError = "not_found" | "no_access" | "failed";
-
-/** Classify a failed run fetch from the status in the error message ("Request failed: <status>"). */
-function runLoadError(error: unknown): RunLoadError {
-  const message = error instanceof Error ? error.message : "";
-  if (/\b404\b/.test(message)) return "not_found";
-  if (/\b(401|403)\b/.test(message)) return "no_access";
-  return "failed";
 }
 
 /**
