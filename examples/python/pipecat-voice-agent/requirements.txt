@@ -1,0 +1,5 @@
+pipecat-ai[openai]>=1.17.0
+openinference-instrumentation-pipecat>=2.0.0
+python-dotenv>=1.2.2
+
+traceroot>=0.2.0
