@@ -223,10 +223,11 @@ jobs:
   #
   # The one automated guard that an internal (agent / detector) trace never
   # reaches a customer surface or the customer's usage bucket. It needs a live
-  # REST over migrated Postgres + ClickHouse + Redis, so it runs here rather
+  # REST over migrated Postgres + ClickHouse + Redis + MinIO, so it runs here rather
   # than in backend-tests: infra from docker-compose.yml, REST from source, and
   # tests/e2e/stub_key_validator.py standing in for the UI's key-resolution
-  # route (which has its own unit tests). No image is built.
+  # route (which has its own unit tests). The public contract starts a real
+  # Celery worker after checking the staged requests. No app image is built.
   # ---------------------------------------------------------------------------
   agent-trace-contract:
     name: Agent Trace Contract
@@ -238,6 +239,10 @@ jobs:
       # The dev compose file's own defaults; the database exists for this job only.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       ENABLE_BILLING: "false"
+      S3_ENDPOINT_URL: http://localhost:9090
+      S3_ACCESS_KEY_ID: minio
+      S3_SECRET_ACCESS_KEY: minio-password
+      S3_BUCKET_NAME: traceroot
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -274,8 +279,8 @@ jobs:
       - name: Install frontend dependencies (Prisma)
         run: cd frontend && pnpm install --frozen-lockfile
 
-      - name: Start Postgres, ClickHouse and Redis
-        run: docker compose up -d --wait postgres clickhouse redis
+      - name: Start Postgres, ClickHouse, Redis and MinIO
+        run: docker compose up -d --wait postgres clickhouse redis minio
 
       - name: Migrate Postgres
         run: cd frontend/packages/core && pnpm exec prisma migrate deploy
@@ -324,12 +329,22 @@ jobs:
           TRACEROOT_REDIS_URL: redis://localhost:6379/0
         run: uv run pytest tests/e2e/test_agent_trace_contract.py -v
 
+      - name: Run the public ingestion contract
+        env:
+          TRACEROOT_INGEST_E2E: "1"
+          TRACEROOT_REST_URL: http://localhost:8000
+          TRACEROOT_E2E_LOG_DIR: ${{ runner.temp }}/ingest-logs
+        run: uv run pytest tests/e2e/test_public_ingest_contract.py -v
+
       - name: Service logs
         if: failure()
         run: |
           echo "::group::REST"; cat rest.log; echo "::endgroup::"
           echo "::group::stub"; cat stub.log; echo "::endgroup::"
-          docker compose logs --tail=100 clickhouse postgres redis
+          for log in "${{ runner.temp }}"/ingest-logs/*.log; do
+            if [ -f "$log" ]; then cat "$log"; fi
+          done
+          docker compose logs --tail=100 clickhouse postgres redis minio
 
   # ---------------------------------------------------------------------------
   # Postgres tests
