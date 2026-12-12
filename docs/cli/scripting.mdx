@@ -33,7 +33,7 @@ Three commands are different. `doctor` and `setup doctor` write their report to 
 | Command | Document |
 | :- | :- |
 | `traces list`, `detectors list`, `findings list` | API response, plus `count` and `range` |
-| `alerts list`, `projects list`, `workspaces list` | API response, plus `count` |
+| `alerts list`, `loops list`, `loops runs list`, `loops memory`, `projects list`, `workspaces list` | API response, plus `count` |
 | `traces get` | API response, plus `finding` |
 | `traces export` | `output_dir`, `files`, `finding_id` |
 | `doctor`, `setup doctor`, `instrument`, `skills list`, `skills install` | Result under `data` |
@@ -50,11 +50,12 @@ traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .er
 | Exit code | JSON `code` | Meaning |
 | :- | :- | :- |
 | 0 | | Success |
-| 1 | `internal` | Internal error, a failed `doctor` check, a file in the way without `--force`, or another HTTP error, such as 409 or a 5xx |
+| 1 | `internal` | Internal error, a failed `doctor` check, a file in the way without `--force`, or another HTTP error, such as a 5xx |
 | 2 | `usage` | Usage error, including a missing `--project` after a browser login, or HTTP 400 or 422 |
 | 3 | `auth` | Not authenticated, or not allowed (HTTP 401 or 403) |
 | 4 | `not_found` | Not found (HTTP 404) |
 | 5 | `network` | Network error, timeout, or rate limit (HTTP 429), retry |
+| 6 | `conflict` | The request conflicts with the current state (HTTP 409), such as a name that's taken. Retrying fails the same way until that changes |
 | 130 | | Interrupted |
 
 `setup` can exit 0 when it's paused, hasn't seen a trace yet, or you declined a question, so check for the link. It also uses these:
@@ -99,7 +100,7 @@ Many commands also take these:
 | Flag | Taken by | Meaning |
 | :- | :- | :- |
 | `--from-file <path>` | Every create, update, status change, and delete | The fields as one [JSON body](#send-a-json-body) |
-| `--project-id <id>` | Detector, alert, dashboard, and widget commands, except `detectors list` and `alerts list` | The project to act on. It outranks your [chosen project](/cli/authentication#choose-a-project), and must match an API key's project |
-| `--limit <n>` | `datasets versions get`, and every list command except `workspaces`, `projects`, `dashboards`, and `skills list` | How many to return. Each command's page gives the default and maximum |
+| `--project-id <id>` | Detector, alert, dashboard, and widget commands except `detectors list` and `alerts list`, plus `loops create`, `update`, `status`, `run`, and `delete` | The project to act on. It outranks your [chosen project](/cli/authentication#choose-a-project), and must match an API key's project |
+| `--limit <n>` | `datasets versions get`, `loops memory`, and every list command except `workspaces`, `projects`, `dashboards`, and `skills list` | How many to return. Each command's page gives the default and maximum |
 | `--since`, `--from`, `--to` | `traces list`, `detectors list`, `findings list` | A time window, as in [List traces](/cli/traces#list-traces) |
 | `--reason <text>` | Every delete | Why, 3 to 500 characters, recorded in the audit log. Required |

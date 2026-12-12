@@ -1,0 +1,135 @@
+---
+title: Loops from the Terminal
+sidebarTitle: Loops
+description: Read, create, change, pause, run, and delete loops with the traceroot CLI
+---
+
+A loop is an agent that runs on a schedule, follows your instructions to read your project's recent traces, and records what it finds as [signals](/signals/introduction). Each run that isn't skipped calls a model, so runs cost money. Read loops, their runs, and the memory they share with any credential, and create, change, pause, run, or delete them with [a browser login](/cli/authentication#browser-login-and-api-keys).
+
+## Read loops
+
+```bash
+traceroot loops list --search checkout
+traceroot loops get <loop-id>
+```
+
+`loops list` takes `--search` (a case-insensitive match on the name), `--limit` (50 by default, up to 200), and `--page` (from 0). `loops get` shows the instructions, schedule, status, and model settings. Pass its detector ID to `signals list --detector-id` to read the loop's signals.
+
+## Read runs
+
+```bash
+traceroot loops runs list <loop-id> --status failed
+traceroot loops runs get <loop-id> <run-id>
+```
+
+`loops runs list` shows the newest runs first, and takes `--limit` (50 by default, up to 200), `--page` (from 0), `--status`, and `--signal-id`, which finds the runs that recorded that signal.
+
+| Status | Meaning |
+| :- | :- |
+| `pending`, `running` | Queued, or under way |
+| `succeeded` | Finished, and recorded what it found as signals |
+| `quiet` | Finished with a summary and nothing to record. Every run of a summary-only loop ends here |
+| `failed`, `timed_out` | Ended with an error, or ran past its time limit |
+| `skipped_paused` | Not run: the loop was paused before the run started |
+| `skipped_blocked` | Not run: the workspace or project was over a run limit when the run was due to start |
+| `skipped_no_traces` | Not run: the lookback window had no traces |
+
+`loops runs get` shows one run's summary, finding keys, trace reads, model, and cost, or the error that ended it. A skipped run never calls the model, and its error says why it was skipped.
+
+## Read memory
+
+Runs save notes for later runs to read, and all of a project's loops share them.
+
+```bash
+traceroot loops memory
+```
+
+`loops memory` shows the newest notes first, and takes `--limit` (50 by default, up to 200). Notes past their expiry are left out unless you add `--include-expired`.
+
+## Create a loop
+
+Put the loop in a file:
+
+```json loop.json
+{
+  "name": "Abandoned checkouts",
+  "instructions": "Find sessions where the agent stopped before payment, and group them by cause.",
+  "schedule": { "kind": "daily", "hour": 9, "timezone": "America/New_York" }
+}
+```
+
+```bash
+traceroot loops create --from-file loop.json
+```
+
+Every field here is required. The instructions are the whole prompt each run works from, up to 8,000 characters. A name is unique in the project, and a project holds up to 5 loops. Creating a sixth, or reusing a name, exits 6.
+
+| Schedule | Fields |
+| :- | :- |
+| Every few hours | `{ "kind": "interval", "interval_hours": 6 }`, from 1 to 24 hours |
+| Daily | `{ "kind": "daily", "hour": 9, "timezone": "UTC" }`. `hour` is 0 to 23 in an IANA `timezone` |
+| Weekly | `{ "kind": "weekly", "weekday": 1, "hour": 9, "timezone": "UTC" }`. `weekday` is 1 (Monday) to 7 (Sunday) |
+
+| Optional field | Flag | Meaning |
+| :- | :- | :- |
+| `lookback_hours` | `--lookback-hours` | How far back each run reads traces, from 1 to 720 hours. Default: 720, which is 30 days |
+| `dry_run` | `--summary-only` | Runs write a summary but raise no signals. See [Summary-only loops](#summary-only-loops) |
+| `model` | `--model` | The model each run uses. Left out, runs use the project's [agent model](/detectors/introduction#how-detectors-work) |
+| `source`, `provider` | `--source`, `--provider` | `byok` and your provider's name, to run the model on your own key |
+
+The required fields have flags too: `--name`, `--instructions`, and `--schedule`, which takes the schedule as JSON. A flag overrides the same field in the file, and a field the API doesn't know is refused. [Send a JSON body](/cli/scripting#send-a-json-body) covers files and stdin.
+
+### Summary-only loops
+
+A summary-only loop raises no signals. Each run names what it would have recorded in its summary instead, so you can try instructions on real traces first. Its runs still read traces, call the model, and save memory notes that the project's other loops read, so they still cost. The web app calls this **Dry run**, and `loops list` and `loops get` show the status with `(dry run)`.
+
+To turn it off:
+
+```bash
+traceroot loops update <loop-id> --summary-only false
+```
+
+## Change a loop
+
+```bash
+traceroot loops update <loop-id> --lookback-hours 168
+```
+
+Send only what changes. A new `--schedule` replaces the whole schedule. To pause or resume, use [`loops status`](#pause-or-resume).
+
+To go back to the project's [agent model](/detectors/introduction#how-detectors-work), set all three model fields to null in a file:
+
+```json model.json
+{ "model": null, "provider": null, "source": null }
+```
+
+```bash
+traceroot loops update <loop-id> --from-file model.json
+```
+
+## Pause or resume
+
+```bash
+traceroot loops status <loop-id> --status paused
+traceroot loops status <loop-id> --status active
+```
+
+Pausing doesn't stop a run that has already started. Resuming counts the next run from now, so a loop that sat paused doesn't make up the runs it missed. Setting the status it already has changes nothing.
+
+After 5 scheduled runs in a row fail or time out, the loop is paused for you, with the status `paused_by_system`. Resume it the same way.
+
+## Run a loop now
+
+```bash
+traceroot loops run <loop-id>
+```
+
+The run is queued outside the schedule and starts within a few minutes, unless it's [skipped](#read-runs). Read how it went with `loops runs get <loop-id> <run-id>`; the run ID is in the output, at `run.id` with `--json`. It's refused, and exits 6, while a run is queued or running, while the loop is paused, or when the workspace's Free plan loop runs are used up.
+
+## Delete a loop
+
+```bash
+traceroot loops delete <loop-id> --reason "Replaced by a weekly loop"
+```
+
+The delete is permanent, removes the loop's runs, and needs a [`--reason`](/cli/scripting#shared-flags). The signals it raised stay. A run that has already started still runs to the end, and costs, but raises no signals.

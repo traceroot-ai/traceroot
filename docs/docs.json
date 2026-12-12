@@ -133,6 +133,7 @@
                 "pages": [
                   "cli/traces",
                   "cli/detectors-and-findings",
+                  "cli/loops",
                   "cli/alerts",
                   "cli/dashboards-and-widgets",
                   "cli/workspaces-and-projects",
