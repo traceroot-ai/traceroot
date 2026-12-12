@@ -19,7 +19,9 @@ FROM python:3.12-slim AS runner
 # Pick up Debian security updates published after the base image was built, and
 # drop the system pip: the app runs from the copied virtualenv and never installs.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* && \
-    python -m pip uninstall -y pip
+    python -m pip uninstall -y pip && \
+    groupadd --system --gid 1001 traceroot && \
+    useradd --system --uid 1001 --gid traceroot --no-create-home traceroot
 
 WORKDIR /app
 
@@ -34,5 +36,9 @@ ENV PYTHONPATH="/app/backend:/app"
 WORKDIR /app/backend
 
 EXPOSE 8000
+
+# Run unprivileged, like the web, billing and detector images. The UID is numeric so
+# Kubernetes can enforce runAsNonRoot; the app only reads its code and the virtualenv.
+USER 1001:1001
 
 CMD ["uvicorn", "rest.main:app", "--host", "0.0.0.0", "--port", "8000"]
