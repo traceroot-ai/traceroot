@@ -8,6 +8,13 @@ import {
 
 const complete = vi.fn();
 const resolveDetectorApiKey = vi.fn();
+const priceReportedCall = vi.hoisted(() =>
+  vi.fn(async (_model: string, call: { cost: number }) => (call.cost > 0 ? call.cost : 4.2)),
+);
+vi.mock("@traceroot/core", () => ({
+  priceReportedCall: (model: string, call: { input: number; cost: number }) =>
+    priceReportedCall(model, call),
+}));
 vi.mock("@earendil-works/pi-ai/compat", () => ({
   complete: (...a: any[]) => complete(...a),
   getEnvApiKey: vi.fn(),
@@ -167,6 +174,14 @@ describe("generateDigestSummary", () => {
     const r = await callGenerate();
     const { resolvePiModel } = await import("@traceroot/core/model-resolver");
     expect(resolvePiModel).toHaveBeenCalledWith("claude-haiku-4-5", null);
+    expect(priceReportedCall).toHaveBeenCalledWith("claude-haiku-4-5", {
+      input: 900,
+      output: 60,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      cost: 0.001,
+    });
     expect(r).toEqual({
       summary: "Payments API is down.",
       usage: {
@@ -178,6 +193,35 @@ describe("generateDigestSummary", () => {
         cost: 0.001,
       },
     });
+  });
+
+  it("records the catalogue price of a zero stream total, including cache and output", async () => {
+    complete.mockResolvedValue({
+      stopReason: "toolUse",
+      model: "gpt-5.6-sol",
+      provider: "openai",
+      usage: {
+        input: 300_000,
+        output: 10,
+        cacheRead: 20,
+        cacheWrite: 30,
+        cacheWrite1h: 5,
+        cost: { total: 0 },
+      },
+      content: [
+        { type: "toolCall", name: "submit_digest_summary", arguments: { summary: "Down." } },
+      ],
+    });
+    const r = await callGenerate();
+    expect(priceReportedCall).toHaveBeenCalledWith("gpt-5.6-sol", {
+      input: 300_000,
+      output: 10,
+      cacheRead: 20,
+      cacheWrite: 30,
+      cacheWrite1h: 5,
+      cost: 0,
+    });
+    expect(r?.usage?.cost).toBe(4.2);
   });
 
   it("returns null when the model never calls the tool", async () => {
