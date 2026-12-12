@@ -85,7 +85,8 @@ _MODEL_CALL_KINDS = frozenset({SpanKind.LLM, SpanKind.DECISION})
 
 @dataclass
 class LlmMetrics:
-    """The model-call totals of one part of an evaluation trace: the task or its scorers."""
+    """The totals of one part of an evaluation trace, the task or its scorers: its model
+    calls, and in ``cost`` also what its other spans reported."""
 
     cost: float = 0.0
     prompt_tokens: int = 0
@@ -93,8 +94,8 @@ class LlmMetrics:
     total_tokens: int = 0
     llm_calls: int = 0
     llm_duration_ms: int = 0
-    # The calls that ended up with a cost. ``cost`` sums only these, so with none it is
-    # 0 for want of a price, not because the calls were free.
+    # The calls that ended up with a cost. A call without one adds nothing to ``cost``,
+    # for want of a price and not because it was free.
     priced_llm_calls: int = 0
 
 
@@ -122,16 +123,20 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     different number from the system under test's. Summing the trace naively would
     silently bill the candidate for grading itself.
 
-    Calls, tokens, LLM time and cost come from model-call spans (LLM or DECISION) with no
+    Calls, tokens and LLM time come from model-call spans (LLM or DECISION) with no
     model-call descendant in the same part, so each model call is counted once. Two
     instrumentors on one call (LangChain's ChatOpenAI span around the OpenAI client's span)
     nest one LLM span in another with the same tokens and the same price, and an LLM-kind
     step wrapper (``agent_step``) spans several calls. Counting every LLM span would count
     those calls twice. Cost follows the same rule: summing every priced span billed nested
-    instrumentation twice, so a span's own cost counts only if it is a counted call or
-    the ancestor one borrows from (below). A cost reported on a span that is not a model
-    call (for example a tool's ``llm.cost.total``) is not counted, so cost is the sum of
-    model calls only.
+    instrumentation twice, so a model-call span's own cost counts only if it is a counted
+    call or the ancestor one borrows from (below).
+
+    A cost on any other span is part of ``cost`` too, as it is of the trace's own total,
+    but the span is not a call and is neither counted nor priced as one. A TOOL's cost is
+    the tool's own price, so all of it is added. Any other span (an agent, a step, the task
+    itself) may report a total that already covers the spans beneath it, so it adds only
+    what its cost exceeds theirs by.
 
     A call borrows only from its sole wrapper: the nearest model-call ancestor in its part,
     provided that ancestor wraps no other counted call. An ancestor around several calls
@@ -214,8 +219,10 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         # is already counted, so it is not a call of its own. ``calls_under`` counts the
         # counted calls beneath each span, so a usage-less call only borrows from an
         # ancestor whose usage is that call's alone.
+        # ``children_first`` keeps the order the spans were taken in, for the costs below.
         wraps_llm: set[str] = set()
         calls_under: dict[str, int] = defaultdict(int)
+        children_first: list[str] = []
         children_left = dict.fromkeys(t["spans"], 0)
         for parent in parents.values():
             if parent in children_left:
@@ -223,6 +230,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         ready = [sid for sid, left in children_left.items() if not left]
         while ready:
             sid = ready.pop()
+            children_first.append(sid)
             parent = parents.get(sid)
             if parent is None:
                 continue
@@ -245,6 +253,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             loop = [sid]
             while parents[loop[-1]] != sid:
                 loop.append(parents[loop[-1]])
+            children_first.extend(loop)
             calls = sum(calls_under[s] for s in loop)
             wraps = any(s in wraps_llm or t["spans"][s]["kind"] in _MODEL_CALL_KINDS for s in loop)
             for s in loop:
@@ -254,6 +263,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                     wraps_llm.add(s)
 
         task, scorer = LlmMetrics(), LlmMetrics()
+        call_costs: dict[str, float] = {}
         for sid, sp in t["spans"].items():
             # Token counts and call/latency/cost accounting are model-call-span facts.
             # Keying them on span_kind rather than "has tokens" keeps llm_calls honest for
@@ -273,7 +283,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             if cost is None and wrapper is not None:
                 cost = _price(wrapper)
             if cost is not None:
-                part.cost += float(cost)
+                call_costs[sid] = cost
                 part.priced_llm_calls += 1
             # An unfinished span has no end time; it contributes no duration rather than
             # being treated as instantaneous.
@@ -281,6 +291,20 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 part.llm_duration_ms += max(
                     0, round((sp["end"] - sp["start"]).total_seconds() * 1000)
                 )
+
+        # What is already billed beneath each span in its part.
+        cost_under: dict[str, float] = defaultdict(float)
+        for sid in children_first:
+            sp = t["spans"][sid]
+            billed = call_costs.get(sid, 0.0)
+            if sp["kind"] not in _MODEL_CALL_KINDS:
+                billed = _price(sp) or 0.0
+                if sp["kind"] != SpanKind.TOOL:
+                    billed = max(0.0, billed - cost_under[sid])
+            part = scorer if sid in in_scorer else task
+            part.cost += billed
+            if sid in parents:
+                cost_under[parents[sid]] += cost_under[sid] + billed
 
         result[trace_id] = EvalTraceMetrics(task=task, scorer=scorer)
     return result
@@ -423,8 +447,8 @@ def _record_project_ingestion(project_id: str, received_at: datetime) -> None:
 def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -> None:
     """Denormalize each evaluation trace's CANDIDATE-TASK cost onto its EvaluationResult.
 
-    The SDK doesn't report per-case cost, so we derive it from the trace's model-call
-    cost, scoped to the candidate task (the scorer subtree is kept apart — see
+    The SDK doesn't report per-case cost, so we derive it from the costs on the trace's
+    spans, scoped to the candidate task (the scorer subtree is kept apart — see
     ``_eval_metrics_by_trace`` for why). This lets the runs table read ``result.cost``
     directly. The scorer subtree's own cost and call count are stored beside it, with how
     many calls in each part carried a price, so a run can tell judge overhead and unpriced
@@ -432,8 +456,10 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
 
     The priced-call counts and ``scorer_llm_calls`` are real counts, 0 included, written
     for every result whose trace had spans; a result whose trace had none is only stamped,
-    so NULL there with ``scorer_metrics_derived_at`` set means no spans were found.
-    ``scorer_cost`` is NULL when no scorer call was priced, else the real sum (0 allowed).
+    so NULL there with ``scorer_metrics_derived_at`` set means no spans were found, or a
+    result from before these columns.
+    ``scorer_cost`` is NULL when no scorer call was priced and no other scorer span
+    reported a cost, else the real sum (0 allowed).
 
     These columns have their own marker, ``scorer_metrics_derived_at``. The comment on the
     stamp below says how the three markers let the backfill find a row an older worker
@@ -504,7 +530,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                     # 0, while still letting an over-reported total be corrected
                     # back down. Every metric here shares that property, so they are written
                     # in one statement. The counts and scorer_cost take no NULLIF: their 0
-                    # is real, and scorer_cost is NULL only when no scorer call was priced.
+                    # is real, and scorer_cost is NULL only when nothing there had a cost.
                     cur.execute(
                         "UPDATE evaluation_results SET cost = NULLIF(%s, 0),"
                         " prompt_tokens = NULLIF(%s, 0), completion_tokens = NULLIF(%s, 0),"
@@ -521,7 +547,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                             task.llm_calls,
                             int4(task.llm_duration_ms, "llm_duration_ms"),
                             task.priced_llm_calls,
-                            scorer.cost if scorer.priced_llm_calls else None,
+                            scorer.cost if scorer.priced_llm_calls or scorer.cost else None,
                             scorer.llm_calls,
                             scorer.priced_llm_calls,
                             project_id,
@@ -546,7 +572,9 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 # `scorer_metrics_derived_at IS NULL`. A row it rewrote after it carries
                 # that worker's own time in the markers it stamps, so they differ from
                 # `scorer_metrics_derived_at`. The backfill selects both kinds and derives
-                # them again here.
+                # them again here. A row from before the marker's migration reads
+                # 1970-01-01, which the backfill leaves alone, so its stored cost isn't
+                # rewritten. Late spans still derive it here and replace that value.
                 cur.execute(
                     "UPDATE evaluation_results SET cost_derived_at = now(),"
                     " metrics_derived_at = now(), scorer_metrics_derived_at = now()"
@@ -583,10 +611,11 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     ``batch_size`` newest-first rows within a recent window (backed by the partial index
     ``ix_eval_result_cost_backfill``), the next run picks up any remainder.
 
-    The same sweep re-derives, at any age, every result this derivation did not write last
-    (the marker rule is on the stamp in ``_update_eval_result_costs``). Each derivation
-    stamps whatever it finds, so once no older worker runs, each pass shrinks that set by
-    up to ``batch_size`` rows until it is empty.
+    The same sweep re-derives, at any age, every result created since the scorer columns
+    were added that this derivation did not write last (the marker rule is on the stamp in
+    ``_update_eval_result_costs``). Each derivation stamps whatever it finds, so once no
+    older worker runs, each pass shrinks that set by up to ``batch_size`` rows until it is
+    empty. Results from before the columns keep the cost they have.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
@@ -620,9 +649,10 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
                 (batch_size,),
             )
             rows = list(cur.fetchall())
-            # Results of any age that the scorer split was never derived for, or that an
-            # older worker rewrote after it was. A separate query so each selection stays
-            # on its own partial index and a backlog of one cannot take the other's batch.
+            # Results that the scorer split was never derived for, or that an older worker
+            # rewrote after it was, but none from before the split's migration, which marked
+            # those 1970-01-01. A separate query so each selection stays on its own partial
+            # index and a backlog of one cannot take the other's batch.
             # The markers are compared with <>, not >: an older worker stamps its own
             # transaction's start time, which can be earlier than the time a derivation
             # here stamped even when the older worker wrote last. The WHERE is the
@@ -631,8 +661,9 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
             cur.execute(
                 "SELECT project_id, trace_id FROM evaluation_results "
                 "WHERE (scorer_metrics_derived_at IS NULL"
-                " OR cost_derived_at <> scorer_metrics_derived_at"
-                " OR metrics_derived_at <> scorer_metrics_derived_at)"
+                " OR (scorer_metrics_derived_at <> TIMESTAMP '1970-01-01'"
+                " AND (cost_derived_at <> scorer_metrics_derived_at"
+                " OR metrics_derived_at <> scorer_metrics_derived_at)))"
                 " AND trace_id IS NOT NULL "
                 "ORDER BY create_time DESC "
                 "LIMIT %s",

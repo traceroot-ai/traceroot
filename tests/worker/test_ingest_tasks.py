@@ -629,9 +629,9 @@ class TestUpdateEvalResultCosts:
         assert "ORDER BY create_time DESC" in select_sql
 
     def test_backfill_also_derives_every_result_the_scorer_split_has_not_seen(self, monkeypatch):
-        """Results that predate the scorer columns, or that a worker without the scorer
-        split stamped during a deploy, are found by `scorer_metrics_derived_at IS NULL` —
-        a selection with no time window, so none can age out before it is derived."""
+        """Results that a worker without the scorer split stamped during a deploy are found
+        by `scorer_metrics_derived_at IS NULL` — a selection with no time window, so none can
+        age out before it is derived."""
         from worker import ingest_tasks
 
         class TwoQueryCursor(FakeCursor):
@@ -690,6 +690,51 @@ class TestUpdateEvalResultCosts:
         assert any(_selects(sql, old_worker) for sql in selects)
         assert not any(_selects(sql, derived) for sql in selects)
         assert not any(_selects(sql, no_trace) for sql in selects)
+
+    def test_backfill_leaves_a_result_from_before_the_scorer_split_alone(self, monkeypatch):
+        """The split's migration marks every existing row 1970-01-01, so deploying the split
+        doesn't rewrite the cost of a finished run. The cost sweep still derives a recent one
+        whose cost was never worked out, and late spans still derive one from ingest."""
+        from worker import ingest_tasks
+
+        ch = MagicMock()
+        ch.query.return_value.result_rows = [
+            ("t", "wrapper", None, "LLM", 0.1, 11, 7, 18, None, None),
+            ("t", "provider", "wrapper", "LLM", 0.1, 11, 7, 18, None, None),
+        ]
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+        finished = {
+            "project_id": "proj-1",
+            "trace_id": "t",
+            "create_time": datetime.now(),
+            "cost": 0.2,
+            "cost_derived_at": datetime(2026, 11, 26),
+            "metrics_derived_at": None,
+            "scorer_metrics_derived_at": datetime(1970, 1, 1),
+        }
+        table = OneResultRow(**finished)
+        table.now = datetime(2026, 12, 1)
+        self._patch_connect(monkeypatch, table)
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10)["traces"] == 0
+        # An older worker still running rewrites it from a late batch: still left alone.
+        for sql, params in PRE_SPLIT_WRITES:
+            table.execute(sql, params)
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10)["traces"] == 0
+        assert (table.row["cost"], table.row["scorer_metrics_derived_at"]) == (
+            0.2,
+            datetime(1970, 1, 1),
+        )
+
+        never_derived = OneResultRow(**{**finished, "cost": None, "cost_derived_at": None})
+        never_derived.now = table.now
+        self._patch_connect(monkeypatch, never_derived)
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=10)["traces"] == 1
+
+        self._patch_connect(monkeypatch, table)
+        ingest_tasks._update_eval_result_costs("proj-1", {"t"}, ch)
+        for derived in (never_derived, table):
+            assert derived.row["cost"] == pytest.approx(0.1)
+            assert derived.row["scorer_metrics_derived_at"] == table.now
 
     @pytest.mark.parametrize(
         "older_writes", [PRE_SPLIT_WRITES, PRE_METRICS_WRITES], ids=["pre-split", "pre-metrics"]

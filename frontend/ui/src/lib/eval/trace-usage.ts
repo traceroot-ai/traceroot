@@ -119,11 +119,9 @@ function addUsage(bucket: UsageBucket, s: UsageSpan, models: Set<string>): void 
 /**
  * Walk from a span up its parent chain: if any ancestor is a SCORER, the span is
  * judge (scorer) usage; otherwise it's candidate-task usage. The split mirrors the
- * backend's `_eval_metrics_by_trace`, which counts only model calls (LLM/DECISION spans):
- * a counted call under a SCORER subtree is scorer usage, and every other counted call is
- * task usage. There is no third "neither" bucket, so a span with no TASK wrapper in its
- * ancestry still counts as task. This fold also sums usage-bearing spans that aren't
- * calls. Guards against cycles.
+ * backend's `_eval_metrics_by_trace`: a span under a SCORER subtree is the scorer's, and
+ * every other span is the task's. There is no third "neither" bucket, so a span with no
+ * TASK wrapper in its ancestry still counts as task. Guards against cycles.
  */
 function attributionOf(span: UsageSpan, byId: Map<string, UsageSpan>): "task" | "scorer" {
   const seen = new Set<string>();

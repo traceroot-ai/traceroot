@@ -667,20 +667,88 @@ class TestTheScorersAreMeasuredApart:
         assert (m.scorer.llm_calls, m.scorer.priced_llm_calls, m.scorer.total_tokens) == (1, 0, 0)
         assert m.scorer.cost == 0.0
 
-    def test_a_non_call_span_adds_no_cost(self):
-        # Cost is a counted call's own, or the one wrapper it borrows from. A TASK or
-        # SCORER carrying a cost is not a model call, so it bills neither part.
-        m = self._metrics(
+
+class TestCostsOnOtherSpansAreAdded:
+    """A run's cost includes what its tool, API and agent spans reported, as the trace's own
+    total does, without counting those spans as model calls and without billing the work
+    beneath a span twice. The trace's total is the plain sum of every span's cost."""
+
+    @staticmethod
+    def _task(rows):
+        return _eval_metrics_by_trace([_row("root", None, "EVALUATION", None), *rows])[T].task
+
+    def test_a_paid_tool_and_an_agents_own_usage_are_part_of_the_cost(self):
+        task = self._task(
             [
-                _row("root", None, "EVALUATION", None),
-                _row("task", "root", "TASK", 9.00),
-                _row("task-llm", "task", "LLM", 0.002),
-                _row("scorer", "root", "SCORER", 7.00),
-                _row("judge", "scorer", "LLM", 0.001),
+                _row("llm", "root", "LLM", 0.10, tokens=(100, 50, 150)),
+                _row("search", "root", "TOOL", 0.04),
+                _row("api", "root", "SPAN", 0.02),
+                _row("agent", "root", "AGENT", 0.03, tokens=(30, 10, 40)),
             ]
         )
-        assert m.task.cost == pytest.approx(0.002)
-        assert m.scorer.cost == pytest.approx(0.001)
+        assert task.cost == pytest.approx(0.19)
+        # None of the three is a call, so the coverage and the tokens are the LLM's alone.
+        assert (task.llm_calls, task.priced_llm_calls, task.total_tokens) == (1, 1, 150)
+
+    def test_a_tools_price_is_added_to_the_calls_it_wraps(self):
+        task = self._task(
+            [_row("search", "root", "TOOL", 0.04), _row("llm", "search", "LLM", 0.10)]
+        )
+        assert task.cost == pytest.approx(0.14)
+
+    @pytest.mark.parametrize("kind", ["AGENT", "SPAN", "TASK"])
+    @pytest.mark.parametrize(
+        ("reported", "billed"),
+        [
+            pytest.param(0.14, 0.14, id="the-sum-of-its-children"),
+            pytest.param(0.17, 0.17, id="more-than-its-children"),
+            pytest.param(0.03, 0.14, id="less-than-its-children"),
+        ],
+    )
+    def test_a_wrappers_total_is_not_added_to_what_it_already_covers(self, kind, reported, billed):
+        task = self._task(
+            [
+                _row("wrapper", "root", kind, reported),
+                _row("step", "wrapper", "SPAN", None),
+                _row("llm", "step", "LLM", 0.10),
+                _row("search", "step", "TOOL", 0.04),
+            ]
+        )
+        assert task.cost == pytest.approx(billed)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    def test_nested_totals_are_billed_once(self):
+        task = self._task(
+            [
+                _row("outer", "root", "AGENT", 0.10),
+                _row("inner", "outer", "AGENT", 0.10),
+                # Two instrumentors on one call, the client span without a price.
+                _row("framework", "inner", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("client", "framework", "LLM", None),
+            ]
+        )
+        assert task.cost == pytest.approx(0.10)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    def test_an_agents_total_stands_in_for_calls_that_have_no_price(self):
+        task = self._task([_row("agent", "root", "AGENT", 0.10), _row("llm", "agent", "LLM", None)])
+        assert task.cost == pytest.approx(0.10)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 0)
+
+    def test_each_part_keeps_its_own_spans_costs(self):
+        m = _eval_metrics_by_trace(
+            [
+                # The root wraps the scorer, but the scorer's cost isn't beneath it here.
+                _row("root", None, "EVALUATION", 0.05),
+                _row("search", "root", "TOOL", 0.04),
+                _row("scorer", "root", "SCORER", 0.03),
+                _row("judge", "scorer", "LLM", 0.01),
+                _row("lookup", "scorer", "TOOL", 0.01),
+            ]
+        )[T]
+        assert m.task.cost == pytest.approx(0.05)
+        assert m.scorer.cost == pytest.approx(0.03)
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls) == (1, 1)
 
 
 def _calls_made(fn) -> int:
@@ -916,7 +984,7 @@ class TestTheScorerColumnsAreWritten:
     """The priced-call counts and the scorer totals ride the metrics UPDATE. The counts
     are real counts, 0 included, for every result whose trace had spans; they stay NULL
     only for a result with no spans, which the run read takes as "no spans found".
-    ``scorer_cost`` is NULL when no scorer call was priced, never a made-up 0."""
+    ``scorer_cost`` is NULL when nothing under the scorers had a cost, never a made-up 0."""
 
     NEW_COLUMNS = (
         "priced_llm_calls",
@@ -1004,6 +1072,22 @@ class TestTheScorerColumnsAreWritten:
         assert self._new_columns(cur)[T] == {
             "priced_llm_calls": 0,
             "scorer_cost": None,
+            "scorer_llm_calls": 0,
+            "scorer_priced_llm_calls": 0,
+        }
+
+    def test_a_scorer_that_only_pays_for_a_tool_writes_its_cost_and_zero_counts(self):
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("scorer", "root", "SCORER", None),
+                _row("search", "scorer", "TOOL", 0.005),
+            ],
+            [T],
+        )
+        assert self._new_columns(cur)[T] == {
+            "priced_llm_calls": 0,
+            "scorer_cost": pytest.approx(0.005),
             "scorer_llm_calls": 0,
             "scorer_priced_llm_calls": 0,
         }
