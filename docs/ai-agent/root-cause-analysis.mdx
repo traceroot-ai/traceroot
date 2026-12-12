@@ -3,15 +3,88 @@ title: Root Cause Analysis
 description: How the traceroot Agent identifies the root cause of failures in your traces
 ---
 
-When a trace contains errors, the traceroot Agent finds the root cause by looking at trace data, prod source code and GitHub activities. Requires setting up [GitHub Integration](/ai-agent/github-integration).
+When a trace shows a failure, the traceroot Agent finds the root cause by reading the trace data, the production source code that ran, and the recent activity in your GitHub repository. Reading code and GitHub activity requires the [GitHub Integration](/ai-agent/github-integration). Without it, the agent explains what it can from the trace alone.
 
-## How It Works
+Root cause analysis is one step in the workflow traceroot is built around: trace your agent, let [detectors](/detectors/introduction) and [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) find problems, review them as [signals](/signals/introduction), then fix the cause and verify the fix. The analysis tells you what to change. Making the change is up to you and your coding agent. The traceroot Agent can also [open a pull request](/ai-agent/pr-creation) with a fix.
 
-1. **Examine the trace** — reviews error spans, call hierarchy, input/output data, and timing
-2. **Clone the repo** — clones your repository at the relevant commit into an isolated sandbox
-3. **Read the prod source code** — reads the exact file and line captured in the span attributes
-4. **Identify the root cause** — correlates trace data with source code and explains what went wrong
+## Two ways to start an analysis
 
-## Sandbox Isolation
+**From a detector's signal.** Each detector's **Root cause analysis** setting decides when the agent analyzes its signals:
 
-The agent runs in a fully isolated sandbox — it can read trace data and clone your source code, but cannot access your production databases, APIs, or infrastructure.
+- **Automatic** (the default): on each new signal, and on a reopened signal when the last analysis is more than 24 hours old.
+- **Manual**: only when you click **Run root cause analysis** on the signal's panel.
+
+A run starts within about two minutes. The agent reads one of the signal's traces and writes the analysis on the signal. **Open in agent** opens it in the traceroot Agent for follow-up questions. See [Signals](/signals/introduction#root-cause-analysis).
+
+Root cause analysis runs on detector signals only. A signal recorded by a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-agent) describes a pattern across many traces, and an analysis explains one trace, so traceroot refuses an analysis request for a loop signal. A loop's signal carries the loop's own evidence: a summary with counts and example traces.
+
+**From the chat.** Open **Agent** in the project sidebar, or the assistant drawer on any page, and paste a trace ID or describe the failure, for example "Investigate the most recent errored trace". The agent finds the trace and runs the same investigation.
+
+## How it works
+
+1. **Examine the trace**: reviews error spans, the call hierarchy, inputs and outputs, and timing.
+2. **Check repository access**: if the trace carries a git repository and commit, the agent confirms that the traceroot GitHub App can access that repository. Without access, it says so and continues with the trace data only.
+3. **Clone the code that ran**: clones your repository at the commit recorded on the trace into its sandbox.
+4. **Read the source behind the failing span**: opens the exact file and line captured in the span's [git context](/tracing/git-context).
+5. **Check recent changes**: looks at commits that touched the file, pull requests merged around the time of the failure, and open pull requests and issues that mention it. It checks whether the bug is already fixed on the default branch, or in an open pull request that hasn't merged yet.
+6. **Write the analysis**: correlates the trace with the code and the change history and explains what went wrong.
+
+## What the analysis contains
+
+An analysis of a signal has one section per detector hit, in this shape:
+
+```text
+### 1. <detector name>
+- Root cause: <one sentence, or "Insufficient evidence">
+- Code location: <file:line, or "not identified">
+- Recent changes: <relevant commits or pull requests, or "not checked">
+- Recommendation: <one actionable sentence>
+```
+
+When the trace doesn't show enough to explain a hit, the agent writes "Insufficient evidence" instead of guessing. If two hits on one trace share a cause, both sections say so. In the chat, the agent answers in prose and points to span IDs, timestamps, and the lines of code involved.
+
+## What it needs
+
+- **Git context on your traces.** The SDK records the repository, commit, and source file and line of each span. Local `.git` detection only works in development. In production, set `TRACEROOT_GIT_REPO` and `TRACEROOT_GIT_REF` in your deployment, unless the app runs on a GitHub Actions runner, where the SDK reads `GITHUB_REPOSITORY` and `GITHUB_SHA`. See [Git Context](/tracing/git-context#git-context-in-production).
+- **The GitHub App on that repository.** See [GitHub Integration](/ai-agent/github-integration).
+- **An agent model.** Signal analyses use the project's **Agent Model** under **Settings → Detectors**. It can be a model traceroot provides or one from your own provider key. See [BYOK](/ai-agent/byok).
+
+Root cause analysis runs 30 analyses on Free, 100 per billing period on Starter and Pro (extra analyses are billed), and unlimited on Enterprise and self-hosted.
+
+## Sandbox isolation
+
+The agent runs in a sandbox, a separate container with your trace data and a clone of your repository. The sandbox has outbound network access, which git and the GitHub CLI need. The agent gets a GitHub token for your installation, but no credentials for your production databases, APIs, or infrastructure.
+
+When it clones a repository, the GitHub token reaches git through the environment, so it is never written to the clone URL, the command line, or the repository's `.git/config`. Credential helpers and repository hooks are turned off for the clone, so a hook in the repository can't run.
+
+## Take the analysis to your coding agent
+
+The analysis is also available outside the app, so the coding agent that edits your code can start from it:
+
+- The [traceroot CLI](/cli/detectors-and-findings) reads findings and the traces behind them, for example `traceroot findings get --trace <trace-id>` and `traceroot traces get <trace-id> --fields full --json`.
+- The [MCP server](/mcp/get-started) gives assistants such as Claude and Cursor tools to read findings and their analysis, with `get_finding` and `get_finding_by_trace`.
+
+After the fix ships, resolve the signal. If a trace that started after you resolved it produces a new finding, the signal reopens by itself, so you learn when a fix didn't hold.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does root cause analysis need access to my code?">
+    No, but it is much more useful with it. Without the GitHub Integration, the agent explains the failure from the trace data alone: the failing spans, their inputs and outputs, and timing. With the GitHub App installed on the repository and git context on your traces, it also reads the exact file and line that failed and checks recent commits and pull requests.
+  </Accordion>
+  <Accordion title="Can the agent change my production systems while it investigates?">
+    The agent works in a sandbox, a separate container with your trace data and a clone of your repository. It gets a GitHub token for your installation, but no credentials for your production databases, APIs, or infrastructure. The change it is built to make outside the sandbox is pushing a new branch and opening a pull request through the GitHub App, which you review before anything merges.
+  </Accordion>
+  <Accordion title="When does an automatic analysis run, and what does it cost?">
+    With **Automatic** set on the detector, the agent analyzes each new signal, and a reopened signal when its last analysis is more than 24 hours old. A run starts within about two minutes. Free includes 30 analyses, Starter and Pro include 100 per billing period with extra analyses billed, and Enterprise and self-hosted deployments are unlimited.
+  </Accordion>
+  <Accordion title="Can I run root cause analysis on a signal from a loop?">
+    No. Root cause analysis is available for detector signals. A loop's signal already describes a pattern across many traces, with counts and example traces as evidence.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Fixing the reporting query behind the agent's answer](https://traceroot.ai/blog/root-cause-analysis-reporting-query)
+- [Catching agent failures with Detectors and Signals](https://traceroot.ai/blog/catching-agent-failures)
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)

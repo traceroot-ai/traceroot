@@ -3,12 +3,36 @@ title: Automated PR Creation
 description: The traceroot Agent writes fixes and opens pull requests on GitHub
 ---
 
-After identifying a root cause, the traceroot Agent writes a fix and opens a pull request on GitHub — linked back to the trace that surfaced the issue. Requires setting up [GitHub Integration](/ai-agent/github-integration).
+After identifying a root cause, the traceroot Agent can write a fix and open a pull request on GitHub, linked back to the trace that surfaced the issue. Requires setting up [GitHub Integration](/ai-agent/github-integration).
 
-## How It Works
+Opening a pull request is optional. The main loop in traceroot is trace, detect, review the [signal](/signals/introduction), and verify the fix. Many teams take the [root cause analysis](/ai-agent/root-cause-analysis) to the coding agent they already use and make the change there. Use the traceroot Agent's pull request when you want a ready-made, minimal fix to review.
 
-1. **Root cause analysis** — the agent identifies the bug (see [Root Cause Analysis](/ai-agent/root-cause-analysis))
-2. **Write the fix** — modifies the source code in the sandbox
-3. **Open the PR** — pushes a new branch and creates a PR on GitHub for you to review
+## How it works
 
-The agent never pushes directly to main.
+1. **Root cause analysis**: the agent identifies the bug (see [Root Cause Analysis](/ai-agent/root-cause-analysis)).
+2. **Check for an existing fix**: before writing anything, the agent checks whether the bug is already fixed. If an open pull request already has the fix, it tells you to merge and redeploy. If the fix is already on the default branch, it tells you the trace ran older code and that redeploying resolves it.
+3. **Write the fix**: on a new branch in the sandbox, the agent makes the smallest change that fixes the bug, without refactoring or reformatting the code around it, and checks the diff before committing.
+4. **Open the PR**: pushes the branch and opens a pull request on GitHub for you to review. It is a regular pull request on its own branch, and the description refers to the trace that surfaced the bug.
+
+You review, change, and merge the pull request like any other. Your CI and required reviews apply as usual.
+
+## The default branch
+
+The agent always creates a new branch and is instructed never to push to `main` or `master` directly. That rule lives in the agent's instructions. The GitHub App needs read and write access to contents to push a fix branch, so if you want GitHub itself to block direct pushes, protect your default branch with a branch protection rule or ruleset.
+
+## Who does what
+
+| Step | traceroot Agent | Your coding agent |
+| :-- | :-- | :-- |
+| Find the failing trace and its cause | Root cause analysis on a signal or in chat | Reads the same trace and analysis through the [CLI](/cli/get-started) or [MCP server](/mcp/get-started) |
+| Write the change | A minimal fix in a sandbox clone at the commit that ran | Any change, in your local checkout with your tests |
+| Ship it | A pull request on a new branch | Your usual branch and pull request flow |
+| Verify | Watch the signal: a resolved signal reopens if a new trace shows the problem again | The same signal, or an [evaluation](/evals/introduction) on a dataset of the failing cases |
+
+## Permissions it uses
+
+Pull request creation uses two of the GitHub App's permissions: **Contents** (read and write) to push the fix branch, and **Pull requests** (read and write) to open the pull request. The agent can only reach repositories you granted to the App. To keep it away from a repository, leave that repository out of the App's installation. See [GitHub Integration](/ai-agent/github-integration#permissions).
+
+## Ask for a fix
+
+Ask in the agent chat after an investigation, for example "Open a PR that fixes this", or open a signal's analysis with **Open in agent** and ask there. If the agent can't access the repository, it tells you to install or configure the GitHub App instead of trying another way.

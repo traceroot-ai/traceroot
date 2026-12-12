@@ -3,7 +3,7 @@ title: Live Tracing
 description: Watch spans stream into the trace viewer in real time while your agent is still running
 ---
 
-When you open a trace whose root span hasn't ended yet, traceroot streams new spans into the viewer as they arrive. You don't need a toggle or an SDK flag — live tracing is on by default for every in-flight trace.
+When you open a trace whose root span hasn't ended yet, traceroot streams new spans into the viewer as they arrive. You don't need a toggle or an SDK flag: live tracing is on by default for every in-flight trace.
 
 <Frame caption="Traces list: Live toggle beside Columns and the date range">
   <img src="/images/trace_live_toggle_v1.png" alt="Traces list with the Live toggle highlighted in the toolbar" />
@@ -20,3 +20,62 @@ Spans are merged into the existing tree by span ID, so they can arrive in any or
 - The [Timeline View](/tracing/timeline) updates in step — bars extend and new bars appear.
 
 Once the root span completes, the viewer makes a final consistency pass and stops streaming.
+
+## How the stream works
+
+The trace viewer opens a [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) (SSE) connection for the trace. Each time the ingest worker stores a batch of spans for that trace, it publishes them, and the API forwards them over the open connection as a `spans` event.
+
+- The server sends a heartbeat every 15 seconds so idle connections stay open.
+- When the root span has ended and no new spans have arrived for 10 seconds, the server sends `trace_complete` and the viewer reloads the trace once. The wait covers handlers that end the root span before background work sends its child spans.
+- A single connection stays open for at most 10 minutes, then the browser reconnects on its own. If a long run seems to be missing spans, reload the trace.
+
+The stream reads only through your session in the web app, with the same project access and retention checks as the rest of the trace viewer.
+
+## How fast spans appear
+
+A span shows up after your SDK exports it and traceroot ingests it. Both SDKs batch spans and export them every 5 seconds, or sooner once 100 spans are waiting, so expect new spans a few seconds after they start or finish.
+
+For local debugging, export more often:
+
+<Tabs>
+  <Tab title="Python">
+    Lower the flush interval with `TRACEROOT_FLUSH_INTERVAL` (seconds) or the `flush_interval` argument to `initialize()`, or call `traceroot.flush()` at the point you want to see.
+
+    ```bash
+    export TRACEROOT_FLUSH_INTERVAL=1
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    Turn off batching so each span is sent as it ends:
+
+    ```typescript
+    TraceRoot.initialize({ disableBatch: true });
+    ```
+  </Tab>
+</Tabs>
+
+Keep the defaults in production, where batching keeps export overhead low.
+
+## Debug a local run
+
+1. Start your agent locally with `TRACEROOT_API_KEY` set, and a shorter flush interval as above.
+2. Open **Traces**, turn on **Live** so new traces appear without refreshing, and open the run you just started.
+3. Watch spans arrive as pending rows and fill in. Switch to the [Timeline View](/tracing/timeline) to see which step is still running.
+4. If the run hangs, the last pending span is usually the step that is stuck.
+
+From the terminal, the [traceroot CLI](/cli/traces) reads what has been stored so far. It doesn't stream, so run it again to see new spans:
+
+```bash
+traceroot traces list --since 10m
+traceroot traces get <trace-id>
+```
+
+## Troubleshooting
+
+- **Spans arrive in bursts.** That is the SDK's batching. Lower the flush interval while debugging.
+- **The last spans never show up.** The process exited before the SDK flushed. Short scripts and serverless functions need `flush()` or `shutdown()` before they exit; see the [TypeScript SDK](/tracing/typescript-sdk#flushing-and-shutdown) and [Python SDK](/tracing/python-sdk).
+- **Nothing streams on a self-hosted deployment.** The stream needs the API, the ingest worker, and Redis running. Check that all three are up.
+
+## Related guides
+
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)

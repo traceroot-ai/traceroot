@@ -3,7 +3,9 @@ title: Tags
 description: Label traces with string tags for filtering and categorization
 ---
 
-**Tags** are string labels on traces for filtering and categorization — by environment, experiment, feature, or any dimension you care about.
+**Tags** are a list of short string labels you attach to a trace or span to categorize it, such as an experiment name, a feature, or a release.
+
+Tags are sent with your spans as the `traceroot.span.tags` and `traceroot.trace.tags` attributes. traceroot does not yet offer a tag filter on the Traces list or in dashboards, and the [read-only SQL](/cli/sql) tables have no tags column. When you need to filter, group, or count by a label, set it as [metadata](/tracing/metadata) too, as shown [below](#filter-by-a-label-with-metadata).
 
 ## Using `observe`
 
@@ -54,3 +56,77 @@ Propagate tags to all traces within a block:
     ```
   </Tab>
 </Tabs>
+
+## Inside a function
+
+Call `update_current_trace` / `updateCurrentTrace` from within an observed function to set tags you only know at run time:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import observe, update_current_trace
+
+    @observe(name="handle_request", type="agent")
+    def handle_request(query: str, plan: str):
+        update_current_trace(tags=[plan])
+        return process(query)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe, updateCurrentTrace } from '@traceroot-ai/traceroot';
+
+    async function handleRequest(query: string, plan: string) {
+      return observe({ name: 'handle_request', type: 'agent' }, async () => {
+        updateCurrentTrace({ tags: [plan] });
+        return handleQuery(query);
+      });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Filter by a label with metadata
+
+Metadata is a key-value map that the Traces list and read-only SQL can both use. Put a label you want to filter on under a metadata key:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    @observe(name="run_agent", type="agent", tags=["experiment-a"], metadata={"experiment": "a"})
+    def run_agent(query: str):
+        return process(query)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    const result = await observe(
+      { name: 'run_agent', type: 'agent', tags: ['experiment-a'], metadata: { experiment: 'a' } },
+      async () => handleQuery(query),
+    );
+    ```
+  </Tab>
+</Tabs>
+
+Then pick **Metadata** in the Traces list filter, enter the key `experiment`, and match the value. To count runs per experiment over the last week:
+
+```sql
+SELECT metadata['experiment'] AS experiment, count(DISTINCT trace_id) AS traces
+FROM spans
+WHERE span_start_time >= now() - INTERVAL 7 DAY
+  AND metadata['experiment'] != ''
+GROUP BY experiment
+ORDER BY traces DESC
+```
+
+For the deployment itself, use the [environment](/getting-started/concepts#environments) instead of a tag: it has its own filter and SQL column.
+
+## Tags, metadata, or an ID?
+
+| Use | For | Where it shows up |
+| :-- | :-- | :-- |
+| [User ID](/tracing/users) | The end user a run served | The **Users** page with each user's traces, tokens, and cost; the Traces list filtered to one user; `user_id` in read-only SQL |
+| [Session ID](/tracing/sessions) | Runs that belong together, such as the turns of one conversation | The **Sessions** page; `session_id` in read-only SQL |
+| [Metadata](/tracing/metadata) | Structured context you want to filter or group by: versions, request IDs, feature flags, regions | The span's metadata in the trace viewer; the **Metadata** filter on the Traces list; `metadata['key']` in read-only SQL |
+| [Tags](/tracing/tags) | Short labels that travel with the trace's spans | Sent as span attributes; not yet available as a filter or SQL column |
+| [Environment](/getting-started/concepts#environments) | The deployment, such as `production` or `staging` | Environment filters; `environment` in read-only SQL |

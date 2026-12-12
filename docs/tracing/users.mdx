@@ -3,7 +3,9 @@ title: Users
 description: Associate traces with specific users
 ---
 
-Set a **User ID** on a trace to associate it with a specific user — enabling per-user filtering, cost tracking, and analytics in the dashboard.
+Set a **User ID** on a trace to associate it with a specific user. traceroot then shows each user's traces, token usage, and cost, and lets you open every trace for one user.
+
+Use an internal identifier, such as your database's user ID, rather than an email address or name. User IDs are sent as given and are not passed through [`redact`](/tracing/data-capture#redact-personal-data-before-export).
 
 ## Using `using_attributes` / `usingAttributes`
 
@@ -57,3 +59,49 @@ Call `update_current_trace` / `updateCurrentTrace` from within any observed func
     ```
   </Tab>
 </Tabs>
+
+You can also pass `user_id` (Python) or `userId` (TypeScript) directly to `observe`. A user ID set on the root span wins; one set on a child span is used only when the root span has none.
+
+## The Users page
+
+Open **Users** from the tabs above the Traces list. Each row is one user ID seen in the selected date range, with:
+
+| Column | What it shows |
+| :-- | :-- |
+| User ID | The ID you set |
+| Traces | How many traces carry this user ID |
+| Tokens | Input and output tokens across those traces |
+| Cost | Model cost across those traces |
+| Last Activity | When the user's latest trace started |
+
+Click a user to open the Traces list filtered to that user. Evaluation traces are left out of the counts and totals, as they are on the Traces list. If the page is empty, your traces don't carry a user ID yet.
+
+## Query users with SQL
+
+In [read-only SQL](/cli/sql), `user_id` is a column on the `traces` table. Find the most active users over the last week:
+
+```sql
+SELECT user_id, count() AS traces
+FROM traces
+WHERE trace_start_time >= now() - INTERVAL 7 DAY
+  AND user_id IS NOT NULL
+GROUP BY user_id
+ORDER BY traces DESC
+LIMIT 20
+```
+
+Run it with `traceroot sql "<query>"`, or ask the [traceroot Agent](/ai-agent/trace-analysis) "Which users had failed traces in the last 24 hours?".
+
+## Users and sessions
+
+A user ID says who a run served, and a [session ID](/tracing/sessions) says which conversation or workflow it belongs to. Set both to see one user's conversations as sessions, each with its own traces.
+
+## Tags, metadata, or an ID?
+
+| Use | For | Where it shows up |
+| :-- | :-- | :-- |
+| [User ID](/tracing/users) | The end user a run served | The **Users** page with each user's traces, tokens, and cost; the Traces list filtered to one user; `user_id` in read-only SQL |
+| [Session ID](/tracing/sessions) | Runs that belong together, such as the turns of one conversation | The **Sessions** page; `session_id` in read-only SQL |
+| [Metadata](/tracing/metadata) | Structured context you want to filter or group by: versions, request IDs, feature flags, regions | The span's metadata in the trace viewer; the **Metadata** filter on the Traces list; `metadata['key']` in read-only SQL |
+| [Tags](/tracing/tags) | Short labels that travel with the trace's spans | Sent as span attributes; not yet available as a filter or SQL column |
+| [Environment](/getting-started/concepts#environments) | The deployment, such as `production` or `staging` | Environment filters; `environment` in read-only SQL |

@@ -4,16 +4,93 @@ sidebarTitle: Introduction
 description: Follow model and tool calls through a run and see how many tokens each model call used.
 ---
 
-Tracing records what your AI agent does — every LLM call, tool invocation, and function execution — so you can debug individual runs and understand behavior over time.
+Tracing records what your AI agent does on each run: every LLM call, tool invocation, and function execution, with timing, inputs, outputs, token usage, and cost. You use it to debug a single run and to understand how the agent behaves across many runs.
 
 Once tracing is active, traceroot gives you:
-- **Full span hierarchy** — see exactly how your agent executes, call by call
-- **Token usage and cost** — per LLM call and aggregated per trace
-- **Source code correlation** — every span links back to the file and line that produced it
+- **Full span hierarchy**: how your agent executed, call by call
+- **Token usage and cost**: per LLM call and summed per trace
+- **Source code correlation**: spans from functions you wrap with `observe` link back to the file and line that produced them
 
 <Frame caption="Trace viewer: Trace Tree, LLM span details, Usage breakdown and Input">
   <img src="/images/traces_v2.png" alt="traceroot trace viewer with a multi-step agent trace and an LLM span selected showing latency, tokens and cost" />
 </Frame>
+
+## Traces, spans, and sessions
+
+traceroot organizes trace data in three levels:
+
+```text
+Session  (session_id, e.g. one chat conversation)
+├── Trace  (one run of your agent)
+│   └── Span: agent "run_agent"
+│       ├── Span: llm "gpt-5.4"
+│       ├── Span: tool "search_docs"
+│       └── Span: llm "gpt-5.4"
+└── Trace  (the next turn)
+    └── ...
+```
+
+- A **span** is one operation: a model call, a tool call, or any function you wrap with `observe`. It has a start and end time and a status. Most spans also record an input and output (you can turn capture off), and every span except the root has a parent span.
+- A **trace** is one run, made of a root span and everything it called. Traces carry the run-level fields: user ID, session ID, environment, metadata, and the git repository and commit that ran.
+- A **session** groups traces that share a session ID, such as the turns of one conversation or the steps of a multi-agent workflow. See [Sessions](/tracing/sessions).
+
+Traces can also carry a [user ID](/tracing/users), so you can see the traces, tokens, and cost of each of your users.
+
+## Span kinds
+
+Each span has a kind. The kind decides how the trace viewer shows the span and which fields traceroot reads from it.
+
+| Kind | Used for | How it is set |
+| :-- | :-- | :-- |
+| `llm` | A model call, with model name, token counts, and cost | Automatically by [integrations](/integrations/overview), or `observe(type="llm")` |
+| `agent` | An agent run or step that calls models and tools | `observe(type="agent")` or the framework integration |
+| `tool` | A tool or function call made by the agent | `observe(type="tool")` or the framework integration |
+| `span` | Any other operation you want to time | The default for `observe` |
+| `decision` | A call to a decision model such as Jev, which picks among options instead of generating text | The [TypeSafe AI](/integrations/typesafe) integration |
+
+Evaluation runs add their own spans for each case, the task, and each scorer. Those traces are kept out of the Traces list by default. See [Evaluations](/evals/introduction).
+
+## What a span records
+
+| Field | What it holds |
+| :-- | :-- |
+| Name, start and end time, duration | When the operation ran and how long it took |
+| Status and status message | Whether it failed, and the error message if it did |
+| Input and output | Function arguments and return value, or the prompt and completion |
+| Model name, input and output tokens, cost | For model calls. See [Cost Tracking](/tracing/cost-tracking) |
+| Metadata | Your own key-value context. See [Metadata](/tracing/metadata) |
+| Source file, line, and function | Where the span was created in your code. See [Git Context](/tracing/git-context) |
+
+You control what leaves your process. [Data Capture and Privacy](/tracing/data-capture) covers turning off input and output capture and redacting values before export.
+
+## Built on OpenTelemetry
+
+The traceroot Python and TypeScript SDKs create OpenTelemetry spans and export them in batches. traceroot reads its own `traceroot.*` attributes and the common attribute names used by OpenInference and OpenTelemetry GenAI instrumentation, so spans from other OpenTelemetry instrumentation libraries land in the same fields:
+
+| traceroot field | Attributes read |
+| :-- | :-- |
+| Model name | `llm.model_name`, `gen_ai.request.model` |
+| Input and output tokens | `llm.token_count.prompt` and `llm.token_count.completion`, or `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` |
+| Input and output | `traceroot.span.input` and `traceroot.span.output`, or `input.value` and `output.value` |
+| User ID | `traceroot.trace.user_id`, `user.id` |
+| Session ID | `traceroot.trace.session_id`, `session.id` |
+| Environment | `traceroot.environment` |
+| Git context | `traceroot.git.repo`, `traceroot.git.ref`, `traceroot.git.source_file`, `traceroot.git.source_line`, `traceroot.git.source_function` |
+
+[Cost Tracking](/tracing/cost-tracking#spans-from-plain-opentelemetry) lists the cache token attributes to set on spans from your own tracer.
+
+## Ways to send traces
+
+- **The CLI**: `npx -y traceroot-cli@latest setup` signs you in, has your coding agent add the SDK, and waits for your first trace. See [Get Started](/tracing/get-started).
+- **Integrations**: initialize the SDK with an integration, such as `traceroot.initialize(integrations=[Integration.OPENAI])` in Python or `TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } })` in TypeScript, and every call through that library becomes a span. See the [integrations](/integrations/overview).
+- **`observe`**: wrap your own functions to add agent, tool, and custom spans around the instrumented calls. See the [Python SDK](/tracing/python-sdk) and [TypeScript SDK](/tracing/typescript-sdk).
+
+## What you can do with traces
+
+- Read a run in the trace viewer as a tree or as a [timeline](/tracing/timeline), and watch spans arrive while it is still running with [live tracing](/tracing/live-streaming).
+- Have [detectors](/detectors/introduction) check production traces for problems and group the findings into [signals](/signals/introduction).
+- Ask the [traceroot Agent](/ai-agent/trace-analysis) questions about your traces, or have it find the [root cause](/ai-agent/root-cause-analysis) of a failure in your code.
+- Read traces from your terminal or coding agent with the [CLI](/cli/traces), the [MCP server](/mcp/get-started), or [read-only SQL](/cli/sql).
 
 ## Where to start
 
@@ -25,3 +102,23 @@ Once tracing is active, traceroot gives you:
     Attach users, sessions, tags, metadata, and more to your traces.
   </Card>
 </CardGroup>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot tracing based on OpenTelemetry?">
+    Yes. The Python and TypeScript SDKs create OpenTelemetry spans and export them to traceroot. traceroot reads its own `traceroot.*` attributes as well as OpenInference and OpenTelemetry GenAI attribute names, so model names, token counts, inputs, and outputs from those instrumentation libraries are recognized. Framework integrations such as the Mastra exporter send their spans the same way.
+  </Accordion>
+  <Accordion title="Does tracing slow down my agent?">
+    The SDKs buffer spans and export them in the background, by default every 5 seconds or once 100 spans are waiting, so your agent's calls don't wait on traceroot. Short scripts and serverless functions can exit before a batch is sent, so call `flush()` or `shutdown()` before the process ends. The SDK references describe both.
+  </Accordion>
+  <Accordion title="How much does tracing cost, and can I self-host it?">
+    traceroot Cloud has a Free plan with 50,000 events in total and 2 seats, and a Starter plan at $30 a month with 150,000 events. See [pricing](https://traceroot.ai/pricing) for the other plans. You can also run traceroot on your own infrastructure with Docker Compose, Kubernetes, or Terraform, as described in [Self-Hosting](/developer/self-hosting).
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Tracing a silent failure in a LangGraph SQL agent](https://traceroot.ai/blog/langgraph-sql-agent-wrong-answer)
+- [traceroot pricing](https://traceroot.ai/pricing)

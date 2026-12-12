@@ -3,7 +3,9 @@ title: Metadata
 description: Attach arbitrary key-value pairs to traces and spans
 ---
 
-**Metadata** is key-value pairs attached to traces or spans — useful for model versions, request IDs, feature flags, or any structured context you want to search on.
+**Metadata** is key-value pairs attached to traces or spans: model or prompt versions, request IDs, feature flags, customer tiers, or any structured context you want to see on a run and filter by later.
+
+Metadata shows in the trace viewer with the span it belongs to, and you can filter the Traces list and query [read-only SQL](/cli/sql) by any top-level key.
 
 ## Using `observe`
 
@@ -54,3 +56,73 @@ Propagate metadata to all traces and spans within a block:
     ```
   </Tab>
 </Tabs>
+
+## Inside a function
+
+Add metadata you only know at run time to the current span with `update_current_span` / `updateCurrentSpan`, or to the trace with `update_current_trace` / `updateCurrentTrace`:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import observe, update_current_span, update_current_trace
+
+    @observe(name="answer", type="agent")
+    def answer(request):
+        update_current_trace(metadata={"request_id": request.id})
+        docs = retrieve(request.query)
+        update_current_span(metadata={"retrieved_docs": len(docs)})
+        return generate(request.query, docs)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe, updateCurrentSpan, updateCurrentTrace } from '@traceroot-ai/traceroot';
+
+    async function answer(request: { id: string; query: string }) {
+      return observe({ name: 'answer', type: 'agent' }, async () => {
+        updateCurrentTrace({ metadata: { request_id: request.id } });
+        const docs = await retrieve(request.query);
+        updateCurrentSpan({ metadata: { retrieved_docs: docs.length } });
+        return generate(request.query, docs);
+      });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Filter traces by metadata
+
+In the Traces list, add a filter, choose **Metadata**, enter the key, and match the value exactly or by substring. The filter matches a trace when the key is on the trace itself or on any of its spans, so it works whichever level you set it at.
+
+The filter and SQL examples on this page use metadata set with `observe`, `update_current_span`, or `update_current_trace` (`updateCurrentSpan` and `updateCurrentTrace` in TypeScript), which store each key you pass as its own key.
+
+## Query metadata with SQL
+
+In [read-only SQL](/cli/sql), `metadata` is a map on both the `spans` and `traces` tables. Read a key with `metadata['key']`. Values are stored as text, and a key that isn't set reads as an empty string.
+
+Count spans and average latency per prompt version over the last week:
+
+```sql
+SELECT metadata['version'] AS version, count() AS spans, avg(duration_ms) AS avg_ms
+FROM spans
+WHERE span_start_time >= now() - INTERVAL 7 DAY
+  AND metadata['version'] != ''
+GROUP BY version
+ORDER BY spans DESC
+```
+
+Run it from the terminal with `traceroot sql "<query>"`, or ask the [traceroot Agent](/ai-agent/trace-analysis) the same question in plain language.
+
+## What to keep out of metadata
+
+Metadata is exported as you give it, so never put secrets, tokens, or personal data in it. If you need personal data in spans, use a [`redact`](/tracing/data-capture#redact-personal-data-before-export) function to remove it before export.
+
+## Tags, metadata, or an ID?
+
+| Use | For | Where it shows up |
+| :-- | :-- | :-- |
+| [User ID](/tracing/users) | The end user a run served | The **Users** page with each user's traces, tokens, and cost; the Traces list filtered to one user; `user_id` in read-only SQL |
+| [Session ID](/tracing/sessions) | Runs that belong together, such as the turns of one conversation | The **Sessions** page; `session_id` in read-only SQL |
+| [Metadata](/tracing/metadata) | Structured context you want to filter or group by: versions, request IDs, feature flags, regions | The span's metadata in the trace viewer; the **Metadata** filter on the Traces list; `metadata['key']` in read-only SQL |
+| [Tags](/tracing/tags) | Short labels that travel with the trace's spans | Sent as span attributes; not yet available as a filter or SQL column |
+| [Environment](/getting-started/concepts#environments) | The deployment, such as `production` or `staging` | Environment filters; `environment` in read-only SQL |

@@ -9,25 +9,68 @@ Ask the traceroot Agent questions about your traces directly from the chat inter
   <img src="/images/trace_summary_v2.png" alt="traceroot Agent summarizing the traces from the last 7 days" />
 </Frame>
 
-## Example Queries
+## What the agent reads
+
+The agent answers from your project's data through the same read tools that back the [MCP server](/mcp/get-started) and the [CLI](/cli/get-started):
+
+- **Traces and sessions**: it lists and filters traces, reads a trace's spans, and opens every trace in a session.
+- **Detector findings**: it reads what detectors flagged and the root cause analysis attached to a finding.
+- **Dashboards and metrics**: it reads your dashboards and widgets, or runs a metric query when no widget exists.
+- **Alerts, datasets, and evaluation runs**: it reads alert rules, dataset versions, and the scores of an evaluation run.
+
+For a deeper look, it downloads traces into its sandbox and works through the spans with shell tools, the way you would with an exported trace. When a trace carries git context and the [GitHub Integration](/ai-agent/github-integration) is set up, it also reads the code behind a span.
+
+Numbers in an answer come from the results of those reads. The agent names the time window each figure covers, and says when a result was cut to your plan's retention. Traces keep arriving while you chat, so ask again for a fresh count rather than relying on an earlier answer.
+
+## Example queries
 
 **Errors**
 - "Summarize the errors in the last hour"
 - "What's the most common failure mode for this agent?"
 - "Show me all traces where the search tool failed"
+- "Which tool calls returned an error status yesterday, and what did the error messages say?"
 
-**Performance**
+**Latency**
 - "Which agent has the highest latency?"
-- "What's the average cost per trace this week?"
 - "Compare latency between gpt-4o and gpt-4o-mini calls"
+- "Find the slowest traces from today and tell me which span took the longest in each"
+- "Did p95 latency for the checkout agent change after this morning's deploy?"
+
+**Cost and tokens**
+- "What's the average cost per trace this week?"
+- "What's the total token spend this month?"
+- "Which model accounts for most of the cost over the last 7 days?"
+- "Show me the 10 most expensive traces from yesterday and what they were doing"
+
+**Detectors**
+- "What did detector findings flag this week?"
+- "Which detectors flagged the most traces this week?"
+- "Explain the root cause analysis for this finding and show me the trace"
+
+**Users and sessions**
+- "How many traces did user-123 generate today?"
+- "Summarize today's sessions"
+- "Which users had failed traces in the last 24 hours?"
 
 **Data exploration**
-- "How many traces did user-123 generate today?"
-- "What's the total token spend this month?"
 - "Show me a breakdown of model usage across all traces"
+- "Which metadata values appear most often on failed traces?"
 
 ## Tips
 
-- Be specific about time ranges — "last hour" is better than "recent"
-- Mention specific services or agents to narrow the search
-- Ask follow-up questions — the agent maintains context within a conversation
+- Be specific about time ranges: "last hour" is better than "recent". The agent also knows the date range selected in the page's picker, and uses it for dashboard and metric questions that don't name one.
+- Mention specific services, agents, or span names to narrow the search.
+- Paste a trace ID to investigate one run. When you open the assistant from a trace's detail view, the agent knows which trace you are looking at.
+- Ask follow-up questions. The agent keeps context within a conversation, and conversations are saved as project sessions you can return to.
+
+## Ask the same questions from your terminal
+
+The agent is one way to query traces. Your coding agent can read the same data while it works on your code:
+
+- The [traceroot CLI](/cli/traces) lists and reads traces, for example `traceroot traces list --since 1h`, and [read-only SQL](/cli/sql) answers aggregate questions such as p95 latency or cost by model.
+- The [MCP server](/mcp/get-started) gives assistants tools to list traces, read findings, and run read-only SQL against your project, in the chat or editor you already use.
+
+## Related guides
+
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)
