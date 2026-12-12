@@ -10,7 +10,7 @@ This page sets it up in GitHub Actions for a Python and a TypeScript project, on
 
 ## What you need
 
-- traceroot-cli 0.11.0 or later. The workflow installs it at a pinned version.
+- traceroot-cli 0.12.0 or later. The workflow installs it at a pinned version.
 - traceroot 0.5.3 or later, or @traceroot-ai/traceroot 0.8.4 or later: the first releases whose [run files](/evals/cli#files-it-writes) record what the gate reads. An older SDK, or a pre-release of either version such as 0.5.3rc1, is refused before the evaluation runs. Pin in the project the versions the workflow installs, tsx included for TypeScript, so a baseline recorded on your machine matches CI.
 - Node 20.6 or later for the CLI and the TypeScript runner, and Python 3.11 or later for a Python project. The workflow below sets up Node 22 and Python 3.12.
 - One evaluation per gated file. A file that runs several evaluations is refused, so each language gets its own job.
@@ -208,7 +208,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TRACEROOT_CLI_VERSION: "0.11.0"
+  TRACEROOT_CLI_VERSION: "0.12.0"
   # The first SDK releases that record what the gate reads in their run files.
   TRACEROOT_PYTHON_SDK: "0.5.3"
   TRACEROOT_TYPESCRIPT_SDK: "0.8.4"

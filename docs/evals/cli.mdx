@@ -210,7 +210,7 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 
 [Exit codes](/cli/scripting#exit-codes) lists what each code means, so a script can retry a network failure (5) and stop on a missing run (4) without parsing the message.
 
-`evals run --json` prints a document of its own: the `outcome`, each run with its run file, case file, counts and scores, the `verdict` against `--baseline`, and under `--gate` a `gate` object with the `decision` (`pass`, `fail` or `refused`) and its `reasons`. Once the runner has run, the document goes to stdout even when the command exits `2`, `17` or `18`, so a script still gets the new run's id.
+`evals run --json` prints a document of its own: the `outcome`, each run with its run file, case file, counts and scores, the `verdict` against `--baseline`, and under `--gate` a `gate` object with the `decision` (`pass`, `fail` or `refused`) and its `reasons`. Once an evaluation has finished, the document goes to stdout even when the command exits `2`, `17` or `18`, so a script still gets the new run's id. A runner that fails before any evaluation finishes, such as a file that can't be imported, prints the CLI's [error document](/cli/scripting#json-output) on stderr instead.
 
 ```bash
 traceroot evals run evals/capitals_eval.py --baseline <run-id> --json | jq '.verdict.newly_failing'
