@@ -10,6 +10,7 @@ import {
   Key,
   ArrowLeftRight,
   Plug,
+  Bell,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
@@ -27,7 +28,12 @@ export type WorkspaceSettingsTab =
   | "model-providers"
   | "integrations"
   | "billing";
-export type ProjectSettingsTab = "general" | "accessKeys" | "detectors" | "labels";
+export type ProjectSettingsTab =
+  | "general"
+  | "accessKeys"
+  | "detectors"
+  | "notifications"
+  | "labels";
 export type AccountSettingsTab = "sessions" | "connections";
 
 export const WORKSPACE_SETTINGS_TABS: SettingsTab<WorkspaceSettingsTab>[] = [
@@ -48,6 +54,7 @@ export const PROJECT_SETTINGS_TABS: SettingsTab<ProjectSettingsTab>[] = [
   { id: "general", label: "General", icon: SlidersHorizontal, href: "general" },
   { id: "accessKeys", label: "API keys", icon: Key, href: "accessKeys" },
   { id: "detectors", label: "Detectors", icon: DOMAIN_ICONS.detector, href: "detectors" },
+  { id: "notifications", label: "Notifications", icon: Bell, href: "notifications" },
   { id: "labels", label: "Labels", icon: DOMAIN_ICONS.label, href: "labels" },
 ];
 

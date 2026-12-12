@@ -55,10 +55,14 @@ const PROJECT_DEMO_VIEWER_ACCESS: Record<ProjectSettingsTab, SettingsAccess> = {
     "project",
     "API keys are not available in this demo project. You can create API keys in your own project.",
   ),
-  // Its notification settings can list team email addresses.
   detectors: denied(
     "project",
     "Detector settings are not available in this demo project. You can explore detectors and findings, or configure detectors in your own project.",
+  ),
+  // Can list team email addresses.
+  notifications: denied(
+    "project",
+    "Notification settings are not available in this demo project. You can configure notifications in your own project.",
   ),
 };
 

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     alert_window: "10m",
   } as any,
   updateProject: vi.fn().mockResolvedValue({}),
+  slack: { data: undefined, isLoading: false, isError: false } as any,
 }));
 
 vi.mock("@/features/projects/hooks", () => ({
@@ -30,10 +31,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
-  useSlackStatus: () => ({ data: undefined }),
-}));
-vi.mock("@/features/ai-assistant/components/model-selector", () => ({
-  ModelSelector: () => null,
+  useSlackStatus: () => mocks.slack,
 }));
 
 // Radix Select renders through a portal and is flaky in jsdom; mock it to a
@@ -67,13 +65,13 @@ vi.mock("@/components/ui/select", () => ({
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/errors";
-import { DetectorsTab } from "./DetectorsTab";
+import { NotificationsTab } from "./NotificationsTab";
 
 function renderTab() {
   const qc = new QueryClient();
   return render(
     <QueryClientProvider client={qc}>
-      <DetectorsTab projectId="p1" />
+      <NotificationsTab projectId="p1" />
     </QueryClientProvider>,
   );
 }
@@ -83,14 +81,39 @@ afterEach(() => {
   mocks.updateProject.mockReset().mockResolvedValue({});
   mocks.project.alert_window = "10m";
   mocks.project.alert_emails = [];
+  mocks.slack = { data: undefined, isLoading: false, isError: false };
 });
 
-describe("DetectorsTab alert window", () => {
+describe("NotificationsTab Slack status", () => {
+  it("shows a loading state instead of Connect while the status loads", () => {
+    mocks.slack = { data: undefined, isLoading: true, isError: false };
+    renderTab();
+    expect(screen.getByRole("status").textContent).toContain("Loading Slack status...");
+    expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
+  });
+
+  it("shows an error instead of Connect when the status fails", () => {
+    mocks.slack = { data: undefined, isLoading: false, isError: true };
+    renderTab();
+    expect(screen.getByText("Couldn't load Slack status. Try refreshing the page.")).toBeTruthy();
+    expect(screen.queryByText("Not connected.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
+  });
+});
+
+describe("NotificationsTab alert window", () => {
   it("describes email notifications as windowed digests", () => {
     renderTab();
     expect(
-      screen.getByText("New and reopened signals are batched into one email per alert window."),
+      screen.getByText(
+        "New and reopened signals from detectors and loops are batched into one email per alert window.",
+      ),
     ).toBeTruthy();
+  });
+
+  it("shows the Webhook section on the Notifications tab", async () => {
+    renderTab();
+    expect(await screen.findByRole("heading", { name: "Webhook" })).toBeTruthy();
   });
 
   it("saves against the displayed recipient list and surfaces a stale edit", async () => {
@@ -99,7 +122,7 @@ describe("DetectorsTab alert window", () => {
     mocks.updateProject.mockRejectedValueOnce(new ApiError(409, "Email recipients changed."));
     renderTab();
     fireEvent.click(screen.getByRole("button", { name: "Remove recipient" }));
-    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
     expect((await screen.findByRole("alert")).textContent).toBe("Email recipients changed.");
     expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
       alert_emails: [],
