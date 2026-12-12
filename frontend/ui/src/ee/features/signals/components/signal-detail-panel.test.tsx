@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { FIRST_LOOK_NOTICE } from "@traceroot/core/loops/pure";
 import type { SignalSource } from "@traceroot/core/signals";
 
 const layoutMocks = vi.hoisted(() => ({
@@ -337,11 +338,7 @@ describe("SignalDetailPanel provenance", () => {
     };
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "By TraceRoot" }));
-    expect(
-      screen.getByText(
-        "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(FIRST_LOOK_NOTICE)).toBeTruthy();
   });
 
   it("names the Loop without a link, and reads none of its runs, where loops are switched off", () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { FIRST_LOOK_NOTICE } from "@traceroot/core/loops/pure";
 import { signalDeepLinkPath } from "@traceroot/core/signals";
 
 // The query of the link a notification sends for signal s1 of project p1.
@@ -355,11 +356,7 @@ describe("Signals page provenance", () => {
     const pills = screen.getAllByRole("button", { name: "By TraceRoot" });
     expect(pills).toHaveLength(1);
     fireEvent.click(pills[0]);
-    expect(
-      screen.getByText(
-        "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(FIRST_LOOK_NOTICE)).toBeTruthy();
     expect(new URLSearchParams(window.location.search).has("signalId")).toBe(false);
     // An ordinary row click does open the signal.
     fireEvent.click(screen.getByText("Signal s2"));
