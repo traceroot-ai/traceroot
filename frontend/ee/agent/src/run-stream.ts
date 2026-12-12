@@ -204,6 +204,7 @@ export async function runAgentStream(
             // Skip noisy message_start, log other event types
             console.log(`[Agent] Event: ${event.type}`);
           }
+          let outbound = event;
           // Log error details from message_end
           if (event.type === "message_end") {
             const msg = (event as any).message;
@@ -218,14 +219,21 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              const safeError =
+                publicErrorMessage(msg.errorMessage || "model call failed") || "model call failed";
+              modelError = safeError;
+              if (msg.errorMessage) {
+                outbound = {
+                  ...event,
+                  message: { ...msg, errorMessage: safeError },
+                } as typeof event;
+              }
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
           // details (the block path only carries text) — stamp the recorded
           // decline onto the surfaced result so the panel and reloaded
           // history can label the outcome without inference.
-          let outbound = event;
           if (event.type === "tool_execution_end") {
             const declined = decisions.takeDecline(sessionId, event.toolCallId);
             if (declined !== undefined) {
@@ -260,15 +268,16 @@ export async function runAgentStream(
             console.error(`[Agent] ERROR:`, error);
             // A dead run can never deliver a decision — unpark before anything else.
             decisions.releaseSession(sessionId, RUN_ERROR_SKIP_REASON);
+            const safeMessage = publicErrorMessage(error) || "unknown error";
             // Awaited so the terminal event is flushed before the stream closes.
             await stream.writeSSE({
               event: "error",
-              data: JSON.stringify({ message: publicErrorMessage(error) }),
+              data: JSON.stringify({ message: safeMessage }),
             });
             // A durable error marker, so reloaded history shows the failure
             // instead of a silent non-answer; the rows themselves are
             // flushed once, below, whatever the outcome.
-            persister.recordError(error.message);
+            persister.recordError(safeMessage);
           } catch (cleanupError) {
             console.error("[Agent] Error while reporting a failed run:", cleanupError);
           } finally {
@@ -298,7 +307,8 @@ export async function runAgentStream(
           // who can open the trace, so the raw provider/agent error stays in
           // the server log and only the sanitised form the SSE frame carries
           // is recorded here.
-          runError: ({ error }) => (error ? new Error(publicErrorMessage(error)) : undefined),
+          runError: ({ error }) =>
+            error ? new Error(publicErrorMessage(error) || "unknown error") : undefined,
           // A user is waiting on a chat/followup turn: its `done` must not
           // sit behind the trace upload (process-wide queue, 30 s timeout).
           // The row lands as `pending` and is stamped once the flush settles.
@@ -358,7 +368,10 @@ export async function runAgentStream(
         });
       });
     }
-    return { error: error ? publicErrorMessage(error) : modelError, usage };
+    return {
+      error: error ? publicErrorMessage(error) || "unknown error" : modelError,
+      usage,
+    };
   } finally {
     decisions.unregisterChannel(sessionId, channel);
     releaseRun(sessionId);
