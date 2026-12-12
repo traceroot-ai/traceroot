@@ -23,7 +23,7 @@ import {
   listLoops,
   listMemory,
 } from "../queries.ts";
-import { COUNTED_RUN_STATUSES, LOOP_LIMITS } from "../contracts.ts";
+import { COUNTED_RUN_STATUSES, LOOP_LIMITS, type LoopRunTrigger } from "../contracts.ts";
 import { listSignals } from "../../ee/signals/reads.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -104,7 +104,7 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     };
     expect(await sourceOfFound()).toEqual({
       detectorName: null,
-      source: { kind: "loop", loopId: loop.id, loopName: "epsilon" },
+      source: { kind: "loop", loopId: loop.id, loopName: "epsilon", firstLook: false },
     });
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
     expect(await sourceOfFound()).toEqual({
@@ -446,6 +446,40 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     }
   });
 
+  it("leaves a First look out of the runs used: its unmetered session, and its run before the session", async () => {
+    // A workspace of its own, so other tests' runs do not count here.
+    const workspaceId = `w_fl_used_${suffix}`;
+    const projectId = `p_fl_used_${suffix}`;
+    await db.workspace.create({ data: { id: workspaceId, name: `fl used ${suffix}` } });
+    await db.project.create({ data: { id: projectId, workspaceId, name: "p" } });
+    try {
+      const session = (id: string, metered = true) =>
+        db.aISession.create({ data: { id, projectId, workspaceId, status: "completed", metered } });
+      const message = (sessionId: string) =>
+        db.aIMessage.create({
+          data: { workspaceId, sessionId, kind: "loop", role: "assistant", content: "done" },
+        });
+      // A First look's replied session, unmetered: not counted.
+      await session(`s_fl_unmetered_${suffix}`, false);
+      await message(`s_fl_unmetered_${suffix}`);
+      // A normal replied run: counted.
+      await session(`s_fl_normal_${suffix}`);
+      await message(`s_fl_normal_${suffix}`);
+      // A running First look run with no session yet: not counted.
+      const loop = await db.$transaction((tx) =>
+        createLoopWithDetector(tx, { ...newLoop("fl-used"), projectId }),
+      );
+      const run = await db.$transaction((tx) =>
+        createRun(tx, { loopId: loop.id, projectId, trigger: "first_look" }),
+      );
+      await db.loopRun.update({ where: { id: run.id }, data: { status: "running" } });
+
+      expect(await db.$transaction((tx) => countFreeLoopRunsUsed(tx, workspaceId))).toBe(1);
+    } finally {
+      await db.workspace.delete({ where: { id: workspaceId } });
+    }
+  });
+
   it("counts a project's runs since a time in one statement: Loop turns, plus running runs before theirs", async () => {
     // A workspace of its own, so other tests' runs do not count here.
     const workspaceId = `w_daily_${suffix}`;
@@ -468,9 +502,9 @@ describe.skipIf(!url)("Loops on Postgres", () => {
       const since = new Date("2026-11-20T00:00:00Z");
       const before = new Date("2026-11-19T23:00:00Z");
       const after = new Date("2026-11-20T01:00:00Z");
-      const session = (id: string, project = projectId) =>
+      const session = (id: string, project = projectId, metered = true) =>
         db.aISession.create({
-          data: { id, projectId: project, workspaceId, status: "completed" },
+          data: { id, projectId: project, workspaceId, status: "completed", metered },
         });
       const message = (sessionId: string, createTime: Date, kind = "loop") =>
         db.aIMessage.create({
@@ -495,12 +529,13 @@ describe.skipIf(!url)("Loops on Postgres", () => {
         sessionId: string | null,
         createTime: Date,
         project = projectId,
+        trigger: LoopRunTrigger = "manual",
       ) => {
         const loop = await db.$transaction((tx) =>
           createLoopWithDetector(tx, { ...newLoop(name), projectId: project }),
         );
         const run = await db.$transaction((tx) =>
-          createRun(tx, { loopId: loop.id, projectId: project, trigger: "manual" }),
+          createRun(tx, { loopId: loop.id, projectId: project, trigger }),
         );
         await db.loopRun.update({
           where: { id: run.id },
@@ -516,6 +551,10 @@ describe.skipIf(!url)("Loops on Postgres", () => {
       // Not counted: running since before `since`, and another project's running run.
       await running("d-old", null, before);
       await running("d-other", null, after, otherProjectId);
+      // Not counted: a running First look run, and an unmetered Loop turn.
+      await running("d-first-look", null, after, projectId, "first_look");
+      await session(`s_d_first_look_${suffix}`, projectId, false);
+      await message(`s_d_first_look_${suffix}`, after);
 
       expect(await countProjectLoopRunsSince(recorded, projectId, since)).toBe(4);
       expect(operations).toEqual(["$queryRaw"]);

@@ -2,6 +2,7 @@ import {
   LOOP_FINDING_TEXT_MAX,
   LOOP_LIMITS,
   type ExistingLoopSignal,
+  type LoopRunTrigger,
 } from "@traceroot/core/loops/pure";
 import { describeLoopWindow } from "../tools/query-window.js";
 import { escapeTag, untrusted } from "../untrusted.js";
@@ -12,11 +13,17 @@ import { escapeTag, untrusted } from "../untrusted.js";
  * the Loop's own instructions in a delimited block, per-run inputs last.
  */
 
+const TRIGGER_LABELS: Record<LoopRunTrigger, string> = {
+  schedule: "started by its schedule",
+  manual: "started by hand (Run now)",
+  first_look: "started automatically, once, as this project's first look at its traces",
+};
+
 export interface LoopPromptContext {
   projectId: string;
   loopName: string;
   /** This run's per-Loop number (loop_runs.seq) and what started it. */
-  run: { seq: number; trigger: "schedule" | "manual" };
+  run: { seq: number; trigger: LoopRunTrigger };
   /** Loop.instructions: written by a project member, the task this Loop runs. */
   instructions: string;
   lookbackHours: number;
@@ -117,7 +124,7 @@ ${escapeTag(ctx.instructions, INSTRUCTIONS_TAG)}
 ## This run
 - Project ID: ${ctx.projectId}
 - Loop: ${JSON.stringify(ctx.loopName)}
-- Run: #${ctx.run.seq} of this loop, ${ctx.run.trigger === "manual" ? "started by hand (Run now)" : "started by its schedule"}. When a memory note or the summary names a run, this one is #${ctx.run.seq}.
+- Run: #${ctx.run.seq} of this loop, ${TRIGGER_LABELS[ctx.run.trigger]}. When a memory note or the summary names a run, this one is #${ctx.run.seq}.
 - Window: the last ${ctx.lookbackHours} hours, ${describeLoopWindow(ctx.window)}: from ${ctx.window.start_after} (included) to ${ctx.window.end_before} (not included). list_traces, list_sessions and get_session that name no bounds read this window and return only traces that started inside it, so every trace they list is in the window: do not filter them by time again. get_trace reads a trace by id and says whether it started inside the window.
 - Limits: ${ctx.limits.toolCalls} tool calls, ${ctx.limits.traceReads} trace reads.
 ${describeExistingSignals(ctx.existingSignals)}
