@@ -1,0 +1,257 @@
+---
+title: LLM-as-a-judge for AI agent evaluation
+sidebarTitle: LLM-as-a-Judge
+description: How traceroot uses a model as a judge in detectors and eval scorers, with rubric design, calibration against human labels, and judge model choice.
+---
+
+LLM-as-a-judge means asking a model to grade what your agent did. You give the judge a rubric and the material to grade, and it answers with a verdict or a score. A judge can check things a string match can't, such as whether an answer is grounded in the tool results or whether the agent finished the task the user asked for.
+
+traceroot uses a judge in two places:
+
+| | [Detectors](/detectors/introduction) | [Judge scorers](/evals/scorers#llm-as-a-judge) |
+|---|---|---|
+| What it grades | Production traces, as they arrive | Cases in an evaluation run |
+| Verdict | Yes or no, plus a one-sentence summary | A number, or a category |
+| Where the model runs | In traceroot | In your process, through your provider client |
+| Model | A traceroot system model or your own key ([BYOK](/ai-agent/byok)) | Any model your provider package accepts |
+| Set up in | The **Detectors** page, the [CLI](/cli/detectors-and-findings) or the API | `Scorer.llm_judge` / `Scorer.llmJudge` in the SDK |
+
+## Judging production traces with detectors
+
+A detector is a judge that runs on live traffic. For each trace that matches its filter and sampling rate, the detector's model reads the trace and answers whether the problem in its prompt is present. A yes is a **finding**, and findings of the same problem are grouped into a [signal](/signals/introduction). Signals also come from [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent), scheduled background agents that review recent traces for recurring problems no detector covers.
+
+To create one, open **Detectors** in your project and click **New Detector**. Pick a template (**Failure**, **Hallucination**, **Logic Error**, **Task Completion**, **Safety** or **Blank**), pick the judge model, and edit the prompt. The prompt is the rubric, written in plain language. **Sampling** sets the share of matching traces the judge reads, which is how you control judge cost on high-volume projects.
+
+Detectors skip traces that come from evaluations, so your eval runs don't produce findings. See [Detectors](/detectors/introduction) for every setting.
+
+## Judge scorers in evaluations
+
+In an evaluation, a judge is a scorer. The model and the prompt are the scorer's definition, and `{{input}}`, `{{output}}` and `{{expected}}` in the prompt are filled in per case.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Dataset, Scorer, evaluate
+
+    answers_question = Scorer.llm_judge(
+        name="answers_question",
+        model="claude-haiku-5-5",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You grade a support agent's reply. Reply 1.0 if the reply answers the "
+                    "customer's question using the facts in the reference answer. Reply 0.0 if "
+                    "it answers a different question, leaves the question open, or contradicts "
+                    "the reference. Reply with the number only."
+                ),
+            },
+            {
+                "role": "user",
+                "content": "QUESTION:\n{{input}}\n\nREFERENCE:\n{{expected}}\n\nREPLY:\n{{output}}",
+            },
+        ],
+        value_type="numeric",
+        threshold=1.0,
+    )
+
+    ds = Dataset("support-golden", key="support-golden")
+    ds.add({"question": "How do I reset my password?"}, expected="Settings -> Security -> Reset password")
+
+    result = evaluate(
+        name="support-golden",
+        dataset=ds,
+        task=lambda input: support_agent(input["question"]),
+        scorers=[answers_question],
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Dataset, Scorer, evaluate } from "@traceroot-ai/traceroot";
+
+    const answersQuestion = Scorer.llmJudge({
+      name: "answers_question",
+      model: "claude-haiku-5-5",
+      messages: [
+        {
+          role: "system",
+          content:
+            "You grade a support agent's reply. Reply 1.0 if the reply answers the " +
+            "customer's question using the facts in the reference answer. Reply 0.0 if " +
+            "it answers a different question, leaves the question open, or contradicts " +
+            "the reference. Reply with the number only.",
+        },
+        {
+          role: "user",
+          content: "QUESTION:\n{{input}}\n\nREFERENCE:\n{{expected}}\n\nREPLY:\n{{output}}",
+        },
+      ],
+      valueType: "numeric",
+      threshold: 1.0,
+    });
+
+    const ds = new Dataset("support-golden", null, { key: "support-golden" });
+    ds.add(
+      { question: "How do I reset my password?" },
+      { expected: "Settings -> Security -> Reset password" },
+    );
+
+    const result = await evaluate({
+      name: "support-golden",
+      dataset: ds,
+      task: async (input: unknown) => supportAgent((input as { question: string }).question),
+      scorers: [answersQuestion],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+How the judge call is made:
+
+- A model ID that starts with `claude` or `anthropic` is called through the Anthropic package (`anthropic` in Python, `@anthropic-ai/sdk` in TypeScript). Any other model ID is called through the `openai` package. Each package reads its own API key from your environment.
+- To call another provider, pass `complete=` (Python) or `complete:` (TypeScript): a function that takes the model and the rendered messages and returns the judge's reply as a string. The same option stubs the judge in tests and CI.
+- With the built-in Anthropic and OpenAI calls, the judge's token counts are recorded in the case's trace, so you can see what the judge cost. A `complete` function returns only text, so no token counts or cost are recorded for it unless an instrumented client in that function reports them.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import os
+
+    from openai import OpenAI
+    from traceroot import Scorer
+
+    # Any OpenAI-compatible endpoint: a gateway, a router, or a self-hosted model server.
+    client = OpenAI(base_url=os.environ["JUDGE_BASE_URL"], api_key=os.environ["JUDGE_API_KEY"])
+
+
+    def complete(model, messages):
+        resp = client.chat.completions.create(model=model, messages=messages)
+        return resp.choices[0].message.content or ""
+
+
+    is_grounded = Scorer.llm_judge(
+        name="is_grounded",
+        model=os.environ["JUDGE_MODEL"],
+        messages=[
+            {"role": "system", "content": "Reply 1.0 if every number in the answer appears in the question, else 0.0."},
+            {"role": "user", "content": "QUESTION:\n{{input}}\n\nANSWER:\n{{output}}"},
+        ],
+        value_type="numeric",
+        threshold=1.0,
+        complete=complete,
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { Scorer } from "@traceroot-ai/traceroot";
+
+    // Any OpenAI-compatible endpoint: a gateway, a router, or a self-hosted model server.
+    const client = new OpenAI({
+      baseURL: process.env.JUDGE_BASE_URL,
+      apiKey: process.env.JUDGE_API_KEY,
+    });
+
+    const isGrounded = Scorer.llmJudge({
+      name: "is_grounded",
+      model: process.env.JUDGE_MODEL!,
+      messages: [
+        { role: "system", content: "Reply 1.0 if every number in the answer appears in the question, else 0.0." },
+        { role: "user", content: "QUESTION:\n{{input}}\n\nANSWER:\n{{output}}" },
+      ],
+      valueType: "numeric",
+      threshold: 1.0,
+      complete: async (model, messages) => {
+        const resp = await client.chat.completions.create({
+          model,
+          messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
+        });
+        return resp.choices[0].message.content ?? "";
+      },
+    });
+    ```
+  </Tab>
+</Tabs>
+
+`rubric` is a shorthand for a system message holding the instruction, followed by a user message holding `{{output}}`. Use `messages` when the judge also needs the input or the expected answer.
+
+## Writing the rubric
+
+**Start with a binary verdict.** "Did the agent do X, yes or no" is easier for a model to answer consistently than a 1 to 10 scale, and easier for a person to check. Detectors always answer yes or no. For a judge scorer, ask for `1.0` or `0.0` and set `threshold=1.0`.
+
+**Use a scale only when the levels mean something.** If you need partial credit, define each level in the prompt ("0.5: answers the question but cites no source"). Leave `threshold` off to see the average, or set it to the lowest acceptable level.
+
+**Use a category when the answer is a label.** Set `output_type="classification"` (Python) or `outputType: "classification"` (TypeScript) and the judge's reply is stored as text, such as `refund`, `billing` or `other`. List the allowed labels in the prompt.
+
+A few habits that make judges more reliable:
+
+- Judge one failure per rubric. A detector for hallucination and a separate detector for unfinished tasks are easier to tune than one that checks both.
+- Say what counts as a yes and what does not. The built-in **Hallucination** template, for example, flags a claim only when it contradicts or is missing from the tool results.
+- Point the judge at the evidence: the final answer, the tool results, the user's first message.
+- Ask for the number on its own. A numeric judge's reply must contain exactly one number. A reply such as "Step 3: the score is 0.8" has two, and is recorded as a scorer error with the raw text kept, never as a wrong score.
+
+## Calibrating the judge against human labels
+
+A judge is only useful if it agrees with the people who know what a good answer looks like. Check that before you trust its numbers.
+
+1. **Create labels.** In your project, open **Settings → Labels** and add the verdicts you want people to give, for example `correct` and `incorrect`.
+2. **Label a sample of traces.** Open a trace and use **Add label** to apply a label to the trace or to one of its spans. Your application can also send labels from its own feedback buttons with `POST /api/v1/public/labels`, which takes the `trace_id`, an optional `span_id`, the `value` of an existing project label, an `author_id` for the end user, and an `idempotency_key`.
+3. **Compare.** Filter the trace list by label, then compare each labelled trace with the detector's verdict in the trace viewer's **Detectors** tab, or with the judge scorer's result for the same case. Count where they agree, where the judge flagged a trace your labels call fine, and where it missed one.
+4. **Revise the rubric** where it disagrees, and check again on traces you haven't used yet.
+
+Label more traces where mistakes are expensive. Fifty labelled traces with both verdicts present tell you more than five hundred that are all fine.
+
+## Choosing the judge model
+
+For **detectors**, you pick the model on each detector. The default is `gpt-6-luna`. Any traceroot system model works, and so does any model from a provider key you add in **Workspace Settings → Model Providers** ([BYOK](/ai-agent/byok)). Two choices are for detectors only:
+
+- **TypeSafe AI** (`jev-1.13.0`, `jev-1.14.0`) runs detectors only and does not appear in the chat or RCA model pickers. A detector on a TypeSafe AI model groups its findings by the category the model picked.
+- `gpt-6-luna-decisions` judges traces with `gpt-6-luna` on the OpenAI Decisions API, which answers with a category and its probabilities instead of text.
+
+For **judge scorers**, the model is whatever you pass as `model`, called with your own provider key. A smaller, cheaper model is often enough for a binary rubric. Calibrate before you switch, because a new judge model can change your scores without any change to your agent.
+
+<Note>
+  On a self-hosted deployment without `OPENAI_API_KEY` on the server, a detector with no model chosen judges on `claude-haiku-5-5` instead of `gpt-6-luna`, unless the workspace has its own OpenAI key.
+</Note>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="What is LLM-as-a-judge?">
+    LLM-as-a-judge is a way to evaluate model or agent output by asking another model to grade it against a rubric. It suits qualities that code checks miss, such as whether an answer is grounded, relevant, or finished. In traceroot, detectors use a judge on production traces, and judge scorers use one on evaluation cases.
+  </Accordion>
+  <Accordion title="Should a judge use a binary verdict or a score?">
+    Start with a binary verdict. Yes or no is easier for a model to answer consistently and easier for a person to check, and it maps directly to a pass rate. Detectors always answer yes or no. Move a judge scorer to a scale only when you can define what each level means in the prompt.
+  </Accordion>
+  <Accordion title="Do judge scorers use my BYOK model provider keys?">
+    No. A judge scorer runs in your own process and calls the model through the Anthropic or OpenAI package with the key in your environment, or through the `complete` function you pass. Provider keys in Workspace Settings → Model Providers power detectors and the traceroot Agent, which run inside traceroot.
+  </Accordion>
+  <Accordion title="How do I know if my judge is accurate?">
+    Compare it with human verdicts. Create labels under Settings → Labels, label a sample of traces in the trace viewer or through the labels API, then compare those labels with the detector's findings or the judge scorer's results. Revise the rubric where they disagree, then check again on traces you have not labelled before.
+  </Accordion>
+  <Accordion title="Do detectors judge my evaluation runs?">
+    No. Detectors skip traces that come from evaluations, so an eval run never creates findings or signals. Use judge scorers to grade evaluation cases, and detectors to grade production traffic. You can reuse the same rubric text in both places to keep the two verdicts comparable.
+  </Accordion>
+  <Accordion title="Can I run judge scorers in CI without an API key?">
+    Yes. Pass `complete=` in Python or `complete:` in TypeScript with a function that returns a fixed reply, such as `"1.0"`. The judge then never calls a provider, so the suite runs in tests and CI without a key. Pair it with `local=True` to run without reporting to traceroot.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Agent evaluation framework: frozen answers and held-out sets](https://traceroot.ai/blog/agent-evaluation-framework)
+- [The 6 LLM evaluation metrics that matter for agents in production](https://traceroot.ai/blog/2026-11-02-llm-evaluation-metrics)
+- [Jev as a judge in traceroot detectors](https://traceroot.ai/blog/2026-09-25-jev-as-a-judge-in-traceroot-detectors)
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Scorers" icon="scale-balanced" href="/evals/scorers">
+    Code scorers, judge scorers and what a scorer can return.
+  </Card>
+  <Card title="Detectors" icon="shield-halved" href="/detectors/introduction">
+    Set up a judge on your production traces.
+  </Card>
+</CardGroup>
