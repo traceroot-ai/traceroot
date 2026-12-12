@@ -1,11 +1,8 @@
 """
 Dataset for the tool-agent eval — four tool-use cases with exact expected facts.
 
-Kept PARALLEL with the TypeScript dataset in
-`examples/typescript/agent-eval/dataset.ts`: same questions and `facts`, only the
-tool names differ per SDK idiom (`get_stock_price` here, `getStockPrice` there).
-Each case has an EXPLICIT id matching its twin one-for-one, so running both under
-the same name + key + `evaluation_key` converges into ONE diffable history.
+Keep the case IDs, questions, and expected values in sync with the TypeScript
+example so both runs use the same dataset version.
 """
 
 import re
