@@ -257,6 +257,15 @@ def test_non_numeric_filter_value_raises():
     assert e.value.step == "filters"
 
 
+@pytest.mark.parametrize("value", ["NaN", "nan", "Infinity", "-inf", "1e999"])
+def test_non_finite_string_filter_value_raises(value):
+    """A numeric string float() reads as NaN/inf must not slip past allow_inf_nan=False."""
+    filters = [{"field": "cost", "op": ">", "value": value}]
+    with pytest.raises(WidgetSpecError) as e:
+        compile_(make_spec(filters=filters, breakdown=None))
+    assert e.value.step == "filters"
+
+
 def outer_limit(sql: str) -> int:
     """The outermost LIMIT (the row cap), not the LIMIT 1 BY inside the base SQL."""
     matches = re.findall(r"LIMIT (\d+)(?! BY)", sql)
