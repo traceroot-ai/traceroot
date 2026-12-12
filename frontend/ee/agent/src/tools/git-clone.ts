@@ -30,7 +30,9 @@ const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const REF_FORBIDDEN_RE = /[\x00-\x20\x7f~^:?*[\\]/;
 
 export function isValidRepo(repo: string): boolean {
-  return REPO_RE.test(repo);
+  if (!REPO_RE.test(repo)) return false;
+  const [owner, name] = repo.split("/");
+  return owner !== "." && owner !== ".." && name !== "." && name !== "..";
 }
 
 export function isValidRef(ref: string): boolean {
