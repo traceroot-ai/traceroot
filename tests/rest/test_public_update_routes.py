@@ -322,6 +322,8 @@ def test_update_project_translates_every_field():
         {"workspace_id": "ws-2"},  # tenancy is not editable and not in the body
         {"name": None},  # non-nullable
         {"trace_ttl_days": "thirty"},
+        {"trace_ttl_days": "30"},  # a string is not coerced to a number
+        {"trace_ttl_days": True},  # nor a boolean, which would store 1 day
     ],
 )
 def test_update_project_rejects_unknown_keys_and_null_on_non_nullable_fields(body):
@@ -446,6 +448,10 @@ def test_update_detector_empty_trigger_conditions_travels_as_an_empty_array():
         {"trigger_conditions": None},
         {"detection_source": "manual"},  # outside the vocabulary
         {"sample_rate": "half"},
+        {"sample_rate": True},
+        {"enabled": 0},  # a number is not coerced to a boolean
+        {"enabled": "no"},
+        {"enable_rca": "true"},
     ],
 )
 def test_update_detector_rejects_bad_shapes_with_422(body):
@@ -756,7 +762,9 @@ def test_update_alert_off_renotify_and_empty_filters_travel_bare():
         {"renotify": {"mode": "OFF", "interval_minutes": 5}},
         {"no_data_mode": "SILENT"},
         {"threshold": "high"},
+        {"threshold": "100"},
         {"threshold": None},
+        {"renotify": {"mode": "EVERY", "interval_minutes": True}},
         {"name": None},
         {"filters": None},
         {"filters": [{"field": "model_name", "op": "in", "value": "gpt-5"}]},
@@ -772,6 +780,55 @@ def test_update_alert_rejects_values_outside_the_stable_vocabulary_with_422(body
 
     assert resp.status_code == 422
     assert write.call_count == 0
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("path", "body", "field"),
+    [
+        ("/projects/proj-1", {"trace_ttl_days": "30"}, "trace_ttl_days"),
+        ("/detectors/det-1", {"project_id": "proj-1", "enabled": "no"}, "enabled"),
+        ("/alerts/alr-1", {"project_id": "proj-1", "threshold": "100"}, "threshold"),
+        (
+            "/alerts/alr-1",
+            {"project_id": "proj-1", "renotify": {"mode": "EVERY", "interval_minutes": "5"}},
+            "renotify.interval_minutes",
+        ),
+        # A rejected key keeps its brackets: only pydantic's own labels are dropped.
+        ("/projects/proj-1", {"trace_ttl_days[0]": 30}, "trace_ttl_days[0]"),
+        (
+            "/alerts/alr-1",
+            {
+                "project_id": "proj-1",
+                "filters": [
+                    {"field": "model_name", "op": "=", "value": "gpt-5", "metadata[tenant]": "a"}
+                ],
+            },
+            "filters.0.metadata[tenant]",
+        ),
+        # Even one shaped like a label, because the caller really sent it.
+        ("/projects/proj-1", {"function-before[x]": 1}, "function-before[x]"),
+        (
+            "/alerts/alr-1",
+            {
+                "project_id": "proj-1",
+                "filters": [
+                    {"field": "model_name", "op": "=", "value": "gpt-5", "function-after[y]": 1}
+                ],
+            },
+            "filters.0.function-after[y]",
+        ),
+    ],
+)
+def test_a_422_names_the_field_without_validator_internals(path, body, field):
+    """The error names the field the caller sent, not the union branch pydantic
+    tried, which for a validated field is its schema: `function-before[...]`."""
+    _mock_account_auth()
+
+    resp = _patch(path, body)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"].startswith(f"{field}: ")
 
 
 @respx.mock
