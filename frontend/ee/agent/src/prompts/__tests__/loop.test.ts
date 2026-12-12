@@ -64,6 +64,7 @@ describe("getLoopSystemPrompt", () => {
     expect(prompt).toContain("list_traces, list_sessions and get_session read only this window.");
     expect(prompt).toContain("Pass them start_after and end_before to read part of it");
     expect(prompt).toContain("run_sql reads from its start on, with no end bound");
+    expect(prompt).toContain("join spans to traces whenever you count spans");
     expect(prompt).toContain("Compare full dates and times, never the time of day alone");
   });
 
