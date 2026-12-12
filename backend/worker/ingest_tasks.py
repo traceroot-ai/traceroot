@@ -7,8 +7,9 @@ import json
 import logging
 import threading
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from rest.sql_utils import to_utc_naive
 from shared.enums import SpanKind
@@ -82,7 +83,7 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
 _MODEL_CALL_KINDS = frozenset({SpanKind.LLM, SpanKind.DECISION})
 
 
-@dataclass(frozen=True)
+@dataclass
 class LlmMetrics:
     """The model-call totals of one part of an evaluation trace: the task or its scorers."""
 
@@ -144,11 +145,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
       or not it reported tokens. A framework span priced from its model name can wrap a
       client span that reported tokens but no model name, and so has no price.
 
-    A cost of 0 on a span that reported no usage counts as no cost, on the call and on the
-    wrapper alike. Ingest prices a call with no usage and no captured text from zero
-    tokens, so a priced model stores exactly 0 for it, and taking that as the price would
-    turn missing telemetry into $0. Such a call takes its sole wrapper's cost, or, with no
-    wrapper, stays unpriced. A 0 on a span that reported usage is a real, free call.
+    A cost of 0 on a span that reported no usage is not a price (see ``_price``), on the
+    call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
+    wrapper, stays unpriced.
 
     A call is priced when it ends up with a cost.
 
@@ -254,7 +253,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 if wraps:
                     wraps_llm.add(s)
 
-        task, scorer = asdict(LlmMetrics()), asdict(LlmMetrics())
+        task, scorer = LlmMetrics(), LlmMetrics()
         for sid, sp in t["spans"].items():
             # Token counts and call/latency/cost accounting are model-call-span facts.
             # Keying them on span_kind rather than "has tokens" keeps llm_calls honest for
@@ -262,28 +261,28 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             if sp["kind"] not in _MODEL_CALL_KINDS or sid in wraps_llm:
                 continue
             part = scorer if sid in in_scorer else task
-            part["llm_calls"] += 1
+            part.llm_calls += 1
             wrapper = _sole_wrapper(sid, t["spans"], parents, calls_under)
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
             usage = sp if _has_usage(sp) or wrapper is None else wrapper
-            part["prompt_tokens"] += int(usage["input_tokens"] or 0)
-            part["completion_tokens"] += int(usage["output_tokens"] or 0)
-            part["total_tokens"] += int(usage["total_tokens"] or 0)
+            part.prompt_tokens += int(usage["input_tokens"] or 0)
+            part.completion_tokens += int(usage["output_tokens"] or 0)
+            part.total_tokens += int(usage["total_tokens"] or 0)
             cost = _price(sp)
             if cost is None and wrapper is not None:
                 cost = _price(wrapper)
             if cost is not None:
-                part["cost"] += float(cost)
-                part["priced_llm_calls"] += 1
+                part.cost += float(cost)
+                part.priced_llm_calls += 1
             # An unfinished span has no end time; it contributes no duration rather than
             # being treated as instantaneous.
             if sp["start"] is not None and sp["end"] is not None:
-                part["llm_duration_ms"] += max(
+                part.llm_duration_ms += max(
                     0, round((sp["end"] - sp["start"]).total_seconds() * 1000)
                 )
 
-        result[trace_id] = EvalTraceMetrics(task=LlmMetrics(**task), scorer=LlmMetrics(**scorer))
+        result[trace_id] = EvalTraceMetrics(task=task, scorer=scorer)
     return result
 
 
@@ -327,7 +326,8 @@ def _sole_wrapper(sid: str, spans: dict, parents: dict, calls_under: dict) -> di
 # The metric columns are Postgres INTEGER. A value outside that range raises inside the
 # batch's transaction and rolls back every trace's cost and stamp with it, so the same
 # rows fail again on every tick. One bad span is enough: a start time of 0 puts
-# llm_duration_ms near 1.7e12.
+# llm_duration_ms near 1.7e12. Call counts can't get there: each is at most the trace's
+# span rows, which this worker holds in memory.
 _PG_INT4_MAX = 2_147_483_647
 
 
@@ -435,12 +435,9 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
     so NULL there with ``scorer_metrics_derived_at`` set means no spans were found.
     ``scorer_cost`` is NULL when no scorer call was priced, else the real sum (0 allowed).
 
-    These columns have their own marker, ``scorer_metrics_derived_at``, stamped with the
-    other two in one statement, so all three hold the same time. A worker without the
-    scorer split stamps only ``cost_derived_at`` and ``metrics_derived_at``, with its own
-    transaction's time. Any row it handled therefore has no scorer marker, or one that
-    differs from those two, and the backfill derives it again, before or after this
-    derivation ran.
+    These columns have their own marker, ``scorer_metrics_derived_at``. The comment on the
+    stamp below says how the three markers let the backfill find a row an older worker
+    wrote last.
 
     Idempotent + self-healing: recomputed on every batch, so late-arriving spans
     correct the total in BOTH directions. That two-way property is the point — under
@@ -501,6 +498,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
 
                 for trace_id, m in _eval_metrics_by_trace(rows).items():
                     task, scorer = m.task, m.scorer
+                    int4 = partial(_int4_or_none, project_id=project_id, trace_id=trace_id)
                     # Written unconditionally — see the docstring. NULLIF keeps a genuinely
                     # cost-less (or model-call-less) trace at NULL rather than a misleading
                     # 0, while still letting an over-reported total be corrected
@@ -517,30 +515,15 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                         " WHERE project_id = %s AND trace_id = %s",
                         (
                             task.cost,
-                            _int4_or_none(
-                                task.prompt_tokens, "prompt_tokens", project_id, trace_id
-                            ),
-                            _int4_or_none(
-                                task.completion_tokens, "completion_tokens", project_id, trace_id
-                            ),
-                            _int4_or_none(task.total_tokens, "total_tokens", project_id, trace_id),
-                            _int4_or_none(task.llm_calls, "llm_calls", project_id, trace_id),
-                            _int4_or_none(
-                                task.llm_duration_ms, "llm_duration_ms", project_id, trace_id
-                            ),
-                            _int4_or_none(
-                                task.priced_llm_calls, "priced_llm_calls", project_id, trace_id
-                            ),
+                            int4(task.prompt_tokens, "prompt_tokens"),
+                            int4(task.completion_tokens, "completion_tokens"),
+                            int4(task.total_tokens, "total_tokens"),
+                            task.llm_calls,
+                            int4(task.llm_duration_ms, "llm_duration_ms"),
+                            task.priced_llm_calls,
                             scorer.cost if scorer.priced_llm_calls else None,
-                            _int4_or_none(
-                                scorer.llm_calls, "scorer_llm_calls", project_id, trace_id
-                            ),
-                            _int4_or_none(
-                                scorer.priced_llm_calls,
-                                "scorer_priced_llm_calls",
-                                project_id,
-                                trace_id,
-                            ),
+                            scorer.llm_calls,
+                            scorer.priced_llm_calls,
                             project_id,
                             trace_id,
                         ),
@@ -602,14 +585,10 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     ``batch_size`` newest-first rows within a recent window (backed by the partial index
     ``ix_eval_result_cost_backfill``), the next run picks up any remainder.
 
-    The same sweep derives every result that predates the scorer split or was last written
-    by a worker without it: ``scorer_metrics_derived_at`` is NULL, or another marker
-    differs from it. Every derivation stamps all three markers with one value, so this
-    also covers every result whose LLM metrics were never derived. The selection has no
-    time window: the markers are stamped whatever the outcome, including for a trace whose
-    spans are gone, so once no older worker runs, each pass shrinks the set by up to
-    ``batch_size`` rows until it is empty. Its WHERE is the predicate of
-    ``ix_eval_result_scorer_metrics_backfill``, so the planner can use that index.
+    The same sweep re-derives, at any age, every result this derivation did not write last
+    (the marker rule is on the stamp in ``_update_eval_result_costs``). Each derivation
+    stamps whatever it finds, so once no older worker runs, each pass shrinks that set by
+    up to ``batch_size`` rows until it is empty.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
