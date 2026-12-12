@@ -65,7 +65,7 @@ describe("parseScorers", () => {
 
   it("drops a metric to non-directional when two scorers emit the same name with conflicting policy", () => {
     // judge_a and judge_b both emit `score` but disagree on direction — a Score keyed on `score`
-    // can't be attributed to one, so its policy resolves to null (compared as a plain value change).
+    // can't be attributed to one, so compare it as a plain value change.
     expect(
       parseScorers([
         {
@@ -80,7 +80,7 @@ describe("parseScorers", () => {
         },
       ]),
     ).toEqual([
-      { name: "score", version: "v1", valueType: null, direction: null, threshold: null },
+      { name: "score", version: "v1", valueType: null, direction: "none", threshold: null },
     ]);
   });
 

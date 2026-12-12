@@ -69,7 +69,7 @@ function metaOf(name: string, version: string, o: Record<string, unknown>): Comp
  *  - a scorer with no `emitted_metrics` IS its own single implicit metric (older SDK, or a metric
  *    named after the definition) — surface the definition's top-level policy.
  * Two scorers emitting the SAME metric name with a CONFLICTING policy can't be disambiguated from
- * a Score alone, so that metric drops to non-directional (null policy) rather than letting array
+ * a Score alone, so that metric drops to non-directional rather than letting array
  * order silently pick a direction (which would flip improved↔regressed). */
 export function parseScorers(json: unknown): ComparisonScorerMeta[] {
   if (!Array.isArray(json)) return [];
@@ -88,7 +88,7 @@ export function parseScorers(json: unknown): ComparisonScorerMeta[] {
         name: meta.name,
         version: prev.version,
         valueType: null,
-        direction: null,
+        direction: "none",
         threshold: null,
       });
     }
