@@ -57,7 +57,7 @@ export function createCheckGitHubAccessTool(
           content: [
             {
               type: "text",
-              text: `Access confirmed to ${params.repo}\n\nDefault branch: ${repoData.default_branch}\nYou can now use git_clone to clone this repository.`,
+              text: `Access confirmed to ${params.repo}\n\nDefault branch: ${repoData.default_branch}\nUse git_clone with the requested ref. For the default branch, omit ref: ${JSON.stringify({ repo: params.repo, label: "Inspect source" })}`,
             },
           ],
           details: undefined,

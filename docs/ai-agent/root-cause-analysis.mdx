@@ -3,14 +3,16 @@ title: Root Cause Analysis
 description: How the traceroot Agent identifies the root cause of failures in your traces
 ---
 
-When a trace contains errors, the traceroot Agent finds the root cause by looking at trace data, prod source code and GitHub activities. Requires setting up [GitHub Integration](/ai-agent/github-integration).
+The traceroot Agent investigates failures using trace data. Connect your repository through [GitHub Integration](/ai-agent/github-integration) to include source code and recent changes.
 
 ## How It Works
 
 1. **Examine the trace** — reviews error spans, call hierarchy, input/output data, and timing
-2. **Clone the repo** — clones your repository at the relevant commit into an isolated sandbox
-3. **Read the prod source code** — reads the exact file and line captured in the span attributes
-4. **Identify the root cause** — correlates trace data with source code and explains what went wrong
+2. **Clone the repo** — checks access and clones the Git ref recorded in the trace. If the trace names a repository but omits the ref, the agent uses a deployment commit SHA you provide or reads the default branch if none is available.
+3. **Read the source** — uses span locations, function names, or error messages to find the relevant code.
+4. **Report the root cause** — explains what the trace establishes and cites the commit inspected. When the agent reads a branch or tag, including the default branch, the report names the ref and commit and marks the deployed version as unknown. Source matches are leads to verify against the deployment.
+
+If the trace omitted the Git ref, you can share the commit SHA deployed during the failure in the same RCA conversation. The agent rechecks the source at that commit and cites it as the version you supplied.
 
 ## Sandbox Isolation
 
