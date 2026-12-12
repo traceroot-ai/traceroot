@@ -35,14 +35,22 @@ export function noteReadTraces(state: LoopRunState, data: unknown): { openedTrac
 
 /** Plain text: no HTML tags, no links (a markdown link keeps its label), trimmed. */
 export function plainFindingText(value: unknown): string {
-  return String(value ?? "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\b(?:https?|ftp):\/\/\S+/gi, "")
-    .replace(/\bwww\.\S+/gi, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/ *\n */g, "\n")
-    .trim();
+  return (
+    String(value ?? "")
+      // Match Markdown URI/email autolinks, HTML tags (name + valid
+      // attribute/close boundary), comments, and declarations without eating
+      // comparisons like "latency < 500ms vs > 3s" or "latency <p95: 200ms vs >p99".
+      .replace(
+        /<(?:[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\p{Cc}<>\s]*|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*|[a-zA-Z][a-zA-Z0-9-]*(?::[a-zA-Z][a-zA-Z0-9-]*)?(?=[\s/>])[^>]*|\/\s*[a-zA-Z][a-zA-Z0-9-]*(?::[a-zA-Z][a-zA-Z0-9-]*)?\s*|!--[\s\S]*?--|![a-zA-Z][^>]*|\?[\s\S]*?\?)>/gu,
+        " ",
+      )
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\b(?:https?|ftp):\/\/\S+/gi, "")
+      .replace(/\bwww\.\S+/gi, "")
+      .replace(/[ \t]+/g, " ")
+      .replace(/ *\n */g, "\n")
+      .trim()
+  );
 }
 
 const recordFindingSchema = Type.Object({
