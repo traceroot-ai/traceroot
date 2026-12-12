@@ -1,0 +1,80 @@
+---
+title: Groq
+description: Auto-instrument Groq API calls
+---
+
+Automatically capture all Groq chat completion calls, including tool/function calls and streaming responses.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot groq
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.GROQ])
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Once initialized, all Groq calls are captured automatically:
+
+```python
+import os
+from groq import Groq
+
+import traceroot
+from traceroot import Integration
+
+traceroot.initialize(integrations=[Integration.GROQ])
+
+client = Groq(api_key=os.environ["GROQ_API_KEY"])
+
+# This call is automatically traced
+response = client.chat.completions.create(
+    model="llama-3.3-70b-versatile",
+    messages=[
+        {"role": "user", "content": "What is the capital of France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with your Groq completion span.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Attribute | Description |
+|-----------|-------------|
+| Model | `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, etc. |
+| Messages | Input messages array |
+| Response | Completion content |
+| Tool calls | Function calls emitted by the model |
+| Tokens | Input and output tokens |
+| Latency | Request duration |
+
+## Limitations
+
+None known.
+
+## Run the example
+
+See the [Groq tool-calling agent example](https://github.com/traceroot-ai/traceroot/tree/main/examples/python/groq-tool-agent) for a complete runnable script.
