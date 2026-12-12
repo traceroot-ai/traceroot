@@ -83,6 +83,17 @@ describe("pinned input", () => {
     }
   });
 
+  it("takes a base branch only as Git would name it", () => {
+    const parse = (baseRef: string) =>
+      RepairAttemptInputSchema.safeParse(
+        withInput((i) => ((i.repository as Mutable).baseRef = baseRef)),
+      ).success;
+    for (const ref of ["main", "release/1.x", "feature/a_b-c"]) expect(parse(ref), ref).toBe(true);
+    for (const ref of [".", "feature/./base", ".a", "a/.b", "a.", "a.lock", "a//b", "a..b", "/a"]) {
+      expect(parse(ref), ref).toBe(false);
+    }
+  });
+
   it("refuses paths that leave the repository or name its root", () => {
     for (const path of [
       "../etc/passwd",
@@ -235,6 +246,8 @@ describe("read and evidence shapes", () => {
 
 describe("chat link", () => {
   it("keeps only the id, the state and the status path", () => {
+    const colon = repairAttemptLink({ id: "att:1", projectId: "proj:1", state: "pending" });
+    expect(colon.statusPath).toBe("/api/projects/proj:1/repair-attempts/att:1");
     const link = repairAttemptLink({ id: "att_1", projectId: "proj-1", state: "reproduced" });
     expect(link).toEqual({
       attemptId: "att_1",

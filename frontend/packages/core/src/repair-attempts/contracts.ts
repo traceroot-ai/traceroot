@@ -244,7 +244,12 @@ const GitRefNameSchema = z
   .max(255)
   .regex(/^[A-Za-z0-9._/-]+$/, "must be a branch name")
   .refine(
-    (v) => !v.startsWith("/") && !v.endsWith("/") && !v.includes("..") && !v.includes("//"),
+    // Git's rules for the characters above. A `.` part would also be dropped from a URL
+    // and read another branch than the one pinned.
+    (v) =>
+      !v.includes("..") &&
+      !v.endsWith(".") &&
+      v.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock")),
     "must be a branch name",
   );
 const PositiveIntSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -501,7 +506,8 @@ export const RepairAttemptLinkSchema = z
 export type RepairAttemptLink = z.infer<typeof RepairAttemptLinkSchema>;
 
 export function repairAttemptStatusPath(projectId: string, attemptId: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/repair-attempts/${encodeURIComponent(attemptId)}`;
+  // Both are `IdSchema` ids, whose characters need no escaping in a path.
+  return `/api/projects/${projectId}/repair-attempts/${attemptId}`;
 }
 
 export function repairAttemptLink(attempt: {

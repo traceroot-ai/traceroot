@@ -22,7 +22,7 @@ import {
   type RepairAttemptState,
 } from "./contracts.ts";
 import { repairInputSha256 } from "./digest.ts";
-import { storedRepairApprovalReadiness } from "./queries.ts";
+import { storedEvidenceExpiry, storedRepairApprovalReadiness } from "./queries.ts";
 import { canRepairTransition, holdsRepairLease, isRepairLeaseLive } from "./rules.ts";
 
 type Db = Pick<PrismaClient, "$transaction" | "repairAttempt">;
@@ -54,6 +54,16 @@ export type RepairTransitionResult =
   | { ok: false; reason: RepairTransitionFailure; blockers?: string[] };
 
 const LEASE_OWNER_MAX = 128;
+
+/**
+ * An idle attempt whose evidence has expired can only end. Any other change would
+ * restart its 90 days while the retention sweep may already be deleting its objects.
+ */
+const EVIDENCE_EXPIRED: RepairTransitionResult = {
+  ok: false,
+  reason: "not_ready",
+  blockers: ["evidence_expired"],
+};
 
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
@@ -228,6 +238,12 @@ export async function transitionRepairAttempt(
   if (leased && !(params.leaseOwner && holdsRepairLease(current, params.leaseOwner, now))) {
     return { ok: false, reason: "lease_not_held" };
   }
+  if (
+    params.to === "awaiting_approval" &&
+    storedEvidenceExpiry(current, current.project.traceTtlDays, now).expired
+  ) {
+    return EVIDENCE_EXPIRED;
+  }
 
   const { count } = await db.repairAttempt.updateMany({
     where: {
@@ -301,6 +317,8 @@ export async function claimRepairAttemptLease(
       now,
     );
     if (!readiness.ready) return { ok: false, reason: "not_ready", blockers: readiness.blockers };
+  } else if (!reclaim && storedEvidenceExpiry(current, current.project.traceTtlDays, now).expired) {
+    return EVIDENCE_EXPIRED;
   }
 
   const leaseExpiresAt = new Date(now.getTime() + params.ttlMs);
