@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     alert_window: "10m",
   } as any,
   updateProject: vi.fn().mockResolvedValue({}),
+  slack: { data: undefined, isLoading: false, isError: false } as any,
 }));
 
 vi.mock("@/features/projects/hooks", () => ({
@@ -30,7 +31,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/features/integrations/hooks/useSlackIntegration", () => ({
-  useSlackStatus: () => ({ data: undefined }),
+  useSlackStatus: () => mocks.slack,
 }));
 
 // Radix Select renders through a portal and is flaky in jsdom; mock it to a
@@ -80,6 +81,24 @@ afterEach(() => {
   mocks.updateProject.mockReset().mockResolvedValue({});
   mocks.project.alert_window = "10m";
   mocks.project.alert_emails = [];
+  mocks.slack = { data: undefined, isLoading: false, isError: false };
+});
+
+describe("NotificationsTab Slack status", () => {
+  it("shows a loading state instead of Connect while the status loads", () => {
+    mocks.slack = { data: undefined, isLoading: true, isError: false };
+    renderTab();
+    expect(screen.getByRole("status").textContent).toContain("Loading Slack status...");
+    expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
+  });
+
+  it("shows an error instead of Connect when the status fails", () => {
+    mocks.slack = { data: undefined, isLoading: false, isError: true };
+    renderTab();
+    expect(screen.getByText("Couldn't load Slack status. Try refreshing the page.")).toBeTruthy();
+    expect(screen.queryByText("Not connected.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Connect" })).toBeNull();
+  });
 });
 
 describe("NotificationsTab alert window", () => {

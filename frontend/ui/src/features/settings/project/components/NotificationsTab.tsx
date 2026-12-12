@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Mail } from "lucide-react";
 import { FaSlack } from "react-icons/fa";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { LoadingState } from "@/components/ui/loading-state";
 import {
   Select,
   SelectContent,
@@ -29,7 +30,11 @@ interface NotificationsTabProps {
 export function NotificationsTab({ projectId }: NotificationsTabProps) {
   const queryClient = useQueryClient();
   const { data: project, isLoading } = useProject(projectId);
-  const { data: slack } = useSlackStatus(project?.workspace_id);
+  const {
+    data: slack,
+    isLoading: slackLoading,
+    isError: slackError,
+  } = useSlackStatus(project?.workspace_id);
 
   const [emailAddresses, setEmailAddresses] = useState<string[]>([]);
   const [alertWindow, setAlertWindow] = useState<AlertWindow>(DEFAULT_ALERT_WINDOW);
@@ -84,7 +89,7 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
 
   return (
     <div className="space-y-4">
-      <div className="-mx-4 -mt-4 flex h-11 items-center gap-3 border-b border-border px-4">
+      <div className="-mx-4 -mt-4 flex min-h-11 flex-col justify-center gap-0.5 border-b border-border px-4 py-2 sm:flex-row sm:items-center sm:justify-start sm:gap-3">
         <h2 className="text-[15px] font-medium">Notifications</h2>
         <p className="text-[13px] text-muted-foreground">
           Where signals from detectors and loops are sent.
@@ -130,23 +135,34 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
             <FaSlack className="h-3.5 w-3.5 text-muted-foreground" />
             <h4 className="text-[13px] font-medium">Slack</h4>
           </div>
-          <p className="mt-2 text-[12px] text-muted-foreground">
-            {slack?.connected ? (
-              <>
-                Connected to <span className="font-medium text-foreground">{slack.teamName}</span>
-                {slack.channel ? <> · #{slack.channel.name}</> : <> · No channel selected</>}
-              </>
-            ) : (
-              <>Not connected.</>
-            )}
-          </p>
-          {project?.workspace_id && (
-            <Link
-              href={`/workspaces/${project.workspace_id}/settings/integrations`}
-              className={cn(buttonVariants({ size: "sm" }), "mt-3 min-w-[5.5rem]")}
-            >
-              {slack?.connected ? "Manage" : "Connect"}
-            </Link>
+          {slackLoading ? (
+            <LoadingState label="Loading Slack status..." className="mt-2" />
+          ) : slackError ? (
+            <p className="mt-2 text-[12px] text-muted-foreground">
+              Couldn&apos;t load Slack status. Try refreshing the page.
+            </p>
+          ) : (
+            <>
+              <p className="mt-2 text-[12px] text-muted-foreground">
+                {slack?.connected ? (
+                  <>
+                    Connected to{" "}
+                    <span className="font-medium text-foreground">{slack.teamName}</span>
+                    {slack.channel ? <> · #{slack.channel.name}</> : <> · No channel selected</>}
+                  </>
+                ) : (
+                  <>Not connected.</>
+                )}
+              </p>
+              {project?.workspace_id && (
+                <Link
+                  href={`/workspaces/${project.workspace_id}/settings/integrations`}
+                  className={cn(buttonVariants({ size: "sm" }), "mt-3 min-w-[5.5rem]")}
+                >
+                  {slack?.connected ? "Manage" : "Connect"}
+                </Link>
+              )}
+            </>
           )}
         </div>
 
