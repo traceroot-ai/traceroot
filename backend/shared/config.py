@@ -304,6 +304,10 @@ class Settings(BaseSettings):
 
     # PostgreSQL (shared with Prisma — read-only for Python)
     database_url: str = "postgresql://postgres:postgres@localhost:5432/postgres"
+    # Seconds libpq may spend opening a connection (TCP, TLS and auth) before failing.
+    # Without it a host that drops packets holds the caller for the OS TCP timeout
+    # (about two minutes on Linux). Raise it for databases that resume from a pause.
+    database_connect_timeout_seconds: int = Field(5, ge=1)
 
     # CORS
     cors_origins: list[str] = ["http://localhost:3000"]

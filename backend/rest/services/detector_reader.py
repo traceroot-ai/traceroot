@@ -66,7 +66,11 @@ class DetectorReaderService:
     # ------------------------------------------------------------------ #
     def _pg_rows(self, sql: str, params: tuple) -> list[tuple]:
         """Run a read-only Postgres query and return all rows."""
-        conn = psycopg2.connect(settings.database_url)
+        # Bounded so an unreachable database fails the request in seconds instead of
+        # holding a threadpool worker for the OS TCP timeout.
+        conn = psycopg2.connect(
+            settings.database_url, connect_timeout=settings.database_connect_timeout_seconds
+        )
         try:
             with conn.cursor() as cur:
                 cur.execute(sql, params)

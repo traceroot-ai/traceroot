@@ -35,7 +35,11 @@ def _load_cache() -> list[dict]:
 
     models: list[dict] = []
     try:
-        conn = psycopg2.connect(settings.database_url)
+        # Bounded like the ingest pool: an unreachable host would otherwise hold this span
+        # for the OS TCP timeout (minutes) before the load counts as failed.
+        conn = psycopg2.connect(
+            settings.database_url, connect_timeout=settings.database_connect_timeout_seconds
+        )
         try:
             with conn.cursor() as cur:
                 cur.execute(

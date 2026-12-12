@@ -395,7 +395,11 @@ def _get_active_detectors(project_id: str) -> list[dict]:
 
     from shared.config import settings
 
-    conn = psycopg2.connect(settings.database_url)
+    # Runs on the ingest path for every root-bearing batch: bound the connect like the
+    # ingest pool so an unreachable database fails the dispatch in seconds, not minutes.
+    conn = psycopg2.connect(
+        settings.database_url, connect_timeout=settings.database_connect_timeout_seconds
+    )
     try:
         with conn.cursor() as cur:
             cur.execute(

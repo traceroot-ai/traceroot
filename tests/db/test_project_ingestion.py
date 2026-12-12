@@ -84,5 +84,7 @@ def test_concurrent_callers_share_one_lazy_pool(monkeypatch):
     monkeypatch.setattr("psycopg2.pool.ThreadedConnectionPool", factory)
     with ThreadPoolExecutor(max_workers=8) as executor:
         pools = list(executor.map(get_pool, range(8)))
-    factory.assert_called_once_with(1, 8, settings.database_url, connect_timeout=5)
+    factory.assert_called_once_with(
+        1, 8, settings.database_url, connect_timeout=settings.database_connect_timeout_seconds
+    )
     assert all(result is pool for result in pools)
