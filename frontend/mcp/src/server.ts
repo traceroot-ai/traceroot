@@ -21,6 +21,8 @@ const LIST_TRACES_NOTE =
   " Each row is a summary without the trace's input, output or metadata; read those for one trace with get_trace.";
 const GET_SESSION_NOTE =
   " Each trace is a summary without its input, output or metadata; read those for one trace with get_trace.";
+const LIST_SESSIONS_NOTE =
+  " Each row is a summary without the session's input or output; inspect one session's traces with get_session and a trace's content with get_trace.";
 
 /**
  * run_sql rows on this surface: a small default and a hard cap, so one query
@@ -101,6 +103,10 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
   get_session: {
     transformResult: dropFields("traces", ["input", "output", "metadata"]),
     describe: (description) => description + GET_SESSION_NOTE,
+  },
+  list_sessions: {
+    transformResult: dropFields("data", ["input", "output"]),
+    describe: (description) => description + LIST_SESSIONS_NOTE,
   },
   get_trace: {
     transformResult: withholdTraceContent,
