@@ -145,6 +145,45 @@ If you ran setup with `--service <path>`, pass the same option to both. If your 
 
 Run your application once and exercise the instrumented code, then run `npx -y traceroot-cli@latest setup --resume`. Neither SDK loads `.env` on its own, so check that your application loads the file setup wrote, or export the variables in your shell.
 
+To check the connection independently of your model provider, send one span from the same environment as your app. Install the SDK and [export your project key and host](#3-set-environment-variables) first.
+
+<Tabs>
+  <Tab title="Python">
+    Save as `trace_check.py` and run `python trace_check.py`.
+
+    ```python
+    import traceroot
+
+    traceroot.initialize()
+
+    @traceroot.observe(name="traceroot-connection-check")
+    def check():
+        print(traceroot.get_current_trace_id())
+
+    check()
+    traceroot.flush()
+    ```
+  </Tab>
+  <Tab title="TypeScript / JavaScript">
+    Save as `trace-check.mjs` and run `node trace-check.mjs`.
+
+    ```javascript
+    import { TraceRoot, getCurrentTraceId, observe } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize();
+    await observe({ name: 'traceroot-connection-check' }, () => {
+      console.log(getCurrentTraceId());
+    });
+    await TraceRoot.shutdown();
+    ```
+  </Tab>
+</Tabs>
+
+The ID is generated locally. To confirm delivery, look for `traceroot-connection-check` on your project's **Traces** page, or [read the printed trace ID with the CLI](/cli/traces#read-one-trace) in the same project.
+
+- If the trace appears, check that your app initializes the SDK before the model call and actually executes that call.
+- If Python prints `None` with a missing-key warning, export `TRACEROOT_API_KEY` in the shell that runs the check. Node can print an ID even when the exporter receives `401 Unauthorized`. Check the SDK's terminal output and verify that the key belongs to a project on the configured host.
+
 ### Still stuck?
 
 Ask on [Discord](https://discord.gg/TM2m3CtKuC) or [open an issue](https://github.com/traceroot-ai/traceroot-cli/issues).
