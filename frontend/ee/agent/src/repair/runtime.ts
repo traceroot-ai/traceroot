@@ -16,6 +16,8 @@
  *   6. preflight: exact Node, npm major and required shell tools;
  *   7. the tree is uploaded and checked;
  *   8. `npm ci` runs from the base lockfile.
+ * The base is in the agent's memory during steps 3 to 7, so an agent does those
+ * for one attempt at a time. Waiting counts against the attempt's deadline.
  * Anything that fails after the sandbox exists destroys it before returning.
  * The request is built by the attempt controller from the attempt's stored
  * pins, never from client input.
@@ -59,7 +61,6 @@ import {
   type SourceDeps,
   type SourceLimits,
 } from "./source.js";
-import { packTar } from "./tar.js";
 import { SANDBOX_SCRATCH, uploadTreeVerified } from "./verified-transfer.js";
 
 /** The npm major bundled with {@link REPAIR_NODE_IMAGE}'s Node. */
@@ -78,8 +79,8 @@ export interface RepairRuntimeRequest {
 export interface RepairRuntimeDeps {
   source: SourceDeps;
   /**
-   * Deployment environment: SANDBOX_PROVIDER, DAYTONA_ORGANIZATION_TIER, and
-   * REPAIR_DEPLOYMENT_ID or DATABASE_URL for the deployment label.
+   * Deployment environment: SANDBOX_PROVIDER, REPAIR_DEPLOYMENT_ID and
+   * DAYTONA_ORGANIZATION_TIER.
    */
   env?: NodeJS.ProcessEnv;
   ownerId?: string;
@@ -205,6 +206,19 @@ export class RepairRuntime {
   }
 }
 
+/** Settles when the last preparation to ask for its turn is done with its base. */
+let lastBase: Promise<void> = Promise.resolve();
+
+/** Run `work` once every earlier call's work has settled. */
+function oneBaseAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const turn = lastBase.then(work);
+  lastBase = turn.then(
+    () => undefined,
+    () => undefined,
+  );
+  return turn;
+}
+
 /**
  * Prepare an attempt's runtime, or say why the attempt is blocked. When
  * `signal` fires, this returns at once: the sandbox, if any, is destroyed
@@ -278,9 +292,9 @@ async function prepare(
     executor = make({ repair: profile, extraLabels: deps.extraLabels }, env);
     // Stopping the attempt destroys the sandbox at once, which also ends a
     // long step (an install, an extraction) that is still running in it.
-    const created = executor;
+    const sandbox = executor;
     onAbort = () => {
-      teardown.destroying = created.destroy().catch(() => undefined);
+      teardown.destroying = sandbox.destroy().catch(() => undefined);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -291,73 +305,80 @@ async function prepare(
     ]);
     checkSignal();
 
-    const tree = await acquireBaseSource(
-      { repository: request.repository, baseSha: request.baseSha },
-      deps.source,
-      deps.sourceLimits,
-      signal,
-    );
-    const policy = checkInstallPolicy(tree);
-    checkSignal();
-
-    try {
-      await executor.init();
-    } catch (error) {
-      throw blocked(
-        "image_unavailable",
-        `The repair sandbox did not start: ${(error as Error).message}`,
-      );
-    }
-    checkSignal();
-
-    const versions = await sandboxToolVersions(executor).catch((error: Error) => {
-      throw blocked("preflight_failed", error.message);
-    });
-    if (versions.node !== profile.nodeVersion) {
-      throw blocked(
-        "preflight_failed",
-        `The image has Node ${versions.node}; the recipe pins ${profile.nodeVersion}`,
-      );
-    }
-    if (Number(versions.npm.split(".")[0]) !== profile.npmMajor) {
-      throw blocked(
-        "preflight_failed",
-        `The image has npm ${versions.npm}; the recipe pins npm ${profile.npmMajor}`,
-      );
-    }
-    const tools = await executor.exec(
-      `for t in ${REQUIRED_TOOLS.join(" ")}; do command -v "$t" > /dev/null 2>&1 || echo "$t"; done`,
-      { timeout: 30 },
-    );
-    const missing = tools.stdout.split(/\s+/).filter(Boolean);
-    if (tools.code !== 0 || missing.length > 0) {
-      throw blocked(
-        "preflight_failed",
-        `The image lacks required tools: ${missing.join(", ") || "unknown"}`,
-      );
-    }
-    checkSignal();
-
     const scratchDir = deps.scratchDir ?? SANDBOX_SCRATCH;
-    const workdir = `${executor.getWorkspacePath()}/repo`;
-    try {
-      await uploadTreeVerified(executor, packTar(tree.entries), workdir, tree.manifest, scratchDir);
-    } catch (error) {
-      throw blocked("transfer_failed", (error as Error).message);
-    }
-    checkSignal();
+    const base = await oneBaseAtATime(async () => {
+      checkSignal();
+      const tree = await acquireBaseSource(
+        { repository: request.repository, baseSha: request.baseSha },
+        deps.source,
+        deps.sourceLimits,
+        signal,
+      );
+      const policy = checkInstallPolicy(tree);
+      checkSignal();
 
+      try {
+        await sandbox.init();
+      } catch (error) {
+        throw blocked(
+          "image_unavailable",
+          `The repair sandbox did not start: ${(error as Error).message}`,
+        );
+      }
+      checkSignal();
+
+      const versions = await sandboxToolVersions(sandbox).catch((error: Error) => {
+        throw blocked("preflight_failed", error.message);
+      });
+      if (versions.node !== profile.nodeVersion) {
+        throw blocked(
+          "preflight_failed",
+          `The image has Node ${versions.node}; the recipe pins ${profile.nodeVersion}`,
+        );
+      }
+      if (Number(versions.npm.split(".")[0]) !== profile.npmMajor) {
+        throw blocked(
+          "preflight_failed",
+          `The image has npm ${versions.npm}; the recipe pins npm ${profile.npmMajor}`,
+        );
+      }
+      const tools = await sandbox.exec(
+        `for t in ${REQUIRED_TOOLS.join(" ")}; do command -v "$t" > /dev/null 2>&1 || echo "$t"; done`,
+        { timeout: 30 },
+      );
+      const missing = tools.stdout.split(/\s+/).filter(Boolean);
+      if (tools.code !== 0 || missing.length > 0) {
+        throw blocked(
+          "preflight_failed",
+          `The image lacks required tools: ${missing.join(", ") || "unknown"}`,
+        );
+      }
+      checkSignal();
+
+      const workdir = `${sandbox.getWorkspacePath()}/repo`;
+      try {
+        await uploadTreeVerified(sandbox, tree.entries, workdir, tree.manifest, scratchDir);
+      } catch (error) {
+        throw blocked("transfer_failed", (error as Error).message);
+      }
+      checkSignal();
+      // What the rest needs from the tree; its file bytes end with this turn.
+      const { recipe, baseSha, manifest, stripped, recipeSha256 } = tree;
+      return { recipe, baseSha, manifest, stripped, recipeSha256, policy, versions, workdir };
+    });
+
+    const { versions, workdir } = base;
     const install = await installDependencies(executor, {
       workdir,
-      install: tree.recipe.install,
-      policy,
+      install: base.recipe.install,
+      policy: base.policy,
       versions,
       timeoutSec: deps.installTimeoutSec,
       scratchDir,
     });
     checkSignal();
 
-    const runtime = new RepairRuntime(executor, workdir, tree.recipe, {
+    const runtime = new RepairRuntime(executor, workdir, base.recipe, {
       toolchainDir,
       scratchDir,
       caseTimeoutSec: deps.caseTimeoutSec ?? 60,
@@ -373,10 +394,10 @@ async function prepare(
         arch: versions.arch,
         network: provider === "docker" ? `docker-${profile.network}` : "provider-enforced",
         networkTier: profile.networkTier,
-        baseSha: tree.baseSha,
-        sourceManifest: tree.manifest,
-        stripped: tree.stripped,
-        recipeSha256: tree.recipeSha256,
+        baseSha: base.baseSha,
+        sourceManifest: base.manifest,
+        stripped: base.stripped,
+        recipeSha256: base.recipeSha256,
         install,
         toolchain,
         harness: { version: harness.version, sha256: harness.sha256 },

@@ -163,13 +163,17 @@ describe("scheduled repair reclaim", () => {
     }
   });
 
-  it("does not sweep Daytona while repairs are off, or an unsupported provider at all", () => {
-    expect(
-      startRepairReclaimer({ provider: "daytona", enabled: false, leases: leases([]) }),
-    ).toBeTypeOf("function");
-    expect(
-      startRepairReclaimer({ provider: "smol", enabled: true, leases: leases([]) }),
-    ).toBeTypeOf("function");
+  it.each([
+    ["Daytona while repairs are off", "daytona", false],
+    ["an unsupported provider", "smol", true],
+  ])("does not sweep %s", (_label, provider, enabled) => {
+    vi.useFakeTimers();
+    try {
+      startRepairReclaimer({ provider, enabled, leases: leases([]), deploymentId: "dep-a" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sweeps nothing when this deployment has no id to tell its sandboxes apart", () => {
@@ -182,10 +186,14 @@ describe("scheduled repair reclaim", () => {
         env: {},
       });
       expect(stop).toBeTypeOf("function");
+      expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
         expect.stringMatching(/Not sweeping: .*REPAIR_DEPLOYMENT_ID/),
       );
       stop();
+      // With repairs off there is nothing to configure, so nothing is said.
+      startRepairReclaimer({ provider: "docker", enabled: false, leases: leases([]), env: {} })();
+      expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
     }

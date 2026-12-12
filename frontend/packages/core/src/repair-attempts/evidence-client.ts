@@ -10,7 +10,7 @@
  * back.
  */
 import { createHash } from "node:crypto";
-import { INTERNAL_SECRET_HEADER } from "../lib/agent-service.ts";
+import { INTERNAL_SECRET_HEADER, isUsableSecret } from "../lib/agent-service.ts";
 import {
   REPAIR_EVIDENCE_KINDS,
   REPAIR_LIMITS,
@@ -72,8 +72,10 @@ async function call(
   init: RequestInit,
   options: RepairEvidenceClientOptions,
 ): Promise<Response> {
-  const secret = options.secret ?? process.env.INTERNAL_API_SECRET ?? "";
-  if (!secret) throw new RepairEvidenceError(0, "INTERNAL_API_SECRET is not set");
+  const secret = options.secret ?? process.env.INTERNAL_API_SECRET;
+  if (!isUsableSecret(secret)) {
+    throw new RepairEvidenceError(0, "INTERNAL_API_SECRET is not configured");
+  }
   const signals = [AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)];
   if (options.signal) signals.push(options.signal);
   const response = await (options.fetch ?? fetch)(url, {

@@ -124,8 +124,11 @@ export function startRepairReclaimer(options: {
     try {
       deploymentId = options.deploymentId ?? repairDeploymentId(options.env);
     } catch (error) {
-      // Without a deployment id no sandbox can be told apart as ours: sweep nothing.
-      console.warn(`[RepairReclaimer] Not sweeping: ${(error as Error).message}`);
+      // Without a deployment id no sandbox can be told apart as ours, and none
+      // was created here: sweep nothing. Only a deployment with repairs on needs to know.
+      if (options.enabled) {
+        console.warn(`[RepairReclaimer] Not sweeping: ${(error as Error).message}`);
+      }
       return () => {};
     }
     source =
