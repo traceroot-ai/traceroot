@@ -89,6 +89,26 @@ export async function POST(req: NextRequest) {
         break;
       }
 
+      case "checkout.session.expired": {
+        // The lock is keyed by the session id, so a late expiry for an old
+        // checkout cannot clear a newer one. Completed sessions are intentionally
+        // not cleared here: the checkout route keeps their id as a guard until
+        // Stripe says the subscription they created is terminal.
+        const checkoutSession = event.data.object as Stripe.Checkout.Session;
+        const workspaceId = checkoutSession.metadata?.workspaceId;
+
+        if (!workspaceId) {
+          console.error("No workspaceId in checkout session metadata");
+          break;
+        }
+
+        await prisma.workspace.updateMany({
+          where: { id: workspaceId, billingCheckoutSessionId: checkoutSession.id },
+          data: { billingCheckoutSessionId: null, billingCheckoutSessionCreatedAt: null },
+        });
+        break;
+      }
+
       case "customer.subscription.deleted": {
         // Subscription ended (cancelled, expired, etc.)
         const subscription = event.data.object as Stripe.Subscription;
