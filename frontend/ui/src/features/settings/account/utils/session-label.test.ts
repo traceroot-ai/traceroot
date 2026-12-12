@@ -37,6 +37,32 @@ describe("formatSessionAgent", () => {
     ).toBe("Safari on iOS");
   });
 
+  it("names Chrome, Firefox and Edge on iOS instead of Safari", () => {
+    expect(
+      formatSessionAgent(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
+      ),
+    ).toBe("Chrome on iOS");
+    expect(
+      formatSessionAgent(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/120.0 Mobile/15E148 Safari/605.1.15",
+      ),
+    ).toBe("Firefox on iOS");
+    expect(
+      formatSessionAgent(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/120.0.2210.126 Mobile/15E148 Safari/605.1.15",
+      ),
+    ).toBe("Edge on iOS");
+  });
+
+  it("names Edge on Android", () => {
+    expect(
+      formatSessionAgent(
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.2210.115",
+      ),
+    ).toBe("Edge on Android");
+  });
+
   it("falls back to the raw string when neither browser nor OS is recognized", () => {
     expect(formatSessionAgent("some-unknown-client/9")).toBe("some-unknown-client/9");
   });
