@@ -1,4 +1,5 @@
-"""Repair evidence against the migrated Postgres schema, with an in-memory object store.
+"""Repair evidence and its sweep against the migrated Postgres schema, with an
+in-memory object store.
 
 Runs only when ``REPAIR_EVIDENCE_TEST_DATABASE_URL`` points at a disposable database
 that ``prisma migrate deploy`` has set up; CI does that in the agent trace contract
@@ -11,7 +12,8 @@ import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg2
 import pytest
@@ -23,8 +25,15 @@ from rest.services.repair_evidence import (
     utc_now,
     write_evidence,
 )
+from rest.services.repair_evidence_sweep import sweep
 from tests.fixtures.repair_evidence import FakeS3
 
+PARITY = json.loads(
+    (
+        Path(__file__).parents[2]
+        / "frontend/packages/core/src/repair-attempts/__tests__/retention-parity.json"
+    ).read_text()
+)
 DATABASE = os.environ.get("REPAIR_EVIDENCE_TEST_DATABASE_URL")
 pytestmark = [
     pytest.mark.integration,
@@ -256,6 +265,229 @@ def test_project_retention_below_thirty_days_expires_reads_and_writes(seed, stor
     with pytest.raises(RepairEvidenceError) as raised:
         write_evidence(store, s3, project, attempt, "baseline_cases", b"", None, later)
     assert raised.value.status == 410
+
+
+def _attempt_row(seed, attempt: str) -> tuple:
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "SELECT state, state_reason, row_version, evidence_expired_at IS NOT NULL "
+            "FROM repair_attempts WHERE id = %s",
+            (attempt,),
+        )
+        return cur.fetchone()
+
+
+def _receipts_expired(seed, attempt: str) -> list[bool]:
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "SELECT expired_at IS NOT NULL FROM repair_receipts WHERE attempt_id = %s ORDER BY kind",
+            (attempt,),
+        )
+        return [row[0] for row in cur.fetchall()]
+
+
+@pytest.mark.parametrize(
+    ("ttl", "kept_days"),
+    [(7, 7), (20, 20), (None, 90), (120, 90), (0, 90)],
+)
+def test_sweep_expires_at_the_shorter_of_90_days_and_the_raw_project_ttl(
+    seed, store, ttl, kept_days
+):
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace(), ttl=ttl)
+    young = seed.attempt(project, changed=now - timedelta(days=kept_days - 1))
+    old = seed.attempt(project, changed=now - timedelta(days=kept_days, minutes=1))
+    for attempt in (young, old):
+        # Written while still fresh; the clock then moves past the young one's age.
+        write_evidence(
+            store,
+            s3,
+            project,
+            attempt,
+            "baseline_run",
+            b"{}",
+            None,
+            now - timedelta(days=kept_days + 5),
+        )
+
+    sweep(store, s3, now)
+
+    assert [key for key in s3.objects if project in key] == [
+        f"repair-evidence/{project}/{young}/baseline_run"
+    ]
+    assert _receipts_expired(seed, young) == [False]
+    assert _receipts_expired(seed, old) == [True]
+    assert _attempt_row(seed, old) == ("expired", "evidence_expired", 1, True)
+    assert _attempt_row(seed, young) == ("pending", None, 0, False)
+
+
+def test_sweep_keeps_the_outcome_of_a_finished_attempt(seed, store):
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace())
+    published = seed.attempt(project, state="published", changed=now - timedelta(days=91))
+    sweep(store, s3, now)
+    assert _attempt_row(seed, published) == ("published", None, 1, True)
+
+
+def test_sweep_keeps_a_running_attempt_running(seed, store):
+    # A running stage's lease decides what happens to it; the sweep only records
+    # that its evidence is gone, which also makes its holder's row version stale.
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace())
+    running = seed.attempt(project, state="reproducing", changed=now - timedelta(days=91))
+    lease_expires = now + timedelta(minutes=10)
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "UPDATE repair_attempts SET lease_owner = 'worker-a', lease_expires_at = %s "
+            "WHERE id = %s",
+            (lease_expires, running),
+        )
+    seed.conn.commit()
+    write_evidence(store, s3, project, running, "setup_output", b"out", 0, now - timedelta(days=95))
+
+    sweep(store, s3, now)
+
+    assert _attempt_row(seed, running) == ("reproducing", None, 1, True)
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "SELECT lease_owner, lease_expires_at FROM repair_attempts WHERE id = %s", (running,)
+        )
+        assert cur.fetchone() == ("worker-a", lease_expires)
+    assert [key for key in s3.objects if running in key] == []
+    assert _receipts_expired(seed, running) == [True]
+
+
+def test_sweep_expires_free_plan_evidence_while_billing_is_on(seed, store, monkeypatch):
+    # The trace TTL sweep leaves Free projects alone while billing is on; repair
+    # evidence holds payloads copied from traces and is swept on every plan.
+    monkeypatch.setenv("ENABLE_BILLING", "true")
+    s3 = FakeS3()
+    now = utc_now()
+    workspace = seed.workspace()
+    with seed.conn.cursor() as cur:
+        cur.execute("UPDATE workspaces SET billing_plan = 'free' WHERE id = %s", (workspace,))
+    seed.conn.commit()
+    project = seed.project(workspace, ttl=7)
+    attempt = seed.attempt(project, changed=now - timedelta(days=8))
+    write_evidence(
+        store, s3, project, attempt, "baseline_run", b"{}", None, now - timedelta(days=9)
+    )
+
+    sweep(store, s3, now)
+
+    assert [key for key in s3.objects if project in key] == []
+    assert _attempt_row(seed, attempt) == ("expired", "evidence_expired", 1, True)
+
+
+def test_soft_deleted_project_evidence_is_swept_at_the_next_run(seed, store):
+    s3 = FakeS3()
+    project = seed.project(seed.workspace())
+    attempt = seed.attempt(project)
+    write_evidence(store, s3, project, attempt, "original_case", b"{}\n", None, utc_now())
+    seed.soft_delete(project)
+    sweep(store, s3, utc_now())
+    assert [key for key in s3.objects if project in key] == []
+    assert _receipts_expired(seed, attempt) == [True]
+
+
+def test_workspace_hard_delete_leaves_no_objects_after_the_next_sweep(seed, store):
+    s3 = FakeS3()
+    workspace = seed.workspace()
+    project = seed.project(workspace)
+    attempt = seed.attempt(project)
+    for kind in ("original_case", "baseline_run", "baseline_cases"):
+        write_evidence(store, s3, project, attempt, kind, b"{}", None, utc_now())
+    with seed.conn.cursor() as cur:
+        cur.execute("DELETE FROM workspaces WHERE id = %s", (workspace,))
+        cur.execute("SELECT count(*) FROM repair_attempts WHERE project_id = %s", (project,))
+        assert cur.fetchone()[0] == 0
+    seed.conn.commit()
+    assert len([key for key in s3.objects if project in key]) == 3
+
+    report = sweep(store, s3, utc_now())
+
+    assert [key for key in s3.objects if project in key] == []
+    assert report.orphan_objects >= 3
+
+
+def test_no_payload_remains_in_repair_rows_after_the_sweep(seed, store):
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace(), ttl=3)
+    attempt = seed.attempt(project, changed=now - timedelta(days=4))
+    payload = f'{{"case":"{PAYLOAD_MARKER}","token":"{SECRET_MARKER}"}}\n'.encode()
+    write_evidence(
+        store, s3, project, attempt, "reproduction_output", payload, 1, now - timedelta(days=4)
+    )
+    assert PAYLOAD_MARKER not in seed.repair_rows_text([project])
+
+    sweep(store, s3, now)
+
+    rows = seed.repair_rows_text([project])
+    assert attempt in rows  # the payload-free receipt stays
+    assert PAYLOAD_MARKER not in rows
+    assert SECRET_MARKER not in rows
+    assert [key for key in s3.objects if project in key] == []
+    assert _receipts_expired(seed, attempt) == [True]
+
+
+def test_a_write_that_raced_the_expiry_is_removed_by_the_next_sweep(seed, store):
+    s3 = FakeS3()
+    project = seed.project(seed.workspace())
+    attempt = seed.attempt(project, changed=utc_now() - timedelta(days=91))
+    sweep(store, s3, utc_now())
+    # The object and its receipt land after the sweep deleted the prefix and marked
+    # the attempt.
+    key = f"repair-evidence/{project}/{attempt}/gate_output"
+    s3.objects[key] = (b"late", "x")
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO repair_receipts (id, attempt_id, kind, sha256, size_bytes, "
+            "content_type, object_key, exit_code) VALUES (%s, %s, 'gate_output', %s, 4, "
+            "'application/octet-stream', %s, 18)",
+            (uuid.uuid4().hex, attempt, "a" * 64, key),
+        )
+    seed.conn.commit()
+    sweep(store, s3, utc_now())
+    assert [key for key in s3.objects if project in key] == []
+    assert _receipts_expired(seed, attempt) == [True]
+
+
+def _utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).replace(tzinfo=None)
+
+
+@pytest.mark.parametrize("vector", PARITY["expiryVectors"])
+def test_the_sweep_finds_evidence_due_at_the_same_instant_as_the_web_app(seed, store, vector):
+    # The shared vector the web app's repairEvidenceExpiresAt and the evidence
+    # routes' evidence_expires_at are also tested against.
+    project = seed.project(seed.workspace(), ttl=vector["traceTtlDays"])
+    attempt = seed.attempt(
+        project,
+        changed=_utc(vector["lastStateChangeAt"]),
+        trace_start=_utc(vector["sourceTraceStartTime"]),
+    )
+    expires = _utc(vector["expiresAt"])
+
+    def due(now: datetime) -> bool:
+        return (project, attempt) in store.due_attempts(now, 10_000)
+
+    assert not due(expires - timedelta(microseconds=1))
+    assert due(expires)
+
+
+def test_a_soft_deleted_project_is_swept_before_older_expired_evidence(seed, store):
+    now = utc_now()
+    old = seed.attempt(seed.project(seed.workspace()), changed=now - timedelta(days=400))
+    soft_project = seed.project(seed.workspace())
+    soft = seed.attempt(soft_project, changed=now)
+    seed.soft_delete(soft_project)
+    due = [attempt for _, attempt in store.due_attempts(now, 10_000)]
+    assert due.index(soft) < due.index(old)
+    assert soft not in [attempt for _, attempt in store.due_attempts(now, 10_000, skip=[soft])]
 
 
 @pytest.mark.parametrize("plan", ["free", "pro"])

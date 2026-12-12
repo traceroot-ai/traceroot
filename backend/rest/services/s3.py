@@ -21,6 +21,7 @@ Later, a worker will process these files and insert into ClickHouse.
 """
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -132,6 +133,38 @@ class S3Service:
                 config=config,
             )
         return self._client
+
+    def list_keys(
+        self, prefix: str, start_after: str | None = None, page_size: int = 1000
+    ) -> Iterator[str]:
+        """Yield every key under a prefix, in the store's (lexicographic) order.
+
+        Pages through ``ListObjectsV2`` lazily, so a caller can stop early. On a
+        versioned bucket only current objects are listed.
+
+        Args:
+            prefix: Key prefix to list; must not be empty, so nothing lists the
+                whole bucket by accident
+            start_after: Only keys after this one, to resume an earlier listing
+            page_size: Keys asked for per request (the store caps it at 1000)
+
+        Raises:
+            ValueError: If the prefix is empty
+            ClientError: If a listing request fails
+        """
+        if not prefix:
+            raise ValueError("list_keys needs a prefix")
+        request: dict[str, Any] = {"Bucket": self._bucket_name, "Prefix": prefix}
+        if start_after:
+            request["StartAfter"] = start_after
+        pages = (
+            self._get_client()
+            .get_paginator("list_objects_v2")
+            .paginate(**request, PaginationConfig={"PageSize": page_size})
+        )
+        for page in pages:
+            for item in page.get("Contents", []):
+                yield item["Key"]
 
     def object_exists(self, s3_key: str) -> bool:
         """Check whether an object is stored at a key, with a HEAD request.
