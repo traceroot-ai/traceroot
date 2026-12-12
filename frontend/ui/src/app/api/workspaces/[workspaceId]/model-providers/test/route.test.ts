@@ -23,6 +23,7 @@ vi.mock("@traceroot/core", () => ({
     AMAZON_BEDROCK: "amazon-bedrock",
     DEEPSEEK: "deepseek",
     OPENROUTER: "openrouter",
+    ORCAROUTER: "orcarouter",
     XAI: "xai",
     MOONSHOT: "moonshot",
     ZAI: "zai",
@@ -33,6 +34,7 @@ vi.mock("@traceroot/core", () => ({
     anthropic: "https://api.anthropic.com",
     google: "https://generativelanguage.googleapis.com/v1alpha",
     openrouter: "https://openrouter.ai/api/v1",
+    orcarouter: "https://api.orcarouter.ai/v1",
     deepseek: "https://api.deepseek.com/v1",
     xai: "https://api.x.ai/v1",
     moonshot: "https://api.moonshot.ai/v1",
@@ -242,6 +244,11 @@ describe("POST model-providers/test - network providers succeed", () => {
       name: "openrouter",
       body: { adapter: "openrouter", apiKey: "k" },
       url: "https://openrouter.ai/api/v1/models",
+    },
+    {
+      name: "orcarouter",
+      body: { adapter: "orcarouter", apiKey: "k" },
+      url: "https://api.orcarouter.ai/v1/models",
     },
     {
       name: "deepseek",
