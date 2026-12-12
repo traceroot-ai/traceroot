@@ -239,6 +239,7 @@
               "integrations/llamaindex",
               "integrations/mastra",
               "integrations/microsoft-agent-framework",
+              "integrations/n8n",
               "integrations/openai-agents-sdk",
               "integrations/pi",
               "integrations/pydantic-ai",
