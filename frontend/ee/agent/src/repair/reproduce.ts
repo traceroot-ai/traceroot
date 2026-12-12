@@ -3,8 +3,9 @@
  * before anything can edit the code.
  *
  * The caller (the agent's reproduce route) has already checked that the worker
- * holds the attempt's lease. The deadline covers every step, and the deadline or a
- * cancel ends the GitHub reads, the preparation and the harness at once. In order:
+ * holds the attempt's lease. The deadline or a cancel ends every step up to the end
+ * of the harness run at once; retaining what a finished run produced is not cut
+ * short. In order:
  *   1. re-check the start at the pinned base; the pins must equal the attempt's,
  *      so a host whose allowlist, toolchain or sandbox image changed never runs it;
  *   2. retain a copy of the reviewed baseline pair;
@@ -44,20 +45,28 @@ export interface EvidenceStore {
     kind: RepairEvidenceKind;
     body: Uint8Array;
     exitCode?: number | null;
+    signal?: AbortSignal;
   }): Promise<RepairEvidenceRef>;
   /** The object's bytes, only if they still hash to `sha256`; 404 is `RepairEvidenceError`. */
-  read(params: { kind: RepairEvidenceKind; sha256: string }): Promise<Uint8Array>;
+  read(params: {
+    kind: RepairEvidenceKind;
+    sha256: string;
+    signal?: AbortSignal;
+  }): Promise<Uint8Array>;
 }
 
 /** The backend's repair evidence routes, through the core client (internal secret, digests checked). */
 export function backendEvidenceStore(projectId: string, attemptId: string): EvidenceStore {
   return {
-    async write({ kind, body, exitCode }) {
-      const result = await writeRepairEvidence({ projectId, attemptId, kind, body, exitCode });
+    async write({ kind, body, exitCode, signal }) {
+      const result = await writeRepairEvidence(
+        { projectId, attemptId, kind, body, exitCode },
+        { signal },
+      );
       return { sha256: result.sha256, sizeBytes: result.size_bytes };
     },
-    async read({ kind, sha256 }) {
-      return (await readRepairEvidence({ projectId, attemptId, kind, sha256 })).bytes;
+    async read({ kind, sha256, signal }) {
+      return (await readRepairEvidence({ projectId, attemptId, kind, sha256 }, { signal })).bytes;
     },
   };
 }
@@ -133,14 +142,25 @@ export async function reproduceRepairAttempt(
     );
   }
 
-  // 2 and 3. The baseline copy, and the supplied case by its digest.
+  // 2. The baseline copy.
+  const storageFailed = (error: unknown) =>
+    stopped() ??
+    blocked("evidence_unavailable", `Repair evidence storage failed: ${(error as Error).message}`);
+  const { run: baselineRun, cases: baselineCases } = check.baselineFiles;
+  try {
+    await deps.evidence.write({ kind: "baseline_run", body: baselineRun, signal: stop });
+    await deps.evidence.write({ kind: "baseline_cases", body: baselineCases, signal: stop });
+  } catch (error) {
+    return storageFailed(error);
+  }
+
+  // 3. The supplied case, by its digest.
   let caseBytes: Uint8Array;
   try {
-    await deps.evidence.write({ kind: "baseline_run", body: check.baselineFiles.run });
-    await deps.evidence.write({ kind: "baseline_cases", body: check.baselineFiles.cases });
     caseBytes = await deps.evidence.read({
       kind: "original_case",
       sha256: input.originalAssertion.casesSha256,
+      signal: stop,
     });
   } catch (error) {
     if (error instanceof RepairEvidenceError && (error.status === 404 || error.status === 409)) {
@@ -149,10 +169,7 @@ export async function reproduceRepairAttempt(
         "The supplied original case is not retained with its pinned digest",
       );
     }
-    return blocked(
-      "evidence_unavailable",
-      `Repair evidence storage failed: ${(error as Error).message}`,
-    );
+    return storageFailed(error);
   }
   const originalCase = parseOriginalCaseJsonl(caseBytes);
   if (!originalCase || originalCase.id !== input.originalAssertion.caseId) {

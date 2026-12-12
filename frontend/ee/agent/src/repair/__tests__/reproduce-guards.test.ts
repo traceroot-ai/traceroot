@@ -71,7 +71,7 @@ function failingRun(): Pick<HostHarnessRun, "runJson" | "casesJsonl"> {
     run_mode: "full",
     is_final: true,
     scorers: [{ name: "repair_subset_match", version: "1" }],
-    counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0 },
+    counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 1 },
     artifact: { payloads: "complete" },
     cases: [{ case_id: ORIGINAL.id, scores: [score] }],
   };
@@ -128,14 +128,14 @@ async function started(): Promise<RepairAttemptInputV1> {
 function reproduce(
   input: RepairAttemptInputV1,
   signal?: AbortSignal,
-  options: { deadlineMs?: number; fetch?: typeof fetch } = {},
+  options: { deadlineMs?: number; fetch?: typeof fetch; evidence?: EvidenceStore } = {},
 ) {
   return reproduceRepairAttempt(
     { projectId: "proj_1", attemptId: "att_1", input },
     {
       check: { tokens: github.tokens, fetch: options.fetch ?? github.fetch },
       runtime: { source: { fetch: github.fetch, token: async () => TOKEN } },
-      evidence,
+      evidence: options.evidence ?? evidence,
     },
     { deadlineMs: options.deadlineMs ?? 60_000, signal },
   );
@@ -260,6 +260,49 @@ describe("the deadline and a cancel during the re-check at the base", () => {
       reason: "cancelled",
     });
     expect(Date.now() - began).toBeLessThan(5_000);
+    expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
+  });
+
+  it.each(["write", "read"] as const)(
+    "ends a stalled evidence %s before the run at once on a cancel",
+    async (stalled) => {
+      const input = await started();
+      const stalling: EvidenceStore = {
+        write: (params) => evidence.write(params),
+        read: (params) => evidence.read(params),
+        [stalled]: ({ signal }: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+      };
+      const stop = new AbortController();
+      setTimeout(() => stop.abort("cancelled"), 50);
+      expect(await reproduce(input, stop.signal, { evidence: stalling })).toMatchObject({
+        outcome: "blocked",
+        reason: "cancelled",
+      });
+      expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["refusing the baseline copy", "write", 409, "evidence_unavailable"],
+    ["missing the attempt for the baseline copy", "write", 404, "evidence_unavailable"],
+    ["holding another original case", "read", 409, "original_case_missing"],
+    ["holding no original case", "read", 404, "original_case_missing"],
+  ] as const)("names the failing step for a store %s", async (_label, step, status, reason) => {
+    const input = await started();
+    const failing: EvidenceStore = {
+      write: (params) => evidence.write(params),
+      read: (params) => evidence.read(params),
+      [step]: async () => {
+        throw new RepairEvidenceError(status, "refused");
+      },
+    };
+    expect(await reproduce(input, undefined, { evidence: failing })).toMatchObject({
+      outcome: "blocked",
+      reason,
+    });
     expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
   });
 
