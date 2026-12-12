@@ -180,6 +180,12 @@
             ]
           },
           {
+            "group": "Cookbooks",
+            "pages": [
+              "cookbooks/debug-langgraph-agent"
+            ]
+          },
+          {
             "group": "Dashboards",
             "pages": [
               "dashboards/get-started"
