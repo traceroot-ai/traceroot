@@ -76,20 +76,18 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
         rca_source: selection.source === "byok" ? "byok" : "system",
       });
     },
-    onError: (error) => {
+    onError: async (error) => {
       if (isRoleDenied(error)) {
+        await queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
         setAgentModelSelection({
           model: project?.rca_model ?? "",
           provider: project?.rca_provider ?? "",
           source: (project?.rca_source as "system" | "byok") ?? "system",
           adapter: "",
         });
-        queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
       }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
   });
 
   const emailsMutation = useMutation({
@@ -100,17 +98,15 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
         expected_alert_emails: project.alert_emails ?? [],
       });
     },
-    onError: (error) => {
+    onError: async (error) => {
       if (isRoleDenied(error)) {
+        await queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
         setEmailAddresses(project?.alert_emails ?? []);
-        queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
       } else if (error instanceof ApiError && error.status === 409) {
         queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
   });
 
   const windowMutation = useMutation({
@@ -118,15 +114,13 @@ export function DetectorsTab({ projectId }: DetectorsTabProps) {
       if (!project) throw new Error("Project not found");
       return updateProject(project.workspace_id!, projectId, { alert_window: w });
     },
-    onError: (error) => {
+    onError: async (error) => {
       if (isRoleDenied(error)) {
+        await queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
         setAlertWindow((project?.alert_window as AlertWindow) ?? DEFAULT_ALERT_WINDOW);
-        queryClient.invalidateQueries({ queryKey: ["workspace", project?.workspace_id] });
       }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
   });
 
   const isModelDirty =
