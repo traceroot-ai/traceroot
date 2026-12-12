@@ -1,17 +1,20 @@
 """Internal OTLP trace ingest (internal self-traces: detector, agent)."""
 
-import gzip
 import logging
 import re
 import zlib
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from google.protobuf.message import DecodeError
 
 from db.clickhouse.client import get_clickhouse_client
 from rest.routers.internal.auth import verify_internal_secret
+from rest.routers.public.request_body import read_capped_body
+from shared.bounded_gzip import GzipTooLargeError, gunzip
+from shared.config import settings
 from shared.otlp import decode_otlp_protobuf
+from worker.batch_budget import BudgetExceededError, check_batch_budget
 from worker.detector_transform import UnattributableSpanError, transform_detector_traces
 
 logger = logging.getLogger(__name__)
@@ -86,18 +89,50 @@ async def _ingest(request: Request, fallback_project_id: str | None, source: str
     Returns:
         dict: ``{"ok": True}`` on success.
     """
-    body = await request.body()
+    request_cap = settings.ingest.max_request_bytes
+    body = await read_capped_body(
+        request,
+        request_cap,
+        lambda: HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Request body exceeds {request_cap} bytes",
+        ),
+    )
     if not body:
         raise HTTPException(status_code=400, detail="Empty request body")
 
     if "gzip" in request.headers.get("content-encoding", "").lower():
+        unzipped_cap = settings.ingest.max_unzipped_bytes
         try:
-            body = gzip.decompress(body)
+            body = gunzip(body, unzipped_cap)
+        except GzipTooLargeError:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Decompressed request body exceeds {unzipped_cap} bytes",
+            ) from None
         except (OSError, EOFError, zlib.error) as e:
             # The only caller is our own worker tracer, so this means a bug
             # on our side — leave a breadcrumb (never the payload).
             logger.warning("Internal trace ingest: invalid gzip body: %s", e)
             raise HTTPException(status_code=400, detail="Invalid gzip body") from None
+
+    # Bound the number of objects created by protobuf decoding before building
+    # the decoded Python object graph. This is the same structural budget used
+    # by staged public ingestion.
+    try:
+        check_batch_budget(
+            body,
+            max_spans=settings.ingest.max_spans,
+            max_objects=settings.ingest.max_objects,
+        )
+    except BudgetExceededError as e:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"OTLP batch exceeds structural ingest limits: {e}",
+        ) from None
+    except DecodeError as e:
+        logger.warning("Internal trace ingest: invalid OTLP protobuf structure: %s", e)
+        raise HTTPException(status_code=400, detail="Invalid OTLP protobuf") from None
 
     try:
         otel_data = decode_otlp_protobuf(body)
