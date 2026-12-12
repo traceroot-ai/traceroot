@@ -1,0 +1,3 @@
+{"id":"faq-shipping","input":{"intent":"faq","text":"How long does shipping take?"},"expected":{"tool":"faq.search","args":{"query":"How long does shipping take?"}}}
+{"id":"order-status","input":{"intent":"order_status","orderId":"o-12"},"expected":{"tool":"orders.get","args":{"orderId":"o-12"}}}
+{"id":"greeting","input":{"intent":"hello"},"expected":{"tool":"small_talk"}}
