@@ -101,7 +101,8 @@
                 "group": "SDKs",
                 "pages": [
                   "tracing/python-sdk",
-                  "tracing/typescript-sdk"
+                  "tracing/typescript-sdk",
+                  "tracing/opentelemetry"
                 ]
               },
               {
@@ -110,6 +111,7 @@
                   "tracing/overview",
                   "tracing/users",
                   "tracing/sessions",
+                  "tracing/distributed-tracing",
                   "tracing/tags",
                   "tracing/metadata",
                   "tracing/data-capture",
