@@ -501,12 +501,13 @@ RunUsageState = Literal["processing", "unavailable", "no_calls", "unpriced", "pa
 
 
 class RunUsageBucket(BaseModel):
-    """LLM spend for one part of a run: the task, the scorers, or both."""
+    """What one part of a run cost: the task, the scorers, or both."""
 
     cost: JsonNonNegativeFloat | None = Field(
         description=(
-            "Sum of the priced calls' costs in USD. Null when no call was priced: a "
-            "missing price is never reported as $0."
+            "Cost in USD: the priced LLM calls, plus what other spans, such as a paid tool "
+            "call, reported. Null when none of them had a cost: a missing price is never "
+            "reported as $0."
         )
     )
     llm_calls: JsonNonNegativeInt = Field(description="LLM calls made, priced or not.")
@@ -516,10 +517,11 @@ class RunUsageBucket(BaseModel):
             "How far the totals can be trusted, as of the spans received so far: spans "
             "that arrive later can still change them. First match wins. `processing`: some "
             "result's trace is still being processed. `unavailable`: no result was "
-            "processed. `no_calls`: no LLM call was received. `unpriced`: calls were "
+            "processed, as in a run from before these totals were kept. `no_calls`: no LLM "
+            "call was received; a paid tool can still give a `cost`. `unpriced`: calls were "
             "received and none was priced. `partial`: some calls are unpriced or some "
-            "results have no usable trace. `complete`: every call received so far was "
-            "priced and every result had a usable trace."
+            "results aren't in the totals. `complete`: every call received so far was "
+            "priced and every result is in the totals."
         )
     )
 
@@ -536,7 +538,10 @@ class RunUsage(BaseModel):
         description="Results with a trace TraceRoot has not processed yet."
     )
     results_without_trace: JsonNonNegativeInt = Field(
-        description="Results with no trace linked, or whose trace had no spans."
+        description=(
+            "Results the totals leave out: no trace linked, no spans in the trace, or from "
+            "before these totals were kept."
+        )
     )
     task: RunUsageBucket = Field(description="The task under test.")
     scorers: RunUsageBucket = Field(description="The scorers.")
@@ -586,7 +591,7 @@ class ReadRunResponse(BaseModel):
     usage: RunUsage | None = Field(
         default=None,
         description=(
-            "The run's LLM cost and calls. Null when the server can't report them yet, "
+            "The run's cost and LLM calls. Null when the server can't report them yet, "
             "for example while an update is rolling out."
         ),
     )

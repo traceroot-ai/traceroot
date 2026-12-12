@@ -168,14 +168,14 @@ type UsageSums = {
 
 /**
  * Totals over the results TraceRoot has processed, as real sums: never a mean times a
- * case count. A result's call counts are NULL when it made no call and cost is NULL when
- * no call was priced, so a missing sum reads 0 here and cost stays null unless a call
- * was priced.
+ * case count. A result's call counts are NULL when it made no call, so a missing sum reads
+ * 0 here. Its cost is NULL when it is 0 or nothing had one, so a missing sum is $0 only if
+ * a call was priced. With no priced call there can still be a cost, such as a paid tool's.
  */
 function runUsage(sums: UsageSums, counts: UsageCounts): RunUsage {
   const bucket = (cost: number | null, calls: number | null, priced: number | null) => {
     const b = { llm_calls: calls ?? 0, priced_llm_calls: priced ?? 0 };
-    return { cost: b.priced_llm_calls > 0 ? (cost ?? 0) : null, ...b };
+    return { cost: cost ?? (b.priced_llm_calls > 0 ? 0 : null), ...b };
   };
   const task = bucket(sums.cost, sums.llmCalls, sums.pricedLlmCalls);
   const scorers = bucket(sums.scorerCost, sums.scorerLlmCalls, sums.scorerPricedLlmCalls);
@@ -267,7 +267,8 @@ export async function readRunSummary(input: {
     }),
     // Processed: still linked to a trace, which the worker derived the scorer split for
     // and found spans in (the scorer count is NULL when it found none). Only these results
-    // are summed, so the old totals of a result whose trace was unlinked stay out.
+    // are summed, so the old totals of a result whose trace was unlinked stay out, and so
+    // does a result from before the split, which has a marker and no counts.
     prisma.evaluationResult.aggregate({
       where: {
         ...where,
@@ -310,8 +311,9 @@ export async function readRunSummary(input: {
   // so the read counts those groups itself rather than reporting them as absent.
   const countOf = (status: string) => statusRows.find((g) => g.status === status)?.count ?? 0;
 
-  // Every result that is neither processed nor pending has no usable trace: none linked
-  // (or since unlinked), or no spans found.
+  // Every result that is neither processed nor pending has nothing to total: no trace linked
+  // (or since unlinked), no spans found, or a result from before the split, which the worker
+  // doesn't derive again.
   const resultCount = statusRows.reduce((n, g) => n + g.count, 0);
   const usage = runUsage(processed._sum, {
     results_processed: processed._count._all,
