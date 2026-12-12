@@ -22,12 +22,14 @@
 --
 -- The backfill's partial index on these markers is built concurrently by the next
 -- migration, 20261127020000_eval_result_scorer_backfill_index.
--- `ix_eval_result_metrics_backfill` stays, because the backfill of a worker without the
--- scorer split selects on it.
 --
 -- Additive and nullable with no DEFAULT, so this deploys ahead of the worker that fills
 -- it. It rolls back by dropping the new columns. Idempotent: every statement is IF NOT
--- EXISTS, so re-running it is a no-op.
+-- EXISTS, so re-running it is a no-op. With the lock timeout it fails rather than wait
+-- behind a long transaction on the table, where it would hold up every later read and
+-- write. A failure changes nothing, but Prisma records it and refuses the next deploy
+-- (P3009) until the migration is marked rolled back:
+--   prisma migrate resolve --rolled-back 20261127010000_eval_result_scorer_cost
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
