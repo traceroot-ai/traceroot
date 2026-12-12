@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,36 +167,31 @@ describe("preparing an attempt runtime", () => {
     });
   }, 60_000);
 
-  it("labels the sandbox with this deployment's id, from the setting or the database", async () => {
+  it("labels the sandbox with this deployment's id", async () => {
     const seen: string[] = [];
-    const capture = (env: NodeJS.ProcessEnv) =>
-      deps({
-        env: { SANDBOX_PROVIDER: "docker", ...env },
-        createExecutor: (options) => {
-          seen.push(options.repair.deploymentId);
-          throw new Error("stop here");
-        },
-      });
-    await prepareRepairRuntime(request(), capture({ REPAIR_DEPLOYMENT_ID: "prod-eu" }));
-    await prepareRepairRuntime(
-      request(),
-      capture({ DATABASE_URL: "postgresql://u:secret@db.internal:5432/traceroot" }),
-    );
-    await prepareRepairRuntime(
-      request(),
-      capture({ DATABASE_URL: "postgresql://other:pw@db.internal:5432/traceroot" }),
-    );
-    expect(seen[0]).toBe("prod-eu");
-    expect(seen[1]).toMatch(/^db-[0-9a-f]{16}$/);
-    // The credentials are not part of the database's identity.
-    expect(seen[2]).toBe(seen[1]);
+    const d = deps({
+      env: { SANDBOX_PROVIDER: "docker", REPAIR_DEPLOYMENT_ID: "prod-eu" },
+      createExecutor: (options) => {
+        seen.push(options.repair.deploymentId);
+        throw new Error("stop here");
+      },
+    });
+    await prepareRepairRuntime(request(), d);
+    expect(seen).toEqual(["prod-eu"]);
   });
 
   it("blocks as unsupported, before any fetch or sandbox, without a deployment id", async () => {
-    const d = deps({ env: { SANDBOX_PROVIDER: "docker" } });
+    const d = deps({
+      env: {
+        SANDBOX_PROVIDER: "docker",
+        // Compose gives every deployment this address, so it identifies none of them.
+        DATABASE_URL: "postgresql://postgres:pw@postgres:5432/postgres",
+      },
+    });
     expect(await prepareRepairRuntime(request(), d)).toMatchObject({
       status: "blocked",
       reason: "unsupported",
+      detail: expect.stringContaining("REPAIR_DEPLOYMENT_ID"),
     });
     expect(d.source.calls).toHaveLength(0);
     expect(created).toBe(0);
@@ -283,23 +281,44 @@ describe("preparing an attempt runtime", () => {
     expect(executor.destroyCalls).toBe(1);
   });
 
+  /** A sandbox with every tool a repair image needs except `missing`, whatever the host has. */
+  function imageWithout(...missing: string[]): LocalTestExecutor {
+    const bin = join(root, "image-bin");
+    mkdirSync(bin);
+    const path = `${timeoutShim(root)}:${process.env.PATH}`;
+    for (const tool of "sh tar sha256sum timeout wc cut rm mkdir node npm".split(" ")) {
+      if (missing.includes(tool)) continue;
+      const found = execFileSync("/bin/sh", ["-c", 'command -v "$0"', tool], {
+        env: { PATH: path },
+      });
+      symlinkSync(found.toString().trim(), join(bin, tool));
+    }
+    const image = new LocalTestExecutor({ workspace: join(root, "sandbox") });
+    const exec = image.exec.bind(image);
+    image.exec = (command, options) =>
+      exec(command, { ...options, env: { ...options?.env, PATH: bin } });
+    return image;
+  }
+
   it("blocks and cleans up when the image has no Node at all", async () => {
-    const noNode = new LocalTestExecutor({ workspace: join(root, "sandbox") });
-    const exec = noNode.exec.bind(noNode);
-    // A shell and coreutils, but no node or npm on the PATH.
-    noNode.exec = (command, options) =>
-      exec(command, { ...options, env: { ...options?.env, PATH: "/usr/bin:/bin" } });
+    const noNode = imageWithout("node", "npm");
     const outcome = await prepareRepairRuntime(request(), deps({ createExecutor: () => noNode }));
-    expect(outcome).toMatchObject({ status: "blocked", reason: "preflight_failed" });
+    expect(outcome).toMatchObject({
+      status: "blocked",
+      reason: "preflight_failed",
+      detail: expect.stringContaining("Node or npm is missing"),
+    });
     expect(noNode.destroyCalls).toBe(1);
   });
 
   it("blocks and cleans up when a required tool is missing from the image", async () => {
-    const bare = new LocalTestExecutor({ workspace: join(root, "sandbox") });
+    const bare = imageWithout("timeout");
     const outcome = await prepareRepairRuntime(request(), deps({ createExecutor: () => bare }));
-    // The host has no GNU `timeout`; the image must.
-    expect(outcome).toMatchObject({ status: "blocked", reason: "preflight_failed" });
-    expect((outcome as { detail: string }).detail).toContain("timeout");
+    expect(outcome).toMatchObject({
+      status: "blocked",
+      reason: "preflight_failed",
+      detail: "The image lacks required tools: timeout",
+    });
     expect(bare.destroyCalls).toBe(1);
   });
 
@@ -554,6 +573,84 @@ describe("attempt deadline and teardown", () => {
     expect(install.endedByDestroy).toBe(true);
     expect(work).not.toHaveBeenCalled();
   }, 20_000);
+});
+
+describe("several attempts on one agent", () => {
+  /** An attempt with its own sandbox folder, whose commands matching `hold` wait for `release`. */
+  function attempt(name: string, hold?: RegExp) {
+    const sandbox = new LocalTestExecutor({
+      workspace: join(root, name),
+      pathPrefix: timeoutShim(root),
+    });
+    const exec = sandbox.exec.bind(sandbox);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const held = { reached: false };
+    sandbox.exec = async (command, options) => {
+      if (hold?.test(command)) {
+        held.reached = true;
+        await released;
+      }
+      return exec(command, options);
+    };
+    const d = deps({
+      createExecutor: () => sandbox,
+      scratchDir: join(root, `${name}-scratch`),
+    });
+    return { deps: d, sandbox, held, release, request: request({ attemptId: name }) };
+  }
+
+  it("fetches the next base only once the last one is in its sandbox, but during its install", async () => {
+    const first = attempt("first", /tar -xf/);
+    const second = attempt("second", /npm ci/);
+    const third = attempt("third");
+    const one = prepareRepairRuntime(first.request, first.deps);
+    await vi.waitFor(() => expect(first.held.reached).toBe(true), { timeout: 30_000 });
+    const two = prepareRepairRuntime(second.request, second.deps);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(second.deps.source.calls).toHaveLength(0);
+
+    first.release();
+    await vi.waitFor(() => expect(second.held.reached).toBe(true), { timeout: 30_000 });
+    expect(second.deps.source.calls).toHaveLength(1);
+    // The second attempt is still installing, and no longer holds up the third.
+    expect(await prepareRepairRuntime(third.request, third.deps)).toMatchObject({
+      status: "ready",
+    });
+    second.release();
+    expect(await one).toMatchObject({ status: "ready" });
+    expect(await two).toMatchObject({ status: "ready" });
+  }, 120_000);
+
+  it("ends a waiting attempt at its deadline or cancel, without a fetch, and lets the next one go", async () => {
+    const first = attempt("first", /tar -xf/);
+    const late = attempt("late");
+    const cancelled = attempt("cancelled");
+    const next = attempt("next");
+    const one = prepareRepairRuntime(first.request, first.deps);
+    await vi.waitFor(() => expect(first.held.reached).toBe(true), { timeout: 30_000 });
+
+    const controller = new AbortController();
+    const waiting = withRepairRuntime(
+      cancelled.request,
+      cancelled.deps,
+      vi.fn(),
+      controller.signal,
+    );
+    expect(
+      await withRepairRuntime({ ...late.request, deadlineMs: 300 }, late.deps, vi.fn()),
+    ).toMatchObject({ status: "blocked", reason: "deadline" });
+    controller.abort();
+    expect(await waiting).toMatchObject({ status: "blocked", reason: "cancelled" });
+
+    // Both ended while the first attempt still has its turn.
+    const last = prepareRepairRuntime(next.request, next.deps);
+    first.release();
+    expect(await one).toMatchObject({ status: "ready" });
+    expect(await last).toMatchObject({ status: "ready" });
+    expect(late.deps.source.calls).toHaveLength(0);
+    expect(cancelled.deps.source.calls).toHaveLength(0);
+  }, 120_000);
 });
 
 const toolchainInstalled = existsSync(

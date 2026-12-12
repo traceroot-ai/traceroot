@@ -59,19 +59,21 @@ export function projectTraceTtlDays(traceTtlDays: number | null | undefined): nu
 export interface RepairEvidenceClock {
   /** The attempt's last state change. */
   lastStateChangeAt: Date;
-  /** When the trace the attempt repairs started (the time trace retention ages it by). */
+  /**
+   * When the trace the attempt repairs started: its root span's start, else the
+   * earliest span stored when the attempt started.
+   */
   sourceTraceStartTime: Date;
   /** The project's raw `traceTtlDays`, read now. */
   traceTtlDays: number | null | undefined;
 }
 
 /**
- * When an attempt's evidence expires: 90 days after its last state change, or when
- * the trace it was copied from expires under the project's raw `traceTtlDays`
- * (the trace's start time plus that many days), whichever comes first. No floor:
- * evidence holds payloads copied from that trace, so it never outlives it, and a
- * project without a TTL keeps it 90 days from the last change. The backend's
- * evidence routes and sweep compute the same instant (shared test vector).
+ * When an attempt's evidence expires: 90 days after its last state change, or the
+ * project's raw `traceTtlDays` after the source trace's start, whichever comes
+ * first. No floor: evidence holds payloads copied from that trace, so it ages from
+ * the same start. A project without a TTL keeps it 90 days from the last change. The
+ * backend's evidence routes and sweep compute the same instant (shared test vector).
  */
 export function repairEvidenceExpiresAt(clock: RepairEvidenceClock): Date {
   const byChange = clock.lastStateChangeAt.getTime() + REPAIR_LIMITS.retentionDays * DAY_MS;
