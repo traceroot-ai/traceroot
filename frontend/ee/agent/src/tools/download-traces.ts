@@ -62,7 +62,7 @@ export async function downloadOneTrace(
   const trace = await res.json();
   const spans = trace.spans || [];
   const traceName = sanitizeName(trace.name || "unnamed");
-  const traceDir = `${targetDir}/${traceId}_${traceName}`;
+  const traceDir = `${targetDir}/${encodeURIComponent(traceId)}_${traceName}`;
 
   // trace.jsonl — metadata only (no spans)
   const traceMetadata = { ...trace };
