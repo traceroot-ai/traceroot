@@ -4,12 +4,18 @@ Prices are loaded from the ``standard_models`` / ``standard_model_prices``
 PostgreSQL tables (synced from standard-model-prices.json by the TS services).
 The in-memory cache is populated on first call and persists for the process
 lifetime (prices only change on deploy/restart).
+
+A failed load is never cached as prices, but it is remembered for
+``settings.pricing_load_retry_seconds``: lookups in that window return no prices
+without reconnecting, so an unreachable database costs the ingest path one connect
+attempt per window rather than one per span.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 from decimal import Decimal
 
 import psycopg2
@@ -27,11 +33,25 @@ logger = logging.getLogger(__name__)
 
 _cache: list[dict] | None = None
 
+# time.monotonic() of the last failed load, or None when the last attempt succeeded
+# (or none has been made). Monotonic so a wall-clock step cannot stretch the window.
+# Per process and unsynchronised: concurrent callers at window expiry may each try once.
+_load_failed_at: float | None = None
+
 
 def _load_cache() -> list[dict]:
-    global _cache
+    global _cache, _load_failed_at
     if _cache is not None:
         return _cache
+
+    # Called once per span on the ingest path. While the DB is unreachable, retrying
+    # on every call would cost a batch one connect attempt (and one warning) per span,
+    # so a recent failure is answered from memory until the retry window lapses.
+    if (
+        _load_failed_at is not None
+        and time.monotonic() - _load_failed_at < settings.pricing_load_retry_seconds
+    ):
+        return []
 
     models: list[dict] = []
     try:
@@ -50,10 +70,14 @@ def _load_cache() -> list[dict]:
         finally:
             conn.close()
     except Exception as exc:
-        # DB unavailable — return empty list but do NOT cache,
-        # so the next call will retry the connection.
+        # DB unavailable — return empty list but do NOT cache it as prices: a failed
+        # load is not a successful one. Only the time of the failure is kept, so the
+        # connection is retried (and this warning logged) once per retry window.
+        _load_failed_at = time.monotonic()
         logger.warning(
-            "Failed to load model prices from DB — costs will be None until DB is available. Error: %s",
+            "Failed to load model prices from DB — costs will be None until DB is available. "
+            "Next attempt no sooner than %gs from now. Error: %s",
+            settings.pricing_load_retry_seconds,
             exc,
         )
         return []
@@ -73,6 +97,7 @@ def _load_cache() -> list[dict]:
 
     models = list(by_model.values())
     _cache = models
+    _load_failed_at = None
     return _cache
 
 
