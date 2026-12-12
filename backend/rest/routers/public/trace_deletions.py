@@ -47,9 +47,11 @@ themselves stay, with their text blanked.
 Nothing is deleted until the traces have had nothing written to them for 6 hours and no
 detector or RCA work on them is pending. Usage that was already counted stays counted by
 the hour: a period that starts and ends on the hour, after the last write to these traces,
-reads the same as before, and any other period can read lower afterwards. Two rare cases
-can read higher: data sent for these traces after deletion starts, and a trace id that
-another project in the workspace also stores.
+reads the same as before, and any other period can read lower afterwards. So can a period
+that includes an RCA run or follow-up turn on these traces after deletion starts: its agent
+trace can be deleted without keeping its usage. Two rare cases can read higher: data sent
+for these traces after deletion starts, and a trace id that another project in the
+workspace also stores.
 
 The request leaves this data in place:
 
