@@ -62,6 +62,10 @@ export interface RunStreamResult {
 /** Sessions with a run in flight — one prompt per session at a time. */
 const activeRuns = new Set<string>();
 
+export function hasActiveRun(sessionId: string): boolean {
+  return activeRuns.has(sessionId);
+}
+
 /**
  * Claim a session for a run; false when one is already in flight. The route
  * claims BEFORE persisting the user row or touching the cached agent, and

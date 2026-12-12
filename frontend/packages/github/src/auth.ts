@@ -8,24 +8,34 @@ function normalizeInstallationId(installationId: string): string {
   return normalized;
 }
 
+export type InstallationTokenPermissions = Record<string, string>;
+
 export async function getInstallationToken(
   installationId: string,
   appId: string,
   privateKey: string,
+  permissions?: InstallationTokenPermissions,
 ): Promise<{ token: string; expires_at: string }> {
   const safeInstallationId = normalizeInstallationId(installationId);
   const jwtToken = generateJWT(appId, privateKey.replace(/\\n/g, "\n"));
 
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${jwtToken}`,
+    Accept: "application/vnd.github.v3+json",
+    "User-Agent": "TraceRoot",
+  };
+  const init: RequestInit = {
+    method: "POST",
+    headers,
+  };
+  if (permissions) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify({ permissions });
+  }
+
   const res = await fetch(
     `https://api.github.com/app/installations/${safeInstallationId}/access_tokens`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${jwtToken}`,
-        Accept: "application/vnd.github.v3+json",
-        "User-Agent": "TraceRoot",
-      },
-    },
+    init,
   );
 
   if (!res.ok) {

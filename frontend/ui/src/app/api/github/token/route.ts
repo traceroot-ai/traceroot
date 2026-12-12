@@ -18,10 +18,18 @@ import { getInstallationToken } from "@traceroot/github";
 async function handleGET(request: NextRequest) {
   try {
     let workspaceId: string | undefined;
+    let readOnly = false;
 
     const internalWorkspaceId = request.headers.get("x-workspace-id");
     if (internalWorkspaceId && verifyInternalSecret(request)) {
       workspaceId = internalWorkspaceId;
+      const readOnlyParam = request.nextUrl.searchParams.get("readOnly");
+      const readOnlyHeader = request.headers.get("x-read-only");
+      readOnly =
+        readOnlyParam === "true" ||
+        readOnlyParam === "1" ||
+        readOnlyHeader === "true" ||
+        readOnlyHeader === "1";
     } else {
       const authResult = await requireAuth();
       if (authResult.error) return authResult.error;
@@ -76,6 +84,7 @@ async function handleGET(request: NextRequest) {
       chosen.installationId,
       env.GITHUB_APP_ID,
       env.GITHUB_APP_PRIVATE_KEY,
+      ...(readOnly ? [{ contents: "read", metadata: "read" }] : []),
     );
 
     return NextResponse.json({

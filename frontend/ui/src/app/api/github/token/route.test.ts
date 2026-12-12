@@ -53,6 +53,8 @@ interface RequestInit {
   internalSecret?: boolean;
   workspaceIdQuery?: string | null;
   repo?: string | null;
+  readOnlyQuery?: string | null;
+  readOnlyHeader?: string | null;
 }
 
 function makeRequest({
@@ -60,14 +62,18 @@ function makeRequest({
   internalSecret = false,
   workspaceIdQuery = null,
   repo = null,
+  readOnlyQuery = null,
+  readOnlyHeader = null,
 }: RequestInit = {}) {
   const headers: Record<string, string> = {};
   if (workspaceIdHeader) headers["x-workspace-id"] = workspaceIdHeader;
   if (internalSecret) headers["X-Internal-Secret"] = "test-secret";
+  if (readOnlyHeader) headers["x-read-only"] = readOnlyHeader;
 
   const params = new URLSearchParams();
   if (workspaceIdQuery) params.set("workspaceId", workspaceIdQuery);
   if (repo) params.set("repo", repo);
+  if (readOnlyQuery) params.set("readOnly", readOnlyQuery);
 
   return {
     headers: { get: (k: string) => headers[k] ?? null },
@@ -98,13 +104,61 @@ describe("GET /api/github/token", () => {
       expect(findManyMock).not.toHaveBeenCalled();
       expect(getInstallationTokenMock).not.toHaveBeenCalled();
     });
-    it("uses internal path when x-workspace-id header + valid secret", async () => {
+    it("uses internal path when x-workspace-id header + valid secret without permissions override", async () => {
       verifyInternalSecretMock.mockReturnValue(true);
       findManyMock.mockResolvedValue([{ installationId: "1", accountLogin: "acme" }]);
       const res = await GET(makeRequest({ workspaceIdHeader: "ws_1", internalSecret: true }));
       expect(res.status).toBe(200);
       expect(requireAuthMock).not.toHaveBeenCalled();
       expect(findManyMock).toHaveBeenCalledWith({ where: { workspaceId: "ws_1" } });
+      expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key");
+    });
+
+    it.each([
+      { label: "readOnly=true query param", readOnlyQuery: "true" },
+      { label: "readOnly=1 query param", readOnlyQuery: "1" },
+      { label: "x-read-only=true header", readOnlyHeader: "true" },
+    ])(
+      "internal path passes read-only permissions when $label is set",
+      async ({ readOnlyQuery, readOnlyHeader }) => {
+        verifyInternalSecretMock.mockReturnValue(true);
+        findManyMock.mockResolvedValue([{ installationId: "1", accountLogin: "acme" }]);
+        const res = await GET(
+          makeRequest({
+            workspaceIdHeader: "ws_1",
+            internalSecret: true,
+            repo: "acme/repo",
+            readOnlyQuery,
+            readOnlyHeader,
+          }),
+        );
+        expect(res.status).toBe(200);
+        expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+          contents: "read",
+          metadata: "read",
+        });
+      },
+    );
+
+    it("ignores read-only flag on non-internal path and still enforces MEMBER role", async () => {
+      verifyInternalSecretMock.mockReturnValue(false);
+      requireAuthMock.mockResolvedValue({ user: { id: "u_1" } });
+      requireMembershipMock.mockResolvedValue({
+        membership: { workspaceId: "ws_1", role: "MEMBER" },
+      });
+      findManyMock.mockResolvedValue([{ installationId: "1", accountLogin: "acme" }]);
+      const res = await GET(
+        makeRequest({
+          workspaceIdHeader: "ws_1",
+          workspaceIdQuery: "ws_1",
+          readOnlyQuery: "true",
+          readOnlyHeader: "true",
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(requireMembershipMock).toHaveBeenCalledWith("u_1", "ws_1", "MEMBER");
+      expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key");
+      expect(getInstallationTokenMock.mock.calls[0]).toHaveLength(3);
     });
 
     it("falls through to session auth when internal secret is missing/invalid", async () => {

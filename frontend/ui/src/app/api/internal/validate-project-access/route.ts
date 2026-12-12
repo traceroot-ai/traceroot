@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { auth } from "@/lib/auth";
+import { isDemoViewer } from "@/lib/demo-workspace";
 import { impersonationContext } from "@/lib/support/session";
 
 const validateAccessSchema = z.object({
@@ -87,6 +88,7 @@ export async function POST(request: NextRequest) {
     hasAccess: true,
     userId,
     role: membership.role,
+    isDemoViewer: isDemoViewer(project.workspaceId, membership.role),
     workspaceId: project.workspaceId,
     billingPlan: project.workspace?.billingPlan || PlanType.FREE,
   });
