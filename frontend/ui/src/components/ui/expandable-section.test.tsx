@@ -31,9 +31,10 @@ describe("ExpandableSection", () => {
         <p>body</p>
       </ExpandableSection>,
     );
-    const header = screen.getByRole("button");
+    const header = screen.getByRole("button", { name: "Input", expanded: true });
     fireEvent.click(header);
     expect(screen.queryByText("body")).toBeNull();
+    expect(header.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(header);
     expect(screen.getByText("body")).toBeTruthy();
   });
@@ -44,7 +45,7 @@ describe("ExpandableSection", () => {
         <p>body</p>
       </ExpandableSection>,
     );
-    expect(screen.queryByTitle("Copy")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy Input" })).toBeNull();
   });
 
   it("copies without collapsing the section", () => {
@@ -54,9 +55,16 @@ describe("ExpandableSection", () => {
         <p>body</p>
       </ExpandableSection>,
     );
-    fireEvent.click(screen.getByTitle("Copy"));
+    const copy = screen.getByRole<HTMLButtonElement>("button", { name: "Copy Input" });
+    const header = screen.getByRole("button", { name: "Input", expanded: true });
+    expect(header.contains(copy)).toBe(false);
+    expect(copy.tagName).toBe("BUTTON");
+    expect(copy.tabIndex).toBe(0);
+    copy.focus();
+    expect(document.activeElement).toBe(copy);
+    fireEvent.click(copy);
     expect(onCopy).toHaveBeenCalledTimes(1);
-    // The click is stopped before it reaches the header button.
+    expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("body")).toBeTruthy();
   });
 
@@ -66,15 +74,15 @@ describe("ExpandableSection", () => {
       <ExpandableSection
         title="Input"
         headerAction={
-          <span role="presentation" onClick={onAction}>
+          <button type="button" onClick={onAction}>
             Pretty
-          </span>
+          </button>
         }
       >
         <p>body</p>
       </ExpandableSection>,
     );
-    fireEvent.click(screen.getByText("Pretty"));
+    fireEvent.click(screen.getByRole("button", { name: "Pretty" }));
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(screen.getByText("body")).toBeTruthy();
   });
