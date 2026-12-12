@@ -87,9 +87,9 @@ export async function createRepairAttempt(
     initiatorUserId: string;
     request: unknown;
     /**
-     * When the trace being repaired started, as trace retention ages it (ClickHouse
-     * `traces.trace_start_time`). Determined by the server, never by the request:
-     * the attempt's evidence expires with that trace.
+     * When the trace being repaired started: its root span's start, else the
+     * earliest span stored when the attempt starts. Determined by the server, never
+     * by the request: the attempt's evidence ages from it under the trace TTL.
      */
     sourceTraceStartTime: Date;
     now?: Date;
