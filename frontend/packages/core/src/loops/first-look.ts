@@ -19,7 +19,7 @@ export function isFirstLookLoop(createdBy: string | null): boolean {
 }
 
 export const FIRST_LOOK_NOTICE =
-  "TraceRoot set up this loop for you. Its first run doesn't count toward your plan's loop runs.";
+  "TraceRoot set up this loop for you. Its First look runs don't count toward your plan's loop runs.";
 
 export interface FirstLookStats {
   traces: number;
