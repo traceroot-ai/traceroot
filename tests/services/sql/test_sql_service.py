@@ -211,6 +211,9 @@ class TestErrorClassification:
             (241, "memory"),
             (396, "maximum size"),
             (47, "column"),
+            (215, "GROUP BY"),
+            (184, "aggregate function"),
+            (42, "number of arguments"),
         ],
     )
     def test_known_codes_become_the_caller_s_problem(
