@@ -11,7 +11,7 @@ traceroot: the open-source platform that continuously improves your ai agents.
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
-  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#badges)
+  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#badge)
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
@@ -230,8 +230,9 @@ Special thanks to [pi-mono](https://github.com/badlogic/pi-mono), which powers o
 **Support** 💬: If you need any type of support, we're typically most responsive on our [Discord channel](https://discord.gg/TM2m3CtKuC), but feel free to email us `founders@traceroot.ai` too!
 
 <a id="readme-badge"></a>
+<a id="badges"></a>
 
-## Badges
+## Badge
 
 To add the badge to your project’s README, copy the Markdown or HTML below.
 
