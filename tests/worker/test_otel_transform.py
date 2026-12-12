@@ -332,6 +332,50 @@ class TestTransformOtelToClickhouse:
 
         assert traces[0]["user_id"] == "child-user"
 
+    @pytest.mark.parametrize(
+        ("root_attributes", "child_attributes", "expected_session"),
+        [
+            ([], [("gen_ai.conversation.id", "child")], "child"),
+            (
+                [("gen_ai.conversation.id", "root")],
+                [("gen_ai.conversation.id", "child")],
+                "root",
+            ),
+            (
+                [("gen_ai.conversation.id", "root")],
+                [("traceroot.trace.session_id", "sdk-session")],
+                "sdk-session",
+            ),
+            (
+                [("session.id", "otel-session"), ("gen_ai.conversation.id", "root")],
+                [("gen_ai.conversation.id", "child")],
+                "otel-session",
+            ),
+            ([("gen_ai.conversation.id", "")], [], None),
+            ([("gen_ai.conversation.id", 42)], [], None),
+        ],
+    )
+    @pytest.mark.parametrize("root_first", [True, False])
+    def test_genai_conversation_id_fallback(
+        self, root_attributes, child_attributes, expected_session, root_first
+    ):
+        trace_id = "aa" * 16
+        root_id = "bb" * 8
+        root = make_span(
+            trace_id, root_id, attributes=[make_attr(*attr) for attr in root_attributes]
+        )
+        child = make_span(
+            trace_id,
+            "cc" * 8,
+            parent_span_id_hex=root_id,
+            attributes=[make_attr(*attr) for attr in child_attributes],
+        )
+        payload = make_otel_payload([root, child] if root_first else [child, root])
+
+        traces, _ = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert traces[0]["session_id"] == expected_session
+
     def test_git_metadata_from_child_before_root_arrives(self):
         """Repo/ref should be available during live streaming, not only at trace end."""
         trace_hex = "aa" * 16

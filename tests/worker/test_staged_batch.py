@@ -173,6 +173,32 @@ class TestFormatsAreEquivalent:
             got = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}{suffix}"), "proj-1")
             assert got == expected, suffix
 
+    def test_native_genai_turns_share_a_session(self):
+        request = ExportTraceServiceRequest()
+        scope = request.resource_spans.add().scope_spans.add()
+        scope.scope.name = "gemini-cli"
+        for turn in (1, 2):
+            span = scope.spans.add(
+                trace_id=bytes([turn]) * 16,
+                span_id=bytes([turn]) * 8,
+                name="user_prompt",
+                start_time_unix_nano=1_761_739_200_000_000_000 + turn * 10_000_000_000,
+                end_time_unix_nano=1_761_739_205_000_000_000 + turn * 10_000_000_000,
+            )
+            span.attributes.extend(
+                [
+                    _kv("gen_ai.operation.name", string_value="user_prompt"),
+                    _kv("gen_ai.conversation.id", string_value="gemini-session-1"),
+                ]
+            )
+
+        key = f"{KEY}.pb"
+        s3 = FakeS3({key: request.SerializeToString()})
+        traces, _ = transform_otel_to_clickhouse(load_staged_batch(s3, key), "proj-1")
+
+        assert len({trace["trace_id"] for trace in traces}) == 2
+        assert {trace["session_id"] for trace in traces} == {"gemini-session-1"}
+
     def test_json_keys_still_read_as_json(self):
         s3 = staged_three_ways(make_request())
         load_staged_batch(s3, f"{KEY}.json")
