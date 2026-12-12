@@ -7,6 +7,7 @@ import { Loader2, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
+import { formatCaseCost } from "./cost-format";
 import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useSeedTraceIO } from "@/features/offline-eval/components";
@@ -501,7 +502,7 @@ function ResultsSection({
                     {fmtDurationMs(result.durationMs)}
                   </Td>
                   <Td className="whitespace-nowrap text-right text-[12px] tabular-nums text-muted-foreground">
-                    {result.cost === null ? "—" : `$${result.cost.toFixed(4)}`}
+                    {result.cost === null ? "—" : formatCaseCost(result.cost)}
                   </Td>
                 </TR>
               ))
