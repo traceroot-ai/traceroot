@@ -135,6 +135,9 @@ export function formatRelativeTime(date: string | Date | null | undefined): stri
 
   const now = new Date();
   const then = parseAsUTC(date);
+  // An unparseable timestamp gives an Invalid Date. Every difference below would be NaN,
+  // every comparison false, and the fallback would print the literal "Invalid Date".
+  if (Number.isNaN(then.getTime())) return "-";
   const diffMs = now.getTime() - then.getTime();
   const diffSeconds = Math.floor(diffMs / 1000);
   const diffMinutes = Math.floor(diffSeconds / 60);
