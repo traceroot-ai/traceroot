@@ -271,6 +271,43 @@ class TestTransformOtelToClickhouse:
         assert len(spans) == 2
         assert traces[0]["name"] == "root"
 
+    @pytest.mark.parametrize("outer_first", [False, True])
+    def test_placeholder_uses_earliest_child_start(self, outer_first):
+        # The inner call ends first. Using its start would put the outer call
+        # outside the trace reader's one-hour lookback while the root is pending.
+        trace_id = "aa" * 16
+        start = 1_705_320_000_000_000_000
+        minute = 60_000_000_000
+        outer = make_span(
+            trace_id,
+            "bb" * 8,
+            parent_span_id_hex="cc" * 8,
+            start_nanos=start,
+            end_nanos=start + 92 * minute,
+        )
+        inner = make_span(
+            trace_id,
+            "dd" * 8,
+            parent_span_id_hex="bb" * 8,
+            start_nanos=start + 90 * minute,
+            end_nanos=start + 91 * minute,
+        )
+        payload = make_otel_payload([outer, inner] if outer_first else [inner, outer])
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert len(spans) == 2
+        assert traces[0]["trace_start_time"] == nanos_to_datetime(outer["startTimeUnixNano"])
+
+    @pytest.mark.parametrize("root_first", [False, True])
+    def test_root_start_wins_even_when_child_clock_is_behind(self, root_first):
+        trace_id = "aa" * 16
+        root = make_span(trace_id, "bb" * 8, start_nanos=1_705_320_000_500_000_000)
+        child = make_span(trace_id, "cc" * 8, parent_span_id_hex="bb" * 8)
+        payload = make_otel_payload([root, child] if root_first else [child, root])
+        traces, _ = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert traces[0]["trace_start_time"] == nanos_to_datetime(root["startTimeUnixNano"])
+
     def test_root_span_input_output_propagates_to_trace(self):
         trace_hex = "aa" * 16
         span_hex = "bb" * 8

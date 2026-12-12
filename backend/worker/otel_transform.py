@@ -777,6 +777,7 @@ def transform_otel_to_clickhouse(
     """
     traces: dict[str, dict] = {}  # trace_id -> trace record
     spans: list[dict] = []
+    traces_with_root: set[str] = set()
 
     # Track user_id/session_id per trace, collected from ANY span
     # Priority: root span values > first child span values
@@ -1417,6 +1418,7 @@ def transform_otel_to_clickhouse(
 
                 if not parent_span_id:
                     # Root span arrived — upgrade to full trace with rich metadata
+                    traces_with_root.add(trace_id)
                     traces[trace_id].update(
                         {
                             "trace_start_time": start_time,
@@ -1455,6 +1457,11 @@ def transform_otel_to_clickhouse(
                             if not isinstance(span_output, str)
                             else span_output
                         )
+                elif trace_id not in traces_with_root:
+                    # Spans export when they end, not when they start. Until the root
+                    # arrives, use the earliest start observed for this trace in the batch.
+                    trace = traces[trace_id]
+                    trace["trace_start_time"] = min(trace["trace_start_time"], start_time)
 
     # Correct eager trace names: the first span processed may not be the shallowest.
     # Apply the best candidate (shortest ids_path) found across all spans in this batch.
