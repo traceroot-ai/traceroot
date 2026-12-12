@@ -30,7 +30,7 @@ export interface NewLoop {
   source: "system" | "byok" | null;
   /** The first run is scheduled after this instant. */
   now: Date;
-  /** "active" when unset. A paused Loop keeps its nextRunAt; resume recomputes it, as pause does. */
+  /** "active" when unset. A paused Loop keeps its nextRunAt; resume recomputes it. */
   status?: "active" | "paused";
 }
 
