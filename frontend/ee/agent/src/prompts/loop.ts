@@ -118,7 +118,7 @@ ${escapeTag(ctx.instructions, INSTRUCTIONS_TAG)}
 - Project ID: ${ctx.projectId}
 - Loop: ${JSON.stringify(ctx.loopName)}
 - Run: #${ctx.run.seq} of this loop, ${ctx.run.trigger === "manual" ? "started by hand (Run now)" : "started by its schedule"}. When a memory note or the summary names a run, this one is #${ctx.run.seq}.
-- Window: the last ${ctx.lookbackHours} hours, ${describeLoopWindow(ctx.window)}: from ${ctx.window.start_after} (included) to ${ctx.window.end_before} (not included). list_traces, list_sessions and get_session read only this window. run_sql reads from its start on, with no end bound: put the end in a query that must stay inside the window. get_trace reads a trace by id and says whether it started inside the window; one outside cannot be cited.
+- Window: the last ${ctx.lookbackHours} hours, ${describeLoopWindow(ctx.window)}: from ${ctx.window.start_after} (included) to ${ctx.window.end_before} (not included). list_traces, list_sessions and get_session read only this window. Pass them start_after and end_before to read part of it, such as one week against the week before. run_sql reads from its start on, with no end bound: put the end in a query that must stay inside the window. get_trace reads a trace by id and says whether it started inside the window; one outside cannot be cited.
 - Limits: ${ctx.limits.toolCalls} tool calls, ${ctx.limits.traceReads} trace reads.
 ${describeExistingSignals(ctx.existingSignals)}
 - New finding keys allowed this run: ${ctx.maxNewFindingKeys}.

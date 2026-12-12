@@ -62,6 +62,7 @@ describe("getLoopSystemPrompt", () => {
         "from 2026-11-17T22:00:00.000Z (included) to 2026-11-18T22:00:00.000Z (not included).",
     );
     expect(prompt).toContain("list_traces, list_sessions and get_session read only this window.");
+    expect(prompt).toContain("Pass them start_after and end_before to read part of it");
     expect(prompt).toContain("run_sql reads from its start on, with no end bound");
     expect(prompt).toContain("Compare full dates and times, never the time of day alone");
   });

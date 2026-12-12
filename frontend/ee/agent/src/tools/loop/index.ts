@@ -10,7 +10,12 @@ import {
   formatTraceList,
   type TimeText,
 } from "../formatters.js";
-import { describeLoopWindow, lookbackWindow, type LookbackWindow } from "../query-window.js";
+import {
+  describeLoopWindow,
+  lookbackWindow,
+  narrowWindow,
+  type LookbackWindow,
+} from "../query-window.js";
 import { backendClient, createRegistryBinder, replaceOnce } from "../registry-tools.js";
 import {
   BLOCKED_CALLS_BEFORE_STOP,
@@ -119,6 +124,24 @@ function asUntrusted(tool: AgentTool<any>): AgentTool<any> {
   };
 }
 
+/** Keep a list read inside the run's window: its own bounds may narrow the window, never widen it. */
+function withinWindow(tool: AgentTool<any>, window: LookbackWindow): AgentTool<any> {
+  return {
+    ...tool,
+    execute: async (id, params, ...rest) => {
+      const args = (params ?? {}) as Record<string, unknown>;
+      const bounds = narrowWindow(args, window);
+      if (bounds === null) {
+        return text(
+          "Not read: start_after and end_before must be ISO 8601 times, start first, that " +
+            `overlap this run's window ${describeLoopWindow(window)}.`,
+        );
+      }
+      return tool.execute(id, { ...args, ...bounds }, ...rest);
+    },
+  };
+}
+
 export function loopWindow(params: Pick<LoopToolsParams, "lookbackHours" | "now">): LookbackWindow {
   return lookbackWindow(params.lookbackHours, params.now, LOOP_LIMITS.maxLookbackHours);
 }
@@ -180,11 +203,8 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   const window = loopWindow(params);
   const windowNote =
     ` Reads only this run's window ${describeLoopWindow(window)}: every trace it returns ` +
-    "started inside it. Times are UTC.";
-  const windowed = {
-    pinned: { ...window },
-    describe: (registryText: string) => `${registryText}${windowNote}`,
-  };
+    "started inside it. Pass start_after and end_before to read part of it, such as one week " +
+    "against the week before; a bound outside the window is cut to it. Times are UTC.";
   const describeSql = (registryText: string) =>
     replaceOnce(
       registryText,
@@ -192,10 +212,17 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
       ` Returns at most ${SQL_MAX_ROWS} rows and says when more matched, so count and group in ` +
         `the query. Reads only rows from this run's window start (${window.start_after}) on; ` +
         "there is no end bound, so results may include traces that arrived after the run " +
-        `started (${window.end_before}). Times are UTC.`,
+        `started (${window.end_before}). spans are bounded by their own start, so a trace that ` +
+        "began before the window can still appear through its later spans: join traces to count " +
+        "only traces that started inside it. Times are UTC.",
     );
   const http = backendClient(params.userId);
   const bind = createRegistryBinder(params.projectId, params.userId);
+  const bindInWindow = (name: string, formatResult: (data: unknown) => string) =>
+    withinWindow(
+      bind(name, formatResult, { describe: (registryText) => `${registryText}${windowNote}` }),
+      window,
+    );
 
   // A finding may cite only the traces this run opened with get_trace inside its window. A
   // session read shows each trace as one line, not its spans, so it does not make them citable.
@@ -203,14 +230,9 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
   const reads = [
-    // The window is pinned, so list_traces' own time-filter advice is dropped.
-    bind("list_traces", (data) => formatTraceList(data, time), {
-      ...windowed,
-      describe: (registryText: string) =>
-        `${replaceOnce(registryText, "Filter by time range, ", "Filter by ")}${windowNote}`,
-    }),
-    bind("list_sessions", (data) => formatSessionList(data, time), windowed),
-    bind("get_session", (data) => formatSessionDetail(data, time), windowed),
+    bindInWindow("list_traces", (data) => formatTraceList(data, time)),
+    bindInWindow("list_sessions", (data) => formatSessionList(data, time)),
+    bindInWindow("get_session", (data) => formatSessionDetail(data, time)),
     bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {
       defaults: traceFields,
       describe: describeTraceFields,

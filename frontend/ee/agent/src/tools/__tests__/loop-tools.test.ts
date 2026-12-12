@@ -90,19 +90,53 @@ describe("createLoopTools", () => {
     expect(text.match(/<\/untrusted_data>/g)).toHaveLength(1);
   });
 
-  it("pins the list reads to the window, hidden from the model, and caps the lookback at 720 hours", async () => {
+  it("lets a list read narrow the window but never widen it, and caps the lookback at 720 hours", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
     vi.stubGlobal("fetch", fetchImpl);
     const { tool } = build({ lookbackHours: 10_000 });
-    for (const name of ["list_traces", "list_sessions", "get_session"]) {
-      expect(tool(name).parameters.properties).not.toHaveProperty("start_after");
-      expect(tool(name).parameters.properties).not.toHaveProperty("end_before");
-      expect(tool(name).description).not.toMatch(/time range|leave start_after/i);
+    const start = "2026-10-19T12:00:00.000Z";
+    const end = NOW.toISOString();
+    for (const [args, expected] of [
+      [{}, [start, end]],
+      [
+        { start_after: "2026-11-04T12:00:00Z", end_before: "2026-11-11T12:00:00Z" },
+        ["2026-11-04T12:00:00.000Z", "2026-11-11T12:00:00.000Z"],
+      ],
+      // No zone means UTC, as the backend reads it.
+      [{ start_after: "2026-11-18T00:00:00" }, ["2026-11-18T00:00:00.000Z", end]],
+      [{ start_after: "2020-01-01T00:00:00Z", end_before: "2030-01-01T00:00:00Z" }, [start, end]],
+    ] as const) {
+      for (const name of ["list_traces", "list_sessions", "get_session"]) {
+        fetchImpl.mockClear();
+        await tool(name).execute("tc", { label: "x", session_id: "s1", ...args });
+        const { searchParams } = new URL(String((fetchImpl.mock.calls[0] as unknown[])[0]));
+        expect([searchParams.get("start_after"), searchParams.get("end_before")]).toEqual(expected);
+      }
     }
-    await tool("list_sessions").execute("tc", { label: "x", start_after: "2026-11-18T00:00:00Z" });
-    const url = new URL(String((fetchImpl.mock.calls[0] as unknown[])[0]));
-    expect(url.searchParams.get("start_after")).toBe("2026-10-19T12:00:00.000Z");
-    expect(url.searchParams.get("end_before")).toBe(NOW.toISOString());
+  });
+
+  it("offers the list reads' bounds to the model and says they stay inside the window", () => {
+    const { tool } = build();
+    for (const name of ["list_traces", "list_sessions", "get_session"]) {
+      expect(tool(name).parameters.properties).toHaveProperty("start_after");
+      expect(tool(name).parameters.properties).toHaveProperty("end_before");
+      expect(tool(name).description).toContain("a bound outside the window is cut to it");
+    }
+  });
+
+  it.each([
+    ["before the window", { end_before: "2026-11-01T00:00:00Z" }],
+    ["after the window", { start_after: "2026-12-01T00:00:00Z" }],
+    ["not a time", { start_after: "last week" }],
+  ])("refuses a list read whose bounds are %s, rather than answer no traces", async (_, args) => {
+    const fetchImpl = vi.fn();
+    vi.stubGlobal("fetch", fetchImpl);
+    const result = await build()
+      .tool("list_traces")
+      .execute("tc", { label: "x", ...args });
+    expect(textOf(result)).toContain("Not read:");
+    expect(textOf(result)).toContain("[2026-11-16T12:00:00.000Z, 2026-11-18T12:00:00.000Z) UTC");
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("reads one trace through the internal project route", async () => {

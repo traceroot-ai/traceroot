@@ -26,6 +26,7 @@ describe("Loop SQL and span reads", () => {
     expect(sql.parameters.properties).not.toHaveProperty("max_rows");
     expect(sql.description).toContain("from this run's window start (2026-11-16T12:00:00.000Z) on");
     expect(sql.description).toContain("may include traces that arrived after the run started");
+    expect(sql.description).toContain("join traces to count only traces that started inside it");
     const result = await sql.execute("tc", {
       label: "x",
       query: "SELECT count() AS n FROM traces",
@@ -87,6 +88,33 @@ describe("Loop SQL and span reads", () => {
     expect(read).toContain("output:\ndone");
     expect(read).toContain("metadata: (none)");
     expect(read).toMatch(new RegExp(`^<${UNTRUSTED_TAG} label="loop_read_span result">`));
+  });
+
+  it("loop_read_span reads on from an offset, never starting inside a surrogate pair", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith("/io")
+          ? new Response(
+              JSON.stringify({
+                span_id: "s1",
+                trace_id: "t1",
+                input: `${"i".repeat(7999)}😀the failing message`,
+                output: "done",
+                metadata: null,
+              }),
+            )
+          : new Response(JSON.stringify({ trace_id: "t1", spans: [] })),
+      ),
+    );
+    const { tool } = build();
+    await tool("get_trace").execute("tc", { label: "x", trace_id: "t1" });
+    const read = textOf(
+      await tool("loop_read_span").execute("tc", { trace_id: "t1", span_id: "s1", offset: 8000 }),
+    );
+    expect(read).toContain("input (from character 7999):\n😀the failing message");
+    expect(read).toContain("output: (none past character 8000; 4 in all)");
+    expect(read).toContain("metadata: (none)");
   });
 
   it("reads a trace outside the window without making it citable or readable by span", async () => {

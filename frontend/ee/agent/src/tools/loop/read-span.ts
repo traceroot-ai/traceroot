@@ -9,6 +9,14 @@ export const READ_SPAN_TOOL = "loop_read_span";
 const readSpanSchema = Type.Object({
   trace_id: Type.String({ description: "A trace you opened this run with get_trace." }),
   span_id: Type.String({ description: "A span_id from that trace's get_trace result." }),
+  offset: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      description:
+        "Characters to skip in each text, to read on past a cut. An LLM input usually ends with " +
+        "its newest message. Leave out to read from the start.",
+    }),
+  ),
 });
 
 function text(value: string): AgentToolResult<undefined> {
@@ -26,7 +34,7 @@ export function createReadSpanTool(
     label: "Read span",
     description:
       "Read one span's full input, output and metadata, each cut at " +
-      `${SPAN_READ_CHARS.toLocaleString("en-US")} characters, when get_trace cut the text you need. ` +
+      `${SPAN_READ_CHARS.toLocaleString("en-US")} characters, when get_trace cut the text you need; pass offset to read on past the cut. ` +
       "Only for a trace you opened this run with get_trace that started inside this run's window.",
     parameters: readSpanSchema,
     execute: async (_id, args: Static<typeof readSpanSchema>, signal) => {
@@ -43,7 +51,7 @@ export function createReadSpanTool(
         `/api/v1/projects/${encodeURIComponent(projectId)}/traces/` +
         `${encodeURIComponent(traceId)}/spans/${encodeURIComponent(spanId)}/io`;
       try {
-        return text(formatSpanIo(await http.request("get", path, { signal })));
+        return text(formatSpanIo(await http.request("get", path, { signal }), args.offset ?? 0));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return text(`Error calling ${READ_SPAN_TOOL}: ${message}`);
@@ -55,13 +63,20 @@ export function createReadSpanTool(
 /** Characters kept of a span's input, output and metadata in loop_read_span. */
 const SPAN_READ_CHARS = 8_000;
 
-/** loop_read_span: one span's full texts, each clipped. */
-function formatSpanIo(data: unknown): string {
+/** loop_read_span: one span's texts from `offset` on, each clipped. */
+function formatSpanIo(data: unknown, offset: number): string {
   const body = (data ?? {}) as Record<string, unknown>;
   const field = (name: string) => {
     const value = body[name];
     if (value === null || value === undefined || value === "") return `${name}: (none)`;
-    return `${name}:\n${clip(typeof value === "string" ? value : JSON.stringify(value), SPAN_READ_CHARS)}`;
+    const full = typeof value === "string" ? value : JSON.stringify(value);
+    if (offset === 0) return `${name}:\n${clip(full, SPAN_READ_CHARS)}`;
+    if (offset >= full.length) {
+      return `${name}: (none past character ${offset}; ${full.length} in all)`;
+    }
+    // Step back off the second half of a surrogate pair, as clip does at the other end.
+    const from = /[\uDC00-\uDFFF]/.test(full[offset]) ? offset - 1 : offset;
+    return `${name} (from character ${from}):\n${clip(full.slice(from), SPAN_READ_CHARS)}`;
   };
   return [
     `Span ${body.span_id ?? "?"} of trace ${body.trace_id ?? "?"}`,
