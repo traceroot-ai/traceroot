@@ -1,4 +1,4 @@
-"""The ingest route answers 503 when the processing task cannot be queued."""
+"""A MinIO-stored batch remains accepted when the fast-path queue is unavailable."""
 
 import logging
 from unittest.mock import MagicMock
@@ -27,32 +27,32 @@ def ingest(monkeypatch):
     monkeypatch.setattr("rest.routers.public.traces.get_s3_service", lambda: s3)
     task = MagicMock()
     monkeypatch.setattr("rest.routers.public.traces.process_s3_traces", task)
+    monkeypatch.setattr("rest.routers.public.traces.get_ingest_queue_depth", lambda: 0)
     return TestClient(app), s3, task
 
 
 class TestEnqueueFailure:
-    def test_enqueue_failure_is_503_with_retry_after(self, ingest):
+    def test_enqueue_failure_is_accepted_for_sweeper_recovery(self, ingest):
         client, _, task = ingest
         task.delay.side_effect = Exception("Redis down")
 
         response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
 
-        assert response.status_code == 503
-        assert response.headers["Retry-After"] == "5"
-        assert response.json() == {
-            "detail": "Could not queue the batch for processing. Retry shortly."
-        }
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
 
     def test_enqueue_failure_is_logged_with_the_key(self, ingest, caplog):
         client, s3, task = ingest
         task.delay.side_effect = Exception("Redis down")
 
-        with caplog.at_level(logging.ERROR, logger="rest.routers.public.traces"):
+        with caplog.at_level(logging.WARNING, logger="rest.routers.public.traces"):
             client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
 
         staged_key = s3.upload_bytes.call_args[0][0]
-        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-        assert any(staged_key in m and "Redis down" in m for m in errors), errors
+        warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+        assert any(staged_key in m and "Redis down" in m and "sweeper" in m for m in warnings), (
+            warnings
+        )
 
     def test_staged_object_is_left_in_place(self, ingest):
         """The batch was stored before the enqueue failed; nothing deletes it."""
@@ -80,19 +80,43 @@ class TestEnqueueFailure:
         assert kwargs["project_id"] == "test-project"
 
 
-def test_public_schema_documents_the_queueing_503():
-    responses = build_public_schema(app)["paths"]["/api/v1/public/traces"]["post"]["responses"]
-    assert responses["503"]["description"] == (
-        "Authentication service unavailable, or the batch could not be queued"
+def test_queue_at_capacity_returns_retryable_429_without_storing(ingest, monkeypatch):
+    client, s3, task = ingest
+    monkeypatch.setattr("rest.routers.public.traces.get_ingest_queue_depth", lambda: 1_000)
+
+    response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "5"
+    s3.upload_bytes.assert_not_called()
+    task.delay.assert_not_called()
+
+    retry_after = build_public_schema(app)["paths"][INGEST_URL]["post"]["responses"]["429"][
+        "headers"
+    ]["Retry-After"]
+    assert retry_after["schema"] == {"type": "integer"}
+
+
+def test_queue_check_failure_keeps_durable_acceptance(ingest, monkeypatch):
+    client, s3, task = ingest
+    monkeypatch.setattr(
+        "rest.routers.public.traces.get_ingest_queue_depth",
+        MagicMock(side_effect=ConnectionError("Redis down")),
     )
 
+    response = client.post(INGEST_URL, content=b"fake-protobuf", headers=PROTOBUF)
 
-def test_public_schema_documents_retry_after_on_the_ingest_503_only():
+    assert response.status_code == 200
+    s3.upload_bytes.assert_called_once()
+    task.delay.assert_called_once()
+
+
+def test_public_schema_documents_authentication_503():
+    responses = build_public_schema(app)["paths"]["/api/v1/public/traces"]["post"]["responses"]
+    assert responses["503"]["description"] == ("Authentication service unavailable")
+
+
+def test_public_schema_does_not_document_queue_failure_as_ingest_failure():
     paths = build_public_schema(app)["paths"]
-    retry_after = paths["/api/v1/public/traces"]["post"]["responses"]["503"]["headers"][
-        "Retry-After"
-    ]
-    assert retry_after["schema"] == {"type": "integer"}
-    assert "could not be queued" in retry_after["description"]
-    # The authentication 503 every other route shares sends no Retry-After.
-    assert "headers" not in paths["/api/v1/public/traces"]["get"]["responses"]["503"]
+    assert "headers" not in paths["/api/v1/public/traces"]["post"]["responses"]["503"]
+    assert "queued" not in paths["/api/v1/public/traces"]["post"]["responses"]["503"]["description"]

@@ -3,6 +3,7 @@
 import gzip
 import json
 import zlib
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -95,6 +96,7 @@ def ingest(monkeypatch):
     monkeypatch.setattr("rest.routers.public.traces.get_s3_service", lambda: s3)
     task = MagicMock()
     monkeypatch.setattr("rest.routers.public.traces.process_s3_traces", task)
+    monkeypatch.setattr("rest.routers.public.traces.get_ingest_queue_depth", lambda: 0)
     return TestClient(app), s3, task
 
 
@@ -124,7 +126,9 @@ class TestStagesTheOriginalBody:
         key, staged = s3.upload_bytes.call_args.args
         assert key.endswith(".pb.gz")
         assert staged == body
-        assert s3.upload_bytes.call_args.kwargs == {"content_type": "application/x-protobuf"}
+        upload_kwargs = s3.upload_bytes.call_args.kwargs
+        assert upload_kwargs["content_type"] == "application/x-protobuf"
+        assert datetime.fromisoformat(upload_kwargs["metadata"]["received-at"]).tzinfo is not None
         assert response.json() == {"status": "ok", "file_key": key}
         task.delay.assert_called_once()
         assert task.delay.call_args.kwargs["s3_key"] == key

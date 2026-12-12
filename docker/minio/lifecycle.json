@@ -11,6 +11,16 @@
       }
     },
     {
+      "ID": "expire-processed-ingest-batches",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "events/processed/"
+      },
+      "Expiration": {
+        "Days": 1
+      }
+    },
+    {
       "ID": "expire-failed-ingest-batches",
       "Status": "Enabled",
       "Filter": {

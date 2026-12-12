@@ -33,7 +33,7 @@ from rest.routers.public.request_body import read_capped_body
 from rest.services.s3 import get_s3_service
 from shared.bounded_gzip import GzipTooLargeError, iter_gunzip
 from shared.config import settings
-from worker.ingest_tasks import process_s3_traces
+from worker.ingest_tasks import get_ingest_queue_depth, process_s3_traces
 
 __all__ = ["AuthResult", "KeyAuth", "authenticate_api_key", "router"]
 
@@ -45,9 +45,6 @@ router = APIRouter(prefix="/public/traces", tags=["Traces"])
 # Ingest shares the workspace/plan stamping wrapper with the public read routes
 # (defined in deps); the limiter keys ingest by its own bucket via ``key_ingest``.
 IngestAuth = KeyStampedAuth
-
-# How long an exporter should wait before resending a batch that could not be queued.
-_ENQUEUE_RETRY_AFTER_SECONDS = 5
 
 
 def _body_too_large(detail: str) -> HTTPException:
@@ -94,7 +91,22 @@ class IngestResponse(BaseModel):
     file_key: str
 
 
-@router.post("", response_model=IngestResponse, operation_id="ingest_traces")
+@router.post(
+    "",
+    response_model=IngestResponse,
+    operation_id="ingest_traces",
+    responses={
+        429: {
+            "description": "Ingestion queue is at capacity; retry later",
+            "headers": {
+                "Retry-After": {
+                    "description": "Seconds to wait before sending the batch again.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        }
+    },
+)
 @limiter.limit(resolve_limit, key_func=key_ingest)
 async def ingest_traces(
     request: Request,
@@ -105,7 +117,7 @@ async def ingest_traces(
 
     Accepts OTLP protobuf format only (optionally gzip compressed).
     The body is stored in S3 exactly as received and decoded asynchronously,
-    so a 200 means the batch was stored and queued, not that it decoded.
+    so a 200 means the batch was durably stored for asynchronous processing, not that it decoded.
 
     S3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz
     (``.pb`` when the body is not gzip-compressed)
@@ -135,6 +147,20 @@ async def ingest_traces(
         )
 
     project_id = auth.project_id
+
+    # Keep the broker backlog bounded. If Redis is unavailable, preserve the
+    # durable MinIO acceptance path and let the recovery sweeper retry enqueueing.
+    try:
+        queue_depth = get_ingest_queue_depth()
+    except Exception:
+        logger.warning("Could not inspect Celery queue; accepting via durable MinIO", exc_info=True)
+    else:
+        if queue_depth >= settings.ingest.max_queue_depth:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Ingestion queue is at capacity. Retry this batch shortly.",
+                headers={"Retry-After": "5"},
+            )
 
     # Validate Content-Type before reading body
     # Accept exactly 'application/x-protobuf' and variants with parameters
@@ -198,7 +224,12 @@ async def ingest_traces(
     try:
         s3_service = get_s3_service()
         s3_service.ensure_bucket_exists()
-        s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
+        s3_service.upload_bytes(
+            s3_key,
+            body,
+            content_type="application/x-protobuf",
+            metadata={"received-at": received_at.isoformat()},
+        )
         logger.info(f"Stored OTLP batch to {s3_key} for project {project_id}")
     except Exception as e:
         logger.error(f"Failed to upload OTLP batch to S3: {e}")
@@ -207,22 +238,17 @@ async def ingest_traces(
             detail=f"Storage error: {e}",
         ) from e
 
-    # 5. Enqueue Celery task for async processing (S3 reference only, not full payload)
+    # 5. Fast-path enqueue. MinIO is the durable ingest log; the periodic sweeper
+    # recovers old objects if this separate Redis write fails.
     try:
         process_s3_traces.delay(
             s3_key=s3_key, project_id=project_id, received_at=received_at.isoformat()
         )
         logger.info(f"Enqueued Celery task for {s3_key}")
     except Exception as e:
-        # Only a queued task ever reads the staged object, so answering 200 here
-        # would drop the batch. A 503 makes the exporter send it again; the staged
-        # copy is left where it is and never processed.
-        logger.error(f"Failed to enqueue Celery task for {s3_key}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Could not queue the batch for processing. Retry shortly.",
-            headers={"Retry-After": str(_ENQUEUE_RETRY_AFTER_SECONDS)},
-        ) from e
+        logger.warning(
+            "Could not fast-path enqueue %s; MinIO sweeper will recover it: %s", s3_key, e
+        )
 
-    # 6. Return success (async processing happens in background)
+    # 6. Return success once the durable object exists; processing is asynchronous.
     return IngestResponse(status="ok", file_key=s3_key)

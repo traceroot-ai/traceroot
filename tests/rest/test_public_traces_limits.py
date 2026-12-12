@@ -38,15 +38,21 @@ class TestIngestSettings:
         limits = IngestSettings()
         assert limits.max_request_bytes == 16 * MIB
         assert limits.max_unzipped_bytes == 32 * MIB
+        assert limits.max_queue_depth == 1_000
 
     def test_limits_come_from_env(self, monkeypatch):
         monkeypatch.setenv("INGEST_MAX_REQUEST_BYTES", "1234")
         monkeypatch.setenv("INGEST_MAX_UNZIPPED_BYTES", "5678")
+        monkeypatch.setenv("INGEST_MAX_QUEUE_DEPTH", "99")
         limits = IngestSettings()
         assert limits.max_request_bytes == 1234
         assert limits.max_unzipped_bytes == 5678
+        assert limits.max_queue_depth == 99
 
-    @pytest.mark.parametrize("name", ["INGEST_MAX_REQUEST_BYTES", "INGEST_MAX_UNZIPPED_BYTES"])
+    @pytest.mark.parametrize(
+        "name",
+        ["INGEST_MAX_REQUEST_BYTES", "INGEST_MAX_UNZIPPED_BYTES", "INGEST_MAX_QUEUE_DEPTH"],
+    )
     def test_zero_limit_is_refused(self, monkeypatch, name):
         monkeypatch.setenv(name, "0")
         with pytest.raises(ValidationError):

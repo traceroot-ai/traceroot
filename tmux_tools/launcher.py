@@ -594,6 +594,11 @@ def make_driver(autoreload=False):
                 web_urls=[],
             ),
             schema.Service(
+                title="Celery Beat",
+                command=f"{tz_prefix}uv run celery -A worker.celery_app beat --loglevel=info",
+                web_urls=[],
+            ),
+            schema.Service(
                 title="Billing Worker",
                 command="cd frontend/worker && pnpm dev:billing",
                 web_urls=[],
@@ -683,6 +688,11 @@ def make_prod_driver():
             schema.Service(
                 title="Celery Worker",
                 command=f"{PROD_COMPOSE} logs -f --tail=50 worker",
+                web_urls=[],
+            ),
+            schema.Service(
+                title="Celery Beat",
+                command=f"{PROD_COMPOSE} logs -f --tail=50 beat",
                 web_urls=[],
             ),
             schema.Service(

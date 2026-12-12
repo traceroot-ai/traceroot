@@ -3,6 +3,7 @@
 This module defines the async tasks that process trace data from S3 to ClickHouse.
 """
 
+import hashlib
 import json
 import logging
 import threading
@@ -10,12 +11,38 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from rest.sql_utils import to_utc_naive
+from shared.config import settings
 from shared.enums import SpanKind
 from worker.celery_app import app
 from worker.staged_batch import UndecodableBatchError, load_staged_batch
 from worker.trace_activity import schedule_trace_activity_report
 
 logger = logging.getLogger(__name__)
+
+INGEST_RECOVERY_GRACE = timedelta(minutes=5)
+INGEST_RECOVERY_MAX_PAGES = 10
+
+
+def get_ingest_queue_depth() -> int:
+    """Return the number of waiting tasks in Celery's default queue.
+
+    Kombu's Redis transport accounts for its priority queue keys in ``_size``.
+    This intentionally measures waiting tasks only; active and worker-prefetched
+    tasks are outside the broker queue.
+    """
+    queue_name = app.conf.task_default_queue or "celery"
+    # Admission control is advisory. Bound its Redis probe so a broker outage
+    # cannot turn the OTLP API into a slow failure path.
+    with app.connection_for_read(
+        connect_timeout=0.5,
+        transport_options={"socket_connect_timeout": 0.5, "socket_timeout": 0.5},
+    ) as connection:
+        channel = connection.channel()
+        try:
+            return channel._size(queue_name)
+        finally:
+            channel.close()
+
 
 #: Version for a placeholder trace row (a batch without the trace's root span). It
 #: sorts below every receive time, so a root-bearing row replaces it in either order.
@@ -419,6 +446,11 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
     try:
         # 1. Download from S3
         s3_service = get_s3_service()
+        processed_key_for = getattr(type(s3_service), "processed_key_for", None)
+        processed_key = processed_key_for(s3_service, s3_key) if processed_key_for else None
+        if processed_key and s3_service.object_exists(processed_key):
+            logger.info("Ingest object %s was already processed", s3_key)
+            return {"s3_key": s3_key, "project_id": project_id, "already_processed": True}
         otel_data = load_staged_batch(s3_service, s3_key)
         logger.debug(f"Downloaded OTEL data from {s3_key}")
 
@@ -539,6 +571,12 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
         if spans:
             schedule_trace_activity_report(project_id, version)
 
+        # Preserve the source until all processing above has completed. Copy then
+        # delete is retryable: a failed copy leaves the source, while a failed
+        # delete leaves both keys and a retry recognizes the processed copy.
+        if processed_key:
+            s3_service.archive_ingest_object(s3_key)
+
         return {
             "s3_key": s3_key,
             "project_id": project_id,
@@ -549,3 +587,81 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
     except Exception as e:
         logger.error(f"Failed to process {s3_key}: {e}", exc_info=True)
         raise  # Re-raise to trigger Celery retry
+
+
+@app.task(name="worker.ingest_tasks.recover_orphaned_ingest_batches")
+def recover_orphaned_ingest_batches() -> dict:
+    """Re-enqueue old staged objects whose fast-path Celery enqueue was missed.
+
+    MinIO is the durable record for OTLP batches. Successful tasks archive their
+    source objects, so later sweeps stop seeing them. Duplicate enqueue is
+    expected; stable task IDs aid observability but are not broker deduplication.
+    """
+    from rest.services.s3 import get_s3_service
+
+    try:
+        queue_depth = get_ingest_queue_depth()
+    except Exception:
+        logger.warning("Could not inspect Celery queue; deferring ingest recovery", exc_info=True)
+        return {"queued": 0, "skipped": 0, "truncated": False, "backpressured": True}
+
+    available_slots = settings.ingest.max_queue_depth - queue_depth
+    if available_slots <= 0:
+        return {"queued": 0, "skipped": 0, "truncated": False, "backpressured": True}
+
+    service = get_s3_service()
+    cutoff = datetime.now(UTC) - INGEST_RECOVERY_GRACE
+    queued = 0
+    skipped = 0
+    continuation_token = None
+    truncated = False
+    for _ in range(INGEST_RECOVERY_MAX_PAGES):
+        page = service.list_objects_page("events/ingest/", continuation_token)
+        for item in page.get("Contents", []):
+            key = item.get("Key", "")
+            modified = item.get("LastModified")
+            parts = key.split("/")
+            if (
+                not key.startswith("events/ingest/")
+                or len(parts) < 4
+                or not parts[2]
+                or not modified
+            ):
+                skipped += 1
+                continue
+            if modified.tzinfo is None:
+                modified = modified.replace(tzinfo=UTC)
+            if modified >= cutoff:
+                skipped += 1
+                continue
+            if queued >= available_slots:
+                truncated = True
+                break
+            project_id = parts[2]
+            received_at = service.object_metadata(key).get("received-at")
+            task_id = "ingest-recovery-" + hashlib.sha256(key.encode()).hexdigest()
+            try:
+                process_s3_traces.apply_async(
+                    kwargs={"s3_key": key, "project_id": project_id, "received_at": received_at},
+                    task_id=task_id,
+                )
+                queued += 1
+            except Exception:
+                logger.warning(
+                    "Could not enqueue recovery for %s; a later sweep will retry",
+                    key,
+                    exc_info=True,
+                )
+        continuation_token = page.get("NextContinuationToken")
+        if queued >= available_slots:
+            truncated = True
+            break
+        truncated = bool(page.get("IsTruncated") and continuation_token)
+        if not truncated:
+            break
+    return {
+        "queued": queued,
+        "skipped": skipped,
+        "truncated": truncated,
+        "backpressured": queued >= available_slots,
+    }
