@@ -35,12 +35,15 @@ let http: Server;
 /** Folders the toolbox stand-in puts before the system's on PATH. */
 let shadow: string;
 let sentBytes: number;
+/** Commands the toolbox stand-in has started. */
+let commands: number;
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "repair-daytona-"));
   shadow = join(root, "bin");
   mkdirSync(shadow);
   sentBytes = 0;
+  commands = 0;
   http = createServer((req, res) => {
     const body: Buffer[] = [];
     req.on("data", (chunk: Buffer) => body.push(chunk));
@@ -52,11 +55,16 @@ beforeEach(async () => {
         );
         return;
       }
+      if (req.method === "DELETE") {
+        res.end("{}");
+        return;
+      }
       const { command } = JSON.parse(Buffer.concat(body).toString("utf8")) as { command: string };
       if (command.includes(SETUP)) {
         res.end(JSON.stringify({ exitCode: 0, result: "" }));
         return;
       }
+      commands += 1;
       const child = spawn("/bin/sh", ["-c", command], {
         env: { PATH: `${shadow}:/usr/bin:/bin` },
         stdio: ["ignore", "pipe", "ignore"],
@@ -102,6 +110,7 @@ async function repairSandbox() {
       deadlineMs: 60_000,
       network: "open",
       networkTier: "unknown",
+      deploymentId: "dep-a",
     },
   });
   await executor.init();
@@ -136,6 +145,16 @@ describe("a repair sandbox read through the Daytona SDK", () => {
     await expect(executor.exec("cat /dev/zero | base64 | tr -d '\\n'")).rejects.toThrow(
       /maxContentLength/,
     );
+  });
+
+  it("ends a command still running when the sandbox is destroyed", async () => {
+    const executor = await repairSandbox();
+    const running = executor.exec("sleep 30");
+    const ended = expect(running).rejects.toThrow(/cancel/i);
+    await vi.waitFor(() => expect(commands).toBe(1));
+    await executor.destroy();
+    // The command itself would take longer than this test may.
+    await ended;
   });
 
   it.each([

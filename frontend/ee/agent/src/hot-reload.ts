@@ -29,6 +29,7 @@ interface HotState {
   listener?: ReloadableListener;
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
+  stopRepairReclaimer?: () => void;
 }
 
 const SLOT = "__traceRootAgentHotState";
@@ -51,15 +52,23 @@ export function rememberExecutors(executors: ExecutorPool): void {
   hotState().executors = executors;
 }
 
+/** Hand the repair reclaimer's stop function to the next execution, so reloads do not stack its timer. */
+export function rememberRepairReclaimer(stop: () => void): void {
+  hotState().stopRepairReclaimer = stop;
+}
+
 /**
- * Tear down what the previous execution left running: its sandbox executors,
- * then the listener holding the port, if any.
+ * Tear down what the previous execution left running: its repair reclaimer and
+ * sandbox executors, then the listener holding the port, if any.
  *
  * Resolves once the old listener is down. A close that fails is logged loudly
  * rather than swallowed: the alternative is a stale server still bound to the
  * port while the new code believes it is serving.
  */
 export async function closePreviousListener(): Promise<void> {
+  hotState().stopRepairReclaimer?.();
+  hotState().stopRepairReclaimer = undefined;
+
   const executors = hotState().executors;
   hotState().executors = undefined;
   // destroyAll also stops the previous registry's idle sweep, whose timer would

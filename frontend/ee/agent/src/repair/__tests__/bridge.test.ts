@@ -107,16 +107,15 @@ describe("one case through the sandbox adapter", () => {
     expect(["oversized", "exit"]).toContain((answer as { reason: string }).reason);
   });
 
-  it("stops never-ending output within the time limit, with the file capped", async () => {
-    // Node ignores SIGXFSZ, so a writer past `ulimit -f` keeps failing writes
-    // until the time limit kills it; either way nothing past the cap is read.
+  it("stops never-ending output within the time limit and reports its size", async () => {
+    // Node ignores SIGXFSZ, so a writer past `ulimit -f` may keep failing writes
+    // until the time limit kills it; the output is over its own limit either way.
     const entry = adapter(
       "yes.cjs",
       'const s = "x".repeat(65536); for (;;) process.stdout.write(s);',
     );
     const answer = await run(entry, {}, { maxOutputBytes: 64 * 1024, timeoutSec: 2 });
-    expect(answer.ok).toBe(false);
-    expect(["oversized", "timeout"]).toContain((answer as { reason: string }).reason);
+    expect(answer).toMatchObject({ ok: false, reason: "oversized" });
   }, 20_000);
 
   it("stops an adapter that never finishes at the case time limit", async () => {
