@@ -574,7 +574,7 @@ def nanos_to_datetime(nanos: int | str | None) -> datetime | None:
     return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
 
 
-def extract_attribute_value(attr_value: dict) -> Any:
+def extract_attribute_value(attr_value: dict | None) -> Any:
     """Extract the actual value from an OTEL attribute value wrapper.
 
     OTEL attributes have typed values like:
@@ -588,6 +588,8 @@ def extract_attribute_value(attr_value: dict) -> Any:
     Returns:
         The unwrapped value
     """
+    if not attr_value:
+        return None
     if "stringValue" in attr_value:
         return attr_value["stringValue"]
     elif "intValue" in attr_value:
@@ -597,17 +599,16 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
+        values = (attr_value["arrayValue"] or {}).get("values") or []
+        return [extract_attribute_value(v) for v in values]
     elif "kvlistValue" in attr_value:
-        return {
-            kv["key"]: extract_attribute_value(kv["value"])
-            for kv in attr_value["kvlistValue"].get("values", [])
-        }
+        values = (attr_value["kvlistValue"] or {}).get("values") or []
+        return {kv["key"]: extract_attribute_value(kv.get("value")) for kv in values}
     else:
         return None
 
 
-def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
+def attributes_to_dict(attributes: list[dict] | None) -> dict[str, Any]:
     """Convert OTEL attributes list to a simple dict.
 
     Args:
@@ -616,10 +617,12 @@ def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
     Returns:
         Simple dict mapping keys to values
     """
+    if not attributes:
+        return {}
     result = {}
     for attr in attributes:
         key = attr.get("key", "")
-        value = attr.get("value", {})
+        value = attr.get("value")
         result[key] = extract_attribute_value(value)
     return result
 
@@ -805,14 +808,14 @@ def transform_otel_to_clickhouse(
     _trace_environment: dict[str, str] = {}  # first non-null environment seen
 
     # camelCase: resourceSpans
-    resource_spans = otel_data.get("resourceSpans", [])
+    resource_spans = otel_data.get("resourceSpans") or []
 
     for resource_span in resource_spans:
         # camelCase: scopeSpans
-        scope_spans = resource_span.get("scopeSpans", [])
+        scope_spans = resource_span.get("scopeSpans") or []
 
         for scope_span in scope_spans:
-            otel_spans = scope_span.get("spans", [])
+            otel_spans = scope_span.get("spans") or []
             scope_name = (scope_span.get("scope") or {}).get("name")
 
             for otel_span in otel_spans:
@@ -834,7 +837,7 @@ def transform_otel_to_clickhouse(
                     continue
 
                 # Parse attributes
-                span_attrs = attributes_to_dict(otel_span.get("attributes", []))
+                span_attrs = attributes_to_dict(otel_span.get("attributes") or [])
 
                 # Determine span kind
                 otel_kind = otel_span.get("kind")

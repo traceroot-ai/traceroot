@@ -2645,3 +2645,64 @@ class TestErrorType:
     def test_ok_span_always_carries_the_field(self):
         span = make_span(self.TRACE, self.SPAN)
         assert self._transform(span)["error_type"] == ""
+
+
+class TestNullListFields:
+    """Explicit JSON null for OTLP list/value fields must be treated as empty."""
+
+    TRACE = "aa" * 16
+    SPAN = "bb" * 8
+
+    def test_null_resource_spans_returns_empty(self):
+        traces, spans = transform_otel_to_clickhouse({"resourceSpans": None}, "proj-1")
+        assert traces == []
+        assert spans == []
+
+    def test_null_scope_spans_and_spans_do_not_crash(self):
+        valid_span = make_span(self.TRACE, self.SPAN)
+        payload = {
+            "resourceSpans": [
+                {"scopeSpans": None},
+                {
+                    "scopeSpans": [
+                        {"spans": None},
+                        {"spans": [valid_span]},
+                    ]
+                },
+            ]
+        }
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert len(traces) == 1
+        assert len(spans) == 1
+
+    def test_null_span_attributes_treated_as_empty(self):
+        span = make_span(self.TRACE, self.SPAN)
+        span["attributes"] = None
+        traces, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+        assert len(traces) == 1
+        assert len(spans) == 1
+
+    def test_null_attribute_value_and_nested_null_values(self):
+        attrs = attributes_to_dict(
+            [
+                {"key": "empty_val", "value": None},
+                {"key": "missing_val"},
+                {"key": "null_array", "value": {"arrayValue": {"values": None}}},
+                {"key": "null_array_obj", "value": {"arrayValue": None}},
+                {"key": "null_kvlist", "value": {"kvlistValue": {"values": None}}},
+                {"key": "null_kvlist_obj", "value": {"kvlistValue": None}},
+                {
+                    "key": "kv_with_null_val",
+                    "value": {"kvlistValue": {"values": [{"key": "inner", "value": None}]}},
+                },
+            ]
+        )
+        assert attrs == {
+            "empty_val": None,
+            "missing_val": None,
+            "null_array": [],
+            "null_array_obj": [],
+            "null_kvlist": {},
+            "null_kvlist_obj": {},
+            "kv_with_null_val": {"inner": None},
+        }
