@@ -1,7 +1,7 @@
 import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
-import { downloadOneTrace, sanitizeName } from "./download-traces.js";
+import { downloadOneTrace } from "./download-traces.js";
 import { agentInternalSecret } from "../internal-secret.js";
 
 const FASTAPI_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
@@ -73,7 +73,7 @@ export function createDownloadSessionTool(
         };
       }
 
-      const sessionDir = `/workspace/sessions/${sanitizeName(params.sessionId)}`;
+      const sessionDir = `/workspace/sessions/${encodeURIComponent(params.sessionId)}`;
       const tracesDir = `${sessionDir}/traces`;
 
       // Step 2: Write session.json overview

@@ -68,8 +68,8 @@ describe("downloadOneTrace", () => {
     );
     expect(writtenPaths.length).toBeGreaterThan(0);
     for (const filePath of writtenPaths) {
-      expect(filePath.startsWith("/workspace/traces/")).toBe(true);
-      expect(filePath).not.toContain("..");
+      expect(filePath.startsWith(`/workspace/traces/${encodeURIComponent(traceId)}_`)).toBe(true);
+      expect(filePath.split("/")).not.toContain("..");
     }
   });
 

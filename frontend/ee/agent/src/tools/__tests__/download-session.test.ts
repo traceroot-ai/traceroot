@@ -74,13 +74,21 @@ describe("createDownloadSessionTool", () => {
     const tool = createDownloadSessionTool("proj-1", "user-1", executor);
     await tool.execute("call-1", { label: "session", sessionId: "../../tmp/evil" });
 
+    const encodedSession = encodeURIComponent("../../tmp/evil");
+    const encodedTrace = encodeURIComponent("../../etc/passwd");
     const writtenPaths = (executor.writeFile as ReturnType<typeof vi.fn>).mock.calls.map(
       (call) => call[0] as string,
     );
-    expect(writtenPaths.length).toBeGreaterThan(0);
+    expect(writtenPaths).toEqual(
+      expect.arrayContaining([
+        `/workspace/sessions/${encodedSession}/session.json`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/trace.jsonl`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/tree.json`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/spans.jsonl`,
+      ]),
+    );
     for (const filePath of writtenPaths) {
-      expect(filePath.startsWith("/workspace/sessions/tmp_evil/")).toBe(true);
-      expect(filePath).not.toContain("..");
+      expect(filePath.split("/")).not.toContain("..");
     }
   });
 });

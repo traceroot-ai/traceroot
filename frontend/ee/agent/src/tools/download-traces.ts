@@ -16,7 +16,7 @@ const downloadTracesSchema = Type.Object({
 
 type DownloadTracesParams = Static<typeof downloadTracesSchema>;
 
-export function sanitizeName(name: string): string {
+function sanitizeName(name: string): string {
   return (
     name
       .replace(/[^a-zA-Z0-9_-]/g, "_")
@@ -62,7 +62,7 @@ export async function downloadOneTrace(
   const trace = await res.json();
   const spans = trace.spans || [];
   const traceName = sanitizeName(trace.name || "unnamed");
-  const traceDir = `${targetDir}/${sanitizeName(traceId)}_${traceName}`;
+  const traceDir = `${targetDir}/${encodeURIComponent(traceId)}_${traceName}`;
 
   // trace.jsonl — metadata only (no spans)
   const traceMetadata = { ...trace };
