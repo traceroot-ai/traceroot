@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, getDefaultNormalizer, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanType } from "@traceroot/core";
 import type { UsageStats } from "@/types/api";
@@ -57,7 +57,11 @@ describe("BillingTab", () => {
 
     expect(screen.getByText("glm-5.2")).toBeTruthy();
     expect(screen.getByText("BYOK")).toBeTruthy();
-    expect(screen.getByText("1,500 tokens · < $0.01 (not billed)")).toBeTruthy();
+    // Some locales group digits with a no-break space, which getByText collapses in the DOM text only.
+    const label = getDefaultNormalizer()(
+      `${(1500).toLocaleString()} tokens · < $0.01 (not billed)`,
+    );
+    expect(screen.getByText(label)).toBeTruthy();
   });
 
   it("splits the event total into customer and platform events when bySource is present", () => {
@@ -76,7 +80,7 @@ describe("BillingTab", () => {
     render(<BillingTab workspaceId="ws_1" currentPlan={PlanType.PRO} currentUsage={usage} />);
 
     // Customer rows: user traces + spans.
-    expect(screen.getByText("Your events").nextSibling?.textContent).toBe("1,100");
+    expect(screen.getByText("Your events").nextSibling?.textContent).toBe((1100).toLocaleString());
     // Platform rows: everything that is not the customer's (total − user).
     expect(screen.getByText("Platform events").nextSibling?.textContent).toBe("100");
   });
