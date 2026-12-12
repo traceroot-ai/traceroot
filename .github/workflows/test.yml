@@ -195,6 +195,21 @@ jobs:
           pnpm exec vitest run repair.docker.test.ts host-runner.test.ts runtime.test.ts --reporter=verbose --reporter=json --outputFile=repair-docker-results.json
           node -e 'const r = require("./repair-docker-results.json"); console.log(`repair Docker and toolchain tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
 
+      # Repair reproduction on the host through the pinned released toolchain the
+      # step above installed: the real CLI and SDK over the committed fixture, with
+      # the stand-in sandbox's npm ci offline from the npm cache that install
+      # filled. The JSON report must show tests passed, none failed and none skipped.
+      - name: Run the agent's repair reproduction tests
+        timeout-minutes: 15
+        env:
+          REPAIR_TOOLCHAIN_TESTS: "1"
+          TRACEROOT_ENABLED: "false"
+        run: |
+          set -euo pipefail
+          cd frontend/ee/agent
+          pnpm exec vitest run src/repair/__tests__/reproduce.test.ts --reporter=verbose --reporter=json --outputFile=repair-reproduce-results.json
+          node -e 'const r = require("./repair-reproduce-results.json"); console.log(`repair reproduction tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
+
       - name: Fix lcov source paths and merge
         if: always()
         run: |
