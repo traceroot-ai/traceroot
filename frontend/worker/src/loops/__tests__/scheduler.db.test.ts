@@ -594,7 +594,6 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     afterAll(async () => {
       await prisma.workspace.deleteMany({ where: { id: { startsWith: `w_fl_${suffix}_` } } });
       await prisma.user.deleteMany({ where: { id: { startsWith: `u_fl_${suffix}_` } } });
-      await prisma.auditLog.deleteMany({ where: { projectId: { startsWith: `p_fl_${suffix}_` } } });
       if (priorCutoff) await setCutoff(priorCutoff);
       else await prisma.firstLookTracking.deleteMany({});
     });
@@ -898,20 +897,31 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
 
     it("does not retry once someone paused, resumed or edited the Loop", async () => {
       const { projectId, loopId } = await firstLookEnded("failed");
-      await prisma.auditLog.create({
-        data: {
-          actorUserId: "u1",
-          operation: "resume_loop",
-          resourceType: "loop",
-          resourceId: loopId,
-          projectId,
-          summary: {},
-          transport: "public-api",
-        },
-      });
+      await prisma.loop.update({ where: { id: loopId }, data: { userTouchTime: NOW } });
       await runFirstLookSweep(NOW);
       expect(await firstLookRuns(projectId)).toHaveLength(1);
       expect(await retryFirstLook(projectId)).toBe("not_needed");
+    });
+
+    it("does not retry when an edit commits while the retry waits for the Loop lock", async () => {
+      const { projectId, loopId } = await firstLookEnded("failed");
+      let retry: ReturnType<typeof retryFirstLook> | undefined;
+      // Holds the Loop row like updateLoop does.
+      await prisma.$transaction(async (tx) => {
+        await tx.loop.update({
+          where: { id: loopId },
+          data: { instructions: "edited", userTouchTime: NOW },
+        });
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        retry = retryFirstLook(projectId);
+        await vi.waitFor(async () => {
+          const blocked = await prisma.$queryRaw<unknown[]>`
+            SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+          expect(blocked).toHaveLength(1);
+        });
+      });
+      expect(await retry).toBe("not_needed");
+      expect(await firstLookRuns(projectId)).toHaveLength(1);
     });
 
     it.each(["active", "paused_by_system"])(
