@@ -94,10 +94,22 @@ function fmtDuration(ms: number | null): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
+/**
+ * Sub-cent costs use two significant digits so tiny judge/task costs stay visible
+ * (0.000012 → "$0.000012", not "$0.0000"). A genuine zero has its own "$0.00" so it
+ * is never mistaken for a small positive cost.
+ */
 function fmtCost(c: number | null): string {
   if (c === null) return "Unknown";
-  return `$${c.toFixed(c < 0.01 ? 4 : 2)}`;
+  if (c === 0) return "$0.00";
+  if (c > 0 && c < 0.01) return `$${SUB_CENT_FORMAT.format(c)}`;
+  return `$${c.toFixed(2)}`;
 }
+
+const SUB_CENT_FORMAT = new Intl.NumberFormat("en-US", {
+  minimumSignificantDigits: 2,
+  maximumSignificantDigits: 2,
+});
 
 /** Token count for a bucket, honouring pending/unknown (never a coerced zero). */
 function tokenText(u: TraceUsage, bucket: "task" | "scorer"): string {
