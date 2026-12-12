@@ -223,6 +223,12 @@ _MAX_PLAUSIBLE_COST = 10**6
 # Matches the filter's MAX_VALUE_LENGTH: a longer value could never be filtered on.
 _MAX_ERROR_TYPE_LENGTH = 1024
 
+_RESOURCE_SERVICE_KEYS = ("service.name", "service.namespace", "service.version")
+_RESOURCE_ENVIRONMENT_KEYS = ("deployment.environment.name", "deployment.environment")
+# Like the filter's MAX_VALUE_LENGTH, but only for defaults we will duplicate.
+_MAX_RESOURCE_VALUE_LENGTH = 1024
+_MAX_EXPANDED_RESOURCE_BYTES = 8 * 1024 * 1024
+
 
 def _usable_token_value(value: Any) -> bool:
     """Check whether a token attribute will survive ``int_or_zero`` intact.
@@ -803,13 +809,51 @@ def transform_otel_to_clickhouse(
     # dies first, a state nothing reconciles.
     _trace_is_evaluation: set[str] = set()  # any eval-kind span seen for this trace
     _trace_environment: dict[str, str] = {}  # first non-null environment seen
+    _trace_resource_environment: dict[str, str] = {}
 
     # camelCase: resourceSpans
     resource_spans = otel_data.get("resourceSpans", [])
+    resource_bytes_left = _MAX_EXPANDED_RESOURCE_BYTES
+    omitted_resource_defaults = False
 
     for resource_span in resource_spans:
+        resource_metadata = {}
+        for attr in (resource_span.get("resource") or {}).get("attributes") or ():
+            key = attr.get("key")
+            if key not in _RESOURCE_SERVICE_KEYS and key not in _RESOURCE_ENVIRONMENT_KEYS:
+                continue
+            value = (attr.get("value") or {}).get("stringValue")
+            if not isinstance(value, str) or not value:
+                continue
+            if len(value) > _MAX_RESOURCE_VALUE_LENGTH:
+                omitted_resource_defaults = True
+                continue
+            resource_metadata[key] = value
+        legacy_environment = resource_metadata.pop("deployment.environment", None)
+        resource_environment = resource_metadata.pop(
+            "deployment.environment.name", legacy_environment
+        )
+        service_name = resource_metadata.get("service.name", "")
+        if service_name == "unknown_service" or service_name.startswith("unknown_service:"):
+            del resource_metadata["service.name"]
+
         # camelCase: scopeSpans
         scope_spans = resource_span.get("scopeSpans", [])
+        if resource_metadata or resource_environment is not None:
+            # Charge JSON-escaped bytes before fan-out, including up to one
+            # trace environment per span. Count overrides too as an upper bound.
+            bytes_per_span = len(json.dumps(resource_metadata))
+            if resource_environment is not None:
+                bytes_per_span += 2 * len(json.dumps(resource_environment))
+            expanded_bytes = bytes_per_span * sum(
+                len(scope.get("spans", ())) for scope in scope_spans
+            )
+            if expanded_bytes <= resource_bytes_left:
+                resource_bytes_left -= expanded_bytes
+            else:
+                omitted_resource_defaults = True
+                resource_metadata.clear()
+                resource_environment = None
 
         for scope_span in scope_spans:
             otel_spans = scope_span.get("spans", [])
@@ -885,6 +929,9 @@ def transform_otel_to_clickhouse(
                 }
                 if isinstance(environment, str):
                     span_record["environment"] = environment
+                elif resource_environment is not None:
+                    span_record["environment"] = resource_environment
+                    _trace_resource_environment.setdefault(trace_id, resource_environment)
                 if is_evaluation:
                     span_record["is_evaluation"] = True
 
@@ -1270,7 +1317,7 @@ def transform_otel_to_clickhouse(
                         span_record["cost"] = reported_cost
 
                 # Extract metadata
-                # Priority: explicit traceroot.span.metadata > remaining attributes.
+                # Service keys: explicit metadata > span attribute > resource default.
                 #
                 # The span-path attributes are merged in EITHER way. They are how
                 # the client rebuilds the tree of an in-flight trace, and the two
@@ -1311,6 +1358,12 @@ def transform_otel_to_clickhouse(
                             for k, v in parsed_explicit.items()
                             if k != IGNORED_USAGE_METADATA_KEY
                         }
+                        for key in _RESOURCE_SERVICE_KEYS:
+                            value = span_attrs.get(key)
+                            if value is None:
+                                value = resource_metadata.get(key)
+                            if value is not None:
+                                parsed_explicit.setdefault(key, value)
                         span_record["metadata"] = json.dumps(
                             {**parsed_explicit, **span_path_attrs, **usage_note}
                         )
@@ -1330,6 +1383,8 @@ def transform_otel_to_clickhouse(
                         for k, v in span_attrs.items()
                         if not _is_known_attribute(k) and v is not None
                     }
+                    for key, value in resource_metadata.items():
+                        extra_attrs.setdefault(key, value)
                     extra_attrs.update(usage_note)
                     if extra_attrs:
                         span_record["metadata"] = json.dumps(extra_attrs)
@@ -1430,8 +1485,8 @@ def transform_otel_to_clickhouse(
                         }
                     )
 
-                    if isinstance(environment, str):
-                        traces[trace_id]["environment"] = environment
+                    if "environment" in span_record:
+                        traces[trace_id]["environment"] = span_record["environment"]
                     if trace_git_attrs[trace_id]["git_ref"] is not None:
                         traces[trace_id]["git_ref"] = trace_git_attrs[trace_id]["git_ref"]
                     if trace_git_attrs[trace_id]["git_repo"] is not None:
@@ -1474,12 +1529,17 @@ def transform_otel_to_clickhouse(
         if trace_id in traces:
             traces[trace_id]["is_evaluation"] = True
 
-    # Same for the user's environment tag: the shallow record would otherwise carry no
-    # environment until the root arrives. The root-upgrade block above already set it
-    # authoritatively when the root IS in this batch, so only fill the gap here.
+    # The root's resolved environment wins. In its absence, use the first
+    # explicit span environment in this batch, then the first resource default.
     for trace_id, env in _trace_environment.items():
-        if trace_id in traces and not traces[trace_id].get("environment"):
-            traces[trace_id]["environment"] = env
+        traces[trace_id].setdefault("environment", env)
+    for trace_id, env in _trace_resource_environment.items():
+        traces[trace_id].setdefault("environment", env)
+
+    if omitted_resource_defaults:
+        logger.warning(
+            "Omitted OpenTelemetry resource defaults over ingest limits for project %s", project_id
+        )
 
     # Update trace records with user_id/session_id collected from child spans
     # (in case child spans with these attrs came after the root span was processed)

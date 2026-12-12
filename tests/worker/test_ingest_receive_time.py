@@ -32,12 +32,20 @@ class RecordingClickHouse:
         self.rows: dict[str, list[dict]] = {"spans": [], "traces": []}
         driver = MagicMock()
         driver.insert.side_effect = self._insert
-        # The missing-root probe finds no stored trace.
-        driver.query.return_value = MagicMock(result_rows=[])
+        driver.query.side_effect = self._query
         self.client = ClickHouseClient(driver)
 
     def _insert(self, table, rows, column_names):
         self.rows[table].extend(dict(zip(column_names, row)) for row in rows)
+
+    def _query(self, _sql, *, parameters, settings=None):
+        existing = {
+            (row["trace_id"],)
+            for row in self.rows["traces"]
+            if row["project_id"] == parameters["project_id"]
+            and row["trace_id"] in parameters["ids"]
+        }
+        return MagicMock(result_rows=list(existing))
 
     def final(self, table: str, *key: str) -> dict[tuple, dict]:
         kept: dict[tuple, dict] = {}
@@ -59,10 +67,12 @@ def ingest(monkeypatch):
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch.client)
     monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
+    monkeypatch.setattr("worker.ingest_tasks.schedule_trace_activity_report", MagicMock())
 
-    def run(spans: list[dict], received_at: str | None = None) -> None:
+    def run(spans: list[dict], received_at: str | None = None, *, resource_attrs=()) -> None:
         key = f"events/otel/proj-1/batch-{len(batches)}.json"
         batches[key] = make_otel_payload(spans)
+        batches[key]["resourceSpans"][0]["resource"]["attributes"] = list(resource_attrs)
         kwargs = {} if received_at is None else {"received_at": received_at}
         process_s3_traces(s3_key=key, project_id="proj-1", **kwargs)
 
@@ -142,6 +152,29 @@ class TestTracesOutOfOrder:
 
         (kept,) = ingest.ch.final("traces", "project_id", "trace_id").values()
         assert kept["name"] == "agent run"
+
+    @pytest.mark.parametrize("root_first", [False, True])
+    @pytest.mark.parametrize("root_environment", ["canary", None])
+    def test_root_batch_owns_trace_environment(self, ingest, root_first, root_environment):
+        child = _child("late child")
+        child["attributes"].append(make_attr("traceroot.environment", "production"))
+        root_attrs = (
+            [make_attr("deployment.environment.name", root_environment)] if root_environment else []
+        )
+
+        if root_first:
+            ingest([_root("root")], EARLIER, resource_attrs=root_attrs)
+            ingest([child], LATER)
+        else:
+            ingest([child], LATER)
+            (placeholder,) = ingest.ch.rows["traces"]
+            assert placeholder["environment"] == "production"
+            ingest([_root("root")], EARLIER, resource_attrs=root_attrs)
+
+        (kept,) = ingest.ch.final("traces", "project_id", "trace_id").values()
+        assert kept["environment"] == root_environment
+        spans = {row["span_id"]: row for row in ingest.ch.rows["spans"]}
+        assert spans[CHILD_HEX]["environment"] == "production"
 
 
 @pytest.fixture()

@@ -16,6 +16,7 @@ Project API keys are scoped to one project. Create a key in the project's settin
 An environment labels traffic within a project, for example `production` or `staging`. It is a field on trace data, rather than a separate workspace, project, or permission boundary. Use environment filters to focus on one deployment.
 
 The deployment label is carried by the `traceroot.environment` span attribute. With the [TypeScript SDK](/tracing/typescript-sdk), set `TRACEROOT_ENVIRONMENT` to label the deployment.
+OpenTelemetry exporters can also set a [resource-level environment default](/tracing/metadata#opentelemetry-resource-attributes).
 
 ## Invite a teammate
 
