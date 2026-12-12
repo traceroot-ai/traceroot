@@ -1164,14 +1164,15 @@ model EvaluationResult {
   // NOT NULL) can't be expressed here, so it lives in the migration as raw SQL.
   costDerivedAt        DateTime? @map("cost_derived_at") @db.Timestamp(6)
   // Set whenever the LLM metrics above are derived for this result, stamped with the
-  // other markers. The backfill does not select on it: it selects on
-  // `scorerMetricsDerivedAt`, which every derivation stamps alongside this one.
+  // other markers. The backfill selects on `scorerMetricsDerivedAt`, which every
+  // derivation stamps with this one, and also when this one differs from it.
   metricsDerivedAt     DateTime? @map("metrics_derived_at") @db.Timestamp(6)
-  // Set whenever the scorer split above is derived for this result. Separate from
-  // `metricsDerivedAt` because a worker without the split still stamps that one after
-  // writing the task's metrics alone; it never sets this, so the backfill can still find
-  // the row. Its partial index (`ix_eval_result_scorer_metrics_backfill`) lives in the
-  // migration.
+  // Set whenever the scorer split above is derived for this result, with the same value
+  // as the other two markers. Separate from `metricsDerivedAt` because a worker without
+  // the split still stamps that one, with its own time, after writing the task's metrics
+  // alone; it never sets this one. So the backfill can still find the row: this is NULL,
+  // or a marker differs from it. Its partial index
+  // (`ix_eval_result_scorer_metrics_backfill`) lives in the migration.
   scorerMetricsDerivedAt DateTime? @map("scorer_metrics_derived_at") @db.Timestamp(6)
   createTime           DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime           DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
