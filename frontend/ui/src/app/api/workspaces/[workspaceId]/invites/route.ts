@@ -9,60 +9,53 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { sendInviteEmail } from "@/lib/email";
+import { pendingInvitesWhere, serializeInvite } from "@/lib/invite-lifecycle";
 
 const createInviteSchema = z.object({
   email: z.string().email("Invalid email"),
   role: RoleSchema,
 });
 
+const HISTORY_PAGE_SIZE = 100;
+const inviterSelect = { id: true, email: true, name: true };
 type RouteParams = { params: Promise<{ workspaceId: string }> };
 
-// GET /api/workspaces/[workspaceId]/invites - List pending invites
+// GET /api/workspaces/[workspaceId]/invites - Pending invites, or history for admins.
 async function handleGET(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
-
   const authResult = await requireAuth();
   if (authResult.error) return authResult.error;
   const { user } = authResult;
-
   const membershipResult = await requireWorkspaceMembership(user.id, workspaceId, Role.ADMIN);
   if (membershipResult.error) return membershipResult.error;
 
+  const now = new Date();
+  const history = request.nextUrl.searchParams.get("include_history") === "true";
+  const cursor = history ? request.nextUrl.searchParams.get("cursor") : null;
+  if (cursor && !(await prisma.invite.findFirst({ where: { id: cursor, workspaceId } }))) {
+    return errorResponse("Invalid cursor", 400);
+  }
   const invites = await prisma.invite.findMany({
-    where: { workspaceId },
-    include: {
-      invitedBy: {
-        select: { id: true, email: true, name: true },
-      },
-    },
-    orderBy: { createTime: "desc" },
+    where: { workspaceId, ...(history ? {} : pendingInvitesWhere(now)) },
+    include: { invitedBy: { select: inviterSelect } },
+    orderBy: [{ createTime: "desc" }, { id: "desc" }],
+    ...(history ? { take: HISTORY_PAGE_SIZE + 1 } : {}),
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
   });
-
+  const hasMore = history && invites.length > HISTORY_PAGE_SIZE;
+  const page = hasMore ? invites.slice(0, HISTORY_PAGE_SIZE) : invites;
   return successResponse({
-    invites: invites.map((inv) => ({
-      id: inv.id,
-      email: inv.email,
-      role: inv.role,
-      invited_by: inv.invitedBy
-        ? {
-            id: inv.invitedBy.id,
-            email: inv.invitedBy.email,
-            name: inv.invitedBy.name,
-          }
-        : null,
-      create_time: inv.createTime,
-    })),
+    invites: page.map((invite) => serializeInvite(invite, now)),
+    ...(history ? { next_cursor: hasMore ? page[page.length - 1].id : null } : {}),
   });
 }
 
-// POST /api/workspaces/[workspaceId]/invites - Create invite (ADMIN+)
+// POST /api/workspaces/[workspaceId]/invites - Issue a fresh grant, replacing any pending one.
 async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
-
   const authResult = await requireAuth();
   if (authResult.error) return authResult.error;
   const { user } = authResult;
-
   const membershipResult = await requireWorkspaceMembership(user.id, workspaceId, Role.ADMIN);
   if (membershipResult.error) return membershipResult.error;
 
@@ -72,99 +65,68 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   } catch {
     return errorResponse("Invalid JSON", 400);
   }
-
   const result = createInviteSchema.safeParse(body);
-  if (!result.success) {
-    return errorResponse(result.error.issues[0].message, 400);
-  }
-
+  if (!result.success) return errorResponse(result.error.issues[0].message, 400);
   const { email, role } = result.data;
   const normalizedEmail = email.toLowerCase();
 
-  // Check if user is already a member
-  const existingUser = await prisma.user.findUnique({
-    where: { email: normalizedEmail },
-  });
+  const invite = await prisma.$transaction(async (tx) => {
+    // Issuance and acceptance serialize on the same workspace, including seat reservations.
+    await tx.$queryRaw`SELECT id FROM workspaces WHERE id = ${workspaceId} FOR UPDATE`;
+    const now = new Date();
+    const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
+    if (existingUser) {
+      const member = await tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId, userId: existingUser.id } },
+      });
+      if (member) return errorResponse("User is already a member of this workspace", 409);
+    }
 
-  if (existingUser) {
-    const existingMembership = await prisma.workspaceMember.findUnique({
-      where: {
-        workspaceId_userId: {
-          workspaceId,
-          userId: existingUser.id,
+    const workspace = await tx.workspace.findUnique({
+      where: { id: workspaceId },
+      include: {
+        _count: {
+          select: {
+            members: true,
+            invites: { where: { ...pendingInvitesWhere(now), email: { not: normalizedEmail } } },
+          },
         },
       },
     });
-
-    if (existingMembership) {
-      return errorResponse("User is already a member of this workspace", 409);
+    if (!workspace) return errorResponse("Workspace not found", 404);
+    const plan = (workspace.billingPlan || PlanType.FREE) as PlanType;
+    const seats = workspace._count.members + workspace._count.invites;
+    if (!canAddSeat(plan, seats)) {
+      const limit = getSeatLimit(plan);
+      return errorResponse(
+        `Your ${plan} plan is limited to ${limit} seat${limit === 1 ? "" : "s"}. ` +
+          `Upgrade your plan to invite more members.`,
+        403,
+      );
     }
-  }
 
-  // Check if invite already exists
-  const existingInvite = await prisma.invite.findUnique({
-    where: {
-      email_workspaceId: {
+    await tx.invite.updateMany({
+      where: { workspaceId, status: "PENDING", expireTime: { lte: now } },
+      data: { status: "EXPIRED", updateTime: now },
+    });
+    await tx.invite.updateMany({
+      where: { workspaceId, email: normalizedEmail, status: "PENDING" },
+      data: { status: "REVOKED", resolvedByUserId: user.id, resolvedTime: now, updateTime: now },
+    });
+    return tx.invite.create({
+      data: {
+        id: crypto.randomUUID(),
         email: normalizedEmail,
         workspaceId,
+        role,
+        invitedByUserId: user.id,
       },
-    },
+      include: { invitedBy: { select: inviterSelect }, workspace: { select: { name: true } } },
+    });
   });
+  if (invite instanceof NextResponse) return invite;
 
-  if (existingInvite) {
-    return errorResponse("An invite has already been sent to this email", 409);
-  }
-
-  // Check seat limit before creating invite
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    include: {
-      _count: {
-        select: {
-          members: true,
-          invites: true,
-        },
-      },
-    },
-  });
-
-  if (!workspace) {
-    return errorResponse("Workspace not found", 404);
-  }
-
-  const plan = (workspace.billingPlan || PlanType.FREE) as PlanType;
-  const currentSeats = workspace._count.members + workspace._count.invites;
-  const seatLimit = getSeatLimit(plan);
-
-  if (!canAddSeat(plan, currentSeats)) {
-    return errorResponse(
-      `Your ${plan} plan is limited to ${seatLimit} seat${seatLimit === 1 ? "" : "s"}. ` +
-        `Upgrade your plan to invite more members.`,
-      403,
-    );
-  }
-
-  const inviteId = crypto.randomUUID();
-
-  const invite = await prisma.invite.create({
-    data: {
-      id: inviteId,
-      email: normalizedEmail,
-      workspaceId,
-      role,
-      invitedByUserId: user.id,
-    },
-    include: {
-      invitedBy: {
-        select: { id: true, email: true, name: true },
-      },
-      workspace: {
-        select: { name: true },
-      },
-    },
-  });
-
-  // Send invitation email (don't fail request if email fails)
+  // Mail failure must not fail an invitation that has already committed.
   try {
     await sendInviteEmail({
       to: normalizedEmail,
@@ -177,23 +139,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   } catch (error) {
     console.error("[Invite] Failed to send invitation email:", error);
   }
-
-  return NextResponse.json(
-    {
-      id: invite.id,
-      email: invite.email,
-      role: invite.role,
-      invited_by: invite.invitedBy
-        ? {
-            id: invite.invitedBy.id,
-            email: invite.invitedBy.email,
-            name: invite.invitedBy.name,
-          }
-        : null,
-      create_time: invite.createTime,
-    },
-    { status: 201 },
-  );
+  return NextResponse.json(serializeInvite(invite), { status: 201 });
 }
 export const GET = withImpersonationPolicy(handleGET);
 export const POST = withImpersonationPolicy(handlePOST);

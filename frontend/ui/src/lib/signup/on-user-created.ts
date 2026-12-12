@@ -12,6 +12,7 @@ import { scheduleWelcome } from "@/lib/email/welcome/welcome-schedule";
 import { isCloud } from "@/lib/server/cloud";
 import { ensureDemoMembership } from "@/lib/demo-workspace";
 import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
+import { pendingInvitesWhere } from "@/lib/invite-lifecycle";
 import { findPostHogPerson } from "./posthog-person";
 import { notifySignupSlack } from "./notify-slack";
 import { buildSignupWebhookEvent, sendSignupWebhook } from "./signup-webhook";
@@ -94,7 +95,7 @@ export async function onUserCreated(
     slackOn || webhookOn
       ? arm("invite lookup", user.id, () =>
           prisma.invite.findFirst({
-            where: { email: { equals: user.email, mode: "insensitive" } },
+            where: { email: { equals: user.email, mode: "insensitive" }, ...pendingInvitesWhere() },
             select: { id: true },
           }),
         ).then((invite) => invite != null)
