@@ -1910,6 +1910,13 @@ export const REGISTRY: readonly RegistryEntry[] = [
           minimum: 1,
           type: "integer",
         },
+        page: {
+          default: 0,
+          description: "0-based page index",
+          maximum: 10000,
+          minimum: 0,
+          type: "integer",
+        },
         search_query: {
           type: "string",
           description: "Search by session_id",
