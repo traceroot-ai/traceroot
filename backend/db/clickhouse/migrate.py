@@ -59,6 +59,21 @@ def goose_dbstring(env: dict[str, str] | None = None) -> str:
     )
 
 
+def bootstrap_goose_env(password: str, database: str) -> dict[str, str]:
+    """GOOSE_DRIVER/GOOSE_DBSTRING that run migrations as sql_gateway_bootstrap.
+
+    Mirrors the migrate-clickhouse service in docker-compose.yml, so a host-installed
+    goose and the Docker fallback migrate as the same identity. Every byte of the password
+    is percent-encoded so any character survives DSN parsing, and the DSN is meant for
+    goose's environment, not its argv, where other local users could read it.
+    """
+    encoded = "".join(f"%{byte:02x}" for byte in password.encode())
+    return {
+        "GOOSE_DRIVER": "clickhouse",
+        "GOOSE_DBSTRING": f"clickhouse://sql_gateway_bootstrap:{encoded}@localhost:9000/{database}",
+    }
+
+
 def _goose_candidates(env: dict[str, str] | None = None) -> list[Path]:
     merged_env = {**os.environ, **(env or {})}
     candidates = [
@@ -81,6 +96,16 @@ def _goose_candidates(env: dict[str, str] | None = None) -> list[Path]:
     return deduped
 
 
+def _probe_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment a goose candidate is identified with, without credentials.
+
+    Any binary named goose on PATH is run to find out whether it is pressly/goose, so it
+    must not receive the DSN or a password; only the binary chosen to migrate gets them.
+    """
+    merged = {**os.environ, **(env or {})}
+    return {k: v for k, v in merged.items() if k != "GOOSE_DBSTRING" and "PASSWORD" not in k}
+
+
 def is_pressly_goose(executable: str | Path, env: dict[str, str] | None = None) -> bool:
     candidate = Path(executable)
     if not candidate.exists():
@@ -91,7 +116,7 @@ def is_pressly_goose(executable: str | Path, env: dict[str, str] | None = None) 
             [str(candidate), "--help"],
             check=False,
             capture_output=True,
-            env={**os.environ, **(env or {})},
+            env=_probe_env(env),
         )
     except OSError:
         return False
@@ -113,15 +138,12 @@ def goose_command(
     name: str | None = None,
     env: dict[str, str] | None = None,
     executable: str | None = None,
+    dbstring_in_env: bool = False,
 ) -> list[str]:
-    command = [
-        executable or "goose",
-        "-dir",
-        str(migrations_dir()),
-        "clickhouse",
-        goose_dbstring(env),
-        action,
-    ]
+    command = [executable or "goose", "-dir", str(migrations_dir())]
+    if not dbstring_in_env:
+        command.extend(["clickhouse", goose_dbstring(env)])
+    command.append(action)
     if action == "create":
         if not name:
             raise ValueError("A migration name is required when using the 'create' action.")
@@ -155,13 +177,20 @@ def run_goose(
     check: bool = True,
     capture_output: bool = False,
     docker_fallback: bool = False,
+    dbstring_in_env: bool = False,
 ) -> subprocess.CompletedProcess:
     merged_env = {**os.environ, **(env or {})}
     executable = resolve_pressly_goose(merged_env)
 
     if executable:
         return _run_command(
-            goose_command(action, name=name, env=merged_env, executable=executable),
+            goose_command(
+                action,
+                name=name,
+                env=merged_env,
+                executable=executable,
+                dbstring_in_env=dbstring_in_env,
+            ),
             check=check,
             capture_output=capture_output,
             env=merged_env,
