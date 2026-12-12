@@ -59,7 +59,7 @@ The window sets how much recent data each check reads, not how often you are not
 
 ## Filters
 
-Filters limit which spans are measured. A span must match every filter on the rule. The form ignores half-filled rows.
+Filters limit which spans are measured. A span must match every filter on the rule. The form ignores half-filled rows. Filter values are strings or numbers; JSON booleans are rejected rather than coerced. For `is_root`, use `"true"` or `"false"`.
 
 | Field | Matches | Operators |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Filters limit which spans are measured. A span must match every filter on the ru
 | `status` | The span's status, `OK` or `ERROR` | `=`, `contains` |
 | `span_kind` | The span's kind, such as `LLM`, `AGENT` or `TOOL` | `=`, `contains` |
 | `name` | The span's name | `=`, `contains` |
-| `is_root` | Whether the span is the root of its trace (`true` or `false`) | `=` |
+| `is_root` | Whether the span is the root of its trace (`"true"` or `"false"`) | `=` |
 | `metadata` | A metadata value on the span. Requires a key. | `=`, `contains` |
 
 **Unique user ids** and **Unique session ids** work only on rules without filters.

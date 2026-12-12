@@ -1,6 +1,22 @@
-"""Common API response schemas."""
+"""Common API schemas."""
 
-from pydantic import BaseModel
+from typing import Annotated, Any
+
+from pydantic import BaseModel, BeforeValidator, Field
+
+
+def _reject_boolean(value: Any) -> Any:
+    """Keep JSON booleans from being coerced into numbers."""
+    if isinstance(value, bool):
+        raise ValueError("boolean values are not accepted for numeric fields")
+    return value
+
+
+RejectBooleanFloat = Annotated[
+    float,
+    Field(allow_inf_nan=False),
+    BeforeValidator(_reject_boolean),
+]
 
 
 class HealthResponse(BaseModel):
