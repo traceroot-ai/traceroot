@@ -37,6 +37,10 @@
   },
   "redirects": [
     {
+      "source": "/pricing",
+      "destination": "/getting-started/pricing-and-limits"
+    },
+    {
       "source": "/detectors/get-started",
       "destination": "/detectors/introduction#how-to-create-a-detector"
     },
@@ -89,7 +93,10 @@
               "getting-started/quickstart",
               "getting-started/coding-agents",
               "getting-started/concepts",
-              "developer/self-hosting"
+              "getting-started/pricing-and-limits",
+              "getting-started/faq",
+              "developer/self-hosting",
+              "developer/open-source-license"
             ]
           },
           {

@@ -1,0 +1,93 @@
+---
+title: traceroot pricing, billable units and limits
+sidebarTitle: Pricing and limits
+description: What counts as an event, chat run, RCA run, detector run and loop run on traceroot Cloud, plus plan quotas, overage, BYOK and retention.
+---
+
+traceroot Cloud has four plans: Free, Starter, Pro and Enterprise. Each plan includes an amount of every billable unit below. This page explains how each unit is counted and what happens when you go past it. For current prices, see [traceroot.ai/pricing](https://traceroot.ai/pricing).
+
+Self-hosted deployments normally set `ENABLE_BILLING=false`, as `.env.example` does. With billing off, there are no quotas, seat limits or ingestion blocks. See [Self-Hosting](/developer/self-hosting).
+
+## Billable units
+
+| Unit | What counts as one |
+| :-- | :-- |
+| Event | One trace or one span stored in a project. A trace with 20 spans is 21 events. |
+| Chat run | One reply from the [traceroot Agent](/ai-agent/overview) in a chat you start. |
+| RCA run | One [root cause analysis](/ai-agent/root-cause-analysis) the traceroot Agent writes for a [signal](/signals/introduction). |
+| Detector run | One trace a [detector](/detectors/introduction) checks with its judge model. |
+| Loop run | One run of a Loop in which its model replies. A run whose model fails before answering is not counted. |
+
+Events include traces and spans that traceroot writes in your project when it runs detector scans and agent analyses. **Workspace Settings → Billing** shows them as **Platform events**, next to **Your events**, and both count toward the event quota.
+
+Usage is counted per workspace, across all of its projects. The billing worker updates usage and limits about once an hour, so a workspace can go slightly past a limit before it is enforced.
+
+## Plans
+
+| | Free | Starter | Pro | Enterprise |
+| :-- | :-- | :-- | :-- | :-- |
+| Price | $0 per month | $30 per month | $200 per month | Custom |
+| Seats | 2 | Unlimited | Unlimited | Unlimited |
+| Events | 50k in total | 150k per month, then $4 per 50k | 150k per month, then $4 per 50k | Custom |
+| Chat runs | 30 in total | 100 per month, then $10 per 100 | 100 per month, then $10 per 100 | Unlimited |
+| RCA runs | 30 in total | 100 per month, then $10 per 100 | 100 per month, then $10 per 100 | Unlimited |
+| Detector runs | 100 in total | Unlimited | Unlimited | Unlimited |
+| Loop runs | 30 in total | Unlimited | Unlimited | Unlimited |
+| Retention | 15 days | 30 days | 90 days | Custom |
+| Support | Discord | Discord | Discord and Slack | Discord, Slack and SLA |
+
+Free plan amounts are totals for the workspace and do not reset each month. Starter and Pro amounts apply to each billing period.
+
+Pro also includes higher API rate limits and a HIPAA BAA. For the status of the SOC 2 audit, see the [trust center](https://trust.traceroot.ai). Enterprise adds custom retention and SLA support. [Talk to the founders](https://cal.com/traceroot/30min) about Enterprise.
+
+## Overage
+
+**Free** has hard caps on its totals. When a workspace reaches an included amount, that feature stops until you upgrade: ingestion stops at the event cap and returns HTTP 402 `Free plan limit exceeded`, and chat, RCA, detector and loop runs stop at theirs.
+
+**Starter and Pro** are never blocked. Usage past the included amount is billed:
+
+- Events: $4 for each additional block of 50k events. A started block is billed as a full block.
+- Chat runs and RCA runs: $10 per 100 additional runs, billed separately for each.
+- Hosted models: on overage, the token cost of models traceroot provides is billed at cost × 1.05. For detectors, this starts after the first 100 detector runs in a billing period; for Loops, after the first 30 loop runs.
+
+Paid plans count usage per billing period. The billing tab shows the current period and how much of each quota you have used.
+
+## Bring your own key (BYOK)
+
+Every plan, Free included, can use models from your own provider keys instead of models traceroot provides. Add a key under **Workspace Settings → Model Providers**; see [Bring your own key](/ai-agent/byok).
+
+With your own key, the provider bills you for tokens and traceroot adds no token charge:
+
+- Detector runs on your own key are not billed on paid plans. On Free they still count toward the 100-run cap.
+- Chat runs on your own key still count as chat runs, so the run quota and the $10 per 100 overage apply. Only the token markup is skipped.
+
+## Retention
+
+Retention sets how far back you can read your data: 15 days on Free, 30 days on Starter, 90 days on Pro and a custom window on Enterprise. It limits reads in the app, the API, the [CLI](/cli/traces) and [SQL](/cli/sql#how-far-back-a-query-reaches). It does not delete data, so upgrading your plan makes older traces readable again.
+
+On Starter, Pro and Enterprise, you can delete old traces by setting a project's trace retention. The minimum is 30 days, and a lower value is treated as 30. Free workspaces on traceroot Cloud are not swept by this setting. See [Workspaces and projects](/cli/workspaces-and-projects).
+
+## Rate limits
+
+traceroot Cloud limits API requests per minute by workspace and plan. [Read-only SQL](/cli/sql#execution-and-rate-limits) has a separate per-project rate limit. If a request returns HTTP `429`, wait for the number of seconds in the `Retry-After` header before retrying.
+
+On self-hosted deployments, turning off billing disables the per-minute limits. Each REST process still limits concurrent SQL queries to 4 per project and 16 in total. If either limit is reached, the next query returns `429`.
+
+See [API authentication](/api-reference/authentication) for the credentials each request requires.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Pricing" icon="tag" href="https://traceroot.ai/pricing">
+    Current plans and prices on traceroot.ai.
+  </Card>
+  <Card title="LLM observability pricing" icon="scale-balanced" href="https://traceroot.ai/blog/llm-observability-pricing">
+    How pricing models for LLM observability tools compare.
+  </Card>
+  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
+    Run traceroot on your own infrastructure.
+  </Card>
+  <Card title="FAQ" icon="circle-question" href="/getting-started/faq">
+    Common questions about tracing, pricing and the license.
+  </Card>
+</CardGroup>
