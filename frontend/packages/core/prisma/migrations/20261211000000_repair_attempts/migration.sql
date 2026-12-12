@@ -27,6 +27,8 @@ CREATE TABLE "repair_attempts" (
 
     CONSTRAINT "repair_attempts_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "repair_attempts_row_version_check" CHECK ("row_version" >= 0),
+    -- The reclaimer finds expired leases by time, so an owner without one would be missed.
+    CONSTRAINT "repair_attempts_lease_check" CHECK (("lease_owner" IS NULL) = ("lease_expires_at" IS NULL)),
     CONSTRAINT "repair_attempts_input_sha256_check" CHECK ("input_sha256" ~ '^[0-9a-f]{64}$')
 );
 

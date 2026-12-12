@@ -261,6 +261,8 @@ function caseLines(buf: Buffer | null): CaseLine[] {
 
 describe.skipIf(!toolchainInstalled)(
   "the real harness through the pinned CLI (host bridge mode)",
+  // Each test starts the CLI, some several times.
+  { timeout: 60_000 },
   () => {
     it("scores each case's adapter output and returns the run files as bytes", async () => {
       vi.stubEnv("TRACEROOT_API_KEY", "tr-host-key-must-not-reach-the-harness");
@@ -306,6 +308,55 @@ describe.skipIf(!toolchainInstalled)(
       expect(Object.values(call.options.env).join(" ")).not.toContain("tr-host-key");
       // The run folder held only the cases (and the runner's own output folder).
       expect(cwdListing.filter((n) => n !== ".traceroot")).toEqual(["cases.jsonl"]);
+    });
+
+    it("records a content revision for the cases, the same whatever their order", async () => {
+      const { handle } = adapter(() => ({ tool: "x" }));
+      const revisionOf = async (casesJsonl: Buffer) => {
+        const run = await runHarnessOnHost({
+          toolchainDir: TOOLCHAIN,
+          casesJsonl,
+          bridge: handle,
+          timeoutMs: 60_000,
+        });
+        return JSON.parse(run.runJson!.toString("utf8")).dataset.revision as string;
+      };
+      const lines = CASES.toString("utf8").trim().split("\n");
+      const forward = await revisionOf(CASES);
+      const reversed = await revisionOf(Buffer.from([...lines].reverse().join("\n") + "\n"));
+      const changed = await revisionOf(Buffer.from(CASES.toString("utf8").replace("o1", "o2")));
+      // A gate refuses `local-<n>`; a content revision is `rev_<16 hex>`.
+      expect(forward).toMatch(/^rev_[0-9a-f]{16}$/);
+      expect(reversed).toBe(forward);
+      expect(changed).toMatch(/^rev_[0-9a-f]{16}$/);
+      expect(changed).not.toBe(forward);
+    });
+
+    it("builds the dataset the harness runs with the real SDK", async () => {
+      const cases = join(mkdtempSync(join(tmpdir(), "repair-dataset-")), "cases.jsonl");
+      writeFileSync(cases, CASES);
+      vi.stubEnv("TRACEROOT_REPAIR_MODE", "bridge");
+      vi.stubEnv("TRACEROOT_REPAIR_BRIDGE_DIR", tmpdir());
+      vi.stubEnv("TRACEROOT_REPAIR_CASES", cases);
+      const harness = (await import(join(TOOLCHAIN, "harness/repair-harness-v1.eval.ts"))) as {
+        caseDataset: (cases: unknown[]) => { snapshot(): { revision: string; cases: unknown[] } };
+        readCases: (path: string) => Array<{ id: string; input: unknown; expected: unknown }>;
+      };
+      const read = harness.readCases(cases);
+      const snapshot = harness.caseDataset(read).snapshot();
+      expect(snapshot.revision).toMatch(/^rev_[0-9a-f]{16}$/);
+      expect(harness.caseDataset([...read].reverse()).snapshot().revision).toBe(snapshot.revision);
+      expect(snapshot.cases).toEqual([
+        expect.objectContaining({ id: "refund", input: read[0].input, expected: read[0].expected }),
+        expect.objectContaining({ id: "faq", input: read[1].input, expected: read[1].expected }),
+      ]);
+      // Numbers within the harness's exact range keep their revision whatever their spelling.
+      const spelled = (n: string) =>
+        harness
+          .caseDataset([{ id: "n", input: { n: JSON.parse(n) }, expected: { ok: true } }])
+          .snapshot().revision;
+      expect(spelled("9007199254740991")).toBe(spelled("9.007199254740991e15"));
+      expect(spelled("1.0")).toBe(spelled("1"));
     });
 
     it("scores adapter output shaped like runner events or scores as plain data", async () => {

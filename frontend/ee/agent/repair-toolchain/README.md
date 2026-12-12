@@ -16,7 +16,7 @@ The versions are exact, and `src/repair/harness-allowlist.ts` checks them, and t
 
 | Version | File                                | SHA-256                                                            |
 | ------- | ----------------------------------- | ------------------------------------------------------------------ |
-| 1       | `harness/repair-harness-v1.eval.ts` | `c05fac7d87a89fc2535847d6dcd1643205dc257a254c3e0dfbbc57cb01ffec97` |
+| 1       | `harness/repair-harness-v1.eval.ts` | `d036a8fc260f3395dc3060e30231607dc02675752b257f12469639af2f423260` |
 
 ### Canonical download
 
@@ -25,7 +25,7 @@ Each version will be published as a raw file at a release tag of this repository
 ```sh
 curl -fsSLo repair-harness-v1.eval.ts \
   https://raw.githubusercontent.com/traceroot-ai/traceroot/repair-harness-v1/frontend/ee/agent/repair-toolchain/harness/repair-harness-v1.eval.ts
-echo "c05fac7d87a89fc2535847d6dcd1643205dc257a254c3e0dfbbc57cb01ffec97  repair-harness-v1.eval.ts" | sha256sum -c -
+echo "d036a8fc260f3395dc3060e30231607dc02675752b257f12469639af2f423260  repair-harness-v1.eval.ts" | sha256sum -c -
 ```
 
 Commit the file byte-for-byte. TraceRoot refuses a copy whose digest is not on the allowlist.
@@ -39,7 +39,9 @@ The harness has no default transport. `TRACEROOT_REPAIR_MODE` must be set:
 
 `TRACEROOT_REPAIR_CASES` names the JSONL cases file (`{"id", "input", "expected"}` per line). Only `input` reaches the adapter.
 
-A number JSON cannot carry exactly through a parse (an integer beyond ±2^53, or a value outside the double range) is refused wherever it appears: in a case, the run stops; in the adapter's output, the case is an error. Write such values, such as 64-bit ids, as strings.
+A number outside ±(2^53 − 1), or too small for a double, is refused wherever it appears: in a case, the run stops; in the adapter's output, the case is an error. Write such values, such as 64-bit ids, as strings. A case string must also be valid Unicode: an unpaired surrogate (such as `"\ud800"`) stops the run.
+
+The cases form an SDK dataset, so a run records a revision (`rev_<16 hex>`) computed from their ids, inputs and expected values. The same cases in another order keep it, and any change to a case gives another, so two runs can be compared by it.
 
 ## Host runs
 

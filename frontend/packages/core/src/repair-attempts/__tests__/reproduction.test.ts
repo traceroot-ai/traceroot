@@ -76,6 +76,50 @@ describe("the original case", () => {
     expect(RepairOriginalCaseSchema.safeParse(value).success).toBe(false);
   });
 
+  it.each([
+    ["input", { ...CASE, input: { ids: [1, JSON.parse("9007199254740993")] } }, "input.ids.1"],
+    ["input", { ...CASE, input: { amount: -(2 ** 53) } }, "input.amount"],
+    ["expected", { ...CASE, expected: { user: { id: 1e20 } } }, "expected.user.id"],
+    ["expected", { ...CASE, expected: JSON.parse("1e400") }, "expected"],
+  ])("refuses a number past ±(2^53 − 1) in the %s, naming it", (_part, value, path) => {
+    const issues = RepairOriginalCaseSchema.safeParse(value).error?.issues ?? [];
+    expect(issues.map((issue) => issue.path.join("."))).toEqual([path]);
+    expect(issues[0].message).toMatch(/within ±9007199254740991; .* as a string/);
+  });
+
+  it("accepts numbers a JSON reader keeps, at both bounds and with fractions", () => {
+    const input = [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, 0.1, -2.5];
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, input }).success).toBe(true);
+  });
+
+  it.each([
+    ["a value", { ...CASE, input: { notes: ["ok", "a\ud800b"] } }, "input.notes.1"],
+    ["the expected value", { ...CASE, expected: { text: "\udc00" } }, "expected.text"],
+    ["a key", { ...CASE, input: { meta: { "k\ud83d": 1 } } }, "input.meta.k\ud83d"],
+  ])("refuses an unpaired surrogate in %s, naming it", (_part, value, path) => {
+    const issues = RepairOriginalCaseSchema.safeParse(value).error?.issues ?? [];
+    expect(issues.map((issue) => issue.path.join("."))).toEqual([path]);
+    expect(issues[0].message).toMatch(/unpaired surrogate/);
+  });
+
+  it("accepts text outside the basic plane, whose pairs are whole", () => {
+    const input = { "key 🙂": "𝒳 and 🙂🙂" };
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, input }).success).toBe(true);
+  });
+
+  it("answers a very deep or very long value instead of failing on it", () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 20_000; i += 1) deep = [deep];
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, expected: deep }).success).toBe(false);
+    const long = new Array(200_000).fill(1);
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, expected: long }).success).toBe(true);
+  });
+
+  it("accepts nesting up to the bound", () => {
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, expected: nest(31) }).success).toBe(true);
+    expect(RepairOriginalCaseSchema.safeParse({ ...CASE, expected: nest(32) }).success).toBe(false);
+  });
+
   it("accepts a scalar expected value", () => {
     expect(
       RepairOriginalCaseSchema.safeParse({ ...CASE, expected: "refunds.create" }).success,

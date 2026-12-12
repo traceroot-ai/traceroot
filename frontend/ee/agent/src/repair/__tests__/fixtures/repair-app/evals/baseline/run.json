@@ -1,9 +1,9 @@
 {
   "schema_version": "1",
   "kind": "eval_run",
-  "local_run_id": "run_01M9FAJAZ819R1FVA57Z95J608",
+  "local_run_id": "run_01M9MCJDP2KNN64N0E9SQVCBGB",
   "run_id": null,
-  "created_at": "2026-12-10T06:34:34.660Z",
+  "created_at": "2026-12-12T05:45:46.839Z",
   "evaluation_name": "traceroot-repair-harness",
   "status": "completed",
   "candidate_version": null,
@@ -14,8 +14,8 @@
     "seed": null
   },
   "dataset": {
-    "dataset_id": "ds_inline",
-    "revision": "local-3",
+    "dataset_id": "ds_e52fd7c8d6be764d84363b2930",
+    "revision": "rev_8f82542628cf676e",
     "dataset_version_id": null,
     "case_count": 3
   },
@@ -47,8 +47,8 @@
     "close_confirmed": true
   },
   "artifact": {
-    "run": ".traceroot/eval/runs/run_01M9FAJAZ819R1FVA57Z95J608.json",
-    "cases": ".traceroot/eval/runs/run_01M9FAJAZ819R1FVA57Z95J608.cases.jsonl",
+    "run": ".traceroot/eval/runs/run_01M9MCJDP2KNN64N0E9SQVCBGB.json",
+    "cases": ".traceroot/eval/runs/run_01M9MCJDP2KNN64N0E9SQVCBGB.cases.jsonl",
     "payloads": "complete"
   },
   "cases": [
@@ -67,7 +67,7 @@
       "task_error": null,
       "scorer_errors": [],
       "trace_id": null,
-      "duration_ms": 48.59254099999998
+      "duration_ms": 92.46779200000014
     },
     {
       "case_id": "order-status",
@@ -84,7 +84,7 @@
       "task_error": null,
       "scorer_errors": [],
       "trace_id": null,
-      "duration_ms": 46.43270899999993
+      "duration_ms": 103.51020799999992
     },
     {
       "case_id": "greeting",
@@ -101,7 +101,7 @@
       "task_error": null,
       "scorer_errors": [],
       "trace_id": null,
-      "duration_ms": 47.24045899999999
+      "duration_ms": 99.21325000000002
     }
   ]
 }

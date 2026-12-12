@@ -14,6 +14,7 @@ const mockSandbox = {
   fs: { uploadFile: vi.fn(), downloadFile: vi.fn() },
   refreshActivity: vi.fn(),
   delete: vi.fn(),
+  axiosInstance: { defaults: {} as { maxContentLength?: number } },
 };
 const mockDaytona = { create: vi.fn(), list: vi.fn() };
 vi.mock("@daytonaio/sdk", () => ({
@@ -27,7 +28,8 @@ const { DockerExecutor, listRepairContainers, removeRepairContainer } =
   await import("../docker.js");
 const { DaytonaExecutor, listRepairSandboxes } = await import("../daytona.js");
 const { SmolExecutor } = await import("../smol.js");
-const { createExecutor, createRepairExecutor, REPAIR_DOCKER_ALLOWED } = await import("../index.js");
+const { createExecutor, createRepairExecutor, REPAIR_DOCKER_ALLOWED, repairSandboxProvider } =
+  await import("../index.js");
 /** The setting tests need before a repair attempt may use Docker. */
 const DOCKER_IN_TESTS = { SANDBOX_PROVIDER: "docker", [REPAIR_DOCKER_ALLOWED]: "test" };
 const {
@@ -104,6 +106,7 @@ beforeEach(() => {
   mockDaytona.create.mockResolvedValue(mockSandbox);
   mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
   mockSandbox.refreshActivity.mockResolvedValue(undefined);
+  mockSandbox.axiosInstance.defaults = {};
 });
 
 afterEach(() => {
@@ -146,6 +149,7 @@ describe("ordinary session sandboxes keep their defaults", () => {
       },
       { timeout: 60 },
     );
+    expect(mockSandbox.axiosInstance.defaults).toEqual({});
   });
 
   it("Daytona: an ordinary command refreshes no activity", async () => {
@@ -210,9 +214,17 @@ describe("createRepairExecutor", () => {
   ])("refuses Docker when the test-only setting is %s", (_label, value) => {
     const env: NodeJS.ProcessEnv = { SANDBOX_PROVIDER: "docker" };
     if (value !== undefined) env[REPAIR_DOCKER_ALLOWED] = value;
-    expect(() => createRepairExecutor({ repair: profile() }, env)).toThrow(
-      /Docker sandboxes only in tests/,
-    );
+    let refusal: unknown;
+    try {
+      createRepairExecutor({ repair: profile() }, env);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(RepairUnsupportedError);
+    // An attempt shows this reason, so it names the supported provider, not the test-only setting.
+    expect((refusal as Error).message).toMatch(/need the Daytona sandbox provider/);
+    expect((refusal as Error).message).not.toContain(REPAIR_DOCKER_ALLOWED);
+    expect(() => repairSandboxProvider(env)).toThrow(RepairUnsupportedError);
     expect(execFileMock).not.toHaveBeenCalled();
   });
 
@@ -629,19 +641,15 @@ describe("this deployment's id", () => {
     );
   });
 
-  it("otherwise comes from the database's host, port and name, never its credentials", () => {
-    const id = (url: string) => repairDeploymentId({ DATABASE_URL: url });
-    const prod = id("postgresql://app:pw1@db.prod.internal:5432/traceroot?schema=public");
-    expect(prod).toMatch(/^db-[0-9a-f]{16}$/);
-    expect(id("postgresql://other:pw2@db.prod.internal:5432/traceroot")).toBe(prod);
-    expect(id("postgresql://app:pw1@db.staging.internal:5432/traceroot")).not.toBe(prod);
-    expect(id("postgresql://app:pw1@db.prod.internal:5432/traceroot_2")).not.toBe(prod);
-    expect(prod).not.toContain("pw1");
-  });
-
-  it("is refused when there is neither", () => {
-    expect(() => repairDeploymentId({})).toThrow(/REPAIR_DEPLOYMENT_ID or a DATABASE_URL/);
-    expect(() => repairDeploymentId({ DATABASE_URL: "not a url" })).toThrow(RepairUnsupportedError);
+  it("is refused when unset, and never derived from the database, which can look the same elsewhere", () => {
+    for (const env of [
+      {},
+      { REPAIR_DEPLOYMENT_ID: " " },
+      { DATABASE_URL: "postgresql://postgres:pw@localhost:5432/postgres" },
+    ]) {
+      expect(() => repairDeploymentId(env)).toThrow(RepairUnsupportedError);
+      expect(() => repairDeploymentId(env)).toThrow(/need REPAIR_DEPLOYMENT_ID/);
+    }
   });
 });
 
