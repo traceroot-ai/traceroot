@@ -8,12 +8,11 @@
  * installs, on the repair sandbox's Node, against the reviewed baseline pair read
  * from the base commit, with no model or provider credential. This check reads
  * the workflow file alone, so it accepts only the job below, step for step, and
- * refuses anything else it can see that changes what runs (another step, shell,
- * container or service; `NODE_OPTIONS`, `NODE_ENV` or `npm_config_*`; a secret,
- * every repository variable at once, or another job's outputs; trigger filters
- * that can skip the pull request). It cannot see what the runner image or a
- * repository setting adds, and it cannot keep a process in the job from reading
- * the job's own environment.
+ * refuses everything else: another step, shell, container or service; any
+ * environment variable but the four below, or one of them with another value; any
+ * expression but the base commit's and the runner's; and trigger filters that can
+ * skip the pull request. It cannot see what the runner image, a repository setting
+ * or, when the recipe runs them, install scripts add to the job.
  *
  * The gate job has this shape (spellings are the recipe's, documented with it):
  *
@@ -22,7 +21,8 @@
  *                                if set, lists the base branch)
  *   jobs.<id>:
  *     name: <recipe requiredCheck>      literal, no matrix, unique across workflows
- *     runs-on: <any runner>             (timeout-minutes allowed; nothing else)
+ *     runs-on: <any runner>             (timeout-minutes and `defaults: run: shell: bash`
+ *                                        allowed; nothing else)
  *     permissions: { contents: read }   (or the workflow's, when the job has none)
  *     env:
  *       TRACEROOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -39,10 +39,10 @@
  *                                     (optionally --json and --summary-file "$GITHUB_STEP_SUMMARY")
  *
  * Steps may also have a `name`, an `id`, `env` and `timeout-minutes`, and run steps
- * `shell: bash`. The TRACEROOT_* variables may also be set on the workflow or on the
- * gate step.
+ * `shell: bash`. The TRACEROOT_* variables may also be set on the workflow or a step,
+ * with the same values.
  */
-import { parse as parseYaml } from "yaml";
+import { isScalar, parseDocument, visit, type Document } from "yaml";
 import { RepairBlocked } from "./blocked.js";
 import { npmCiArgs, type RepairRecipeConfig } from "./recipe.js";
 
@@ -85,10 +85,27 @@ function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Parse YAML with no aliases and unique keys; null when it is not a readable mapping. */
+/** Whether a mapping repeats a key as GitHub compares them: whatever their case. */
+function repeatsKey(document: Document): boolean {
+  let repeated = false;
+  visit(document, {
+    Map(_key, map) {
+      const keys = map.items.flatMap(({ key }) =>
+        isScalar(key) ? [String(key.value).toUpperCase()] : [],
+      );
+      repeated ||= new Set(keys).size < keys.length;
+    },
+  });
+  return repeated;
+}
+
+/** Parse YAML with no aliases or repeated keys; null when it is not a readable mapping. */
 export function parseWorkflow(text: string): Obj | null {
   try {
-    const value: unknown = parseYaml(text, { maxAliasCount: 0, uniqueKeys: true });
+    // The library's own key check compares every pair, so a long mapping would stall the agent.
+    const document = parseDocument(text, { uniqueKeys: false });
+    if (document.errors.length > 0 || repeatsKey(document)) return null;
+    const value: unknown = document.toJS({ maxAliasCount: 0 });
     return isObj(value) ? value : null;
   } catch {
     return null;
@@ -106,6 +123,12 @@ function normalizeExpression(value: string): string {
 }
 
 const EXPRESSION = /\$\{\{[\s\S]*?\}\}/;
+
+/** Absent, or one value with no expression in it. */
+const isLiteral = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value !== "object" && !EXPRESSION.test(String(value)));
 
 function events(workflow: Obj): string[] {
   const on = workflow.on;
@@ -179,67 +202,41 @@ function checkNamePatterns(jobId: string, job: Obj): RegExp[] {
   return patterns;
 }
 
-const PROVIDER_ENV =
-  /(^|_)(OPENAI|ANTHROPIC|AZURE_OPENAI|GEMINI|GOOGLE_API|GOOGLE_GENERATIVE_AI|VERTEX|MISTRAL|COHERE|GROQ|TOGETHER|FIREWORKS|DEEPSEEK|XAI|OPENROUTER|PERPLEXITY|HUGGINGFACE|HUGGING_FACE|REPLICATE|BEDROCK|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|GOOGLE_APPLICATION_CREDENTIALS)(_|$)|(^|_)HF_(HUB_)?TOKEN$|_API_KEY$|_API_TOKEN$/i;
-/** Environment that changes how Node or npm runs, whatever the step. */
-const RUNTIME_ENV = /^(NODE_OPTIONS|NODE_ENV|npm_config_.*)$/i;
-
-/** A context name standing alone in an expression (contexts are case-insensitive). */
-const context = (name: string) => new RegExp(`(?<![\\w.-])${name}(?![\\w-])`, "gi");
-
-/** Every `${{ … }}` expression body in a value, walking objects and arrays. */
-function expressionsIn(value: unknown, out: string[] = []): string[] {
-  if (typeof value === "string") {
-    for (const match of value.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) out.push(match[1]);
-  } else if (Array.isArray(value)) {
-    for (const item of value) expressionsIn(item, out);
-  } else if (isObj(value)) {
-    for (const item of Object.values(value)) expressionsIn(item, out);
-  }
-  return out;
+/** An `env` or a step's `with`: absent, or a mapping. One expression for it all would hide its names. */
+function mapping(value: unknown, reason: string, what: string): Obj {
+  if (value === undefined) return {};
+  if (!isObj(value)) refuse(reason, `${what} must be a mapping`);
+  return value;
 }
+
+const envOf = (value: unknown, where: string) =>
+  mapping(value, "workflow_gate_env", `${where} env`);
+const withOf = (step: Obj) => mapping(step.with, "workflow_gate_steps", "A gate job step's `with`");
+
+const BASE_SHA = "TRACEROOT_BASE_SHA";
 
 /**
- * Refuse expressions that can hand the job a credential: any `secrets` reference,
- * any `needs` reference (another job's outputs can carry one), `vars` other than
- * one named variable, and a named variable with a provider key's name.
+ * Refuse any environment variable but the documented ones, each with its only value,
+ * wherever it is set. Names are compared as written, so an expression that GitHub
+ * would turn into another name is refused too.
  */
-function checkExpressions(expressions: string[]) {
-  for (const body of expressions) {
-    // Blank string literals at the same length, so a quoted word is not a context.
-    const bare = body.replace(/'(?:[^']|'')*'/g, (lit) => `'${" ".repeat(lit.length - 2)}'`);
-    if (context("secrets").test(bare)) {
-      refuse("workflow_provider_key", "The gate job references a secret; it must run with none");
-    }
-    if (context("needs").test(bare)) {
+function checkEnv(env: Obj, where: string, documented: Record<string, string[]>) {
+  for (const [name, value] of Object.entries(env)) {
+    if (!Object.hasOwn(documented, name)) {
       refuse(
-        "workflow_gate_job",
-        "The gate job reads another job's outputs (`needs`); it must depend on no other job",
+        "workflow_gate_env",
+        `${where} sets ${name}; the gate job's environment may hold only ${Object.keys(documented).join(", ")}`,
       );
     }
-    for (const match of bare.matchAll(context("vars"))) {
-      const rest = body.slice(match.index + match[0].length);
-      const named =
-        /^\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*)/.exec(rest) ??
-        /^\s*\[\s*'((?:[^']|'')*)'\s*\]/.exec(rest);
-      if (!named) {
-        refuse(
-          "workflow_provider_key",
-          "The gate job reads every repository variable at once; it may read only named ones",
-        );
-      }
-      if (PROVIDER_ENV.test(named[1])) {
-        refuse(
-          "workflow_provider_key",
-          `The gate job reads the variable ${named[1]}; the adapter must run with no model or provider key`,
-        );
-      }
+    const given =
+      name === BASE_SHA && typeof value === "string" ? normalizeExpression(value) : value;
+    if (!(documented[name] as unknown[]).includes(given)) {
+      refuse(
+        name === BASE_SHA ? "workflow_base_ref" : "workflow_wiring",
+        `${where} must set ${name} to ${documented[name][0]}`,
+      );
     }
   }
-}
-
-function envOf(value: unknown): Obj {
-  return isObj(value) ? value : {};
 }
 
 function stepsOf(job: Obj): Obj[] {
@@ -260,9 +257,13 @@ function uses(step: Obj, action: string): boolean {
   );
 }
 
+/** A run step's script. Only the white space bash ignores is trimmed. */
 function runText(step: Obj): string | null {
-  return typeof step.run === "string" ? step.run.trim() : null;
+  return typeof step.run === "string" ? step.run.replace(/^[ \t\n]+|[ \t\n]+$/g, "") : null;
 }
+
+/** A command line's words, split where bash splits them: on spaces and tabs only. */
+const words = (run: string) => run.split(/[ \t]+/);
 
 function isConditional(step: Obj): boolean {
   return (
@@ -285,7 +286,7 @@ const CLI_PREFIXES = [
 
 function cliArgs(run: string): string[] | null {
   if (run.includes("\n")) return null;
-  const tokens = run.split(/\s+/).filter(Boolean);
+  const tokens = words(run);
   for (const prefix of CLI_PREFIXES) {
     if (prefix.every((token, i) => tokens[i] === token)) return tokens.slice(prefix.length);
   }
@@ -313,7 +314,15 @@ function expectedBaseExpressions(declared: WorkflowEvent[]): string[] {
 }
 
 /** Job keys the gate job may have; the matrix, reusable and conditional keys have their own reasons. */
-const JOB_KEYS = new Set(["name", "runs-on", "permissions", "env", "steps", "timeout-minutes"]);
+const JOB_KEYS = new Set([
+  "name",
+  "runs-on",
+  "permissions",
+  "env",
+  "defaults",
+  "steps",
+  "timeout-minutes",
+]);
 /** Step keys every gate step may have, besides its own kind's. */
 const STEP_KEYS = ["name", "id", "env", "timeout-minutes", "if", "continue-on-error"];
 const ACTION_STEP_KEYS = new Set([...STEP_KEYS, "uses", "with"]);
@@ -380,31 +389,21 @@ function checkGateJob(
   checkDefaults(workflow, "workflow's");
   checkDefaults(job, "gate job's");
 
-  // No secret and no model-provider credential anywhere the gate job can see:
-  // - no `secrets` or `needs` reference, and `vars` only by name, in any expression
-  //   of the job or the workflow's env;
-  // - no environment variable with a provider key's name on the workflow, the job
-  //   or a step, and no variable with one read through `vars`.
-  // A key typed into the workflow as a literal, or read from a file, cannot be
-  // recognised from the file alone; the recipe docs forbid it.
-  checkExpressions(expressionsIn([workflow.env ?? {}, job]));
+  // Every environment variable the gate job can see, whatever level sets it. With each
+  // value fixed, none can carry a secret or change how the shell, Node or npm runs.
   const steps = stepsOf(job);
-  const envNames = [workflow.env, job.env, ...steps.map((s) => s.env)].flatMap((env) =>
-    Object.keys(envOf(env)),
-  );
-  const providerName = envNames.find((name) => PROVIDER_ENV.test(name));
-  if (providerName) {
-    refuse(
-      "workflow_provider_key",
-      `The gate job sets ${providerName}; the adapter must run with no model or provider key`,
-    );
-  }
-  const runtimeName = envNames.find((name) => RUNTIME_ENV.test(name));
-  if (runtimeName) {
-    refuse(
-      "workflow_gate_env",
-      `The gate job sets ${runtimeName}, which changes how Node or npm runs; the host sets no such variable`,
-    );
+  const documented: Record<string, string[]> = {
+    [BASE_SHA]: expectedBaseExpressions(declared),
+    TRACEROOT_REPAIR_MODE: ["local"],
+    TRACEROOT_REPAIR_CASES: [recipe.healthyDataset],
+    TRACEROOT_REPAIR_ENTRY: [recipe.entry],
+  };
+  const workflowEnv = envOf(workflow.env, "The workflow's");
+  const jobEnv = envOf(job.env, "The gate job's");
+  checkEnv(workflowEnv, "The workflow", documented);
+  checkEnv(jobEnv, "The gate job", documented);
+  for (const step of steps) {
+    checkEnv(envOf(step.env, "A gate job step's"), "A gate job step", documented);
   }
   const extraKey = Object.keys(job).find(
     (key) => !JOB_KEYS.has(key) && !["if", "continue-on-error", "strategy"].includes(key),
@@ -424,7 +423,7 @@ function checkGateJob(
   // Checkouts: the pull request's, and the base commit's in its own folder.
   const checkouts = all.filter(({ s }) => uses(s, "actions/checkout"));
   for (const { s } of checkouts) {
-    const withs = envOf(s.with);
+    const withs = withOf(s);
     if (withs["persist-credentials"] !== false && withs["persist-credentials"] !== "false") {
       refuse(
         "workflow_checkout_credentials",
@@ -432,13 +431,13 @@ function checkGateJob(
       );
     }
   }
-  const prCheckouts = checkouts.filter(({ s }) => envOf(s.with).ref === undefined);
-  const baseCheckouts = checkouts.filter(({ s }) => envOf(s.with).ref !== undefined);
+  const prCheckouts = checkouts.filter(({ s }) => withOf(s).ref === undefined);
+  const baseCheckouts = checkouts.filter(({ s }) => withOf(s).ref !== undefined);
   if (prCheckouts.length !== 1) {
     refuse("workflow_checkout_layout", "The gate job must check out the pull request exactly once");
   }
   const pr = prCheckouts[0];
-  const prPath = envOf(pr.s.with).path;
+  const prPath = withOf(pr.s).path;
   if (prPath !== undefined && prPath !== "." && prPath !== "") {
     refuse(
       "workflow_checkout_layout",
@@ -452,7 +451,7 @@ function checkGateJob(
     );
   }
   const base = baseCheckouts[0];
-  const baseWith = envOf(base.s.with);
+  const baseWith = withOf(base.s);
   if (
     typeof baseWith.ref !== "string" ||
     normalizeExpression(baseWith.ref) !== "${{ env.TRACEROOT_BASE_SHA }}"
@@ -474,7 +473,7 @@ function checkGateJob(
     [base, ["persist-credentials", "path", "ref"]],
   ];
   for (const [checkout, allowed] of checkoutKeys) {
-    const extra = Object.keys(envOf(checkout.s.with)).find((key) => !allowed.includes(key));
+    const extra = Object.keys(withOf(checkout.s)).find((key) => !allowed.includes(key));
     if (extra !== undefined) {
       refuse(
         "workflow_checkout_layout",
@@ -482,21 +481,8 @@ function checkGateJob(
       );
     }
   }
-  if (envOf(base.s.env).TRACEROOT_BASE_SHA !== undefined) {
-    refuse(
-      "workflow_base_ref",
-      "TRACEROOT_BASE_SHA must be set on the job, not redefined on a step",
-    );
-  }
-  const baseSha = envOf(job.env).TRACEROOT_BASE_SHA ?? envOf(workflow.env).TRACEROOT_BASE_SHA;
-  if (
-    typeof baseSha !== "string" ||
-    !expectedBaseExpressions(declared).includes(normalizeExpression(baseSha))
-  ) {
-    refuse(
-      "workflow_base_ref",
-      `TRACEROOT_BASE_SHA must be ${expectedBaseExpressions(declared)[0]} for the declared triggers`,
-    );
+  if (jobEnv[BASE_SHA] === undefined && workflowEnv[BASE_SHA] === undefined) {
+    refuse("workflow_base_ref", `The gate job must set ${BASE_SHA} to ${documented[BASE_SHA][0]}`);
   }
 
   // The base must not be empty: an empty ref would check out the pull request instead.
@@ -504,8 +490,7 @@ function checkGateJob(
     ({ s, i, run }) =>
       (run === 'test -n "$TRACEROOT_BASE_SHA"' || run === '[ -n "$TRACEROOT_BASE_SHA" ]') &&
       i < base.i &&
-      !isConditional(s) &&
-      envOf(s.env).TRACEROOT_BASE_SHA === undefined,
+      !isConditional(s),
   );
   if (!guard) {
     refuse(
@@ -523,7 +508,7 @@ function checkGateJob(
     );
   }
   const setup = setups[0];
-  const nodeWith = envOf(setup.s.with);
+  const nodeWith = withOf(setup.s);
   const nodeVersion = nodeWith["node-version"];
   if (
     Object.keys(nodeWith).some((key) => key !== "node-version") ||
@@ -552,7 +537,7 @@ function checkGateJob(
     );
   }
   const install = installs[0];
-  const tokens = (install.run ?? "").split(/\s+/);
+  const tokens = words(install.run ?? "");
   const flags = tokens.slice(2);
   if (
     install.run!.includes("\n") ||
@@ -642,20 +627,11 @@ function checkGateJob(
     );
   }
 
-  // Wiring: the harness mode, healthy dataset and adapter entry the recipe declares.
-  const env = { ...envOf(workflow.env), ...envOf(job.env), ...envOf(gate.s.env) };
-  const wanted: Record<string, string> = {
-    TRACEROOT_REPAIR_MODE: "local",
-    TRACEROOT_REPAIR_CASES: recipe.healthyDataset,
-    TRACEROOT_REPAIR_ENTRY: recipe.entry,
-  };
-  for (const [name, value] of Object.entries(wanted)) {
-    if (env[name] !== value) {
-      refuse("workflow_wiring", `The gate step's ${name} must be ${JSON.stringify(value)}`);
-    }
-  }
-  if (env.TRACEROOT_REPAIR_BRIDGE_DIR !== undefined) {
-    refuse("workflow_wiring", "The gate step must not set TRACEROOT_REPAIR_BRIDGE_DIR");
+  // Wiring: the gate step sees every documented variable; their values are checked above.
+  const env = { ...workflowEnv, ...jobEnv, ...envOf(gate.s.env, "The gate step's") };
+  const unset = Object.keys(documented).find((name) => env[name] === undefined);
+  if (unset !== undefined) {
+    refuse("workflow_wiring", `The gate step's ${unset} must be ${documented[unset][0]}`);
   }
 
   // Nothing else runs: exactly these six steps, each with only its own keys.
@@ -695,6 +671,13 @@ function checkGateJob(
     if (!inRoot(s)) {
       refuse("workflow_working_directory", `${label} must run from the repository root`);
     }
+    // Every other value of a step is fixed above, so these are all an expression could be in.
+    if (![s.name, s.id, s["timeout-minutes"]].every(isLiteral)) {
+      refuse("workflow_gate_steps", `${label} has an expression in its name, id or timeout`);
+    }
+  }
+  if (!isLiteral(job["timeout-minutes"])) {
+    refuse("workflow_gate_job", "The gate job's timeout must be a number, not an expression");
   }
   return expectedFlags;
 }
@@ -706,7 +689,7 @@ export function checkGateWorkflow(input: WorkflowCheckInput): WorkflowCheckResul
     if (!workflow) {
       refuse(
         "workflow_unreadable",
-        `${input.gate.path} is not a readable workflow (YAML, no aliases)`,
+        `${input.gate.path} is not a readable workflow (YAML, no aliases or repeated keys)`,
       );
     }
     const triggers = events(workflow);

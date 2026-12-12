@@ -20,6 +20,8 @@ import { validInputForTests } from "./repair-route-fixtures.js";
 
 const SECRET = "route-test-secret-0123456789abcdef";
 const ENABLED = { REPAIR_ATTEMPTS_ENABLED: "true", REPAIR_ATTEMPTS_PROJECT_IDS: "proj_1" };
+/** What an agent needs to create repair sandboxes. */
+const SANDBOXES = { SANDBOX_PROVIDER: "daytona", REPAIR_DEPLOYMENT_ID: "route-test" };
 const FUTURE = new Date(Date.now() + 10 * 60_000);
 
 function attemptRow(overrides: Record<string, unknown> = {}) {
@@ -50,19 +52,33 @@ const REPRODUCED: ReproduceResult = {
 let row: Record<string, unknown> | null;
 let reproduce: ReturnType<typeof vi.fn>;
 let env: Record<string, string>;
+/** Whether proj_1 is soft-deleted: a query that asks for live projects does not find it. */
+let projectDeleted: boolean;
 
 function app(overrides: Partial<RepairRouteDeps> = {}) {
   const github = fakeGithub();
   const deps: RepairRouteDeps = {
     db: {
       project: {
-        findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-          where.id === "proj_1" ? { workspaceId: "ws_1" } : null,
+        findFirst: vi.fn(async ({ where }: { where: { id: string; deleteTime?: null } }) =>
+          where.id === "proj_1" && !(projectDeleted && where.deleteTime === null)
+            ? { workspaceId: "ws_1" }
+            : null,
         ),
       },
       repairAttempt: {
-        findFirst: vi.fn(async ({ where }: { where: { id: string; projectId: string } }) =>
-          row && where.projectId === "proj_1" && where.id === row.id ? row : null,
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { id: string; projectId: string; project?: { deleteTime?: null } };
+          }) =>
+            row &&
+            where.projectId === "proj_1" &&
+            where.id === row.id &&
+            !(projectDeleted && where.project?.deleteTime === null)
+              ? row
+              : null,
         ),
       },
     } as never,
@@ -104,8 +120,9 @@ const REPRODUCE = "/api/v1/projects/proj_1/repair-attempts/att_1/reproduce";
 beforeEach(() => {
   vi.stubEnv("INTERNAL_API_SECRET", SECRET);
   row = attemptRow();
+  projectDeleted = false;
   reproduce = vi.fn(async () => REPRODUCED);
-  env = { ...ENABLED };
+  env = { ...ENABLED, ...SANDBOXES };
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -160,6 +177,12 @@ describe("a reproduction request", () => {
   it("is refused for another project's attempt as if it did not exist", async () => {
     const res = await post(app(), "/api/v1/projects/proj_2/repair-attempts/att_1/reproduce");
     expect(res.status).toBe(404);
+    expect(reproduce).not.toHaveBeenCalled();
+  });
+
+  it("is refused for an attempt of a deleted project as if it did not exist", async () => {
+    projectDeleted = true;
+    expect((await post(app(), REPRODUCE)).status).toBe(404);
     expect(reproduce).not.toHaveBeenCalled();
   });
 
@@ -278,7 +301,25 @@ describe("the start check route", () => {
     expect(answer).not.toHaveProperty("baselineFiles");
   });
 
-  it("is refused when repairs are off, for a missing project, and for a bad body", async () => {
+  it.each([
+    ["no deployment id", { SANDBOX_PROVIDER: "daytona" }],
+    ["a malformed deployment id", { SANDBOX_PROVIDER: "daytona", REPAIR_DEPLOYMENT_ID: "a b" }],
+    ["the Docker provider", { REPAIR_DEPLOYMENT_ID: "route-test" }],
+    ["another provider", { SANDBOX_PROVIDER: "smol", REPAIR_DEPLOYMENT_ID: "route-test" }],
+  ])("is blocked before any GitHub read on an agent with %s", async (_label, sandboxes) => {
+    env = { ...ENABLED, ...sandboxes };
+    const github = fakeGithub();
+    const hono = app({ tokens: () => github.tokens, fetch: github.fetch });
+    const res = await post(hono, CHECK, { headers: user, body: request });
+    expect(res.status).toBe(200);
+    expect(RepairStartCheckSchema.parse(await res.json())).toMatchObject({
+      status: "blocked",
+      reason: "unsupported",
+    });
+    expect(github.calls).toHaveLength(0);
+  });
+
+  it("is refused when repairs are off, for a missing or deleted project, and for a bad body", async () => {
     env = {};
     expect((await post(app(), CHECK, { headers: user, body: request })).status).toBe(403);
     env = { ...ENABLED, REPAIR_ATTEMPTS_PROJECT_IDS: "proj_1,proj_9" };
@@ -286,6 +327,9 @@ describe("the start check route", () => {
       (await post(app(), "/api/v1/projects/proj_9/repair/check", { headers: user, body: request }))
         .status,
     ).toBe(404);
+    projectDeleted = true;
+    expect((await post(app(), CHECK, { headers: user, body: request })).status).toBe(404);
+    projectDeleted = false;
     expect((await post(app(), CHECK, { headers: user, body: "{}" })).status).toBe(400);
     expect(
       (await post(app(), CHECK, { headers: { [INTERNAL_SECRET_HEADER]: SECRET }, body: request }))

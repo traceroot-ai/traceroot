@@ -800,11 +800,9 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         } else {
           expect(created).toEqual({ ok: false, reason: "project_not_found" });
         }
-        expect(
-          await db.repairAttempt.count({
-            where: { projectId: project, project: { deleteTime: null } },
-          }),
-        ).toBe(0);
+        expect(await db.repairAttempt.count({ where: { projectId: project } })).toBe(
+          created.ok ? 1 : 0,
+        );
       }
     });
 

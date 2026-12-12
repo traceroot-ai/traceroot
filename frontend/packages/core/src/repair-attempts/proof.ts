@@ -192,7 +192,9 @@ function checkRun(input: OriginalCaseRunInput, value: boolean): void {
     counts.cases !== 1 ||
     counts.errored !== 0 ||
     counts.task_errors !== 0 ||
-    counts.scorer_errors !== 0
+    counts.scorer_errors !== 0 ||
+    // The harness scorer has no pass mark, so its one case counts as not scored.
+    counts.not_scored !== 1
   ) {
     blocked("run_inconsistent", "The run's counts do not describe one clean case");
   }

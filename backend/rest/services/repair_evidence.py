@@ -112,11 +112,11 @@ def evidence_expires_at(
 ) -> datetime:
     """When an attempt's evidence expires.
 
-    90 days after its last state change, or when the trace it was copied from expires
-    under the project's raw ``trace_ttl_days`` (the trace's start time plus that many
-    days), whichever is first. No floor: the evidence holds payloads copied from that
-    trace, so it never outlives it. The web app (``repairEvidenceExpiresAt``) and the
-    sweep's SQL compute the same instant; a shared test vector pins all three.
+    90 days after its last state change, or the project's raw ``trace_ttl_days`` after
+    the source trace's start, whichever is first. No floor: the evidence holds payloads
+    copied from that trace, so it ages from the same start. The web app
+    (``repairEvidenceExpiresAt``) and the sweep's SQL compute the same instant; a
+    shared test vector pins all three.
     """
     by_change = last_state_change_at + timedelta(days=RETENTION_DAYS)
     if trace_ttl_days is None or trace_ttl_days <= 0:
@@ -382,19 +382,23 @@ class RepairEvidenceStore:
             conn.commit()
         return marked
 
-    def mark_receipts_expired(self, attempt_ids: list[str], now: datetime) -> int:
+    def mark_receipts_expired(self, pairs: list[tuple[str, str]], now: datetime) -> int:
         """Mark these attempts' remaining receipts expired, once their objects are gone.
+
+        Each attempt is named with its project, as its storage key does, so a key under
+        another project never marks the attempt that really has that id.
 
         Returns:
             int: How many receipts were marked.
         """
-        if not attempt_ids:
+        if not pairs:
             return 0
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                "UPDATE repair_receipts SET expired_at = %s "
-                "WHERE attempt_id = ANY(%s::varchar[]) AND expired_at IS NULL",
-                (now, list(attempt_ids)),
+                "UPDATE repair_receipts r SET expired_at = %s FROM repair_attempts a "
+                "WHERE a.id = r.attempt_id AND (a.project_id, a.id) IN %s "
+                "AND r.expired_at IS NULL",
+                (now, tuple(pairs)),
             )
             marked = cur.rowcount
             conn.commit()
