@@ -2,44 +2,45 @@
 
 import { Github, BookOpen, MessageCircle, Calendar, ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
-import { clientEnv } from "@/env.client";
-
-const supportChannels = [
-  {
-    id: "documentation",
-    title: "Documentation",
-    description: "Tutorials and guides to get started.",
-    icon: BookOpen,
-    href: clientEnv.NEXT_PUBLIC_DOCS_URL,
-    external: true,
-  },
-  {
-    id: "github-issues",
-    title: "GitHub Issues",
-    description: "Report bugs or request new features.",
-    icon: Github,
-    href: clientEnv.NEXT_PUBLIC_GITHUB_ISSUES_URL,
-    external: true,
-  },
-  {
-    id: "discord",
-    title: "Discord",
-    description: "Chat with the community and team.",
-    icon: MessageCircle,
-    href: clientEnv.NEXT_PUBLIC_DISCORD_INVITE_URL,
-    external: true,
-  },
-  {
-    id: "contact-founders",
-    title: "Contact Founders",
-    description: "Book a call with the founding team.",
-    icon: Calendar,
-    href: clientEnv.NEXT_PUBLIC_FOUNDERS_CAL_URL,
-    external: true,
-  },
-];
+import { runtimeConfig } from "@/lib/runtime-config";
 
 export default function SupportPage() {
+  const config = runtimeConfig();
+  const supportChannels = [
+    {
+      id: "documentation",
+      title: "Documentation",
+      description: "Tutorials and guides to get started.",
+      icon: BookOpen,
+      href: config.docsUrl,
+      external: true,
+    },
+    {
+      id: "github-issues",
+      title: "GitHub Issues",
+      description: "Report bugs or request new features.",
+      icon: Github,
+      href: config.githubIssuesUrl,
+      external: true,
+    },
+    {
+      id: "discord",
+      title: "Discord",
+      description: "Chat with the community and team.",
+      icon: MessageCircle,
+      href: config.discordInviteUrl,
+      external: true,
+    },
+    {
+      id: "contact-founders",
+      title: "Contact Founders",
+      description: "Book a call with the founding team.",
+      icon: Calendar,
+      href: config.foundersCalUrl,
+      external: true,
+    },
+  ];
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background">
       <PageHeader title="Support" />

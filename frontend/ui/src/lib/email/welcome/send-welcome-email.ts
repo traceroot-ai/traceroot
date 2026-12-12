@@ -11,7 +11,7 @@ import {
   type SendOnceResult,
 } from "@traceroot/core/email";
 import { env } from "@/env";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { isCloud } from "@/lib/server/cloud";
 import { followUpMode } from "@/lib/lifecycle/follow-up-job";
 import { demoProjectUrl } from "../demo-link";
@@ -34,6 +34,7 @@ export async function sendWelcomeEmail(
   // The cloud service's welcome is the founder's; a self-hosted install keeps
   // the original one, signed by the team.
   const cloud = isCloud();
+  const config = runtimeConfig();
   // A link to the app instead of the demo project is better than no welcome.
   const demoUrl = cloud
     ? await demoProjectUrl(env.NEXT_PUBLIC_APP_URL).catch(() => env.NEXT_PUBLIC_APP_URL)
@@ -52,8 +53,8 @@ export async function sendWelcomeEmail(
               variant: input.variant ?? "generic",
               appUrl: env.NEXT_PUBLIC_APP_URL,
               demoUrl,
-              bookingUrl: clientEnv.NEXT_PUBLIC_FOUNDERS_CAL_URL,
-              githubUrl: clientEnv.NEXT_PUBLIC_GITHUB_REPO_URL,
+              bookingUrl: config.foundersCalUrl,
+              githubUrl: config.githubRepoUrl,
               // Promised only while the follow-ups are actually being sent.
               followUpLine: followUpMode() === "send",
               slackInviteLine: slackInviteLineFor(email),

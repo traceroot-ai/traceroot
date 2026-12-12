@@ -2,16 +2,13 @@
  * Base API client utilities for traceroot
  */
 import { authClient } from "@/lib/auth-client";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 
 import { ApiError, throwIfImpersonationDenied } from "./errors";
 
 // Re-export: the class lives in the dependency-free errors module, but most
 // callers already import it from the client — keep both paths working.
 export { ApiError };
-
-// Python backend URL for trace APIs only
-const TRACE_API_BASE = clientEnv.NEXT_PUBLIC_API_URL;
 
 /**
  * Fetch from Next.js API routes (no auth headers needed, uses cookies)
@@ -68,7 +65,7 @@ export async function fetchTraceApi<T>(
     }
   }
 
-  const response = await fetch(`${TRACE_API_BASE}${endpoint}`, {
+  const response = await fetch(`${runtimeConfig().apiUrl}${endpoint}`, {
     ...options,
     credentials: "include",
     headers: {

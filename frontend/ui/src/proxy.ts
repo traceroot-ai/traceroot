@@ -6,12 +6,13 @@ import {
   getUtmParams,
 } from "@/lib/marketing-attribution";
 import { buildContentSecurityPolicy, cspHeaderName, REPORTING_ENDPOINTS } from "@/lib/csp";
+import { readRuntimeConfig, type RuntimeConfig } from "@/lib/runtime-config";
 import { safeCallbackUrl } from "@/lib/safe-callback-url";
 
 // Every page carries a Content-Security-Policy with a fresh nonce (lib/csp.ts).
 // Next.js reads the nonce from the policy on the request and adds it to its own
 // scripts; the root layout reads x-nonce for the theme script.
-function nextWithCsp(req: NextRequest): NextResponse {
+function nextWithCsp(req: NextRequest, config: RuntimeConfig): NextResponse {
   // API routes answer with JSON rather than a page, so a policy would do nothing.
   if (req.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.next();
@@ -23,10 +24,10 @@ function nextWithCsp(req: NextRequest): NextResponse {
   const policy = buildContentSecurityPolicy({
     nonce,
     isDev: process.env.NODE_ENV === "development",
-    posthogKey: process.env.NEXT_PUBLIC_POSTHOG_KEY,
-    posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST,
-    apiUrl: process.env.NEXT_PUBLIC_API_URL,
-    appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    posthogKey: config.posthogKey,
+    posthogHost: config.posthogHost,
+    apiUrl: config.apiUrl,
+    appUrl: config.appUrl,
     mediaOrigins: process.env.CSP_MEDIA_ORIGINS,
     https,
   });
@@ -44,6 +45,7 @@ function nextWithCsp(req: NextRequest): NextResponse {
 }
 
 export function proxy(req: NextRequest) {
+  const config = readRuntimeConfig();
   // better-auth prefixes cookies with __Secure- in HTTPS environments
   const token =
     req.cookies.get("better-auth.session_token") ??
@@ -69,14 +71,14 @@ export function proxy(req: NextRequest) {
     for (const [key, value] of Object.entries(utm)) signInUrl.searchParams.set(key, value);
     response = NextResponse.redirect(signInUrl);
   } else {
-    response = nextWithCsp(req);
+    response = nextWithCsp(req, config);
   }
 
   if (
     !token &&
     req.method === "GET" &&
-    process.env.NEXT_PUBLIC_POSTHOG_KEY &&
-    process.env.NEXT_PUBLIC_POSTHOG_HOST &&
+    config.posthogKey &&
+    config.posthogHost &&
     Object.keys(utm).length
   ) {
     // The same campaign can bring a visitor back later. Refresh every tagged

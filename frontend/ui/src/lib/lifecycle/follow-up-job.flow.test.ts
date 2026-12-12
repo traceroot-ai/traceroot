@@ -146,8 +146,8 @@ vi.mock("@traceroot/core/email", () => ({
 }));
 vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "https://app.example" } }));
-vi.mock("@/env.client", () => ({
-  clientEnv: { NEXT_PUBLIC_FOUNDERS_CAL_URL: "https://cal.example/30min" },
+vi.mock("@/lib/runtime-config", () => ({
+  runtimeConfig: () => ({ foundersCalUrl: "https://cal.example/30min" }),
 }));
 vi.mock("@/lib/demo-workspace", () => ({
   demoWorkspaceId: () => "ws_demo",

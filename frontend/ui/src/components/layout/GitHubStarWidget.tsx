@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { ArrowUpRight, Github, Star, X } from "lucide-react";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { PixelStrip } from "@/components/layout/PixelStrip";
 
 const DISMISSED_KEY = "github-star-widget-dismissed";
@@ -76,7 +76,7 @@ export function GitHubStarWidget() {
           </div>
           <div className="mt-2 flex items-center justify-between text-[13px]">
             <a
-              href={clientEnv.NEXT_PUBLIC_GITHUB_REPO_URL}
+              href={runtimeConfig().githubRepoUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 font-medium text-brand underline-offset-4 hover:underline"

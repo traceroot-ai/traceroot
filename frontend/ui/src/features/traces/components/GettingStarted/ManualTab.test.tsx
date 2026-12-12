@@ -70,8 +70,8 @@ afterEach(() => {
  * Renders the tab against a stated deployment.
  *
  * Both env vars are stubbed, never left to the machine running the suite.
- * `NEXT_PUBLIC_API_URL` is read through `@/env.client`, which parses it once at
- * module load, so the stub has to be followed by a fresh import of the tab.
+ * They are read through the runtime config at call time, so the stub has to be
+ * followed by a fresh import of the tab.
  */
 async function renderTabWith(env: { apiUrl: string; appUrl: string }, integrationId = "openai") {
   vi.stubEnv("NEXT_PUBLIC_API_URL", env.apiUrl);

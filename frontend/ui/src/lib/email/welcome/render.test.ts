@@ -1,10 +1,10 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 
 const links = vi.hoisted(() => ({
-  NEXT_PUBLIC_DOCS_URL: "https://docs.example.com",
-  NEXT_PUBLIC_GITHUB_REPO_URL: "https://github.com/example/repo",
+  docsUrl: "https://docs.example.com",
+  githubRepoUrl: "https://github.com/example/repo",
 }));
-vi.mock("@/env.client", () => ({ clientEnv: links }));
+vi.mock("@/lib/runtime-config", () => ({ runtimeConfig: () => links }));
 
 import { LINK_STYLE as LINK } from "./copy";
 import { displayFirstName, renderWelcome } from "./render";
@@ -33,7 +33,7 @@ it("renders text with the greeting, bullets and raw opt-out URL, and html with e
     "try now:\n- Install the CLI: `npm install -g traceroot-cli` → `traceroot login`\n- Ask",
   );
   expect(text).toContain(
-    `\n- Prefer a UI? The web app (${base.appUrl}) and docs (${links.NEXT_PUBLIC_DOCS_URL}) are always there\n`,
+    `\n- Prefer a UI? The web app (${base.appUrl}) and docs (${links.docsUrl}) are always there\n`,
   );
   expect(text).toContain(
     "traceroot is open source. Don't forget to star ⭐ our repo on GitHub (https://github.com/example/repo)!",
