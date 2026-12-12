@@ -1,6 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
+import { isValidRepo } from "./git-clone.js";
 
 const schema = Type.Object({
   repo: Type.String({ description: "Repository in 'owner/repo' format" }),
@@ -17,6 +18,18 @@ export function createCheckGitHubAccessTool(
       "Check if your GitHub App installation has access to a repository. Use this before attempting to clone.",
     parameters: schema,
     execute: async (_, params): Promise<AgentToolResult<undefined>> => {
+      if (!isValidRepo(params.repo)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Invalid repository "${params.repo}". Expected 'owner/repo' using letters, digits, '.', '_' or '-'.`,
+            },
+          ],
+          details: undefined,
+        };
+      }
+
       // 1. Get installation token from UI service (pass repo to resolve correct installation)
       const tokenRes = await fetch(
         `${uiBaseUrl}/api/github/token?repo=${encodeURIComponent(params.repo)}`,

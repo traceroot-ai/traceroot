@@ -211,6 +211,24 @@ describe("git_clone tool", () => {
       expect(command).not.toContain(TOKEN);
     }
   });
+
+  it.each(["../foo", "owner/..", "./.", "owner/repo/extra"])(
+    "rejects dot-segment or malformed repo %s before calling fetch or executor",
+    async (badRepo) => {
+      expect(isValidRepo(badRepo)).toBe(false);
+      const { executor, clones } = stubExecutor();
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+      const result = await tool.execute({} as never, { label: "x", repo: badRepo } as never);
+      const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+      expect(text).toContain("Invalid repository");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(clones).toHaveLength(0);
+      expect(executor.init).not.toHaveBeenCalled();
+      expect(executor.exec).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("buildCloneCommand", () => {
