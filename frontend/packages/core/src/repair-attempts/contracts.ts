@@ -215,6 +215,8 @@ export const RepairReasonCodeSchema = z
   .min(1)
   .max(64)
   .regex(/^[a-z0-9_]+$/, "must be a lowercase code");
+/** Reason code an attempt is blocked with when a member cancelled it. */
+export const REPAIR_CANCELLED_REASON = "cancelled";
 
 /**
  * A file path inside the repository: relative, forward slashes, no empty, `.` or

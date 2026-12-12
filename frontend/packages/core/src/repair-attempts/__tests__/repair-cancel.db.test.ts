@@ -144,9 +144,46 @@ describe.skipIf(!url)("Repair attempt cancel on Postgres", () => {
     const unchanged = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
     expect(unchanged.state).toBe("reproducing");
     expect(unchanged.rowVersion).toBe(claimed.attempt.rowVersion);
-    expect((await finish("blocked", "cancelled")).ok).toBe(true);
+    // Whatever reason the holder gives, the member sees their cancel.
+    expect((await finish("blocked", "task_error")).ok).toBe(true);
     const row = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
     expect([row.state, row.stateReason]).toEqual(["blocked", "cancelled"]);
+  });
+
+  it("blocks as cancelled when the cancel races the holder's own block", async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const attempt = await newAttempt();
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "worker-e",
+        ttlMs: 60_000,
+      });
+      if (!claimed.ok) throw new Error(claimed.reason);
+      const [finished, cancel] = await Promise.all([
+        transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: claimed.attempt.rowVersion,
+          to: "blocked",
+          reason: "task_error",
+          leaseOwner: "worker-e",
+        }),
+        requestRepairAttemptCancel(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          userId: ids.member,
+        }),
+      ]);
+      expect(finished.ok).toBe(true);
+      const row = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      // A cancel told it was recorded is the reason stored; one that came too late is not.
+      expect([row.state, row.stateReason, row.cancelRequestedAt !== null]).toEqual(
+        cancel.ok ? ["blocked", "cancelled", true] : ["blocked", "task_error", false],
+      );
+    }
   });
 
   it("ends a stage cancelled when the cancel races the holder's finishing write", async () => {

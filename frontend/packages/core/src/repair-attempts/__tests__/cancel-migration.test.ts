@@ -20,11 +20,9 @@ function sql(): string {
 
 describe("repair attempt cancel migration", () => {
   it("only adds nullable columns to repair_attempts", () => {
-    const text = sql();
-    expect(text).toMatch(/^ALTER TABLE "repair_attempts" ADD COLUMN/);
-    const columns = [...text.matchAll(/ADD COLUMN "([a-z_]+)" ([A-Z]+(?:\(\d+\))?)([^,;]*)/g)];
-    expect(columns.map((c) => c[1])).toEqual(["cancel_requested_at", "cancel_requested_by"]);
-    for (const column of columns) expect(column[3]).not.toMatch(/NOT NULL|DEFAULT/i);
-    expect(text).not.toMatch(/\bDROP\b|\bRENAME\b|ALTER COLUMN|ALTER TYPE|CREATE /i);
+    expect(sql()).toBe(
+      'ALTER TABLE "repair_attempts" ADD COLUMN "cancel_requested_at" TIMESTAMP(6), ' +
+        'ADD COLUMN "cancel_requested_by" VARCHAR;',
+    );
   });
 });
