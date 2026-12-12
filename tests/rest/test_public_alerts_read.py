@@ -124,7 +124,11 @@ DETAIL_BODY = {
     "alert": {
         **SUMMARY_UPSTREAM,
         "channels": {"slack": True, "email": "oncall@example.com"},
-        "filters": [{"field": "model_name", "op": "=", "value": "gpt-5"}],
+        "filters": [
+            {"field": "model_name", "op": "=", "value": "gpt-5"},
+            {"field": "metadata", "key": "attempt", "op": "=", "value": 0},
+            {"field": "metadata", "key": "rate", "op": "=", "value": 0.25},
+        ],
         "renotify": {"mode": "EVERY", "intervalMinutes": 60},
         "noDataMode": "HOLD",
     }
@@ -135,7 +139,11 @@ DETAIL_BODY = {
 # snake_case, the same way the create request takes it.
 DETAIL_EXPECTED = {
     **SUMMARY_EXPECTED,
-    "filters": [{"field": "model_name", "key": None, "op": "=", "value": "gpt-5"}],
+    "filters": [
+        {"field": "model_name", "key": None, "op": "=", "value": "gpt-5"},
+        {"field": "metadata", "key": "attempt", "op": "=", "value": 0},
+        {"field": "metadata", "key": "rate", "op": "=", "value": 0.25},
+    ],
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "HOLD",
     "channels": {"slack": True, "email": "oncall@example.com"},
@@ -464,6 +472,12 @@ def test_get_alert_malformed_body_is_503():
         {"alert": {**DETAIL_BODY["alert"], "renotify": {"mode": "EVERY", "intervalMinutes": 0}}},
         {"alert": {**DETAIL_BODY["alert"], "renotify": {"mode": "OFF", "intervalMinutes": 5}}},
         {"alert": {**DETAIL_BODY["alert"], "filters": [{"field": "name", "op": "in"}]}},
+        {
+            "alert": {
+                **DETAIL_BODY["alert"],
+                "filters": [{"field": "is_root", "op": "=", "value": True}],
+            }
+        },
     ):
         _mock_internal(body)
         resp = client.get("/api/v1/public/alerts/alr-1?project_id=proj-A", headers=USER_HEADER)

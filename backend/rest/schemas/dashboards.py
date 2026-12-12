@@ -19,6 +19,8 @@ from pydantic import (
     model_validator,
 )
 
+from rest.schemas.common import FilterNumber
+
 DisplayType = Literal["line", "area", "bar", "pie", "number", "table", "histogram"]
 AggName = Literal["count", "sum", "avg", "min", "max", "p50", "p75", "p90", "p95", "p99", "uniq"]
 
@@ -52,7 +54,7 @@ class WidgetFilter(_StrictModel):
     # with no usable error.
     value: Annotated[
         Annotated[str, StringConstraints(min_length=1)]
-        | Annotated[float, Field(allow_inf_nan=False)]
+        | FilterNumber
         | Annotated[
             list[Annotated[str, StringConstraints(min_length=1)]],
             Field(min_length=1, max_length=MAX_IN_VALUES),
