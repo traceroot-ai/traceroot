@@ -272,40 +272,9 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     return c.json({ error: "session not found" }, 404);
   }
 
-  const systemPrompt = getSystemPrompt({
-    projectId: ownedSession.projectId,
-    traceId: body.traceId,
-    traceSessionId: body.traceSessionId,
-    // The same window the read tools default to, stated in the prompt so the
-    // model can tell whether omitting it actually answers the question.
-    window,
-  });
-
-  // Get or create executor for this session (lazy — not initialized until tool
-  // use). This also marks the session as active for the idle sweep.
-  const executor = sessionExecutors.acquire(sessionId);
-
-  // Both tenancy ids come from the ONE session row authorized above — never
-  // the raw header or the raw path value — so tools can't be coerced into
-  // another workspace, and projectId/workspaceId can't name two unrelated
-  // tenancies. (getSession already guarantees session.projectId matches the
-  // path; deriving from the row makes that structural.)
-  const tools = createTools({
-    projectId: ownedSession.projectId,
-    userId,
-    workspaceId: ownedSession.workspaceId,
-    agentSessionId: sessionId,
-    executor,
-    window,
-  });
-
-  console.log(
-    `[Agent] POST message: session=${sessionId}, model=${body.model}, provider=${body.providerName}, source=${body.source}`,
-  );
-
-  // One run per session at a time. Claimed before the user row lands and
-  // before the cached agent's tools/prompt are refreshed under a live run;
-  // runAgentStream releases the claim when the run settles.
+  // One run per session at a time. Claimed before the sandbox is checked, the
+  // user row lands, or the cached agent's tools/prompt are refreshed under a
+  // live run; runAgentStream releases the claim when the run settles.
   if (!claimRun(sessionId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
@@ -318,12 +287,49 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
   const attribution = messageTurnAttribution(ownedSession, userId);
 
+  let systemPrompt: string;
   let agent: Agent;
   let sessionManager: SessionManager;
   // The user row's id is this turn's messageId, used below to derive a
   // deterministic trace id for follow-up and chat turns.
   let userRow: Awaited<ReturnType<SessionManager["appendMessage"]>>;
   try {
+    // Get or create executor for this session (lazy — not initialized until tool
+    // use). This also marks the session as active for the idle sweep.
+    const executor = sessionExecutors.acquire(sessionId);
+    // The provider may have deleted the sandbox while the session sat idle. Drop
+    // it so the first tool call creates a fresh one, and tell the model that the
+    // files from earlier turns are gone.
+    const workspaceReset = (await executor.dropIfGone?.()) ?? false;
+
+    systemPrompt = getSystemPrompt({
+      projectId: ownedSession.projectId,
+      traceId: body.traceId,
+      traceSessionId: body.traceSessionId,
+      // The same window the read tools default to, stated in the prompt so the
+      // model can tell whether omitting it actually answers the question.
+      window,
+      workspaceReset,
+    });
+
+    // Both tenancy ids come from the ONE session row authorized above — never
+    // the raw header or the raw path value — so tools can't be coerced into
+    // another workspace, and projectId/workspaceId can't name two unrelated
+    // tenancies. (getSession already guarantees session.projectId matches the
+    // path; deriving from the row makes that structural.)
+    const tools = createTools({
+      projectId: ownedSession.projectId,
+      userId,
+      workspaceId: ownedSession.workspaceId,
+      agentSessionId: sessionId,
+      executor,
+      window,
+    });
+
+    console.log(
+      `[Agent] POST message: session=${sessionId}, model=${body.model}, provider=${body.providerName}, source=${body.source}`,
+    );
+
     ({ agent, sessionManager } = await getOrCreateAgent({
       sessionId,
       projectId: ownedSession.projectId,
