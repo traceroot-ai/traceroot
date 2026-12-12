@@ -32,6 +32,7 @@ from .text import (
     _example,
     _in,
     _join,
+    _long_values,
     _open,
     _plural,
     _pr_text,
@@ -220,6 +221,9 @@ def _needs_line(section: Section, items: list[dict]) -> str:
             return f"• *{phrase}:* {_sources(items)} IDs of {models} we price{example}"
         case "wrong" | "problems":
             return f"• *{phrase}*, e.g. {_problem_text(items[0], _code)}"
+        case "long_rates":
+            part, ours, theirs = _long_values(items[0], _rate)
+            return f"• *{phrase}*, e.g. {_code(items[0]['model'])} {part} {ours} → {theirs}"
         case _:  # missing
             return f"• *{phrase}:* {_by_provider(items)}"
 
