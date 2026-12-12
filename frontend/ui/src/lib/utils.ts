@@ -135,6 +135,10 @@ export function formatRelativeTime(date: string | Date | null | undefined): stri
 
   const now = new Date();
   const then = parseAsUTC(date);
+  // An unparseable value parses to an invalid Date, and every diff below is
+  // NaN, so the function would fall through to `toLocaleDateString()` and print
+  // "Invalid Date". Treat it like a missing value instead (see #3696/#3722).
+  if (Number.isNaN(then.getTime())) return "-";
   const diffMs = now.getTime() - then.getTime();
   const diffSeconds = Math.floor(diffMs / 1000);
   const diffMinutes = Math.floor(diffSeconds / 60);
