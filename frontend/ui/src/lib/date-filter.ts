@@ -109,6 +109,26 @@ export function findDateFilterOption(optionId: string): DateFilterOption {
   return DATE_FILTER_OPTIONS.find((opt) => opt.id === optionId) ?? DEFAULT_DATE_FILTER;
 }
 
+const ISO_DATE_RE =
+  /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+/**
+ * Parses an ISO date string; null when absent, not ISO, or not a real
+ * calendar day. `new Date` rolls an impossible day forward (2025-02-30 becomes
+ * March 2), which would quietly query a window the link never named.
+ */
+export function parseUrlDate(raw: string | null | undefined): Date | null {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) return null;
+  const day = ISO_DATE_RE.exec(trimmed)?.[1];
+  if (!day) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+  const check = new Date(`${day}T00:00:00.000Z`);
+  if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== day) return null;
+  return date;
+}
+
 /**
  * Format a date for display in the filter button (yyyy/mm/dd hh:mm).
  */
