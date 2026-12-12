@@ -31,6 +31,7 @@ describe("check_github_access repo validation", () => {
     const text = await runCheck(repo);
 
     expect(text).toContain("Invalid repository");
+    expect(text).toContain("'.' and '..' are not valid as a whole owner or repo name");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

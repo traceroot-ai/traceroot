@@ -1,7 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
-import { isValidRepo } from "./git-clone.js";
+import { isValidRepo, invalidRepoMessage } from "./repo-validation.js";
 
 const schema = Type.Object({
   repo: Type.String({ description: "Repository in 'owner/repo' format" }),
@@ -23,7 +23,7 @@ export function createCheckGitHubAccessTool(
           content: [
             {
               type: "text",
-              text: `Invalid repository "${params.repo}". Expected 'owner/repo' using letters, digits, '.', '_' or '-'.`,
+              text: invalidRepoMessage(params.repo),
             },
           ],
           details: undefined,

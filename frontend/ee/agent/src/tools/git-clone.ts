@@ -4,6 +4,9 @@ import type { Executor } from "../executors/interface.js";
 import { setupGhCli } from "../executors/docker.js";
 import { setupGhCliDaytona } from "../executors/daytona.js";
 import { agentInternalSecret } from "../internal-secret.js";
+import { invalidRepoMessage, isValidRepo } from "./repo-validation.js";
+
+export { isValidRepo };
 
 const schema = Type.Object({
   label: Type.String({ description: "Brief description of what you're cloning" }),
@@ -12,11 +15,6 @@ const schema = Type.Object({
     Type.String({ description: "Branch, tag, or commit SHA (default: default branch)" }),
   ),
 });
-
-/**
- * GitHub owner/repo: both segments allow only letters, digits, `.`, `_`, `-`.
- */
-const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 /**
  * Characters git forbids in a ref name (`git check-ref-format`): ASCII control
@@ -28,12 +26,6 @@ const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
  */
 // eslint-disable-next-line no-control-regex
 const REF_FORBIDDEN_RE = /[\x00-\x20\x7f~^:?*[\\]/;
-
-export function isValidRepo(repo: string): boolean {
-  if (!REPO_RE.test(repo)) return false;
-  const [owner, name] = repo.split("/");
-  return owner !== "." && owner !== ".." && name !== "." && name !== "..";
-}
 
 export function isValidRef(ref: string): boolean {
   if (ref.length === 0 || REF_FORBIDDEN_RE.test(ref)) return false;
@@ -70,7 +62,7 @@ export function createGitCloneTool(
           content: [
             {
               type: "text",
-              text: `Invalid repository "${params.repo}". Expected 'owner/repo' using letters, digits, '.', '_' or '-'.`,
+              text: invalidRepoMessage(params.repo),
             },
           ],
           details: undefined,

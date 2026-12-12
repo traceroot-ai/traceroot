@@ -278,6 +278,7 @@ describe("repo validation", () => {
       const result = await tool.execute({} as never, { label: "clone", repo } as never);
       const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
       expect(text).toContain("Invalid repository");
+      expect(text).toContain("'.' and '..' are not valid as a whole owner or repo name");
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
