@@ -31,6 +31,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   successResponse: (data: unknown, status = 200) => ({ status, json: async () => data }),
 }));
 
+import { MAX_PAGE } from "@/lib/route-helpers";
 import { GET } from "./route";
 
 const nextUrl = (qs = "") => ({ nextUrl: { searchParams: new URLSearchParams(qs) } });
@@ -458,6 +459,26 @@ it("whitelists sort — an unrecognized value falls back to startedAt desc, neve
   expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ orderBy: [{ startedAt: "asc" }, { id: "asc" }] }),
   );
+});
+
+it("caps a huge page so `skip` stays a small offset", async () => {
+  prismaMock.evaluationRun.findMany.mockResolvedValueOnce([]);
+  prismaMock.evaluationRun.count.mockResolvedValue(0);
+
+  const res = await GET(nextUrl("page=99999999999999999999") as never, params);
+
+  expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledWith({
+    where: { projectId: "p1" },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    skip: MAX_PAGE * 50,
+    take: 50,
+    include: {
+      evaluation: { select: { name: true } },
+      datasetVersion: { select: { label: true, createTime: true, versionNumber: true } },
+    },
+  });
+  expect(prismaMock.evaluationRun.count).toHaveBeenCalledWith({ where: { projectId: "p1" } });
+  expect(((await res.json()) as { meta: { page: number } }).meta.page).toBe(MAX_PAGE);
 });
 
 it("sorts by cost across the FULL filtered set (not just the fetched page), nulls last", async () => {

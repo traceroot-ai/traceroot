@@ -155,6 +155,21 @@ describe("GET .../detectors/[detectorId]/runs — auth & proxy", () => {
     expect(url.searchParams.get("page")).toBe("0");
   });
 
+  it("forwards a deep page unclamped and passes the backend's page-bound 422 through", async () => {
+    // The backend binds page * limit as a UInt64 OFFSET and owns the page bound; a
+    // clamp here would hide deep pages it serves.
+    backendFetchMock.mockResolvedValue(backendResponse({ data: [], meta: {} }));
+    await GET(makeRequest({ page: "21474837", limit: "200" }), makeParams());
+    const url = new URL(backendFetchMock.mock.calls[0][0] as string);
+    expect(url.searchParams.get("page")).toBe("21474837");
+
+    const body = { detail: [{ type: "less_than_equal", loc: ["query", "page"] }] };
+    backendFetchMock.mockResolvedValue(backendResponse(body, 422));
+    const res = await GET(makeRequest({ page: "1000000001" }), makeParams());
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual(body);
+  });
+
   it("forwards identified=true to the backend, and omits it otherwise", async () => {
     backendFetchMock.mockResolvedValue(backendResponse({ data: [], meta: {} }));
     await GET(makeRequest({ identified: "true" }), makeParams());

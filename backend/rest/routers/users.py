@@ -31,7 +31,8 @@ async def list_users(
     response: Response,
     project_id: str,
     _access: RateLimitedProjectAccess,  # Validates access + sets rate-limit identity
-    page: int = Query(0, ge=0, description="Page number (0-indexed)"),
+    # Rejects only absurd input: page * limit binds as a UInt64 OFFSET, so deep pages work.
+    page: int = Query(0, ge=0, le=1_000_000_000, description="Page number (0-indexed)"),
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
     search_query: str | None = Query(None, description="Search by user_id"),
     start_after: datetime | None = Query(None, description="Filter traces after this time"),

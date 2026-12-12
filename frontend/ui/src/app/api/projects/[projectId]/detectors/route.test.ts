@@ -8,6 +8,8 @@ vi.mock("@/lib/support/route-guard", () => ({
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
 const detectorCreateMock = vi.fn();
+const detectorFindManyMock = vi.fn();
+const detectorCountMock = vi.fn();
 const listWorkspaceModelsMock = vi.fn();
 vi.mock("@traceroot/core", async (importOriginal) => {
   // The model check itself is real; the workspace's list is stubbed.
@@ -17,7 +19,10 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     prisma: {
       detector: {
         create: (...args: unknown[]) => detectorCreateMock(...args),
+        findMany: (...args: unknown[]) => detectorFindManyMock(...args),
+        count: (...args: unknown[]) => detectorCountMock(...args),
       },
+      $transaction: async (queries: Promise<unknown>[]) => Promise.all(queries),
     },
     detectorModelProblem,
     listWorkspaceModels: (...args: unknown[]) => listWorkspaceModelsMock(...args),
@@ -43,11 +48,19 @@ const { captureServerEvent } = vi.hoisted(() => ({ captureServerEvent: vi.fn() }
 vi.mock("@/lib/posthog-server", () => ({ captureServerEvent }));
 
 import { Role } from "@traceroot/core";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { DEFAULT_DETECTOR_SAMPLE_RATE } from "@/features/detectors/templates";
-import { POST } from "./route";
+import { MAX_PAGE } from "@/lib/route-helpers";
+import { GET, POST } from "./route";
 
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
+}
+
+function makeListRequest(query: string) {
+  return { nextUrl: { searchParams: new URLSearchParams(query) } } as unknown as Parameters<
+    typeof GET
+  >[0];
 }
 
 function makeParams() {
@@ -87,6 +100,43 @@ beforeEach(() => {
         models: [{ id: "gpt-5.4", label: "gpt-5.4", supported: true }],
       },
     ],
+  });
+});
+
+describe("GET .../detectors — paging", () => {
+  // Scoped to this project's user-owned detectors (never a Loop's hidden one).
+  const where = { projectId: "proj-1", ...USER_DETECTOR_WHERE };
+
+  beforeEach(() => {
+    detectorFindManyMock.mockReset();
+    detectorFindManyMock.mockResolvedValue([]);
+    detectorCountMock.mockReset();
+    detectorCountMock.mockResolvedValue(0);
+  });
+
+  it("pages with the requested limit/page", async () => {
+    await GET(makeListRequest("limit=10&page=2"), makeParams());
+    expect(detectorFindManyMock).toHaveBeenCalledWith({
+      where,
+      include: { trigger: true },
+      orderBy: { createTime: "asc" },
+      skip: 20,
+      take: 10,
+    });
+    expect(detectorCountMock).toHaveBeenCalledWith({ where });
+  });
+
+  it("caps a huge page so `skip` stays a small offset", async () => {
+    const res = await GET(makeListRequest("page=99999999999999999999"), makeParams());
+    expect(detectorFindManyMock).toHaveBeenCalledWith({
+      where,
+      include: { trigger: true },
+      orderBy: { createTime: "asc" },
+      skip: MAX_PAGE * 50,
+      take: 50,
+    });
+    expect(detectorCountMock).toHaveBeenCalledWith({ where });
+    expect(((await res.json()) as { meta: unknown }).meta).toMatchObject({ page: MAX_PAGE });
   });
 });
 

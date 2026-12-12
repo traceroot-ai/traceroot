@@ -842,7 +842,7 @@ class TraceReaderService:
                 -- pages are disjoint and repeatable: no tied trace is skipped or
                 -- repeated across pages (#1747).
                 ORDER BY trace_start_time DESC, trace_id DESC
-                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
+                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt64}}
             ),
             span_agg AS (
                 SELECT
@@ -1308,7 +1308,7 @@ class TraceReaderService:
                 ) AS t
                 GROUP BY t.session_id
                 ORDER BY max(t.trace_start_time) DESC, t.session_id DESC
-                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
+                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt64}}
             ),
             traces_dedup AS (
                 SELECT
@@ -1722,7 +1722,7 @@ class TraceReaderService:
                 )
                 GROUP BY user_id
                 ORDER BY last_trace_time DESC, user_id DESC
-                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
+                LIMIT {{limit:UInt32}} OFFSET {{offset:UInt64}}
             ),
             user_traces AS (
                 SELECT t.user_id, t.trace_id

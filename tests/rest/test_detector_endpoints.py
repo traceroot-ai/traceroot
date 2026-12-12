@@ -200,6 +200,29 @@ class TestListDetectorRuns:
         assert "(SELECT * FROM detector_runs FINAL) AS r" in count_sql
         assert "(SELECT * FROM detector_findings FINAL) AS f" in count_sql
 
+    def test_deep_page_binds_its_exact_offset_as_uint64(self, client, mock_ch, secret):
+        """An Int32 OFFSET bind turns past 2**31 into a ClickHouse error (Code 440), so
+        the list 500s; a 32-bit unsigned one wraps. UInt64 holds the exact offset."""
+        mock_ch.query.side_effect = [self._fake_data(), self._fake_count(0)]
+        resp = client.get(
+            "/api/v1/internal/detector-runs",
+            params={"project_id": "p1", "detector_id": "d1", "page": 21_474_837, "limit": 200},
+            headers={"X-Internal-Secret": secret},
+        )
+        assert resp.status_code == 200
+        data_call = mock_ch.query.call_args_list[0]
+        assert "OFFSET {offset:UInt64}" in data_call.args[0]
+        assert data_call.kwargs["parameters"]["offset"] == 2**32 + 104
+
+    def test_page_over_1e9_is_422(self, client, mock_ch, secret):
+        resp = client.get(
+            "/api/v1/internal/detector-runs",
+            params={"project_id": "p1", "detector_id": "d1", "page": 1_000_000_001},
+            headers={"X-Internal-Secret": secret},
+        )
+        assert resp.status_code == 422
+        mock_ch.query.assert_not_called()
+
 
 # =============================================================================
 # /traces/{trace_id}/detector-runs

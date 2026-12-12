@@ -126,6 +126,23 @@ class TestListUsers:
         assert kw["page"] == 1
         assert kw["limit"] == 10
 
+    def test_page_validation_accepts_a_page_past_a_uint32_offset(self, client, mock_trace_reader):
+        # The list UI can jump to the last page of a big project, so a deep page is
+        # served, not rejected: here page * limit = 2**32 + 104.
+        mock_trace_reader.list_users.return_value = {
+            "data": [],
+            "meta": {"page": 21_474_837, "limit": 200, "total": 0},
+        }
+        response = client.get("/api/v1/projects/test-project/users?page=21474837&limit=200")
+        assert response.status_code == 200
+        kw = mock_trace_reader.list_users.call_args.kwargs
+        assert (kw["page"], kw["limit"]) == (21_474_837, 200)
+
+    def test_page_validation_rejects_over_1e9(self, client, mock_trace_reader):
+        response = client.get("/api/v1/projects/test-project/users?page=1000000001")
+        assert response.status_code == 422
+        mock_trace_reader.list_users.assert_not_called()
+
     def test_search_query(self, client, mock_trace_reader):
         mock_trace_reader.list_users.return_value = {
             "data": [],

@@ -945,3 +945,18 @@ def test_aggregate_page_order_breaks_time_ties_by_id(method_name, page_order, re
     page_query = " ".join(client.query.call_args_list[0].args[0].split())
     assert page_order in page_query
     assert page_query.endswith(result_order)
+
+
+@pytest.mark.parametrize("method_name", ["list_traces", "list_sessions", "list_users"])
+def test_deep_page_binds_its_exact_offset_as_uint64(method_name):
+    """page * limit can pass 2**32 (the list UI jumps to a big project's last page). A
+    UInt32 OFFSET bind silently wraps it, serving an early page as if it were the
+    requested one; UInt64 holds it exactly."""
+    results = iter([_rows([]), _rows([[0]])])
+    service, client = _make_service(lambda *a, **kw: next(results))
+
+    getattr(service, method_name)(project_id="p1", page=21_474_837, limit=200)
+
+    page_call = client.query.call_args_list[0]
+    assert "OFFSET {offset:UInt64}" in page_call.args[0]
+    assert page_call.kwargs["parameters"]["offset"] == 2**32 + 104
