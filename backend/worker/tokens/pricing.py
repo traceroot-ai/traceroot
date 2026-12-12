@@ -3,13 +3,15 @@
 Prices are loaded from the ``standard_models`` / ``standard_model_prices``
 PostgreSQL tables (synced from standard-model-prices.json by the TS services).
 The in-memory cache is populated on first call and persists for the process
-lifetime (prices only change on deploy/restart).
+lifetime (prices only change on deploy/restart). A failed load is not
+cached, but it is retried at most once per ``_LOAD_FAILURE_BACKOFF_SECONDS``.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 from decimal import Decimal
 
 import psycopg2
@@ -27,11 +29,22 @@ logger = logging.getLogger(__name__)
 
 _cache: list[dict] | None = None
 
+# After a failed load, skip the DB for this long. Pricing is looked up once per
+# span, so without it an unreachable DB costs one connect attempt (and one
+# warning) per span in every ingest batch.
+_LOAD_FAILURE_BACKOFF_SECONDS = 30.0
+_last_load_failure: float | None = None
+
 
 def _load_cache() -> list[dict]:
-    global _cache
+    global _cache, _last_load_failure
     if _cache is not None:
         return _cache
+    if (
+        _last_load_failure is not None
+        and time.monotonic() - _last_load_failure < _LOAD_FAILURE_BACKOFF_SECONDS
+    ):
+        return []
 
     models: list[dict] = []
     try:
@@ -50,8 +63,9 @@ def _load_cache() -> list[dict]:
         finally:
             conn.close()
     except Exception as exc:
-        # DB unavailable — return empty list but do NOT cache,
-        # so the next call will retry the connection.
+        # DB unavailable — return empty list but do NOT cache, so a later
+        # call retries the connection once the backoff window has passed.
+        _last_load_failure = time.monotonic()
         logger.warning(
             "Failed to load model prices from DB — costs will be None until DB is available. Error: %s",
             exc,
