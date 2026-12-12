@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   trace: {} as unknown,
   traceError: null as unknown,
   traceLoading: false,
+  tracePending: false,
   aiPanelOpen: false,
   lastQuery: undefined as { queryKey: unknown[]; queryFn: () => unknown } | undefined,
 }));
@@ -31,7 +32,12 @@ vi.mock("@/components/layout/layout-context", () => ({
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (opts: { queryKey: unknown[]; queryFn: () => unknown }) => {
     mocks.lastQuery = opts;
-    return { data: mocks.trace, isLoading: mocks.traceLoading, error: mocks.traceError };
+    return {
+      data: mocks.trace,
+      isLoading: mocks.traceLoading,
+      isPending: mocks.tracePending,
+      error: mocks.traceError,
+    };
   },
 }));
 vi.mock("@/lib/api", () => ({ getTrace: vi.fn() }));
@@ -93,6 +99,7 @@ afterEach(() => {
   mocks.trace = {};
   mocks.traceError = null;
   mocks.traceLoading = false;
+  mocks.tracePending = false;
   mocks.aiPanelOpen = false;
 });
 
@@ -182,6 +189,17 @@ describe("TraceViewerPanel content states", () => {
 
   it("renders the loading state while the trace is fetching", () => {
     mocks.traceLoading = true;
+    renderPanel();
+    expect(screen.getByText("Loading trace...")).toBeTruthy();
+  });
+
+  it("renders the loading state while the session is pending and the query has not started", () => {
+    // The session-gated query is disabled until auth resolves, so React Query
+    // reports isLoading false with no data yet — the panel must still show
+    // its loading state instead of the missing/error state.
+    mocks.trace = undefined;
+    mocks.traceLoading = false;
+    mocks.tracePending = true;
     renderPanel();
     expect(screen.getByText("Loading trace...")).toBeTruthy();
   });
