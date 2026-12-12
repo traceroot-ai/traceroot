@@ -76,7 +76,7 @@ def _worker(log_path):
                 # terminating only the launcher leaves a queue consumer behind.
                 subprocess.run(
                     ["taskkill", "/PID", str(worker.pid), "/T", "/F"],
-                    check=True,
+                    check=False,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                 )
@@ -185,7 +185,7 @@ def test_public_ingest_stages_then_processes_and_deduplicates(compressed, tmp_pa
             for key in keys
         ]
         assert task_ids[0] != task_ids[1]
-        assert row_counts(final=False) == (0, 0), "a different worker is consuming this stack"
+        assert row_counts(final=False) == (0, 0), "expected no rows before starting the test worker"
         try:
             with _worker(log_path) as worker:
                 # Both submissions must finish: one visible trace alone cannot
