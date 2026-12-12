@@ -52,7 +52,8 @@ class WidgetFilter(_StrictModel):
     # with no usable error.
     value: Annotated[
         Annotated[str, StringConstraints(min_length=1)]
-        | Annotated[float, Field(allow_inf_nan=False)]
+        # strict: lax float coerces a JSON true/false to 1.0/0.0. Strict still takes ints.
+        | Annotated[float, Field(allow_inf_nan=False, strict=True)]
         | Annotated[
             list[Annotated[str, StringConstraints(min_length=1)]],
             Field(min_length=1, max_length=MAX_IN_VALUES),
