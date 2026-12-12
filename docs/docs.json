@@ -266,6 +266,12 @@
             ]
           },
           {
+            "group": "Evaluation Frameworks",
+            "pages": [
+              "integrations/harbor"
+            ]
+          },
+          {
             "group": "Tools and APIs",
             "pages": [
               "integrations/exa",

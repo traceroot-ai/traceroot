@@ -130,6 +130,12 @@ OPENAI_MODEL_CASES = [
     ("gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("openai/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
     ("azure/gpt-6-astra-healthcare", "gpt-6-astra-healthcare"),
+    ("gpt-6.3-astra", "gpt-6.3-astra"),
+    ("openai/gpt-6.3-astra", "gpt-6.3-astra"),
+    ("azure/gpt-6.3-astra", "gpt-6.3-astra"),
+    ("global.openai.gpt-6.3-astra", "gpt-6.3-astra"),
+    ("gpt-6-3-astra", "gpt-6.3-astra"),
+    ("gpt-6.3-astra-2026-12-01", "gpt-6.3-astra"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
@@ -198,6 +204,7 @@ OPENAI_MODEL_CASES = [
     ("gpt-5-2025-08-07", "gpt-5"),
     ("gpt-5-search-api", "gpt-5-search-api"),
     ("openai/gpt-5-search-api", "gpt-5-search-api"),
+    ("gpt-5-search-api-2025-10-14", "gpt-5-search-api"),
     *CODEX_MODEL_CASES,
     ("gpt-5-mini", "gpt-5-mini"),
     ("gpt-5-nano", "gpt-5-nano"),
@@ -762,6 +769,7 @@ GPT6_PUBLISHED_RATES = {
     "gpt-6.2-sol": (2.00, 0.10, 2.50, 10.00),
     "gpt-6-astra": (10.00, 1.00, 12.50, 50.00),
     "gpt-6.2-astra": (8.00, 0.40, 10.00, 40.00),
+    "gpt-6.3-astra": (8.00, 0.40, 10.00, 40.00),
     "gpt-6-sol": (2.00, 0.20, 2.50, 10.00),
     "gpt-6-luna": (0.10, 0.01, 0.125, 0.50),
     "gpt-6.1-terra": (1.00, 0.05, 1.25, 5.00),
@@ -785,6 +793,11 @@ GPT_6_2_ASTRA_NON_MATCHES = [
     ("gpt-6.2-astra", "gpt-6.2-astra-law"),
     ("gpt-6.2-astra", "gpt-6.2-sol"),
     ("gpt-6.2-astra", "gpt-6-astra"),
+    ("gpt-6.2-astra", "gpt-6.3-astra"),
+    ("gpt-6.3-astra", "gpt-6.2-astra"),
+    ("gpt-6.3-astra", "gpt-6.3-astra-law"),
+    ("gpt-6.3-astra", "gpt-6.2-astra-law"),
+    ("gpt-6.3-astra", "gpt-6.2-astra-healthcare"),
 ]
 
 
@@ -1771,10 +1784,11 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("eu.anthropic.claude-opus-5-20260728-v1:0", "claude-opus-5"),
     ("claude-opus-5@20260728", "claude-opus-5"),
     ("claude-5-opus@20260728", "claude-opus-5"),
-    # Opus 5.5 — plain (also its Vertex id), anthropic/ prefix, Bedrock
+    # Opus 5.5 — plain, anthropic/ prefix, Bedrock bare and global profile
     ("claude-opus-5-5", "claude-opus-5-5"),
     ("anthropic/claude-opus-5-5", "claude-opus-5-5"),
     ("anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("global.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     # Opus 4.8 — plain, [1m] variant, Bedrock, Vertex
     ("claude-opus-4-8", "claude-opus-4-8"),
     ("claude-opus-4-8[1m]", "claude-opus-4-8"),
@@ -1816,10 +1830,14 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("global.anthropic.claude-sonnet-5-20260601-v1:0", "claude-sonnet-5"),
     ("anthropic.claude-sonnet-5-20260601-v1:0", "claude-sonnet-5"),
     ("claude-sonnet-5@20260601", "claude-sonnet-5"),
-    # Sonnet 5.5 — plain (also its Vertex id), anthropic/ prefix, Bedrock
+    # Sonnet 5.5 — plain, anthropic/ prefix, Bedrock bare and global profile
     ("claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("global.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    # Sonnet 4.6 — [1m] variant (Claude Code's 1M-context model id)
+    ("claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
+    ("anthropic/claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
     ("us.anthropic.claude-sonnet-4-6-20251015-v1:0", "claude-sonnet-4-6"),
     ("us.anthropic.claude-opus-4-6-20251015-v1:0", "claude-opus-4-6"),
     ("us.anthropic.claude-sonnet-4-20250514-v1:0", "claude-sonnet-4"),
@@ -1831,13 +1849,18 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic.claude-3-opus-20240229-v1:0", "claude-3-opus"),
     ("anthropic.claude-3-sonnet-20240229-v1:0", "claude-3-sonnet"),
     ("anthropic.claude-3-haiku-20240307-v1:0", "claude-3-haiku"),
-    # Vertex AI — number-first ordering for 4.x families, @date separator
+    # Number-first 4.x aliases, also accepted alongside the IDs Vertex AI serves
     ("claude-4-5-haiku@20251001", "claude-haiku-4-5"),
     ("claude-4-5-sonnet@20250929", "claude-sonnet-4-5"),
     ("claude-4-5-opus@20251101", "claude-opus-4-5"),
     ("claude-4-6-sonnet@20251015", "claude-sonnet-4-6"),
     ("claude-4-6-opus@20251015", "claude-opus-4-6"),
     ("claude-4-sonnet@20250514", "claude-sonnet-4"),
+    # Vertex AI — the IDs Agent Platform actually serves: Anthropic order, @date
+    ("claude-haiku-4-5@20251001", "claude-haiku-4-5"),
+    ("claude-sonnet-4-5@20250929", "claude-sonnet-4-5"),
+    ("claude-opus-4-5@20251101", "claude-opus-4-5"),
+    ("claude-sonnet-4@20250514", "claude-sonnet-4"),
     # Vertex AI — 3.x families keep number-first ordering, @date separator
     ("claude-3-5-sonnet@20241022", "claude-3-5-sonnet"),
     ("claude-3-5-haiku@20241022", "claude-3-5-haiku"),
@@ -1976,8 +1999,14 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
     ("claude-opus-4.5", "claude-opus-4-5"),
     ("anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"),
+    ("claude-sonnet-4.6[1m]", "claude-sonnet-4-6"),
     ("claude-sonnet-4.5", "claude-sonnet-4-5"),
     ("claude-haiku-4.5", "claude-haiku-4-5"),
+    # OpenRouter 5.5 ids use a dotted version; these must hit only the 5.5 row
+    ("claude-opus-5.5", "claude-opus-5-5"),
+    ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
+    ("claude-sonnet-5.5", "claude-sonnet-5-5"),
+    ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
@@ -2076,6 +2105,29 @@ class TestClaudeFastAndDotNotationIds:
     def test_opus_4_6_has_no_fast_card(self, real_cache):
         # Opus 4.6 fast bills standard upstream; a 4.6 fast entry would over-charge.
         assert all(e["model_name"] != "claude-opus-4-6-fast" for e in real_cache)
+
+
+# (pattern owner, id it must not absorb): Bedrock bills the regional and GovCloud
+# profiles of the 5.5 models above the global rate, and OpenRouter's :batch at half.
+CLAUDE_5_5_NON_MATCHES = [
+    ("claude-opus-5-5", "us.anthropic.claude-opus-5-5"),
+    ("claude-opus-5-5", "eu.anthropic.claude-opus-5-5"),
+    ("claude-opus-5-5", "us-gov.anthropic.claude-opus-5-5"),
+    ("claude-opus-5-5", "anthropic/claude-opus-5.5:batch"),
+    ("claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5"),
+    ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"),
+    ("claude-sonnet-5-5", "us-gov.anthropic.claude-sonnet-5-5"),
+    ("claude-sonnet-5-5", "anthropic/claude-sonnet-5.5:batch"),
+]
+
+
+class TestClaude55Ids:
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_5_5_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 # (pattern owner, id it must not absorb): the next Mythos version, and the Bedrock

@@ -161,6 +161,12 @@ export async function getLoopSummary(
   return (await summarize(db, [loop]))[0];
 }
 
+/** A Loop as the public API answers it, or null when it is not in the project. */
+export async function getPublicLoop(db: Db, projectId: string, loopId: string) {
+  const loop = await getLoopSummary(db, projectId, loopId);
+  return loop ? loopToPublic(loop) : null;
+}
+
 /**
  * A Loop's runs, newest first. `status` narrows to one outcome; `signalId` to
  * the runs that recorded that signal's finding, and to none when the signal is
