@@ -251,7 +251,10 @@ describe.skipIf(!url)("meterLoopRuns on Postgres", () => {
     expect(first.usage.systemInputTokens).toBe(1000);
 
     await deleteLoop(ids);
-    expect((await meter(ids, PlanType.FREE)).usage.runsUsed).toBe(0);
+    const after = await meter(ids, PlanType.FREE);
+    expect(after.usage.runsUsed).toBe(0);
+    expect(after.usage.systemInputTokens).toBe(1000);
+    expect(after.usage.systemTokenCost).toBeCloseTo(0.01);
   });
 
   it("counts a later manual run on the First look Loop", async () => {

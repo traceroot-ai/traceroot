@@ -8481,6 +8481,11 @@
             "title": "Host",
             "type": "string"
           },
+          "integrations_url": {
+            "description": "Public UI link to the authenticated key's workspace Integrations page.",
+            "title": "Integrations Url",
+            "type": "string"
+          },
           "key_hint": {
             "anyOf": [
               {
@@ -8555,7 +8560,8 @@
           "key_hint",
           "key_scope",
           "host",
-          "ui_base_url"
+          "ui_base_url",
+          "integrations_url"
         ],
         "title": "WhoamiResponse",
         "type": "object"

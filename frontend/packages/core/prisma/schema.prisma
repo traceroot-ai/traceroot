@@ -797,6 +797,8 @@ model Loop {
   nextRunAt         DateTime? @map("next_run_at") @db.Timestamp(6)
   lastRunAt         DateTime? @map("last_run_at") @db.Timestamp(6)
   failureStreak     Int       @default(0) @map("failure_streak")
+  // Set only by user edits, pauses and resumes.
+  userTouchTime     DateTime? @map("user_touch_time") @db.Timestamp(6)
   createdBy         String    @map("created_by") @db.VarChar
   createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime        DateTime  @updatedAt @map("update_time") @db.Timestamp(6)

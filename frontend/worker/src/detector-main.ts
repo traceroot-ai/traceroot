@@ -198,8 +198,10 @@ async function main(): Promise<void> {
   if (isLoopSchedulerEnabled()) {
     loopRunWorker = startLoopRunWorker();
     loopScheduler = startLoopScheduler();
-    console.log("[Detector Worker] Loop run worker and tick started");
+    firstLookWorker = startFirstLookWorker();
+    console.log("[Detector Worker] Loop run worker, tick and First look sweep started");
   } else {
+    void removeFirstLookScheduler();
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
   }
 
