@@ -1,0 +1,128 @@
+---
+title: "Troubleshoot a self-hosted traceroot"
+sidebarTitle: Self-hosting
+description: Fix a self-hosted traceroot stack that refuses to start, port conflicts, encryption key rotation errors, and traces that are accepted but never show up.
+---
+
+These entries cover the Docker deployment started with `make prod` or `make prod-lite`. [Self-Hosting](/developer/self-hosting) explains each deployment option, and the stack's own messages below come from its start checks and scripts.
+
+To see what a service is doing, read its logs:
+
+```bash
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs worker
+```
+
+## The stack refuses to start
+
+### "has a value from the example configuration"
+
+```text
+preflight: CLICKHOUSE_PASSWORD has a value from the example configuration. Set your own value in .env (openssl rand -hex 32), or run make prod-lite to generate one, then start again.
+```
+
+**Cause:** a start check found a database or object store password copied from `.env.example`. The same check runs for `MINIO_ROOT_PASSWORD`.
+
+**Fix:** run `make prod-lite`, which generates any missing or example value in `.env`, or set your own with `openssl rand -hex 32`. See [Credentials](/developer/self-hosting#credentials).
+
+### "ENCRYPTION_KEY has the value from the example configuration"
+
+```text
+preflight: ENCRYPTION_KEY has the value from the example configuration. Run make rotate-encryption-key to move stored provider keys to a new key, then start again.
+```
+
+**Cause:** your `.env` still has the encryption key from `.env.example`. Usually this is an older install being upgraded.
+
+**Fix:** run `make rotate-encryption-key` once, then start the stack again. Follow [Upgrading an existing install](/developer/self-hosting#upgrading-an-existing-install) step by step.
+
+### Docker Compose says a variable is required
+
+**Cause:** you started the stack with `docker compose` yourself, and `.env` has no value for a required secret. Compose stops with an error that names the variable, with a hint such as `required, generate with openssl rand -hex 32`.
+
+**Fix:** run `make prod-lite` once to fill in every required secret, or set the named variable in `.env`.
+
+### `clickhouse-init` exits on the first start of a fresh install
+
+```text
+Connection refused (clickhouse:9000)
+```
+
+**Cause:** on a first start with an empty ClickHouse volume, ClickHouse can report healthy before it accepts network connections, so `clickhouse-init` exits 210 and the services that depend on it don't start. This is tracked in [issue #3099](https://github.com/traceroot-ai/traceroot/issues/3099).
+
+**Fix:** start the stack again. Later starts skip the step that causes the race.
+
+### A port is already in use
+
+**Cause:** another process on the machine holds a port the stack publishes.
+
+| Service | Port |
+| --- | --- |
+| Web app (`web`) | `3000` |
+| API (`rest`) | `8000` |
+| MCP server (`mcp`) | `8200` |
+| Agent (`agent`) | `127.0.0.1:8100` |
+| PostgreSQL | `127.0.0.1:5432` |
+| ClickHouse | `127.0.0.1:8123`, `127.0.0.1:9000` |
+| Object store | `127.0.0.1:9090`, `127.0.0.1:9091` |
+| Redis | `127.0.0.1:6379` |
+
+**Fix:** stop the other process, such as a local PostgreSQL or Redis, or another traceroot stack started with `make dev`. Then start again.
+
+## Upgrades and key rotation
+
+### `make prod` re-attaches and the services stay stopped
+
+**Cause:** the tmux session from an earlier `make prod` is still there. Re-attaching skips the setup, so services that a rotation stopped stay stopped.
+
+**Fix:** when `make prod` offers to re-attach, answer `N` so a new session starts.
+
+### `make rotate-encryption-key` refuses to run
+
+```text
+rotate-encryption-key: ENCRYPTION_KEY is set in your environment. Docker Compose uses that value instead of .env, so the services would keep the old key after the rotation. Unset it (and keep the key in .env) and run again.
+```
+
+**Cause:** Docker Compose would read the key from somewhere other than `.env`. The command also refuses while `COMPOSE_ENV_FILES` points at another file.
+
+**Fix:** unset `ENCRYPTION_KEY` (or `COMPOSE_ENV_FILES`) in your shell and run it again.
+
+### "A key rotation did not finish"
+
+```text
+A key rotation did not finish. Run make rotate-encryption-key again to finish it (or remove .env.encryption-key.d/pending to abandon it) before starting.
+```
+
+**Cause:** a rotation stopped partway. Until it finishes, the `make` targets that start the stack refuse, so no service runs with a key the database is moving away from.
+
+**Fix:** fix what stopped it and run `make rotate-encryption-key` again. If the database was already updated, keep `.env.encryption-key.d/pending`: it holds the new key.
+
+## Traces are accepted but don't show up
+
+### The SDK sends to the web app
+
+**Cause:** `TRACEROOT_HOST_URL` points at the web app, `http://localhost:3000` by default. The SDKs send traces to the API.
+
+**Fix:** set `TRACEROOT_HOST_URL` to the API's origin, `http://localhost:8000` by default, without `/api/v1`. More causes are in [Troubleshoot tracing](/troubleshooting/tracing#no-traces-appear).
+
+### Ingest returns 200, but nothing appears
+
+**Cause:** the API stores each batch and queues it, so a `200` says the batch was stored and queued for decoding. It doesn't mean the batch was decoded or written yet: the `worker` service then decodes batches and writes them to ClickHouse. If it is stopped or failing, batches pile up. A batch that keeps failing is moved to `events/failed/` in the object store.
+
+**Fix:** check that `worker` is running with `docker compose -f docker-compose.prod.yml ps`, and read its logs for errors. Batches under `events/failed/` are kept for 30 days by default.
+
+### You can't reach the object store from another machine
+
+**Cause:** the object store API is published on `127.0.0.1` only.
+
+**Fix:** to reach it from another machine, put a reverse proxy in front of it deliberately.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
+    Deployment options, credentials and upgrades.
+  </Card>
+  <Card title="CLI and MCP" icon="terminal" href="/troubleshooting/cli-and-mcp">
+    Point the CLI and MCP server at your deployment.
+  </Card>
+</CardGroup>
