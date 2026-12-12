@@ -22,6 +22,7 @@ from rest.routers.public.deps import AuthResult, authenticate_public_caller
 from rest.routers.public.sql import SQL_REQUEST_MAX_BYTES
 from rest.services.sql.errors import SqlExecutionError, SqlValidationError
 from rest.services.sql.service import SqlColumn, SqlResult
+from shared.config import settings
 
 AUTH_HEADER = {"Authorization": "Bearer tr_sometoken"}
 CALLER_PROJECT = "proj-A"
@@ -716,3 +717,63 @@ class TestRetentionFloorFromPlan:
         expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=15, hours=1)
         assert floor is not None
         assert abs(floor - expected) < timedelta(seconds=5)
+
+
+# ---------------------------------------------------------------------------
+# start_after: a caller's start bound, applied with the plan's cutoff
+# ---------------------------------------------------------------------------
+CUTOFF = datetime(2026, 3, 4, 5, 6, 7)
+INTERNAL_SQL_URL = f"/api/v1/internal/projects/{CALLER_PROJECT}/sql"
+INTERNAL_SECRET = "test-secret"
+
+
+class TestStartAfterFloor:
+    @pytest.mark.parametrize(
+        ("start_after", "expected"),
+        [
+            # Older than the cutoff, naive or aware: retention still wins.
+            ("2026-01-01T00:00:00", CUTOFF),
+            ("2026-01-01T00:00:00Z", CUTOFF),
+            # Newer and aware against the naive cutoff: normalised to naive UTC.
+            ("2026-03-05T07:00:00+02:00", datetime(2026, 3, 5, 5, 0, 0)),
+        ],
+    )
+    def test_the_public_floor_is_the_later_of_cutoff_and_start_after(
+        self, floor_recorder: FloorRecordingService, start_after: str, expected: datetime
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = lambda: make_auth(billing_plan="pro")
+        with patch.object(sql_router, "get_retention_cutoff", return_value=CUTOFF):
+            resp = TestClient(app).post(
+                "/api/v1/public/sql",
+                json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+                headers=AUTH_HEADER,
+            )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == expected
+
+    def test_on_the_internal_route_start_after_is_the_only_floor(
+        self, floor_recorder: FloorRecordingService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Older than any plan's cutoff, so a retention floor would replace it.
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        resp = TestClient(app).post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", "start_after": "2020-01-01T00:00:00Z"},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == datetime(2020, 1, 1)
+
+    @pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": "wrong"}])
+    def test_the_internal_route_refuses_without_the_secret(
+        self,
+        floor_recorder: FloorRecordingService,
+        monkeypatch: pytest.MonkeyPatch,
+        headers: dict[str, str],
+    ) -> None:
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        resp = TestClient(app).post(
+            INTERNAL_SQL_URL, json={"query": "SELECT span_id FROM spans"}, headers=headers
+        )
+        assert resp.status_code == 403
+        assert not floor_recorder.calls

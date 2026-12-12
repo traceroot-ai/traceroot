@@ -109,6 +109,8 @@ A successful response contains column names and types, row values in the same or
 
 When more rows match than the gateway returns, `truncated` is `true`. A request's `max_rows` can lower the server cap, but cannot raise it.
 
+Set `start_after` to an ISO 8601 timestamp to leave out traces and spans that started before it, in every table the query reads. It can only narrow the window: your plan's retention window still applies.
+
 Fetch the same schema used by the validator and query rewriter with `GET /api/v1/public/sql/schema`:
 
 ```bash

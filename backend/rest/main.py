@@ -33,6 +33,7 @@ from rest.routers.live import router as live_router
 from rest.routers.project_alerts import router as project_alerts_router
 from rest.routers.project_dashboards import router as project_dashboards_router
 from rest.routers.project_evaluations import router as project_evaluations_router
+from rest.routers.project_sql import router as project_sql_router
 from rest.routers.project_widgets import router as project_widgets_router
 from rest.routers.public.account_read import router as public_account_read_router
 from rest.routers.public.account_write import router as public_account_write_router
@@ -197,12 +198,13 @@ app.include_router(public_loops_write_router, prefix="/api/v1")
 app.include_router(public_projects_router, prefix="/api/v1")
 
 # Internal API for worker/service communication (protected by secret).
-# project_dashboards, project_widgets, project_alerts and project_evaluations are the
-# agent's read mirrors — they live on the /api/v1/internal prefix the ingress
+# project_dashboards, project_widgets, project_alerts, project_evaluations and project_sql
+# are the agent's read mirrors — they live on the /api/v1/internal prefix the ingress
 # fixed-404s, never the ALB-routed /api/v1/projects surface.
 app.include_router(internal_router, prefix="/api/v1")
 app.include_router(project_dashboards_router, prefix="/api/v1")
 app.include_router(project_widgets_router, prefix="/api/v1")
+app.include_router(project_sql_router, prefix="/api/v1")
 app.include_router(project_alerts_router, prefix="/api/v1")
 app.include_router(project_evaluations_router, prefix="/api/v1")
 
