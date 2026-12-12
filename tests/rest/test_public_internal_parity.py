@@ -12,7 +12,7 @@ from rest.main import app
 BINDINGS = {
     "/api/v1/public/traces": "/api/v1/projects/{project_id}/traces",
     "/api/v1/public/sessions": "/api/v1/projects/{project_id}/sessions",
-    "/api/v1/public/sessions/{session_id}": "/api/v1/projects/{project_id}/sessions/{session_id}",
+    "/api/v1/public/sessions/{session_id:path}": "/api/v1/projects/{project_id}/sessions/{session_id:path}",
     "/api/v1/public/detectors": "/api/v1/projects/{project_id}/detectors",
     "/api/v1/public/detectors/findings": "/api/v1/projects/{project_id}/detectors/findings",
     "/api/v1/public/detectors/findings/{finding_id}": (

@@ -14,12 +14,15 @@ from rest.rate_limit import (
 )
 from rest.retention import clamp_retention_window
 from rest.routers.deps import RateLimitedProjectAccess
+from rest.routers.session_route import SessionRoute
 from rest.schemas.sessions import SessionDetailResponse, SessionListResponse
 from rest.services.trace_reader import get_trace_reader_service
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/projects/{project_id}/sessions", tags=["Sessions"])
+router = APIRouter(
+    prefix="/projects/{project_id}/sessions", tags=["Sessions"], route_class=SessionRoute
+)
 
 
 @router.get("", response_model=SessionListResponse)
@@ -64,7 +67,7 @@ async def list_sessions(
         ) from e
 
 
-@router.get("/{session_id}", response_model=SessionDetailResponse)
+@router.get("/{session_id:path}", response_model=SessionDetailResponse)
 @limiter.shared_limit(
     resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
 )
