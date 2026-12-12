@@ -574,6 +574,15 @@ def nanos_to_datetime(nanos: int | str | None) -> datetime | None:
     return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
 
 
+def _extract_container_values(attr_value: dict, field: str) -> list[Any] | tuple[Any, ...]:
+    """Return the normalized `values` sequence from an OTLP array/kvlist container."""
+    container = attr_value.get(field)
+    if not isinstance(container, dict):
+        return []
+    values = container.get("values")
+    return values if isinstance(values, (list, tuple)) else []
+
+
 def extract_attribute_value(attr_value: dict) -> Any:
     """Extract the actual value from an OTEL attribute value wrapper.
 
@@ -588,6 +597,8 @@ def extract_attribute_value(attr_value: dict) -> Any:
     Returns:
         The unwrapped value
     """
+    if not isinstance(attr_value, dict):
+        return None
     if "stringValue" in attr_value:
         return attr_value["stringValue"]
     elif "intValue" in attr_value:
@@ -597,11 +608,16 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
+        return [
+            extract_attribute_value(v) for v in _extract_container_values(attr_value, "arrayValue")
+        ]
     elif "kvlistValue" in attr_value:
         return {
-            kv["key"]: extract_attribute_value(kv["value"])
-            for kv in attr_value["kvlistValue"].get("values", [])
+            (kv["key"] if isinstance(kv.get("key"), str) else ""): extract_attribute_value(
+                kv.get("value")
+            )
+            for kv in _extract_container_values(attr_value, "kvlistValue")
+            if isinstance(kv, dict)
         }
     else:
         return None
