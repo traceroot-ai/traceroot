@@ -62,6 +62,15 @@ describe("downloadOneTrace", () => {
     expect(decodeURIComponent(url.pathname.slice(prefix.length))).toBe(traceId);
     expect(url.hash).toBe("");
     expect([...url.searchParams]).toEqual([["fields", "full"]]);
+
+    const writtenPaths = (executor.writeFile as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0] as string,
+    );
+    expect(writtenPaths.length).toBeGreaterThan(0);
+    for (const filePath of writtenPaths) {
+      expect(filePath.startsWith("/workspace/traces/")).toBe(true);
+      expect(filePath).not.toContain("..");
+    }
   });
 
   it.each([".", ".."])("rejects a dot segment trace ID before fetching: %s", async (traceId) => {
