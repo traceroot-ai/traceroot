@@ -50,7 +50,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
-from sqlglot.optimizer.scope import build_scope
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import TABLE_VIEW_MAP
@@ -247,9 +247,10 @@ def _is_constant_bound(node: exp.Expression) -> bool:
 def _is_time_column(node: exp.Expression, column: str, aliases: set[str], qualified: bool) -> bool:
     """True if *node* is the bounding column for the table being rewritten.
 
-    *qualified* is set when the scope selects from more than one public table, in
-    which case a bare column reference is ambiguous and is refused rather than
-    guessed at. Guessing wrong here would bound one view by the other's predicate.
+    *qualified* is set when the scope selects from more than one public table, or
+    when *column* is shadowed by a ``SELECT``/``WITH`` alias in the query. In
+    either case a bare column reference is ambiguous or resolves to the alias
+    in ClickHouse, so only a table-qualified reference is matched.
     """
     if not isinstance(node, exp.Column) or node.name.lower() != column:
         return False
@@ -508,6 +509,37 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _scope_aliases(scope: Scope) -> set[str]:
+    """Return lower-cased alias names visible in *scope*'s WHERE clause.
+
+    Includes projection and ``ARRAY JOIN`` aliases declared directly on
+    *scope*, plus ``WITH`` aliases from *scope* and its enclosing scopes
+    (ClickHouse propagates ``WITH`` expressions into nested queries).
+    """
+    aliases: set[str] = set()
+    select = scope.expression
+    if isinstance(select, exp.Select):
+        for expr in select.expressions:
+            if isinstance(expr, exp.Alias):
+                aliases.add(expr.alias.lower())
+        for join in select.args.get("joins") or ():
+            if isinstance(join, exp.Join) and join.kind == "ARRAY":
+                for alias in join.find_all(exp.Alias):
+                    aliases.add(alias.alias.lower())
+    cur: Scope | None = scope
+    while cur is not None:
+        if isinstance(cur.expression, exp.Expression):
+            with_clause = cur.expression.args.get("with")
+            if isinstance(with_clause, exp.With):
+                for cte in with_clause.expressions:
+                    # Only scalar `WITH expr AS alias` shadows column names;
+                    # table CTEs (`WITH name AS (SELECT ...)`) do not.
+                    if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
+                        aliases.add(cte.alias.lower())
+        cur = cur.parent
+    return aliases
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -523,14 +555,13 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     if root is None:
         return bounds
 
-    # ClickHouse resolves a bare name to an alias before a column of that name, so
-    # in a query that uses `trace_id` as an alias, a bare `trace_id` in a WHERE
-    # clause may not be the column, and hoisting its literal would drop rows the
-    # query returns. Such a query hoists no trace IDs at all, which costs it only
-    # the pruning.
-    aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
-
     for scope in root.traverse():
+        # ClickHouse resolves a bare name to an alias before a column of that
+        # name, so when `trace_id`, `span_start_time`, or `trace_start_time` is
+        # shadowed by an alias visible in this scope, a bare reference in WHERE
+        # may not be the column, and hoisting its literal would narrow the
+        # view's window or trace list and drop rows the query returns.
+        aliased = _scope_aliases(scope)
         select = scope.expression
         where_arg = select.args.get("where") if isinstance(select, exp.Expression) else None
         where = where_arg.this if isinstance(where_arg, exp.Where) else None
@@ -561,7 +592,9 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
-            start, end = _extract_time_bounds(where, column, aliases, qualified)
+            start, end = _extract_time_bounds(
+                where, column, aliases, qualified or column in aliased
+            )
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
             if alone and trace_column is not None and trace_column not in aliased:
