@@ -221,11 +221,6 @@ export async function startFirstLook(projectId: string, now: Date): Promise<Firs
 
 // One more pending run while every First look run so far failed and nobody has touched the Loop.
 export async function retryFirstLook(projectId: string): Promise<FirstLookRetry> {
-  // Every pause, resume, edit or "Run now" writes an audit row; read before the locks.
-  const [{ touched }] = await prisma.$queryRaw<{ touched: boolean }[]>`
-    SELECT EXISTS (SELECT 1 FROM audit_logs a JOIN loops l ON l.id = a.resource_id
-      WHERE a.resource_type = 'loop' AND l.project_id = ${projectId}
-        AND l.created_by = ${FIRST_LOOK.actor}) AS touched`;
   return prisma.$transaction(async (tx) => {
     const [project] = await tx.$queryRaw<{ delete_time: Date | null }[]>`
       SELECT delete_time FROM projects WHERE id = ${projectId} FOR NO KEY UPDATE`;
@@ -240,7 +235,13 @@ export async function retryFirstLook(projectId: string): Promise<FirstLookRetry>
     if (!latest || runs.length >= FIRST_LOOK.maxRuns) return "not_needed";
     if (runs.some((r) => !RETRY_STATUSES.includes(r.status as LoopRunStatus))) return "not_needed";
     const loop = await lockLoop(tx, projectId, latest.loopId);
-    if (loop?.status !== "paused" || touched) return "not_needed";
+    if (loop?.status !== "paused") return "not_needed";
+    // Read under the lock so a concurrent user edit counts.
+    const { userTouchTime } = await tx.loop.findUniqueOrThrow({
+      where: { id: loop.id },
+      select: { userTouchTime: true },
+    });
+    if (userTouchTime) return "not_needed";
     await createRun(tx, { loopId: loop.id, projectId, trigger: "first_look" });
     log(`project=${projectId} loop=${loop.id} retried (${runs.length + 1}/${FIRST_LOOK.maxRuns})`);
     return "retried";
