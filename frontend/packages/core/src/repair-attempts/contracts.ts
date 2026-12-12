@@ -189,11 +189,17 @@ export const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowerc
 export const GitShaSchema = z
   .string()
   .regex(/^[0-9a-f]{40}$/, "must be a full lowercase commit SHA");
-/** An exact version such as `0.10.0` or `0.11.0-rc.1`; never a range or a tag. */
+/**
+ * An exact version such as `0.10.0` or `0.11.0-rc.1`, by semver's grammar; never a
+ * range or a tag. Build metadata (`+…`) is refused, because npm drops it.
+ */
 export const ExactVersionSchema = z
   .string()
   .max(64)
-  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "must be an exact version");
+  .regex(
+    /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/,
+    "must be an exact version",
+  );
 /** A row version as compare-and-set uses it. */
 export const RowVersionSchema = z.number().int().min(0).max(2_147_483_647);
 /** Printable ASCII, for names shown to people (a job name may contain spaces). */
