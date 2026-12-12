@@ -448,6 +448,107 @@ describe("applyCapturePolicy", () => {
     expect(fits).toMatchObject({ result: "rows", truncated: false, withheld: null });
   });
 
+  it("redacts positional SQL table cells in both args and structured results", () => {
+    const table = {
+      columns: [{ name: "trace_id" }, "db_password", "metadata['api_key']"],
+      rows: [
+        ["t1", "hunter2", "plain-secret-value"],
+        ["t2", "", null],
+      ],
+    };
+    const out = applyCapturePolicy(
+      { toolName: "download_traces", args: table, result: table },
+      { spentBytes: 0 },
+    );
+    const expected = {
+      columns: [{ name: "trace_id" }, "db_password", "metadata['api_key']"],
+      rows: [
+        ["t1", "[REDACTED]", "[REDACTED]"],
+        ["t2", "", null],
+      ],
+    };
+    expect(out.args).toEqual(expected);
+    expect(out.result).toEqual(expected);
+  });
+
+  it("redacts {key, value} attribute pairs in both args and structured results", () => {
+    const payload = {
+      attributes: [
+        { key: "x-api-key", value: "plain-secret-value" },
+        { key: "db.password", value: { stringValue: "hunter2" } },
+        { key: "env", value: "prod" },
+        { key: "api_key", value: "" },
+        { key: "token", value: null },
+      ],
+    };
+    const out = applyCapturePolicy(
+      { toolName: "download_traces", args: payload, result: payload },
+      { spentBytes: 0 },
+    );
+    const expected = {
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "db.password", value: "[REDACTED]" },
+        { key: "env", value: "prod" },
+        { key: "api_key", value: "" },
+        { key: "token", value: null },
+      ],
+    };
+    expect(out.args).toEqual(expected);
+    expect(out.result).toEqual(expected);
+  });
+
+  it("leaves empty and null credential values alone in args and structured results", () => {
+    const payload = { apiKey: null, secret: "", password: "hunter2" };
+    const out = applyCapturePolicy(
+      { toolName: "create_alert", args: payload, result: payload, keepOutput: true },
+      { spentBytes: 0 },
+    );
+    const expected = { apiKey: null, secret: "", password: "[REDACTED]" };
+    expect(out.args).toEqual(expected);
+    expect(out.result).toEqual(expected);
+  });
+
+  it("sizes redacted credential entries by the marker rather than the raw secret", () => {
+    const out = applyCapturePolicy(
+      {
+        toolName: "bash",
+        args: { credentials: { blob: "x".repeat(5_000) }, note: "y".repeat(200) },
+        result: "",
+      },
+      { spentBytes: 0 },
+      { perStepBytes: 200, perRunBytes: 200 },
+    );
+    const args = out.args as Record<string, unknown>;
+    expect(args.credentials).toBe("[REDACTED]");
+    expect(typeof args.note).toBe("string");
+    expect((args.note as string).endsWith("…")).toBe(true);
+  });
+
+  it("keeps JSON string results valid without redacting bare key, sort_key, paging tokens, or empty values", () => {
+    const payload = {
+      attributes: [
+        { key: "x-api-key", value: "plain-secret-value" },
+        { key: "env", value: "prod" },
+      ],
+      sort_key: "created_at",
+      next_page_token: "c2tpcC0xMDA",
+      password: null,
+      api_key: "",
+    };
+    const out = applyCapturePolicy(
+      { toolName: "download_traces", args: {}, result: JSON.stringify(payload) },
+      { spentBytes: 0 },
+    );
+    expect(JSON.parse(out.result as string)).toEqual({
+      ...payload,
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "env", value: "prod" },
+      ],
+    });
+  });
+
   it("shares one step allowance across every args leaf and the result", () => {
     // A per-leaf cap let an args object exceed perStepBytes by a multiple of
     // its leaf count — five 1 KB leaves under a 1 KB step cap kept all 5 KB.
@@ -679,6 +780,11 @@ describe("CREDENTIAL_KEY", () => {
     "secret_key",
     "signingKey",
     "encryption.key",
+    "decryptionKey",
+    "master_key",
+    "auth_key",
+    "ssh_key",
+    "hmac-key",
     "http.request.header.authorization",
     "arrayElement(metadata, 'api_key')",
   ])("%s is a credential", (key) => {
@@ -693,6 +799,9 @@ describe("CREDENTIAL_KEY", () => {
     "token_type",
     "key",
     "sort_key",
+    "evaluation_key",
+    "group_key",
+    "idempotency_key",
     "secret_name",
     "monkey",
     "author",
@@ -771,6 +880,89 @@ describe("redactValue options", () => {
   it("keeps a re-encoded JSON string valid JSON", () => {
     const out = redactValue('{"password":"hunter2xx","n":1}') as string;
     expect(JSON.parse(out)).toEqual({ password: "[REDACTED]", n: 1 });
+  });
+
+  it("keeps JSON strings valid and preserves non-secret keys, paging tokens, and empty credential values", () => {
+    const payload = {
+      attributes: [
+        { key: "x-api-key", value: "plain-secret-value" },
+        { key: "env", value: "prod" },
+      ],
+      sort_key: "created_at",
+      next_page_token: "c2tpcC0xMDA",
+      password: null,
+      api_key: "",
+    };
+    const tally = { redactions: 0 };
+    const out = redactValue(JSON.stringify(payload), { tally }) as string;
+    expect(JSON.parse(out)).toEqual({
+      ...payload,
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "env", value: "prod" },
+      ],
+    });
+    expect(tally.redactions).toBe(1);
+
+    const clean = JSON.stringify(
+      {
+        attributes: [{ key: "env", value: "prod" }],
+        sort_key: "created_at",
+        next_page_token: "c2tpcC0xMDA",
+        password: null,
+        api_key: "",
+      },
+      null,
+      2,
+    );
+    const cleanTally = { redactions: 0 };
+    expect(redactValue(clean, { tally: cleanTally })).toBe(clean);
+    expect(cleanTally.redactions).toBe(0);
+
+    const bounded = boundedText(JSON.stringify(payload), 16_384);
+    expect(JSON.parse(bounded)).toEqual({
+      ...payload,
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "env", value: "prod" },
+      ],
+    });
+  });
+
+  it("redacts crypto/auth *_key names and token-shaped values inside JSON while preserving non-secret *_key fields", () => {
+    const liveKey = ["sk", "live", "abcdefghijklmnop"].join("_");
+    const payload = {
+      master_key: "plain-master-value",
+      decryptionKey: "plain-decrypt-value",
+      ssh_key: "plain-ssh-value",
+      hmac_key: "plain-hmac-value",
+      auth_key: "plain-auth-value",
+      stripe_key: liveKey,
+      evaluation_key: "eval_1",
+      group_key: "loop:latency",
+      idempotency_key: "idem_1",
+    };
+    const expected = {
+      master_key: "[REDACTED]",
+      decryptionKey: "[REDACTED]",
+      ssh_key: "[REDACTED]",
+      hmac_key: "[REDACTED]",
+      auth_key: "[REDACTED]",
+      stripe_key: "sk_live_[REDACTED]",
+      evaluation_key: "eval_1",
+      group_key: "loop:latency",
+      idempotency_key: "idem_1",
+    };
+
+    expect(redactValue(payload)).toEqual(expected);
+    expect(JSON.parse(redactValue(JSON.stringify(payload)) as string)).toEqual(expected);
+
+    const captured = applyCapturePolicy(
+      { toolName: "download_traces", args: payload, result: JSON.stringify(payload) },
+      { spentBytes: 0 },
+    );
+    expect(captured.args).toEqual(expected);
+    expect(JSON.parse(captured.result as string)).toEqual(expected);
   });
 });
 
