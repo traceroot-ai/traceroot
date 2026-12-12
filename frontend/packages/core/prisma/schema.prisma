@@ -1771,6 +1771,9 @@ model RepairAttempt {
   // Set by the retention sweep once the attempt's objects are deleted.
   evidenceExpiredAt DateTime? @map("evidence_expired_at") @db.Timestamp(6)
   createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  // A member asked to stop the running stage; its lease holder stops and blocks it.
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamp(6)
+  cancelRequestedBy String?   @map("cancel_requested_by") @db.VarChar
 
   project  Project         @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   session  AISession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull, onUpdate: NoAction)
