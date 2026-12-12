@@ -8,9 +8,17 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from limits.storage import MemoryStorage
+from limits.strategies import FixedWindowRateLimiter
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
+)
 
+from rest import rate_limit
 from rest.main import app
 from rest.routers.public.traces import AuthResult, authenticate_api_key
+from shared.config import _PLAN_LIMITS_INGEST
 
 
 def make_auth_result(project_id: str = "test-project") -> AuthResult:
@@ -195,14 +203,58 @@ class TestContentTypeValidation:
         assert response.status_code == 200
 
 
+class TestOtlpTracePath:
+    @pytest.mark.parametrize("compressed", [False, True])
+    def test_stages_request_and_returns_otlp_response(self, client, compressed):
+        test_client, mock_s3, mock_task = client
+        request = ExportTraceServiceRequest()
+        request.resource_spans.add().scope_spans.add().spans.add(
+            trace_id=bytes.fromhex("0af7651916cd43dd8448eb211c80319c"),
+            span_id=bytes.fromhex("b7ad6b7169203331"),
+            name="user_prompt",
+        )
+        body = request.SerializeToString()
+        headers = {"Content-Type": "application/x-protobuf"}
+        if compressed:
+            body = gzip.compress(body)
+            headers["Content-Encoding"] = "gzip"
+
+        response = test_client.post("/v1/traces", content=body, headers=headers)
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/x-protobuf"
+        assert (
+            ExportTraceServiceResponse.FromString(response.content) == ExportTraceServiceResponse()
+        )
+        key = mock_task.delay.call_args.kwargs["s3_key"]
+        assert key.endswith(".pb.gz" if compressed else ".pb")
+        mock_s3.upload_bytes.assert_called_once_with(
+            key, body, content_type="application/x-protobuf"
+        )
+
+    def test_shares_ingest_limit_with_sdk_path(self, client, monkeypatch):
+        test_client, _, mock_task = client
+        storage = MemoryStorage()
+        monkeypatch.setattr(rate_limit.limiter, "enabled", True)
+        monkeypatch.setattr(rate_limit.limiter, "_storage", storage)
+        monkeypatch.setattr(rate_limit.limiter, "_limiter", FixedWindowRateLimiter(storage))
+        monkeypatch.setitem(_PLAN_LIMITS_INGEST, "pro", "1/minute")
+        headers = {"Content-Type": "application/x-protobuf"}
+
+        sdk_response = test_client.post("/api/v1/public/traces", content=b"batch", headers=headers)
+        assert sdk_response.status_code == 200
+        response = test_client.post("/v1/traces", content=b"batch", headers=headers)
+        assert response.status_code == 429
+        assert "Retry-After" in response.headers
+        mock_task.delay.assert_called_once()
+
+
 class TestIngestNoAuth:
     """Tests without auth override — verify auth dependency is enforced."""
 
-    def test_missing_auth_header(self):
+    @pytest.mark.parametrize("path", ["/api/v1/public/traces", "/v1/traces"])
+    def test_missing_auth_header(self, path):
         """Without dependency override, missing auth header causes failure."""
-        # Don't override authenticate_api_key — let it run for real.
-        # httpx call to Next.js will fail (no server running), resulting in error.
         test_client = TestClient(app, raise_server_exceptions=False)
-        response = test_client.post("/api/v1/public/traces", content=b"data")
-        # Should be 401 (missing header) or 503 (auth service down)
-        assert response.status_code in (401, 503)
+        response = test_client.post(path, content=b"data")
+        assert response.status_code == 401
