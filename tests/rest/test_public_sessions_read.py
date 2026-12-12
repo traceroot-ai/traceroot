@@ -153,6 +153,12 @@ class TestPublicGetSession:
         assert kwargs["session_id"] == "sess-1"
         assert resp.json()["session_id"] == "sess-1"
 
+    def test_session_id_with_slash(self, client, mock_reader):
+        mock_reader.get_session.return_value = {**SESSION_DETAIL, "session_id": "room/42"}
+        resp = client.get("/api/v1/public/sessions/room%2F42", headers=AUTH_HEADER)
+        assert resp.status_code == 200
+        assert mock_reader.get_session.call_args.kwargs["session_id"] == "room/42"
+
     def test_forwards_time_bounds(self, client, mock_reader):
         mock_reader.get_session.return_value = SESSION_DETAIL
         resp = client.get(
