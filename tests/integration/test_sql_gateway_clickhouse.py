@@ -41,15 +41,18 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
+# `trace_ids` is declared by the spans view only. The traces view ignores it, as
+# ClickHouse does any argument a view does not declare, so one constant serves both.
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3)"
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 
 def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, dict]:
     """Render as the gateway would. ``open_bounds`` renders the same query without the
-    time window, which is the reference a bounded query must agree with."""
+    time window or the trace IDs, which is the reference a bounded query must agree with."""
     if not open_bounds:
         return rewriter.scope_and_render(sql, project)
     with pytest.MonkeyPatch.context() as mp:
@@ -573,6 +576,93 @@ def test_a_non_constant_bound_is_refused(gateway, sql):
     # straddle the window, and then it is wrong silently.
     with pytest.raises(SqlValidationError, match="cannot be scoped"):
         _rows(gateway, sql, PROJECT_A)
+
+
+@pytest.mark.parametrize(
+    "project,sql",
+    [
+        (PROJECT_SEM, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'"),
+        (PROJECT_A, "SELECT span_id, name FROM spans WHERE trace_id IN ('a-t1', 'a-t2', 'b-t1')"),
+    ],
+    ids=["equality", "IN list"],
+)
+def test_a_trace_filter_reads_the_rows_it_reads_unhoisted(gateway, project, sql):
+    """The trace IDs prune the scan; they never change the answer.
+
+    The reference is the same query through a view handed no trace IDs and no window,
+    so the caller's own filter alone decides which rows come back.
+    """
+    rendered, _ = _render(sql, project)
+    assert "trace_ids = []" not in rendered, "the filter was not hoisted, so this proves nothing"
+    rows = sorted(_rows(gateway, sql, project))
+    assert rows, sql
+    assert rows == sorted(_rows(gateway, sql, project, open_bounds=True)), sql
+
+
+def test_a_self_join_reads_every_trace_on_the_side_its_filter_does_not_name(gateway):
+    """``spans.`` names the unaliased side only. Narrowing ``other`` to the same trace
+    would leave the join only the matches inside it."""
+    sql = (
+        "SELECT other.trace_id FROM spans JOIN spans AS other"
+        " ON other.span_kind = spans.span_kind WHERE spans.trace_id = 'a-t1'"
+    )
+    rows = sorted(_rows(gateway, sql, PROJECT_A))
+    assert len(_values(rows)) > 1, "every match came from the filtered trace"
+    assert rows == sorted(_rows(gateway, sql, PROJECT_A, open_bounds=True))
+
+
+def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
+    """``sem-retract``'s newest version is internal traffic. Narrowing the dedup to its
+    trace must still resolve it to that version, so its older ``source = 'user'`` version
+    cannot answer for it; the corrected ``sem-dedup`` in the same trace still reads as v2."""
+    rows = dict(
+        _rows(gateway, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'", PROJECT_SEM)
+    )
+    assert "sem-retract" not in rows
+    assert rows["sem-dedup"] == "v2"
+
+
+def _index_columns(gw: Gateway, sql: str, project: str) -> list[tuple[str, set[str]]]:
+    """Each table read in the query's plan, with the primary-key columns its index
+    lookup uses. ``EXPLAIN indexes = 1`` lists only the key columns a condition
+    actually constrains."""
+    rendered, binds = _render(sql, project)
+    plan = gw.ro.query(f"EXPLAIN indexes = 1 {rendered}", parameters=binds or None).result_rows
+    reads: list[tuple[str, set[str]]] = []
+    index = keys_depth = None
+    for (line,) in plan:
+        text, depth = line.strip(), len(line) - len(line.lstrip())
+        if text.startswith("ReadFromMergeTree"):
+            reads.append((text, set()))
+            index = keys_depth = None
+        elif text in ("MinMax", "Partition", "PrimaryKey", "Skip"):
+            index, keys_depth = text, None
+        elif text == "Keys:" and index == "PrimaryKey":
+            keys_depth = depth
+        elif keys_depth is not None and depth > keys_depth:
+            reads[-1][1].add(text)
+        else:
+            keys_depth = None
+    return reads
+
+
+@pytest.mark.parametrize(
+    "project,sql,narrowed",
+    [
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE trace_id = 'sem-user'", True),
+        (PROJECT_A, "SELECT span_id FROM spans WHERE trace_id IN ('a-t1', 'a-t2')", True),
+        # A function of the column is not hoisted, so it filters after the dedup.
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE lower(trace_id) = 'sem-user'", False),
+    ],
+    ids=["equality", "IN list", "not hoisted"],
+)
+def test_a_hoisted_trace_filter_reaches_every_scan_s_primary_key(gateway, project, sql, narrowed):
+    """The dedup and both evaluation-exclusion sub-selects look ``trace_id`` up in the
+    primary key. Reading fewer granules than the table holds is no evidence of that,
+    because the project ID prunes as well, with or without a trace filter."""
+    reads = _index_columns(gateway, sql, project)
+    assert all(("trace_id" in columns) == narrowed for _, columns in reads), reads
+    assert len(reads) == 3, reads
 
 
 # ---------------------------------------------------------------------------

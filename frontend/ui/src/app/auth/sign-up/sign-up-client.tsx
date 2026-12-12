@@ -24,6 +24,8 @@ import {
 import { signupEmailError } from "@/lib/signup/email-policy";
 import type { SocialProvider } from "@/lib/social-providers";
 import { useSocialSignIn } from "../use-social-sign-in";
+import { ConnectingAssistant } from "@/features/oauth-connect";
+import { CONTINUE_PATH, type OAuthClientDisplay } from "@/lib/oauth/client-display";
 
 // The password is asked for once; the show/hide toggle is how to check it.
 const signUpSchema = z.object({
@@ -41,38 +43,26 @@ type SignUpForm = z.infer<typeof signUpSchema>;
 type SignUpClientProps = {
   socialProviders: SocialProvider[];
   emailDomainPolicyEnabled: boolean;
+  // Set when this sign-up is part of connecting an assistant (lib/oauth/client-display).
+  connection?: OAuthClientDisplay | null;
 };
 
-// A brand-new account always finishes at onboarding. The one thing that can
-// need to happen first is a pending device authorization — the CLI login flow
-// sends the user through /device before they sign up. Onboarding runs *before*
-// that approval, not after: approving releases the waiting terminal, and the
-// CLI's very next call asks which project to use. Approve first and it reads an
-// account that owns nothing, because the workspace does not exist until a human
-// submits the form on the page it was about to be sent to. So onboarding comes
-// first and carries the device URL as its callback. Anything else goes straight
-// to onboarding; a new user shouldn't be dropped deep in the app.
-//
-// This is a shortcut, not the enforcement, and the difference matters because
-// the form and the social buttons below share this destination while only the
-// form is always a sign-up: `signIn.social` is better-auth's only social entry
-// point, so Google or AgentID here signs an existing account straight in, and
-// account linking (Google only) makes Google answer for an existing email
-// account at the same address too. Those land on onboarding without being new.
-// /onboarding and /device each check the account rather than
-// the route, so a wrong guess here normally costs a redirect rather than a
-// second workspace — normally, because /onboarding deliberately falls through to
-// its form when that lookup *fails* (a new account that cannot reach the form
-// could never finish signing up), and a wrong guess plus a failed lookup is the
-// one case where an existing account is offered the duplicate. What the guess
-// buys is two fewer navigations on the common path: a genuine new account goes
-// straight to the form instead of touching /device first only to be sent back.
+// Flows waiting on a new account's first project: a CLI device login and an
+// assistant's authorization. Matched by exact path, not prefix, so an unrelated
+// route like /device-settings is never funnelled into them.
+const RESUMES_AFTER_ONBOARDING = new Set(["/device", CONTINUE_PATH]);
+
+// A workspace invitation returns to the recipient-checked accept route. A CLI
+// signup first needs a workspace and project before its waiting terminal resumes.
 function postSignUpDestination(callbackUrl: string): string {
-  // Match the /device path exactly, not by prefix: a startsWith check would also
-  // catch an unrelated future route like /device-settings and wrongly funnel a
-  // new account into the device-authorization flow.
+  if (
+    callbackUrl.startsWith("/invites/") &&
+    z.string().uuid().safeParse(callbackUrl.slice("/invites/".length)).success
+  ) {
+    return callbackUrl;
+  }
   const [path, query = ""] = callbackUrl.split("?");
-  if (path === "/device") {
+  if (RESUMES_AFTER_ONBOARDING.has(path)) {
     return `/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`;
   }
   // Back from "Not you? Sign out" on a sign-up step: /onboarding already carries
@@ -81,14 +71,18 @@ function postSignUpDestination(callbackUrl: string): string {
   if (path === "/onboarding") {
     const handBack = new URLSearchParams(query).get("callbackUrl");
     const [handBackPath] = (handBack ?? "").split("?");
-    if (handBack && handBackPath === "/device") {
+    if (handBack && RESUMES_AFTER_ONBOARDING.has(handBackPath)) {
       return `/onboarding?callbackUrl=${encodeURIComponent(handBack)}`;
     }
   }
   return "/onboarding";
 }
 
-function SignUpContent({ socialProviders, emailDomainPolicyEnabled }: SignUpClientProps) {
+function SignUpContent({
+  socialProviders,
+  emailDomainPolicyEnabled,
+  connection = null,
+}: SignUpClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
@@ -155,9 +149,16 @@ function SignUpContent({ socialProviders, emailDomainPolicyEnabled }: SignUpClie
       }
     >
       <AuthHeader
-        title="Create your account"
-        subtitle="Start tracing and improving your AI agents."
+        title={
+          connection ? `Create an account to connect ${connection.name}` : "Create your account"
+        }
+        subtitle={
+          connection
+            ? `Then set up a project for ${connection.name} to read.`
+            : "Start tracing and improving your AI agents."
+        }
       />
+      <ConnectingAssistant client={connection} />
       <AuthProviderOptions social={social} />
       <div className="space-y-5">
         <AuthError message={error} />

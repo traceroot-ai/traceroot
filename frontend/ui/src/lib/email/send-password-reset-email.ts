@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { renderEmailCard } from "@traceroot/core";
+import { emailHeaderLines, renderEmailCard } from "@traceroot/core";
 import { env } from "@/env";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -49,6 +49,7 @@ export async function sendPasswordResetEmail({
     to,
     subject: "Reset your traceroot password",
     html: renderEmailCard({
+      header: emailHeaderLines.reset(),
       title: "Reset your password",
       bodyHtml: `
       <tr>

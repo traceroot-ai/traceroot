@@ -9,7 +9,6 @@ The budgets on what a batch decodes into are passed to ``worker``, which checks 
 from pathlib import Path
 
 import pytest
-import yaml
 
 from shared.config import IngestSettings
 
@@ -29,20 +28,17 @@ def _default(name: str) -> int:
     return IngestSettings.model_fields[{**LIMITS, **BUDGETS}[name]].default
 
 
-def _environment(service: str) -> dict:
-    compose = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())
-    return compose["services"][service]["environment"]
-
-
 @pytest.mark.parametrize("service", ["rest", "worker"])
 @pytest.mark.parametrize("name", sorted(LIMITS))
-def test_prod_compose_passes_the_limit_with_the_code_default(service, name):
-    assert _environment(service)[name] == f"${{{name}:-{_default(name)}}}"
+def test_prod_compose_passes_the_limit_with_the_code_default(compose_environment, service, name):
+    assert compose_environment(service)[name] == f"${{{name}:-{_default(name)}}}"
 
 
 @pytest.mark.parametrize("name", sorted(BUDGETS))
-def test_prod_compose_passes_the_budget_to_the_worker_with_the_code_default(name):
-    assert _environment("worker")[name] == f"${{{name}:-{_default(name)}}}"
+def test_prod_compose_passes_the_budget_to_the_worker_with_the_code_default(
+    compose_environment, name
+):
+    assert compose_environment("worker")[name] == f"${{{name}:-{_default(name)}}}"
 
 
 @pytest.mark.parametrize("name", sorted({**LIMITS, **BUDGETS}))
