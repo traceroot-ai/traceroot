@@ -6,15 +6,22 @@ description: Build a small dataset and score your agent's answers in Python or T
 
 ## 1. Install the SDK
 
+This example runs locally with no API keys. Choose a language and add the snippets from steps 2–5 to one file in order.
+
 <Tabs>
   <Tab title="Python">
+    Create `first_eval.py` in your project and install the SDK:
+
     ```bash
-    pip install traceroot
+    python -m pip install traceroot
     ```
   </Tab>
   <Tab title="TypeScript">
+    Create `first-eval.mts` in your project. The `.mts` extension enables the top-level `await` in step 5, including in a CommonJS project.
+
     ```bash
     npm install @traceroot-ai/traceroot
+    npm install --save-dev tsx
     ```
   </Tab>
 </Tabs>
@@ -109,6 +116,10 @@ A scorer receives the case's `input`, `output`, `expected`, and `metadata`, and 
     )
     print(result.summary())
     ```
+
+    ```bash
+    python first_eval.py
+    ```
   </Tab>
   <Tab title="TypeScript">
     ```typescript
@@ -122,8 +133,16 @@ A scorer receives the case's `input`, `output`, `expected`, and `metadata`, and 
     });
     console.log(result.summary());
     ```
+
+    ```bash
+    npx tsx first-eval.mts
+    ```
   </Tab>
 </Tabs>
+
+The scorer line shows `mean=1 pass=2/2 count=2` because both answers match the dataset. To see it catch a regression, change Japan's answer to `Osaka` in the task's `CAPITALS` lookup, leave the dataset as written, and rerun. The same scorer now reports `mean=0.5 pass=1/2 count=2`.
+
+## Report the run to traceroot
 
 Drop `local` and the run reports to traceroot, using the same credentials as the tracing SDK. Export them in your shell:
 
