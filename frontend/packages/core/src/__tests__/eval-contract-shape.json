@@ -794,8 +794,8 @@
         },
         "usage": {
           "type": "RunUsage",
-          "required": true,
-          "nullable": false
+          "required": false,
+          "nullable": true
         }
       }
     },

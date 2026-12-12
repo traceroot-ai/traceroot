@@ -232,6 +232,17 @@ def test_read_run_is_503_on_an_unexpected_upstream_status():
 
 
 @respx.mock
+def test_read_run_answers_without_usage_when_the_web_service_predates_it():
+    """`rest` and `web` roll out together, so a new `rest` reads from an old `web` for a
+    while. That body has no `usage`, and the rest of the summary must still be served."""
+    _mock_key_auth()
+    _mock_internal({k: v for k, v in SUMMARY.items() if k != "usage"})
+    resp = _client().get("/api/v1/public/evaluation-runs/run1", headers=KEY_HEADER)
+    assert resp.status_code == 200
+    assert resp.json() == {**SUMMARY, "usage": None}
+
+
+@respx.mock
 def test_read_run_is_503_on_a_body_outside_the_contract():
     _mock_key_auth()
     client = _client()
@@ -244,7 +255,6 @@ def test_read_run_is_503_on_a_body_outside_the_contract():
         {**SUMMARY, "run_number": "14"},
         {**SUMMARY, "run_number": True},
         {**SUMMARY, "scores": [{"name": "acc", "direction": "sideways"}]},
-        {k: v for k, v in SUMMARY.items() if k != "usage"},
         {**SUMMARY, "usage": {**SUMMARY["usage"], "currency": "EUR"}},
         {
             **SUMMARY,

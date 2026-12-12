@@ -513,11 +513,13 @@ class RunUsageBucket(BaseModel):
     priced_llm_calls: JsonNonNegativeInt = Field(description="LLM calls that carried a price.")
     state: RunUsageState = Field(
         description=(
-            "How far the totals can be trusted, first match wins. `processing`: some "
+            "How far the totals can be trusted, as of the spans received so far: spans "
+            "that arrive later can still change them. First match wins. `processing`: some "
             "result's trace is still being processed. `unavailable`: no result was "
-            "processed. `no_calls`: no LLM call was made. `unpriced`: calls were made and "
-            "none was priced. `partial`: some calls are unpriced or some results have no "
-            "usable trace. `complete`: every call was priced and every result had a usable trace."
+            "processed. `no_calls`: no LLM call was received. `unpriced`: calls were "
+            "received and none was priced. `partial`: some calls are unpriced or some "
+            "results have no usable trace. `complete`: every call received so far was "
+            "priced and every result had a usable trace."
         )
     )
 
@@ -579,7 +581,15 @@ class ReadRunResponse(BaseModel):
     not_scored_count: JsonNonNegativeInt
     scores: list[RunMetricItem] = Field(default_factory=list)
     metrics: list[RunMetricItem] = Field(default_factory=list)
-    usage: RunUsage
+    # The web service computes this. One older than the field answers without it while an
+    # update rolls out, and the rest of the summary must still be readable then.
+    usage: RunUsage | None = Field(
+        default=None,
+        description=(
+            "The run's LLM cost and calls. Null when the server can't report them yet, "
+            "for example while an update is rolling out."
+        ),
+    )
 
 
 # --- (b) Upsert one test-case result with scores ----------------------------

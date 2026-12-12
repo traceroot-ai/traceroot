@@ -4256,7 +4256,15 @@
             "title": "Task Error Count"
           },
           "usage": {
-            "$ref": "#/components/schemas/RunUsage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's LLM cost and calls. Null when the server can't report them yet, for example while an update is rolling out."
           }
         },
         "required": [
@@ -4279,8 +4287,7 @@
           "passed_count",
           "failed_count",
           "errored_count",
-          "not_scored_count",
-          "usage"
+          "not_scored_count"
         ],
         "title": "ReadRunResponse",
         "type": "object"
@@ -4603,7 +4610,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "How far the totals can be trusted, first match wins. `processing`: some result's trace is still being processed. `unavailable`: no result was processed. `no_calls`: no LLM call was made. `unpriced`: calls were made and none was priced. `partial`: some calls are unpriced or some results have no usable trace. `complete`: every call was priced and every result had a usable trace.",
+            "description": "How far the totals can be trusted, as of the spans received so far: spans that arrive later can still change them. First match wins. `processing`: some result's trace is still being processed. `unavailable`: no result was processed. `no_calls`: no LLM call was received. `unpriced`: calls were received and none was priced. `partial`: some calls are unpriced or some results have no usable trace. `complete`: every call received so far was priced and every result had a usable trace.",
             "enum": [
               "processing",
               "unavailable",
@@ -11434,7 +11441,7 @@
           "Offline Eval"
         ],
         "x-tool": {
-          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers. Each is averaged over the cases that reported it: a case that made no model call, or whose model call reported no usage, is left out of that metric rather than counted as 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0. `usage` totals the run's LLM cost and calls for the task and for the scorers, each with a state: `processing` means traces are still being processed, and a cost is null when no call was priced.",
+          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers. Each is averaged over the cases that reported it: a case that made no model call, or whose model call reported no usage, is left out of that metric rather than counted as 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0. `usage` totals the run's LLM cost and calls for the task and for the scorers, as of the spans received so far, each with a state: `processing` means traces are still being processed, and a cost is null when no call was priced.",
           "enabled": true,
           "name": "get_evaluation_run"
         }
