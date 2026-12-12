@@ -127,6 +127,25 @@ class TestNanosToDatetime:
         result = nanos_to_datetime(0)
         assert result == datetime(1970, 1, 1, 0, 0, 0)
 
+    def test_null_otlp_list_fields_do_not_crash_batch(self):
+        span_null_attrs = make_span("0" * 31 + "1", "0" * 15 + "1")
+        span_null_attrs["attributes"] = None
+        payload = {
+            "resourceSpans": [
+                {"scopeSpans": None},
+                {"scopeSpans": [{"spans": None}]},
+                {"scopeSpans": [{"spans": [span_null_attrs]}]},
+            ]
+        }
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert len(traces) == 1
+        assert len(spans) == 1
+        assert transform_otel_to_clickhouse({"resourceSpans": None}, "proj-1") == ([], [])
+        assert attributes_to_dict(None) == {}
+        assert attributes_to_dict([{"key": "missing", "value": None}]) == {"missing": None}
+        assert extract_attribute_value({"arrayValue": {"values": None}}) == []
+        assert extract_attribute_value({"kvlistValue": {"values": None}}) == {}
+
 
 # ── extract_attribute_value ─────────────────────────────────────────────
 

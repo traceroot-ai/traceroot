@@ -597,17 +597,17 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
+        return [extract_attribute_value(v) for v in (attr_value["arrayValue"].get("values") or ())]
     elif "kvlistValue" in attr_value:
         return {
             kv["key"]: extract_attribute_value(kv["value"])
-            for kv in attr_value["kvlistValue"].get("values", [])
+            for kv in (attr_value["kvlistValue"].get("values") or ())
         }
     else:
         return None
 
 
-def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
+def attributes_to_dict(attributes: list[dict] | None) -> dict[str, Any]:
     """Convert OTEL attributes list to a simple dict.
 
     Args:
@@ -617,9 +617,9 @@ def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
         Simple dict mapping keys to values
     """
     result = {}
-    for attr in attributes:
+    for attr in attributes or ():
         key = attr.get("key", "")
-        value = attr.get("value", {})
+        value = attr.get("value") or {}
         result[key] = extract_attribute_value(value)
     return result
 
@@ -805,14 +805,14 @@ def transform_otel_to_clickhouse(
     _trace_environment: dict[str, str] = {}  # first non-null environment seen
 
     # camelCase: resourceSpans
-    resource_spans = otel_data.get("resourceSpans", [])
+    resource_spans = otel_data.get("resourceSpans") or ()
 
     for resource_span in resource_spans:
         # camelCase: scopeSpans
-        scope_spans = resource_span.get("scopeSpans", [])
+        scope_spans = resource_span.get("scopeSpans") or ()
 
         for scope_span in scope_spans:
-            otel_spans = scope_span.get("spans", [])
+            otel_spans = scope_span.get("spans") or ()
             scope_name = (scope_span.get("scope") or {}).get("name")
 
             for otel_span in otel_spans:
@@ -834,7 +834,7 @@ def transform_otel_to_clickhouse(
                     continue
 
                 # Parse attributes
-                span_attrs = attributes_to_dict(otel_span.get("attributes", []))
+                span_attrs = attributes_to_dict(otel_span.get("attributes"))
 
                 # Determine span kind
                 otel_kind = otel_span.get("kind")
