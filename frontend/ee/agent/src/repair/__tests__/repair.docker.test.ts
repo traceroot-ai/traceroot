@@ -44,7 +44,7 @@ import {
 } from "./runtime-fixtures.js";
 
 const ENABLED = process.env.REPAIR_DOCKER_TESTS === "1";
-const RUN_ID = process.env.REPAIR_DOCKER_RUN_ID || "tr-repair-s2-ci";
+const RUN_ID = process.env.REPAIR_DOCKER_RUN_ID || "repair-docker-tests";
 const RUN_LABELS = { "traceroot.run": RUN_ID };
 /** This test run's deployment id, and the environment a repair attempt on Docker needs. */
 const DEPLOYMENT = RUN_ID;
