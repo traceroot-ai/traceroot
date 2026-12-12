@@ -47,13 +47,12 @@ Not matched: a known JSON shape inside a string that is itself JSON-encoded
 encoder that escapes a base64 character (``/`` as ``\\/``, say), a wrapped or
 URL-safe data URL, an unpadded data URL that a line break and then a letter, a digit,
 ``+`` or ``/`` follow (which reads as wrapped base64), and a known shape in text with
-more JSON values than ``_MAX_JSON_VALUES``, which is never parsed. All stay inline,
+more JSON values than ``MAX_JSON_VALUES``, which is never parsed. All stay inline,
 bounded by step 5.
 """
 
 import binascii
 import hashlib
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -70,6 +69,7 @@ from shared.attachments import (
     sniff_image_mime,
 )
 from shared.config import AttachmentSettings, settings
+from worker.bounded_json import loads_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -105,14 +105,6 @@ _MIN_IMAGE_BYTES = 10
 
 A known shape's ``data`` that decodes to fewer bytes cannot be an image (it is a
 marker such as ``"REDACTED"``), so it is not treated as one.
-"""
-
-_MAX_JSON_VALUES = 1_000_000
-"""Text that could hold more JSON values than this is never parsed for the known shapes.
-
-A parsed value costs up to about 100 bytes, many times the 2 or 3 characters it
-can take in the text, so this bounds the parse and the walk over it. Base64 holds
-none of the characters counted, so an image adds nothing toward it.
 """
 
 
@@ -218,14 +210,8 @@ class _Extractor:
         return self._replacement(data)
 
     def _replace_json_shapes(self, text: str) -> str:
-        # Every JSON value but the first follows "[", "," or ":", so this bounds the
-        # parsed tree before it is built. Shorter text cannot hold that many.
-        if len(text) > _MAX_JSON_VALUES and (
-            text.count(",") + text.count(":") + text.count("[") > _MAX_JSON_VALUES
-        ):
-            return text
         try:
-            parsed = json.loads(text)
+            parsed = loads_bounded(text)
         except (ValueError, RecursionError):
             return text
 
