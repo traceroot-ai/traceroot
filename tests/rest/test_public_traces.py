@@ -173,17 +173,22 @@ class TestContentTypeValidation:
         test_client, _mock_s3, _ = client
         response = test_client.post("/api/v1/public/traces", content=b"fake-protobuf")
         assert response.status_code == 415
-        assert response.json().get("detail") == "Content-Type must be application/x-protobuf"
+        assert response.json().get("detail") == (
+            "Content-Type must be application/x-protobuf or application/json"
+        )
 
-    def test_invalid_content_type_returns_415(self, client):
+    @pytest.mark.parametrize("content_type", ["text/plain", "application/grpc", "application/xml"])
+    def test_invalid_content_type_returns_415(self, client, content_type):
         test_client, _mock_s3, _ = client
         response = test_client.post(
             "/api/v1/public/traces",
             content=b"fake-protobuf",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": content_type},
         )
         assert response.status_code == 415
-        assert response.json().get("detail") == "Content-Type must be application/x-protobuf"
+        assert response.json().get("detail") == (
+            "Content-Type must be application/x-protobuf or application/json"
+        )
 
     def test_content_type_with_parameters_accepted(self, client):
         test_client, _mock_s3, _ = client
