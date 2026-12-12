@@ -4,6 +4,7 @@
  * throw on !res.ok, enabled on projectId, mutations invalidate the caches.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api/errors";
 import type {
   DatasetRow,
   DatasetDetailResponse,
@@ -22,7 +23,7 @@ interface Meta {
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
   return res.json() as Promise<T>;
 }
 
@@ -270,6 +271,14 @@ export function useEvaluationRuns(
     enabled: !!projectId,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === projectId ? prev : undefined),
   });
+}
+
+/** Why a run's fetch failed, from the status it answered with. */
+export function runLoadError(error: unknown): "not_found" | "no_access" | "failed" {
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 404) return "not_found";
+  if (status === 401 || status === 403) return "no_access";
+  return "failed";
 }
 
 export function useEvaluationRun(projectId: string, runId: string) {

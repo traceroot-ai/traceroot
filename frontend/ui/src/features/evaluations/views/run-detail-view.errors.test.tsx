@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 /**
  * The run page tells "not found", "no access" and a temporary failure apart.
- * `useEvaluationRun` is mocked; the view reads the status off the error message
- * ("Request failed: <status>", as getJson throws it).
+ * `useEvaluationRun` is mocked; the view reads the status off the `ApiError` that
+ * getJson throws.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api/errors";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "p1", runId: "run1" }),
@@ -40,6 +41,8 @@ vi.mock("../hooks", async (importOriginal) => {
 
 import { RunDetailView } from "./run-detail-view";
 
+const requestFailed = (status: number) => new ApiError(status, `Request failed: ${status}`);
+
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const tree = () => (
   <QueryClientProvider client={qc}>
@@ -62,14 +65,14 @@ afterEach(cleanup);
 
 describe("run detail error states", () => {
   it("shows not-found with a back link on a 404", () => {
-    runState.error = new Error("Request failed: 404");
+    runState.error = requestFailed(404);
     mount();
     expect(screen.getByText("Evaluation run not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to evaluations" })).toBeTruthy();
   });
 
   it.each([401, 403])("shows the access copy on a %i", (status) => {
-    runState.error = new Error(`Request failed: ${status}`);
+    runState.error = requestFailed(status);
     mount();
     expect(screen.getByText("You don't have access to this run")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to evaluations" })).toBeTruthy();
@@ -77,7 +80,7 @@ describe("run detail error states", () => {
   });
 
   it("shows a retry on a 500 and calls refetch once", () => {
-    runState.error = new Error("Request failed: 500");
+    runState.error = requestFailed(500);
     mount();
     expect(screen.getByText("Couldn't load this run")).toBeTruthy();
     expect(screen.queryByText("Evaluation run not found")).toBeNull();
@@ -91,8 +94,15 @@ describe("run detail error states", () => {
     expect(screen.getByText("Couldn't load this run")).toBeTruthy();
   });
 
+  it("doesn't read a status out of an error's text", () => {
+    runState.error = new Error("upstream at 10.0.0.1:404 reset the connection");
+    mount();
+    expect(screen.getByText("Couldn't load this run")).toBeTruthy();
+    expect(screen.queryByText("Evaluation run not found")).toBeNull();
+  });
+
   it("renders the page, not the error, when data is present", () => {
-    runState.error = new Error("Request failed: 500");
+    runState.error = requestFailed(500);
     runState.data = { run: { evaluationName: "Billing routing", scorers: [] }, results: [] };
     mount();
     expect(screen.queryByText("Couldn't load this run")).toBeNull();
@@ -106,21 +116,21 @@ describe("run detail error states", () => {
     });
 
     it.each([401, 403])("shows the access copy instead of the data on a %i", (status) => {
-      runState.error = new Error(`Request failed: ${status}`);
+      runState.error = requestFailed(status);
       mount();
       expect(screen.getByText("You don't have access to this run")).toBeTruthy();
       expect(screen.queryByText("Billing routing")).toBeNull();
     });
 
     it("shows not-found instead of the data on a 404", () => {
-      runState.error = new Error("Request failed: 404");
+      runState.error = requestFailed(404);
       mount();
       expect(screen.getByText("Evaluation run not found")).toBeTruthy();
       expect(screen.queryByText("Billing routing")).toBeNull();
     });
 
     it("keeps the data on screen on a 500", () => {
-      runState.error = new Error("Request failed: 500");
+      runState.error = requestFailed(500);
       mount();
       expect(screen.queryByText("Couldn't load this run")).toBeNull();
       expect(screen.getByText("Billing routing")).toBeTruthy();
@@ -157,7 +167,7 @@ describe("run detail error states", () => {
 
     it.each([401, 403])("closes the panel when a refetch answers %i", (status) => {
       const view = openPanel();
-      runState.error = new Error(`Request failed: ${status}`);
+      runState.error = requestFailed(status);
       view.rerender(tree());
       expect(screen.queryByTestId("trace-panel")).toBeNull();
       expect(screen.getByText("You don't have access to this run")).toBeTruthy();
@@ -165,7 +175,7 @@ describe("run detail error states", () => {
 
     it("closes the panel when a refetch answers 404", () => {
       const view = openPanel();
-      runState.error = new Error("Request failed: 404");
+      runState.error = requestFailed(404);
       view.rerender(tree());
       expect(screen.queryByTestId("trace-panel")).toBeNull();
       expect(screen.getByText("Evaluation run not found")).toBeTruthy();
@@ -173,7 +183,7 @@ describe("run detail error states", () => {
 
     it("keeps the panel when a refetch answers 500", () => {
       const view = openPanel();
-      runState.error = new Error("Request failed: 500");
+      runState.error = requestFailed(500);
       view.rerender(tree());
       expect(screen.getByTestId("trace-panel")).toBeTruthy();
     });
