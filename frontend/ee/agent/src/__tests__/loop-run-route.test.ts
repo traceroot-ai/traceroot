@@ -513,7 +513,9 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     const replies: string[] = [];
     runs(async () => {
