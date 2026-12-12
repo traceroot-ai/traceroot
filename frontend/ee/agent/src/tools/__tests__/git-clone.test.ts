@@ -225,6 +225,8 @@ describe("git_clone tool", () => {
       expect(text).toContain("Invalid repository");
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(clones).toHaveLength(0);
+      expect(executor.init).not.toHaveBeenCalled();
+      expect(executor.exec).not.toHaveBeenCalled();
     },
   );
 });
