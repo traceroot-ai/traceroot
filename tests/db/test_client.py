@@ -9,9 +9,12 @@ no error anywhere. Looking each value up through the column list is what turns t
 silent corruption into a failing assertion.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
+
+import pytest
 
 from db.clickhouse.client import ClickHouseClient
 
@@ -127,6 +130,62 @@ class TestInsertTracesBatch:
 
         client.insert_traces_batch([])
         mock_internal.insert.assert_not_called()
+
+    @pytest.mark.parametrize("timestamp_format", ["datetime", "iso", "milliseconds"])
+    def test_wide_batch_writes_every_trace_without_exceeding_the_partition_limit(
+        self, timestamp_format
+    ):
+        limit = 2
+        starts = [
+            ("feb-first", datetime(2026, 2, 15, tzinfo=UTC)),
+            ("jan", datetime(2026, 1, 15, tzinfo=UTC)),
+            ("mar", datetime(2026, 3, 15, tzinfo=UTC)),
+            ("feb-second", datetime(2026, 2, 15, tzinfo=UTC)),
+        ]
+        months_for_id = {trace_id: start.month for trace_id, start in starts}
+        months_for_second = {int(start.timestamp()): 202600 + start.month for _, start in starts}
+        traces = []
+        for trace_id, start in starts:
+            timestamp: datetime | str | int = start
+            if timestamp_format == "iso":
+                timestamp = start.isoformat()
+            elif timestamp_format == "milliseconds":
+                timestamp = int(start.timestamp() * 1000)
+            traces.append(
+                {
+                    "trace_id": trace_id,
+                    "project_id": "proj-1",
+                    "trace_start_time": timestamp,
+                    "name": "test",
+                }
+            )
+
+        mock_internal = MagicMock()
+        mock_internal.server_settings = {"max_partitions_per_insert_block": str(limit)}
+        mock_internal.command.return_value = limit
+        mock_internal.query.side_effect = [
+            SimpleNamespace(first_row=("UTC",)),
+            SimpleNamespace(result_rows=list(months_for_second.items())),
+        ]
+        mock_internal.create_insert_context.side_effect = lambda _table, column_names: (
+            SimpleNamespace(column_names=column_names)
+        )
+        written = []
+
+        def write(table=None, data=None, *, column_names=None, context=None):
+            columns = context.column_names if context is not None else column_names
+            batch = [
+                (_value(row, columns, "trace_id"), _value(row, columns, "trace_start_time"))
+                for row in data
+            ]
+            assert len({months_for_id[trace_id] for trace_id, _ in batch}) <= limit
+            written.extend(batch)
+
+        mock_internal.insert.side_effect = write
+        ClickHouseClient(mock_internal).insert_traces_batch(traces)
+
+        expected = [(trace["trace_id"], trace["trace_start_time"]) for trace in traces]
+        assert sorted(written) == sorted(expected)
 
     def test_source_passthrough_and_default(self):
         """Traces carry their source through; traces without one write 'user'."""

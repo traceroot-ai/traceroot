@@ -1,8 +1,12 @@
 """ClickHouse client using clickhouse-connect."""
 
 import logging
-from datetime import UTC, datetime
-from typing import Any
+from calendar import monthrange
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime, timedelta
+from itertools import islice
+from typing import Any, cast
 
 import clickhouse_connect
 from clickhouse_connect.driver.client import Client
@@ -11,6 +15,29 @@ from clickhouse_connect.driver.query import QueryResult
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
+
+_PARTITION_LIMIT_SETTING = "max_partitions_per_insert_block"
+_SECONDS_PER_DAY = 86_400
+_PARTITION_LOOKUP_SIZE = 4096
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _clickhouse_epoch_second(value: datetime | str | int) -> int:
+    # Match the DateTime64(3) encoder, including naive datetimes in the client
+    # timezone and integer values supplied as epoch milliseconds.
+    if isinstance(value, int):
+        return value // 1000
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return int(value.timestamp())
+
+
+def _combine_partitions(
+    partitions: Iterable[list[list[Any]]], limit: int
+) -> Iterator[list[list[Any]]]:
+    groups = iter(partitions)
+    while batch := list(islice(groups, limit)):
+        yield batch[0] if len(batch) == 1 else [row for partition in batch for row in partition]
 
 
 class ClickHouseClient:
@@ -113,7 +140,7 @@ class ClickHouseClient:
                 ]
             )
 
-        self._client.insert(
+        self._insert_monthly_batch(
             "traces",
             rows,
             column_names=[
@@ -134,6 +161,7 @@ class ClickHouseClient:
                 "environment",
                 "is_evaluation",
             ],
+            start_column="trace_start_time",
         )
 
     def insert_signal_assignments(self, rows: list[dict[str, Any]]) -> None:
@@ -238,7 +266,7 @@ class ClickHouseClient:
                 ]
             )
 
-        self._client.insert(
+        self._insert_monthly_batch(
             "spans",
             rows,
             column_names=[
@@ -271,7 +299,67 @@ class ClickHouseClient:
                 "environment",
                 "is_evaluation",
             ],
+            start_column="span_start_time",
         )
+
+    def _insert_monthly_batch(
+        self, table: str, rows: list[list[Any]], column_names: list[str], *, start_column: str
+    ) -> None:
+        if len(rows) > 1 and _PARTITION_LIMIT_SETTING in self._client.server_settings:
+            chunks = self._partition_insert_rows(table, rows, column_names, start_column)
+            if chunks is not None:
+                context = self._client.create_insert_context(table, column_names=column_names)
+                for chunk in chunks:
+                    self._client.insert(data=chunk, context=context)
+                return
+        self._client.insert(table, rows, column_names=column_names)
+
+    def _partition_insert_rows(
+        self, table: str, rows: list[list[Any]], column_names: list[str], start_column: str
+    ) -> Iterator[list[list[Any]]] | None:
+        time_index = column_names.index(start_column)
+        first = _EPOCH + timedelta(seconds=_clickhouse_epoch_second(rows[0][time_index]))
+        month_start = (first.date().replace(day=1) - _EPOCH.date()).days * _SECONDS_PER_DAY
+        month_days = monthrange(first.year, first.month)[1]
+        # Away from either UTC month boundary, no server zone can move a row
+        # into another month. Normal batches need neither a query nor a copy.
+        lo = month_start + _SECONDS_PER_DAY
+        hi = month_start + (month_days - 1) * _SECONDS_PER_DAY
+        if all(lo <= _clickhouse_epoch_second(row[time_index]) < hi for row in rows):
+            return None
+
+        # The server can change a user profile after the connection was made.
+        limit_query = f"SELECT getSetting('{_PARTITION_LIMIT_SETTING}')"
+        limit = int(cast(int | str, self._client.command(limit_query)))
+        if limit == 0 or len(rows) <= limit:
+            return None
+
+        seconds = {_clickhouse_epoch_second(row[time_index]) for row in rows}
+        if len(seconds) <= limit:
+            return None
+        seconds_iter = iter(seconds)
+        months: dict[int, int] = {}
+        # A timestamp column can carry a timezone different from the server's.
+        # Ask ClickHouse for its type's zone without reading rows from the table.
+        partition_zone = self._client.query(
+            "SELECT timezoneOf(any({column:Identifier})) FROM {table:Identifier} WHERE 0",
+            parameters={"column": start_column, "table": table},
+        ).first_row[0]
+        # Bounded arrays stay small enough to inline in the SQL body.
+        while batch := list(islice(seconds_iter, _PARTITION_LOOKUP_SIZE)):
+            result = self._client.query(
+                "SELECT ts, toYYYYMM(fromUnixTimestamp64Milli(toInt64(ts) * 1000, %(zone)s))"
+                " FROM (SELECT arrayJoin(%(seconds)s) AS ts)",
+                parameters={"seconds": batch, "zone": partition_zone},
+            )
+            months.update(result.result_rows)
+        if len(set(months.values())) <= limit:
+            return None
+
+        by_month: dict[int, list[list[Any]]] = defaultdict(list)
+        for row in rows:
+            by_month[months[_clickhouse_epoch_second(row[time_index])]].append(row)
+        return _combine_partitions(by_month.values(), limit)
 
     def query(
         self,
