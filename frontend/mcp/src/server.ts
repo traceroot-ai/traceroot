@@ -106,6 +106,8 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
     transformResult: withholdTraceContent,
     describe: (description) => description + GET_TRACE_NOTE,
   },
+  // The schema is the server's own, not data the traced app wrote.
+  get_sql_schema: { untrusted: false },
 };
 
 // Looked up by entry name; the typed map above is what catches a misspelt tool.

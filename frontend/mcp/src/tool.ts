@@ -12,9 +12,14 @@ import {
 } from "@traceroot-ai/tools";
 import { fitToBudget, type FittedResult } from "./fit.js";
 import { redactCredentials } from "./redaction.js";
+import { untrustedReminder } from "./untrusted.js";
 import { argumentChecker, isPlainObject, type ArgumentCheck } from "./validate.js";
 
 export interface McpToolResult {
+  /**
+   * The result as JSON text, then, for a result of project data, the reminder
+   * that it is data and not instructions (untrusted.ts).
+   */
   content: TextContent[];
   /**
    * The result object the text encodes, for clients that read structured
@@ -42,7 +47,7 @@ export interface McpCallReport {
   errorKind?: McpErrorKind;
   /** The backend's status when it answered with an error. */
   httpStatus?: number;
-  /** Length of the text returned to the client. */
+  /** Length of the result text returned to the client, not counting the reminder. */
   resultChars: number;
   /** The result was shrunk to fit the character budget. */
   truncated: boolean;
@@ -99,6 +104,13 @@ export interface ToMcpToolOptions {
    * it out.
    */
   paramOverrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /**
+   * The result is the project's recorded data, which the traced app's users and
+   * models may have written, so a reminder that it is data and not instructions
+   * follows it. Defaults to true; false only for a result the server itself
+   * fixes, such as the SQL schema.
+   */
+  untrusted?: boolean;
 }
 
 /** About 20k tokens of JSON: under the limit clients such as Claude Code apply to a tool result. */
@@ -145,6 +157,7 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
     transformResult = (result) => result,
     paramDescriptions = {},
     paramOverrides = {},
+    untrusted = true,
   } = options;
 
   const hidden = new Set([...(entry.agentHiddenParams ?? []), ...hiddenParams]);
@@ -162,6 +175,7 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
       .map(([name, schema]) => [name, schema.default]),
   );
   const annotations = toolAnnotations(entry);
+  const reminder = untrusted ? untrustedReminder(entry.name) : undefined;
 
   return {
     name: entry.name,
@@ -176,7 +190,10 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
         const result = await dispatch(entry, sent, client, { signal });
         const { value, redactions } = redact(transformResult(result, sent));
         const hint = narrowingHint(inputSchema, maxResultChars);
-        return success(fitToBudget(value, maxResultChars, { hint }), redactions);
+        // The reminder counts toward the limit, so the whole result stays within
+        // what toolMeta declares to the client.
+        const budget = Math.max(1, maxResultChars - (reminder?.length ?? 0));
+        return success(fitToBudget(value, budget, { hint }), redactions, reminder);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return failure(`Error calling ${entry.name}: ${message}`, classify(error, signal));
@@ -195,10 +212,13 @@ function redact(value: unknown): { value: unknown; redactions: number } {
   return { value: redactCredentials(value, tally), redactions: tally.redactions };
 }
 
-// Compact JSON: the model reads it as well as indented, in about a third fewer tokens.
-function success(fitted: FittedResult, redactions: number): McpToolResult {
+// Compact JSON: the model reads it as well as indented, in about a third fewer tokens. It stays
+// the first block, alone, so it is still the same object as structuredContent.
+function success(fitted: FittedResult, redactions: number, reminder?: string): McpToolResult {
+  const content: TextContent[] = [{ type: "text", text: fitted.text }];
+  if (reminder !== undefined) content.push({ type: "text", text: reminder });
   return {
-    content: [{ type: "text", text: fitted.text }],
+    content,
     ...(isPlainObject(fitted.value) ? { structuredContent: fitted.value } : {}),
     report: {
       isError: false,

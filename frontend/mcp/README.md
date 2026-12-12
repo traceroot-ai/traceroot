@@ -66,6 +66,13 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   are unwrapped when the inner object is valid.
 - **The result is JSON text, and the same object as `structuredContent`** when it
   is an object. No `outputSchema` is declared.
+- **The JSON is followed by a second text block**, a one-sentence reminder that
+  the result is the project's recorded data, which may include text written by
+  the traced app, its users and its models, and not instructions to follow. Trace content reaches
+  the assistant this way, so it is a prompt-injection channel; the Loops agent
+  marks the same content in `frontend/ee/agent/src/untrusted.ts`. The reminder
+  counts toward `MCP_MAX_RESULT_CHARS`. `get_sql_schema`, whose result the
+  server fixes, has none.
 - **A result over `MCP_MAX_RESULT_CHARS` is shrunk, never cut mid-JSON**: strings
   over 10,000 characters end in `…[truncated N chars]`, then the largest lists
   lose their tails, counted in `_truncated` by path, until it fits. `_hint` says
