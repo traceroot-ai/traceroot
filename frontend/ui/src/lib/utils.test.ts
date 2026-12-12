@@ -6,7 +6,7 @@ process.env.TZ = "America/Los_Angeles";
 
 import { describe, it, expect } from "vitest";
 
-import { formatCost, formatDuration, parseAsUTC } from "./utils";
+import { formatCost, formatDate, formatDuration, parseAsUTC } from "./utils";
 
 // The intended UTC instant for a "2026-06-04T06:37:30" backend timestamp.
 const UTC_063730 = Date.UTC(2026, 5, 4, 6, 37, 30);
@@ -110,5 +110,26 @@ describe("formatCost", () => {
   it("uses 4 decimals under $1 and 2 decimals from $1", () => {
     expect(formatCost(0.37)).toBe("$0.3700");
     expect(formatCost(12.5)).toBe("$12.50");
+  });
+});
+
+describe("formatDate", () => {
+  it("formats a valid UTC timestamp in local time", () => {
+    // 06:37:30 UTC is 23:37:30 the previous day in America/Los_Angeles (PDT).
+    expect(formatDate("2026-06-04T06:37:30Z")).toBe("2026-06-03 23:37:30");
+  });
+
+  it("returns the placeholder for empty input", () => {
+    expect(formatDate(null)).toBe("-");
+    expect(formatDate(undefined)).toBe("-");
+    expect(formatDate("")).toBe("-");
+  });
+
+  it("returns the placeholder for an unparseable string", () => {
+    expect(formatDate("bad-date")).toBe("-");
+  });
+
+  it("returns the placeholder for an invalid Date object", () => {
+    expect(formatDate(new Date("bad-date"))).toBe("-");
   });
 });
