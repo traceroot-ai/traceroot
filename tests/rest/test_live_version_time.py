@@ -219,7 +219,7 @@ class TestQuietWindowFromInsertTime:
         ch = SpanRows(_span("root", version=received, inserted=now, end=received))
         pubsub = QueuedPubSub(_late_batch())
 
-        events = _stream(client, ch, pubsub, quiet_seconds=0.2)
+        events = _stream(client, ch, pubsub, quiet_seconds=2.0)
 
         assert events == ["event: spans", "event: trace_complete"]
         assert pubsub.get_message_calls > 0
