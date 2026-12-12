@@ -77,9 +77,9 @@ from shared.config import settings
 logger = logging.getLogger(__name__)
 
 # The CLI presents a short-lived EdDSA JWT (minted by the Next.js app's jwt()
-# plugin at /api/cli/token) as its working bearer, verified here OFFLINE against
-# the app's JWKS. These issuer/audience constants MUST match the ones the mint
-# route stamps (frontend/ui/src/app/api/cli/token/route.ts).
+# plugin at /api/cli/token) as its working bearer. Its signature is verified
+# against the app's cached JWKS. These issuer/audience constants MUST match the
+# mint route (frontend/ui/src/app/api/cli/token/route.ts).
 _ACCESS_TOKEN_ISSUER = "traceroot"
 _ACCESS_TOKEN_AUDIENCE = "traceroot-api"
 
@@ -203,27 +203,22 @@ def _nonempty_bearer_token(authorization: str | None) -> str:
     return token
 
 
-async def _verify_access_jwt(token: str) -> tuple[str, str]:
-    """Verify a CLI access JWT offline and return its subject and session id.
+async def _verify_access_jwt(token: str) -> str:
+    """Verify a CLI access JWT and require its minting session to remain live.
 
-    The trust anchor for the CLI JWT path: :func:`decode_jwks_jwt` checks the
-    signature, issuer, audience and expiry and requires ``sub``. The ``sid``
-    claim (the minting session's id) is surfaced alongside so the write path can
-    check the session is still live, and is required: a token without one would
-    silently skip that check.
+    The shared decoder checks the signature, issuer, audience and expiry.
+    The verified ``sid`` and ``sub`` must identify a live session owned by
+    that user, so revocation applies to reads and writes before JWT expiry.
 
     Args:
         token (str): The raw JWT (already known to be JWT-shaped).
 
     Returns:
-        tuple[str, str]: The verified ``sub`` claim (the user id) and the
-            ``sid`` claim (the minting session's row id).
+        str: The verified ``sub`` claim (the user id).
 
     Raises:
-        HTTPException: 401 for any verification failure (bad signature, expired,
-            wrong issuer/audience, missing claims including ``sid``,
-            unknown/absent/malformed ``kid``); 503 (fail closed) if the JWKS
-            cannot be fetched.
+        HTTPException: 401 for an invalid token or a revoked/expired session;
+            503 (fail closed) if JWKS or session liveness cannot be resolved.
     """
     claims = await decode_jwks_jwt(
         token,
@@ -237,14 +232,15 @@ async def _verify_access_jwt(token: str) -> tuple[str, str]:
     if not sub or not isinstance(sub, str):
         raise invalid_token()
 
-    # The write path checks this against the live session row, and skips the
-    # check whenever it is absent. Treating a missing/malformed sid as "no
-    # session to check" would let a token that carries none write past a revoked
-    # session, so reject it here instead: every token this issuer mints has one.
     sid = claims.get("sid")
     if not isinstance(sid, str) or not sid:
         raise invalid_token()
-    return sub, sid
+    if not await _check_session_live(sid, sub):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session revoked or expired",
+        )
+    return sub
 
 
 # ── Access-key scope ────────────────────────────────────────────────────
@@ -492,7 +488,7 @@ async def authenticate_user_token(token: str, project_id: str) -> AuthResult:
 async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
     """Authenticate a CLI access JWT for a project-scoped request.
 
-    The JWT establishes identity offline (:func:`_verify_access_jwt`); the
+    Shared JWT verification checks identity and session liveness; the
     project-scoped fields a JWT doesn't carry — role, workspace, plan — are then
     resolved for that user id via the internal ``user-project-access`` route. The
     session-token equivalent is :func:`authenticate_user_token`; this returns the
@@ -511,7 +507,7 @@ async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
             to ``project_id``, and 503 (fail closed) for any JWKS or
             membership-introspection ambiguity.
     """
-    user_id, session_id = await _verify_access_jwt(token)
+    user_id = await _verify_access_jwt(token)
 
     data = await post_internal_auth(
         "/api/internal/user-project-access",
@@ -520,10 +516,10 @@ async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
         invalid_detail="Invalid token",
         forbidden_detail=f"No access to project '{project_id}'",
     )
-    return project_auth_result(data, project_id, user_id=user_id, session_id=session_id)
+    return project_auth_result(data, project_id, user_id=user_id)
 
 
-def _account_result_for_user(user_id: str, session_id: str | None = None) -> AuthResult:
+def _account_result_for_user(user_id: str) -> AuthResult:
     """Build the account-scope AuthResult for a resolved user id.
 
     Account scope has no single project/workspace/plan — the user id is the
@@ -533,9 +529,6 @@ def _account_result_for_user(user_id: str, session_id: str | None = None) -> Aut
 
     Args:
         user_id (str): The authenticated user's id.
-        session_id (str | None): The JWT's ``sid`` claim on the JWT path;
-            ``None`` on the session-token path, whose introspection already
-            proved the session live.
 
     Returns:
         AuthResult: The account-scope result carrying the user identity.
@@ -547,19 +540,15 @@ def _account_result_for_user(user_id: str, session_id: str | None = None) -> Aut
         billing_plan="free",
         ingestion_blocked=True,
         user_id=user_id,
-        session_id=session_id,
     )
 
 
-async def _resolve_user_identity(
-    token: str, kind: Literal["cli_jwt", "session"]
-) -> tuple[str, str | None]:
+async def _resolve_user_identity(token: str, kind: Literal["cli_jwt", "session"]) -> str:
     """Resolve a user credential to its user, with no project in view.
 
-    A CLI access token is verified offline against the JWKS with no
-    introspection call. A session token is introspected WITHOUT a ``projectId``
-    (no 403 access branch: a live session alone is sufficient). The raw token is
-    never logged.
+    CLI JWTs verify their signature and minting session in the shared path.
+    Session tokens are introspected WITHOUT a ``projectId`` (no 403 access
+    branch: a live session alone is sufficient). The raw token is never logged.
 
     Args:
         token (str): The raw user credential. Never logged.
@@ -567,9 +556,7 @@ async def _resolve_user_identity(
             :func:`_classify_bearer`.
 
     Returns:
-        tuple[str, str | None]: The user id, and the JWT's ``sid`` claim on the
-            JWT path (``None`` on the session-token path, whose introspection
-            already proved the session live).
+        str: The authenticated user id.
 
     Raises:
         HTTPException: 401 for an invalid/expired credential, and 503 (fail
@@ -591,7 +578,7 @@ async def _resolve_user_identity(
     if not user_id:
         logger.error("Auth service response missing userId for account scope")
         raise auth_service_error()
-    return user_id, None
+    return user_id
 
 
 async def authenticate_public_caller(
@@ -759,8 +746,8 @@ async def authenticate_account_caller(
             token, "This endpoint takes a user login, not an OAuth token", get_jwks_cache()
         )
 
-    user_id, sid = await _resolve_user_identity(token, kind)
-    return _account_result_for_user(user_id, session_id=sid)
+    user_id = await _resolve_user_identity(token, kind)
+    return _account_result_for_user(user_id)
 
 
 _AccountAuth = Annotated[AuthResult, Depends(authenticate_account_caller)]
@@ -797,7 +784,7 @@ async def authenticate_and_stamp_account_caller(request: Request, auth: _Account
 AccountStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_account_caller)]
 
 
-async def _check_session_live(session_id: str) -> bool:
+async def _check_session_live(session_id: str, user_id: str) -> bool:
     """Ask the internal validate-session-live route whether a session is live.
 
     A dedicated caller rather than :func:`_post_internal_auth` because the
@@ -808,11 +795,11 @@ async def _check_session_live(session_id: str) -> bool:
     introspection outage can never be read as "still live".
 
     Args:
-        session_id (str): The session id (the JWT's ``sid`` claim) to check.
-            Never logged.
+        session_id (str): The verified JWT's ``sid`` claim. Never logged.
+        user_id (str): The verified JWT's ``sub`` claim; must own the session.
 
     Returns:
-        bool: ``True`` when the session row exists and has not expired,
+        bool: ``True`` when the session belongs to the user and is still live,
             ``False`` when it is gone or expired.
 
     Raises:
@@ -823,7 +810,7 @@ async def _check_session_live(session_id: str) -> bool:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 f"{settings.traceroot_ui_url}/api/internal/validate-session-live",
-                json={"sessionId": session_id},
+                json={"sessionId": session_id, "userId": user_id},
                 headers={"X-Internal-Secret": settings.internal_api_secret},
             )
     except httpx.RequestError as e:
@@ -917,38 +904,3 @@ async def require_admin_key_scope(auth: KeyAuth) -> None:
         HTTPException: 403 when the key is not ``admin``-scoped.
     """
     require_scope(auth, "admin")
-
-
-async def require_live_session(auth: _AccountAuth) -> None:
-    """Block a write when the JWT's minting session has been revoked or expired.
-
-    Reads keep the JWT's offline verification (cheap, no extra hop); writes are
-    higher-stakes, so a JWT credential additionally checks its ``sid`` against
-    the live session row — revoking the session takes effect instantly where it
-    matters. Verification rejects a JWT without a ``sid``, so a token can never
-    reach this check with nothing to verify. Session-token credentials carry no
-    ``session_id`` (introspection already proved the session live) and skip the
-    hop entirely, as do API keys.
-
-    Depend on this alongside the stamped auth annotation on write routes; the
-    inner account-auth dependency is shared with the stamped variant, so the
-    credential is only resolved once per request.
-
-    Args:
-        auth (AuthResult): The resolved account-scope auth result, supplied by
-            FastAPI via the same inner dependency the stamped annotation uses.
-
-    Returns:
-        None: The write may proceed.
-
-    Raises:
-        HTTPException: 401 when the session row is gone or expired, 503 (fail
-            closed) when liveness cannot be determined.
-    """
-    if auth.session_id is None:
-        return
-    if not await _check_session_live(auth.session_id):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session revoked or expired",
-        )
