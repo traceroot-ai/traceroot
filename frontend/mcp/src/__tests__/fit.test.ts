@@ -114,3 +114,105 @@ describe("a cut string", () => {
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text)).toBe(false);
   });
 });
+
+describe("a list with items to keep", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ id: `row-${i}`, note: "z".repeat(100) }));
+  const ids = (value: unknown) => (value as { data: { id: string }[] }).data.map((row) => row.id);
+  const index = (id: string) => Number(id.slice("row-".length));
+
+  it("drops other items from the tail and keeps the marked ones, in order", () => {
+    const keep = () => new Set([37, 98]);
+    const fitted = fitToBudget({ data: rows }, 3_000, { hint, keep });
+    expect(fitted.text.length).toBeLessThanOrEqual(3_000);
+    const parsed = JSON.parse(fitted.text);
+    const kept = ids(parsed);
+    expect(kept).toContain("row-37");
+    expect(kept).toContain("row-98");
+    expect(kept[0]).toBe("row-0");
+    // Original order, and the items that went are the latest of the others.
+    const positions = kept.map(index);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    const others = positions.filter((i) => i !== 37 && i !== 98);
+    expect(others).toEqual(others.map((_, i) => i));
+    expect(parsed._truncated).toEqual({ data: 100 - kept.length });
+  });
+
+  it("asks the rule about the list being cut, by path, and only about lists", () => {
+    const seen: string[] = [];
+    const keep = (array: readonly unknown[], path: string) => {
+      seen.push(`${path}:${array.length}`);
+      return undefined;
+    };
+    fitToBudget({ trace: { spans: rows } }, 3_000, { hint, keep });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).toBe("trace.spans:100");
+    expect(seen.every((entry) => entry.startsWith("trace.spans:"))).toBe(true);
+  });
+
+  it("drops kept items from the tail too when they alone do not fit, and says so to the hint", () => {
+    const cuts: { dropped: Record<string, number>; keptDropped: Record<string, number> }[] = [];
+    const keep = () => new Set(rows.map((_, i) => i).filter((i) => i % 2 === 1));
+    const fitted = fitToBudget({ data: rows }, 1_500, {
+      keep,
+      hint: (cut) => {
+        cuts.push({ dropped: { ...cut.dropped }, keptDropped: { ...cut.keptDropped } });
+        return hint;
+      },
+    });
+    expect(fitted.text.length).toBeLessThanOrEqual(1_500);
+    const parsed = JSON.parse(fitted.text);
+    const positions = ids(parsed).map(index);
+    expect(positions[0]).toBe(0);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(parsed._truncated).toEqual({ data: 100 - positions.length });
+    expect(parsed._hint).toBe(hint);
+    expect(cuts.at(-1)!.dropped).toEqual(parsed._truncated);
+    expect(cuts.at(-1)!.keptDropped.data).toBeGreaterThan(0);
+  });
+
+  it("tells the hint nothing was kept against the rule when the kept items fit", () => {
+    let last: { keptDropped: Readonly<Record<string, number>> } | undefined;
+    fitToBudget({ data: rows }, 3_000, {
+      keep: () => new Set([98]),
+      hint: (cut) => {
+        last = cut;
+        return hint;
+      },
+    });
+    expect(last!.keptDropped).toEqual({});
+  });
+
+  it("tells the hint when nothing of the result could be returned", () => {
+    const seen: boolean[] = [];
+    const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`k${i}`, i]));
+    const fitted = fitToBudget(wide, 300, {
+      hint: (cut) => {
+        seen.push(cut.returned);
+        return hint;
+      },
+    });
+    expect(JSON.parse(fitted.text)._hint).toMatch(/too large to return even in part/);
+    expect(seen.at(-1)).toBe(false);
+    expect(seen.slice(0, -1).every(Boolean)).toBe(true);
+  });
+
+  it("gives the hint no dropped paths when only strings were cut", () => {
+    let last: { dropped: Readonly<Record<string, number>> } | undefined;
+    const fitted = fitToBudget({ input: "y".repeat(DEFAULT_MAX_VALUE_CHARS + 500) }, 10_300, {
+      hint: (cut) => {
+        last = cut;
+        return hint;
+      },
+    });
+    expect(JSON.parse(fitted.text)._hint).toBe(hint);
+    expect(last!.dropped).toEqual({});
+  });
+
+  it("cuts exactly as before when the rule keeps nothing", () => {
+    const value = { data: rows, tags: ["a"], next_cursor: "abc" };
+    const plain = fitToBudget(value, 3_000, { hint });
+    for (const keep of [() => undefined, () => new Set<number>()]) {
+      expect(fitToBudget(value, 3_000, { hint, keep })).toEqual(plain);
+    }
+  });
+});
