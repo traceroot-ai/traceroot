@@ -29,7 +29,8 @@ export function impersonationDenial(
   if (/^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/signal-webhook(\/|$)/.test(path))
     return "Webhook settings are unavailable while impersonating";
   // A repair start records its member as the reviewed baseline's confirmer and reaches
-  // the workspace's GitHub installation; only that member may start or cancel one.
+  // the workspace's GitHub installation. Any member of the project may start or cancel
+  // one, but staff never do it in a member's name.
   if (/^\/api\/projects\/[^/]+\/repair-attempts(\/|$)/.test(path) && !isRead(method))
     return "Repairs are started and cancelled only by members themselves, never while impersonating";
   if (role !== "admin" && !isRead(method)) return "Read-only while impersonating";

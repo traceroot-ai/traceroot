@@ -8,6 +8,7 @@
  */
 import cron from "node-cron";
 import {
+  REPAIR_PENDING_MAX_AGE_MS,
   REPAIR_REPRODUCE_MAX_DEADLINE_MS,
   repairAttemptsEnabledFor,
   repairAttemptsSwitchedOn,
@@ -25,8 +26,6 @@ export const DEFAULT_REPAIR_DISPATCH_CRON = "*/15 * * * * *";
 export const DEFAULT_REPAIR_REPRODUCE_CONCURRENCY = 2;
 export const DEFAULT_REPAIR_REPRODUCE_TIMEOUT_MS = 20 * 60_000;
 
-/** A pending attempt older than this is blocked instead of run: nobody is attending it. */
-export const REPAIR_PENDING_MAX_AGE_MS = 30 * 60_000;
 /** How long a new attempt may wait for its original case to be retained by the start. */
 export const REPAIR_ORIGINAL_CASE_GRACE_MS = 2 * 60_000;
 /** The reproduction lease, renewed while the agent works. */
@@ -34,7 +33,7 @@ export const REPAIR_LEASE_TTL_MS = 2 * 60_000;
 export const REPAIR_LEASE_RENEW_MS = 30_000;
 /** The agent call is aborted this long after the reproduction's own deadline. */
 export const REPAIR_AGENT_ABORT_SLACK_MS = 60_000;
-/** The shortest reproduction deadline: preparing a sandbox alone takes longer than less. */
+/** The shortest reproduction deadline: less than this is not enough to prepare a sandbox. */
 export const MIN_REPAIR_REPRODUCE_TIMEOUT_MS = 60_000;
 /** The most reproductions one worker runs at once; each holds a sandbox. */
 export const MAX_REPAIR_REPRODUCE_CONCURRENCY = 16;
@@ -63,9 +62,14 @@ export function pendingBlockReason(
   return null;
 }
 
+/** REPAIR_DISPATCH_CRON, or the default when it is unset, blank or not a valid expression. */
 export function repairDispatchCron(): string {
   const value = process.env.REPAIR_DISPATCH_CRON?.trim();
-  if (value && cron.validate(value)) return value;
+  if (!value) return DEFAULT_REPAIR_DISPATCH_CRON;
+  if (cron.validate(value)) return value;
+  console.warn(
+    `[Repairs] REPAIR_DISPATCH_CRON ${JSON.stringify(value)} is not a valid cron expression; using ${DEFAULT_REPAIR_DISPATCH_CRON}`,
+  );
   return DEFAULT_REPAIR_DISPATCH_CRON;
 }
 

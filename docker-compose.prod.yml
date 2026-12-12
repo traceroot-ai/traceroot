@@ -678,6 +678,11 @@ services:
       # repair attempts.
       REPAIR_ATTEMPTS_ENABLED: ${REPAIR_ATTEMPTS_ENABLED:-false}
       REPAIR_ATTEMPTS_PROJECT_IDS: ${REPAIR_ATTEMPTS_PROJECT_IDS:-}
+      # Names this deployment on its repair sandboxes, so another deployment on the
+      # same provider never removes them; then the Daytona organisation's tier, which
+      # each attempt records. See .env.example.
+      REPAIR_DEPLOYMENT_ID: ${REPAIR_DEPLOYMENT_ID:-}
+      DAYTONA_ORGANIZATION_TIER: ${DAYTONA_ORGANIZATION_TIER:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

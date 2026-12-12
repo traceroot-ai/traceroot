@@ -58,10 +58,14 @@ async function interruptExpired(now: Date, deps: DispatchDeps): Promise<number> 
   let interrupted = 0;
   for (const lease of expired) {
     if (lease.state !== "reproducing") continue;
-    const result = await deps.interrupt(deps.db, { attemptId: lease.attemptId, now });
-    if (result.ok) {
-      interrupted += 1;
-      log(`attempt=${lease.attemptId} interrupted: its lease expired`);
+    try {
+      const result = await deps.interrupt(deps.db, { attemptId: lease.attemptId, now });
+      if (result.ok) {
+        interrupted += 1;
+        log(`attempt=${lease.attemptId} interrupted: its lease expired`);
+      }
+    } catch (error) {
+      logError(`interrupt failed attempt=${lease.attemptId}`, error);
     }
   }
   return interrupted;

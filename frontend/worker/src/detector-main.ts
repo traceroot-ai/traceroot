@@ -8,7 +8,7 @@
  * - Web tick: BullMQ scheduler that runs the web app's periodic work
  * - Loops: the Loop tick and the BullMQ worker running Loop runs (LOOP_SCHEDULER_ENABLED)
  * - Repair evidence: the daily sweep of expired repair evidence (on unless switched off)
- * - Repair reproductions: the dispatch tick and the BullMQ worker running them (REPAIR_ATTEMPTS_ENABLED)
+ * - Repair reproductions: the dispatch tick (always), and the BullMQ worker running them (REPAIR_ATTEMPTS_ENABLED)
  */
 
 import { prisma } from "@traceroot/core";

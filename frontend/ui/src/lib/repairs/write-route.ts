@@ -11,6 +11,7 @@ import type { z } from "zod";
 import { prisma } from "@traceroot/core";
 import {
   REPAIR_START_BODY_MAX_BYTES,
+  REPAIR_START_MIN_RETENTION_MS,
   repairAttemptsEnabledFor,
   repairEvidenceExpiresAt,
   type RepairAttemptInputV1,
@@ -60,9 +61,10 @@ export async function readRepairStartBody<T>(
 }
 
 /**
- * The failure exists in this project, and its trace is still within the project's
- * trace retention (an attempt's copy of it expires with the trace), then the agent
- * checks the start at `baseSha` (null: the branch's head).
+ * The failure exists in this project, and the attempt's copy of its case, which ages
+ * from the trace's start under the project's trace retention, would be kept for as
+ * long as a reproduction can take. Then the agent checks the start at `baseSha`
+ * (null: the branch's head).
  */
 export async function forwardRepairStartCheck(
   writer: RepairWriter<{ projectId: string }>,
@@ -82,9 +84,9 @@ export async function forwardRepairStartCheck(
     sourceTraceStartTime: source.traceStartTime,
     traceTtlDays: project?.traceTtlDays,
   });
-  if (expiresAt <= now) {
+  if (expiresAt.getTime() - now.getTime() < REPAIR_START_MIN_RETENTION_MS) {
     const error =
-      "This trace is past the project's trace retention, so a repair cannot keep its case";
+      "This trace is past the project's trace retention, or too close to its end for a repair to finish";
     return { error: Response.json({ error, reason: "trace_expired" }, { status: 410 }) };
   }
   const agent = await checkStartWithAgent({
@@ -96,6 +98,6 @@ export async function forwardRepairStartCheck(
   if (agent.kind === "check") {
     return { check: agent.check, sourceTraceStartTime: source.traceStartTime };
   }
-  const answer = { status: "unavailable", reason: "agent_unsupported", detail: agent.detail };
+  const answer = { status: "unavailable", reason: agent.reason, detail: agent.detail };
   return { error: Response.json(answer, { status: 503 }) };
 }

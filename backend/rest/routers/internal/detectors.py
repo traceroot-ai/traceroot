@@ -416,11 +416,12 @@ def get_spans_jsonl(trace_id: str, project_id: str):
 async def get_trace_start(trace_id: str, project_id: str):
     """Report whether a trace exists in a project, and when it started.
 
-    A repair start checks that the trace it names exists, and keeps its copy of
-    the trace's data no longer than the trace is kept. The start is judged the way
-    the by-id trace reads judge retention: the root span's start, else the
-    earliest span's when the root has not arrived. Neither query returns a span's
-    payload.
+    A repair start checks that the trace it names exists, and ages its copy of the
+    trace's data from the trace's start: the root span's, else the earliest span's
+    when the root has not arrived, as the by-id trace reads judge retention. Whether
+    the trace exists is read afresh every time, because the root's start is cached
+    for an hour and would answer for a trace deleted since. Neither query returns a
+    span's payload.
 
     Args:
         trace_id (str): Trace to look up.
@@ -433,13 +434,11 @@ async def get_trace_start(trace_id: str, project_id: str):
         HTTPException: 404 when the project has no span of the trace.
     """
     service = get_trace_reader_service()
-    started = await asyncio.to_thread(service.get_trace_start_time, project_id, trace_id)
-    if started is None:
-        started = await asyncio.to_thread(
-            service.get_trace_earliest_span_time, project_id, trace_id
-        )
-    if started is None:
+    earliest = await asyncio.to_thread(service.get_trace_earliest_span_time, project_id, trace_id)
+    if earliest is None:
         raise HTTPException(status_code=404, detail="Trace not found")
+    root = await asyncio.to_thread(service.get_trace_start_time, project_id, trace_id)
+    started = root or earliest
     # DateTime64 without a zone holds UTC.
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)

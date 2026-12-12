@@ -5,6 +5,7 @@ the detector worker and the agent service each read the repair rollout switch an
 project allowlist, so all three get both, off by default. The detector worker also
 reads the dispatch tick, the reproduction timeout and its concurrency; .env.example
 documents those with the worker's defaults (frontend/worker/src/repairs/config.ts).
+The agent service also reads this deployment's id and its Daytona organisation's tier.
 """
 
 from pathlib import Path
@@ -30,6 +31,13 @@ def test_repair_services_get_the_rollout_switch_off_by_default(compose_environme
 @pytest.mark.parametrize("name", sorted(WORKER_SETTINGS))
 def test_detector_gets_the_repair_worker_settings_with_their_defaults(compose_environment, name):
     assert compose_environment("detector")[name] == f"${{{name}:-{WORKER_SETTINGS[name]}}}"
+
+
+@pytest.mark.parametrize("name", ["REPAIR_DEPLOYMENT_ID", "DAYTONA_ORGANIZATION_TIER"])
+def test_agent_gets_the_repair_sandbox_settings_env_example_documents(compose_environment, name):
+    assert compose_environment("agent")[name] == f"${{{name}:-}}"
+    lines = (ROOT / ".env.example").read_text().splitlines()
+    assert any(line.startswith((f"# {name}=", f"{name}=")) for line in lines)
 
 
 def test_env_example_turns_repairs_off_and_allows_no_project():

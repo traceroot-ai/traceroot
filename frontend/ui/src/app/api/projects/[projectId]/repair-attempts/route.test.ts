@@ -21,6 +21,7 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
 }));
 const repair = vi.hoisted(() => ({
   createRepairAttempt: vi.fn(),
+  findRepairAttemptByKey: vi.fn(),
   writeRepairEvidence: vi.fn(),
   requestRepairAttemptCancel: vi.fn(),
 }));
@@ -41,8 +42,10 @@ import {
   originalCaseJsonl,
   originalCaseSha256,
   REPAIR_START_BODY_MAX_BYTES,
+  REPAIR_START_MIN_RETENTION_MS,
   RepairAttemptInputV1Schema,
   RepairEvidenceError,
+  repairInputFromCheck,
 } from "@traceroot/core/repair-attempts";
 import { Role } from "@traceroot/core";
 import {
@@ -60,10 +63,11 @@ const params = { params: Promise.resolve({ projectId: "proj-1" }) };
 const cancelParams = (attemptId = "att_1") => ({
   params: Promise.resolve({ projectId: "proj-1", attemptId }),
 });
+/** A string is sent as written, so a test controls how its numbers are spelled. */
 const post = (body: unknown) =>
   new Request("http://localhost/api/projects/proj-1/repair-attempts", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
     headers: { "content-type": "application/json" },
   }) as never;
 
@@ -75,6 +79,17 @@ function member(role: string, workspaceId = "ws-1") {
 }
 
 const ATTEMPT = { id: "att_1", projectId: "proj-1", state: "pending" };
+/** The stored attempt a first `startBody()` created. */
+const STORED = {
+  ...ATTEMPT,
+  sessionId: null,
+  inputVersion: 1,
+  input: repairInputFromCheck({
+    source: startBody().source,
+    check: readyCheck(),
+    originalCase: ORIGINAL_CASE,
+  }),
+};
 
 beforeEach(() => {
   vi.unstubAllEnvs();
@@ -91,6 +106,7 @@ beforeEach(() => {
   repair.createRepairAttempt
     .mockReset()
     .mockResolvedValue({ ok: true, created: true, attempt: ATTEMPT });
+  repair.findRepairAttemptByKey.mockReset().mockResolvedValue(null);
   repair.writeRepairEvidence.mockReset().mockResolvedValue({ created: true });
   repair.requestRepairAttemptCancel.mockReset().mockResolvedValue({ ok: true, state: "blocked" });
 });
@@ -188,10 +204,19 @@ describe("prepare", () => {
   });
 
   it("is unavailable, not a fallback, when the agent cannot do repairs", async () => {
-    start.checkStartWithAgent.mockResolvedValue({ kind: "unavailable", detail: "old agent" });
+    start.checkStartWithAgent.mockResolvedValue({
+      kind: "unavailable",
+      reason: "agent_unsupported",
+      detail: "old agent",
+    });
     const res = await PREPARE(post(prepareBody()), params);
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ status: "unavailable", reason: "agent_unsupported" });
+    const outage = { kind: "unavailable", reason: "agent_unavailable", detail: "unreachable" };
+    start.checkStartWithAgent.mockResolvedValue(outage);
+    const later = await PREPARE(post(prepareBody()), params);
+    expect(later.status).toBe(503);
+    expect(await later.json()).toMatchObject({ reason: "agent_unavailable" });
   });
 
   it("refuses an invalid case and a missing finding", async () => {
@@ -263,7 +288,38 @@ describe("start", () => {
     expect(repair.createRepairAttempt).not.toHaveBeenCalled();
   });
 
-  it("returns the same attempt for a repeated start, writing the same case again", async () => {
+  it("answers a repeated start from its stored attempt, without checking again", async () => {
+    repair.findRepairAttemptByKey.mockResolvedValue(STORED);
+    // What the first start passed may have changed since: the trace, the check, the agent.
+    start.checkRepairSource.mockResolvedValue({ ok: false, status: 404, error: "Trace not found" });
+    start.checkStartWithAgent.mockResolvedValue({ kind: "unavailable", detail: "down" });
+    const res = await START(post(startBody()), params);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ created: false, attempt: { attemptId: "att_1" } });
+    expect(repair.findRepairAttemptByKey).toHaveBeenCalledWith(core.prisma, {
+      projectId: "proj-1",
+      initiatorUserId: "user-1",
+      idempotencyKey: "start-1",
+    });
+    // The same case again: it completes a start whose case was not stored.
+    expect(repair.writeRepairEvidence).toHaveBeenCalledTimes(1);
+    expect(start.checkRepairSource).not.toHaveBeenCalled();
+    expect(start.checkStartWithAgent).not.toHaveBeenCalled();
+    expect(repair.createRepairAttempt).not.toHaveBeenCalled();
+  });
+
+  it("refuses a key its member already used for a different start", async () => {
+    repair.findRepairAttemptByKey.mockResolvedValue(STORED);
+    const other = { ...startBody(), originalCase: { ...ORIGINAL_CASE, input: "another" } };
+    const res = await START(post(other), params);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "This idempotency key was used for a different start",
+    });
+    expect(repair.writeRepairEvidence).not.toHaveBeenCalled();
+  });
+
+  it("returns the attempt a concurrent start with the same key created first", async () => {
     repair.createRepairAttempt.mockResolvedValue({ ok: true, created: false, attempt: ATTEMPT });
     const res = await START(post(startBody()), params);
     expect(res.status).toBe(202);
@@ -296,7 +352,11 @@ describe("start", () => {
   });
 
   it("is unavailable, not a fallback, when the agent cannot do repairs", async () => {
-    start.checkStartWithAgent.mockResolvedValue({ kind: "unavailable", detail: "old agent" });
+    start.checkStartWithAgent.mockResolvedValue({
+      kind: "unavailable",
+      reason: "agent_unsupported",
+      detail: "old agent",
+    });
     const res = await START(post(startBody()), params);
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ status: "unavailable", reason: "agent_unsupported" });
@@ -313,11 +373,7 @@ describe("start", () => {
   it.each(["blocked", "expired", "interrupted", "not_reproduced"])(
     "answers a repeated start whose attempt is %s with its state, and a new start to make",
     async (state) => {
-      repair.createRepairAttempt.mockResolvedValue({
-        ok: true,
-        created: false,
-        attempt: { ...ATTEMPT, state },
-      });
+      repair.findRepairAttemptByKey.mockResolvedValue({ ...STORED, state });
       const res = await START(post(startBody()), params);
       expect(res.status).toBe(409);
       const body = await res.json();
@@ -330,15 +386,21 @@ describe("start", () => {
     },
   );
 
-  it("answers an attempt that expired before its case was stored the same way", async () => {
-    repair.createRepairAttempt.mockResolvedValue({ ok: true, created: false, attempt: ATTEMPT });
-    repair.writeRepairEvidence.mockRejectedValue(
-      new RepairEvidenceError(410, "the attempt's evidence has expired"),
-    );
-    const res = await START(post(startBody()), params);
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ reason: "attempt_ended" });
-  });
+  it.each([
+    [410, "attempt_ended", /is expired; start a new attempt/],
+    [409, "original_case_conflict", /already holds a different original case/],
+  ])(
+    "says why a %i kept a repeated start's case from being stored",
+    async (status, reason, text) => {
+      repair.findRepairAttemptByKey.mockResolvedValue(STORED);
+      repair.writeRepairEvidence.mockRejectedValue(new RepairEvidenceError(status, "refused"));
+      const res = await START(post(startBody()), params);
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body).toMatchObject({ reason, attempt: { attemptId: "att_1" } });
+      expect(body.error).toMatch(text);
+    },
+  );
 });
 
 describe.each([
@@ -356,12 +418,42 @@ describe.each([
     expect(await res.json()).toMatchObject({ reason: "trace_expired" });
     expect(start.checkStartWithAgent).not.toHaveBeenCalled();
     expect(repair.createRepairAttempt).not.toHaveBeenCalled();
+    // Nor one that reaches its end before a reproduction could finish.
+    start.checkRepairSource.mockResolvedValue({
+      ok: true,
+      traceStartTime: new Date(
+        Date.now() - 7 * 24 * 60 * 60 * 1000 + REPAIR_START_MIN_RETENTION_MS - 60_000,
+      ),
+    });
+    expect(await (await call(body())).json()).toMatchObject({ reason: "trace_expired" });
+    expect(start.checkStartWithAgent).not.toHaveBeenCalled();
     // Within the retention, the start goes on.
     start.checkRepairSource.mockResolvedValue({
       ok: true,
       traceStartTime: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000),
     });
-    expect((await call(body())).status).not.toBe(410);
+    expect((await call(body())).status).toBeLessThan(300);
+  });
+
+  it("refuses a case number a JSON reader rounds, naming where it is", async () => {
+    const originalCase = { ...ORIGINAL_CASE, input: { user: { id: "ID" } } };
+    const sent = JSON.stringify({ ...body(), originalCase }).replace('"ID"', "9007199254740993");
+    const res = await call(sent);
+    expect(res.status).toBe(400);
+    expect((await res.json()).issues).toEqual([
+      expect.stringMatching(/^originalCase\.input\.user\.id: .* as a string$/),
+    ]);
+    expect(start.checkRepairSource).not.toHaveBeenCalled();
+  });
+
+  it("refuses case text the harness cannot read, naming where it is", async () => {
+    const originalCase = { ...ORIGINAL_CASE, input: { user: { name: "half \ud800" } } };
+    const res = await call({ ...body(), originalCase });
+    expect(res.status).toBe(400);
+    expect((await res.json()).issues).toEqual([
+      expect.stringMatching(/^originalCase\.input\.user\.name: .*unpaired surrogate$/),
+    ]);
+    expect(start.checkRepairSource).not.toHaveBeenCalled();
   });
 
   it("refuses a body over the size bound with 413", async () => {
