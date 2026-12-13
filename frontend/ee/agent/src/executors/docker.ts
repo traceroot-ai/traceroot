@@ -8,6 +8,8 @@ const execFileAsync = promisify(execFile);
 const DOCKER_IMAGE = "ubuntu:24.04";
 const WORKSPACE_DIR = "/workspace";
 const CONTAINER_NAME_PREFIX = "traceroot-sandbox-";
+/** Writes stdin to the file named by $1, creating its folder first. */
+const WRITE_FILE_SCRIPT = 'mkdir -p "$(dirname "$1")" && cat > "$1"';
 
 /** Marks a container as an agent sandbox. Set on every container we create. */
 export const SANDBOX_LABEL = "traceroot.sandbox";
@@ -160,9 +162,28 @@ export class DockerExecutor implements Executor {
 
   async writeFile(path: string, content: string): Promise<void> {
     if (!this.containerId) throw new Error("Container not initialized");
-    const dir = path.includes("/") ? path.substring(0, path.lastIndexOf("/")) : ".";
-    await this.exec(`mkdir -p ${shellEscape(dir)}`);
-    await this.exec(`printf '%s' ${shellEscape(content)} > ${shellEscape(path)}`);
+    // The content goes over stdin, not argv: Linux caps one argv string at 128 KiB
+    // (spawn E2BIG), which a real trace's spans.jsonl passes.
+    // The path travels as $1, never interpolated into the script.
+    const child = spawn(
+      "docker",
+      ["exec", "-i", this.containerId, "sh", "-c", WRITE_FILE_SCRIPT, "sh", path],
+      { stdio: ["pipe", "ignore", "pipe"] },
+    );
+    let stderr = "";
+    child.stderr?.on("data", (data: Buffer) => (stderr += data.toString()));
+    // A write the shell refuses can close stdin early; the exit code reports it.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(content);
+    const code = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => {
+        stderr = "timed out after 30s";
+        child.kill("SIGKILL");
+      }, 30_000);
+      child.on("close", (exitCode) => (clearTimeout(timer), resolve(exitCode)));
+      child.on("error", (err) => (clearTimeout(timer), (stderr = err.message), resolve(null)));
+    });
+    if (code !== 0) throw new Error(`Failed to write ${path}: ${stderr.trim()}`);
   }
 
   async readFile(path: string): Promise<string> {

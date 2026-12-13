@@ -129,7 +129,7 @@ describe("DockerExecutor.cloneRepo", () => {
 
   it("throws when git exits non-zero", async () => {
     const executor = await readyExecutor();
-    spawnMock.mockImplementation(() => {
+    spawnMock.mockImplementation((_cmd: string, args: string[]) => {
       const child = new EventEmitter() as EventEmitter & {
         stdout: EventEmitter;
         stderr: EventEmitter;
@@ -138,9 +138,11 @@ describe("DockerExecutor.cloneRepo", () => {
       child.stdout = new EventEmitter();
       child.stderr = new EventEmitter();
       child.kill = () => {};
+      // Only the clone fails: the askpass write and chmod before it succeed.
+      const isClone = args.at(-1)!.includes(" clone ");
       queueMicrotask(() => {
-        child.stdout.emit("data", Buffer.from("fatal: repository not found"));
-        child.emit("close", 1);
+        if (isClone) child.stdout.emit("data", Buffer.from("fatal: repository not found"));
+        child.emit("close", isClone ? 1 : 0);
       });
       return child;
     });
@@ -152,6 +154,66 @@ describe("DockerExecutor.cloneRepo", () => {
   it("reports native git support", async () => {
     const executor = await readyExecutor();
     expect(executor.hasNativeGit()).toBe(true);
+  });
+});
+
+/** A spawn() stub that exits with `code` and records what each child reads on stdin. */
+function stubSpawnWithStdin(code = 0, stderr = "") {
+  const stdin: string[] = [];
+  spawnMock.mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: Object.assign(new EventEmitter(), { end: (data: string) => stdin.push(data) }),
+      kill: () => {},
+    });
+    queueMicrotask(() => {
+      if (stderr) child.stderr.emit("data", Buffer.from(stderr));
+      child.emit("close", code);
+    });
+    return child;
+  });
+  return stdin;
+}
+
+describe("DockerExecutor.writeFile", () => {
+  // Past Linux's 128 KiB limit on one argv string, where spawn throws E2BIG.
+  const BIG = "x".repeat(200 * 1024);
+
+  it("sends the content over stdin, never on argv", async () => {
+    const executor = await readyExecutor();
+    const stdin = stubSpawnWithStdin();
+    await executor.writeFile("/workspace/traces/t/spans.jsonl", BIG);
+
+    const [, argv, options] = spawnMock.mock.calls[0] as [string, string[], { stdio: string[] }];
+    expect(argv).toEqual([
+      "exec",
+      "-i",
+      "container123",
+      "sh",
+      "-c",
+      'mkdir -p "$(dirname "$1")" && cat > "$1"',
+      "sh",
+      "/workspace/traces/t/spans.jsonl",
+    ]);
+    expect(options.stdio[0]).toBe("pipe");
+    expect(stdin).toEqual([BIG]);
+  });
+
+  it("throws instead of reporting success when the write fails", async () => {
+    const executor = await readyExecutor();
+    stubSpawnWithStdin(1, "cat: /workspace/x: No space left on device");
+    await expect(executor.writeFile("/workspace/x", "data")).rejects.toThrow(/No space left/);
+  });
+
+  it("passes the path as an argument, never inside the script", async () => {
+    const executor = await readyExecutor();
+    stubSpawnWithStdin();
+    const path = "/workspace/a'; touch /pwned #";
+    await executor.writeFile(path, "data");
+    const argv = spawnMock.mock.calls[0][1] as string[];
+    expect(argv.at(-1)).toBe(path);
+    expect(argv.at(-3)).not.toContain("pwned");
   });
 });
 
