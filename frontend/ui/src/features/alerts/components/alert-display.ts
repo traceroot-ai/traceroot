@@ -107,7 +107,7 @@ function notifyStateCondition(severity: string): string {
 /**
  * What the badge says about a notification that never reached Slack, and what
  * happens next. Both halves matter: the worker resends some non-deliveries on
- * the next evaluation (`isAwaitingRedelivery`) and never resends others, so
+ * the next evaluation (`redeliveryTargets`) and never resends others, so
  * the second sentence is picked by status and reason together, never by
  * status alone.
  *
