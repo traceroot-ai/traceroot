@@ -125,13 +125,16 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
     Cost is summed as before.
 
     A counted call that reported no usage takes its tokens from its nearest model-call
-    ancestor, provided that ancestor wraps this call and no other. Streaming often leaves
-    the client span without usage while the framework span around it has it; an ancestor
-    around several calls has a total for all of them, so it is never borrowed from.
+    ancestor, provided that ancestor reported usage and wraps this call and no other.
+    Streaming often leaves the client span without usage while the framework span around it
+    has it; an ancestor around several calls has a total for all of them, so it is never
+    borrowed from. Ingest estimates the tokens of most spans that reported none from their
+    text. Such an estimate is a call's own only when there is nothing to borrow, and is
+    never lent.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time)``. A trace with no model
-    call folds to all-zero, which the writer turns back into NULL.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details)``. A trace
+    with no model call folds to all-zero, which the writer turns back into NULL.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -147,6 +150,7 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
         total_tokens,
         span_start_time,
         span_end_time,
+        usage_details,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -155,6 +159,9 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            # Ingest fills this map whenever the span reported its tokens, and leaves it
+            # empty when it estimated them.
+            "reported": bool(usage_details),
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -268,15 +275,20 @@ def _own_ms(call: dict, within: list[dict]) -> int:
 
 
 def _has_usage(span: dict) -> bool:
+    """Whether the span has tokens, reported or estimated."""
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
+
+
+def _reported_usage(span: dict) -> bool:
+    return span["reported"] and _has_usage(span)
 
 
 def _call_usage(sid: str, spans: dict, ancestors: list[str], calls_under: dict) -> dict:
     """The span whose token counts stand for counted call ``sid``: the call itself if it
-    reported usage, else its nearest model-call ancestor when that ancestor wraps this call
-    and no other."""
+    reported usage, else its nearest model-call ancestor when that ancestor reported usage
+    and wraps this call and no other, else the call itself with what ingest estimated."""
     span = spans[sid]
-    if _has_usage(span):
+    if _reported_usage(span):
         return span
     for ancestor in ancestors:
         kind = spans[ancestor]["kind"] if ancestor in spans else None
@@ -284,7 +296,7 @@ def _call_usage(sid: str, spans: dict, ancestors: list[str], calls_under: dict) 
             break
         if kind in _MODEL_CALL_KINDS:
             # The nearest model-call ancestor decides; nothing above it is this call's alone.
-            return spans[ancestor]
+            return spans[ancestor] if _reported_usage(spans[ancestor]) else span
     return span
 
 
@@ -442,7 +454,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
