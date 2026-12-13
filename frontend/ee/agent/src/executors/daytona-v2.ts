@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Daytona } from "@daytona/sdk";
 import { NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
-import type { SandboxV2 as Sandbox } from "@daytona/sdk/v2";
+import type { SandboxV2 as Sandbox, ProcessResult } from "@daytona/sdk/v2";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
 
@@ -14,7 +14,7 @@ import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-com
  */
 let client: Daytona | null = null;
 function v2() {
-  client ??= new Daytona({ apiKey: process.env.DAYTONA_API_KEY });
+  client ??= new Daytona({ apiKey: process.env.DAYTONA_API_KEY, requestTimeoutSeconds: 10 });
   return client.v2;
 }
 
@@ -50,7 +50,24 @@ const LIFECYCLE = {
   onTimeout: "delete",
 } as const;
 
-const TOOLS = ["ca-certificates", "git", "jq", "curl"];
+const TOOLS = ["ca-certificates", "bash", "python3", "git", "jq", "curl"];
+const CLEANUP_SECONDS = 5;
+const DEFAULT_COMMAND_SECONDS = 300;
+type CommandResult = Pick<ProcessResult, "reason" | "exitCode" | "signal" | "stdout" | "stderr">;
+
+async function within<T>(work: Promise<T>, seconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Sandbox cleanup timed out")), seconds * 1000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Whether an error means the sandbox itself no longer exists: the lifecycle
@@ -67,6 +84,12 @@ function sandboxIsGone(error: unknown): boolean {
 export class DaytonaV2Executor implements Executor {
   private sandbox: Sandbox | null = null;
   private starting: Promise<void> | null = null;
+  private ready = false;
+  private destroyed = false;
+  private destroying: Promise<void> | null = null;
+  private api: ReturnType<typeof v2> | null = null;
+  private readonly lifetime = new AbortController();
+  private readonly deletions = new WeakMap<Sandbox, Promise<void>>();
 
   constructor(private readonly options: { sessionId?: string } = {}) {}
 
@@ -76,6 +99,8 @@ export class DaytonaV2Executor implements Executor {
    * each creating (and leaking) a sandbox.
    */
   init(): Promise<void> {
+    if (this.destroyed) return Promise.reject(new Error("Sandbox executor was destroyed"));
+    if (this.ready) return Promise.resolve();
     this.starting ??= this.start().finally(() => {
       this.starting = null;
     });
@@ -85,40 +110,54 @@ export class DaytonaV2Executor implements Executor {
   private async start(): Promise<void> {
     console.log(`[DaytonaV2Executor] Creating sandbox from ${IMAGE}...`);
 
-    const sandbox = await v2().create(IMAGE, {
+    this.api = v2();
+    const sandbox = await this.api.create(IMAGE, {
       labels: {
         "traceroot.session": "true",
         ...(this.options.sessionId ? { "traceroot.session_id": this.options.sessionId } : {}),
       },
       resources: RESOURCES,
       lifecyclePolicy: LIFECYCLE,
+      waitSeconds: 60,
+      createTimeoutSeconds: 60,
     });
-    // create() returns rather than throws when the sandbox has not started in time.
-    if (sandbox.state !== "started") {
-      await v2()
-        .delete(sandbox)
-        .catch(() => {});
-      throw new Error(`Daytona sandbox ${sandbox.id} did not start (state ${sandbox.state})`);
+    try {
+      this.assertAlive();
+      // create() returns rather than throws when the sandbox has not started in time.
+      if (sandbox.state !== "started") {
+        throw new Error(`Daytona sandbox ${sandbox.id} did not start (state ${sandbox.state})`);
+      }
+      // Teardown can now find the handle, but tools must still join starting.
+      this.sandbox = sandbox;
+      await this.setup(sandbox, "mkdir -p /workspace/repos /workspace/traces /workspace/notes", 30);
+      this.assertAlive();
+      await this.setup(
+        sandbox,
+        `command -v bash python3 git jq curl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt || ` +
+          `(apt-get update -qq && apt-get install -y -qq ${TOOLS.join(" ")} > /dev/null)`,
+        300,
+      );
+      this.assertAlive();
+      this.ready = true;
+      console.log(`[DaytonaV2Executor] Sandbox ${sandbox.id} ready`);
+    } finally {
+      if (!this.ready) {
+        if (this.sandbox === sandbox) this.sandbox = null;
+        await this.deleteSandbox(sandbox);
+      }
     }
-    this.sandbox = sandbox;
+  }
 
-    await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
-    // Installs only if the platform image ever drops one of the tools.
-    await this.setup(
-      `command -v git jq curl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt || ` +
-        `(apt-get update -qq && apt-get install -y -qq ${TOOLS.join(" ")} > /dev/null)`,
-    );
-
-    console.log(`[DaytonaV2Executor] Sandbox ${sandbox.id} ready`);
+  private assertAlive(): void {
+    if (this.destroyed) throw new Error("Sandbox executor was destroyed");
   }
 
   // A failed step deletes the sandbox, so the next tool call runs init() again.
-  private async setup(command: string): Promise<void> {
+  private async setup(sandbox: Sandbox, command: string, timeout: number): Promise<void> {
     try {
-      const { code, stdout, stderr } = await this.exec(command);
+      const { code, stdout, stderr } = await this.execIn(sandbox, command, { timeout });
       if (code !== 0) throw new Error(`exit ${code}: ${stderr || stdout}`);
     } catch (err) {
-      await this.destroy();
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(`Sandbox setup failed at "${command}": ${msg}`, { cause: err });
     }
@@ -130,13 +169,16 @@ export class DaytonaV2Executor implements Executor {
    * files the session had written are gone with it.
    */
   private async call<T>(fn: (sandbox: Sandbox) => Promise<T>): Promise<T> {
+    if (this.starting) await this.starting;
+    this.assertAlive();
     const sandbox = this.sandbox;
-    if (!sandbox) throw new Error("Sandbox not initialized");
+    if (!this.ready || !sandbox) throw new Error("Sandbox not initialized");
     try {
       return await fn(sandbox);
     } catch (error) {
       if (!sandboxIsGone(error) || this.sandbox !== sandbox) throw error;
       this.sandbox = null;
+      this.ready = false;
       console.log(
         `[DaytonaV2Executor] Sandbox ${sandbox.id} is gone; the next call creates a new one`,
       );
@@ -157,42 +199,104 @@ export class DaytonaV2Executor implements Executor {
     command: string,
     options?: ExecOptions,
   ): Promise<ExecResult> {
-    // An aborted call returns at once but leaves the process running, so
-    // abort kills it by tag.
+    const signal = options?.signal
+      ? AbortSignal.any([options.signal, this.lifetime.signal])
+      : this.lifetime.signal;
+    signal.throwIfAborted();
+    const timeout = options?.timeout ?? DEFAULT_COMMAND_SECONDS;
+    // Keep the one-request fast path for setup and ordinary calls. Teardown
+    // aborts its wait and deletes the entire sandbox. Cancellable tool calls
+    // need a process handle before they can safely cancel the client wait.
+    const result = options?.signal
+      ? await this.runCancellable(sandbox, command, signal, timeout, options.env)
+      : await sandbox.exec(command, {
+          env: options?.env,
+          shell: "bash",
+          executionTimeoutSeconds: timeout,
+          timeoutSeconds: timeout > 0 ? timeout + 5 : undefined,
+          signal,
+        });
+    if (result.reason === "timed_out") {
+      return {
+        stdout: result.stdout,
+        stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command timed out after ${timeout}s`,
+        code: 124,
+      };
+    }
+    if (result.exitCode === undefined) {
+      // Killed by a signal (an out-of-memory kill, for example) or lost.
+      const why = result.signal ? `killed by signal ${result.signal}` : `ended (${result.reason})`;
+      return {
+        stdout: result.stdout,
+        stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command ${why}`,
+        code: 137,
+      };
+    }
+    return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
+  }
+
+  private async runCancellable(
+    sandbox: Sandbox,
+    command: string,
+    signal: AbortSignal,
+    timeout: number,
+    env?: Record<string, string>,
+  ): Promise<CommandResult> {
     const tag = `exec-${randomUUID()}`;
-    const onAbort = () => {
-      void sandbox.process.killAll({ tag, timeoutSeconds: 5 }).catch(() => {});
-    };
-    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    let stopping: Promise<readonly string[]> | undefined;
+    const stop = () =>
+      (stopping ??= within(
+        sandbox.process.killAll({ tag, timeoutSeconds: CLEANUP_SECONDS }),
+        CLEANUP_SECONDS,
+      ));
     try {
-      const result = await sandbox.exec(command, {
+      // Do not abort submission: a cancelled HTTP request may still start a
+      // process after an early tag kill found nothing. Wait for its handle,
+      // within the client's request bound, then inspect cancellation.
+      const process = await sandbox.process.start(command, {
         tag,
-        env: options?.env,
-        // Server-side: the sandbox kills the process tree when it expires.
-        executionTimeoutSeconds: options?.timeout,
-        signal: options?.signal,
+        env,
+        shell: "bash",
+        executionTimeoutSeconds: timeout,
       });
-      if (result.reason === "timed_out") {
-        return {
-          stdout: result.stdout,
-          stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command timed out after ${options?.timeout}s`,
-          code: 124,
-        };
+      signal.throwIfAborted();
+      const result = await process.wait({
+        signal,
+        timeoutSeconds: timeout > 0 ? timeout + 5 : undefined,
+      });
+      if (result.reason === "timed_out") await stop();
+      let stdout = "";
+      let stderr = "";
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await process.logs({ cursor, signal });
+        for (const frame of page.items) {
+          if (frame.channel === "stderr") stderr += frame.data;
+          else if (frame.channel === "stdout" || frame.channel === "pty") stdout += frame.data;
+        }
+        if (page.eof) return { ...result, stdout, stderr };
+        if (!page.nextCursor || page.nextCursor === cursor || page.items.length === 0) {
+          throw new Error("Sandbox command output was incomplete");
+        }
+        cursor = page.nextCursor;
       }
-      if (result.exitCode === undefined) {
-        // Killed by a signal (an out-of-memory kill, for example) or lost.
-        const why = result.signal
-          ? `killed by signal ${result.signal}`
-          : `ended (${result.reason})`;
-        return {
-          stdout: result.stdout,
-          stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command ${why}`,
-          code: 137,
-        };
+    } catch (error) {
+      try {
+        await stop();
+      } catch (cleanupError) {
+        // Do not let another tool mutate the same files while cancellation is
+        // unconfirmed. Discard the sandbox and tell the caller to rehydrate.
+        if (this.sandbox === sandbox) {
+          this.ready = false;
+          this.sandbox = null;
+        }
+        await this.deleteSandbox(sandbox);
+        throw new Error(
+          "Command cleanup was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
+          { cause: cleanupError },
+        );
       }
-      return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
-    } finally {
-      options?.signal?.removeEventListener("abort", onAbort);
+      throw error;
     }
   }
 
@@ -209,23 +313,53 @@ export class DaytonaV2Executor implements Executor {
   }
 
   isReady(): boolean {
-    return this.sandbox !== null;
+    return this.ready && !this.destroyed;
   }
 
   hasNativeGit(): boolean {
     return true;
   }
 
-  async destroy(): Promise<void> {
+  destroy(): Promise<void> {
+    if (this.destroying) return this.destroying;
+    this.destroyed = true;
+    this.ready = false;
+    this.lifetime.abort(new Error("Sandbox executor was destroyed"));
     const sandbox = this.sandbox;
-    if (!sandbox) return;
     this.sandbox = null;
+    this.destroying = within(
+      Promise.all([
+        sandbox ? this.deleteSandbox(sandbox) : Promise.resolve(),
+        this.starting?.catch(() => {}),
+      ]),
+      CLEANUP_SECONDS * 2,
+    ).then(
+      () => {},
+      () => {
+        console.warn(
+          "[DaytonaV2Executor] Startup did not settle during teardown; late creation will be deleted",
+        );
+      },
+    );
+    return this.destroying;
+  }
+
+  private deleteSandbox(sandbox: Sandbox): Promise<void> {
+    const existing = this.deletions.get(sandbox);
+    if (existing) return existing;
     console.log(`[DaytonaV2Executor] Deleting sandbox ${sandbox.id}`);
-    try {
-      await v2().delete(sandbox);
-    } catch {
-      // The lifecycle policy deletes it anyway once it is idle.
-    }
+    // Keep the captured API: a late create must never reopen the shared client
+    // after agent shutdown has closed it.
+    const deletion = within(
+      this.api!.delete(sandbox, { timeoutSeconds: CLEANUP_SECONDS }),
+      CLEANUP_SECONDS,
+    ).catch(() => {
+      console.warn(
+        `[DaytonaV2Executor] Delete was not confirmed for ${sandbox.id}; lifecycle expiry remains active`,
+      );
+    });
+    this.deletions.set(sandbox, deletion);
+    return deletion;
   }
 
   // Shared with DockerExecutor and SmolExecutor: caller-supplied values reach

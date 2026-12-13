@@ -1,10 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockSandbox = {
   id: "sbx_test",
   state: "started" as string,
   exec: vi.fn(),
-  process: { killAll: vi.fn() },
+  process: { killAll: vi.fn(), start: vi.fn() },
   fs: { writeText: vi.fn(), readText: vi.fn() },
 };
 
@@ -26,8 +26,21 @@ import { FileNotFoundError, NotFoundError, SandboxTerminalStateError } from "@da
 import { DaytonaV2Executor, closeDaytonaV2Client } from "../daytona-v2.js";
 import { DaytonaExecutor } from "../daytona.js";
 import { createExecutor, daytonaApiVersion } from "../index.js";
+import { SandboxRegistry } from "../registry.js";
+import {
+  fenceExecutorToSession,
+  markSessionDeleted,
+  clearSessionDeleted,
+} from "../deleted-session-fence.js";
 
 const ok = (stdout = "") => ({ reason: "exited", exitCode: 0, stdout, stderr: "" });
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
 
 describe("DaytonaV2Executor", () => {
   beforeEach(async () => {
@@ -38,6 +51,10 @@ describe("DaytonaV2Executor", () => {
     mockV2.delete.mockResolvedValue(undefined);
     mockSandbox.exec.mockResolvedValue(ok());
     mockSandbox.process.killAll.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe("init()", () => {
@@ -64,19 +81,51 @@ describe("DaytonaV2Executor", () => {
       expect(mockV2.create).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps staggered tools waiting until setup is complete", async () => {
+      const setup = deferred<ReturnType<typeof ok>>();
+      mockSandbox.exec.mockReturnValueOnce(setup.promise);
+      const executor = new DaytonaV2Executor();
+      const first = executor.init();
+      await vi.waitFor(() => expect(mockSandbox.exec).toHaveBeenCalledTimes(1));
+      expect(executor.isReady()).toBe(false);
+      const second = (async () => {
+        if (!executor.isReady()) await executor.init();
+        await executor.exec("second-tool");
+      })();
+      await Promise.resolve();
+      expect(mockSandbox.exec).toHaveBeenCalledTimes(1);
+      setup.resolve(ok());
+      await Promise.all([first, second]);
+      expect(mockV2.create).toHaveBeenCalledTimes(1);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("does not create another sandbox when already ready", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      await executor.init();
+      expect(mockV2.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds both setup commands", async () => {
+      await new DaytonaV2Executor().init();
+      expect(mockSandbox.exec.mock.calls[0][1].executionTimeoutSeconds).toBe(30);
+      expect(mockSandbox.exec.mock.calls[1][1].executionTimeoutSeconds).toBe(300);
+    });
+
     it("installs packages only when the image lacks them", async () => {
       await new DaytonaV2Executor().init();
       const commands = mockSandbox.exec.mock.calls.map((c) => c[0] as string);
       const check = commands.find((c) => c.includes("apt-get"));
       // The install sits behind a presence check, never on its own.
-      expect(check).toMatch(/^command -v git jq curl .*\|\| \(apt-get/);
+      expect(check).toMatch(/^command -v bash python3 git jq curl .*\|\| \(apt-get/);
     });
 
     it("deletes and throws when the sandbox did not start", async () => {
       mockSandbox.state = "starting";
       const executor = new DaytonaV2Executor();
       await expect(executor.init()).rejects.toThrow(/did not start/);
-      expect(mockV2.delete).toHaveBeenCalledWith(mockSandbox);
+      expect(mockV2.delete).toHaveBeenCalledWith(mockSandbox, { timeoutSeconds: 5 });
       expect(executor.isReady()).toBe(false);
     });
 
@@ -99,6 +148,15 @@ describe("DaytonaV2Executor", () => {
       await expect(executor.init()).rejects.toThrow(/Sandbox setup failed.*socket hang up/);
       expect(mockV2.delete).toHaveBeenCalledTimes(1);
       expect(executor.isReady()).toBe(false);
+    });
+
+    it("allows a fresh initialization after setup fails", async () => {
+      mockSandbox.exec.mockRejectedValueOnce(new Error("setup refused"));
+      const executor = new DaytonaV2Executor();
+      await expect(executor.init()).rejects.toThrow(/setup failed/);
+      await executor.init();
+      expect(mockV2.create).toHaveBeenCalledTimes(2);
+      expect(executor.isReady()).toBe(true);
     });
 
     it("shares one client across executors", async () => {
@@ -127,7 +185,7 @@ describe("DaytonaV2Executor", () => {
         expect.objectContaining({
           env: { TOKEN: "t" },
           executionTimeoutSeconds: 30,
-          tag: expect.stringMatching(/^exec-/),
+          shell: "bash",
         }),
       );
     });
@@ -168,19 +226,117 @@ describe("DaytonaV2Executor", () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
       const controller = new AbortController();
-      mockSandbox.exec.mockImplementationOnce((_cmd: string, opts: { signal: AbortSignal }) => {
-        controller.abort();
-        return Promise.reject(
-          Object.assign(new Error("cancelled"), { aborted: opts.signal.aborted }),
-        );
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn(async () => {
+          controller.abort();
+          controller.signal.throwIfAborted();
+        }),
       });
 
       await expect(executor.exec("sleep 99", { signal: controller.signal })).rejects.toThrow(
-        "cancelled",
+        /abort/i,
       );
 
-      const tag = mockSandbox.exec.mock.lastCall![1].tag;
+      const tag = mockSandbox.process.start.mock.lastCall![1].tag;
       expect(mockSandbox.process.killAll).toHaveBeenCalledWith({ tag, timeoutSeconds: 5 });
+    });
+
+    it("does not submit a command whose signal was already aborted", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const controller = new AbortController();
+      controller.abort(new Error("cancelled before submit"));
+      await expect(executor.exec("sleep 99", { signal: controller.signal })).rejects.toThrow(
+        "cancelled before submit",
+      );
+      expect(mockSandbox.process.start).not.toHaveBeenCalled();
+    });
+
+    it("kills a process accepted after cancellation during submission", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const submitted = deferred<{ wait: ReturnType<typeof vi.fn> }>();
+      mockSandbox.process.start.mockReturnValueOnce(submitted.promise);
+      const controller = new AbortController();
+      const call = executor.exec("sleep 99", { signal: controller.signal });
+      const rejected = expect(call).rejects.toThrow("cancelled during submit");
+      await vi.waitFor(() => expect(mockSandbox.process.start).toHaveBeenCalledTimes(1));
+      controller.abort(new Error("cancelled during submit"));
+      expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      const wait = vi.fn();
+      submitted.resolve({ wait });
+      await rejected;
+      expect(wait).not.toHaveBeenCalled();
+      expect(mockSandbox.process.killAll).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps output channels across paginated logs for cancellable commands", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const logs = vi
+        .fn()
+        .mockResolvedValueOnce({
+          items: [{ channel: "stdout", data: "out" }],
+          nextCursor: "next",
+          eof: false,
+        })
+        .mockResolvedValueOnce({ items: [{ channel: "stderr", data: "err" }], eof: true });
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 7 }),
+        logs,
+      });
+      const result = await executor.exec("cmd", {
+        signal: new AbortController().signal,
+        timeout: 30,
+        env: { TOKEN: "dummy" },
+      });
+      expect(result).toEqual({ stdout: "out", stderr: "err", code: 7 });
+      expect(mockSandbox.process.start).toHaveBeenLastCalledWith(
+        "cmd",
+        expect.objectContaining({
+          shell: "bash",
+          executionTimeoutSeconds: 30,
+          env: { TOKEN: "dummy" },
+        }),
+      );
+      expect(logs).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "next" }));
+      expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+    });
+
+    it("discards the sandbox when cancellation cleanup fails", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockRejectedValue(new Error("cancelled")),
+      });
+      mockSandbox.process.killAll.mockRejectedValueOnce(new Error("kill refused"));
+      await expect(
+        executor.exec("sleep 99", { signal: new AbortController().signal }),
+      ).rejects.toThrow(/cleanup was not confirmed/);
+      expect(executor.isReady()).toBe(false);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops a timed-out cancellable process before reading its partial output", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const logs = vi.fn(async () => {
+        expect(mockSandbox.process.killAll).toHaveBeenCalledTimes(1);
+        return { items: [{ channel: "stdout", data: "partial" }], eof: true };
+      });
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockResolvedValue({ reason: "timed_out" }),
+        logs,
+      });
+      const result = await executor.exec("sleep 99", {
+        timeout: 2,
+        signal: new AbortController().signal,
+      });
+      expect(result).toEqual({
+        stdout: "partial",
+        stderr: "Command timed out after 2s",
+        code: 124,
+      });
     });
 
     it("throws before init", async () => {
@@ -291,6 +447,85 @@ describe("DaytonaV2Executor", () => {
   });
 
   describe("destroy()", () => {
+    it("works through the actual session registry and deletion fence", async () => {
+      const created = deferred<typeof mockSandbox>();
+      mockV2.create.mockReturnValueOnce(created.promise);
+      const bare = new DaytonaV2Executor();
+      const registry = new SandboxRegistry({
+        create: () => fenceExecutorToSession(bare, "pending-create"),
+        idleTtlMs: 1,
+      });
+      const init = registry.acquire("pending-create").init();
+      const rejected = expect(init).rejects.toThrow(/destroyed/);
+      markSessionDeleted("pending-create");
+      try {
+        const release = registry.release("pending-create");
+        created.resolve(mockSandbox);
+        await Promise.all([rejected, release]);
+        expect(registry.size).toBe(0);
+        expect(bare.isReady()).toBe(false);
+        expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      } finally {
+        clearSessionDeleted("pending-create");
+      }
+    });
+
+    it("bounds a delete that never responds", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      vi.useFakeTimers();
+      mockV2.delete.mockReturnValueOnce(new Promise(() => {}));
+      const destroy = executor.destroy();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await destroy;
+      expect(executor.isReady()).toBe(false);
+    });
+
+    it("cleans late creation even after the teardown wait expires", async () => {
+      vi.useFakeTimers();
+      const created = deferred<typeof mockSandbox>();
+      mockV2.create.mockReturnValueOnce(created.promise);
+      const executor = new DaytonaV2Executor();
+      const init = executor.init();
+      const rejected = expect(init).rejects.toThrow(/destroyed/);
+      const destroy = executor.destroy();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await destroy;
+      created.resolve(mockSandbox);
+      await rejected;
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      expect(executor.isReady()).toBe(false);
+    });
+
+    it("reclaims a sandbox created after teardown starts", async () => {
+      const created = deferred<typeof mockSandbox>();
+      mockV2.create.mockReturnValueOnce(created.promise);
+      const executor = new DaytonaV2Executor();
+      const init = executor.init();
+      const rejected = expect(init).rejects.toThrow(/destroyed/);
+      const destroy = executor.destroy();
+      created.resolve(mockSandbox);
+      await Promise.all([rejected, destroy]);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      expect(mockSandbox.exec).not.toHaveBeenCalled();
+      expect(executor.isReady()).toBe(false);
+      await expect(executor.init()).rejects.toThrow(/destroyed/);
+    });
+
+    it("never publishes readiness after teardown during setup", async () => {
+      const setup = deferred<ReturnType<typeof ok>>();
+      mockSandbox.exec.mockReturnValueOnce(setup.promise);
+      const executor = new DaytonaV2Executor();
+      const init = executor.init();
+      const rejected = expect(init).rejects.toThrow(/destroyed|setup failed/);
+      await vi.waitFor(() => expect(mockSandbox.exec).toHaveBeenCalledTimes(1));
+      const destroy = executor.destroy();
+      setup.resolve(ok());
+      await Promise.all([rejected, destroy]);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      expect(executor.isReady()).toBe(false);
+    });
+
     it("deletes the sandbox once and tolerates a failing delete", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
