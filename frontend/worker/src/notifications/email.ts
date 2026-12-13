@@ -1,4 +1,5 @@
-import nodemailer from "nodemailer";
+import { createTransport, sendEmail, SMTP_FROM } from "@traceroot/core/smtp";
+export { sendEmail };
 import {
   detectorFindingsUrl,
   DIGEST_SUMMARY_RENDER_CAP,
@@ -6,10 +7,14 @@ import {
   traceUrl,
   type DigestEntry,
 } from "@traceroot/slack";
-import { EMAIL_COLORS as C, escapeHtml, renderEmailCard, type UsageMeter } from "@traceroot/core";
+import {
+  EMAIL_COLORS as C,
+  emailHeaderLines,
+  escapeHtml,
+  renderEmailCard,
+  type UsageMeter,
+} from "@traceroot/core";
 
-const SMTP_URL = process.env.TRACEROOT_SMTP_URL;
-const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 // Mirror the Slack digest's overflow behavior (its 50-block ceiling caps it at
@@ -18,41 +23,6 @@ const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 // messages over ~102 KB. An overflow row names how many were omitted, and the
 // View-findings button leads to the full list.
 const MAX_DIGEST_ROWS = 45;
-
-/**
- * Send one email through the configured SMTP transport. Returns false when no
- * transport is configured (self-hosted without SMTP), so the caller can log it.
- */
-export async function sendEmail(params: {
-  to: string[];
-  subject: string;
-  text: string;
-  html: string;
-}): Promise<boolean> {
-  const transport = createTransport();
-  if (!transport || params.to.length === 0) return false;
-  await transport.sendMail({ from: SMTP_FROM, ...params, to: params.to.join(", ") });
-  return true;
-}
-
-function createTransport() {
-  if (!SMTP_URL) return null;
-  const url = new URL(SMTP_URL);
-  // smtps:// means implicit TLS (default port 465); smtp:// means plaintext /
-  // STARTTLS (default 587). An explicit port always wins, and port 465
-  // implies implicit TLS regardless of scheme.
-  const secureScheme = url.protocol === "smtps:";
-  const port = parseInt(url.port) || (secureScheme ? 465 : 587);
-  return nodemailer.createTransport({
-    host: url.hostname,
-    port,
-    secure: secureScheme || port === 465,
-    auth: {
-      user: decodeURIComponent(url.username),
-      pass: decodeURIComponent(url.password),
-    },
-  });
-}
 
 /**
  * Send a windowed digest email summarizing all findings in a time window:
@@ -141,6 +111,11 @@ export async function sendDigestAlertEmail(params: {
 
   const safeProjectName = escapeHtml(projectName);
   const html = renderEmailCard({
+    header: emailHeaderLines.detector(
+      total,
+      entries.length,
+      windowEnd.getTime() - windowStart.getTime(),
+    ),
     title: "New detector findings",
     bodyHtml: `
       <!-- Body -->
@@ -185,13 +160,13 @@ ${htmlRows}
       </tr>`,
     buttonLabel: "View findings",
     buttonUrl: `${APP_BASE_URL}/projects/${projectId}/detectors`,
-    footerText: `You are receiving this because detector email alerts are enabled for the ${safeProjectName} project on TraceRoot.`,
+    footerText: `You are receiving this because detector email alerts are enabled for the ${safeProjectName} project on traceroot.`,
   });
 
   await transport.sendMail({
     from: SMTP_FROM,
     to: params.to.join(", "),
-    subject: `[TraceRoot Alert] ${total} ${noun} — ${projectName}`,
+    subject: `[traceroot Alert] ${total} ${noun} — ${projectName}`,
     text: textParts.join("\n"),
     html,
   });
@@ -254,8 +229,8 @@ export async function sendUsageQuotaEmail(params: {
 
   const subject =
     kind === "warning"
-      ? `[TraceRoot] ${workspaceName}: approaching your free plan ${copy.label} limit`
-      : `[TraceRoot] ${workspaceName}: free plan ${copy.label} limit reached`;
+      ? `[traceroot] ${workspaceName}: approaching your free plan ${copy.label} limit`
+      : `[traceroot] ${workspaceName}: free plan ${copy.label} limit reached`;
   const cta =
     kind === "warning"
       ? "Upgrade your plan to avoid interruption once the limit is reached."
@@ -278,6 +253,7 @@ export async function sendUsageQuotaEmail(params: {
 
   const html = buildUsageQuotaHtml({
     kind,
+    meter,
     workspaceName,
     meterLabel: copy.label,
     consequence,
@@ -317,6 +293,7 @@ export async function sendUsageQuotaEmail(params: {
 
 function buildUsageQuotaHtml(params: {
   kind: "warning" | "blocked";
+  meter: UsageMeter;
   workspaceName: string;
   meterLabel: string;
   consequence: string;
@@ -329,6 +306,7 @@ function buildUsageQuotaHtml(params: {
 }): string {
   const {
     kind,
+    meter,
     workspaceName,
     meterLabel,
     consequence,
@@ -343,6 +321,7 @@ function buildUsageQuotaHtml(params: {
 
   const title = kind === "warning" ? "Approaching your free plan limit" : "Free plan limit reached";
   return renderEmailCard({
+    header: emailHeaderLines.usage(kind, meter, pctStr),
     title,
     bodyHtml: `
       <!-- Body -->
@@ -384,6 +363,6 @@ function buildUsageQuotaHtml(params: {
       </tr>`,
     buttonLabel: "Manage your plan",
     buttonUrl: billingUrl,
-    footerText: `You are receiving this because you are an admin of the ${safeWorkspaceName} workspace on TraceRoot.`,
+    footerText: `You are receiving this because you are an admin of the ${safeWorkspaceName} workspace on traceroot.`,
   });
 }

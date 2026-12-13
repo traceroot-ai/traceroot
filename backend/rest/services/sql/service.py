@@ -36,7 +36,8 @@ from __future__ import annotations
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
@@ -71,7 +72,6 @@ class SqlResult:
     row_count: int
     truncated: bool
     elapsed_ms: int
-    statistics: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -345,8 +345,12 @@ class SqlQueryService:
         *,
         parameters: dict[str, Any] | None = None,
         max_rows: int | None = None,
+        retention_floor: datetime | None = None,
     ) -> SqlResult:
         """Validate, scope, execute and shape one query.
+
+        ``retention_floor`` is the earliest instant the query may read: the plan's
+        retention cutoff, as naive UTC. None means the plan has no cutoff.
 
         Raises ``SqlValidationError`` before touching the database if the query
         violates the read-only contract, and ``SqlExecutionError`` if the
@@ -356,7 +360,9 @@ class SqlQueryService:
         caller_params = _scrubbed(parameters)
 
         # Layers 1 to 3. Raises SqlValidationError, which the caller maps to 400.
-        scoped_sql, bind_params = scope_and_render(query, project_id)
+        scoped_sql, bind_params = scope_and_render(
+            query, project_id, retention_floor=retention_floor
+        )
 
         # The scope bind goes on last and wins outright. The scrub above already
         # refuses these names, so the ordering is the second of two independent
@@ -409,19 +415,4 @@ class SqlQueryService:
             row_count=len(rows),
             truncated=truncated,
             elapsed_ms=elapsed_ms,
-            statistics=_statistics(result),
         )
-
-
-def _statistics(result: Any) -> dict[str, Any]:
-    """Best-effort read counters, which the driver does not always populate."""
-    summary = getattr(result, "summary", None) or {}
-    stats: dict[str, Any] = {}
-    for key, out in (("read_rows", "rows_read"), ("read_bytes", "bytes_read")):
-        value = summary.get(key)
-        if value is not None:
-            try:
-                stats[out] = int(value)
-            except (TypeError, ValueError):
-                continue
-    return stats

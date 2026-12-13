@@ -9,6 +9,7 @@ import {
   CreditCard,
   Key,
   ArrowLeftRight,
+  Plug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
@@ -26,7 +27,8 @@ export type WorkspaceSettingsTab =
   | "model-providers"
   | "integrations"
   | "billing";
-export type ProjectSettingsTab = "general" | "accessKeys" | "detectors";
+export type ProjectSettingsTab = "general" | "accessKeys" | "detectors" | "labels";
+export type AccountSettingsTab = "sessions" | "connections";
 
 export const WORKSPACE_SETTINGS_TABS: SettingsTab<WorkspaceSettingsTab>[] = [
   { id: "general", label: "General", icon: SlidersHorizontal, href: "general" },
@@ -46,12 +48,14 @@ export const PROJECT_SETTINGS_TABS: SettingsTab<ProjectSettingsTab>[] = [
   { id: "general", label: "General", icon: SlidersHorizontal, href: "general" },
   { id: "accessKeys", label: "API keys", icon: Key, href: "accessKeys" },
   { id: "detectors", label: "Detectors", icon: DOMAIN_ICONS.detector, href: "detectors" },
+  { id: "labels", label: "Labels", icon: DOMAIN_ICONS.label, href: "labels" },
 ];
 
 // User-level (not workspace/project scoped) settings — sessions are a
 // per-account concept, so this tab set lives outside both of the above.
-export const ACCOUNT_SETTINGS_TABS: SettingsTab[] = [
+export const ACCOUNT_SETTINGS_TABS: SettingsTab<AccountSettingsTab>[] = [
   { id: "sessions", label: "Active sessions", icon: DOMAIN_ICONS.session, href: "sessions" },
+  { id: "connections", label: "Connected assistants", icon: Plug, href: "connections" },
 ];
 
 interface CrossLink {
@@ -59,22 +63,22 @@ interface CrossLink {
   href: string;
 }
 
-interface SettingsLayoutProps {
-  tabs: SettingsTab[];
-  activeTab: string;
+interface SettingsLayoutProps<Id extends string> {
+  tabs: SettingsTab<Id>[];
+  activeTab: Id;
   basePath: string;
   children: ReactNode;
   /** Optional link to navigate to a related settings context (e.g. Org Settings from project). */
   crossLink?: CrossLink;
 }
 
-export function SettingsLayout({
+export function SettingsLayout<Id extends string>({
   tabs,
   activeTab,
   basePath,
   children,
   crossLink,
-}: SettingsLayoutProps) {
+}: SettingsLayoutProps<Id>) {
   return (
     <>
       <nav className="flex w-56 shrink-0 flex-col border-r">

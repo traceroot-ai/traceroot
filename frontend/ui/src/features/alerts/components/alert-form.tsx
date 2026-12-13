@@ -1,7 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertChannelLoadState, AlertChannelFields, channelProblem } from "./alert-channels";
+import {
+  defaultAlertChannels,
+  firstAlertChannelsKey,
+  useAlertChannelOptions,
+  type AlertChannelOptions,
+} from "../hooks/use-alert-channel-options";
+import type { AlertChannels } from "../channel-schema";
 import { Button } from "@/components/ui/button";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { DEFAULT_ALERT_WINDOW, type AlertWindow } from "@traceroot/core";
@@ -33,6 +42,7 @@ interface AlertFormProps {
   /** Present in edit mode; the rule the submit PATCHes. */
   alertId?: string;
   initialDraft?: AlertDraft;
+  initialChannels?: AlertChannels;
   /** Edit mode only: the stored rule has an alert open that a rule change would close. */
   hasOpenPage?: boolean;
 }
@@ -71,7 +81,50 @@ const INITIAL_DRAFT: AlertDraft = {
  * route seeds `initialDraft` from the loaded rule, so the first render already
  * previews the right metric.
  */
-export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: AlertFormProps) {
+export function AlertForm(props: AlertFormProps) {
+  const { data, isError, refetch } = useAlertChannelOptions(props.projectId);
+  if (!data) return <AlertChannelLoadState retry={isError ? () => void refetch() : undefined} />;
+  if ("readOnly" in data) {
+    if (props.alertId) return <AlertEditor key={props.alertId} {...props} />;
+    return (
+      <p className="p-4 text-[13px] text-muted-foreground">
+        You need write access to create an alert.
+      </p>
+    );
+  }
+  return (
+    <AlertEditor
+      key={`${data.userId}:${props.projectId}:${props.alertId ?? "new"}`}
+      {...props}
+      channelOptions={data}
+    />
+  );
+}
+
+function AlertEditor({
+  projectId,
+  alertId,
+  initialDraft,
+  initialChannels,
+  hasOpenPage,
+  channelOptions,
+}: AlertFormProps & { channelOptions?: AlertChannelOptions }) {
+  const client = useQueryClient();
+  const userId = channelOptions?.userId;
+  // Until the user edits the destinations, show the latest server value, including changes from other tabs.
+  const [channelDraft, setChannelDraft] = useState<AlertChannels | undefined>(() =>
+    !alertId && userId ? client.getQueryData(firstAlertChannelsKey(projectId, userId)) : undefined,
+  );
+  const savedChannels =
+    initialChannels ??
+    (!alertId && channelOptions
+      ? defaultAlertChannels(channelOptions)
+      : { slack: true, email: null });
+  const channels = channelDraft ?? savedChannels;
+  useEffect(() => {
+    if (!alertId && userId)
+      client.removeQueries({ queryKey: firstAlertChannelsKey(projectId, userId), exact: true });
+  }, [client, projectId, userId, alertId]);
   const router = useRouter();
   const listHref = useListReturnHref(`alerts:${projectId}`, `/projects/${projectId}/alerts`);
   const [draft, setDraft] = useState<AlertDraft>(initialDraft ?? INITIAL_DRAFT);
@@ -119,7 +172,11 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
     buildPreviewSpec(draft.view, draft.measureId, draft.aggregation, draft.filters) !== null;
   const isPending = createAlert.isPending || updateAlert.isPending;
   const submitError = createAlert.error ?? updateAlert.error;
+  const channelsChanged =
+    !isEdit || channels.email !== savedChannels.email || channels.slack !== savedChannels.slack;
   const canSubmit =
+    !!channelOptions &&
+    (!channelsChanged || !channelProblem(channels, channelOptions)) &&
     threshold !== null &&
     thresholdProblem === null &&
     isNameValid &&
@@ -131,6 +188,7 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
     e.preventDefault();
     if (!canSubmit || threshold === null) return;
     const input = {
+      ...(channelsChanged && { channels }),
       name: draft.name,
       view: draft.view,
       measure: draft.measureId,
@@ -173,7 +231,10 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
         {/* On wide viewports the sections scroll inside this wrapper so the
             action bar stays in reach. `min-h-0` is what lets a flex child
             shrink to scroll. */}
-        <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <fieldset
+          disabled={!channelOptions}
+          className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+        >
           {/* In the order the rule reads: which spans, what is computed and
               compared over them, then when and whom it tells. */}
           <ScopeSection
@@ -198,39 +259,65 @@ export function AlertForm({ projectId, alertId, initialDraft, hasOpenPage }: Ale
           />
 
           <NotificationsSection
-            projectId={projectId}
             noDataMode={draft.noDataMode}
             renotify={draft.renotify}
             name={draft.name}
             onNoDataModeChange={(noDataMode) => setDraft((d) => ({ ...d, noDataMode }))}
             onRenotifyChange={(renotify) => setDraft((d) => ({ ...d, renotify }))}
             onNameChange={(name) => setDraft((d) => ({ ...d, name }))}
-          />
-        </div>
-
-        <div className="shrink-0 border-t border-border bg-background pt-3">
-          <div className="flex items-center justify-end gap-2">
-            {!isEdit && (
-              <AlertsCapacityNotice capacity={capacity} className="mr-auto text-muted-foreground" />
-            )}
-            {submitError && (
-              <p className="mr-auto text-[12px] text-destructive">{submitError.message}</p>
-            )}
-            {/* A hint, not a gate: the save stays one click, and a rename closes nothing. */}
-            {isEdit && hasOpenPage && !submitError && (
-              <p className="mr-auto text-[12px] text-muted-foreground">
-                This alert is open. Saving a change to its conditions will close it and post an [OK]
-                to Slack.
+          >
+            {channelOptions ? (
+              <AlertChannelFields
+                value={channels}
+                options={channelOptions}
+                onChange={(next) =>
+                  setChannelDraft(
+                    next.slack === savedChannels.slack && next.email === savedChannels.email
+                      ? undefined
+                      : next,
+                  )
+                }
+              />
+            ) : (
+              <p className="text-[13px]">
+                {initialChannels
+                  ? [initialChannels.slack && "Slack", initialChannels.email]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "Delivery settings are private."}
               </p>
             )}
-            <Button type="button" variant="outline" onClick={() => router.push(listHref)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!canSubmit}>
-              {isEdit ? "Save alert" : "Create alert"}
-            </Button>
+          </NotificationsSection>
+        </fieldset>
+
+        {channelOptions && (
+          <div className="shrink-0 border-t border-border bg-background pt-3">
+            <div className="flex items-center justify-end gap-2">
+              {!isEdit && (
+                <AlertsCapacityNotice
+                  capacity={capacity}
+                  className="mr-auto text-muted-foreground"
+                />
+              )}
+              {submitError && (
+                <p className="mr-auto text-[12px] text-destructive">{submitError.message}</p>
+              )}
+              {/* A hint, not a gate: the save stays one click, and a rename closes nothing. */}
+              {isEdit && hasOpenPage && !submitError && (
+                <p className="mr-auto text-[12px] text-muted-foreground">
+                  This alert is open. Saving a change to its conditions will send a closure
+                  notification to its previous recipients.
+                </p>
+              )}
+              <Button type="button" variant="outline" onClick={() => router.push(listHref)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!canSubmit}>
+                {isEdit ? "Save alert" : "Create alert"}
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
       </form>
 
       <AlertPreview
