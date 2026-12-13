@@ -154,9 +154,11 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     has a total for all of them, so it is never borrowed from. Tokens and cost are borrowed
     separately:
 
-    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens.
-      Streaming often leaves the client span without usage while the framework span
-      around it has it. A call that reported usage keeps its own.
+    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens, if
+      that wrapper reported usage. Streaming often leaves the client span without usage
+      while the framework span around it has it. A call that reported usage keeps its own.
+      Ingest estimates the tokens of most spans that reported none from their text. Such
+      an estimate is a call's own only when there is nothing to borrow, and is never lent.
     - Cost: a counted call with no cost of its own takes its sole wrapper's cost, whether
       or not it reported tokens. A framework span priced from its model name can wrap a
       client span that reported tokens but no model name, and so has no price.
@@ -172,8 +174,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     SCORER.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time)``. A span row that appears
-    more than once is one span. A part with no model call folds to all-zero.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details)``. A span
+    row that appears more than once is one span. A part with no model call folds to all-zero.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -189,6 +191,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         total_tokens,
         span_start_time,
         span_end_time,
+        usage_details,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -197,6 +200,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            # Ingest fills this map whenever the span reported its tokens, and leaves it
+            # empty when it estimated them.
+            "reported": bool(usage_details),
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -304,7 +310,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             wrapper = _sole_wrapper(sid, spans, parents, calls_under)
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
-            usage = sp if _has_usage(sp) or wrapper is None else wrapper
+            usage = sp
+            if wrapper is not None and _reported_usage(wrapper) and not _reported_usage(sp):
+                usage = wrapper
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
@@ -370,7 +378,12 @@ def _own_ms(call: dict, within: list[dict]) -> int:
 
 
 def _has_usage(span: dict) -> bool:
+    """Whether the span has tokens, reported or estimated."""
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
+
+
+def _reported_usage(span: dict) -> bool:
+    return span["reported"] and _has_usage(span)
 
 
 def _price(span: dict) -> float | None:
@@ -578,7 +591,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
