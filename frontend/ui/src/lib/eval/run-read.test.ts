@@ -591,6 +591,43 @@ describe("usage", () => {
     }
   });
 
+  it("adds a paid tool's cost without counting it as a call", async () => {
+    const u = await usage([processed({ llmCalls: null, pricedLlmCalls: 0, cost: 0.04 })]);
+    expect(u.task).toEqual({ cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    expect(u.combined.cost).toBeCloseTo(0.0405);
+    expect(u.combined).toMatchObject({ llm_calls: 1, priced_llm_calls: 1, state: "complete" });
+
+    const unpriced = await usage([processed({ llmCalls: 1, pricedLlmCalls: 0, cost: 0.04 })]);
+    expect(unpriced.task).toEqual({
+      cost: 0.04,
+      llm_calls: 1,
+      priced_llm_calls: 0,
+      state: "unpriced",
+    });
+  });
+
+  it("has no totals for a run from before the split, and doesn't wait for them", async () => {
+    // The migration marks these 1970-01-01, and the worker's backfill leaves them alone.
+    const old = processed({
+      metricsDerivedAt: null,
+      scorerMetricsDerivedAt: new Date(0),
+      llmCalls: null,
+      pricedLlmCalls: null,
+      scorerCost: null,
+      scorerLlmCalls: null,
+      scorerPricedLlmCalls: null,
+      cost: 0.24,
+    });
+    const body = await readBody([run({ results: [old, old] })]);
+    const u = body.usage;
+    expect([u.results_processed, u.results_pending, u.results_without_trace]).toEqual([0, 0, 2]);
+    for (const b of [u.task, u.scorers, u.combined]) {
+      expect(b).toEqual({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "unavailable" });
+    }
+    // Its stored cost is still there, as before.
+    expect(byName(body.metrics).cost).toMatchObject({ value: 0.24, observed_count: 2 });
+  });
+
   it("leaves the cost metric as the task-only mean", async () => {
     const body = await readBody([
       run({ results: [processed({ cost: 0.002 }), processed({ cost: 0.004 })] }),

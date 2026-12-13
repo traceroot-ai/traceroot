@@ -481,11 +481,11 @@ export const RunUsageStateSchema = z.enum([
   "complete",
 ]);
 
-/** LLM spend for one part of a run: the task, the scorers, or both. */
+/** What one part of a run cost: the task, the scorers, or both. */
 export const RunUsageBucketSchema = z.object({
   /**
-   * Sum of the priced calls' costs in USD. Null when no call was priced: missing prices
-   * are never reported as $0.
+   * Cost in USD: the priced LLM calls, plus what other spans, such as a paid tool call,
+   * reported. Null when none of them had a cost: missing prices are never reported as $0.
    */
   cost: z.number().nonnegative().nullable(),
   llm_calls: z.number().int().nonnegative(),
@@ -503,7 +503,7 @@ export const RunUsageSchema = z.object({
   results_processed: z.number().int().nonnegative(),
   /** Results with a trace not processed yet. */
   results_pending: z.number().int().nonnegative(),
-  /** No trace linked, or no spans were found. */
+  /** Left out of the totals: no trace linked, no spans found, or from before they were kept. */
   results_without_trace: z.number().int().nonnegative(),
   task: RunUsageBucketSchema,
   scorers: RunUsageBucketSchema,
