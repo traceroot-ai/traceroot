@@ -221,8 +221,8 @@ class TestTaskCostByTrace:
 
     def test_excludes_scorer_llm_cost(self):
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
             (
                 "t1",
                 "task_llm",
@@ -234,8 +234,9 @@ class TestTaskCostByTrace:
                 None,
                 None,
                 None,
+                {},
             ),  # candidate cost
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
             (
                 "t1",
                 "judge_llm",
@@ -247,6 +248,7 @@ class TestTaskCostByTrace:
                 None,
                 None,
                 None,
+                {},
             ),  # judge cost — excluded
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.010)
@@ -255,11 +257,11 @@ class TestTaskCostByTrace:
 
         # Scorer -> wrapper span -> LLM: the whole subtree is excluded, not just direct children.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
-            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
-            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None),
-            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None, {}),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
+            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None, {}),
+            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None, {}),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.02)
 
@@ -267,30 +269,30 @@ class TestTaskCostByTrace:
 
         # A trivial code scorer (no LLM) — nothing to exclude; two task LLM calls sum.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
-            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None),
-            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None, {}),
+            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None, {}),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.007)
 
     def test_costless_trace_is_zero(self):
 
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == 0.0
 
     def test_multiple_traces_kept_separate(self):
 
         rows = [
-            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None),
-            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None),
-            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None),
-            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None),
-            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None),
-            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None),
+            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None, {}),
+            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None, {}),
+            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None, {}),
+            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None, {}),
+            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None, {}),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.01)
         assert _eval_metrics_by_trace(rows)["t2"].task.cost == pytest.approx(0.02)
@@ -492,9 +494,21 @@ class TestUpdateEvalResultCosts:
         mock_ch = MagicMock()
         mock_ch.query.return_value = MagicMock(
             result_rows=[
-                ("t-costed", "task", "root", "TASK", None, None, None, None, None, None),
-                ("t-costed", "llm", "task", "LLM", 0.02, 11, 7, 18, None, None),
-                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None),
+                ("t-costed", "task", "root", "TASK", None, None, None, None, None, None, {}),
+                (
+                    "t-costed",
+                    "llm",
+                    "task",
+                    "LLM",
+                    0.02,
+                    11,
+                    7,
+                    18,
+                    None,
+                    None,
+                    {"cache_read_tokens": 0},
+                ),
+                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None, {}),
             ]
         )
 
@@ -699,8 +713,20 @@ class TestUpdateEvalResultCosts:
 
         ch = MagicMock()
         ch.query.return_value.result_rows = [
-            ("t", "wrapper", None, "LLM", 0.1, 11, 7, 18, None, None),
-            ("t", "provider", "wrapper", "LLM", 0.1, 11, 7, 18, None, None),
+            ("t", "wrapper", None, "LLM", 0.1, 11, 7, 18, None, None, {"cache_read_tokens": 0}),
+            (
+                "t",
+                "provider",
+                "wrapper",
+                "LLM",
+                0.1,
+                11,
+                7,
+                18,
+                None,
+                None,
+                {"cache_read_tokens": 0},
+            ),
         ]
         monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
         finished = {
@@ -753,12 +779,24 @@ class TestUpdateEvalResultCosts:
 
         ch = MagicMock()
         ch.query.return_value.result_rows = [
-            ("t", "root", None, "EVALUATION", None, None, None, None, None, None),
+            ("t", "root", None, "EVALUATION", None, None, None, None, None, None, {}),
             # One model call seen by two instrumentors, so it is counted once, at $0.10.
-            ("t", "wrapper", "root", "LLM", 0.1, 11, 7, 18, None, None),
-            ("t", "provider", "wrapper", "LLM", 0.1, 11, 7, 18, None, None),
-            ("t", "scorer", "root", "SCORER", None, None, None, None, None, None),
-            ("t", "judge", "scorer", "LLM", 0.01, 5, 2, 7, None, None),
+            ("t", "wrapper", "root", "LLM", 0.1, 11, 7, 18, None, None, {"cache_read_tokens": 0}),
+            (
+                "t",
+                "provider",
+                "wrapper",
+                "LLM",
+                0.1,
+                11,
+                7,
+                18,
+                None,
+                None,
+                {"cache_read_tokens": 0},
+            ),
+            ("t", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
+            ("t", "judge", "scorer", "LLM", 0.01, 5, 2, 7, None, None, {"cache_read_tokens": 0}),
         ]
         monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
         table = OneResultRow(project_id="proj-1", trace_id="t", create_time=datetime.now())

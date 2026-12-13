@@ -154,12 +154,17 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     has a total for all of them, so it is never borrowed from. Tokens and cost are borrowed
     separately:
 
-    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens.
-      Streaming often leaves the client span without usage while the framework span
-      around it has it. A call that reported usage keeps its own.
+    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens, if
+      that wrapper reported usage. Streaming often leaves the client span without usage
+      while the framework span around it has it. A call that reported usage keeps its own.
     - Cost: a counted call with no cost of its own takes its sole wrapper's cost, whether
-      or not it reported tokens. A framework span priced from its model name can wrap a
-      client span that reported tokens but no model name, and so has no price.
+      or not it reported tokens. A framework span can name a model the catalog prices
+      where the client span names one it doesn't.
+
+    Ingest estimates the tokens of most spans that reported none from their text, and
+    prices them from that. An estimate never stands in for what was reported. A call's own
+    gives way, tokens and price together, to a sole wrapper that reported usage, and is
+    kept only when there is none. A wrapper's is never lent.
 
     A cost of 0 on a span that reported no usage is not a price (see ``_price``), on the
     call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
@@ -172,8 +177,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     SCORER.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time)``. A span row that appears
-    more than once is one span. A part with no model call folds to all-zero.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details)``. A span
+    row that appears more than once is one span. A part with no model call folds to all-zero.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -189,6 +194,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         total_tokens,
         span_start_time,
         span_end_time,
+        usage_details,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -197,6 +203,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            # Ingest fills this map whenever the span reported its tokens, and leaves it
+            # empty when it estimated them.
+            "reported": bool(usage_details),
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -302,13 +311,19 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             part = scorer if sid in in_scorer else task
             part.llm_calls += 1
             wrapper = _sole_wrapper(sid, spans, parents, calls_under)
+            if wrapper is not None and _estimated_usage(wrapper):
+                wrapper = None
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
-            usage = sp if _has_usage(sp) or wrapper is None else wrapper
+            usage = sp
+            cost = _price(sp)
+            if wrapper is not None and _has_usage(wrapper) and not _reported_usage(sp):
+                usage = wrapper
+                if _estimated_usage(sp):
+                    cost = None
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
-            cost = _price(sp)
             if cost is None and wrapper is not None:
                 cost = _price(wrapper)
             if cost is not None:
@@ -370,7 +385,16 @@ def _own_ms(call: dict, within: list[dict]) -> int:
 
 
 def _has_usage(span: dict) -> bool:
+    """Whether the span has tokens, reported or estimated."""
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
+
+
+def _reported_usage(span: dict) -> bool:
+    return span["reported"] and _has_usage(span)
+
+
+def _estimated_usage(span: dict) -> bool:
+    return not span["reported"] and _has_usage(span)
 
 
 def _price(span: dict) -> float | None:
@@ -578,7 +602,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
