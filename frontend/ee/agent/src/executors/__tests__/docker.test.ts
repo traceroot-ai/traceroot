@@ -192,7 +192,7 @@ describe("DockerExecutor.writeFile", () => {
       "container123",
       "sh",
       "-c",
-      'mkdir -p "$(dirname "$1")" && cat > "$1"',
+      'case "$1" in */*) d=${1%/*}; [ -z "$d" ] || mkdir -p -- "$d";; esac && cat > "$1"',
       "sh",
       "/workspace/traces/t/spans.jsonl",
     ]);

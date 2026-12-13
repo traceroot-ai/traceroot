@@ -9,7 +9,8 @@ const DOCKER_IMAGE = "ubuntu:24.04";
 const WORKSPACE_DIR = "/workspace";
 const CONTAINER_NAME_PREFIX = "traceroot-sandbox-";
 /** Writes stdin to the file named by $1, creating its folder first. */
-const WRITE_FILE_SCRIPT = 'mkdir -p "$(dirname "$1")" && cat > "$1"';
+const WRITE_FILE_SCRIPT =
+  'case "$1" in */*) d=${1%/*}; [ -z "$d" ] || mkdir -p -- "$d";; esac && cat > "$1"';
 
 /** Marks a container as an agent sandbox. Set on every container we create. */
 export const SANDBOX_LABEL = "traceroot.sandbox";
