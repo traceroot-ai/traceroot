@@ -288,4 +288,22 @@ describe("AppLayout openAiSession", () => {
     );
     expect(screen.getByTestId("rail").textContent).toBe("closed");
   });
+
+  it("toggles the AI Assistant rail from the header button", () => {
+    render(
+      <AppLayout>
+        <ObservabilityPageStub>
+          <Rail />
+        </ObservabilityPageStub>
+      </AppLayout>,
+    );
+    const aiButton = screen.getByRole("button", { name: "AI Assistant" });
+    expect(screen.getByTestId("rail").textContent).toBe("closed");
+
+    fireEvent.click(aiButton);
+    expect(screen.getByTestId("rail").textContent).not.toBe("closed");
+
+    fireEvent.click(aiButton);
+    expect(screen.getByTestId("rail").textContent).toBe("closed");
+  });
 });
