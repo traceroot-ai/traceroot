@@ -4,12 +4,17 @@ import { useSession } from "@/lib/auth-client";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Circle, CircleDashed } from "lucide-react";
+import { useLayout } from "@/components/layout/layout-context";
 import { buttonVariants } from "@/components/ui/button";
 import { getProjectNextSteps, type ProjectNextSteps } from "@/lib/api";
 import { useLocalStorage } from "@/lib/hooks/use-local-storage";
 import { cn } from "@/lib/utils";
 
 type StepId = keyof ProjectNextSteps;
+
+// Match the Loop detail page's cadence. A failed lookup gets two more polls.
+const LOOP_POLL_MS = 10_000;
+const LOOP_LOOKUP_RETRIES = 2;
 
 interface Step {
   id: StepId;
@@ -45,7 +50,7 @@ export const NEXT_STEPS: readonly Step[] = [
     id: "signal",
     title: "Receive your first signal",
     optional: true,
-    description: "A detector or Loop can surface a pattern. A Loop can finish without finding one.",
+    description: "Shows up once a detector finds a pattern",
     href: (projectId) => `/projects/${projectId}/signals`,
     // Once one has arrived, it is the thing to go and read.
     linkWhenDone: true,
@@ -97,14 +102,28 @@ export function NextStepsChecklist({
   readOnly: boolean;
 }) {
   const { data: session } = useSession();
+  const { loopsEnabled } = useLayout();
   const { data } = useQuery({
     queryKey: ["project-next-steps", projectId, session?.user.id],
-    queryFn: () => getProjectNextSteps(projectId),
+    queryFn: async ({ client, queryKey }) => {
+      const steps = await getProjectNextSteps(projectId);
+      // Count consecutive partial responses per project and user, without hiding other steps.
+      const previous = client.getQueryData<{ loopFailures: number }>(queryKey);
+      return {
+        ...steps,
+        loopFailures: steps.loop === null ? (previous?.loopFailures ?? 0) + 1 : 0,
+      };
+    },
     enabled: !!projectId && !readOnly && !!session?.user.id,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: ({ state }) =>
-      state.data?.loop?.active && !state.data.loop.done ? 10_000 : false,
+    refetchInterval: ({ state: { data, error } }) => {
+      if (!loopsEnabled || !data) return false;
+      if (data.loop === null) {
+        return !error && data.loopFailures <= LOOP_LOOKUP_RETRIES ? LOOP_POLL_MS : false;
+      }
+      return data.loop?.active && !data.loop.done ? LOOP_POLL_MS : false;
+    },
   });
   const [choices, setChoices] = useLocalStorage<Choices>(nextStepsStorageKey(projectId), {
     skipped: [],
@@ -113,9 +132,18 @@ export function NextStepsChecklist({
   // Nothing until the steps are known: a card drawn before its data would show
   // every step as still to do, then change under the reader.
   if (readOnly || !data) return null;
-  const done = { ...data, loop: data.loop?.done ?? false };
-  const steps = [...NEXT_STEPS];
-  const target = data.loop?.target;
+  const loop = loopsEnabled ? data.loop : undefined;
+  const done = { ...data, loop: loop?.done ?? false };
+  const steps = NEXT_STEPS.map((step) =>
+    step.id === "signal" && loopsEnabled
+      ? {
+          ...step,
+          description:
+            "A detector or Loop can surface a pattern. A Loop can finish without finding one.",
+        }
+      : step,
+  );
+  const target = loop?.target;
   if (done.loop || target) {
     const suffix =
       target === "new"
