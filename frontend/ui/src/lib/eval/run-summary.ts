@@ -42,7 +42,8 @@ export interface SummaryResult {
 /**
  * The per-case metrics the summary averages, read from columns every result already
  * carries. `duration` is the whole case (task + scorers). The rest are derived from the
- * candidate task's trace, scorer spans excluded: `cost`, the token counts, `llm_calls`, and
+ * candidate task's trace, scorer spans excluded: `cost`, the token counts, `llm_calls`
+ * (embedding and decision calls included), and
  * `llm_duration` (time inside the task's model calls, not the whole case). Each is averaged
  * over the results that stored a value for it: a task that made no LLM call stores NULL for
  * all of them, and one whose calls reported no usage stores NULL tokens but still counts its
