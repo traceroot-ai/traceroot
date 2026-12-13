@@ -23,14 +23,27 @@ it, watch for the first hours:
    SELECT count() FROM system.parts WHERE table = 'usage_log' AND active
    ```
 
-3. Log rows against span rows for the last hour: about equal (the log keeps resends too,
-   so it can be slightly higher; it should never be lower).
+3. Spans of the last hour that are missing from the log: 0. During the first hour after the
+   deploy it also counts spans stored before the view existed, which were never logged.
 
    ```sql
-   SELECT
-       (SELECT count() FROM usage_log WHERE recorded_at >= now() - INTERVAL 1 HOUR) AS logged,
-       (SELECT count() FROM spans WHERE ch_create_time >= now() - INTERVAL 1 HOUR) AS stored
+   SELECT count()
+   FROM
+   (
+       SELECT DISTINCT project_id, trace_id, span_id
+       FROM spans
+       WHERE ch_create_time >= now() - INTERVAL 1 HOUR
+         AND ch_create_time < now() - INTERVAL 1 MINUTE
+   )
+   WHERE (project_id, trace_id, span_id) NOT IN (
+       SELECT project_id, trace_id, span_id
+       FROM usage_log
+       WHERE recorded_at >= now() - INTERVAL 2 HOUR
+   )
    ```
+
+   Compare ids, not row counts: `ch_create_time` is set before the insert and `recorded_at`
+   by ClickHouse during it, so spans stored around the hour can fall on different sides of it.
 
 4. The view's stored statement shows no `DEFINER`:
 
@@ -39,8 +52,8 @@ it, watch for the first hours:
    ```
 
 Span inserts set `materialized_views_ignore_errors = 1`, so a failing view does not fail
-ingest: ClickHouse logs a warning and the span still lands. A `logged` count that falls
-behind `stored` is the sign of that, and calls for the steps below.
+ingest: ClickHouse logs a warning and the span still lands. Spans missing from the log are
+the sign of that, and call for the steps below.
 
 ## Disable
 
