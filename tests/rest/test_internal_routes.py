@@ -53,6 +53,9 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}"),
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions"),
     ("GET", "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}"),
+    # SQL mirror for the Loop agent, mounted from routers/project_sql.py.
+    ("POST", "/api/v1/internal/projects/{project_id}/sql"),
+    ("GET", "/api/v1/internal/projects/{project_id}/sql/schema"),
     # Signal assignment (ee/signals): the worker reads waiting hits and writes
     # the ClickHouse copy of assignments, and checks a trace's hits are settled
     # before its RCA.

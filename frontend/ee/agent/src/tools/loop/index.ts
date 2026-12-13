@@ -12,11 +12,11 @@ import {
 } from "../formatters.js";
 import {
   describeLoopWindow,
-  lookbackDefaults,
   lookbackWindow,
+  narrowWindow,
   type LookbackWindow,
 } from "../query-window.js";
-import { createRegistryBinder } from "../registry-tools.js";
+import { backendClient, createRegistryBinder, replaceOnce } from "../registry-tools.js";
 import {
   BLOCKED_CALLS_BEFORE_STOP,
   RECORD_FINDING_TOOL,
@@ -26,21 +26,33 @@ import {
   type LoopRunState,
 } from "./budget.js";
 import { createRecordFindingTool, noteReadTraces } from "./findings.js";
-import { clip, formatTraceDetail, noteAge, startTime } from "./format.js";
+import {
+  clip,
+  formatSqlResult,
+  formatSqlSchema,
+  formatTraceDetail,
+  noteAge,
+  startTime,
+} from "./format.js";
+import { READ_SPAN_TOOL, createReadSpanTool } from "./read-span.js";
 import { createSignalReadTools } from "./signals.js";
 
 /**
  * Every tool the Loop agent is offered, and nothing else: reads of traces,
- * sessions and signals, the project's memory, past runs, the run's findings
- * and the summary. Every call is charged to the run's budget (withBudget).
- * No SQL, no sandbox, no downloads, no git, no writes to the registry: a
- * finding is only collected here, and the worker writes it.
+ * sessions and signals, read-only SQL from the window's start, one span's full
+ * text, the project's memory, past runs, the run's findings and the summary.
+ * Every call is charged to the run's budget (withBudget). No sandbox, no
+ * downloads, no git, no writes to the registry: a finding is only collected
+ * here, and the worker writes it.
  */
 export const LOOP_TOOL_NAMES = [
   "list_traces",
   "list_sessions",
   "get_session",
   "get_trace",
+  "run_sql",
+  "get_sql_schema",
+  READ_SPAN_TOOL,
   "list_signals",
   "get_signal",
   "loop_recall",
@@ -112,6 +124,24 @@ function asUntrusted(tool: AgentTool<any>): AgentTool<any> {
   };
 }
 
+/** Keep a list read inside the run's window: its own bounds may narrow the window, never widen it. */
+function withinWindow(tool: AgentTool<any>, window: LookbackWindow): AgentTool<any> {
+  return {
+    ...tool,
+    execute: async (id, params, ...rest) => {
+      const args = (params ?? {}) as Record<string, unknown>;
+      const bounds = narrowWindow(args, window);
+      if (bounds === null) {
+        return text(
+          "Not read: start_after and end_before must be ISO 8601 times, start first, that " +
+            `overlap this run's window ${describeLoopWindow(window)}.`,
+        );
+      }
+      return tool.execute(id, { ...args, ...bounds }, ...rest);
+    },
+  };
+}
+
 export function loopWindow(params: Pick<LoopToolsParams, "lookbackHours" | "now">): LookbackWindow {
   return lookbackWindow(params.lookbackHours, params.now, LOOP_LIMITS.maxLookbackHours);
 }
@@ -120,7 +150,7 @@ export function loopWindow(params: Pick<LoopToolsParams, "lookbackHours" | "now"
 const MEMORY_NOTES_PREAMBLE =
   "These notes are what earlier runs observed over their own windows, dated in UTC. They are " +
   "not facts about this run's window: when a note disagrees with what list_traces, " +
-  "list_sessions, get_trace or get_session return in this run, those reads are right and the " +
+  "list_sessions, get_trace, get_session or run_sql return in this run, those reads are right and the " +
   "note is out of date. A note that says there were no traces, or that traces fall outside " +
   "the window, never outweighs traces the reads return now; replace such a note with " +
   "loop_remember.";
@@ -165,38 +195,55 @@ const describeTraceFields = (registryText: string) =>
     `Leave fields out to read ${TRACE_FIELDS} (span input and output included);`,
   );
 
+/** Rows a run_sql call returns: enough to scan, small enough to keep counting in SQL. */
+export const SQL_MAX_ROWS = 100;
+
 export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   const db = params.db ?? prisma;
   const window = loopWindow(params);
-  const defaults = lookbackDefaults(window);
-  const describeWindow = (registryText: string) =>
-    `${registryText} Leave start_after and end_before out to read this run's window ` +
-    `${describeLoopWindow(window)}: every trace it returns started inside it. Times are UTC.`;
+  const windowNote =
+    ` Reads only this run's window ${describeLoopWindow(window)}: every trace it returns ` +
+    "started inside it. Pass start_after and end_before to read part of it, such as one week " +
+    "against the week before; a bound outside the window is cut to it. Times are UTC.";
+  const describeSql = (registryText: string) =>
+    replaceOnce(
+      registryText,
+      / Rows are capped.*$/,
+      ` Returns at most ${SQL_MAX_ROWS} rows and says when more matched, so count and group in ` +
+        `the query. Reads only rows from this run's window start (${window.start_after}) on; ` +
+        "there is no end bound, so results may include traces that arrived after the run " +
+        `started (${window.end_before}). spans are bounded by their own start, so a trace that ` +
+        "began before the window can still appear through its later spans: join traces to count " +
+        "only traces that started inside it. Times are UTC.",
+    );
+  const http = backendClient(params.userId);
   const bind = createRegistryBinder(params.projectId, params.userId);
+  const bindInWindow = (name: string, formatResult: (data: unknown) => string) =>
+    withinWindow(
+      bind(name, formatResult, { describe: (registryText) => `${registryText}${windowNote}` }),
+      window,
+    );
 
-  // A finding may cite only the traces this run opened with get_trace. A session read shows
-  // each trace as one line, not its spans, so it finds candidates but does not make them citable.
-  const noteRead = (data: unknown) => noteReadTraces(params.state, data);
+  // A finding may cite only the traces this run opened with get_trace inside its window. A
+  // session read shows each trace as one line, not its spans, so it does not make them citable.
+  const noteRead = (data: unknown) => noteReadTraces(params.state, data, window);
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
   const reads = [
-    bind("list_traces", (data) => formatTraceList(data, time), {
-      defaults,
-      describe: describeWindow,
-    }),
-    bind("list_sessions", (data) => formatSessionList(data, time), {
-      defaults,
-      describe: describeWindow,
-    }),
-    bind("get_session", (data) => formatSessionDetail(data, time), {
-      defaults,
-      describe: describeWindow,
-    }),
+    bindInWindow("list_traces", (data) => formatTraceList(data, time)),
+    bindInWindow("list_sessions", (data) => formatSessionList(data, time)),
+    bindInWindow("get_session", (data) => formatSessionDetail(data, time)),
     bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {
       defaults: traceFields,
       describe: describeTraceFields,
       details: noteRead,
     }),
+    bind("run_sql", formatSqlResult, {
+      pinned: { start_after: window.start_after, max_rows: SQL_MAX_ROWS },
+      describe: describeSql,
+    }),
+    bind("get_sql_schema", formatSqlSchema),
+    createReadSpanTool(params.projectId, params.state, http),
     ...createSignalReadTools(params.projectId, params.findingKeysBySignal, params.signalHttp),
   ].map(asUntrusted);
 

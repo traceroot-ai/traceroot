@@ -88,11 +88,6 @@ class AuthResult:
     # Reserved for the Epic B guardrails layer (role-based authorization); no
     # consumer reads it yet, so a new reader need not hunt for one.
     role: str | None = None
-    # Populated only for JWT credentials (from the token's ``sid`` claim); the
-    # write-path liveness dependency (require_live_session) keys on it. Stays
-    # None for API keys and for session-token credentials, whose introspection
-    # already proved the session live.
-    session_id: str | None = None
 
 
 def auth_service_error() -> HTTPException:
@@ -205,7 +200,6 @@ def project_auth_result(
     *,
     kind: Literal["user", "oauth"] = "user",
     user_id: str | None = None,
-    session_id: str | None = None,
 ) -> AuthResult:
     """Turn a project-access answer into the project-scoped result for a person.
 
@@ -220,7 +214,6 @@ def project_auth_result(
         kind (Literal["user", "oauth"]): The credential class of the result.
         user_id (str | None): The verified user id. ``None`` reads it from the
             body (the session-token route reports it).
-        session_id (str | None): The CLI token's ``sid`` claim, if any.
 
     Returns:
         AuthResult: A project-scoped, ingestion-blocked result.
@@ -265,7 +258,6 @@ def project_auth_result(
         ingestion_blocked=True,
         role=role,
         user_id=user_id,
-        session_id=session_id,
     )
 
 

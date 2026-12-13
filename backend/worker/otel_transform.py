@@ -56,6 +56,12 @@ logger = logging.getLogger(__name__)
 # ("@traceroot-ai/claude-agent-sdk") reports real per-turn usage and is excluded.
 _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
 
+# The Anthropic instrumentations record the free token-counting endpoint as an LLM span
+# with the model and the prompt, but it generates nothing and costs nothing.
+_TOKEN_COUNTING_SPAN_NAMES = frozenset(
+    {"messages.count_tokens", "beta.messages.count_tokens", "Anthropic Count Tokens"}
+)
+
 
 def _has_recorded_response(output: Any) -> bool:
     """Whether a span's recorded output represents an actual produced response.
@@ -606,6 +612,8 @@ def extract_attribute_value(attr_value: dict) -> Any:
             extract_attribute_value(v) for v in _extract_container_values(attr_value, "arrayValue")
         ]
     elif "kvlistValue" in attr_value:
+        # proto3 JSON omits an unset `value` and an empty `key`. Read both the way
+        # attributes_to_dict does, so one such entry cannot fail the whole batch.
         return {
             (kv["key"] if isinstance(kv.get("key"), str) else ""): extract_attribute_value(
                 kv.get("value")
@@ -691,6 +699,10 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
         return SpanKind.DECISION
     elif openinference_type == "CHAIN":
         return SpanKind.SPAN
+
+    # OTel MCP semantic conventions: tools/call spans (client or server) represent tool executions.
+    if str_attr(attrs.get("mcp.method.name")).lower() == "tools/call":
+        return SpanKind.TOOL
 
     if _is_vercel_embedding_call(attrs):
         return SpanKind.LLM
@@ -1207,6 +1219,7 @@ def transform_otel_to_clickhouse(
                         and not _is_embedding_span(span_attrs)
                         and not errored_without_response
                         and not _scope_skips_text_token_estimation(scope_name)
+                        and span_name not in _TOKEN_COUNTING_SPAN_NAMES
                     ):
                         # Fall back to text-based estimation — only for LLM (completion)
                         # spans. Embedding parents can restate a provider child's input,

@@ -1,3 +1,4 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
@@ -96,6 +97,15 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     awsRegion,
     useDefaultCredentials,
   } = result.data;
+
+  if (baseUrl && baseUrl !== existing.baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
 
   const data: Record<string, unknown> = {};
   if (provider !== undefined) {
