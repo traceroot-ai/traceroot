@@ -8,7 +8,7 @@ scorer subtree is dropped before summing.
 
 `rows` mirror the ClickHouse projection the worker queries:
 ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens, output_tokens,
-total_tokens, span_start_time, span_end_time)``.
+total_tokens, span_start_time, span_end_time, usage_details)``.
 
 The same exclusion governs TOKENS, and matters more there: an llm_judge reports usage
 just as a candidate model call does, so a naive trace-wide sum would bill the candidate
@@ -16,12 +16,14 @@ for grading itself.
 """
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from db.clickhouse.client import ClickHouseClient
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.ingest_tasks import (
     _int4_or_none,
@@ -34,16 +36,18 @@ from worker.otel_transform import transform_otel_to_clickhouse
 T = "trace-1"
 
 
-def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, trace=T):
+def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     """One ClickHouse span row.
 
-    ``tokens`` is ``(input, output, total)``; ``ms`` a span duration in milliseconds,
-    rendered as a start/end pair so the fold exercises the real subtraction.
+    ``tokens`` is the ``(input, output, total)`` the span reported; ``ms`` a span duration in milliseconds,
+    rendered as a start/end pair so the fold exercises the real subtraction, and ``at`` how
+    many milliseconds into the trace the span starts.
     """
     it, ot, tt = tokens or (None, None, None)
-    start = datetime(2026, 8, 24, 12, 0, 0)
+    start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
-    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end)
+    usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
+    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details)
 
 
 def _cost(rows, trace=T):
@@ -278,6 +282,7 @@ class TestCacheTokensAreCountedOnce:
                 "total_tokens",
                 "span_start_time",
                 "span_end_time",
+                "usage_details",
             )
         )
         return s, row
@@ -312,9 +317,9 @@ class TestCacheTokensAreCountedOnce:
 
 
 class TestEachModelCallIsCountedOnce:
-    """Calls, tokens and LLM time come from LLM spans with no LLM-kind descendant.
-    Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
-    LLM spans in each other; counting every LLM span counts those calls twice."""
+    """Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
+    LLM spans in each other; counting every LLM span counts those calls twice. A call beneath
+    a tool or an agent is another call: the LLM span above it stayed open while they ran."""
 
     def _metrics(self, rows):
         return _task_metrics_by_trace(rows)[T]
@@ -348,7 +353,118 @@ class TestEachModelCallIsCountedOnce:
         assert m.total_tokens == 75
         assert m.llm_duration_ms == 25_000
 
-    def test_a_call_below_a_tool_still_hides_the_llm_span_above_it(self):
+    def test_two_instrumentors_on_one_call_count_once_through_a_chain_span(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(18, 29, 47), ms=1100),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None, tokens=(18, 29, 47), ms=1060),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens, m.llm_duration_ms) == (1, 47, 1060)
+
+    def test_a_call_that_stays_open_over_an_agent_called_as_a_tool_is_its_own(self):
+        # Google ADK 1.39 and 2.9: the orchestrator's call runs its tools before it ends.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("agent", "root", "AGENT", None),
+                _row("asks", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("tool", "asks", "TOOL", None, ms=600),
+                _row("run", "tool", "SPAN", None, ms=590),
+                _row("child", "run", "AGENT", None, ms=580),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=500),
+                _row("final", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        # The 500 ms are the child's: they don't count again in the 900 ms call around it.
+        assert m.llm_duration_ms == 400 + 500 + 200
+
+    def test_a_call_that_stays_open_over_a_hand_over_to_a_sub_agent_is_its_own(self):
+        # Google ADK 1.39: the sub-agent runs inside the call that handed over to it.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("hands-over", "root", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("transfer", "hands-over", "TOOL", None, ms=10),
+                _row("child", "hands-over", "AGENT", None, ms=700),
+                _row("asks", "child", "LLM", None, tokens=(1000, 100, 1100), ms=400),
+                _row("lookup", "asks", "TOOL", None, ms=100),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200, at=400),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        assert m.llm_duration_ms == 300 + 400 + 200
+
+    @pytest.mark.parametrize(
+        ("inner", "total_ms"),
+        [
+            # (starts at, lasts): the outer call runs from 0 to 1000 ms.
+            pytest.param([(300, 500)], 500 + 500, id="one-inside"),
+            pytest.param([(300, 700), (300, 700)], 300 + 1400, id="two-at-the-same-time"),
+            pytest.param([(200, 400), (500, 300)], 400 + 700, id="overlapping"),
+            pytest.param([(100, 800), (300, 100)], 200 + 900, id="one-within-the-other"),
+            pytest.param([(800, 3200)], 800 + 3200, id="outlives-the-outer-call"),
+            pytest.param([(1500, 2500)], 1000 + 2500, id="starts-after-it-ended"),
+            pytest.param([(800, None)], 1000, id="never-finished"),
+        ],
+    )
+    def test_a_call_left_open_loses_only_the_time_the_calls_beneath_it_cover(self, inner, total_ms):
+        usage = {"tokens": (5, 5, 10)}
+        rows = [
+            _row("root", None, "EVALUATION", None),
+            _row("outer", "root", "LLM", None, ms=1000, **usage),
+        ]
+        for i, (at, ms) in enumerate(inner):
+            rows.append(_row(f"tool-{i}", "outer", "TOOL", None, ms=ms, at=at))
+            rows.append(_row(f"inner-{i}", f"tool-{i}", "LLM", None, ms=ms, at=at, **usage))
+        m = self._metrics(rows)
+        assert (m.llm_calls, m.llm_duration_ms) == (1 + len(inner), total_ms)
+
+    def test_a_framework_span_that_stays_open_over_a_tool_still_wraps_its_own_call(self):
+        # Each call is seen by the framework, which has the usage, and by the client, which
+        # streamed and has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("outer-client", "outer", "LLM", None),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+                _row("inner-client", "inner", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_usage_on_the_framework_span_alone_keeps_the_call_that_stays_open(self):
+        # The client span is the one left open over the tool, and it reported nothing. The
+        # call is still the framework span's, and it counts once.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("client", "framework", "LLM", None),
+                _row("tool", "client", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_a_price_alone_makes_a_call_of_a_span_above_a_tool(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", 0.10),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", 0.05, tokens=(1, 2, 3)),
+            ]
+        )
+        assert m.llm_calls == 2
+        assert m.cost == pytest.approx(0.15)
+
+    def test_a_span_that_reported_nothing_is_not_a_call_when_its_tool_makes_one(self):
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -409,12 +525,25 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", None, tokens=(3, 4, 7)),
-                _row("tool", "chain", "TOOL", None),
-                _row("client", "tool", "LLM", None),
+                _row("framework", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None),
             ]
         )
         assert (m.llm_calls, m.total_tokens) == (1, 7)
+
+    @pytest.mark.parametrize("kind", ["TOOL", "AGENT"])
+    def test_a_call_beneath_a_tool_or_an_agent_borrows_nothing_from_above_it(self, kind):
+        # The outer span's 7 tokens are its own call's, so the inner call has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("nested", "outer", kind, None),
+                _row("inner", "nested", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 7)
 
     def test_the_inner_spans_own_usage_wins(self):
         m = self._metrics(
@@ -460,6 +589,138 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
             ]
         )
         assert m.cost == pytest.approx(0.10)
+
+
+TRACE_HEX = "aa" * 16
+PROMPT = "The quarterly figures show a steady rise. " * 100
+ANSWER = "word " * 400
+# Ingest estimates a Claude call at four characters a token.
+PROMPT_ESTIMATE, ANSWER_ESTIMATE = len(PROMPT) // 4, len(ANSWER) // 4
+
+
+def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
+    """One span as an instrumentor sends it. An LLM span always records its model and its
+    prompt, and ``output`` and ``usage`` (input, output) only when given."""
+    attributes = [make_attr("openinference.span.kind", kind)]
+    if kind in ("EVALUATION", "TASK", "SCORER"):
+        attributes = [make_attr("traceroot.span.type", kind.lower())]
+    if kind == "LLM":
+        attributes += [
+            make_attr("llm.model_name", "claude-sonnet-4-20250514"),
+            make_attr("input.value", PROMPT),
+        ]
+    if output is not None:
+        attributes.append(make_attr("output.value", output))
+    if usage is not None:
+        attributes += [
+            make_attr("llm.token_count.prompt", usage[0]),
+            make_attr("llm.token_count.completion", usage[1]),
+        ]
+    return make_span(
+        TRACE_HEX,
+        f"{number:016x}",
+        name=f"span-{number}",
+        parent_span_id_hex=parent and f"{parent:016x}",
+        attributes=attributes,
+        status_code=2 if failed else 0,
+    )
+
+
+def _ingested_result(*spans):
+    """The columns the worker writes for a trace whose spans went through the real ingest
+    transform, the real row building and the worker's own query. Only ingest makes
+    estimates, so a row written by hand can't show one."""
+    stored = []
+    driver, ch = MagicMock(), MagicMock()
+    driver.insert.side_effect = lambda _table, rows, column_names: stored.extend(
+        dict(zip(column_names, row, strict=True)) for row in rows
+    )
+    payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
+    prices = {"input": 0.000001, "output": 0.00001}
+    with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+        ClickHouseClient(driver).insert_spans_batch(
+            transform_otel_to_clickhouse(payload, "proj-1")[1]
+        )
+
+    def query(sql, parameters):
+        columns = sql.removeprefix("SELECT ").split(" FROM ")[0].split(",")
+        return MagicMock(result_rows=[tuple(row[c.strip()] for c in columns) for row in stored])
+
+    ch.query.side_effect = query
+    conn, cur = MagicMock(), MagicMock()
+    cur.fetchall.return_value = [(TRACE_HEX,)]
+    conn.cursor.return_value.__enter__.return_value = cur
+    with patch("psycopg2.connect", return_value=conn):
+        _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
+    ((sql, params),) = [c[0] for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
+    return dict(zip(re.findall(r"(\w+) = (?:NULLIF\()?%s", sql.split(" WHERE ")[0]), params))
+
+
+def _tokens(result):
+    return tuple(result[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+
+
+class TestAnEstimateGivesWayToReportedUsage:
+    """Ingest estimates a model call's tokens from its text when its span reported none. That
+    estimate must not pass for reported usage: a streamed LangChain call to Anthropic with
+    both integrations on has the prompt's estimate and no output on the client's span, and
+    the real counts on LangChain's span around it."""
+
+    @pytest.mark.parametrize("output", [None, ANSWER], ids=["prompt-only", "prompt-and-answer"])
+    def test_a_streamed_call_takes_what_its_wrapper_reported(self, output):
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3, output=output)
+        )
+        assert result["llm_calls"] == 1
+        assert _tokens(result) == (2054, 500, 2554)
+
+    def test_a_chain_between_the_two_changes_nothing(self):
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3, "CHAIN"), _span(5, 4)
+        )
+        assert (result["llm_calls"], _tokens(result)) == (1, (2054, 500, 2554))
+
+    def test_a_call_that_reported_its_usage_keeps_it(self):
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(9, 9)),
+            _span(4, 3, output=ANSWER, usage=(2054, 500)),
+        )
+        assert (result["llm_calls"], _tokens(result)) == (1, (2054, 500, 2554))
+
+    def test_a_call_keeps_its_estimate_when_its_wrapper_has_only_an_estimate_too(self):
+        result = _ingested_result(_span(3, 2, output=ANSWER + ANSWER), _span(4, 3, output=ANSWER))
+        assert result["llm_calls"] == 1
+        assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+
+    def test_a_call_with_no_wrapper_keeps_its_estimate(self):
+        result = _ingested_result(_span(3, 2, output=ANSWER))
+        assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+
+    def test_calls_that_share_a_wrapper_keep_their_estimates(self):
+        result = _ingested_result(
+            _span(3, 2, usage=(5000, 900)),
+            _span(4, 3, output=ANSWER),
+            _span(5, 3, output=ANSWER),
+        )
+        assert result["llm_calls"] == 2
+        assert _tokens(result)[:2] == (2 * PROMPT_ESTIMATE, 2 * ANSWER_ESTIMATE)
+
+    @pytest.mark.parametrize("kind", ["TOOL", "AGENT"])
+    def test_a_call_beneath_a_tool_or_an_agent_keeps_its_estimate(self, kind):
+        # The outer span's tokens are its own call's, which stayed open while the tool ran.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)),
+            _span(4, 3, kind),
+            _span(5, 4, output=ANSWER),
+        )
+        assert result["llm_calls"] == 2
+        assert _tokens(result)[:2] == (2054 + PROMPT_ESTIMATE, 500 + ANSWER_ESTIMATE)
+
+    def test_a_wrappers_estimate_is_never_lent(self):
+        # The provider refused the call, so nothing was used, but the framework recorded an
+        # empty answer on its span and ingest estimated the prompt.
+        result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
+        assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
 
 
 class TestDecisionSpansAreModelCalls:
