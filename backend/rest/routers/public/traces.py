@@ -202,11 +202,11 @@ async def ingest_traces(
         s3_service.upload_bytes(s3_key, body, content_type="application/x-protobuf")
         logger.info(f"Stored OTLP batch to {s3_key} for project {project_id}")
     except Exception as e:
-        # Nothing was stored, so the batch only survives if the exporter sends it
-        # again. OTLP exporters retry a 503 and drop the batch on a 500. The
-        # storage client's error names internal endpoints, so it is logged here
-        # and kept out of the response.
-        logger.error(f"Failed to upload OTLP batch to S3: {e}")
+        # The batch was not queued, so it only survives if the exporter sends it
+        # again. OTLP exporters retry a 503 and must not retry a 500. The storage
+        # client's error can name internal endpoints, so it is logged here and
+        # kept out of the response.
+        logger.error(f"Failed to upload OTLP batch to S3 for {s3_key}: {e}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not store the batch. Retry shortly.",
