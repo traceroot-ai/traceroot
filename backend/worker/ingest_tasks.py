@@ -162,11 +162,14 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
       where the client span names one it doesn't.
 
     Ingest estimates the tokens of most spans that reported none from their text, and
-    prices them from that. An estimate never stands in for what was reported. A call's own
-    gives way, tokens and price together, to a sole wrapper that reported usage, and is
-    kept only when there is none. A wrapper's is never lent.
+    prices the estimate unless the span reported its cost. A call's estimated tokens give
+    way to the ones its sole wrapper reported, and its estimated price gives way to its sole
+    wrapper's cost. An estimated price never stands beside reported tokens, and a wrapper's
+    estimate is never lent. A cost the span reported is kept whatever its tokens are (see
+    ``_price_is_estimated``). Only the sole wrapper is asked: an estimate stands when the
+    figures were reported further up, or on a step around several calls.
 
-    A cost of 0 on a span that reported no usage is not a price (see ``_price``), on the
+    A cost of 0 on a span with no tokens at all is not a price (see ``_price``), on the
     call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
     wrapper, stays unpriced.
 
@@ -177,8 +180,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     SCORER.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time, usage_details)``. A span
-    row that appears more than once is one span. A part with no model call folds to all-zero.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details,
+    model_name)``. A span row that appears more than once is one span. A part with no model
+    call folds to all-zero.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -195,6 +199,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         span_start_time,
         span_end_time,
         usage_details,
+        model_name,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -206,6 +211,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             # Ingest fills this map whenever the span reported its tokens, and leaves it
             # empty when it estimated them.
             "reported": bool(usage_details),
+            "model": model_name,
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -311,21 +317,19 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             part = scorer if sid in in_scorer else task
             part.llm_calls += 1
             wrapper = _sole_wrapper(sid, spans, parents, calls_under)
-            if wrapper is not None and _estimated_usage(wrapper):
-                wrapper = None
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
             usage = sp
-            cost = _price(sp)
-            if wrapper is not None and _has_usage(wrapper) and not _reported_usage(sp):
+            if wrapper is not None and _reported_usage(wrapper) and not _reported_usage(sp):
                 usage = wrapper
-                if _estimated_usage(sp):
-                    cost = None
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
-            if cost is None and wrapper is not None:
+            cost = None if _price_is_estimated(sp) else _price(sp)
+            if cost is None and wrapper is not None and not _price_is_estimated(wrapper):
                 cost = _price(wrapper)
+            if cost is None and usage is sp:
+                cost = _price(sp)
             if cost is not None:
                 call_costs[sid] = cost
                 part.priced_llm_calls += 1
@@ -393,16 +397,31 @@ def _reported_usage(span: dict) -> bool:
     return span["reported"] and _has_usage(span)
 
 
-def _estimated_usage(span: dict) -> bool:
-    return not span["reported"] and _has_usage(span)
+def _price_is_estimated(span: dict) -> bool:
+    """Whether the span's cost is the price ingest gave the tokens it estimated, and not a
+    cost the span reported.
+
+    The row doesn't say which, but ingest prices an estimate from the two token counts it
+    stores, so a cost the estimate doesn't come to was reported, a 0 included. Where the
+    catalog's price for the model has changed since, an estimate's price no longer matches
+    and is kept as if it had been reported."""
+    if span["reported"] or not _has_usage(span) or span["cost"] is None:
+        return False
+    from worker.tokens.pricing import estimated_cost
+
+    estimate = estimated_cost(
+        span["model"] or "", int(span["input_tokens"] or 0), int(span["output_tokens"] or 0)
+    )
+    # The column keeps nine decimals and cuts off the rest.
+    return estimate is not None and abs(float(span["cost"]) - estimate) < 2e-9
 
 
 def _price(span: dict) -> float | None:
     """The span's cost if it is a real price, else None.
 
-    A cost of 0 on a span that reported no usage is missing telemetry, not a free call:
+    A cost of 0 on a span with no tokens at all is missing telemetry, not a free call:
     ingest prices a call with no usage and no captured text from zero tokens, and a priced
-    model then stores exactly 0. A 0 on a span that reported usage is a real price.
+    model then stores exactly 0. A 0 on a span with tokens is a real price.
     """
     cost = span["cost"]
     if cost is None or (not cost and not _has_usage(span)):
@@ -602,7 +621,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time, usage_details FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details, model_name FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
