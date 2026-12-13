@@ -135,7 +135,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     agent is another call, made while the span above it stayed open (Google ADK runs its
     tools and sub-agents that way), so that span is a call of its own if it reported usage
     or a price, and isn't counted if it reported neither. The LLM time of a call left open
-    this way leaves out the calls nearest beneath it, whose time is their own.
+    this way leaves out the moments a call beneath it was running, which are that call's.
 
     A model-call span's own cost counts if it is a call or the ancestor one borrows from
     (below). The cost of a step around several calls is one price for all of them. It adds
@@ -228,13 +228,12 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         # spans and not with spans times depth. ``calls_under`` is how many calls a span
         # wraps, so a usage-less call only borrows from an ancestor whose usage is that
         # call's alone. ``above_a_call`` also has the spans whose calls are all beneath a
-        # tool or an agent, and ``ms_under`` the time of the calls nearest beneath each span.
-        # ``children_first`` keeps the order the spans were taken in, for the costs below.
+        # tool or an agent. ``children_first`` keeps the order the spans were taken in, for
+        # the steps below.
         spans = t["spans"]
         calls: set[str] = set()
         calls_under: dict[str, int] = defaultdict(int)
         above_a_call: set[str] = set()
-        ms_under: dict[str, int] = defaultdict(int)
         children_first: list[str] = []
         children_left = dict.fromkeys(spans, 0)
         for parent in parents.values():
@@ -256,11 +255,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 continue
             if sid in calls:
                 calls_under[parent] += 1
-                ms_under[parent] += _duration_ms(sp)
-            else:
-                ms_under[parent] += ms_under[sid]
-                if sp["kind"] not in _NESTED_WORK_KINDS:
-                    calls_under[parent] += calls_under[sid]
+            elif sp["kind"] not in _NESTED_WORK_KINDS:
+                calls_under[parent] += calls_under[sid]
             if sid in calls or sid in above_a_call:
                 above_a_call.add(parent)
             if parent in children_left:
@@ -283,6 +279,17 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             for s in loop:
                 children_left[s] = 0
                 calls_under[s] = calls_on_loop
+
+        # The calls nearest beneath each call. Every span is taken after its parent here, so
+        # the parent's nearest call above is known.
+        call_above: dict[str, str | None] = {}
+        within: dict[str, list[dict]] = defaultdict(list)
+        for sid in reversed(children_first):
+            parent = parents.get(sid)
+            above = parent if parent in calls else call_above.get(parent)
+            call_above[sid] = above
+            if sid in calls and above is not None:
+                within[above].append(spans[sid])
 
         task, scorer = LlmMetrics(), LlmMetrics()
         call_costs: dict[str, float] = {}
@@ -307,7 +314,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             if cost is not None:
                 call_costs[sid] = cost
                 part.priced_llm_calls += 1
-            part.llm_duration_ms += max(0, _duration_ms(sp) - ms_under[sid])
+            part.llm_duration_ms += _own_ms(sp, within[sid])
 
         # What is already billed beneath each span in its part. ``wrapped_cost`` leaves out
         # what lies beneath a tool or an agent, and ``wraps_unpriced`` has the spans that
@@ -343,12 +350,23 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     return result
 
 
-def _duration_ms(span: dict) -> int:
-    """The span's duration. An unfinished span has no end time; it contributes no duration
-    rather than being treated as instantaneous."""
-    if span["start"] is None or span["end"] is None:
+def _own_ms(call: dict, within: list[dict]) -> int:
+    """The call's duration, less what the calls ``within`` it cover of it, each moment once.
+    Sub-agents can run at the same time, and can outlive the call that started them.
+
+    An unfinished span has no end time; it contributes no duration rather than being treated
+    as instantaneous, and covers nothing."""
+    if call["start"] is None or call["end"] is None:
         return 0
-    return max(0, round((span["end"] - span["start"]).total_seconds() * 1000))
+    own = call["end"] - call["start"]
+    covered_to = call["start"]
+    finished = [c for c in within if c["start"] is not None and c["end"] is not None]
+    for inner in sorted(finished, key=lambda c: c["start"]):
+        start, end = max(inner["start"], covered_to), min(inner["end"], call["end"])
+        if end > start:
+            own -= end - start
+            covered_to = end
+    return max(0, round(own.total_seconds() * 1000))
 
 
 def _has_usage(span: dict) -> bool:
