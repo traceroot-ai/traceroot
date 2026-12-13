@@ -137,8 +137,11 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     or a price, and isn't counted if it reported neither. The LLM time of a call left open
     this way leaves out the calls nearest beneath it, whose time is their own.
 
-    A model-call span's own cost counts only if it is a call or the ancestor one borrows
-    from (below).
+    A model-call span's own cost counts if it is a call or the ancestor one borrows from
+    (below). The cost of a step around several calls is one price for all of them. It adds
+    nothing when each of them has a price. When one has none, the step adds what its cost
+    exceeds the cost it wraps by, so the money isn't lost, and the call stays unpriced. The
+    cost of a tool or an agent beneath the step is apart from it, as their calls are.
 
     A cost on any other span is part of ``cost`` too, as it is of the trace's own total,
     but the span is not a call and is neither counted nor priced as one. A TOOL's cost is
@@ -306,19 +309,35 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 part.priced_llm_calls += 1
             part.llm_duration_ms += max(0, _duration_ms(sp) - ms_under[sid])
 
-        # What is already billed beneath each span in its part.
+        # What is already billed beneath each span in its part. ``wrapped_cost`` leaves out
+        # what lies beneath a tool or an agent, and ``wraps_unpriced`` has the spans that
+        # wrap a call still without a price.
         cost_under: dict[str, float] = defaultdict(float)
+        wrapped_cost: dict[str, float] = defaultdict(float)
+        wraps_unpriced: set[str] = set()
         for sid in children_first:
             sp = spans[sid]
-            billed = call_costs.get(sid, 0.0)
-            if sp["kind"] not in _MODEL_CALL_KINDS:
-                billed = _price(sp) or 0.0
-                if sp["kind"] != SpanKind.TOOL:
-                    billed = max(0.0, billed - cost_under[sid])
+            price = _price(sp)
+            billed = price or 0.0
+            unpriced = sid in wraps_unpriced
+            if sid in calls:
+                billed = call_costs.get(sid, 0.0)
+                unpriced = sid not in call_costs
+            elif sp["kind"] in _MODEL_CALL_KINDS:
+                billed = max(0.0, billed - wrapped_cost[sid]) if unpriced else 0.0
+                unpriced = unpriced and price is None
+            elif sp["kind"] != SpanKind.TOOL:
+                billed = max(0.0, billed - cost_under[sid])
             part = scorer if sid in in_scorer else task
             part.cost += billed
-            if sid in parents:
-                cost_under[parents[sid]] += cost_under[sid] + billed
+            parent = parents.get(sid)
+            if parent is None:
+                continue
+            cost_under[parent] += cost_under[sid] + billed
+            if sp["kind"] not in _NESTED_WORK_KINDS:
+                wrapped_cost[parent] += wrapped_cost[sid] + billed
+                if unpriced:
+                    wraps_unpriced.add(parent)
 
         result[trace_id] = EvalTraceMetrics(task=task, scorer=scorer)
     return result

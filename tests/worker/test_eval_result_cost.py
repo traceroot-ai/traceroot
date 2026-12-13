@@ -631,7 +631,8 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         assert (m.llm_calls, m.priced_llm_calls) == (1, 0)
 
     def test_a_wrapper_around_several_calls_lends_no_cost(self):
-        # The step's 0.01 is for both calls, so neither call can take it as its own.
+        # The step's 0.01 is for both calls, so neither call can take it as its own. It
+        # still counts: call-b has no price, and 0.008 of the 0.01 is for it.
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -641,7 +642,7 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
             ]
         )
         assert (m.llm_calls, m.priced_llm_calls) == (2, 1)
-        assert m.cost == pytest.approx(0.002)
+        assert m.cost == pytest.approx(0.01)
 
 
 class TestDecisionSpansAreModelCalls:
@@ -834,6 +835,70 @@ class TestCostsOnOtherSpansAreAdded:
         task = self._task([_row("agent", "root", "AGENT", 0.10), _row("llm", "agent", "LLM", None)])
         assert task.cost == pytest.approx(0.10)
         assert (task.llm_calls, task.priced_llm_calls) == (1, 0)
+
+    @pytest.mark.parametrize(
+        ("call_costs", "billed"),
+        [
+            pytest.param((None, None), 0.30, id="no-call-has-a-price"),
+            pytest.param((0.10, None), 0.30, id="one-call-has-no-price"),
+            pytest.param((0.10, 0.15), 0.25, id="every-call-has-its-own-price"),
+            pytest.param((0.35, None), 0.35, id="the-calls-cost-more-than-the-step"),
+        ],
+    )
+    @pytest.mark.parametrize("between", [None, "SPAN"])
+    def test_a_steps_price_is_kept_when_a_call_it_wraps_has_none(self, between, call_costs, billed):
+        rows = [_row("step", "root", "LLM", 0.30, tokens=(9, 9, 18))]
+        if between:
+            rows.append(_row("between", "step", between, None))
+        rows += [
+            _row(f"call-{i}", "between" if between else "step", "LLM", cost, tokens=(5, 5, 10))
+            for i, cost in enumerate(call_costs)
+        ]
+        task = self._task(rows)
+        assert task.cost == pytest.approx(billed)
+        # The step's price doesn't say what either call cost, so it prices neither.
+        assert (task.llm_calls, task.priced_llm_calls) == (
+            2,
+            sum(c is not None for c in call_costs),
+        )
+
+    def test_only_the_nearest_step_with_a_price_stands_in_for_unpriced_calls(self):
+        task = self._task(
+            [
+                _row("outer", "root", "LLM", 0.35),
+                _row("step", "outer", "LLM", 0.30),
+                _row("call-a", "step", "LLM", None),
+                _row("call-b", "step", "LLM", None),
+            ]
+        )
+        assert task.cost == pytest.approx(0.30)
+
+    def test_a_tools_price_is_added_to_the_model_call_that_stays_open_over_it(self):
+        # The price of a model-call span is for model calls, whether one span saw the call or
+        # a framework and a client did. So the tool's is never taken to be part of it.
+        tool = _row("search", "framework", "TOOL", 0.04)
+        framework = _row("framework", "root", "LLM", 0.10, tokens=(5, 5, 10))
+        client = _row("client", "framework", "LLM", None)
+        for rows in ([framework, tool], [framework, client, tool]):
+            task = self._task(rows)
+            assert task.cost == pytest.approx(0.14)
+            assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    @pytest.mark.parametrize("agent_cost", [None, 0.34])
+    def test_every_call_is_billed_when_one_stays_open_over_a_sub_agent(self, agent_cost):
+        # Three calls at 0.10 and a paid tool at 0.04, with or without the agent's total.
+        task = self._task(
+            [
+                _row("agent", "root", "AGENT", agent_cost),
+                _row("asks", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("tool", "asks", "TOOL", 0.04),
+                _row("child", "tool", "AGENT", None),
+                _row("answers", "child", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("final", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+            ]
+        )
+        assert task.cost == pytest.approx(0.34)
+        assert (task.llm_calls, task.priced_llm_calls, task.total_tokens) == (3, 3, 30)
 
     def test_each_part_keeps_its_own_spans_costs(self):
         m = _eval_metrics_by_trace(
