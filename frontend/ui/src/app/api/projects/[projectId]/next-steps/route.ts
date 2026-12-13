@@ -28,7 +28,8 @@ type RouteParams = { params: Promise<{ projectId: string }> };
 // Which of the project home's next steps the project has done, each read from
 // data it already has: a first trace (its first-trace time, filled from the trace
 // store for a project whose traces predate it — lib/first-trace-backfill.ts), a
-// detector, a signal and an evaluation run. Skipping and hiding are the browser's.
+// detector, a signal, an evaluation run and, when available, a successful manual
+// Loop run. Skipping and hiding are the browser's.
 async function handleGET(_req: NextRequest, { params }: RouteParams) {
   const authResult = await requireAuth();
   if (authResult.error) return authResult.error;
@@ -67,8 +68,8 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
     !isDemoViewer(project.workspaceId, accessResult.membership.role) &&
     hasMinRole(accessResult.membership.role, Role.MEMBER)
       ? await loopProgress(projectId, project.workspaceId).catch((error) => {
-          console.error("[next-steps] Loop lookup failed", error);
-          return undefined;
+          console.error("[next-steps] Loop lookup failed for project", projectId, error);
+          return null;
         })
       : undefined;
   return NextResponse.json({
@@ -86,24 +87,24 @@ async function loopProgress(
   projectId: string,
   workspaceId: string,
 ): Promise<ProjectNextSteps["loop"]> {
-  const [success, loops] = await Promise.all([
-    prisma.loopRun.findFirst({
-      where: { projectId, trigger: "manual", status: { in: ["succeeded", "quiet"] } },
-      select: { id: true },
-    }),
-    prisma.loop.findMany({
-      where: { projectId },
-      select: {
-        id: true,
-        status: true,
-        runs: {
-          where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
-          select: { id: true },
-          take: 1,
-        },
+  // Read active runs first. A run finishing between reads must either earn
+  // credit below or keep Home polling until it sees the outcome.
+  const loops = await prisma.loop.findMany({
+    where: { projectId },
+    select: {
+      id: true,
+      status: true,
+      runs: {
+        where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
+        select: { id: true },
+        take: 1,
       },
-    }),
-  ]);
+    },
+  });
+  const success = await prisma.loopRun.findFirst({
+    where: { projectId, trigger: "manual", status: { in: ["succeeded", "quiet"] } },
+    select: { id: true },
+  });
   const progress = {
     done: !!success,
     active: loops.some((loop) => loop.runs.length > 0),
