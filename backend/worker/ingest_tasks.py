@@ -157,11 +157,14 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     - Tokens: a counted call that reported no usage takes its sole wrapper's tokens, if
       that wrapper reported usage. Streaming often leaves the client span without usage
       while the framework span around it has it. A call that reported usage keeps its own.
-      Ingest estimates the tokens of most spans that reported none from their text. Such
-      an estimate is a call's own only when there is nothing to borrow, and is never lent.
     - Cost: a counted call with no cost of its own takes its sole wrapper's cost, whether
-      or not it reported tokens. A framework span priced from its model name can wrap a
-      client span that reported tokens but no model name, and so has no price.
+      or not it reported tokens. A framework span can name a model the catalog prices
+      where the client span names one it doesn't.
+
+    Ingest estimates the tokens of most spans that reported none from their text, and
+    prices them from that. An estimate never stands in for what was reported. A call's own
+    gives way, tokens and price together, to a sole wrapper that reported usage, and is
+    kept only when there is none. A wrapper's is never lent.
 
     A cost of 0 on a span that reported no usage is not a price (see ``_price``), on the
     call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
@@ -308,15 +311,19 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             part = scorer if sid in in_scorer else task
             part.llm_calls += 1
             wrapper = _sole_wrapper(sid, spans, parents, calls_under)
+            if wrapper is not None and _estimated_usage(wrapper):
+                wrapper = None
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
             usage = sp
-            if wrapper is not None and _reported_usage(wrapper) and not _reported_usage(sp):
+            cost = _price(sp)
+            if wrapper is not None and _has_usage(wrapper) and not _reported_usage(sp):
                 usage = wrapper
+                if _estimated_usage(sp):
+                    cost = None
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
-            cost = _price(sp)
             if cost is None and wrapper is not None:
                 cost = _price(wrapper)
             if cost is not None:
@@ -384,6 +391,10 @@ def _has_usage(span: dict) -> bool:
 
 def _reported_usage(span: dict) -> bool:
     return span["reported"] and _has_usage(span)
+
+
+def _estimated_usage(span: dict) -> bool:
+    return not span["reported"] and _has_usage(span)
 
 
 def _price(span: dict) -> float | None:

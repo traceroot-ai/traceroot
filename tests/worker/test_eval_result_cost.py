@@ -681,7 +681,9 @@ ANSWER = "word " * 400
 PROMPT_ESTIMATE, ANSWER_ESTIMATE = len(PROMPT) // 4, len(ANSWER) // 4
 
 
-def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
+def _span(
+    number, parent, kind="LLM", *, output=None, usage=None, failed=False, model="claude-sonnet-4"
+):
     """One span as an instrumentor sends it. An LLM span always records its model and its
     prompt, and ``output`` and ``usage`` (input, output) only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
@@ -689,7 +691,7 @@ def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
         attributes = [make_attr("traceroot.span.type", kind.lower())]
     if kind == "LLM":
         attributes += [
-            make_attr("llm.model_name", "claude-sonnet-4-20250514"),
+            make_attr("llm.model_name", model),
             make_attr("input.value", PROMPT),
         ]
     if output is not None:
@@ -719,8 +721,8 @@ def _ingested_result(*spans):
         dict(zip(column_names, row, strict=True)) for row in rows
     )
     payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
-    prices = {"input": 0.000001, "output": 0.00001}
-    with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+    prices = {"claude-sonnet-4": {"input": 0.000001, "output": 0.00001}}
+    with patch("worker.tokens.pricing.get_model_price", side_effect=prices.get):
         ClickHouseClient(driver).insert_spans_batch(
             transform_otel_to_clickhouse(payload, "proj-1")[1]
         )
@@ -756,6 +758,34 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert result["llm_calls"] == 1
         assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.007054), 1)
+
+    def test_a_judges_streamed_call_does_too(self):
+        result = _ingested_result(
+            _span(3, 1, "SCORER"), _span(4, 3, output=ANSWER, usage=(2054, 500)), _span(5, 4)
+        )
+        assert (result["scorer_llm_calls"], result["scorer_priced_llm_calls"]) == (1, 1)
+        assert result["scorer_cost"] == pytest.approx(0.007054)
+        assert (result["llm_calls"], result["cost"]) == (0, 0)
+
+    def test_an_estimated_price_never_sits_beside_reported_tokens(self):
+        # The wrapper's model isn't in the catalog, so the call has no price. The price ingest
+        # gave the client's span is the estimate's.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500), model="claude-unlisted"), _span(4, 3)
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, 0)
+
+    def test_a_call_that_reported_its_usage_takes_no_estimated_price(self):
+        # The wrapper's price is still part of the cost, as a step's is above an unpriced call.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER),
+            _span(4, 3, output=ANSWER, usage=(2054, 500), model="claude-unlisted"),
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["llm_calls"], result["priced_llm_calls"]) == (1, 0)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6 + ANSWER_ESTIMATE * 1e-5)
 
     def test_a_chain_between_the_two_changes_nothing(self):
         result = _ingested_result(
@@ -774,6 +804,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         result = _ingested_result(_span(3, 2, output=ANSWER + ANSWER), _span(4, 3, output=ANSWER))
         assert result["llm_calls"] == 1
         assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6 + ANSWER_ESTIMATE * 1e-5)
 
     def test_a_call_with_no_wrapper_keeps_its_estimate(self):
         result = _ingested_result(_span(3, 2, output=ANSWER))
@@ -804,6 +835,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         # empty answer on its span and ingest estimated the prompt.
         result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
         assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
+        assert result["priced_llm_calls"] == 0
 
 
 class TestDecisionSpansAreModelCalls:
