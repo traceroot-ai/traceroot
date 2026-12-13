@@ -293,7 +293,7 @@ function dayLabel(day: Date): string {
  * applied deleted-usage records), and ledger minus metering. Then the day's
  * repeats: of the ids its hours counted, those the log also holds from before
  * the hour's 24 h lookback, which the ledger counted again. Differences are not
- * categorised here; the runbook's reconciliation query lists the ids behind one.
+ * categorised here.
  */
 function formatDailyLine(params: {
   day: Date;
