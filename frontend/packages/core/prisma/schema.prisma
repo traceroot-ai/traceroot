@@ -1146,12 +1146,14 @@ model EvaluationResult {
   // Summed wall-clock of the task's LLM spans — distinct from `durationMs`, which is the
   // whole case (task + scorers). Time inside model calls, not time around them.
   llmDurationMs        Int?      @map("llm_duration_ms")
-  // How many of the task's LLM calls carried a price; `cost` sums only those. Unlike the
-  // metrics above, the counts here are real counts (0 included), written for every result
-  // whose trace had spans. NULL with `scorerMetricsDerivedAt` set means no spans were found.
+  // How many of the task's LLM calls carried a price. `cost` sums those, plus the costs its
+  // other spans reported, such as a paid tool's. Unlike the metrics above, the counts here
+  // are real counts (0 included), written for every result whose trace had spans. NULL with
+  // `scorerMetricsDerivedAt` set means no spans were found, or a result from before the
+  // counts.
   pricedLlmCalls       Int?      @map("priced_llm_calls")
   // The scorer subtree's own totals, kept out of `cost` above. `scorerCost` is NULL when
-  // no scorer call was priced, and otherwise the real sum, which may be 0. These and
+  // nothing under the scorers had a cost, and otherwise the real sum, which may be 0. These and
   // `pricedLlmCalls` have their own backfill marker, `scorerMetricsDerivedAt`, below.
   scorerCost           Float?    @map("scorer_cost")
   scorerLlmCalls       Int?      @map("scorer_llm_calls")
@@ -1171,8 +1173,9 @@ model EvaluationResult {
   // as the other two markers. Separate from `metricsDerivedAt` because a worker without
   // the split still stamps that one, with its own time, after writing the task's metrics
   // alone; it never sets this one. So the backfill can still find the row: this is NULL,
-  // or a marker differs from it. Its partial index
-  // (`ix_eval_result_scorer_metrics_backfill`) lives in the migration.
+  // or a marker differs from it. 1970-01-01 marks a result from before the split, which the
+  // backfill leaves alone. Its partial index (`ix_eval_result_scorer_metrics_backfill`)
+  // lives in the migration.
   scorerMetricsDerivedAt DateTime? @map("scorer_metrics_derived_at") @db.Timestamp(6)
   createTime           DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime           DateTime  @updatedAt @map("update_time") @db.Timestamp(6)

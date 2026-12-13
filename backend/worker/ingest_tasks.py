@@ -85,7 +85,8 @@ _MODEL_CALL_KINDS = frozenset({SpanKind.LLM, SpanKind.DECISION})
 
 @dataclass
 class LlmMetrics:
-    """The model-call totals of one part of an evaluation trace: the task or its scorers."""
+    """The totals of one part of an evaluation trace, the task or its scorers: its model
+    calls, and in ``cost`` also what its other spans reported."""
 
     cost: float = 0.0
     prompt_tokens: int = 0
@@ -93,8 +94,8 @@ class LlmMetrics:
     total_tokens: int = 0
     llm_calls: int = 0
     llm_duration_ms: int = 0
-    # The calls that ended up with a cost. ``cost`` sums only these, so with none it is
-    # 0 for want of a price, not because the calls were free.
+    # The calls that ended up with a cost. A call without one adds nothing to ``cost``,
+    # for want of a price and not because it was free.
     priced_llm_calls: int = 0
 
 
@@ -122,30 +123,49 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     different number from the system under test's. Summing the trace naively would
     silently bill the candidate for grading itself.
 
-    Calls, tokens, LLM time and cost come from model-call spans (LLM or DECISION) with no
-    model-call descendant in the same part, so each model call is counted once. Two
-    instrumentors on one call (LangChain's ChatOpenAI span around the OpenAI client's span)
-    nest one LLM span in another with the same tokens and the same price, and an LLM-kind
-    step wrapper (``agent_step``) spans several calls. Counting every LLM span would count
-    those calls twice. Cost follows the same rule: summing every priced span billed nested
-    instrumentation twice, so a span's own cost counts only if it is a counted call or
-    the ancestor one borrows from (below). A cost reported on a span that is not a model
-    call (for example a tool's ``llm.cost.total``) is not counted, so cost is the sum of
-    model calls only.
+    Calls, tokens, LLM time and cost count each model call once. A model-call span (LLM or
+    DECISION) wraps a call only when that call is reached without passing a TOOL or AGENT
+    span. A span that wraps a call is not a call of its own: two instrumentors on one call
+    (LangChain's ChatOpenAI span around the OpenAI client's span) count once, and a step
+    around several calls (``agent_step``) counts as those calls. A call beneath a tool or an
+    agent is another call, made while the span above it stayed open (Google ADK runs its
+    tools and sub-agents that way), so that span is a call of its own if it reported usage
+    or a price, and isn't counted if it reported neither. The LLM time of a call left open
+    this way leaves out the calls nearest beneath it, whose time is their own.
+
+    A model-call span's own cost counts if it is a call or the ancestor one borrows from
+    (below). The cost of a step around several calls is one price for all of them. It adds
+    nothing when each of them has a price. When one has none, the step adds what its cost
+    exceeds the cost it wraps by, so the money isn't lost, and the call stays unpriced. The
+    cost of a tool or an agent beneath the step is apart from it, as their calls are.
+
+    A cost on any other span is part of ``cost`` too, as it is of the trace's own total,
+    but the span is not a call and is neither counted nor priced as one. A TOOL's cost is
+    the tool's own price, so all of it is added. Any other span (an agent, a step, the task
+    itself) may report a total that already covers the spans beneath it, so it adds only
+    what its cost exceeds theirs by.
 
     A call borrows only from its sole wrapper: the nearest model-call ancestor in its part,
     provided that ancestor wraps no other counted call. An ancestor around several calls
     has a total for all of them, so it is never borrowed from. Tokens and cost are borrowed
     separately:
 
-    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens.
-      Streaming often leaves the client span without usage while the framework span
-      around it has it. A call that reported usage keeps its own.
+    - Tokens: a counted call that reported no usage takes its sole wrapper's tokens, if
+      that wrapper reported usage. Streaming often leaves the client span without usage
+      while the framework span around it has it. A call that reported usage keeps its own.
     - Cost: a counted call with no cost of its own takes its sole wrapper's cost, whether
-      or not it reported tokens. A framework span priced from its model name can wrap a
-      client span that reported tokens but no model name, and so has no price.
+      or not it reported tokens. A framework span can name a model the catalog prices
+      where the client span names one it doesn't.
 
-    A cost of 0 on a span that reported no usage is not a price (see ``_price``), on the
+    Ingest estimates the tokens of most spans that reported none from their text, and
+    prices the estimate unless the span reported its cost. A call's estimated tokens give
+    way to the ones its sole wrapper reported, and its estimated price gives way to its sole
+    wrapper's cost. An estimated price never stands beside reported tokens, and a wrapper's
+    estimate is never lent. A cost the span reported is kept whatever its tokens are (see
+    ``_price_is_estimated``). Only the sole wrapper is asked: an estimate stands when the
+    figures were reported further up, or on a step around several calls.
+
+    A cost of 0 on a span with no tokens at all is not a price (see ``_price``), on the
     call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
     wrapper, stays unpriced.
 
@@ -156,8 +176,9 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     SCORER.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time)``. A span row that appears
-    more than once is one span. A part with no model call folds to all-zero.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details,
+    model_name)``. A span row that appears more than once is one span. A part with no model
+    call folds to all-zero.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -173,6 +194,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         total_tokens,
         span_start_time,
         span_end_time,
+        usage_details,
+        model_name,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -181,6 +204,10 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            # Ingest fills this map whenever the span reported its tokens, and leaves it
+            # empty when it estimated them.
+            "reported": bool(usage_details),
+            "model": model_name,
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -214,8 +241,10 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         # is already counted, so it is not a call of its own. ``calls_under`` counts the
         # counted calls beneath each span, so a usage-less call only borrows from an
         # ancestor whose usage is that call's alone.
+        # ``children_first`` keeps the order the spans were taken in, for the costs below.
         wraps_llm: set[str] = set()
         calls_under: dict[str, int] = defaultdict(int)
+        children_first: list[str] = []
         children_left = dict.fromkeys(t["spans"], 0)
         for parent in parents.values():
             if parent in children_left:
@@ -223,6 +252,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         ready = [sid for sid, left in children_left.items() if not left]
         while ready:
             sid = ready.pop()
+            children_first.append(sid)
             parent = parents.get(sid)
             if parent is None:
                 continue
@@ -245,6 +275,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             loop = [sid]
             while parents[loop[-1]] != sid:
                 loop.append(parents[loop[-1]])
+            children_first.extend(loop)
             calls = sum(calls_under[s] for s in loop)
             wraps = any(s in wraps_llm or t["spans"][s]["kind"] in _MODEL_CALL_KINDS for s in loop)
             for s in loop:
@@ -254,6 +285,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                     wraps_llm.add(s)
 
         task, scorer = LlmMetrics(), LlmMetrics()
+        call_costs: dict[str, float] = {}
         for sid, sp in t["spans"].items():
             # Token counts and call/latency/cost accounting are model-call-span facts.
             # Keying them on span_kind rather than "has tokens" keeps llm_calls honest for
@@ -262,18 +294,22 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 continue
             part = scorer if sid in in_scorer else task
             part.llm_calls += 1
-            wrapper = _sole_wrapper(sid, t["spans"], parents, calls_under)
+            wrapper = _sole_wrapper(sid, spans, parents, calls_under)
             # Tokens and cost are borrowed separately: a call can report tokens without a
             # price, or a price without tokens.
-            usage = sp if _has_usage(sp) or wrapper is None else wrapper
+            usage = sp
+            if wrapper is not None and _reported_usage(wrapper) and not _reported_usage(sp):
+                usage = wrapper
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
-            cost = _price(sp)
-            if cost is None and wrapper is not None:
+            cost = None if _price_is_estimated(sp) else _price(sp)
+            if cost is None and wrapper is not None and not _price_is_estimated(wrapper):
                 cost = _price(wrapper)
+            if cost is None and usage is sp:
+                cost = _price(sp)
             if cost is not None:
-                part.cost += float(cost)
+                call_costs[sid] = cost
                 part.priced_llm_calls += 1
             # An unfinished span has no end time; it contributes no duration rather than
             # being treated as instantaneous.
@@ -281,6 +317,36 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
                 part.llm_duration_ms += max(
                     0, round((sp["end"] - sp["start"]).total_seconds() * 1000)
                 )
+
+        # What is already billed beneath each span in its part. ``wrapped_cost`` leaves out
+        # what lies beneath a tool or an agent, and ``wraps_unpriced`` has the spans that
+        # wrap a call still without a price.
+        cost_under: dict[str, float] = defaultdict(float)
+        wrapped_cost: dict[str, float] = defaultdict(float)
+        wraps_unpriced: set[str] = set()
+        for sid in children_first:
+            sp = spans[sid]
+            price = _price(sp)
+            billed = price or 0.0
+            unpriced = sid in wraps_unpriced
+            if sid in calls:
+                billed = call_costs.get(sid, 0.0)
+                unpriced = sid not in call_costs
+            elif sp["kind"] in _MODEL_CALL_KINDS:
+                billed = max(0.0, billed - wrapped_cost[sid]) if unpriced else 0.0
+                unpriced = unpriced and price is None
+            elif sp["kind"] != SpanKind.TOOL:
+                billed = max(0.0, billed - cost_under[sid])
+            part = scorer if sid in in_scorer else task
+            part.cost += billed
+            parent = parents.get(sid)
+            if parent is None:
+                continue
+            cost_under[parent] += cost_under[sid] + billed
+            if sp["kind"] not in _NESTED_WORK_KINDS:
+                wrapped_cost[parent] += wrapped_cost[sid] + billed
+                if unpriced:
+                    wraps_unpriced.add(parent)
 
         result[trace_id] = EvalTraceMetrics(task=task, scorer=scorer)
     return result
@@ -290,12 +356,35 @@ def _has_usage(span: dict) -> bool:
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
 
 
+def _reported_usage(span: dict) -> bool:
+    return span["reported"] and _has_usage(span)
+
+
+def _price_is_estimated(span: dict) -> bool:
+    """Whether the span's cost is the price ingest gave the tokens it estimated, and not a
+    cost the span reported.
+
+    The row doesn't say which, but ingest prices an estimate from the two token counts it
+    stores, so a cost the estimate doesn't come to was reported, a 0 included. Where the
+    catalog's price for the model has changed since, an estimate's price no longer matches
+    and is kept as if it had been reported."""
+    if span["reported"] or not _has_usage(span) or span["cost"] is None:
+        return False
+    from worker.tokens.pricing import estimated_cost
+
+    estimate = estimated_cost(
+        span["model"] or "", int(span["input_tokens"] or 0), int(span["output_tokens"] or 0)
+    )
+    # The column keeps nine decimals and cuts off the rest.
+    return estimate is not None and abs(float(span["cost"]) - estimate) < 2e-9
+
+
 def _price(span: dict) -> float | None:
     """The span's cost if it is a real price, else None.
 
-    A cost of 0 on a span that reported no usage is missing telemetry, not a free call:
+    A cost of 0 on a span with no tokens at all is missing telemetry, not a free call:
     ingest prices a call with no usage and no captured text from zero tokens, and a priced
-    model then stores exactly 0. A 0 on a span that reported usage is a real price.
+    model then stores exactly 0. A 0 on a span with tokens is a real price.
     """
     cost = span["cost"]
     if cost is None or (not cost and not _has_usage(span)):
@@ -423,8 +512,8 @@ def _record_project_ingestion(project_id: str, received_at: datetime) -> None:
 def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -> None:
     """Denormalize each evaluation trace's CANDIDATE-TASK cost onto its EvaluationResult.
 
-    The SDK doesn't report per-case cost, so we derive it from the trace's model-call
-    cost, scoped to the candidate task (the scorer subtree is kept apart — see
+    The SDK doesn't report per-case cost, so we derive it from the costs on the trace's
+    spans, scoped to the candidate task (the scorer subtree is kept apart — see
     ``_eval_metrics_by_trace`` for why). This lets the runs table read ``result.cost``
     directly. The scorer subtree's own cost and call count are stored beside it, with how
     many calls in each part carried a price, so a run can tell judge overhead and unpriced
@@ -432,8 +521,10 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
 
     The priced-call counts and ``scorer_llm_calls`` are real counts, 0 included, written
     for every result whose trace had spans; a result whose trace had none is only stamped,
-    so NULL there with ``scorer_metrics_derived_at`` set means no spans were found.
-    ``scorer_cost`` is NULL when no scorer call was priced, else the real sum (0 allowed).
+    so NULL there with ``scorer_metrics_derived_at`` set means no spans were found, or a
+    result from before these columns.
+    ``scorer_cost`` is NULL when no scorer call was priced and no other scorer span
+    reported a cost, else the real sum (0 allowed).
 
     These columns have their own marker, ``scorer_metrics_derived_at``. The comment on the
     stamp below says how the three markers let the backfill find a row an older worker
@@ -491,7 +582,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details, model_name FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
@@ -504,7 +595,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                     # 0, while still letting an over-reported total be corrected
                     # back down. Every metric here shares that property, so they are written
                     # in one statement. The counts and scorer_cost take no NULLIF: their 0
-                    # is real, and scorer_cost is NULL only when no scorer call was priced.
+                    # is real, and scorer_cost is NULL only when nothing there had a cost.
                     cur.execute(
                         "UPDATE evaluation_results SET cost = NULLIF(%s, 0),"
                         " prompt_tokens = NULLIF(%s, 0), completion_tokens = NULLIF(%s, 0),"
@@ -521,7 +612,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                             task.llm_calls,
                             int4(task.llm_duration_ms, "llm_duration_ms"),
                             task.priced_llm_calls,
-                            scorer.cost if scorer.priced_llm_calls else None,
+                            scorer.cost if scorer.priced_llm_calls or scorer.cost else None,
                             scorer.llm_calls,
                             scorer.priced_llm_calls,
                             project_id,
@@ -548,7 +639,9 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 # `scorer_metrics_derived_at IS NULL`. A row it rewrote after it carries
                 # that worker's own time in the markers it stamps, so they differ from
                 # `scorer_metrics_derived_at`. The backfill selects both kinds and derives
-                # them again here.
+                # them again here. A row from before the marker's migration reads
+                # 1970-01-01, which the backfill leaves alone, so its stored cost isn't
+                # rewritten. Late spans still derive it here and replace that value.
                 cur.execute(
                     "UPDATE evaluation_results SET cost_derived_at = now(),"
                     " metrics_derived_at = now(), scorer_metrics_derived_at = now()"
@@ -585,10 +678,11 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     ``batch_size`` newest-first rows within a recent window (backed by the partial index
     ``ix_eval_result_cost_backfill``), the next run picks up any remainder.
 
-    The same sweep re-derives, at any age, every result this derivation did not write last
-    (the marker rule is on the stamp in ``_update_eval_result_costs``). Each derivation
-    stamps whatever it finds, so once no older worker runs, each pass shrinks that set by
-    up to ``batch_size`` rows until it is empty.
+    The same sweep re-derives, at any age, every result created since the scorer columns
+    were added that this derivation did not write last (the marker rule is on the stamp in
+    ``_update_eval_result_costs``). Each derivation stamps whatever it finds, so once no
+    older worker runs, each pass shrinks that set by up to ``batch_size`` rows until it is
+    empty. Results from before the columns keep the cost they have.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
@@ -622,9 +716,10 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
                 (batch_size,),
             )
             rows = list(cur.fetchall())
-            # Results of any age that the scorer split was never derived for, or that an
-            # older worker rewrote after it was. A separate query so each selection stays
-            # on its own partial index and a backlog of one cannot take the other's batch.
+            # Results that the scorer split was never derived for, or that an older worker
+            # rewrote after it was, but none from before the split's migration, which marked
+            # those 1970-01-01. A separate query so each selection stays on its own partial
+            # index and a backlog of one cannot take the other's batch.
             # The markers are compared with <>, not >: an older worker stamps its own
             # transaction's start time, which can be earlier than the time a derivation
             # here stamped even when the older worker wrote last. The WHERE is the
@@ -633,8 +728,9 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
             cur.execute(
                 "SELECT project_id, trace_id FROM evaluation_results "
                 "WHERE (scorer_metrics_derived_at IS NULL"
-                " OR cost_derived_at <> scorer_metrics_derived_at"
-                " OR metrics_derived_at <> scorer_metrics_derived_at)"
+                " OR (scorer_metrics_derived_at <> TIMESTAMP '1970-01-01'"
+                " AND (cost_derived_at <> scorer_metrics_derived_at"
+                " OR metrics_derived_at <> scorer_metrics_derived_at)))"
                 " AND trace_id IS NOT NULL "
                 "ORDER BY create_time DESC "
                 "LIMIT %s",
