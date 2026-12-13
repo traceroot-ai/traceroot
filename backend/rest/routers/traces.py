@@ -312,9 +312,17 @@ async def get_filter_values(
         FilterValuesResponse: Distinct values ordered by descending frequency.
 
     Raises:
-        HTTPException: 404 if the field is not in the registry, 400 if it is not a
+        HTTPException: 422 if ``span_end`` is requested without both window bounds,
+            404 if the field is not in the registry, 400 if it is not a
             distinct-query categorical.
     """
+    # Validate BEFORE the retention clamp: a finite plan silently fills in a missing
+    # start_after, which would otherwise mask the caller's invalid request.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     column = filter_columns.get_column(field)
     if column is None:
@@ -387,7 +395,17 @@ async def get_metadata_keys(
 
     Returns:
         MetadataKeysResponse: Keys with occurrence counts, by descending frequency.
+
+    Raises:
+        HTTPException: 422 if ``span_end`` is requested without both window bounds.
     """
+    # Same contract as the trace list: end-keyed discovery needs both edges of the
+    # window, and the retention clamp must not hide a missing bound.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     service = get_trace_discovery_service()
     # Off the event loop, same reasoning as the trace list: the key scan arrayJoins over

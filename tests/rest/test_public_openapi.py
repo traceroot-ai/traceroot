@@ -953,8 +953,10 @@ def test_create_project_curation_carries_agent_hidden_params():
 
 
 def test_run_widget_query_hides_time_basis_from_the_agent_tool():
-    # The alert preview still sends time_basis over this public endpoint; only
-    # the model-facing tool schema omits it. API/CLI keep the field.
+    # The public API/CLI accept time_basis, so callers can ask for alert-style
+    # end-time windows. Only the model-facing agent tool schema hides it: the
+    # frontend alert preview does NOT use this public endpoint — it calls the
+    # internal /projects/{id}/widgets/query route directly.
     schema = _schema()
     tool = schema["paths"]["/api/v1/public/widgets/query"]["post"]["x-tool"]
     assert tool["agentHiddenParams"] == ["time_basis"]

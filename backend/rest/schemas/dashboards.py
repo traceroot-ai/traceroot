@@ -160,7 +160,9 @@ class WidgetQueryRequest(_StrictModel):
             "matching alert evaluation and its live preview. On the traces view only "
             "uniq(user_id) and uniq(session_id) are supported with span_end: other "
             "trace measures describe only spans ending in the window, not the whole "
-            "trace, and are refused."
+            "trace, and are refused. Filters are also refused with span_end on the "
+            "traces view, so that a filter cannot match only the spans that ended "
+            "in the window. Spans-view measures support span_end with filters."
         ),
     )
 

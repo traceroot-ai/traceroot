@@ -56,12 +56,16 @@ def _discovery_cache_key(
     subject: str,
     normalized_start: datetime,
     normalized_end: datetime | None,
+    normalized_cutoff: datetime | None = None,
 ) -> tuple:
     """Cache key for one discovery answer.
 
     Quantized to whole minutes so per-render jitter in the window bounds (the UI
     recomputes "now - duration" every render) can't bypass the cache and force a fresh
-    full-project GROUP BY on every open.
+    full-project GROUP BY on every open. The effective retention cutoff is part of
+    the key for the same reason: two readers with the same project/window but a
+    different plan must never share an answer computed from a wider scan. A plan
+    downgrade must not resurrect a cached enterprise-plan list.
 
     Args:
         namespace (str): Which discovery answer space the key belongs to — the scanned
@@ -72,6 +76,8 @@ def _discovery_cache_key(
             column name, or the map column key discovery reads.
         normalized_start (datetime): Naive-UTC lower window bound.
         normalized_end (datetime | None): Naive-UTC upper window bound, or ``None``.
+        normalized_cutoff (datetime | None): Naive-UTC plan cutoff that bounded the
+            scan, or ``None`` for an unrestricted reader.
 
     Returns:
         tuple: The cache key.
@@ -82,6 +88,7 @@ def _discovery_cache_key(
         subject,
         _floor_minute(normalized_start),
         _floor_minute(normalized_end),
+        _floor_minute(normalized_cutoff),
     )
 
 
@@ -338,9 +345,15 @@ class TraceDiscoveryService:
             list[dict]: ``[{"value": str, "count": int}]`` by descending frequency.
         """
         normalized_start, normalized_end = _resolve_scan_window(start_after, end_before)
+        normalized_cutoff = to_utc_naive(retention_cutoff) if retention_cutoff is not None else None
         namespace = f"{table}:{span_time_basis}"
         cache_key = _discovery_cache_key(
-            namespace, project_id, column, normalized_start, normalized_end
+            namespace,
+            project_id,
+            column,
+            normalized_start,
+            normalized_end,
+            normalized_cutoff,
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -363,12 +376,19 @@ class TraceDiscoveryService:
                 )
             else:
                 relation = span_relation_sql(params)
+                # Dedup ReplacingMergeTree trace versions BEFORE the value fan-out,
+                # exactly like the span-start path. Without this a trace with several
+                # versions would contribute its column value once per version and
+                # report a higher frequency than the start-keyed path.
                 source = (
-                    f"SELECT t.{column} AS value FROM traces AS t "
+                    f"SELECT {column} AS value FROM ("
+                    f"SELECT t.project_id, t.trace_id, t.{column} FROM traces AS t "
                     f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only('t')} "
                     f"AND t.trace_start_time >= {{trace_scan_start_time:DateTime64(3)}} "
                     f"AND t.trace_start_time < {{end_before:DateTime64(3)}} "
-                    f"AND t.trace_id IN ({relation}) AND {_evaluation_exclusion(params)}"
+                    f"AND t.trace_id IN ({relation}) AND {_evaluation_exclusion(params)} "
+                    f"ORDER BY t.ch_update_time DESC "
+                    f"LIMIT 1 BY t.project_id, t.trace_id)"
                 )
         else:
             inner_where, params = _window_scan(
@@ -436,6 +456,7 @@ class TraceDiscoveryService:
             both discovery surfaces render one list type.
         """
         normalized_start, normalized_end = _resolve_scan_window(start_after, end_before)
+        normalized_cutoff = to_utc_naive(retention_cutoff) if retention_cutoff is not None else None
         namespace = f"{_METADATA_KEYS_NAMESPACE}:{span_time_basis}"
         cache_key = _discovery_cache_key(
             namespace,
@@ -443,6 +464,7 @@ class TraceDiscoveryService:
             "metadata_map",
             normalized_start,
             normalized_end,
+            normalized_cutoff,
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -457,13 +479,20 @@ class TraceDiscoveryService:
                 f"({span_relation_sql(params, ('metadata_map',))}) "
                 f"WHERE trace_id NOT IN {_evaluation_trace_ids('start_after', 'end_before')}"
             )
+            # The trace half must dedup ReplacingMergeTree versions BEFORE the key
+            # fan-out, like its span-start counterpart. Otherwise a trace stored in
+            # several versions contributes its keys once per version, inflating key
+            # counts relative to the start-keyed path for the same population.
             trace_source = (
-                f"SELECT arrayJoin(mapKeys(t.metadata_map)) AS value FROM traces AS t "
+                f"SELECT arrayJoin(mapKeys(metadata_map)) AS value FROM ("
+                f"SELECT t.project_id, t.trace_id, t.metadata_map FROM traces AS t "
                 f"WHERE project_id = {{project_id:String}} AND {customer_traffic_only('t')} "
                 f"AND t.trace_start_time >= {{trace_scan_start_time:DateTime64(3)}} "
                 f"AND t.trace_start_time < {{end_before:DateTime64(3)}} "
                 f"AND t.trace_id IN ({span_relation_sql(params)}) "
-                f"AND {_evaluation_exclusion(params)}"
+                f"AND {_evaluation_exclusion(params)} "
+                f"ORDER BY t.ch_update_time DESC "
+                f"LIMIT 1 BY t.project_id, t.trace_id)"
             )
         else:
             span_where, span_params = _window_scan(

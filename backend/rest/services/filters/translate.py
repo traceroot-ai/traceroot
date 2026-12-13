@@ -304,7 +304,12 @@ def _span_time_bound(params: dict) -> str:
     return ""
 
 
-def span_relation_sql(params: dict, value_columns: Sequence[str] = ()) -> str:
+def span_relation_sql(
+    params: dict,
+    value_columns: Sequence[str] = (),
+    *,
+    project_value_columns: bool = True,
+) -> str:
     """The deduped span relation, projecting trace_id plus ``value_columns``.
 
     One SQL definition shared by the trace-row selector, every filter semi-join
@@ -314,6 +319,13 @@ def span_relation_sql(params: dict, value_columns: Sequence[str] = ()) -> str:
     ``_span_time_bound``'s bounded scan. In end-keyed mode the half-open
     ``span_end_time`` window is applied AFTER deduplication, so a newer version
     that moved a span out of the window suppresses its stale in-window version.
+
+    Set ``project_value_columns=False`` for the aggregate path: its tail carries
+    a ``GROUP BY trace_id``, so the grouped SELECT may project only ``trace_id``.
+    The value columns stay in the *inner* relation's projection, where the
+    ``HAVING`` aggregate functions still read them. Projecting them from the
+    grouped SELECT would put unaggregated columns under ``GROUP BY``, which
+    ClickHouse rejects.
 
     Returns:
         str: A ``SELECT trace_id [, value_columns] FROM (...)`` relation.
@@ -328,7 +340,9 @@ def span_relation_sql(params: dict, value_columns: Sequence[str] = ()) -> str:
     projection = dict.fromkeys(
         ("project_id", "trace_id", "span_id", "source", *window_cols, *value_columns)
     )
-    selected = ", ".join(dict.fromkeys(("trace_id", *value_columns)))
+    selected = ", ".join(
+        dict.fromkeys(("trace_id", *(value_columns if project_value_columns else ())))
+    )
     inner = (
         f"SELECT {', '.join(projection)} "
         "FROM spans "
@@ -346,13 +360,21 @@ def span_relation_sql(params: dict, value_columns: Sequence[str] = ()) -> str:
     return f"SELECT {selected} FROM ({inner})"
 
 
-def _span_scan_relation(value_columns: Sequence[str], params: dict, tail: str = "") -> str:
+def _span_scan_relation(
+    value_columns: Sequence[str],
+    params: dict,
+    tail: str = "",
+    *,
+    project_value_columns: bool = True,
+) -> str:
     """``span_relation_sql`` plus an optional predicate/grouping on the deduped rows.
 
     An ``IN`` sub-select must project exactly one column; ``value_columns`` are
-    for ``tail`` to read inside it, not for the outer projection.
+    for ``tail`` to read inside it, not for the outer projection. The aggregate
+    path's ``tail`` groups by ``trace_id``, so it asks for a trace_id-only middle
+    projection while the inner relation keeps the value columns for ``HAVING``.
     """
-    relation = span_relation_sql(params, value_columns)
+    relation = span_relation_sql(params, value_columns, project_value_columns=project_value_columns)
     suffix = f" {tail}" if tail else ""
     return f"SELECT trace_id FROM ({relation}{suffix})"
 
@@ -368,7 +390,13 @@ def completed_span_trace_ids(params: dict) -> str:
     return f"t.trace_id IN ({_span_scan_relation((), params)})"
 
 
-def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str:
+def _span_semijoin(
+    value_columns: Sequence[str],
+    tail: str,
+    params: dict,
+    *,
+    project_value_columns: bool = True,
+) -> str:
     """The one deduped span scan every span-level predicate filters through.
 
     Written once so the safety properties are a single-site question. It delegates
@@ -393,7 +421,7 @@ def _span_semijoin(value_columns: Sequence[str], tail: str, params: dict) -> str
     Returns:
         str: A ``t.trace_id IN (...)`` condition for the shared conditions list.
     """
-    return f"t.trace_id IN ({_span_scan_relation(value_columns, params, tail)})"
+    return f"t.trace_id IN ({_span_scan_relation(value_columns, params, tail, project_value_columns=project_value_columns)})"
 
 
 def _membership_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
@@ -449,7 +477,13 @@ def keyed_map_match(map_ref: str, key_ref: str, value_ref: str, op: str) -> str:
     return f"mapContains({map_ref}, {key_ref}) AND {map_ref}[{key_ref}] {comparison} {value_ref}"
 
 
-def _keyed_metadata_condition(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
+def _keyed_metadata_condition(
+    idx: int,
+    col: FilterColumn,
+    pred: Predicate,
+    params: dict,
+    trace_retention_guard: str | None = None,
+) -> str:
     """One condition matching a keyed metadata pair at EITHER trace or span scope.
 
     The SDK may attach a tag at either scope and the two key spaces are disjoint, so a trace
@@ -465,6 +499,10 @@ def _keyed_metadata_condition(idx: int, col: FilterColumn, pred: Predicate, para
         pred (Predicate): The predicate being lowered (its ``key`` is already validated
             non-empty by ``validate_predicate``).
         params (dict): The query parameter map, mutated in place with the bound key and value.
+        trace_retention_guard (str | None): Optional extra predicate on the trace half,
+            applied for end-keyed readers with finite retention so a trace that only
+            qualifies through a newer span cannot be matched on its pre-cutoff
+            metadata. The span half already scans from the capped scan floor.
 
     Returns:
         str: A single parenthesised condition for the shared conditions list.
@@ -481,6 +519,8 @@ def _keyed_metadata_condition(idx: int, col: FilterColumn, pred: Predicate, para
     else:
         params[vname] = pred.value  # EQ — exact match
     trace_half = keyed_map_match(f"t.{_METADATA_MAP_COLUMN}", key_ref, value_ref, pred.op)
+    if trace_retention_guard is not None:
+        trace_half = f"({trace_half}) AND ({trace_retention_guard})"
     span_where = f"WHERE {keyed_map_match(_METADATA_MAP_COLUMN, key_ref, value_ref, pred.op)}"
     span_half = _span_semijoin((_METADATA_MAP_COLUMN,), span_where, params)
     # Parenthesise the OR as one unit before it joins the shared conditions list. That list is
@@ -502,20 +542,34 @@ _COMPARISON_SQL = {
 }
 
 
-def _trace_condition(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
+def _trace_condition(
+    idx: int,
+    col: FilterColumn,
+    pred: Predicate,
+    params: dict,
+    trace_retention_guard: str | None = None,
+) -> str:
     """One inline predicate on the traces row for a TRACE-level (text) field.
 
     Filters ``t.<col>`` directly — no span scan — keyed on the outer query so it lands in
     both the page and count queries. ``eq`` is an exact match; ``contains`` is a
     case-insensitive ILIKE with the search value's wildcards escaped so a literal ``%``/
     ``_`` matches literally. The value binds as a parameter, never interpolated.
+
+    ``trace_retention_guard`` is added for end-keyed readers with finite retention: the
+    trace row may predate the cutoff (a newer child span still qualifies it) but its old
+    fields must not be matchable by a restricted reader.
     """
     pname = f"f_{col.name}_{idx}"
     if pred.op == FilterOperator.CONTAINS:
         params[pname] = f"%{escape_ilike(pred.value)}%"
-        return f"t.{col.name} ILIKE {{{pname}:String}}"
-    params[pname] = pred.value  # EQ — exact match
-    return f"t.{col.name} = {{{pname}:String}}"
+        condition = f"t.{col.name} ILIKE {{{pname}:String}}"
+    else:
+        params[pname] = pred.value  # EQ — exact match
+        condition = f"t.{col.name} = {{{pname}:String}}"
+    if trace_retention_guard is not None:
+        condition = f"({condition}) AND ({trace_retention_guard})"
+    return condition
 
 
 def _signal_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
@@ -570,7 +624,9 @@ def _aggregate_semijoin(frags: list[tuple[int, FilterColumn, Predicate]], params
     having = [_having_clause(i, col, pred, params) for i, col, pred in frags]
     value_columns = [c for _, col, _pred in frags for c in col.source_columns]
     tail = f"GROUP BY trace_id HAVING {' AND '.join(having)}"
-    return _span_semijoin(value_columns, tail, params)
+    # Only trace_id may be projected by the GROUP BY layer; the value columns
+    # remain in the inner deduped relation for the HAVING aggregates to read.
+    return _span_semijoin(value_columns, tail, params, project_value_columns=False)
 
 
 # How each filter level lowers: one predicate in, one condition out. SPAN_AGGREGATE is
@@ -578,7 +634,7 @@ def _aggregate_semijoin(frags: list[tuple[int, FilterColumn, Predicate]], params
 # since they all merge into a single GROUP BY ... HAVING semi-join, so ``build_conditions``
 # collects those and calls ``_aggregate_semijoin`` once. A level missing from this table is
 # a level with no lowering at all, which is the NotImplementedError case.
-_LEVEL_LOWERING: dict[FilterLevel, Callable[[int, FilterColumn, Predicate, dict], str]] = {
+_LEVEL_LOWERING: dict[FilterLevel, Callable[..., str]] = {
     # Inline trace-row predicates (t.*), keyed on the outer query so they land in both the
     # page and count queries.
     FilterLevel.TRACE: _trace_condition,
@@ -595,7 +651,9 @@ _LEVEL_LOWERING: dict[FilterLevel, Callable[[int, FilterColumn, Predicate, dict]
 }
 
 
-def build_conditions(filters: list[Predicate], params: dict) -> list[str]:
+def build_conditions(
+    filters: list[Predicate], params: dict, trace_retention_guard: str | None = None
+) -> list[str]:
     """Lower filter predicates to parameterized WHERE conditions.
 
     Each predicate is validated against the registry and then lowered by its level's entry
@@ -608,6 +666,10 @@ def build_conditions(filters: list[Predicate], params: dict) -> list[str]:
         filters (list[Predicate]): The predicates to apply (AND-combined).
         params (dict): The query parameter map, mutated in place with the bound values
             the returned conditions reference.
+        trace_retention_guard (str | None): Optional predicate applied to the TRACE-level
+            arms (inline ``t.*`` fields and the trace half of keyed metadata). Span-level
+            semi-joins are left alone: in end-keyed mode they already scan from the
+            retention-capped floor and must still qualify old root traces.
 
     Returns:
         list[str]: SQL condition strings to append to the shared ``conditions`` list
@@ -628,7 +690,10 @@ def build_conditions(filters: list[Predicate], params: dict) -> list[str]:
         lower = _LEVEL_LOWERING.get(col.level)
         if lower is None:
             raise NotImplementedError(f"level {col.level} not yet lowered: {col.name}")
-        conditions.append(lower(i, col, pred, params))
+        if col.level in (FilterLevel.TRACE, FilterLevel.KEYED_MAP):
+            conditions.append(lower(i, col, pred, params, trace_retention_guard))
+        else:
+            conditions.append(lower(i, col, pred, params))
     if aggregate:
         conditions.append(_aggregate_semijoin(aggregate, params))
     return conditions
