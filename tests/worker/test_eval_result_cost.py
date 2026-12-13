@@ -8,7 +8,7 @@ scorer subtree is kept out of the task's totals and measured on its own.
 
 `rows` mirror the ClickHouse projection the worker queries:
 ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens, output_tokens,
-total_tokens, span_start_time, span_end_time, usage_details)``.
+total_tokens, span_start_time, span_end_time, usage_details, model_name)``.
 
 The same exclusion governs TOKENS, and matters more there: an llm_judge reports usage
 just as a candidate model call does, so a naive trace-wide sum would bill the candidate
@@ -19,6 +19,7 @@ import logging
 import re
 import sys
 from datetime import datetime, timedelta
+from decimal import ROUND_DOWN, Decimal
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -48,7 +49,7 @@ def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
-    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details)
+    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None)
 
 
 def _cost(rows, trace=T):
@@ -284,6 +285,7 @@ class TestCacheTokensAreCountedOnce:
                 "span_start_time",
                 "span_end_time",
                 "usage_details",
+                "model_name",
             )
         )
         return s, row
@@ -682,10 +684,18 @@ PROMPT_ESTIMATE, ANSWER_ESTIMATE = len(PROMPT) // 4, len(ANSWER) // 4
 
 
 def _span(
-    number, parent, kind="LLM", *, output=None, usage=None, failed=False, model="claude-sonnet-4"
+    number,
+    parent,
+    kind="LLM",
+    *,
+    output=None,
+    usage=None,
+    cost=None,
+    failed=False,
+    model="claude-sonnet-4",
 ):
     """One span as an instrumentor sends it. An LLM span always records its model and its
-    prompt, and ``output`` and ``usage`` (input, output) only when given."""
+    prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
         attributes = [make_attr("traceroot.span.type", kind.lower())]
@@ -701,6 +711,8 @@ def _span(
             make_attr("llm.token_count.prompt", usage[0]),
             make_attr("llm.token_count.completion", usage[1]),
         ]
+    if cost is not None:
+        attributes.append(make_attr("llm.cost.total", cost))
     return make_span(
         TRACE_HEX,
         f"{number:016x}",
@@ -711,17 +723,29 @@ def _span(
     )
 
 
-def _ingested_result(*spans):
+PRICES = {"claude-sonnet-4": {"input": 0.000001, "output": 0.00001}}
+
+
+def _ingested_result(*spans, prices=PRICES, prices_later=None):
     """The columns the worker writes for a trace whose spans went through the real ingest
     transform, the real row building and the worker's own query. Only ingest makes
-    estimates, so a row written by hand can't show one."""
+    estimates, so a row written by hand can't show one. ``prices_later`` is the catalog by
+    the time the worker derives the result, when it has changed since ingest."""
     stored = []
+
+    def insert(_table, rows, column_names):
+        for row in rows:
+            record = dict(zip(column_names, row, strict=True))
+            if record["cost"] is not None:
+                # What the Decimal64(9) column keeps of it.
+                record["cost"] = Decimal(str(record["cost"])).quantize(
+                    Decimal("1e-9"), rounding=ROUND_DOWN
+                )
+            stored.append(record)
+
     driver, ch = MagicMock(), MagicMock()
-    driver.insert.side_effect = lambda _table, rows, column_names: stored.extend(
-        dict(zip(column_names, row, strict=True)) for row in rows
-    )
+    driver.insert.side_effect = insert
     payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
-    prices = {"claude-sonnet-4": {"input": 0.000001, "output": 0.00001}}
     with patch("worker.tokens.pricing.get_model_price", side_effect=prices.get):
         ClickHouseClient(driver).insert_spans_batch(
             transform_otel_to_clickhouse(payload, "proj-1")[1]
@@ -735,7 +759,10 @@ def _ingested_result(*spans):
     conn, cur = MagicMock(), MagicMock()
     cur.fetchall.return_value = [(TRACE_HEX,)]
     conn.cursor.return_value.__enter__.return_value = cur
-    with patch("psycopg2.connect", return_value=conn):
+    catalog = patch(
+        "worker.tokens.pricing.get_model_price", side_effect=(prices_later or prices).get
+    )
+    with catalog, patch("psycopg2.connect", return_value=conn):
         _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
     ((sql, params),) = [c[0] for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
     return dict(zip(re.findall(r"(\w+) = (?:NULLIF\()?%s", sql.split(" WHERE ")[0]), params))
@@ -776,6 +803,45 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert _tokens(result) == (2054, 500, 2554)
         assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, 0)
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-4", "claude-unlisted"])
+    def test_a_cost_the_call_reported_is_kept_beside_its_wrappers_tokens(self, model):
+        # A gateway's bill, reported without tokens. The text on the span still gives it an
+        # estimate, and the estimate is all that gives way.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500), model=model),
+            _span(4, 3, output=ANSWER, cost=0.5, model=model),
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_an_estimated_price_gives_way_to_a_cost_its_wrapper_reported(self):
+        result = _ingested_result(_span(3, 2, output=ANSWER, cost=0.5), _span(4, 3, output=ANSWER))
+        assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_an_estimated_price_is_known_by_what_the_cost_column_keeps_of_it(self):
+        # 1,050 prompt tokens at this price come to 0.0000864197523, cut to nine decimals.
+        prices = {"claude-sonnet-4": {"input": 0.0000000823045260, "output": 0.00001}}
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3), prices=prices
+        )
+        assert result["cost"] == pytest.approx(2054 * 0.0000000823045260 + 0.005, abs=1e-8)
+
+    def test_a_cost_is_kept_when_the_catalog_has_changed_since_ingest(self):
+        # Nothing tells the old estimate's price from a reported cost any more.
+        spans = (_span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3))
+        later = {"claude-sonnet-4": {"input": 0.000002, "output": 0.00002}}
+        result = _ingested_result(*spans, prices_later=later)
+        assert _tokens(result) == (2054, 500, 2554)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6)
+
+    def test_a_call_reported_as_free_stays_free(self):
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3, output=ANSWER, cost=0.0)
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (0, 1)
 
     def test_a_call_that_reported_its_usage_takes_no_estimated_price(self):
         # The wrapper's price is still part of the cost, as a step's is above an unpriced call.
