@@ -51,16 +51,17 @@ export function useUrlPagination(defaultLimit = DEFAULT_LIMIT): UseUrlPagination
   const [page, setPageState] = useState(initialPage);
   const [limit, setLimitState] = useState(initialLimit);
 
-  // Track if we're doing a programmatic update (to avoid re-syncing from URL)
-  const isProgrammaticUpdate = useRef(false);
+  // The query string of our latest write until the URL catches up, null otherwise.
+  // Holding the value rather than a flag means a write that never reaches the URL
+  // (superseded by a newer one) can't make the sync effect skip an unrelated change.
+  const pendingQuery = useRef<string | null>(null);
 
   // Sync state from URL when URL changes (e.g., browser back/forward)
   useEffect(() => {
     // Skip if this is our own programmatic update
-    if (isProgrammaticUpdate.current) {
-      isProgrammaticUpdate.current = false;
-      return;
-    }
+    const ownWrite = pendingQuery.current === searchParams.toString();
+    pendingQuery.current = null;
+    if (ownWrite) return;
 
     setPageState(parseUrlInt(searchParams.get("page_index"), DEFAULT_PAGE, 0));
     setLimitState(clampLimit(parseUrlInt(searchParams.get("page_limit"), defaultLimit, 1)));
@@ -84,14 +85,14 @@ export function useUrlPagination(defaultLimit = DEFAULT_LIMIT): UseUrlPagination
         params.delete("page_limit");
       }
 
-      // Don't arm the guard for a write that wouldn't change the URL (the current page or
-      // size submitted again): router.replace would be a no-op, the sync effect would
-      // never run, and the armed guard would swallow the NEXT real URL change.
-      if (params.toString() === searchParams.toString()) return;
+      // Nothing to write if the URL already has, or is already on its way to, this query
+      // (the current page or size submitted again). Compare with the pending write first:
+      // searchParams is stale until that navigation commits.
+      const query = params.toString();
+      if (query === (pendingQuery.current ?? searchParams.toString())) return;
 
-      // Mark as programmatic update to skip re-sync in useEffect
-      isProgrammaticUpdate.current = true;
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      pendingQuery.current = query;
+      router.replace(`${pathname}?${query}`, { scroll: false });
     },
     [searchParams, router, pathname],
   );

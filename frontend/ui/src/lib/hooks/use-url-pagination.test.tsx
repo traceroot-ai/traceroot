@@ -64,4 +64,29 @@ describe("useUrlPagination", () => {
     expect(result.current.page).toBe(4);
     expect(result.current.limit).toBe(100);
   });
+
+  // Until a navigation commits, useSearchParams still returns the old params, so
+  // these tests leave currentParams alone between the two page changes.
+  it("writes the URL when going back to the first page before the last write commits", () => {
+    const { result } = renderHook(() => useUrlPagination());
+
+    act(() => result.current.goToPage(2));
+    act(() => result.current.goToPage(0));
+
+    expect(result.current.page).toBe(0);
+    expect(replace).toHaveBeenCalledTimes(2);
+    const url = new URL(replace.mock.calls[1][0] as string, "http://x");
+    expect(url.searchParams.get("page_index")).toBeNull();
+  });
+
+  it("still follows the URL after a write that was replaced before it committed", () => {
+    const { result, rerender } = renderHook(() => useUrlPagination());
+
+    act(() => result.current.goToPage(2));
+    act(() => result.current.goToPage(0));
+    currentParams = new URLSearchParams({ page_index: "4" });
+    rerender();
+
+    expect(result.current.page).toBe(4);
+  });
 });
