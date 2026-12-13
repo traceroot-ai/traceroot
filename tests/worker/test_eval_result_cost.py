@@ -312,9 +312,9 @@ class TestCacheTokensAreCountedOnce:
 
 
 class TestEachModelCallIsCountedOnce:
-    """Calls, tokens and LLM time come from LLM spans with no LLM-kind descendant.
-    Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
-    LLM spans in each other; counting every LLM span counts those calls twice."""
+    """Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
+    LLM spans in each other; counting every LLM span counts those calls twice. A call beneath
+    a tool or an agent is another call: the LLM span above it stayed open while they ran."""
 
     def _metrics(self, rows):
         return _task_metrics_by_trace(rows)[T]
@@ -348,7 +348,93 @@ class TestEachModelCallIsCountedOnce:
         assert m.total_tokens == 75
         assert m.llm_duration_ms == 25_000
 
-    def test_a_call_below_a_tool_still_hides_the_llm_span_above_it(self):
+    def test_two_instrumentors_on_one_call_count_once_through_a_chain_span(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(18, 29, 47), ms=1100),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None, tokens=(18, 29, 47), ms=1060),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens, m.llm_duration_ms) == (1, 47, 1060)
+
+    def test_a_call_that_stays_open_over_an_agent_called_as_a_tool_is_its_own(self):
+        # Google ADK 1.39 and 2.9: the orchestrator's call runs its tools before it ends.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("agent", "root", "AGENT", None),
+                _row("asks", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("tool", "asks", "TOOL", None, ms=600),
+                _row("run", "tool", "SPAN", None, ms=590),
+                _row("child", "run", "AGENT", None, ms=580),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=500),
+                _row("final", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        # The 500 ms are the child's: they don't count again in the 900 ms call around it.
+        assert m.llm_duration_ms == 400 + 500 + 200
+
+    def test_a_call_that_stays_open_over_a_hand_over_to_a_sub_agent_is_its_own(self):
+        # Google ADK 1.39: the sub-agent runs inside the call that handed over to it.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("hands-over", "root", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("transfer", "hands-over", "TOOL", None, ms=10),
+                _row("child", "hands-over", "AGENT", None, ms=700),
+                _row("asks", "child", "LLM", None, tokens=(1000, 100, 1100), ms=400),
+                _row("lookup", "asks", "TOOL", None, ms=100),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        assert m.llm_duration_ms == 300 + 400 + 200
+
+    def test_a_framework_span_that_stays_open_over_a_tool_still_wraps_its_own_call(self):
+        # Each call is seen by the framework, which has the usage, and by the client, which
+        # streamed and has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("outer-client", "outer", "LLM", None),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+                _row("inner-client", "inner", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_usage_on_the_framework_span_alone_keeps_the_call_that_stays_open(self):
+        # The client span is the one left open over the tool, and it reported nothing. The
+        # call is still the framework span's, and it counts once.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("client", "framework", "LLM", None),
+                _row("tool", "client", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_a_price_alone_makes_a_call_of_a_span_above_a_tool(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", 0.10),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", 0.05, tokens=(1, 2, 3)),
+            ]
+        )
+        assert m.llm_calls == 2
+        assert m.cost == pytest.approx(0.15)
+
+    def test_a_span_that_reported_nothing_is_not_a_call_when_its_tool_makes_one(self):
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -409,12 +495,25 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", None, tokens=(3, 4, 7)),
-                _row("tool", "chain", "TOOL", None),
-                _row("client", "tool", "LLM", None),
+                _row("framework", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None),
             ]
         )
         assert (m.llm_calls, m.total_tokens) == (1, 7)
+
+    @pytest.mark.parametrize("kind", ["TOOL", "AGENT"])
+    def test_a_call_beneath_a_tool_or_an_agent_borrows_nothing_from_above_it(self, kind):
+        # The outer span's 7 tokens are its own call's, so the inner call has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("nested", "outer", kind, None),
+                _row("inner", "nested", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 7)
 
     def test_the_inner_spans_own_usage_wins(self):
         m = self._metrics(
