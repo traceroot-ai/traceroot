@@ -112,7 +112,8 @@ Once initialized, all agent runs and tool calls are captured automatically:
       // The entire agent run is automatically traced
       const result = await run(agent, "What's the weather in Tokyo?");
       console.log(result.finalOutput);
-      await TraceRoot.shutdown();
+      // `onError: 'log'`: a failed trace export must not fail this run after it succeeded.
+      await TraceRoot.shutdown({ onError: 'log' });
     }
 
     main().catch(console.error);

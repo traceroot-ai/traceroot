@@ -144,11 +144,36 @@ async function main() {
   try {
     // ... your application logic ...
   } finally {
-    // Ensure all batched spans are exported before exiting, even on failure
-    await TraceRoot.shutdown();
+    // Ensure all batched spans are exported before exiting, even on failure.
+    // `onError: 'log'` keeps a failed export from masking the original error
+    // (or turning a successful run into exit code 1) — it logs and resolves.
+    await TraceRoot.shutdown({ onError: 'log' });
   }
 }
 main();
+```
+
+### When a flush fails
+
+By default (`onError: 'throw'`), `flush()` and `shutdown()` reject with a `TraceRootExportError` if exporting spans fails — for example a wrong `TRACEROOT_API_KEY` (401), an ingest outage, an unreachable host, or a batch over the ingest size limit (413). The error is a real `Error` whose message names the status and detail (`TraceRoot export failed: 401 Unauthorized: {"detail":"Invalid API key"}`), with the HTTP status on `error.statusCode` and the raw upstream failures on `error.errors`. The rejection is deliberate: scripts, tests and CLIs can tell whether their traces actually uploaded. Catch it when you need that signal:
+
+```typescript
+try {
+  await TraceRoot.flush();
+} catch (err) {
+  // err instanceof TraceRootExportError — decide what a lost trace means here
+  console.error('trace export failed:', err);
+}
+```
+
+On a request path — a serverless handler that must `flush()` before returning, an HTTP handler, anything whose own work has already succeeded — a tracing failure must not fail the request. Pass `{ onError: 'log' }` to log the failure and resolve instead:
+
+```typescript
+export async function handler(event) {
+  const result = await doWork(event);
+  await TraceRoot.flush({ onError: 'log' }); // a bad emit never fails this request
+  return result;
+}
 ```
 
 Alternatively, for tests or short scripts, you can disable batching:
