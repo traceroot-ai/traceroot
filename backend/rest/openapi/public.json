@@ -4596,7 +4596,7 @@
             "title": "Cost"
           },
           "llm_calls": {
-            "description": "LLM calls made, priced or not.",
+            "description": "LLM calls made, priced or not. Embedding and decision calls count as LLM calls.",
             "maximum": 9007199254740991.0,
             "minimum": 0.0,
             "title": "Llm Calls",

@@ -510,7 +510,9 @@ class RunUsageBucket(BaseModel):
             "reported as $0."
         )
     )
-    llm_calls: JsonNonNegativeInt = Field(description="LLM calls made, priced or not.")
+    llm_calls: JsonNonNegativeInt = Field(
+        description="LLM calls made, priced or not. Embedding and decision calls count as LLM calls."
+    )
     priced_llm_calls: JsonNonNegativeInt = Field(description="LLM calls that carried a price.")
     state: RunUsageState = Field(
         description=(
