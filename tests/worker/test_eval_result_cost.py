@@ -314,9 +314,10 @@ class TestCacheTokensAreCountedOnce:
 
 
 class TestEachModelCallIsCountedOnce:
-    """Calls, tokens, LLM time and cost come from LLM spans with no LLM-kind descendant.
-    Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
-    LLM spans in each other; counting every LLM span counts and bills those calls twice."""
+    """Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
+    LLM spans in each other; counting every LLM span counts and bills those calls twice. A
+    call beneath a tool or an agent is another call: the LLM span above it stayed open while
+    they ran."""
 
     def _metrics(self, rows):
         return _eval_metrics_by_trace(rows)[T].task
@@ -350,7 +351,93 @@ class TestEachModelCallIsCountedOnce:
         assert m.total_tokens == 75
         assert m.llm_duration_ms == 25_000
 
-    def test_a_call_below_a_tool_still_hides_the_llm_span_above_it(self):
+    def test_two_instrumentors_on_one_call_count_once_through_a_chain_span(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(18, 29, 47), ms=1100),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None, tokens=(18, 29, 47), ms=1060),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens, m.llm_duration_ms) == (1, 47, 1060)
+
+    def test_a_call_that_stays_open_over_an_agent_called_as_a_tool_is_its_own(self):
+        # Google ADK 1.39 and 2.9: the orchestrator's call runs its tools before it ends.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("agent", "root", "AGENT", None),
+                _row("asks", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("tool", "asks", "TOOL", None, ms=600),
+                _row("run", "tool", "SPAN", None, ms=590),
+                _row("child", "run", "AGENT", None, ms=580),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=500),
+                _row("final", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        # The 500 ms are the child's: they don't count again in the 900 ms call around it.
+        assert m.llm_duration_ms == 400 + 500 + 200
+
+    def test_a_call_that_stays_open_over_a_hand_over_to_a_sub_agent_is_its_own(self):
+        # Google ADK 1.39: the sub-agent runs inside the call that handed over to it.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("hands-over", "root", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("transfer", "hands-over", "TOOL", None, ms=10),
+                _row("child", "hands-over", "AGENT", None, ms=700),
+                _row("asks", "child", "LLM", None, tokens=(1000, 100, 1100), ms=400),
+                _row("lookup", "asks", "TOOL", None, ms=100),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        assert m.llm_duration_ms == 300 + 400 + 200
+
+    def test_a_framework_span_that_stays_open_over_a_tool_still_wraps_its_own_call(self):
+        # Each call is seen by the framework, which has the usage, and by the client, which
+        # streamed and has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("outer-client", "outer", "LLM", None),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+                _row("inner-client", "inner", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_usage_on_the_framework_span_alone_keeps_the_call_that_stays_open(self):
+        # The client span is the one left open over the tool, and it reported nothing. The
+        # call is still the framework span's, and it counts once.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("client", "framework", "LLM", None),
+                _row("tool", "client", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_a_price_alone_makes_a_call_of_a_span_above_a_tool(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", 0.10),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", 0.05, tokens=(1, 2, 3)),
+            ]
+        )
+        assert m.llm_calls == 2
+        assert m.cost == pytest.approx(0.15)
+
+    def test_a_span_that_reported_nothing_is_not_a_call_when_its_tool_makes_one(self):
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -415,12 +502,25 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", None, tokens=(3, 4, 7)),
-                _row("tool", "chain", "TOOL", None),
-                _row("client", "tool", "LLM", None),
+                _row("framework", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None),
             ]
         )
         assert (m.llm_calls, m.total_tokens) == (1, 7)
+
+    @pytest.mark.parametrize("kind", ["TOOL", "AGENT"])
+    def test_a_call_beneath_a_tool_or_an_agent_borrows_nothing_from_above_it(self, kind):
+        # The outer span's 7 tokens are its own call's, so the inner call has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("nested", "outer", kind, None),
+                _row("inner", "nested", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 7)
 
     def test_the_inner_spans_own_usage_wins(self):
         m = self._metrics(
@@ -531,7 +631,8 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         assert (m.llm_calls, m.priced_llm_calls) == (1, 0)
 
     def test_a_wrapper_around_several_calls_lends_no_cost(self):
-        # The step's 0.01 is for both calls, so neither call can take it as its own.
+        # The step's 0.01 is for both calls, so neither call can take it as its own. It
+        # still counts: call-b has no price, and 0.008 of the 0.01 is for it.
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -541,7 +642,7 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
             ]
         )
         assert (m.llm_calls, m.priced_llm_calls) == (2, 1)
-        assert m.cost == pytest.approx(0.002)
+        assert m.cost == pytest.approx(0.01)
 
 
 class TestDecisionSpansAreModelCalls:
@@ -735,6 +836,70 @@ class TestCostsOnOtherSpansAreAdded:
         assert task.cost == pytest.approx(0.10)
         assert (task.llm_calls, task.priced_llm_calls) == (1, 0)
 
+    @pytest.mark.parametrize(
+        ("call_costs", "billed"),
+        [
+            pytest.param((None, None), 0.30, id="no-call-has-a-price"),
+            pytest.param((0.10, None), 0.30, id="one-call-has-no-price"),
+            pytest.param((0.10, 0.15), 0.25, id="every-call-has-its-own-price"),
+            pytest.param((0.35, None), 0.35, id="the-calls-cost-more-than-the-step"),
+        ],
+    )
+    @pytest.mark.parametrize("between", [None, "SPAN"])
+    def test_a_steps_price_is_kept_when_a_call_it_wraps_has_none(self, between, call_costs, billed):
+        rows = [_row("step", "root", "LLM", 0.30, tokens=(9, 9, 18))]
+        if between:
+            rows.append(_row("between", "step", between, None))
+        rows += [
+            _row(f"call-{i}", "between" if between else "step", "LLM", cost, tokens=(5, 5, 10))
+            for i, cost in enumerate(call_costs)
+        ]
+        task = self._task(rows)
+        assert task.cost == pytest.approx(billed)
+        # The step's price doesn't say what either call cost, so it prices neither.
+        assert (task.llm_calls, task.priced_llm_calls) == (
+            2,
+            sum(c is not None for c in call_costs),
+        )
+
+    def test_only_the_nearest_step_with_a_price_stands_in_for_unpriced_calls(self):
+        task = self._task(
+            [
+                _row("outer", "root", "LLM", 0.35),
+                _row("step", "outer", "LLM", 0.30),
+                _row("call-a", "step", "LLM", None),
+                _row("call-b", "step", "LLM", None),
+            ]
+        )
+        assert task.cost == pytest.approx(0.30)
+
+    def test_a_tools_price_is_added_to_the_model_call_that_stays_open_over_it(self):
+        # The price of a model-call span is for model calls, whether one span saw the call or
+        # a framework and a client did. So the tool's is never taken to be part of it.
+        tool = _row("search", "framework", "TOOL", 0.04)
+        framework = _row("framework", "root", "LLM", 0.10, tokens=(5, 5, 10))
+        client = _row("client", "framework", "LLM", None)
+        for rows in ([framework, tool], [framework, client, tool]):
+            task = self._task(rows)
+            assert task.cost == pytest.approx(0.14)
+            assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    @pytest.mark.parametrize("agent_cost", [None, 0.34])
+    def test_every_call_is_billed_when_one_stays_open_over_a_sub_agent(self, agent_cost):
+        # Three calls at 0.10 and a paid tool at 0.04, with or without the agent's total.
+        task = self._task(
+            [
+                _row("agent", "root", "AGENT", agent_cost),
+                _row("asks", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("tool", "asks", "TOOL", 0.04),
+                _row("child", "tool", "AGENT", None),
+                _row("answers", "child", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("final", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+            ]
+        )
+        assert task.cost == pytest.approx(0.34)
+        assert (task.llm_calls, task.priced_llm_calls, task.total_tokens) == (3, 3, 30)
+
     def test_each_part_keeps_its_own_spans_costs(self):
         m = _eval_metrics_by_trace(
             [
@@ -777,20 +942,20 @@ class TestDeepTreesTakeLinearWork:
     chain of 3,000 spans ending in 3,000 calls, on every derivation of the trace."""
 
     @staticmethod
-    def _calls_under_a_chain(depth, calls):
+    def _calls_under_a_chain(depth, calls, kind="SPAN"):
         """``depth`` spans in a chain, the deepest wrapping ``calls`` priced calls."""
         rows = [_row("s0", None, "EVALUATION", None)]
-        rows += [_row(f"s{i}", f"s{i - 1}", "TOOL", None) for i in range(1, depth)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
         rows += [
             _row(f"llm{i}", f"s{depth - 1}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(calls)
         ]
         return rows
 
     @staticmethod
-    def _a_call_at_every_level(depth):
+    def _a_call_at_every_level(depth, kind="SPAN"):
         """A chain of ``depth`` spans with a priced call hanging off each one."""
         rows = [_row("s0", None, "EVALUATION", None)]
-        rows += [_row(f"s{i}", f"s{i - 1}", "TOOL", None) for i in range(1, depth)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
         rows += [_row(f"llm{i}", f"s{i}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(depth)]
         return rows
 
@@ -804,12 +969,13 @@ class TestDeepTreesTakeLinearWork:
             9000,
         )
 
+    @pytest.mark.parametrize("kind", ["SPAN", "TOOL"])
     @pytest.mark.parametrize("shape", ["calls_under_a_chain", "a_call_at_every_level"])
-    def test_the_work_grows_with_the_spans_not_with_spans_times_depth(self, shape):
+    def test_the_work_grows_with_the_spans_not_with_spans_times_depth(self, shape, kind):
         if shape == "calls_under_a_chain":
-            rows = self._calls_under_a_chain(1000, 1000)
+            rows = self._calls_under_a_chain(1000, 1000, kind)
         else:
-            rows = self._a_call_at_every_level(1000)
+            rows = self._a_call_at_every_level(1000, kind)
         made = _calls_made(lambda: _eval_metrics_by_trace(rows))
         # A handful of calls per span. Walking each call up a 1,000-span chain makes one
         # to two million.
@@ -822,7 +988,7 @@ class TestDeepTreesTakeLinearWork:
         # alone.
         task = _eval_metrics_by_trace(
             [
-                _row("a", "b", "TOOL", None),
+                _row("a", "b", "SPAN", None),
                 _row("b", "a", "LLM", 0.5, tokens=(7, 3, 10)),
                 _row("call", "a", "LLM", None),
             ]
