@@ -68,7 +68,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 
     // The agent run, both model calls, and the getWeather tool call are all traced.
     const result = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       instructions: 'You are a concise weather assistant.',
       prompt: 'What is the weather in Tokyo?',
       stopWhen: isStepCount(5),
@@ -97,7 +97,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 
     // The agent run, both model calls, and the getWeather tool call are all traced.
     const result = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       system: 'You are a concise weather assistant.',
       prompt: 'What is the weather in Tokyo?',
       stopWhen: stepCountIs(5),
