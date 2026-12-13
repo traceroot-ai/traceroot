@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: { user: { id: "member" } } }) }));
 const api = vi.hoisted(() => ({ getProjectNextSteps: vi.fn() }));
 vi.mock("@/lib/api", () => api);
 vi.mock("next/link", () => ({
@@ -20,7 +21,10 @@ type Done = { first_trace: boolean; detector: boolean; signal: boolean; eval_run
 const NONE: Done = { first_trace: false, detector: false, signal: false, eval_run: false };
 
 let client: QueryClient;
-function renderChecklist(done: Done | Error, { projectId = "proj_1", readOnly = false } = {}) {
+function renderChecklist(
+  done: import("@/lib/api").ProjectNextSteps | Error,
+  { projectId = "proj_1", readOnly = false } = {},
+) {
   if (done instanceof Error) api.getProjectNextSteps.mockRejectedValue(done);
   else api.getProjectNextSteps.mockResolvedValue(done);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -80,7 +84,11 @@ describe("Next steps, as figure 14 draws it", () => {
     expect(
       signal.getByRole("link", { name: "Receive your first signal" }).getAttribute("href"),
     ).toBe("/projects/proj_1/signals");
-    expect(signal.getByText("Shows up once a detector finds a pattern")).toBeDefined();
+    expect(
+      signal.getByText(
+        "A detector or Loop can surface a pattern. A Loop can finish without finding one.",
+      ),
+    ).toBeDefined();
     expect(signal.getByRole("button", { name: 'Skip "Receive your first signal"' })).toBeDefined();
 
     const evals = within(row("eval_run"));
@@ -285,4 +293,29 @@ describe("when not to show it", () => {
 
     expect(container.innerHTML).toBe("");
   });
+});
+
+it.each([
+  ["new", "/new?from=next-steps"],
+  ["list", ""],
+  [{ id: "one" }, "/one"],
+] as const)("offers %j after trace and counts only completion", async (target, path) => {
+  const base = { ...NONE, first_trace: true };
+  renderChecklist({ ...base, loop: { target, active: false, done: false } });
+  await card();
+  expect(row("first_trace").nextElementSibling).toBe(row("loop"));
+  expect(within(row("loop")).getByRole("link").getAttribute("href")).toBe(
+    "/projects/proj_1/loops" + path,
+  );
+  fireEvent.click(within(row("loop")).getByText("Skip"));
+  expect(screen.getByText("1 of 5 done")).toBeDefined();
+  fireEvent.click(within(row("loop")).getByText("Undo"));
+  expect(row("loop").dataset.state).toBe("todo");
+  api.getProjectNextSteps.mockResolvedValue({
+    ...base,
+    loop: { done: true, target: null, active: false },
+  });
+  await client.invalidateQueries({ queryKey: ["project-next-steps"] });
+  await screen.findByText("2 of 5 done");
+  expect(row("signal").dataset.state).toBe("todo");
 });
