@@ -130,8 +130,13 @@ def test_re_inserted_history_is_not_logged(gateway):
     recent["ch_create_time"] = _now() - timedelta(hours=1)
     _insert(gateway.admin, "spans", [old, recent])
 
+    gateway.admin.command(
+        "INSERT INTO spans SELECT * FROM spans WHERE project_id = {p:String}",
+        parameters={"p": project},
+    )
+
     # The recent copy is logged again and left for the reader's lookback to dedupe.
-    assert [row[3] for row in _log_rows(gateway, project)] == ["recent"]
+    assert [row[3] for row in _log_rows(gateway, project)] == ["recent", "recent"]
 
 
 def test_the_view_records_no_definer(gateway):
