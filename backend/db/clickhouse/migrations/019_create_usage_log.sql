@@ -32,7 +32,9 @@ SETTINGS ttl_only_drop_parts = 1;
 -- Fires once per block inserted into `spans` and appends its ids. It selects
 -- columns only, with no joins and nothing that can throw. Span inserts also set
 -- materialized_views_ignore_errors, so if this view ever fails, the span still
--- lands and the failure is logged as a warning (docs/internal/runbooks/usage-log.md).
+-- lands and the failure is logged as a warning. Releases without this migration do
+-- not set it. Before rolling back to one, drop this view, or a failure in it would
+-- stop spans from being stored.
 --
 -- The ch_create_time filter keeps copies of old rows out of the log: a
 -- rebuild that copies them (as 005 did) carries each row's original
