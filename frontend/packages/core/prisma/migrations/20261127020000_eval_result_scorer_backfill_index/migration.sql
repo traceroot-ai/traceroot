@@ -1,7 +1,8 @@
 -- The partial index behind the scorer backfill (worker.ingest_tasks.backfill_eval_result_costs).
 --
 -- The backfill selects, newest first, each traced result the scorer split was never
--- derived for, and each one a worker without the split rewrote after it was. That worker
+-- derived for, and each one a worker without the split rewrote after it was. It leaves out
+-- the rows from before the split, which the previous migration marked 1970-01-01. That worker
 -- stamps `cost_derived_at`, and `metrics_derived_at` if it has the LLM metrics, with its
 -- own time, so a marker then differs from `scorer_metrics_derived_at`. A derivation with
 -- the split stamps all three with one value, so the row leaves the index. The predicate
@@ -30,6 +31,7 @@
 -- and deploy again. It rolls back with DROP INDEX CONCURRENTLY.
 CREATE INDEX CONCURRENTLY "ix_eval_result_scorer_metrics_backfill" ON "evaluation_results" ("create_time")
     WHERE ("scorer_metrics_derived_at" IS NULL
-        OR "cost_derived_at" <> "scorer_metrics_derived_at"
-        OR "metrics_derived_at" <> "scorer_metrics_derived_at")
+        OR ("scorer_metrics_derived_at" <> TIMESTAMP '1970-01-01'
+            AND ("cost_derived_at" <> "scorer_metrics_derived_at"
+                OR "metrics_derived_at" <> "scorer_metrics_derived_at")))
     AND "trace_id" IS NOT NULL;
