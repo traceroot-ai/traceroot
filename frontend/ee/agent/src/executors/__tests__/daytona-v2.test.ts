@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const mockSandbox = {
   id: "sbx_test",
@@ -22,11 +26,17 @@ vi.mock("@daytona/sdk", () => ({
 }));
 
 import { Daytona } from "@daytona/sdk";
-import { FileNotFoundError, NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
+import {
+  BadRequestError,
+  FileNotFoundError,
+  NotFoundError,
+  SandboxTerminalStateError,
+} from "@daytona/sdk/v2";
 import { DaytonaV2Executor, closeDaytonaV2Client } from "../daytona-v2.js";
 import { DaytonaExecutor } from "../daytona.js";
 import { createExecutor, daytonaApiVersion } from "../index.js";
 import { SandboxRegistry } from "../registry.js";
+import { createBashTool } from "../../tools/sandbox.js";
 import {
   fenceExecutorToSession,
   markSessionDeleted,
@@ -113,12 +123,104 @@ describe("DaytonaV2Executor", () => {
       expect(mockSandbox.exec.mock.calls[1][1].executionTimeoutSeconds).toBe(300);
     });
 
-    it("installs packages only when the image lacks them", async () => {
+    it("bootstraps without depending on bash or an existing workspace", async () => {
       await new DaytonaV2Executor().init();
-      const commands = mockSandbox.exec.mock.calls.map((c) => c[0] as string);
-      const check = commands.find((c) => c.includes("apt-get"));
-      // The install sits behind a presence check, never on its own.
-      expect(check).toMatch(/^command -v bash python3 git jq curl .*\|\| \(apt-get/);
+      for (const [, options] of mockSandbox.exec.mock.calls) {
+        expect(options.shell).toBe("sh");
+        expect(options.cwd).toBeUndefined();
+      }
+    });
+
+    it.each(["none", "bash", "python3", "git", "jq", "curl", "ca"])(
+      "repairs an independently missing prerequisite: %s",
+      async (missing) => {
+        const fixture = mkdtempSync(join(tmpdir(), "daytona-tools-"));
+        try {
+          const bin = join(fixture, "bin");
+          const cert = join(fixture, "ca.crt");
+          const calls = join(fixture, "apt-calls");
+          mkdirSync(bin);
+          for (const name of ["bash", "python3", "git", "jq", "curl"]) {
+            if (name !== missing) {
+              writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n");
+              chmodSync(join(bin, name), 0o755);
+            }
+          }
+          if (missing !== "ca") writeFileSync(cert, "fixture-ca");
+          writeFileSync(
+            join(bin, "apt-get"),
+            `#!/bin/sh
+printf '%s\\n' "$*" >> "$APT_CALLS"
+if [ "$1" = install ]; then
+  for name in bash python3 git jq curl; do
+    printf '#!/bin/sh\\nexit 0\\n' > "$TOOLS_BIN/$name"
+    /bin/chmod +x "$TOOLS_BIN/$name"
+  done
+  printf fixture-ca > "$TOOLS_CA"
+fi
+`,
+          );
+          chmodSync(join(bin, "apt-get"), 0o755);
+          mockSandbox.exec.mockImplementation(async (command: string) => {
+            if (!command.includes("apt-get")) return ok();
+            const result = spawnSync(
+              "/bin/sh",
+              ["-c", command.replaceAll("/etc/ssl/certs/ca-certificates.crt", cert)],
+              {
+                env: { PATH: bin, APT_CALLS: calls, TOOLS_BIN: bin, TOOLS_CA: cert },
+                encoding: "utf8",
+                timeout: 5_000,
+              },
+            );
+            expect(result.error).toBeUndefined();
+            return {
+              reason: "exited",
+              exitCode: result.status,
+              stdout: result.stdout,
+              stderr: result.stderr,
+            };
+          });
+          const executor = new DaytonaV2Executor();
+          await executor.init();
+          expect(executor.isReady()).toBe(true);
+          if (missing === "none") {
+            expect(() => readFileSync(calls)).toThrow();
+          } else {
+            expect(readFileSync(calls, "utf8")).toMatch(/^update -qq\ninstall /);
+          }
+        } finally {
+          rmSync(fixture, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it("refuses readiness when installation succeeds but a prerequisite is still absent", async () => {
+      const fixture = mkdtempSync(join(tmpdir(), "daytona-incomplete-tools-"));
+      try {
+        // The installer exits successfully without repairing anything.
+        writeFileSync(join(fixture, "apt-get"), "#!/bin/sh\nexit 0\n");
+        chmodSync(join(fixture, "apt-get"), 0o755);
+        mockSandbox.exec.mockImplementation(async (command: string) => {
+          if (!command.includes("apt-get")) return ok();
+          const result = spawnSync("/bin/sh", ["-c", command], {
+            env: { PATH: fixture },
+            encoding: "utf8",
+            timeout: 5_000,
+          });
+          return {
+            reason: "exited",
+            exitCode: result.status,
+            stdout: result.stdout,
+            stderr: result.stderr,
+          };
+        });
+        const executor = new DaytonaV2Executor();
+        await expect(executor.init()).rejects.toThrow(/setup failed/);
+        expect(executor.isReady()).toBe(false);
+        expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
     });
 
     it("deletes and throws when the sandbox did not start", async () => {
@@ -167,6 +269,86 @@ describe("DaytonaV2Executor", () => {
   });
 
   describe("exec()", () => {
+    it.each([undefined, 0, 600])(
+      "preserves the bash tool timeout contract: %s",
+      async (timeout) => {
+        const executor = new DaytonaV2Executor();
+        const tool = createBashTool(executor);
+        await tool.execute("fast", { label: "pwd", command: "pwd", timeout });
+        expect(mockSandbox.exec.mock.lastCall![1]).toMatchObject({
+          shell: "bash",
+          cwd: "/workspace",
+          executionTimeoutSeconds: timeout,
+          timeoutSeconds: timeout ? timeout + 5 : undefined,
+        });
+        const wait = vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 });
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait,
+          logs: vi.fn().mockResolvedValue({ items: [], eof: true }),
+        });
+        await tool.execute(
+          "cancellable",
+          { label: "pwd", command: "pwd", timeout },
+          new AbortController().signal,
+        );
+        expect(mockSandbox.process.start.mock.lastCall![1]).toMatchObject({
+          shell: "bash",
+          cwd: "/workspace",
+          executionTimeoutSeconds: timeout,
+        });
+        expect(wait.mock.lastCall![0].timeoutSeconds).toBe(timeout ? timeout + 5 : undefined);
+      },
+    );
+
+    it("quarantines an ambiguous start before bounded deletion finishes", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const deletion = deferred<void>();
+      mockV2.delete.mockReturnValueOnce(deletion.promise);
+      mockSandbox.process.start.mockRejectedValueOnce(new Error("response lost"));
+      const call = executor.exec("mutate", { signal: new AbortController().signal });
+      const rejected = expect(call).rejects.toThrow(/submission was not confirmed/);
+      await vi.waitFor(() => expect(mockV2.delete).toHaveBeenCalledTimes(1));
+      expect(executor.isReady()).toBe(false);
+      await expect(executor.exec("later")).rejects.toThrow(/not initialized/);
+      expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      deletion.resolve();
+      await rejected;
+    });
+
+    it("quarantines an uncertain ordinary-command outcome", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.exec.mockRejectedValueOnce(new Error("response lost"));
+      await expect(executor.exec("mutate")).rejects.toThrow(/completion was not confirmed/);
+      expect(executor.isReady()).toBe(false);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+      "preserves sandbox files after local SDK validation rejection, signal=%s",
+      async (cancellable) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const invalid = new BadRequestError("invalid timeout", {
+          source: "SDK",
+          code: "BAD_REQUEST",
+          statusCode: 400,
+        });
+        if (cancellable) mockSandbox.process.start.mockRejectedValueOnce(invalid);
+        else mockSandbox.exec.mockRejectedValueOnce(invalid);
+        await expect(
+          executor.exec("never sent", {
+            timeout: -1,
+            ...(cancellable ? { signal: new AbortController().signal } : {}),
+          }),
+        ).rejects.toBe(invalid);
+        expect(executor.isReady()).toBe(true);
+        expect(mockV2.delete).not.toHaveBeenCalled();
+        expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      },
+    );
+
     it("keeps stdout and stderr apart and passes env and the timeout to the server", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();

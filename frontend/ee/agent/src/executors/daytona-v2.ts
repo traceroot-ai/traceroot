@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Daytona } from "@daytona/sdk";
-import { NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
+import { BadRequestError, NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
 import type { SandboxV2 as Sandbox, ProcessResult } from "@daytona/sdk/v2";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
@@ -52,7 +52,6 @@ const LIFECYCLE = {
 
 const TOOLS = ["ca-certificates", "bash", "python3", "git", "jq", "curl"];
 const CLEANUP_SECONDS = 5;
-const DEFAULT_COMMAND_SECONDS = 300;
 type CommandResult = Pick<ProcessResult, "reason" | "exitCode" | "signal" | "stdout" | "stderr">;
 
 async function within<T>(work: Promise<T>, seconds: number): Promise<T> {
@@ -133,8 +132,11 @@ export class DaytonaV2Executor implements Executor {
       this.assertAlive();
       await this.setup(
         sandbox,
-        `command -v bash python3 git jq curl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt || ` +
-          `(apt-get update -qq && apt-get install -y -qq ${TOOLS.join(" ")} > /dev/null)`,
+        `check_tools() { for tool in bash python3 git jq curl; do ` +
+          `command -v "$tool" >/dev/null 2>&1 || return 1; done; ` +
+          `test -s /etc/ssl/certs/ca-certificates.crt; }; ` +
+          `check_tools || { apt-get update -qq && ` +
+          `apt-get install -y -qq ${TOOLS.join(" ")} > /dev/null && check_tools; }`,
         300,
       );
       this.assertAlive();
@@ -155,7 +157,7 @@ export class DaytonaV2Executor implements Executor {
   // A failed step deletes the sandbox, so the next tool call runs init() again.
   private async setup(sandbox: Sandbox, command: string, timeout: number): Promise<void> {
     try {
-      const { code, stdout, stderr } = await this.execIn(sandbox, command, { timeout });
+      const { code, stdout, stderr } = await this.execIn(sandbox, command, { timeout }, true);
       if (code !== 0) throw new Error(`exit ${code}: ${stderr || stdout}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -198,24 +200,46 @@ export class DaytonaV2Executor implements Executor {
     sandbox: Sandbox,
     command: string,
     options?: ExecOptions,
+    bootstrap = false,
   ): Promise<ExecResult> {
     const signal = options?.signal
       ? AbortSignal.any([options.signal, this.lifetime.signal])
       : this.lifetime.signal;
     signal.throwIfAborted();
-    const timeout = options?.timeout ?? DEFAULT_COMMAND_SECONDS;
+    const timeout = options?.timeout;
     // Keep the one-request fast path for setup and ordinary calls. Teardown
     // aborts its wait and deletes the entire sandbox. Cancellable tool calls
     // need a process handle before they can safely cancel the client wait.
-    const result = options?.signal
-      ? await this.runCancellable(sandbox, command, signal, timeout, options.env)
-      : await sandbox.exec(command, {
-          env: options?.env,
-          shell: "bash",
-          executionTimeoutSeconds: timeout,
-          timeoutSeconds: timeout > 0 ? timeout + 5 : undefined,
-          signal,
-        });
+    let result: CommandResult;
+    try {
+      result = options?.signal
+        ? await this.runCancellable(sandbox, command, signal, timeout, options.env)
+        : await sandbox.exec(command, {
+            env: options?.env,
+            // Bootstrap must work before /workspace or bash exists.
+            shell: bootstrap ? "sh" : "bash",
+            cwd: bootstrap ? undefined : this.getWorkspacePath(),
+            executionTimeoutSeconds: timeout,
+            timeoutSeconds: timeout !== undefined && timeout > 0 ? timeout + 5 : undefined,
+            signal,
+          });
+    } catch (error) {
+      // The fast path hides whether submission or a later wait failed. Never
+      // reuse its files after an uncertain outcome; setup has its own cleanup.
+      if (
+        options?.signal ||
+        bootstrap ||
+        sandboxIsGone(error) ||
+        (error instanceof BadRequestError && error.source === "SDK")
+      ) {
+        throw error;
+      }
+      await this.discardSandbox(sandbox);
+      throw new Error(
+        "Command completion was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
+        { cause: error },
+      );
+    }
     if (result.reason === "timed_out") {
       return {
         stdout: result.stdout,
@@ -239,10 +263,11 @@ export class DaytonaV2Executor implements Executor {
     sandbox: Sandbox,
     command: string,
     signal: AbortSignal,
-    timeout: number,
+    timeout: number | undefined,
     env?: Record<string, string>,
   ): Promise<CommandResult> {
     const tag = `exec-${randomUUID()}`;
+    let submitted = false;
     let stopping: Promise<readonly string[]> | undefined;
     const stop = () =>
       (stopping ??= within(
@@ -257,12 +282,14 @@ export class DaytonaV2Executor implements Executor {
         tag,
         env,
         shell: "bash",
+        cwd: this.getWorkspacePath(),
         executionTimeoutSeconds: timeout,
       });
+      submitted = true;
       signal.throwIfAborted();
       const result = await process.wait({
         signal,
-        timeoutSeconds: timeout > 0 ? timeout + 5 : undefined,
+        timeoutSeconds: timeout !== undefined && timeout > 0 ? timeout + 5 : undefined,
       });
       if (result.reason === "timed_out") await stop();
       let stdout = "";
@@ -281,16 +308,22 @@ export class DaytonaV2Executor implements Executor {
         cursor = page.nextCursor;
       }
     } catch (error) {
+      if (!submitted) {
+        // SDK validation rejects before sending. Every other failed start may
+        // still be accepted after an early tag kill, so quarantine immediately.
+        if (error instanceof BadRequestError && error.source === "SDK") throw error;
+        await this.discardSandbox(sandbox);
+        throw new Error(
+          "Command submission was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
+          { cause: error },
+        );
+      }
       try {
         await stop();
       } catch (cleanupError) {
         // Do not let another tool mutate the same files while cancellation is
         // unconfirmed. Discard the sandbox and tell the caller to rehydrate.
-        if (this.sandbox === sandbox) {
-          this.ready = false;
-          this.sandbox = null;
-        }
-        await this.deleteSandbox(sandbox);
+        await this.discardSandbox(sandbox);
         throw new Error(
           "Command cleanup was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
           { cause: cleanupError },
@@ -360,6 +393,14 @@ export class DaytonaV2Executor implements Executor {
     });
     this.deletions.set(sandbox, deletion);
     return deletion;
+  }
+
+  private discardSandbox(sandbox: Sandbox): Promise<void> {
+    if (this.sandbox === sandbox) {
+      this.ready = false;
+      this.sandbox = null;
+    }
+    return this.deleteSandbox(sandbox);
   }
 
   // Shared with DockerExecutor and SmolExecutor: caller-supplied values reach
