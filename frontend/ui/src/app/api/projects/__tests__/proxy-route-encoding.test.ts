@@ -21,6 +21,7 @@ vi.mock("@traceroot/core", () => ({
   prisma: { workspace: { findUnique: vi.fn().mockResolvedValue(null) } },
   ModelSource: { BYOK: "BYOK" },
   PlanType: { FREE: "FREE" },
+  Role: { MEMBER: "MEMBER", ADMIN: "ADMIN" },
   isBillingEnabled: () => false,
 }));
 
@@ -34,6 +35,13 @@ import {
   POST as sendMessage,
 } from "../[projectId]/ai/sessions/[sessionId]/messages/route";
 import { POST as decisions } from "../[projectId]/ai/sessions/[sessionId]/decisions/route";
+
+const AGENT_ROUTES = new Set([
+  "delete session",
+  "session history",
+  "send message",
+  "session decisions",
+]);
 
 const routes = [
   { name: "findings", handler: findings, method: "GET", internal: true, suffix: "/findings" },
@@ -109,7 +117,11 @@ describe.each(routes)("$name proxy URL", (route) => {
   ])("keeps the decoded ID in one path segment: %s", async (id) => {
     const response = await invoke(id);
     expect(response.status).toBe(200);
-    expect(requireProjectAccess).toHaveBeenCalledWith("caller", "caller-project");
+    expect(requireProjectAccess).toHaveBeenCalledWith(
+      "caller",
+      "caller-project",
+      ...(route.method === "POST" ? ["MEMBER"] : []),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [input, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     const url = new URL(new Request(input, init).url);
@@ -125,9 +137,17 @@ describe.each(routes)("$name proxy URL", (route) => {
     expect(url.hash).toBe("");
     expect([...url.searchParams]).toEqual(route.internal ? [["project_id", "caller-project"]] : []);
     expect(new Request(input, init).method).toBe(route.method);
-    expect(new Headers(init.headers).get("X-Internal-Secret")).toBe(
-      route.internal ? "test-internal-secret" : null,
-    );
+    // The session routes call the agent service, which takes only calls that
+    // carry the same internal credential (its own, from the process env).
+    const expected = route.internal
+      ? "test-internal-secret"
+      : AGENT_ROUTES.has(route.name)
+        ? process.env.INTERNAL_API_SECRET
+        : null;
+    expect(new Headers(init.headers).get("X-Internal-Secret")).toBe(expected);
+    if (AGENT_ROUTES.has(route.name)) {
+      expect(new Headers(init.headers).get("x-user-id")).toBe("caller");
+    }
   });
 
   it.each([".", ".."])("rejects a dot segment before fetching: %s", async (id) => {
@@ -139,7 +159,11 @@ describe.each(routes)("$name proxy URL", (route) => {
     const projectId = "project/with?reserved#chars&project_id=other";
     await invoke("normal-id", projectId);
     const url = new URL(fetchMock.mock.calls[0][0]);
-    expect(requireProjectAccess).toHaveBeenCalledWith("caller", projectId);
+    expect(requireProjectAccess).toHaveBeenCalledWith(
+      "caller",
+      projectId,
+      ...(route.method === "POST" ? ["MEMBER"] : []),
+    );
     expect(url.hash).toBe("");
     if (route.internal) {
       expect([...url.searchParams]).toEqual([["project_id", projectId]]);
@@ -179,7 +203,11 @@ describe.each([
       { params: Promise.resolve({ projectId }) },
     );
     const url = new URL(fetchMock.mock.calls[0][0]);
-    expect(requireProjectAccess).toHaveBeenCalledWith("caller", projectId);
+    expect(requireProjectAccess).toHaveBeenCalledWith(
+      "caller",
+      projectId,
+      ...(route.method === "POST" ? ["MEMBER"] : []),
+    );
     expect(url.pathname).toBe(`/api/v1/projects/${encodeURIComponent(projectId)}/sessions`);
     expect(url.search).toBe("");
     expect(url.hash).toBe("");

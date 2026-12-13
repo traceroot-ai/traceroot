@@ -9,6 +9,7 @@ import {
   CreditCard,
   Key,
   ArrowLeftRight,
+  Plug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
@@ -26,14 +27,15 @@ export type WorkspaceSettingsTab =
   | "model-providers"
   | "integrations"
   | "billing";
-export type ProjectSettingsTab = "general" | "accessKeys" | "detectors";
+export type ProjectSettingsTab = "general" | "accessKeys" | "detectors" | "labels";
+export type AccountSettingsTab = "sessions" | "connections";
 
 export const WORKSPACE_SETTINGS_TABS: SettingsTab<WorkspaceSettingsTab>[] = [
   { id: "general", label: "General", icon: SlidersHorizontal, href: "general" },
   { id: "members", label: "Members", icon: DOMAIN_ICONS.user, href: "members" },
   {
     id: "model-providers",
-    label: "Model Providers",
+    label: "Model providers",
     // The model concept, not the agent one — DOMAIN_ICONS.agent is the Bot glyph.
     icon: DOMAIN_ICONS.model,
     href: "model-providers",
@@ -44,14 +46,16 @@ export const WORKSPACE_SETTINGS_TABS: SettingsTab<WorkspaceSettingsTab>[] = [
 
 export const PROJECT_SETTINGS_TABS: SettingsTab<ProjectSettingsTab>[] = [
   { id: "general", label: "General", icon: SlidersHorizontal, href: "general" },
-  { id: "accessKeys", label: "API Keys", icon: Key, href: "accessKeys" },
+  { id: "accessKeys", label: "API keys", icon: Key, href: "accessKeys" },
   { id: "detectors", label: "Detectors", icon: DOMAIN_ICONS.detector, href: "detectors" },
+  { id: "labels", label: "Labels", icon: DOMAIN_ICONS.label, href: "labels" },
 ];
 
 // User-level (not workspace/project scoped) settings — sessions are a
 // per-account concept, so this tab set lives outside both of the above.
-export const ACCOUNT_SETTINGS_TABS: SettingsTab[] = [
+export const ACCOUNT_SETTINGS_TABS: SettingsTab<AccountSettingsTab>[] = [
   { id: "sessions", label: "Active sessions", icon: DOMAIN_ICONS.session, href: "sessions" },
+  { id: "connections", label: "Connected assistants", icon: Plug, href: "connections" },
 ];
 
 interface CrossLink {
@@ -59,25 +63,25 @@ interface CrossLink {
   href: string;
 }
 
-interface SettingsLayoutProps {
-  tabs: SettingsTab[];
-  activeTab: string;
+interface SettingsLayoutProps<Id extends string> {
+  tabs: SettingsTab<Id>[];
+  activeTab: Id;
   basePath: string;
   children: ReactNode;
   /** Optional link to navigate to a related settings context (e.g. Org Settings from project). */
   crossLink?: CrossLink;
 }
 
-export function SettingsLayout({
+export function SettingsLayout<Id extends string>({
   tabs,
   activeTab,
   basePath,
   children,
   crossLink,
-}: SettingsLayoutProps) {
+}: SettingsLayoutProps<Id>) {
   return (
     <>
-      <nav className="flex w-40 flex-col border-r">
+      <nav className="flex w-56 shrink-0 flex-col border-r">
         <ul className="flex-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -86,8 +90,8 @@ export function SettingsLayout({
                 <Link
                   href={`${basePath}/${tab.href}`}
                   className={cn(
-                    "flex w-full items-center gap-2 px-3 py-2 text-[13px] transition-colors",
-                    tab.id === activeTab ? "bg-muted" : "hover:bg-muted/50",
+                    "flex h-8 w-full items-center gap-2 px-4 text-[13px] transition-colors",
+                    tab.id === activeTab ? "bg-accent" : "hover:bg-muted",
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -101,7 +105,7 @@ export function SettingsLayout({
             <li>
               <Link
                 href={crossLink.href}
-                className="flex w-full items-center gap-2 px-3 py-2 text-[13px] transition-colors hover:bg-muted/50"
+                className="flex h-8 w-full items-center gap-2 px-4 text-[13px] transition-colors hover:bg-muted"
               >
                 <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{crossLink.label}</span>
@@ -111,7 +115,7 @@ export function SettingsLayout({
         </ul>
       </nav>
 
-      <div className="flex-1 overflow-auto p-6">{children}</div>
+      <div className="flex-1 overflow-auto p-4">{children}</div>
     </>
   );
 }

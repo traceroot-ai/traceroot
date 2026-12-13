@@ -44,6 +44,8 @@ interface ToolCuration {
   name?: string;
   description?: string;
   policy?: unknown;
+  /** A POST that only reads (the query travels in the body). */
+  readOnly?: unknown;
   agentHiddenParams?: readonly string[];
 }
 
@@ -352,6 +354,28 @@ function validatePolicy(policy: unknown, route: string): ToolPolicy {
   return { ...(candidate as unknown as ToolPolicy) };
 }
 
+const READ_ONLY_RULE =
+  'x-tool readOnly is only legal as true on a POST whose policy approvalClass is "none"';
+
+/**
+ * A write's `readOnly` mark: legal only as `true` on a POST whose
+ * approvalClass is "none" (the backend schema build enforces the same rule).
+ */
+function validateReadOnly(
+  tool: ToolCuration,
+  method: ToolMethod,
+  policy: ToolPolicy,
+  route: string,
+): boolean {
+  if (tool.readOnly === undefined) {
+    return false;
+  }
+  if (tool.readOnly !== true || method !== "post" || policy.approvalClass !== "none") {
+    throw new Error(`Enabled tool on ${route}: ${READ_ONLY_RULE}`);
+  }
+  return true;
+}
+
 /**
  * Generate the tool registry from the public OpenAPI document: one entry per
  * operation whose x-tool curation is enabled, sorted by tool name. GET, POST,
@@ -387,6 +411,9 @@ export function generateRegistry(doc: OpenApiDocument): RegistryEntry[] {
         if (tool.policy !== undefined) {
           throw new Error(`Enabled read tool on ${route}: x-tool policy is write-only`);
         }
+        if (tool.readOnly !== undefined) {
+          throw new Error(`Enabled read tool on ${route}: ${READ_ONLY_RULE}`);
+        }
         entries.push({
           name: tool.name,
           description: tool.description,
@@ -397,6 +424,7 @@ export function generateRegistry(doc: OpenApiDocument): RegistryEntry[] {
         continue;
       }
       const policy = validatePolicy(tool.policy, route);
+      const readOnly = validateReadOnly(tool, method, policy, route);
       let bodyParams: string[] | undefined;
       if (method === "delete") {
         // The public surface keeps DELETE bodies off the wire (the path id
@@ -430,6 +458,7 @@ export function generateRegistry(doc: OpenApiDocument): RegistryEntry[] {
         ...(bodyParams !== undefined && { bodyParams }),
         ...(agentHiddenParams !== undefined && { agentHiddenParams }),
         policy,
+        ...(readOnly && { readOnly: true as const }),
       });
     }
   }

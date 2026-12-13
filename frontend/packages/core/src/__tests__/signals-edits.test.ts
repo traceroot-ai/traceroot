@@ -552,7 +552,7 @@ describe("reads", () => {
       limit: 50,
     });
     expect(detector.findMany).toHaveBeenCalledWith({
-      where: { projectId: "p", name: { in: ["Failure"] } },
+      where: { projectId: "p", name: { in: ["Failure"] }, owner: "user" },
       select: { id: true },
     });
     expect(count).toHaveBeenCalledWith({
@@ -648,6 +648,7 @@ describe("reads", () => {
         where: {
           signalId: "a",
           traceStartTime: {
+            not: null,
             gte: new Date("2026-09-01T00:00:00Z"),
             lt: new Date("2026-10-01T00:00:00Z"),
           },
@@ -1038,10 +1039,12 @@ describe("reads", () => {
     });
     // A merged signal is listed under its target, so it is not counted.
     expect(db.signal.count).toHaveBeenCalledWith({ where: { projectId: "p", mergedIntoId: null } });
+    // Loops' hidden detectors are not the user's to set up.
+    const detectors = { projectId: "p", owner: "user" };
     expect(db.detector.count.mock.calls.map((c) => c[0])).toEqual([
-      { where: { projectId: "p" } },
-      { where: { projectId: "p", enableSignals: true } },
-      { where: { projectId: "p", enableSignals: true, enabled: true, sampleRate: { gt: 0 } } },
+      { where: detectors },
+      { where: { ...detectors, enableSignals: true } },
+      { where: { ...detectors, enableSignals: true, enabled: true, sampleRate: { gt: 0 } } },
     ]);
   });
 
@@ -1066,6 +1069,7 @@ describe("requestSignalRca", () => {
     status?: string;
     hits?: { findingId: string; seenAt: Date }[];
     merged?: boolean;
+    loop?: { id: string; name: string } | null;
   }) {
     const log: string[] = [];
     const openings: Opening[] = opts.opening
@@ -1092,6 +1096,13 @@ describe("requestSignalRca", () => {
         findFirst: async ({ where }: { where: { id: string; projectId: string } }) =>
           where.id === "a" && where.projectId === "p" ? { detectorId: "d" } : null,
         findUniqueOrThrow: async () => ({ reopenSeq: 2, mergedIntoId: opts.merged ? "b" : null }),
+      },
+      detector: {
+        findMany: async () => [
+          opts.loop === undefined
+            ? { id: "d", name: "Det", owner: "user", loop: null }
+            : { id: "d", name: "loop:d", owner: "loop", loop: opts.loop },
+        ],
       },
       signalRca: {
         findUnique: async ({ where }: { where: { signalId_reopenSeq: Opening } }) => {
@@ -1193,5 +1204,17 @@ describe("requestSignalRca", () => {
       status: 404,
     });
     expect(empty.rcas.size).toBe(0);
+  });
+
+  it("refuses a loop's or a deleted loop's signal before locking", async () => {
+    for (const loop of [{ id: "l1", name: "Watch" }, null]) {
+      const f = rcaDb({ loop, hits: [{ findingId: "f1", seenAt: t(1) }] });
+      expect(await requestSignalRca(f.db, { projectId: "p", signalId: "a" })).toEqual({
+        ok: false,
+        status: 409,
+        error: "Root cause analysis is not available for loop signals",
+      });
+      expect(f.log).toEqual([]);
+    }
   });
 });

@@ -18,6 +18,7 @@ export function TraceIOSection({
   loading = false,
   defaultOpen = true,
   attachmentSource = null,
+  externalMedia = false,
 }: {
   title: string;
   content: string | null;
@@ -26,6 +27,8 @@ export function TraceIOSection({
   defaultOpen?: boolean;
   /** The span the content belongs to, so image references in it can load. */
   attachmentSource?: AttachmentSource | null;
+  /** Offer on-demand previews beside external image/video URLs in the content. */
+  externalMedia?: boolean;
 }) {
   return (
     <ExpandableSection title={title} defaultOpen={defaultOpen} onCopy={onCopy}>
@@ -36,7 +39,7 @@ export function TraceIOSection({
         </div>
       ) : (
         <AttachmentSourceContext.Provider value={attachmentSource}>
-          <ContentRenderer content={content} />
+          <ContentRenderer content={content} externalMedia={externalMedia} />
         </AttachmentSourceContext.Provider>
       )}
     </ExpandableSection>

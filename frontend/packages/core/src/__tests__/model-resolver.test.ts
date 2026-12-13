@@ -15,6 +15,7 @@ vi.mock("../lib/encryption", () => ({
 }));
 
 import {
+  byokProviderMissingMessage,
   resolvePiModel,
   isSystemModelId,
   fetchProviderConfig,
@@ -27,14 +28,46 @@ import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
 describe("resolvePiModel", () => {
+  it("rejects a historical private endpoint before building a BYOK model", () => {
+    expect(() =>
+      resolvePiModel("gpt-5", {
+        adapter: "openai",
+        key: "test-key",
+        baseUrl: "http://169.254.169.254/latest/meta-data",
+        config: null,
+      }),
+    ).toThrow(/local or private/);
+  });
+
   it("uses anthropic-messages for system Claude", () => {
     const m = resolvePiModel("claude-sonnet-4-5", null);
     expect(m.api).toBe("anthropic-messages");
     expect(m.provider).toBe("anthropic");
   });
 
+  it("leaves thinking mode to the provider for hosted Sonnet 5.5", () => {
+    expect(resolvePiModel("claude-sonnet-5-5", null)).toMatchObject({
+      id: "claude-sonnet-5-5",
+      api: "anthropic-messages",
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      reasoning: false,
+      compat: { supportsTemperature: false },
+      contextWindow: 1_000_000,
+      maxTokens: 128_000,
+      cost: { input: 2, output: 10, cacheRead: expect.closeTo(0.1), cacheWrite: 2.5 },
+    });
+  });
+
   it("uses openai-responses for system OpenAI models", () => {
-    for (const id of ["gpt-5", "gpt-5.4", "gpt-5.3-codex"]) {
+    for (const id of [
+      "gpt-5",
+      "gpt-5.4",
+      "gpt-5.3-codex",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-sol",
+    ]) {
       const m = resolvePiModel(id, null);
       expect(m.api, id).toBe("openai-responses");
       expect(m.provider).toBe("openai");
@@ -93,6 +126,16 @@ describe("resolvePiModel", () => {
     expect(m.id).not.toMatch(/claude/i);
   });
 
+  it("falls back to the adapter default for Anthropic BYOK with no model id", () => {
+    const cfg: ProviderModelConfig = {
+      adapter: "anthropic",
+      key: "sk-test",
+      baseUrl: null,
+      config: null,
+    };
+    expect(resolvePiModel(undefined, cfg).id).toBe("claude-opus-5-5");
+  });
+
   it("throws (instead of substituting an Anthropic default) for free-text adapter with no model id", () => {
     // azure, amazon-bedrock, openrouter aren't in ADAPTER_MODELS; without explicit
     // modelId the resolver would have nothing sensible to use, so it must throw
@@ -115,6 +158,18 @@ describe("resolvePiModel", () => {
 
   it("throws (instead of substituting a system model) for a decision model id with no BYOK row", () => {
     expect(() => resolvePiModel("jev-1.13.0", null)).toThrow(/decision model/i);
+  });
+
+  it("throws for the OpenAI decision alias on an OpenAI row, but still resolves gpt-6-luna", () => {
+    const cfg: ProviderModelConfig = {
+      adapter: "openai",
+      key: "sk-test",
+      baseUrl: null,
+      config: null,
+    };
+    expect(() => resolvePiModel("gpt-6-luna-decisions", cfg)).toThrow(/decision model/i);
+    expect(() => resolvePiModel("gpt-6-luna-decisions", null)).toThrow(/decision model/i);
+    expect(resolvePiModel("gpt-6-luna", cfg).id).toBe("gpt-6-luna");
   });
 
   it("respects per-model modelProtocols override over adapter default", () => {
@@ -142,6 +197,35 @@ describe("resolvePiModel", () => {
 });
 
 describe("fetchProviderConfig", () => {
+  it("rejects unsafe historical rows before decrypting a saved credential", async () => {
+    vi.mocked(decryptKey).mockClear();
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl: "http://localhost:3000/",
+      config: null,
+    } as never);
+    await expect(fetchProviderConfig("ws-unsafe", "local-provider")).rejects.toThrow(
+      /local or private/,
+    );
+    expect(decryptKey).not.toHaveBeenCalled();
+  });
+
+  it("preserves the raw custom public URL in the cache", async () => {
+    const baseUrl = "http://proxy.example:8080/custom/path?region=eu#fragment";
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl,
+      config: null,
+    } as never);
+    const config = await fetchProviderConfig("ws-public-cache", "custom-provider");
+    expect(config?.baseUrl).toBe(baseUrl);
+    expect(await fetchProviderConfig("ws-public-cache", "custom-provider")).toBe(config);
+  });
+
   it("returns null when no row found", async () => {
     (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
     const cfg = await fetchProviderConfig("ws-1", "missing-provider");
@@ -205,6 +289,39 @@ describe("fetchProviderConfig", () => {
 });
 
 describe("findByokKeyForPiProvider", () => {
+  it("skips an unsafe saved endpoint and uses the next valid matching row without network", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(decryptKey).mockClear();
+    vi.mocked(prisma.modelProvider.findMany).mockResolvedValueOnce([
+      { provider: "unsafe-provider", adapter: "openai" },
+      { provider: "safe-provider", adapter: "openai" },
+    ] as never);
+    vi.mocked(prisma.modelProvider.findUnique)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "unsafe-cipher",
+        enabled: true,
+        baseUrl: "http://127.0.0.1/",
+        config: null,
+      } as never)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "safe-cipher",
+        enabled: true,
+        baseUrl: "https://public-provider.example/v1",
+        config: null,
+      } as never);
+    try {
+      expect(await findByokKeyForPiProvider("ws-unsafe-key", "openai")).toBe("decrypted-key");
+      expect(decryptKey).toHaveBeenCalledTimes(1);
+      expect(decryptKey).toHaveBeenCalledWith("safe-cipher");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("skips a row whose stored key is blank and uses the next matching row", async () => {
     invalidateProviderConfigCache("ws-7", "blank-claude");
     invalidateProviderConfigCache("ws-7", "real-claude");
@@ -320,5 +437,13 @@ describe("isSystemModelId", () => {
   it("rejects a retired or invented id", () => {
     expect(isSystemModelId("claude-retired-1")).toBe(false);
     expect(isSystemModelId("")).toBe(false);
+  });
+});
+
+describe("byokProviderMissingMessage", () => {
+  it("names the provider the workspace no longer has", () => {
+    expect(byokProviderMissingMessage("my-openai")).toBe(
+      'BYOK provider "my-openai" not found or disabled in workspace settings',
+    );
   });
 });
