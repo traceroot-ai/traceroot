@@ -3,7 +3,13 @@
  * detectors hooks: queryKey arrays, fetch() against the committed Route Handlers,
  * throw on !res.ok, enabled on projectId, mutations invalidate the caches.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/errors";
 import type {
   DatasetRow,
@@ -281,13 +287,32 @@ export function runLoadError(error: unknown): "not_found" | "no_access" | "faile
   return "failed";
 }
 
-export function useEvaluationRun(projectId: string, runId: string) {
-  return useQuery({
+/**
+ * One run's detail, under one key and fetcher for the run page and the comparison.
+ * A refusal (404, 401 or 403) stands until a load succeeds: a temporary failure after
+ * one rethrows it, so the cached run it hid doesn't come back on screen.
+ */
+function evaluationRunQuery(projectId: string, runId: string) {
+  return queryOptions({
     queryKey: ["evaluations", "run", projectId, runId],
-    queryFn: () =>
-      getJson<RunDetailResponse>(`/api/projects/${projectId}/evaluations/runs/${runId}`),
+    queryFn: async ({ client, queryKey }) => {
+      try {
+        return await getJson<RunDetailResponse>(
+          `/api/projects/${projectId}/evaluations/runs/${runId}`,
+        );
+      } catch (error) {
+        // The previous load's error: React Query keeps it during a refetch of cached data.
+        const previous = client.getQueryState(queryKey)?.error;
+        const refused = runLoadError(previous) !== "failed";
+        throw refused && runLoadError(error) === "failed" ? previous : error;
+      }
+    },
     enabled: !!projectId && !!runId,
   });
+}
+
+export function useEvaluationRun(projectId: string, runId: string) {
+  return useQuery(evaluationRunQuery(projectId, runId));
 }
 
 /**
@@ -296,14 +321,7 @@ export function useEvaluationRun(projectId: string, runId: string) {
  * `useEvaluationRun`, so a run already loaded elsewhere is served from cache.
  */
 export function useEvaluationRunDetails(projectId: string, runIds: string[]) {
-  return useQueries({
-    queries: runIds.map((runId) => ({
-      queryKey: ["evaluations", "run", projectId, runId],
-      queryFn: () =>
-        getJson<RunDetailResponse>(`/api/projects/${projectId}/evaluations/runs/${runId}`),
-      enabled: !!projectId && !!runId,
-    })),
-  });
+  return useQueries({ queries: runIds.map((runId) => evaluationRunQuery(projectId, runId)) });
 }
 
 export interface TraceEvaluationResultRow {

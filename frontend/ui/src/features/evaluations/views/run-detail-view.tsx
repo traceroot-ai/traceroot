@@ -189,7 +189,7 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   const loadError = runLoadError(error);
   // A refused request (404/401/403) replaces the cached run; only a temporary
   // failure keeps the last good data on screen.
-  const showData = !!data && loadError !== "not_found" && loadError !== "no_access";
+  const showData = !!data && loadError === "failed";
 
   const results = React.useMemo(() => (showData ? (data?.results ?? []) : []), [data, showData]);
   const run = showData ? data?.run : undefined;
