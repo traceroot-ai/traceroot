@@ -84,6 +84,11 @@ export function useUrlPagination(defaultLimit = DEFAULT_LIMIT): UseUrlPagination
         params.delete("page_limit");
       }
 
+      // Don't arm the guard for a write that wouldn't change the URL (the current page or
+      // size submitted again): router.replace would be a no-op, the sync effect would
+      // never run, and the armed guard would swallow the NEXT real URL change.
+      if (params.toString() === searchParams.toString()) return;
+
       // Mark as programmatic update to skip re-sync in useEffect
       isProgrammaticUpdate.current = true;
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
