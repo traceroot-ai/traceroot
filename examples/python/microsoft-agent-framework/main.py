@@ -118,7 +118,7 @@ def convert_currency(
 
 def build_concierge() -> Agent:
     """Wire up the specialist agents and the concierge that delegates to them."""
-    client = OpenAIChatClient(model="gpt-4o-mini")
+    client = OpenAIChatClient(model="gpt-6-luna")
 
     local_guide = Agent(
         client,

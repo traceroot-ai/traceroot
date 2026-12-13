@@ -70,7 +70,7 @@ OpenRouter is OpenAI-compatible: use the standard `openai` SDK with the OpenRout
 
     # This OpenRouter call is traced by traceroot's OpenAI integration
     response = client.chat.completions.create(
-        model="openai/gpt-4o-mini",
+        model="openai/gpt-6-luna",
         messages=[
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": "What is the capital of France?"},
@@ -91,7 +91,7 @@ OpenRouter is OpenAI-compatible: use the standard `openai` SDK with the OpenRout
 
     // This OpenRouter call is traced by traceroot's OpenAI integration
     const response = await openai.chat.completions.create({
-      model: 'openai/gpt-4o-mini',
+      model: 'openai/gpt-6-luna',
       messages: [
         { role: 'system', content: 'You are a helpful assistant.' },
         { role: 'user', content: 'What is the capital of France?' },
@@ -113,7 +113,7 @@ Run your code and confirm the trace arrives:
 
 | Attribute  | Description                                                                                                              |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Model      | Any OpenRouter model string, such as `openai/gpt-4o-mini`, `anthropic/claude-sonnet-4`, or `meta-llama/llama-4-maverick` |
+| Model      | Any OpenRouter model string, such as `openai/gpt-6-luna`, `anthropic/claude-sonnet-4`, or `meta-llama/llama-4-maverick`  |
 | Messages   | Input messages array                                                                                                     |
 | Response   | Completion content                                                                                                       |
 | Tool calls | Function/tool call inputs and outputs when using the OpenAI SDK tool-calling API                                         |

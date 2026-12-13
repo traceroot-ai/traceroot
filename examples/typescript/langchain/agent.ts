@@ -37,7 +37,7 @@ TraceRoot.initialize({
 console.log('[Observability: traceroot]');
 
 // ── LLM ───────────────────────────────────────────────────────────────────────
-const llm = new ChatOpenAI({ model: 'gpt-4o-mini', temperature: 0 });
+const llm = new ChatOpenAI({ model: 'gpt-6-luna' });
 
 // ── Python code execution ─────────────────────────────────────────────────────
 const execAsync = promisify(exec);
