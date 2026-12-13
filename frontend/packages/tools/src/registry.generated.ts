@@ -2437,11 +2437,17 @@ export const REGISTRY: readonly RegistryEntry[] = [
           minLength: 1,
           type: "string",
         },
+        start_after: {
+          format: "date-time",
+          type: "string",
+          description:
+            "Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies",
+        },
       },
       required: ["query"],
       additionalProperties: false,
     },
-    bodyParams: ["max_rows", "parameters", "query"],
+    bodyParams: ["max_rows", "parameters", "query", "start_after"],
     policy: {
       approvalClass: "none",
       minRole: "VIEWER",
