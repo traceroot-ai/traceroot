@@ -2,10 +2,11 @@
 /**
  * The run page tells "not found", "no access" and a temporary failure apart.
  * `useEvaluationRun` is mocked; the view reads the status off the `ApiError` that
- * getJson throws.
+ * getJson throws. The last group runs the real hook against a stubbed backend instead,
+ * for what one refetch after another leaves on screen.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, cleanup, screen, fireEvent } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api/errors";
@@ -29,21 +30,26 @@ vi.mock("@/features/traces/components", () => ({
 }));
 
 const runState: {
+  real: boolean;
   data: unknown;
   isLoading: boolean;
   error: unknown;
   refetch: () => void;
-} = { data: undefined, isLoading: false, error: null, refetch: vi.fn() };
+} = { real: false, data: undefined, isLoading: false, error: null, refetch: vi.fn() };
 vi.mock("../hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../hooks")>();
-  return { ...actual, useEvaluationRun: () => runState };
+  return {
+    ...actual,
+    useEvaluationRun: (projectId: string, runId: string) =>
+      runState.real ? actual.useEvaluationRun(projectId, runId) : runState,
+  };
 });
 
 import { RunDetailView } from "./run-detail-view";
 
 const requestFailed = (status: number) => new ApiError(status, `Request failed: ${status}`);
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+let qc: QueryClient;
 const tree = () => (
   <QueryClientProvider client={qc}>
     <ToastProvider>
@@ -56,6 +62,8 @@ function mount() {
 }
 
 beforeEach(() => {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  runState.real = false;
   runState.data = undefined;
   runState.isLoading = false;
   runState.error = null;
@@ -115,17 +123,14 @@ describe("run detail error states", () => {
       runState.data = { run: { evaluationName: "Billing routing", scorers: [] }, results: [] };
     });
 
-    it.each([401, 403])("shows the access copy instead of the data on a %i", (status) => {
+    it.each([
+      [401, "You don't have access to this run"],
+      [403, "You don't have access to this run"],
+      [404, "Evaluation run not found"],
+    ])("replaces the data on a %i", (status, message) => {
       runState.error = requestFailed(status);
       mount();
-      expect(screen.getByText("You don't have access to this run")).toBeTruthy();
-      expect(screen.queryByText("Billing routing")).toBeNull();
-    });
-
-    it("shows not-found instead of the data on a 404", () => {
-      runState.error = requestFailed(404);
-      mount();
-      expect(screen.getByText("Evaluation run not found")).toBeTruthy();
+      expect(screen.getByText(message)).toBeTruthy();
       expect(screen.queryByText("Billing routing")).toBeNull();
     });
 
@@ -165,20 +170,16 @@ describe("run detail error states", () => {
       return view;
     }
 
-    it.each([401, 403])("closes the panel when a refetch answers %i", (status) => {
+    it.each([
+      [401, "You don't have access to this run"],
+      [403, "You don't have access to this run"],
+      [404, "Evaluation run not found"],
+    ])("closes the panel when a refetch answers %i", (status, message) => {
       const view = openPanel();
       runState.error = requestFailed(status);
       view.rerender(tree());
       expect(screen.queryByTestId("trace-panel")).toBeNull();
-      expect(screen.getByText("You don't have access to this run")).toBeTruthy();
-    });
-
-    it("closes the panel when a refetch answers 404", () => {
-      const view = openPanel();
-      runState.error = requestFailed(404);
-      view.rerender(tree());
-      expect(screen.queryByTestId("trace-panel")).toBeNull();
-      expect(screen.getByText("Evaluation run not found")).toBeTruthy();
+      expect(screen.getByText(message)).toBeTruthy();
     });
 
     it("keeps the panel when a refetch answers 500", () => {
@@ -187,5 +188,67 @@ describe("run detail error states", () => {
       view.rerender(tree());
       expect(screen.getByTestId("trace-panel")).toBeTruthy();
     });
+  });
+});
+
+describe("run detail, one refetch after another", () => {
+  type Answer = number | "network";
+
+  function answer(next: Answer) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        if (next === "network") throw new TypeError("Failed to fetch");
+        const body = { run: { evaluationName: "Billing routing", scorers: [] }, results: [] };
+        return { ok: next < 400, status: next, json: async () => body } as Response;
+      }),
+    );
+  }
+  async function refetch(next: Answer) {
+    answer(next);
+    await act(async () => {
+      await qc.refetchQueries();
+      // React Query tells the page on the next tick.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  beforeEach(async () => {
+    runState.real = true;
+    answer(200);
+    mount();
+    expect(await screen.findByText("Billing routing")).toBeTruthy();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each<[number, Answer, string]>([
+    [404, 500, "Evaluation run not found"],
+    [403, 503, "You don't have access to this run"],
+    [401, "network", "You don't have access to this run"],
+  ])("keeps a run hidden by a %i hidden after a %s", async (refusal, temporary, message) => {
+    await refetch(refusal);
+    expect(screen.getByText(message)).toBeTruthy();
+
+    await refetch(temporary);
+    await refetch(temporary);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText("Billing routing")).toBeNull();
+
+    // Opening the page again reads the same cache.
+    cleanup();
+    mount();
+    expect(screen.queryByText("Billing routing")).toBeNull();
+
+    // The newest refusal is the one shown, and a load that succeeds brings the run back.
+    await refetch(refusal === 404 ? 403 : 404);
+    expect(screen.queryByText(message)).toBeNull();
+    await refetch(200);
+    expect(screen.getByText("Billing routing")).toBeTruthy();
+  });
+
+  it("keeps a run on screen through temporary failures only", async () => {
+    await refetch(500);
+    await refetch("network");
+    expect(screen.getByText("Billing routing")).toBeTruthy();
   });
 });
