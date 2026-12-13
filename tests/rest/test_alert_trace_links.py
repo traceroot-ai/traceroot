@@ -265,7 +265,21 @@ def test_retention_cutoff_caps_the_scan_the_payload_and_the_aggregates():
     # input/output/metadata are withheld from a reader with finite retention.
     assert "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.input, NULL)" in page_sql
     assert "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.output, NULL)" in page_sql
-    assert "t.metadata_map, map()) AS metadata_map" in page_sql
+    # Metadata's guard must be asserted in full, not by a trailing fragment: a
+    # projection that forgot the cutoff would still contain "map()) AS metadata_map".
+    assert (
+        "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, "
+        "t.metadata_map, map()) AS metadata_map" in page_sql
+    )
+    # Identifying fields are withheld on the same pre-cutoff rows.
+    assert (
+        "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, "
+        "t.user_id, NULL) AS user_id" in page_sql
+    )
+    assert (
+        "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, "
+        "t.session_id, NULL) AS session_id" in page_sql
+    )
 
     # Every aggregate subquery is bounded by the same floor: no pre-cutoff span
     # can contribute a count, duration, token total or cost to the list row.
@@ -350,3 +364,166 @@ def test_trace_level_base_uses_a_wider_efficiency_guard_not_the_span_lookback():
     assert "INNER JOIN" in base  # only traces with a qualifying span qualify
     assert "span_end_time >= {start_time:DateTime64(3)}" in base
     assert "source = 'user'" in base
+
+
+# --- Pre-cutoff identifiers and predicates ---------------------------------
+
+
+_GUARD = "t.trace_start_time >= {retention_cutoff:DateTime64(3)}"
+
+
+def test_pre_cutoff_user_and_session_ids_are_redacted_in_the_page_projection():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START,
+        end_before=END,
+        span_time_basis="span_end",
+        retention_cutoff=START,
+    )
+    page_sql = _sqls(svc)[0]
+    assert f"if({_GUARD}, t.user_id, NULL) AS user_id" in page_sql
+    assert f"if({_GUARD}, t.session_id, NULL) AS session_id" in page_sql
+    # The unguarded raw identifiers must not survive in the projection; they
+    # only remain inside WHERE predicates bound to the cutoff.
+    assert "t.user_id, t.session_id," not in page_sql
+
+
+def test_unrestricted_end_keyed_reader_sees_identifiers_unchanged():
+    svc = _service()
+    svc.list_traces(project_id="p1", start_after=START, end_before=END, span_time_basis="span_end")
+    page_sql = _sqls(svc)[0]
+    assert "t.user_id AS user_id" in page_sql
+    assert "t.session_id AS session_id" in page_sql
+    assert "if(t.trace_start_time" not in page_sql
+
+
+def test_metadata_filter_cannot_match_pre_cutoff_metadata():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START,
+        end_before=END,
+        filters=[Predicate(field="metadata", op="eq", value="secret", key="tenant_id")],
+        span_time_basis="span_end",
+        retention_cutoff=START,
+    )
+    page_sql, count_sql = _sqls(svc)
+    for sql in (page_sql, count_sql):
+        # The guard sits between the metadata trace arm and its span arm. The
+        # span half — and the end-keyed trace selector — stay unguarded so an
+        # old root can still qualify through its newer completed spans.
+        meta_at = sql.index("mapContains(t.metadata_map")
+        guard_at = sql.index(_GUARD, meta_at)
+        span_arm_at = sql.index("t.trace_id IN (", meta_at)
+        assert meta_at < guard_at < span_arm_at
+        assert _GUARD not in sql[span_arm_at:]
+
+
+def test_user_id_filter_and_search_identifiers_are_guarded():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START,
+        end_before=END,
+        user_id="user-old",
+        search_query="session-old",
+        span_time_basis="span_end",
+        retention_cutoff=START,
+    )
+    page_sql = _sqls(svc)[0]
+    assert f"(t.user_id = {{user_id:String}}) AND ({_GUARD})" in page_sql
+    assert "t.session_id ILIKE {search_kw:String}" in page_sql
+    assert f"t.user_id ILIKE {{search_kw:String}}) AND ({_GUARD})" in page_sql
+    # trace_id/name search arms remain usable — they are not redacted fields.
+    assert "t.trace_id ILIKE {search_kw:String} OR t.name ILIKE {search_kw:String}" in page_sql
+
+
+def test_retention_guards_apply_to_both_reader_paths():
+    """matching_trace_ids (used before paging) and list_traces must share the
+    same scope, so a candidate can't pass one path and be filtered by the other."""
+    svc = _service()
+    kwargs = dict(
+        project_id="p1",
+        name=None,
+        user_id=None,
+        search_query=None,
+        start_after=START,
+        end_before=END,
+        filters=[Predicate(field="metadata", op="eq", value="secret", key="tenant_id")],
+        include_evaluations=False,
+        span_time_basis="span_end",
+        retention_cutoff=START,
+    )
+    svc.matching_trace_ids(trace_ids=["t1"], **kwargs)
+    candidate_sql = svc._client.query.call_args.args[0]
+    assert _GUARD in candidate_sql
+
+    svc = _service()
+    svc.list_traces(
+        **{
+            k: v
+            for k, v in kwargs.items()
+            if k not in ("name", "user_id", "search_query", "trace_ids")
+        }
+    )
+    page_sql = _sqls(svc)[0]
+    assert _GUARD in page_sql
+
+
+# --- Timezone normalization -------------------------------------------------
+
+
+def test_utc_aware_and_equivalent_offsets_bind_the_same_instants():
+    from datetime import timezone as _tz
+
+    aware_start = START.astimezone(_tz(timedelta(hours=5, minutes=30)))
+    aware_end = END.astimezone(_tz(timedelta(hours=-7)))
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=aware_start,
+        end_before=aware_end,
+        span_time_basis="span_end",
+        retention_cutoff=aware_start - timedelta(hours=2),
+    )
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+    assert params["start_after"] == START.replace(tzinfo=None)
+    assert params["end_before"] == END.replace(tzinfo=None)
+    assert params["scan_start_time"] == (START - MAX_ALERT_SPAN_LOOKBACK).replace(tzinfo=None)
+    assert all(value.tzinfo is None for value in params.values() if hasattr(value, "tzinfo"))
+
+
+def test_naive_input_is_bound_as_utc_without_conversion():
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=START.replace(tzinfo=None),
+        end_before=END.replace(tzinfo=None),
+        span_time_basis="span_end",
+        retention_cutoff=(START - timedelta(hours=2)).replace(tzinfo=None),
+    )
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+    assert params["start_after"] == START.replace(tzinfo=None)
+    assert params["end_before"] == END.replace(tzinfo=None)
+    assert params["retention_cutoff"] == (START - timedelta(hours=2)).replace(tzinfo=None)
+
+
+def test_dst_transition_instant_normalizes_to_the_same_utc_bound():
+    from zoneinfo import ZoneInfo
+
+    # 01:30 local on the spring-forward day exists in both offsets only in the
+    # sense that the *instant* is what matters: a Europe/Berlin 02:30 CEST and a
+    # UTC 00:30 are the same instant and must bind identically.
+    utc_instant = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)
+    local_instant = utc_instant.astimezone(ZoneInfo("Europe/Berlin"))
+    svc = _service()
+    svc.list_traces(
+        project_id="p1",
+        start_after=local_instant,
+        end_before=(utc_instant + timedelta(minutes=1)).astimezone(ZoneInfo("Europe/Berlin")),
+        span_time_basis="span_end",
+    )
+    params = svc._client.query.call_args_list[0].kwargs["parameters"]
+    assert params["start_after"] == datetime(2026, 3, 29, 0, 30)
+    assert params["end_before"] == datetime(2026, 3, 29, 0, 31)

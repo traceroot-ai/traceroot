@@ -7,7 +7,7 @@ cutoff bounding the lookback — otherwise a value/key found only on a span that
 started before the window cannot be picked from the UI.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -86,6 +86,75 @@ def test_default_discovery_is_unchanged():
     assert "span_start_time >= {start_after:DateTime64(3)}" in sql
     assert "span_end_time >= {start_after" not in sql
     assert "scan_start_time" not in params
+
+
+class TestDiscoveryCacheIsolatedByRetentionCutoff:
+    """The discovery cache is keyed by the effective retention cutoff, so a plan
+    downgrade cannot reuse an answer computed from a less-restricted scan."""
+
+    @staticmethod
+    def _rows(svc, **kwargs):
+        return svc.get_distinct_span_values("p1", "model_name", START, END, **kwargs)
+
+    def test_different_cutoffs_do_not_share_a_cached_answer(self):
+        svc = _service()
+        self._rows(svc, span_time_basis="span_end", retention_cutoff=START - timedelta(days=30))
+        self._rows(svc, span_time_basis="span_end", retention_cutoff=START - timedelta(days=15))
+        assert svc._client.query.call_count == 2
+        assert len(svc._discovery_cache) == 2
+
+    def test_unrestricted_answer_is_not_reused_by_a_finite_retention_reader(self):
+        svc = _service()
+        self._rows(svc, span_time_basis="span_end")  # enterprise: no cutoff
+        assert svc._client.query.call_count == 1
+        self._rows(svc, span_time_basis="span_end", retention_cutoff=START - timedelta(days=30))
+        assert svc._client.query.call_count == 2
+        # Both discovery surfaces carry the cutoff in their key.
+        assert all(len(key) == 6 for key in svc._discovery_cache)
+
+    def test_metadata_keys_are_isolated_by_cutoff_too(self):
+        svc = _service()
+        svc.get_distinct_metadata_keys(
+            "p1",
+            START,
+            END,
+            span_time_basis="span_end",
+            retention_cutoff=START - timedelta(days=30),
+        )
+        svc.get_distinct_metadata_keys(
+            "p1",
+            START,
+            END,
+            span_time_basis="span_end",
+            retention_cutoff=START - timedelta(days=15),
+        )
+        assert svc._client.query.call_count == 2
+        assert len(svc._discovery_cache) == 2
+
+    def test_equivalent_normalized_cutoffs_share_one_entry(self):
+        # Same instant expressed in two offsets, and a sub-minute jitter, must
+        # quantize to the same normalized key rather than bypass the cache.
+        cutoff = datetime(2026, 6, 1, 11, 0, 0, tzinfo=UTC)
+        other_offset = cutoff.astimezone(timezone(timedelta(hours=5, minutes=30)))
+        svc = _service()
+        self._rows(svc, span_time_basis="span_end", retention_cutoff=cutoff)
+        self._rows(svc, span_time_basis="span_end", retention_cutoff=other_offset)
+        self._rows(
+            svc,
+            span_time_basis="span_end",
+            retention_cutoff=cutoff + timedelta(seconds=42),
+        )
+        assert svc._client.query.call_count == 1
+        assert len(svc._discovery_cache) == 1
+
+    def test_span_start_caching_behavior_is_unchanged(self):
+        svc = _service()
+        self._rows(svc)
+        self._rows(svc)
+        assert svc._client.query.call_count == 1
+        assert len(svc._discovery_cache) == 1
+        key = next(iter(svc._discovery_cache))
+        assert key[-1] is None  # no cutoff for the dashboard's start basis
 
 
 @pytest.mark.parametrize("route", ["filter-values/model_name", "metadata-keys"])
