@@ -1,3 +1,4 @@
+import { posix as posixPath } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
@@ -246,8 +247,10 @@ export function createWriteTool(executor: Executor): AgentTool<any> {
         await executor.init();
       }
 
-      // Use printf '%s' with shell escaping (matches Mom — safe for special chars)
-      const dir = path.includes("/") ? path.substring(0, path.lastIndexOf("/")) : ".";
+      // Use printf '%s' with shell escaping (matches Mom — safe for special chars).
+      // posixPath.dirname(posixPath.normalize(path)) resolves root-level paths
+      // like "/foo.txt" or "///foo.txt" to "/" instead of "" (which makes `mkdir -p ''` fail).
+      const dir = posixPath.dirname(posixPath.normalize(path));
       const cmd = `mkdir -p ${shellEscape(dir)} && printf '%s' ${shellEscape(content)} > ${shellEscape(path)}`;
 
       const result = await executor.exec(cmd, { signal });
@@ -255,8 +258,9 @@ export function createWriteTool(executor: Executor): AgentTool<any> {
         throw new Error(result.stderr || `Failed to write file: ${path}`);
       }
 
+      const bytesWritten = Buffer.byteLength(content, "utf-8");
       return {
-        content: [{ type: "text", text: `Successfully wrote ${content.length} bytes to ${path}` }],
+        content: [{ type: "text", text: `Successfully wrote ${bytesWritten} bytes to ${path}` }],
         details: undefined,
       };
     },
