@@ -1238,6 +1238,26 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
 
+    def test_mcp_method_name_tools_call_is_tool(self):
+        assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
+
+    def test_mcp_method_name_non_tool_is_span(self):
+        for method in ("tools/list", "resources/read", "prompts/get", "initialize", "", None):
+            assert get_span_kind({"mcp.method.name": method}, None) == "SPAN"
+
+    def test_traceroot_type_takes_priority_over_mcp_method(self):
+        assert (
+            get_span_kind({"traceroot.span.type": "SPAN", "mcp.method.name": "tools/call"}, None)
+            == "SPAN"
+        )
+
+    def test_mcp_tools_call_wins_over_gen_ai_operation_name(self):
+        for op in ("chat", "embeddings", "invoke_agent"):
+            assert (
+                get_span_kind({"mcp.method.name": "tools/call", "gen_ai.operation.name": op}, None)
+                == "TOOL"
+            )
+
     def test_invoke_agent_wins_over_model_presence(self):
         # Semconv agent-invocation roots carry gen_ai.request.model too; the
         # operation name must decide the kind before the model fallback flips
@@ -1663,6 +1683,26 @@ class TestGenAIInputOutputFallback:
         )
         _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         assert spans[0]["name"] == "get_stock_price"
+
+    def test_mcp_tools_call_classified_as_tool_with_name(self):
+        trace_hex = "aa" * 16
+        span_hex = "bb" * 8
+        payload = make_otel_payload(
+            [
+                make_span(
+                    trace_hex,
+                    span_hex,
+                    name="tools/call get_weather",
+                    attributes=[
+                        make_attr("mcp.method.name", "tools/call"),
+                        make_attr("gen_ai.tool.name", "get_weather"),
+                    ],
+                )
+            ]
+        )
+        _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "TOOL"
+        assert spans[0]["name"] == "get_weather"
 
     def test_non_tool_span_name_not_overridden(self):
         # tool.name present but span is LLM kind — name should not change

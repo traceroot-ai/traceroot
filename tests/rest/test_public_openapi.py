@@ -497,9 +497,14 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/signals": {"get": "list_signals"},
     "/api/v1/public/signals/{signal_id}": {"get": "get_signal"},
     "/api/v1/public/signals/{signal_id}/status": {"patch": "set_signal_status"},
-    "/api/v1/public/loops": {"get": "list_loops"},
-    "/api/v1/public/loops/{loop_id}": {"get": "get_loop"},
-    "/api/v1/public/loops/{loop_id}/runs": {"get": "list_loop_runs"},
+    "/api/v1/public/loops": {"get": "list_loops", "post": "create_loop"},
+    "/api/v1/public/loops/{loop_id}": {
+        "get": "get_loop",
+        "patch": "update_loop",
+        "delete": "delete_loop",
+    },
+    "/api/v1/public/loops/{loop_id}/status": {"patch": "set_loop_status"},
+    "/api/v1/public/loops/{loop_id}/runs": {"get": "list_loop_runs", "post": "run_loop"},
     "/api/v1/public/loops/{loop_id}/runs/{run_id}": {"get": "get_loop_run"},
     "/api/v1/public/loop-memory": {"get": "list_loop_memory"},
     "/api/v1/public/widgets": {"post": "create_widget"},
@@ -620,6 +625,11 @@ def test_x_tool_enabled_set_and_shape():
         "list_loop_runs",
         "get_loop_run",
         "list_loop_memory",
+        "create_loop",
+        "update_loop",
+        "set_loop_status",
+        "run_loop",
+        "delete_loop",
         "list_workspaces",
         "list_projects",
         "create_workspace",
@@ -1008,7 +1018,7 @@ def test_agent_hidden_params_must_be_nonempty_string_list(monkeypatch, bad_value
         build_public_schema(app)
 
 
-# The six public creates, pinned to their exact write-tool policy. approvalClass
+# The public creates (plus run_loop, a POST), pinned to their exact write-tool policy. approvalClass
 # and minRole must match what the write service actually enforces; tenancy names
 # the scope the target resource lives in. Creates are "confirm": an attended
 # surface shows the proposal and waits for the user's yes.
@@ -1035,6 +1045,14 @@ _CREATE_TOOL_POLICIES = {
     ),
     "create_alert": (
         "/api/v1/public/alerts",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "create_loop": (
+        "/api/v1/public/loops",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "run_loop": (
+        "/api/v1/public/loops/{loop_id}/runs",
         {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1098,6 +1116,16 @@ _EDIT_TOOL_POLICIES = {
         "/api/v1/public/signals/{signal_id}/status",
         {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
     ),
+    "update_loop": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "set_loop_status": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}/status",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
     "delete_workspace": (
         "delete",
         "/api/v1/public/workspaces/{workspace_id}",
@@ -1126,6 +1154,11 @@ _EDIT_TOOL_POLICIES = {
     "delete_alert": (
         "delete",
         "/api/v1/public/alerts/{alert_id}",
+        {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "delete_loop": (
+        "delete",
+        "/api/v1/public/loops/{loop_id}",
         {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1161,6 +1194,10 @@ def test_update_project_hides_trace_ttl_days_from_the_agent_like_create():
         ("patch", "/api/v1/public/detectors/{detector_id}", "Name already in use"),
         ("patch", "/api/v1/public/dashboards/{dashboard_id}", "Name already in use"),
         ("patch", "/api/v1/public/alerts/{alert_id}/status", "parked"),
+        ("patch", "/api/v1/public/loops/{loop_id}", "Name already in use"),
+        ("patch", "/api/v1/public/loops/{loop_id}/status", "deleted"),
+        ("post", "/api/v1/public/loops", "Loop limit"),
+        ("post", "/api/v1/public/loops/{loop_id}/runs", "in progress"),
         ("delete", "/api/v1/public/workspaces/{workspace_id}", "typed name"),
         ("delete", "/api/v1/public/dashboards/{dashboard_id}", "last dashboard"),
     ],
@@ -1179,6 +1216,7 @@ def test_edit_ops_document_their_409(method, path, fragment):
         ("delete", "/api/v1/public/detectors/{detector_id}"),
         ("delete", "/api/v1/public/widgets/{widget_id}"),
         ("delete", "/api/v1/public/alerts/{alert_id}"),
+        ("delete", "/api/v1/public/loops/{loop_id}"),
     ],
 )
 def test_edit_ops_without_a_conflict_do_not_document_a_409(method, path):
@@ -1196,6 +1234,7 @@ def test_deletes_take_reason_and_tenancy_in_the_query_with_no_body():
         "/api/v1/public/dashboards/{dashboard_id}": {"project_id", "reason"},
         "/api/v1/public/widgets/{widget_id}": {"project_id", "reason"},
         "/api/v1/public/alerts/{alert_id}": {"project_id", "reason"},
+        "/api/v1/public/loops/{loop_id}": {"project_id", "reason"},
     }
     for path, names in expected_query.items():
         op = paths[path]["delete"]
@@ -1225,6 +1264,15 @@ def test_edit_tool_descriptions_state_the_patch_and_delete_semantics():
     alert = paths["/api/v1/public/alerts/{alert_id}"]["patch"]["x-tool"]["description"]
     assert "evaluation state" in alert
     assert "page" in alert
+    loop = paths["/api/v1/public/loops/{loop_id}"]
+    assert "set_loop_status" in loop["patch"]["x-tool"]["description"]
+    assert "signals it raised stay" in loop["delete"]["x-tool"]["description"]
+    loop_status = paths["/api/v1/public/loops/{loop_id}/status"]["patch"]["x-tool"]["description"]
+    assert "paused_by_system" in loop_status
+    assert "changes nothing" in loop_status
+    run = paths["/api/v1/public/loops/{loop_id}/runs"]["post"]["x-tool"]["description"]
+    assert "model budget" in run
+    assert "Free plan" in run
 
 
 def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
@@ -1240,6 +1288,8 @@ def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
         "UpdateWidgetRequest",
         "UpdateAlertRequest",
         "AlertStatusRequest",
+        "UpdateLoopRequest",
+        "LoopStatusRequest",
     ):
         body = components[name]
         assert body["additionalProperties"] is False, name

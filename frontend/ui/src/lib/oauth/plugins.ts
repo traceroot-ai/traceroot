@@ -67,7 +67,7 @@ export const oauthTokenRequest = (resource: string) =>
  * the requests the provider is about to handle. The cimd plugin extends the
  * provider, so it comes after it.
  */
-export function mcpOAuthPlugins(resource: string) {
+export function mcpOAuthPlugins(resource: string, options: { unsignedClients?: boolean } = {}) {
   return [
     oauthImpersonationGuard(),
     oauthDefaultResource(resource),
@@ -75,6 +75,6 @@ export function mcpOAuthPlugins(resource: string) {
     oauthProvider(mcpOAuthProviderOptions(resource)),
     // Accepts a client_id that is the URL of the assistant's metadata
     // document, so it can connect without registering first.
-    cimd(mcpCimdOptions()),
+    cimd(mcpCimdOptions(undefined, options)),
   ];
 }
