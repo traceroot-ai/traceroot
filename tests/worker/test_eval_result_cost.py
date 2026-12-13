@@ -34,14 +34,15 @@ from worker.otel_transform import transform_otel_to_clickhouse
 T = "trace-1"
 
 
-def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, trace=T):
+def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     """One ClickHouse span row.
 
     ``tokens`` is ``(input, output, total)``; ``ms`` a span duration in milliseconds,
-    rendered as a start/end pair so the fold exercises the real subtraction.
+    rendered as a start/end pair so the fold exercises the real subtraction, and ``at`` how
+    many milliseconds into the trace the span starts.
     """
     it, ot, tt = tokens or (None, None, None)
-    start = datetime(2026, 8, 24, 12, 0, 0)
+    start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     return (trace, span_id, parent, kind, cost, it, ot, tt, start, end)
 
@@ -387,11 +388,36 @@ class TestEachModelCallIsCountedOnce:
                 _row("child", "hands-over", "AGENT", None, ms=700),
                 _row("asks", "child", "LLM", None, tokens=(1000, 100, 1100), ms=400),
                 _row("lookup", "asks", "TOOL", None, ms=100),
-                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200, at=400),
             ]
         )
         assert (m.llm_calls, m.total_tokens) == (3, 3300)
         assert m.llm_duration_ms == 300 + 400 + 200
+
+    @pytest.mark.parametrize(
+        ("inner", "total_ms"),
+        [
+            # (starts at, lasts): the outer call runs from 0 to 1000 ms.
+            pytest.param([(300, 500)], 500 + 500, id="one-inside"),
+            pytest.param([(300, 700), (300, 700)], 300 + 1400, id="two-at-the-same-time"),
+            pytest.param([(200, 400), (500, 300)], 400 + 700, id="overlapping"),
+            pytest.param([(100, 800), (300, 100)], 200 + 900, id="one-within-the-other"),
+            pytest.param([(800, 3200)], 800 + 3200, id="outlives-the-outer-call"),
+            pytest.param([(1500, 2500)], 1000 + 2500, id="starts-after-it-ended"),
+            pytest.param([(800, None)], 1000, id="never-finished"),
+        ],
+    )
+    def test_a_call_left_open_loses_only_the_time_the_calls_beneath_it_cover(self, inner, total_ms):
+        usage = {"tokens": (5, 5, 10)}
+        rows = [
+            _row("root", None, "EVALUATION", None),
+            _row("outer", "root", "LLM", None, ms=1000, **usage),
+        ]
+        for i, (at, ms) in enumerate(inner):
+            rows.append(_row(f"tool-{i}", "outer", "TOOL", None, ms=ms, at=at))
+            rows.append(_row(f"inner-{i}", f"tool-{i}", "LLM", None, ms=ms, at=at, **usage))
+        m = self._metrics(rows)
+        assert (m.llm_calls, m.llm_duration_ms) == (1 + len(inner), total_ms)
 
     def test_a_framework_span_that_stays_open_over_a_tool_still_wraps_its_own_call(self):
         # Each call is seen by the framework, which has the usage, and by the client, which

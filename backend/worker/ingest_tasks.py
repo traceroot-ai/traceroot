@@ -121,8 +121,8 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
     agent is another call, made while the span above it stayed open (Google ADK runs its
     tools and sub-agents that way), so that span is a call of its own if it reported usage
     or a price, and isn't counted if it reported neither. The LLM time of a call left open
-    this way leaves out the calls nearest beneath it, whose time is their own. Cost is summed
-    as before.
+    this way leaves out the moments a call beneath it was running, which are that call's.
+    Cost is summed as before.
 
     A counted call that reported no usage takes its tokens from its nearest model-call
     ancestor, provided that ancestor wraps this call and no other. Streaming often leaves
@@ -201,13 +201,12 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
                 if ancestor in spans and spans[ancestor]["kind"] in _NESTED_WORK_KINDS:
                     wrapped = False
 
-        duration_ms = {sid: _duration_ms(spans[sid]) for sid in calls}
-        # The time of the calls nearest beneath each call.
-        ms_within: dict[str, int] = defaultdict(int)
+        # The calls nearest beneath each call.
+        within: dict[str, list[dict]] = defaultdict(list)
         for sid in calls:
             enclosing = next((a for a in ancestors[sid] if a in calls), None)
             if enclosing is not None:
-                ms_within[enclosing] += duration_ms[sid]
+                within[enclosing].append(spans[sid])
 
         cost = 0.0
         prompt_tokens = completion_tokens = total_tokens = 0
@@ -226,7 +225,7 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
             prompt_tokens += int(usage["input_tokens"] or 0)
             completion_tokens += int(usage["output_tokens"] or 0)
             total_tokens += int(usage["total_tokens"] or 0)
-            llm_duration_ms += max(0, duration_ms[sid] - ms_within[sid])
+            llm_duration_ms += _own_ms(sp, within[sid])
 
         result[trace_id] = TaskMetrics(
             cost=cost,
@@ -249,12 +248,23 @@ def _ancestors(sid: str, parents: dict) -> list[str]:
     return list(found)
 
 
-def _duration_ms(span: dict) -> int:
-    """The span's duration. An unfinished span has no end time; it contributes no duration
-    rather than being treated as instantaneous."""
-    if span["start"] is None or span["end"] is None:
+def _own_ms(call: dict, within: list[dict]) -> int:
+    """The call's duration, less what the calls ``within`` it cover of it, each moment once.
+    Sub-agents can run at the same time, and can outlive the call that started them.
+
+    An unfinished span has no end time; it contributes no duration rather than being treated
+    as instantaneous, and covers nothing."""
+    if call["start"] is None or call["end"] is None:
         return 0
-    return max(0, round((span["end"] - span["start"]).total_seconds() * 1000))
+    own = call["end"] - call["start"]
+    covered_to = call["start"]
+    finished = [c for c in within if c["start"] is not None and c["end"] is not None]
+    for inner in sorted(finished, key=lambda c: c["start"]):
+        start, end = max(inner["start"], covered_to), min(inner["end"], call["end"])
+        if end > start:
+            own -= end - start
+            covered_to = end
+    return max(0, round(own.total_seconds() * 1000))
 
 
 def _has_usage(span: dict) -> bool:
