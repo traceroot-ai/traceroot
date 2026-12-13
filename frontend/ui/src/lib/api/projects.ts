@@ -67,6 +67,11 @@ export interface ProjectNextSteps {
   detector: boolean;
   signal: boolean;
   eval_run: boolean;
+  loop?: {
+    done: boolean;
+    active: boolean;
+    target: "new" | "list" | { id: string } | null;
+  };
 }
 
 export async function getProjectNextSteps(projectId: string): Promise<ProjectNextSteps> {

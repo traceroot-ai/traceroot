@@ -14,14 +14,28 @@ vi.mock("@/lib/auth-helpers", () => ({
   errorResponse: (error: string, status: number) => NextResponse.json({ error }, { status }),
 }));
 
+const enabled = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: enabled }));
+vi.mock("@traceroot/core/loops", () => ({
+  ACTIVE_RUN_STATUSES: ["pending", "running"],
+  LOOP_LIMITS: { runsPerProjectPerDay: 24 },
+  countProjectLoopRunsSince: vi.fn(() => 0),
+}));
 const db = vi.hoisted(() => ({
+  loop: vi.fn(),
+  run: vi.fn(),
   project: vi.fn(),
   detector: vi.fn(),
   signal: vi.fn(),
   evaluationRun: vi.fn(),
 }));
 vi.mock("@traceroot/core", () => ({
+  Role: { MEMBER: "MEMBER" },
+  hasMinRole: (r: string) => r !== "VIEWER",
+  isBillingEnabled: () => false,
   prisma: {
+    loop: { findMany: db.loop },
+    loopRun: { findFirst: db.run },
     project: { findUnique: (...args: unknown[]) => db.project(...args) },
     detector: { findFirst: (...args: unknown[]) => db.detector(...args) },
     signal: { findFirst: (...args: unknown[]) => db.signal(...args) },
@@ -43,6 +57,9 @@ const call = () =>
 const PROJECT = { id: "proj_1", workspaceId: "ws_1", firstTraceReceiveTime: null };
 
 beforeEach(() => {
+  enabled.mockReset().mockReturnValue(false);
+  db.loop.mockReset().mockResolvedValue([]);
+  db.run.mockReset().mockResolvedValue(null);
   requireAuthMock.mockReset().mockResolvedValue({ user: { id: "user_1" } });
   requireProjectAccessMock.mockReset().mockResolvedValue({
     project: { id: "proj_1", workspaceId: "ws_1", name: "p" },
@@ -111,5 +128,35 @@ describe("GET /api/projects/[projectId]/next-steps", () => {
   it("answers 404 for a project that is not there", async () => {
     db.project.mockResolvedValue(null);
     expect((await call()).status).toBe(404);
+  });
+});
+
+describe("Loop progress", () => {
+  beforeEach(() => {
+    enabled.mockReturnValue(true);
+    resolveMock.mockResolvedValue(new Date());
+  });
+  it("only credits retained manual successes in this project", async () => {
+    db.run.mockResolvedValue({ id: "earlier" });
+    expect((await (await call()).json()).loop.done).toBe(true);
+    expect(db.run).toHaveBeenCalledWith({
+      where: { projectId: "proj_1", trigger: "manual", status: { in: ["succeeded", "quiet"] } },
+      select: { id: true },
+    });
+  });
+  it("distinguishes empty from busy and paused", async () => {
+    expect((await (await call()).json()).loop.target).toBe("new");
+    db.loop.mockResolvedValue([
+      { status: "paused", runs: [] },
+      { status: "active", runs: [{ id: "busy" }] },
+    ]);
+    expect((await (await call()).json()).loop).toEqual({ active: true, done: false, target: null });
+  });
+  it("isolates errors and avoids reads for viewers", async () => {
+    db.loop.mockRejectedValue(new Error("unavailable"));
+    expect((await (await call()).json()).loop).toBeUndefined();
+    requireProjectAccessMock.mockResolvedValue({ membership: { role: "VIEWER" } });
+    expect((await (await call()).json()).loop).toBeUndefined();
+    expect(db.loop).toHaveBeenCalledTimes(1);
   });
 });
