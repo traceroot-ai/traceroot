@@ -39,6 +39,7 @@ import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -426,6 +427,7 @@ async function shutdown(signal: string): Promise<void> {
     // sequential `docker rm -f` calls can outlast compose's stop grace period,
     // and everything still alive when SIGKILL lands is leaked.
     await sessionExecutors.destroyAll();
+    await closeDaytonaV2Client();
     await prisma.$disconnect();
     console.log("[Agent] Cleanup complete");
     process.exit(0);

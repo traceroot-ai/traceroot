@@ -21,6 +21,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@daytona/sdk": "2.12.0",
     "@daytonaio/sdk": "0.148.0",
     "@earendil-works/pi-agent-core": "0.74.0",
     "@earendil-works/pi-ai": "0.80.3",
