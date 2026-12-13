@@ -14,12 +14,13 @@ vi.mock("@/lib/auth-helpers", () => ({
   errorResponse: (error: string, status: number) => NextResponse.json({ error }, { status }),
 }));
 
+const usage = vi.hoisted(() => vi.fn(() => 0));
 const enabled = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: enabled }));
 vi.mock("@traceroot/core/loops", () => ({
   ACTIVE_RUN_STATUSES: ["pending", "running"],
   LOOP_LIMITS: { runsPerProjectPerDay: 24 },
-  countProjectLoopRunsSince: vi.fn(() => 0),
+  countProjectLoopRunsSince: usage,
 }));
 const db = vi.hoisted(() => ({
   loop: vi.fn(),
@@ -151,6 +152,22 @@ describe("Loop progress", () => {
       { status: "active", runs: [{ id: "busy" }] },
     ]);
     expect((await (await call()).json()).loop).toEqual({ active: true, done: false, target: null });
+  });
+  it("selects runnable Loops and suppresses the action at the project limit", async () => {
+    const one = { id: "one", status: "active", runs: [] };
+    db.loop.mockResolvedValue([one, { ...one, id: "two", status: "paused" }]);
+    expect((await (await call()).json()).loop.target).toEqual({ id: "one" });
+    db.loop.mockResolvedValue([one, { ...one, id: "two" }]);
+    expect((await (await call()).json()).loop.target).toBe("list");
+    usage.mockReturnValueOnce(24);
+    expect((await (await call()).json()).loop.target).toBeNull();
+  });
+  it("omits Loop data before trace ingestion or while disabled", async () => {
+    resolveMock.mockResolvedValueOnce(null);
+    expect((await (await call()).json()).loop).toBeUndefined();
+    enabled.mockReturnValue(false);
+    expect((await (await call()).json()).loop).toBeUndefined();
+    expect(db.loop).not.toHaveBeenCalled();
   });
   it("isolates errors and avoids reads for viewers", async () => {
     db.loop.mockRejectedValue(new Error("unavailable"));
