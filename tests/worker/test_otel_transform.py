@@ -150,6 +150,9 @@ class TestExtractAttributeValue:
         )
         assert result == ["a", "b"]
 
+    def test_null_array_values_are_empty(self):
+        assert extract_attribute_value({"arrayValue": {"values": None}}) == []
+
     def test_kvlist_value(self):
         result = extract_attribute_value(
             {"kvlistValue": {"values": [{"key": "k1", "value": {"stringValue": "v1"}}]}}
@@ -162,6 +165,12 @@ class TestExtractAttributeValue:
             {"kvlistValue": {"values": [{"key": "a"}, {"value": {"stringValue": "x"}}]}}
         )
         assert result == {"a": None, "": "x"}
+
+    def test_null_kvlist_values_are_empty(self):
+        assert extract_attribute_value({"kvlistValue": {"values": None}}) == {}
+
+    def test_null_attribute_value_is_none(self):
+        assert attributes_to_dict([{"key": "missing", "value": None}]) == {"missing": None}
 
     def test_unknown_returns_none(self):
         assert extract_attribute_value({}) is None
@@ -229,6 +238,40 @@ class TestTransformOtelToClickhouse:
         traces, spans = transform_otel_to_clickhouse({}, "proj-1")
         assert traces == []
         assert spans == []
+
+    def test_null_resource_spans_is_empty(self):
+        traces, spans = transform_otel_to_clickhouse({"resourceSpans": None}, "proj-1")
+        assert traces == []
+        assert spans == []
+
+    def test_null_nested_collections_do_not_drop_valid_sibling_span(self):
+        trace_hex = "aa" * 16
+        span_hex = "bb" * 8
+        payload = {
+            "resourceSpans": [
+                {"scopeSpans": None},
+                {
+                    "scopeSpans": [
+                        {"spans": None},
+                        {
+                            "spans": [
+                                {
+                                    **make_span(trace_hex, span_hex, name="valid"),
+                                    "attributes": None,
+                                }
+                            ]
+                        },
+                    ]
+                },
+            ]
+        }
+
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert len(traces) == 1
+        assert len(spans) == 1
+        assert spans[0]["span_id"] == span_hex
+        assert spans[0]["name"] == "valid"
 
     def test_single_root_span(self):
         """Root span (no parent) creates both trace and span records."""
