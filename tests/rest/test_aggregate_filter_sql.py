@@ -129,6 +129,9 @@ _GUARD = "t.trace_start_time >= {retention_cutoff:DateTime64(3)}"
     [
         Predicate(field="metadata", op="eq", value="acme", key="tenant_id"),
         Predicate(field="trace_id", op="eq", value="t-old"),
+        # Signal membership is derived from trace content too: a restricted
+        # reader must not match a pre-cutoff trace on it.
+        Predicate(field="signal_id", op="eq", value="sig-old"),
     ],
 )
 def test_trace_level_predicates_carry_the_retention_guard(predicate):
@@ -139,12 +142,15 @@ def test_trace_level_predicates_carry_the_retention_guard(predicate):
     condition = build_conditions([predicate], params, trace_retention_guard=_GUARD)[0]
     assert _GUARD in condition
 
-    # The guard only applies to the trace arm; the span arm is still free to
+    # The guard only applies to trace-level arms; span scans are still free to
     # qualify an old trace through its in-window spans.
-    if "t.trace_id IN (" in condition:
+    if predicate.field == "signal_id":
+        # Signal's semi-join is trace-level: the guard is outside the IN's parens.
+        assert condition.endswith(f"AND ({_GUARD})")
+    elif "t.trace_id IN (" in condition:  # keyed metadata's span arm
         span_scan = condition.split("t.trace_id IN (")[1]
         assert _GUARD not in span_scan
-    else:
+    else:  # inline trace field
         assert condition.count(_GUARD) == 1
 
 
@@ -153,6 +159,7 @@ def test_trace_level_predicates_carry_the_retention_guard(predicate):
     [
         Predicate(field="metadata", op="eq", value="acme", key="tenant_id"),
         Predicate(field="trace_id", op="eq", value="t-old"),
+        Predicate(field="signal_id", op="eq", value="sig-old"),
     ],
 )
 def test_unguarded_predicates_are_unchanged(predicate):

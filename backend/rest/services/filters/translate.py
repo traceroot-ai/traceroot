@@ -572,7 +572,13 @@ def _trace_condition(
     return condition
 
 
-def _signal_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
+def _signal_semijoin(
+    idx: int,
+    col: FilterColumn,
+    pred: Predicate,
+    params: dict,
+    trace_retention_guard: str | None = None,
+) -> str:
     """The traces holding a hit of one signal, read from ``signal_assignments``.
 
     The table keeps one row per detector run, replaced when a user moves the hit or merges
@@ -580,6 +586,10 @@ def _signal_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict)
     latest placement before the signal predicate applies, so a moved hit counts only for the
     signal it now belongs to, without FINAL. It is scoped to the outer query's project, and
     the value binds as a parameter, never interpolated.
+
+    Signal membership is derived from trace content, so an end-keyed reader with
+    finite retention must not match a pre-cutoff trace on it: the whole semi-join
+    carries the same trace-level guard as the other non-span predicates.
     """
     pname = f"f_{col.name}_{idx}"
     params[pname] = pred.value
@@ -590,10 +600,13 @@ def _signal_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict)
         "WHERE project_id = {project_id:String} "
         "GROUP BY detector_id, run_id"
     )
-    return (
+    condition = (
         f"t.trace_id IN (SELECT hit_trace_id FROM ({inner}) "
         f"WHERE hit_signal_id = {{{pname}:String}})"
     )
+    if trace_retention_guard is not None:
+        condition = f"({condition}) AND ({trace_retention_guard})"
+    return condition
 
 
 def _having_clause(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
@@ -666,10 +679,11 @@ def build_conditions(
         filters (list[Predicate]): The predicates to apply (AND-combined).
         params (dict): The query parameter map, mutated in place with the bound values
             the returned conditions reference.
-        trace_retention_guard (str | None): Optional predicate applied to the TRACE-level
-            arms (inline ``t.*`` fields and the trace half of keyed metadata). Span-level
-            semi-joins are left alone: in end-keyed mode they already scan from the
-            retention-capped floor and must still qualify old root traces.
+        trace_retention_guard (str | None): Optional predicate applied to every trace-level
+            arm (inline ``t.*`` fields, the trace half of keyed metadata, and signal
+            membership). Span-level semi-joins are left alone: in end-keyed mode they
+            already scan from the retention-capped floor and must still qualify old
+            root traces.
 
     Returns:
         list[str]: SQL condition strings to append to the shared ``conditions`` list
@@ -690,7 +704,7 @@ def build_conditions(
         lower = _LEVEL_LOWERING.get(col.level)
         if lower is None:
             raise NotImplementedError(f"level {col.level} not yet lowered: {col.name}")
-        if col.level in (FilterLevel.TRACE, FilterLevel.KEYED_MAP):
+        if col.level in (FilterLevel.TRACE, FilterLevel.KEYED_MAP, FilterLevel.SIGNAL):
             conditions.append(lower(i, col, pred, params, trace_retention_guard))
         else:
             conditions.append(lower(i, col, pred, params))
