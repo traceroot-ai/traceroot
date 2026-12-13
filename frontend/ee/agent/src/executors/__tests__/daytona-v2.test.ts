@@ -326,26 +326,50 @@ fi
     });
 
     it.each([false, true])(
-      "preserves sandbox files after local SDK validation rejection, signal=%s",
+      "rejects invalid timeouts before command submission, signal=%s",
       async (cancellable) => {
         const executor = new DaytonaV2Executor();
         await executor.init();
-        const invalid = new BadRequestError("invalid timeout", {
+        const setupCalls = mockSandbox.exec.mock.calls.length;
+        for (const timeout of [-1, NaN, Infinity]) {
+          await expect(
+            executor.exec("never sent", {
+              timeout,
+              ...(cancellable ? { signal: new AbortController().signal } : {}),
+            }),
+          ).rejects.toThrow(/non-negative finite number/);
+        }
+        expect(executor.isReady()).toBe(true);
+        expect(mockSandbox.exec).toHaveBeenCalledTimes(setupCalls);
+        expect(mockSandbox.process.start).not.toHaveBeenCalled();
+        expect(mockV2.delete).not.toHaveBeenCalled();
+        expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([false, true])(
+      "quarantines an accepted command with a malformed SDK response, signal=%s",
+      async (cancellable) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        // The real SDK uses the same class/source for response decoding and
+        // pre-request validation. It cannot prove that no process was started.
+        const malformed = new BadRequestError("expected process response: cwd is required", {
           source: "SDK",
           code: "BAD_REQUEST",
           statusCode: 400,
         });
-        if (cancellable) mockSandbox.process.start.mockRejectedValueOnce(invalid);
-        else mockSandbox.exec.mockRejectedValueOnce(invalid);
+        if (cancellable) mockSandbox.process.start.mockRejectedValueOnce(malformed);
+        else mockSandbox.exec.mockRejectedValueOnce(malformed);
         await expect(
-          executor.exec("never sent", {
-            timeout: -1,
-            ...(cancellable ? { signal: new AbortController().signal } : {}),
-          }),
-        ).rejects.toBe(invalid);
-        expect(executor.isReady()).toBe(true);
-        expect(mockV2.delete).not.toHaveBeenCalled();
-        expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+          executor.exec(
+            "mutate",
+            cancellable ? { signal: new AbortController().signal } : undefined,
+          ),
+        ).rejects.toThrow(/was not confirmed/);
+        expect(executor.isReady()).toBe(false);
+        expect(mockV2.delete).toHaveBeenCalledTimes(1);
+        await expect(executor.exec("later")).rejects.toThrow(/not initialized/);
       },
     );
 

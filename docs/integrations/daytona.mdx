@@ -68,7 +68,7 @@ Repository credentials reach `git` through environment variables and never appea
 - A sandbox that stops after 15 idle minutes is deleted, along with the repository clone and notes in it.
 - `SANDBOX_IDLE_TTL_MINUTES` and `SANDBOX_RECLAIM_ON_START` apply to the `docker` provider. Daytona stops and deletes its own sandboxes.
 - If Daytona takes longer than 60 seconds to create a sandbox, the session's sandbox call fails.
-- V2 setup commands have bounded execution times. User commands run from `/workspace` with no default execution timeout; an explicit tool timeout applies to that command. An uncertain submission or ordinary-command outcome, or a cancellation cleanup error, discards the sandbox handle and attempts bounded deletion. The next tool call must download its traces or repositories again. A local SDK validation error preserves the sandbox because no command was sent.
+- V2 setup commands have bounded execution times. User commands run from `/workspace` with no default execution timeout; an explicit tool timeout applies to that command. An uncertain submission or ordinary-command outcome, or a cancellation cleanup error, discards the sandbox handle and attempts bounded deletion. The next tool call must download its traces or repositories again. Invalid timeout inputs are rejected before command submission and preserve the existing sandbox.
 
 ## Next steps
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Daytona } from "@daytona/sdk";
-import { BadRequestError, NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
+import { NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
 import type { SandboxV2 as Sandbox, ProcessResult } from "@daytona/sdk/v2";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
@@ -202,11 +202,14 @@ export class DaytonaV2Executor implements Executor {
     options?: ExecOptions,
     bootstrap = false,
   ): Promise<ExecResult> {
+    const timeout = options?.timeout;
+    if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 0)) {
+      throw new Error("timeout must be a non-negative finite number of seconds");
+    }
     const signal = options?.signal
       ? AbortSignal.any([options.signal, this.lifetime.signal])
       : this.lifetime.signal;
     signal.throwIfAborted();
-    const timeout = options?.timeout;
     // Keep the one-request fast path for setup and ordinary calls. Teardown
     // aborts its wait and deletes the entire sandbox. Cancellable tool calls
     // need a process handle before they can safely cancel the client wait.
@@ -226,12 +229,7 @@ export class DaytonaV2Executor implements Executor {
     } catch (error) {
       // The fast path hides whether submission or a later wait failed. Never
       // reuse its files after an uncertain outcome; setup has its own cleanup.
-      if (
-        options?.signal ||
-        bootstrap ||
-        sandboxIsGone(error) ||
-        (error instanceof BadRequestError && error.source === "SDK")
-      ) {
+      if (options?.signal || bootstrap || sandboxIsGone(error)) {
         throw error;
       }
       await this.discardSandbox(sandbox);
@@ -309,9 +307,8 @@ export class DaytonaV2Executor implements Executor {
       }
     } catch (error) {
       if (!submitted) {
-        // SDK validation rejects before sending. Every other failed start may
-        // still be accepted after an early tag kill, so quarantine immediately.
-        if (error instanceof BadRequestError && error.source === "SDK") throw error;
+        // A failed response decode can hide an accepted process too. Without
+        // a handle, quarantine regardless of the SDK's error source marker.
         await this.discardSandbox(sandbox);
         throw new Error(
           "Command submission was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
