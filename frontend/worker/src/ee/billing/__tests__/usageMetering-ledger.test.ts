@@ -72,6 +72,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-03T10:05:00Z"));
   vi.stubEnv("ENABLE_BILLING", "true");
   vi.stubEnv("STRIPE_SECRET_KEY", "");
+  vi.stubEnv("USAGE_LEDGER_ENABLED", "false");
   mocks.findMany.mockResolvedValue([
     workspace("ws-free", "free", [
       { id: "a", deleteTime: null, freeQuotaEligible: true },

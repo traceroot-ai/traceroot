@@ -320,7 +320,11 @@ def test_deleting_spans_after_they_arrive_leaves_the_count_unchanged(gateway, mo
         parameters={"p": project},
         settings={"mutations_sync": 2},
     )
+    stored = gateway.admin.query(
+        "SELECT count() FROM spans WHERE project_id = {p:String}", parameters={"p": project}
+    ).result_rows[0][0]
     after = _read(gateway, monkeypatch, start, end, project)
 
+    assert stored == 0, "the delete did not remove the spans"
     assert before == {(project, "user"): (1, 4)}
     assert after == before

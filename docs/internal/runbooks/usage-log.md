@@ -84,7 +84,8 @@ those hours as differences.
 ## Reconcile a day's difference
 
 With `USAGE_LEDGER_ENABLED=true`, the billing worker freezes each closed hour into
-Postgres `usage_hours` and, once a day, logs one line per workspace for each closed UTC day:
+Postgres `usage_hours` and, once a day, logs one line per workspace for each closed UTC day,
+leaving out workspaces with no project that billing counts:
 
 ```
 [UsageLedger] daily day=2026-12-02 workspace=<id> traces.user=12/11/+1 ... spans.agent=3/3/0 repeats=1/0 (ledger/live/diff; repeats traces/spans)
@@ -169,7 +170,8 @@ SETTINGS join_use_nulls = 1
 ```
 
 For a trace difference, write `trace_id` for `span_id` throughout and read `traces` instead
-of `spans`. Known categories, and how each shows:
+of `spans`. The query shows whether each side has an id, not how many times it counts it, and
+does not read `deleted_usage_hours`. Known categories, and how each shows:
 
 - **Trace rows with no spans** (traces only): the ledger takes trace ids from spans, so a
   trace row whose spans never arrived is counted by metering alone: `ledger` is null,
@@ -183,13 +185,15 @@ of `spans`. Known categories, and how each shows:
   The difference clears once the records are `applied`, but a compared day is never logged
   again. To check it by hand, run the query above for the project and day: the deleted ids
   show `ledger = 1` with `stored_at` null. Then, in Postgres, the project's
-  `deleted_usage_hours` records for the day's hours are `applied`, with an `applied_time`
-  after the day's `done` line, and their quantities add up to the difference.
+  `deleted_usage_hours` records for the day's hours are `applied`, and their quantities add
+  up to the difference. Their `applied_time` is after the day's `done` line, or just before
+  it when the deletion finished while the day was being compared.
 - **Data sent during a deletion**: a delete-by-user records the rows it finds when it counts
   them. An id first stored after that count, while the deletion runs, is deleted without a
   record: `ledger = 1` with `stored_at` null, and the difference stays. An id resent after
   the count, while its new row is stored, counts on metering's side twice, by its record and
-  by that row, so metering's side is one higher.
+  by that row, so metering's side is one higher. The query does not list that id, since both
+  sides have it.
 - **A deletion across midnight**: a deleted-usage record counts each id at the hour of its
   newest stored row, while the ledger counts it at the hour it was first logged. When the
   two fall on different days, such as a span resent after midnight or a trace whose spans
@@ -206,14 +210,15 @@ of `spans`. Known categories, and how each shows:
   `ch_create_time`. So a repeat seldom shows as a difference on its own day. It raises the
   ledger's period total above metering's, which is what `repeats` on the daily line measures.
 - **Cross-project duplicates**: the ledger counts an id once per project, metering once per
-  workspace. The per-project query above does not show these; list them across the
-  workspace's projects:
+  workspace. The per-project query above does not show these; list them across all of
+  the workspace's projects, whose ids are in Postgres (`SELECT id FROM projects WHERE
+  workspace_id = '<workspace_id>'`):
 
   ```sql
   WITH toDateTime('<YYYY-MM-DD> 00:00:00', 'UTC') AS d
   SELECT span_id, groupUniqArray(project_id) AS projects
   FROM usage_log
-  WHERE project_id IN ('<project_id>', '<other_project_id>')
+  WHERE project_id IN ('<project_id>', '<project_id>', ...)
     AND recorded_at >= d AND recorded_at < d + INTERVAL 1 DAY
   GROUP BY span_id
   HAVING length(projects) > 1

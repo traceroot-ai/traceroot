@@ -15,6 +15,7 @@ function stubFetch(payload: unknown) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const WINDOW = { start: new Date("2026-01-01T00:00:00Z"), end: new Date("2026-02-01T00:00:00Z") };
@@ -70,6 +71,7 @@ describe("getWorkspaceUsageDetails", () => {
 
   it("aborts the request after timeoutMs when given one, and never otherwise", async () => {
     const fetchMock = stubFetch({ traces: 0, spans: 0, by_source: {} });
+    const timeout = vi.spyOn(AbortSignal, "timeout");
 
     await getWorkspaceUsageDetails({ projectIds: ["p1"], ...WINDOW });
     await getWorkspaceUsageDetails({ projectIds: ["p1"], ...WINDOW, timeoutMs: 1000 });
@@ -78,7 +80,8 @@ describe("getWorkspaceUsageDetails", () => {
       ([, init]) => init.signal,
     );
     expect(signals[0]).toBeUndefined();
-    expect(signals[1]).toBeInstanceOf(AbortSignal);
+    expect(timeout.mock.calls).toEqual([[1000]]);
+    expect(signals[1]).toBe(timeout.mock.results[0].value);
   });
 });
 
