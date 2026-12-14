@@ -73,6 +73,44 @@ describe("downloadOneTrace", () => {
     ).rejects.toThrow("Invalid trace ID");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    "x/../../../victim-project/traces/victim-trace",
+    "..\\..\\..\\victim-project\\traces\\victim-trace",
+    "../../tmp/evil",
+    "%2e%2e%2fvictim-project%2ftraces%2fvictim-trace",
+  ])(
+    "sanitizes traceId in sandbox writeFile paths so files stay strictly under targetDir: %s",
+    async (traceId) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue({ ok: true, json: async () => ({ name: "my-trace", spans: [] }) });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const result = await downloadOneTrace(
+        traceId,
+        "/workspace/traces",
+        "proj-1",
+        "user-1",
+        executor,
+      );
+
+      expect(result.dir.startsWith("/workspace/traces/")).toBe(true);
+      expect(result.dir).not.toContain("..");
+      expect(result.dir.slice("/workspace/traces/".length)).not.toContain("/");
+      expect(result.dir.slice("/workspace/traces/".length)).not.toContain("\\");
+
+      const writtenPaths = vi.mocked(executor.writeFile).mock.calls.map(([path]) => String(path));
+      expect(writtenPaths).toHaveLength(3);
+      for (const writtenPath of writtenPaths) {
+        expect(writtenPath.startsWith("/workspace/traces/")).toBe(true);
+        expect(writtenPath).not.toContain("..");
+        const rel = writtenPath.slice("/workspace/traces/".length);
+        // Strictly `<traceDir>/<filename>` — exactly two segments under /workspace/traces/
+        expect(rel.split("/")).toHaveLength(2);
+      }
+    },
+  );
 });
 
 describe("createDownloadTracesTool", () => {
