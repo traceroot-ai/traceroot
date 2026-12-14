@@ -180,7 +180,13 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
   const reads = [
-.map((tool) => withinWindow(tool, window)),
+    bind("list_traces", (data) => formatTraceList(data, time), {
+      defaults,
+      describe: (text) =>
+        `${describeWindow(text)} Pass start_after and end_before inside it to compare two ` +
+        "periods. Filters can match different spans of one trace, so open one with get_trace " +
+        "to check a single span matches them all.",
+    }),
       defaults,
       describe: (text) =>
         `${describeWindow(text)} Pass start_after and end_before inside it to compare two ` +
