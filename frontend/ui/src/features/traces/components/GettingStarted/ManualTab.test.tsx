@@ -160,7 +160,14 @@ describe("ManualTab", () => {
     const providers = within(pickerGroup("Model providers"))
       .getAllByRole("radio")
       .map((radio) => radio.textContent);
-    expect(providers).toEqual(["Anthropic", "Google Gemini", "OpenAI", "Groq", "Mistral", "OpenRouter"]);
+    expect(providers).toEqual([
+      "Anthropic",
+      "Google Gemini",
+      "OpenAI",
+      "Groq",
+      "Mistral",
+      "OpenRouter",
+    ]);
     expect(
       within(pickerGroup("Coding agents")).getByRole("radio", { name: "pi CLI" }),
     ).toBeDefined();
