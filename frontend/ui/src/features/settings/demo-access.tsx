@@ -7,7 +7,7 @@
 // Demo viewers (members below ADMIN: every visitor) keep the Settings entry
 // and every menu item. General pages are readable but every control is
 // disabled. The other pages show a demo settings explanation, never an empty
-// state. Detector settings are also read-only for non-admins in other workspaces.
+// state. Detector and notification settings are also read-only for non-admins.
 // The API routes behind the denied pages return 403
 // to demo viewers, so this is presentation, not the security boundary.
 import { type ReactNode } from "react";
@@ -88,7 +88,8 @@ export function projectSettingsAccess(
   workspace: Membership,
 ): SettingsAccess {
   const access = accessFor(PROJECT_DEMO_VIEWER_ACCESS[tab], workspace);
-  if (access.mode === "full" && tab === "detectors" && workspace?.role !== Role.ADMIN) {
+  const adminOnly = tab === "detectors" || tab === "notifications";
+  if (access.mode === "full" && adminOnly && workspace?.role !== Role.ADMIN) {
     return { mode: "read-only", message: "Only workspace admins can change these settings." };
   }
   return access;

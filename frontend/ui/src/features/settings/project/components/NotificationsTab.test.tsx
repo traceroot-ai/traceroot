@@ -172,6 +172,19 @@ describe("NotificationsTab alert window", () => {
 });
 
 describe("NotificationsTab alert window permissions", () => {
+  it("lets members view the saved selection but disables editing", () => {
+    mocks.workspace.role = "MEMBER";
+    renderTab();
+    const select = screen.getByRole("combobox", { name: /window/i }) as HTMLSelectElement;
+    const save = screen.getByRole("button", { name: /save alert window/i });
+
+    expect(select.value).toBe("10m");
+    expect(select.matches(":disabled")).toBe(true);
+    expect(save.matches(":disabled")).toBe(true);
+    expect(screen.getByText("Only workspace admins can change these settings.")).toBeTruthy();
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
   it("lets admins change and save the selection", async () => {
     renderTab();
     const select = screen.getByRole("combobox", { name: /window/i }) as HTMLSelectElement;
@@ -246,6 +259,25 @@ describe("NotificationsTab alert window permissions", () => {
 });
 
 describe("NotificationsTab email permissions", () => {
+  it("lets members view recipients but disables editing", () => {
+    mocks.workspace.role = "MEMBER";
+    mocks.project.alert_emails = ["existing@example.com"];
+    renderTab();
+
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    const add = screen.getByRole("button", { name: /add recipient/i });
+    const remove = screen.getByRole("button", { name: /remove recipient/i });
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    const save = within(emailSection).getByRole("button", { name: /^save$/i });
+
+    expect(input.value).toBe("existing@example.com");
+    for (const control of [input, add, remove, save]) {
+      expect(control.matches(":disabled")).toBe(true);
+    }
+    expect(screen.getByText(/only workspace admins/i)).toBeTruthy();
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
   it("lets admins edit email recipients", async () => {
     mocks.project.alert_emails = ["existing@example.com"];
     renderTab();
