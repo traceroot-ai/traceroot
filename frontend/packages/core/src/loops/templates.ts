@@ -112,8 +112,8 @@ Lead with the tools that changed. Keep notes such as pattern:tool-health:<tool> 
 
 ## How to investigate
 
-- Treat each trace name as one agent. Read its baseline from memory. If there is none, build one from list_traces with name set to that agent: the usual span count and duration, and, using total_tokens filters, the token level most of its traces stay under.
-- List that agent's outliers with total_tokens or duration_ms gte about 5 times its baseline, and compare their total with the agent's total.
+- Treat each trace name as one agent, matched exactly: list_traces' name filter also matches longer names, so chat would take in chat-stream. Read the agent's baseline from memory. If there is none, build one with run_sql: join spans to traces where the trace name equals the agent's, and per trace take the span count, the summed total_tokens and the time from the first span start to the last span end. The baseline is the median of each.
+- With run_sql, count the agent's outliers, traces at about 5 times its baseline in tokens or time, against the agent's total, and return their trace_id and session_id.
 - Open outliers from different sessions with get_trace. Look for the same span shape repeating: one tool or model call over and over, a plan and act cycle that never ends, input tokens climbing with every model call.
 - The test: the same repeated shape in at least 3 sessions. One huge trace is a lead, not a finding.
 - If no agent has outliers past its baseline, update the baselines and stop.
