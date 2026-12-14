@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import type { ModelSelection } from "@/features/ai-assistant/components/model-selector";
 
 const mocks = vi.hoisted(() => ({
@@ -514,5 +514,75 @@ describe("DetectorsTab email permissions", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Internal server error");
     expect(input.value).toBe("updated@example.com");
     expect(save.matches(":disabled")).toBe(false);
+  });
+});
+
+describe("DetectorsTab while data reloads after a save", () => {
+  const settings = [
+    {
+      setting: "agent model",
+      field: () => screen.getByRole("combobox", { name: "agent model" }) as HTMLSelectElement,
+      saveButton: () => screen.getAllByRole("button", { name: /^Save$/ })[0] as HTMLButtonElement,
+      saved: "saved-model",
+      draft: "updated-model",
+    },
+    {
+      setting: "email recipients",
+      field: () => screen.getByRole("textbox") as HTMLInputElement,
+      saveButton: () => screen.getAllByRole("button", { name: /^Save$/ })[1] as HTMLButtonElement,
+      saved: "existing@example.com",
+      draft: "updated@example.com",
+    },
+    {
+      setting: "alert window",
+      field: () => screen.getByRole("combobox", { name: /window/i }) as HTMLSelectElement,
+      saveButton: () =>
+        screen.getByRole("button", { name: /save alert window/i }) as HTMLButtonElement,
+      saved: "10m",
+      draft: "2h",
+    },
+  ];
+
+  /** Renders the tab, saves a draft, and holds the reload that follows the server's answer. */
+  async function saveAndHoldReload({ field, saveButton, draft }: (typeof settings)[number]) {
+    mocks.project.alert_emails = ["existing@example.com"];
+    const { queryClient } = renderTab();
+    let finishReload!: () => void;
+    const reload = new Promise<void>((resolve) => (finishReload = resolve));
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(reload);
+    const input = field();
+    const save = saveButton();
+
+    fireEvent.change(input, { target: { value: draft } });
+    fireEvent.click(save);
+    await waitFor(() => expect(invalidateQueries).toHaveBeenCalled());
+    // Let a save that doesn't wait for the reload finish, so the checks below would see it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    return { input, save, invalidateQueries, finishReload };
+  }
+
+  it.each(settings)("keeps the $setting save pending until the project reloads", async (s) => {
+    const { save, invalidateQueries, finishReload } = await saveAndHoldReload(s);
+
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["project", "p1"] });
+    expect(save.textContent).toBe("Saving...");
+    expect(save.disabled).toBe(true);
+
+    finishReload();
+    await waitFor(() => expect(save.textContent).not.toBe("Saving..."));
+  });
+
+  it.each(settings)("holds the refused $setting until the role reloads", async (s) => {
+    mocks.updateProject.mockRejectedValueOnce(new ApiError(403, "Requires ADMIN role or higher"));
+    const { input, save, invalidateQueries, finishReload } = await saveAndHoldReload(s);
+
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace", "w1"] });
+    expect(input.value).toBe(s.draft);
+    expect(save.textContent).toBe("Saving...");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    finishReload();
+    expect((await screen.findByRole("alert")).textContent).toContain("Requires ADMIN role");
+    expect(input.value).toBe(s.saved);
   });
 });
