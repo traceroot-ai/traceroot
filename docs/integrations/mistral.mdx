@@ -106,7 +106,7 @@ Clone the repo and run a complete agent end-to-end.
     Not by itself. traceroot calculates cost by matching a span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage), and that table has no Mistral models. Mistral spans still record prompt, completion and total token counts. To see spend, compute the cost of each call yourself and report it with `update_current_span(cost=...)`; a reported cost counts toward the trace total.
   </Accordion>
   <Accordion title="Can I trace Mistral on the free plan or self-host traceroot?">
-    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment. The core is Apache-2.0; code in `ee/` directories uses the Enterprise License.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
   </Accordion>
 </AccordionGroup>
 
