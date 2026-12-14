@@ -10,8 +10,18 @@ import {
   updateLoopSchema,
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
+  LOOP_RUN_TRIGGER_POLICY,
+  LOOP_RUN_TRIGGERS,
+  loopRunPolicy,
+  parseLoopRunTrigger,
 } from "../contracts.ts";
-import { getLoopTemplate, LOOP_TEMPLATES, templateLoopInput } from "../templates.ts";
+import {
+  FIRST_LOOK_TEMPLATE,
+  getLoopTemplate,
+  LOOP_TEMPLATES,
+  templateLoopInput,
+} from "../templates.ts";
+import { firstLookReady, type FirstLookStats } from "../first-look.ts";
 
 const schedule = { kind: "daily", hour: 9, timezone: "UTC" } as const;
 const firstIssue = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
@@ -135,6 +145,63 @@ describe("loopStatusActionSchema and templates", () => {
     });
     expect(createLoopSchema.safeParse(input).success).toBe(true);
     expect(templateLoopInput(null, "UTC")).toBeNull();
+  });
+
+  it("keeps the system-only First look out of the picker", () => {
+    expect(LOOP_TEMPLATES.map((t) => t.name)).not.toContain(FIRST_LOOK_TEMPLATE.name);
+    const { name, defaultInstructions } = FIRST_LOOK_TEMPLATE;
+    for (const text of [name, defaultInstructions]) {
+      expect(text).not.toContain("`");
+      expect(text).not.toContain("${");
+    }
+  });
+});
+
+describe("loop run triggers", () => {
+  it("caps a First look run at one new finding key, runs it when paused, and does not meter it", () => {
+    expect(LOOP_RUN_TRIGGER_POLICY.first_look).toMatchObject({
+      runsOnPaused: true,
+      metered: false,
+      maxNewFindingKeys: 1,
+    });
+    for (const trigger of ["schedule", "manual"] as const) {
+      expect(LOOP_RUN_TRIGGER_POLICY[trigger]).toMatchObject({
+        runsOnPaused: false,
+        metered: true,
+      });
+      expect(LOOP_RUN_TRIGGER_POLICY[trigger].maxNewFindingKeys).toBe(
+        LOOP_LIMITS.newFindingKeysPerRun,
+      );
+    }
+  });
+
+  it("reads a stored trigger, and an unknown one as scheduled", () => {
+    for (const trigger of LOOP_RUN_TRIGGERS) expect(parseLoopRunTrigger(trigger)).toBe(trigger);
+    expect(parseLoopRunTrigger("webhook")).toBe("schedule");
+    expect(loopRunPolicy("webhook")).toBe(LOOP_RUN_TRIGGER_POLICY.schedule);
+  });
+});
+
+describe("firstLookReady", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
+  const stats = (traces: number, modelOrToolTraces = traces): FirstLookStats => ({
+    traces,
+    modelOrToolTraces,
+  });
+  const ready = (firstHoursAgo: number, s: FirstLookStats) =>
+    firstLookReady(hoursAgo(firstHoursAgo), s, now);
+
+  it("is ready a day after the first trace, or sooner with 200 traces", () => {
+    expect(ready(25, stats(30))).toBe(true);
+    expect(ready(2, stats(200))).toBe(true);
+  });
+
+  it("waits for 30 traces with a model or tool call, and a day or 200 traces", () => {
+    expect(ready(25, stats(29))).toBe(false);
+    expect(ready(25, stats(100, 29))).toBe(false);
+    expect(ready(2, stats(199))).toBe(false);
+    expect(ready(2, stats(200, 30))).toBe(true);
   });
 });
 
