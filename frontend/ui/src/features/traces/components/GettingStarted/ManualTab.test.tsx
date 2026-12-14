@@ -147,9 +147,9 @@ describe("ManualTab", () => {
     expect(screen.queryByLabelText("Search integrations")).toBeNull();
   });
 
-  it("shows the other thirteen in their own groups, after the common ones, from one control", () => {
+  it("shows the other fourteen in their own groups, after the common ones, from one control", () => {
     render(<ManualTab projectId="proj_1" />);
-    const more = screen.getByRole("button", { name: "Show 13 more" });
+    const more = screen.getByRole("button", { name: "Show 14 more" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("radio", { name: "DSPy" })).toBeNull();
 
@@ -160,7 +160,7 @@ describe("ManualTab", () => {
     const providers = within(pickerGroup("Model providers"))
       .getAllByRole("radio")
       .map((radio) => radio.textContent);
-    expect(providers).toEqual(["Anthropic", "Google Gemini", "OpenAI", "Mistral", "OpenRouter"]);
+    expect(providers).toEqual(["Anthropic", "Google Gemini", "OpenAI", "Groq", "Mistral", "OpenRouter"]);
     expect(
       within(pickerGroup("Coding agents")).getByRole("radio", { name: "pi CLI" }),
     ).toBeDefined();
