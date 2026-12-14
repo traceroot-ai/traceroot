@@ -1,0 +1,244 @@
+---
+title: Migrate from Langfuse to traceroot
+sidebarTitle: From Langfuse
+description: Map Langfuse traces, observations, datasets and evaluators to traceroot, swap the SDK calls, and copy datasets over with the traceroot SDK.
+---
+
+This guide moves an application that uses the Langfuse Python SDK to traceroot. Both SDKs are built on OpenTelemetry, so most of the work is changing imports and initialization. It also covers running both at once and copying datasets.
+
+Traces you already sent to Langfuse stay there. traceroot has no import for them, so your traceroot project starts with the traces your application sends after the switch.
+
+## Concept mapping
+
+| Langfuse | traceroot | Notes |
+|----------|-----------|-------|
+| Project | [Project](/getting-started/concepts) | A traceroot API key belongs to one project, so the key decides where traces go. |
+| Trace | Trace | One request or agent run. |
+| Observation (span, generation, tool, agent, and other types) | Span | `@observe` creates a span typed `agent`, `tool`, `llm` or `span`. Model calls from an instrumented client become `llm` spans. |
+| Session | [Session](/tracing/sessions) | Set `session_id` to group the traces of one conversation. |
+| User | [User](/tracing/users) | Set `user_id`. |
+| Environment | Environment | A label on trace data. Set `TRACEROOT_ENVIRONMENT` in TypeScript, or the `traceroot.environment` span attribute. |
+| Dataset and dataset items | [Dataset](/evals/datasets) and cases | `expected_output` becomes `expected`. Each `push()` publishes an immutable version. |
+| Experiment (dataset run) | Evaluation run | `evaluate()` runs each case as its own trace and reports the run. |
+| Experiment evaluator | [Scorer](/evals/scorers) | A function of `input`, `output`, `expected` and `metadata`, or an LLM-as-a-judge scorer. |
+| LLM-as-a-judge evaluators on live traces | [Detector](/detectors/introduction) | A detector's model reads incoming traces and answers yes or no. Findings of the same problem group into a [signal](/signals/introduction). |
+
+## Swap the SDK
+
+Install the traceroot SDK and set its credentials. Create the API key in the project's settings, or run `npx -y traceroot-cli@latest setup` to do it for you (see [Get Started](/tracing/get-started)).
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot openai
+    ```
+  </Tab>
+</Tabs>
+
+```bash
+export TRACEROOT_API_KEY="your-api-key"
+export TRACEROOT_HOST_URL="https://app.traceroot.ai"  # self-hosted: your API's origin, e.g. http://localhost:8000
+```
+
+These replace `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`.
+
+### Before: Langfuse
+
+```python
+from langfuse import observe, propagate_attributes
+from langfuse.openai import openai
+
+client = openai.OpenAI()
+
+@observe(name="answer_question")
+def answer_question(question: str) -> str:
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": question}],
+    )
+    return response.choices[0].message.content
+
+with propagate_attributes(user_id="user-42", session_id="chat-abc-123"):
+    answer_question("What is OpenTelemetry?")
+```
+
+### After: traceroot
+
+The `langfuse.openai` drop-in import goes back to the plain `openai` package. `initialize()` instruments the OpenAI client, `@observe` keeps its place, and `using_attributes` replaces `propagate_attributes`.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+
+    import traceroot
+    from traceroot import Integration, observe, using_attributes
+
+    client = OpenAI()
+
+    @observe(name="answer_question", type="agent")
+    def answer_question(question: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+
+    if __name__ == "__main__":
+        traceroot.initialize(integrations=[Integration.OPENAI])
+        with using_attributes(user_id="user-42", session_id="chat-abc-123"):
+            answer_question("What is OpenTelemetry?")
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from "openai";
+    import { TraceRoot, observe, usingAttributes } from "@traceroot-ai/traceroot";
+
+    TraceRoot.initialize({ instrumentModules: { openAI: OpenAI } });
+    const client = new OpenAI();
+
+    async function answerQuestion(question: string) {
+      return observe({ name: "answer_question", type: "agent" }, async () => {
+        const response = await client.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [{ role: "user", content: question }],
+        });
+        return response.choices[0].message.content;
+      });
+    }
+
+    await usingAttributes({ userId: "user-42", sessionId: "chat-abc-123" }, async () => {
+      await answerQuestion("What is OpenTelemetry?");
+    });
+    ```
+  </Tab>
+</Tabs>
+
+Other Langfuse calls map like this:
+
+| Langfuse | traceroot |
+|----------|-----------|
+| `@observe(as_type="generation")` | `@observe(type="llm")` |
+| `langfuse.update_current_span(...)` | `update_current_span(input=..., output=..., metadata=...)` |
+| `propagate_attributes(user_id=..., session_id=..., tags=..., metadata=...)` | `using_attributes(user_id=..., session_id=..., tags=..., metadata=...)` |
+| `langfuse.flush()` | `traceroot.flush()` |
+| LangChain `CallbackHandler` | `Integration.LANGCHAIN` in `initialize()`, no callback to pass. See [LangChain](/integrations/langchain). |
+
+## Run both during the transition
+
+In Python, both SDKs use the global OpenTelemetry tracer provider. Whichever starts second adds its span processor to the provider the first one installed, so one set of spans reaches both backends. Keep the Langfuse client, add `traceroot.initialize(...)` at startup, and compare.
+
+Two things to expect while both run:
+
+- traceroot receives every span on that provider, including spans the Langfuse SDK creates. Attributes that traceroot doesn't map to inputs, outputs or model fields are kept as span metadata.
+- By default the Langfuse processor exports Langfuse spans and spans from known LLM instrumentation libraries. The OpenInference spans that traceroot's integrations create are in that group, so Langfuse can receive them too.
+
+Instrument each client once. If you keep the `langfuse.openai` import and also pass `Integration.OPENAI`, each OpenAI call is recorded twice. When the traceroot traces have what you need, remove the Langfuse client and the `LANGFUSE_*` variables.
+
+In TypeScript, call `TraceRoot.initialize()` before any other OpenTelemetry SDK registers a tracer provider. If another provider registered first, traceroot logs an error at startup.
+
+## Move datasets
+
+Fetch the dataset with the Langfuse client, add its items to a traceroot `Dataset`, and publish it. Passing the Langfuse item id as the case `id` means re-running the script updates the same cases instead of adding new ones.
+
+```python
+from langfuse import get_client
+from traceroot import Dataset
+from traceroot.eval import PlatformDatasetSync
+
+langfuse = get_client()
+source = langfuse.get_dataset("support-golden-set")
+
+ds = Dataset("Support golden set", key="support-golden-set")
+for item in source.items:
+    ds.add(
+        item.input,
+        expected=item.expected_output,
+        metadata=item.metadata if isinstance(item.metadata, dict) else None,
+        id=item.id,
+    )
+
+ds.save("support-golden-set.jsonl")  # a reviewable copy for your repository
+push = ds.push(PlatformDatasetSync(), on_existing=lambda info: True)
+print(push.status, push.version_number)
+```
+
+Langfuse items can point at the trace they came from. Those trace ids refer to Langfuse traces, so the script doesn't carry them over. Check the published dataset with the CLI:
+
+```bash
+traceroot datasets list --name "Support golden set"
+traceroot datasets versions list <dataset-id>
+```
+
+## Port an experiment
+
+A Langfuse experiment task receives the dataset `item`, and an evaluator receives `input`, `output` and `expected_output` and returns a named result. In traceroot the task receives the case's `input`, and a scorer returns its value. The metric takes the function's name.
+
+<Tabs>
+  <Tab title="Langfuse">
+    ```python
+    dataset = langfuse.get_dataset("support-golden-set")
+
+    def task(*, item, **kwargs):
+        return answer_question(item.input["question"])
+
+    def accuracy(*, input, output, expected_output=None, **kwargs):
+        return {"name": "accuracy", "value": 1.0 if output == expected_output else 0.0}
+
+    dataset.run_experiment(name="gpt-4o-mini", task=task, evaluators=[accuracy])
+    ```
+  </Tab>
+  <Tab title="traceroot">
+    ```python
+    from traceroot import Dataset, evaluate
+
+    ds = Dataset.load("support-golden-set.jsonl")
+
+    def task(input):
+        return answer_question(input["question"])
+
+    def accuracy(input, output, expected=None):
+        return 1.0 if expected is not None and output == expected else 0.0
+
+    result = evaluate(
+        name="support-golden-set",
+        dataset=ds,
+        task=task,
+        scorers=[accuracy],
+        candidate_version="gpt-4o-mini",
+    )
+    print(result.summary())
+    ```
+  </Tab>
+</Tabs>
+
+To give a numeric metric a pass mark, wrap it in [`Scorer.code`](/evals/scorers#adding-a-threshold). For model-graded checks, use [`Scorer.llm_judge`](/evals/scorers#llm-as-a-judge).
+
+## What's different
+
+- **Production checks are detectors.** A detector's model reads each sampled trace and records a finding when the problem is present. traceroot groups findings into signals and can run [root cause analysis](/detectors/introduction#root-cause-analysis) on them.
+- **Datasets are authored in code.** You build, save and diff a dataset in your repository, and `push()` or `evaluate()` publishes an immutable version. An evaluation run records the version it used.
+- **Every eval case is a trace.** Open any case to see its span timeline, tokens and cost. Detectors skip traces that come from evaluations.
+- **Traces are readable from your terminal and coding agent.** Use the [CLI](/cli/get-started) or the [MCP server](/mcp/get-started).
+
+For a feature-level comparison, see [traceroot vs. Langfuse](https://traceroot.ai/blog/langfuse-alternatives). For plan limits, see [pricing](https://traceroot.ai/pricing).
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Can I import my existing Langfuse traces into traceroot?">
+    No. traceroot has no import for traces recorded by another tool, so historical traces stay in Langfuse. Your traceroot project starts with the traces your application sends after you add the traceroot SDK. In Python you can run both SDKs on the same OpenTelemetry provider for a while, then remove the Langfuse client once you no longer need its traces.
+  </Accordion>
+  <Accordion title="Do my @observe decorators keep working?">
+    The decorator has the same name, so the change is mostly the import. Replace `from langfuse import observe` with `from traceroot import observe`, and change `as_type` to `type`, using `agent`, `tool`, `llm` or `span`. Arguments and return values are captured as input and output by default. Pass `capture_input=False` or `capture_output=False` to keep a function's values off the span.
+  </Accordion>
+  <Accordion title="What happens to Langfuse dataset items I archived?">
+    The script copies what `get_dataset()` returns. Each Langfuse item has a `status`, so skip items whose status is archived if you don't want them in traceroot. In traceroot you can retire a case with `archive(id)`, which keeps it out of runs, or delete it with `remove(id)`. The next `push()` publishes the change as a new version.
+  </Accordion>
+</AccordionGroup>

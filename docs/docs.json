@@ -205,6 +205,15 @@
                 ]
               }
             ]
+          },
+          {
+            "group": "Migrations",
+            "pages": [
+              "migrations/from-langsmith",
+              "migrations/from-langfuse",
+              "migrations/from-posthog",
+              "migrations/from-braintrust"
+            ]
           }
         ]
       },
