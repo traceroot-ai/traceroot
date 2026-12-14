@@ -1,11 +1,11 @@
 ---
 title: Tags
-description: Label traces with string tags for filtering and categorization
+description: "Tags are short string labels the SDKs send with your spans. traceroot does not store them today, so use metadata for labels you filter or count by."
 ---
 
-**Tags** are a list of short string labels you attach to a trace or span to categorize it, such as an experiment name, a feature, or a release.
+**Tags** are a list of short string labels you can set on a trace or span, such as an experiment name, a feature, or a release.
 
-Tags are sent with your spans as the `traceroot.span.tags` and `traceroot.trace.tags` attributes. traceroot does not yet offer a tag filter on the Traces list or in dashboards, and the [read-only SQL](/cli/sql) tables have no tags column. When you need to filter, group, or count by a label, set it as [metadata](/tracing/metadata) too, as shown [below](#filter-by-a-label-with-metadata).
+traceroot does not store tags today. The SDKs send them as the `traceroot.span.tags` and `traceroot.trace.tags` attributes, and ingestion drops them, so they do not appear in the trace viewer, the Traces list, dashboards or [read-only SQL](/cli/sql). For a label you want to see, filter or count by, use [metadata](/tracing/metadata), as shown [below](#filter-by-a-label-with-metadata).
 
 ## Using `observe`
 
@@ -93,7 +93,7 @@ Metadata is a key-value map that the Traces list and read-only SQL can both use.
 <Tabs>
   <Tab title="Python">
     ```python
-    @observe(name="run_agent", type="agent", tags=["experiment-a"], metadata={"experiment": "a"})
+    @observe(name="run_agent", type="agent", metadata={"experiment": "a"})
     def run_agent(query: str):
         return process(query)
     ```
@@ -101,7 +101,7 @@ Metadata is a key-value map that the Traces list and read-only SQL can both use.
   <Tab title="TypeScript">
     ```typescript
     const result = await observe(
-      { name: 'run_agent', type: 'agent', tags: ['experiment-a'], metadata: { experiment: 'a' } },
+      { name: 'run_agent', type: 'agent', metadata: { experiment: 'a' } },
       async () => handleQuery(query),
     );
     ```
@@ -128,5 +128,5 @@ For the deployment itself, use the [environment](/getting-started/concepts#envir
 | [User ID](/tracing/users) | The end user a run served | The **Users** page with each user's traces, tokens, and cost; the Traces list filtered to one user; `user_id` in read-only SQL |
 | [Session ID](/tracing/sessions) | Runs that belong together, such as the turns of one conversation | The **Sessions** page; `session_id` in read-only SQL |
 | [Metadata](/tracing/metadata) | Structured context you want to filter or group by: versions, request IDs, feature flags, regions | The span's metadata in the trace viewer; the **Metadata** filter on the Traces list; `metadata['key']` in read-only SQL |
-| [Tags](/tracing/tags) | Short labels that travel with the trace's spans | Sent as span attributes; not yet available as a filter or SQL column |
+| [Tags](/tracing/tags) | Short labels the SDKs send with a trace's spans | Nowhere today: tags are not stored. Use metadata instead |
 | [Environment](/getting-started/concepts#environments) | The deployment, such as `production` or `staging` | Environment filters; `environment` in read-only SQL |

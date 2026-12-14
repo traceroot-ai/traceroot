@@ -124,5 +124,5 @@ Metadata is exported as you give it, so never put secrets, tokens, or personal d
 | [User ID](/tracing/users) | The end user a run served | The **Users** page with each user's traces, tokens, and cost; the Traces list filtered to one user; `user_id` in read-only SQL |
 | [Session ID](/tracing/sessions) | Runs that belong together, such as the turns of one conversation | The **Sessions** page; `session_id` in read-only SQL |
 | [Metadata](/tracing/metadata) | Structured context you want to filter or group by: versions, request IDs, feature flags, regions | The span's metadata in the trace viewer; the **Metadata** filter on the Traces list; `metadata['key']` in read-only SQL |
-| [Tags](/tracing/tags) | Short labels that travel with the trace's spans | Sent as span attributes; not yet available as a filter or SQL column |
+| [Tags](/tracing/tags) | Short labels the SDKs send with a trace's spans | Nowhere today: tags are not stored. Use metadata instead |
 | [Environment](/getting-started/concepts#environments) | The deployment, such as `production` or `staging` | Environment filters; `environment` in read-only SQL |
