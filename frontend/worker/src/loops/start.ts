@@ -21,6 +21,7 @@ import {
 const DAY_MS = 24 * 3_600_000;
 
 export const LOOP_PAUSED_SKIP = "Skipped: the loop was paused before this run started.";
+export const LOOP_USER_TOUCH_SKIP = "Skipped: the loop was changed before this run started.";
 export const LOOP_PROJECT_DELETED_SKIP =
   "Skipped: the project was deleted before this run started.";
 export const LOOP_PLAN_SKIP = "Skipped: the workspace reached its loop run limit.";
@@ -74,6 +75,9 @@ export async function startLoopRun(run: {
       skip = { status: "skipped_paused", error: LOOP_PROJECT_DELETED_SKIP };
     } else if (!runnable) {
       skip = { status: "skipped_paused", error: LOOP_PAUSED_SKIP };
+    } else if (policy.skipsOnUserTouch && loop?.userTouchTime) {
+      // A First look run waiting when the user edited, paused or resumed the Loop is theirs now.
+      skip = { status: "skipped_paused", error: LOOP_USER_TOUCH_SKIP };
     } else if (policy.metered) {
       // The daily cap counts the agent's sessions, not loop_runs: deleting a Loop
       // deletes its runs, and must not hand the project a fresh allowance.

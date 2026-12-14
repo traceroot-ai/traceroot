@@ -33,7 +33,7 @@ import {
   PENDING_FINDINGS_KEY,
   republishPendingFindings,
 } from "../publish.js";
-import { startLoopRun } from "../start.js";
+import { LOOP_USER_TOUCH_SKIP, startLoopRun } from "../start.js";
 import {
   FIRST_LOOK_PAGE_SIZE,
   retryFirstLook,
@@ -922,6 +922,40 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       });
       expect(await retry).toBe("not_needed");
       expect(await firstLookRuns(projectId)).toHaveLength(1);
+    });
+
+    const touches: Record<string, (id: string) => Promise<unknown>> = {
+      edits: (id) =>
+        prisma.loop.update({ where: { id }, data: { instructions: "edited", userTouchTime: NOW } }),
+      "resumes then pauses": async (id) => {
+        for (const status of ["active", "paused"]) {
+          await prisma.loop.update({ where: { id }, data: { status, userTouchTime: NOW } });
+        }
+      },
+    };
+
+    it.each(Object.keys(touches))(
+      "skips a waiting retry when the user %s the Loop",
+      async (touch) => {
+        const { projectId, loopId } = await firstLookEnded("failed");
+        await runFirstLookSweep(NOW);
+        await touches[touch]!(loopId);
+        const retry = (await firstLookRuns(projectId))[1]!;
+
+        expect(await startLoopRun(retry)).toBe("skipped");
+        expect((await firstLookRuns(projectId))[1]).toMatchObject({
+          status: "skipped_paused",
+          error: LOOP_USER_TOUCH_SKIP,
+        });
+      },
+    );
+
+    it("starts a waiting retry nobody touched", async () => {
+      const { projectId } = await firstLookEnded("failed");
+      await runFirstLookSweep(NOW);
+      const retry = (await firstLookRuns(projectId))[1]!;
+
+      expect(await startLoopRun(retry)).toBe("started");
     });
 
     it.each(["active", "paused_by_system"])(

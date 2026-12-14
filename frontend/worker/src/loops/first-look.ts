@@ -235,13 +235,8 @@ export async function retryFirstLook(projectId: string): Promise<FirstLookRetry>
     if (!latest || runs.length >= FIRST_LOOK.maxRuns) return "not_needed";
     if (runs.some((r) => !RETRY_STATUSES.includes(r.status as LoopRunStatus))) return "not_needed";
     const loop = await lockLoop(tx, projectId, latest.loopId);
-    if (loop?.status !== "paused") return "not_needed";
-    // Read under the lock so a concurrent user edit counts.
-    const { userTouchTime } = await tx.loop.findUniqueOrThrow({
-      where: { id: loop.id },
-      select: { userTouchTime: true },
-    });
-    if (userTouchTime) return "not_needed";
+    // userTouchTime is read under the lock, so a concurrent user edit counts.
+    if (loop?.status !== "paused" || loop.userTouchTime) return "not_needed";
     await createRun(tx, { loopId: loop.id, projectId, trigger: "first_look" });
     log(`project=${projectId} loop=${loop.id} retried (${runs.length + 1}/${FIRST_LOOK.maxRuns})`);
     return "retried";
