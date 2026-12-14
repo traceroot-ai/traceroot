@@ -14,4 +14,4 @@ uv run --no-project --python 3.13 --with-requirements requirements.txt python ma
 
 ## What it does
 Runs a demo query that exercises tool use with the OpenAI Agents SDK.
-Tools: `get_weather`, `calculate`
+Runs two demo queries that exercise tool use with the OpenAI Agents SDK.
