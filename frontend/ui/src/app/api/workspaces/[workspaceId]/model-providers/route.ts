@@ -19,6 +19,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
+import { auditProviderEndpoint } from "./audit";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const ADAPTER_VALUES = [
@@ -223,6 +224,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       },
     });
 
+    if (baseUrl) {
+      await auditProviderEndpoint({
+        actorUserId: user.id,
+        workspaceId,
+        providerId: modelProvider.id,
+        previousBaseUrl: null,
+        baseUrl,
+      });
+    }
     return successResponse(modelProvider, 201);
   } catch (error) {
     if (isPrismaKnownError(error, "P2002")) {
