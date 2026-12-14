@@ -9,6 +9,8 @@ import {
   ALERT_RENOTIFY_MIN_MINUTES,
   KEYED_ALERT_FILTER_FIELDS,
   SETTABLE_ALERT_STATUSES,
+  SpanKind,
+  SpanStatus,
   alertThresholdProblem,
   getMeasure,
   isAlertAggregation,
@@ -44,6 +46,14 @@ const filterValueSchema = z.union([
   z.number().refine(Number.isFinite, "filter value must be a finite number"),
 ]);
 
+// Ingest writes these two fields from a closed set, so an equality filter on
+// any other value can never match and would sit on No Data forever. `contains`
+// stays unchecked: it is a substring match.
+const CLOSED_VALUE_FILTER_FIELDS: Partial<Record<string, readonly string[]>> = {
+  span_kind: Object.values(SpanKind),
+  status: Object.values(SpanStatus),
+};
+
 // Strict: a misspelled `key` would otherwise silently store an unkeyed filter.
 // A field, operator or key the engine does not declare is not a filter that
 // matches nothing, it is a rule that raises on every tick while it is stored.
@@ -78,6 +88,14 @@ const filterSchema = z
         code: "custom",
         path: ["op"],
         message: `Operator "${filter.op}" is not valid for "${filter.field}"`,
+      });
+    }
+    const allowedValues = CLOSED_VALUE_FILTER_FIELDS[filter.field];
+    if (filter.op === "=" && allowedValues && !allowedValues.includes(String(filter.value))) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["value"],
+        message: `Filter on "${filter.field}" must be one of: ${allowedValues.join(", ")}`,
       });
     }
   });
