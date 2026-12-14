@@ -98,6 +98,10 @@ OPENAI_MODEL_CASES = [
     ("global.openai.gpt-6.1-terra", "gpt-6.1-terra"),
     ("gpt-6-1-terra", "gpt-6.1-terra"),
     ("gpt-6.1-terra-2026-11-01", "gpt-6.1-terra"),
+    ("gpt-6.1-terra-healthcare", "gpt-6.1-terra-healthcare"),
+    ("openai/gpt-6.1-terra-healthcare", "gpt-6.1-terra-healthcare"),
+    ("azure/gpt-6.1-terra-healthcare", "gpt-6.1-terra-healthcare"),
+    ("gpt-6-1-terra-healthcare", "gpt-6.1-terra-healthcare"),
     ("gpt-5.6-luna", "gpt-5.6-luna"),
     ("openai/gpt-5.6-luna", "gpt-5.6-luna"),
     ("azure/gpt-5.6-luna", "gpt-5.6-luna"),
@@ -150,6 +154,10 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
     ("azure/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
     ("gpt-6-2-astra-healthcare", "gpt-6.2-astra-healthcare"),
+    ("gpt-6.3-astra-healthcare", "gpt-6.3-astra-healthcare"),
+    ("openai/gpt-6.3-astra-healthcare", "gpt-6.3-astra-healthcare"),
+    ("azure/gpt-6.3-astra-healthcare", "gpt-6.3-astra-healthcare"),
+    ("gpt-6-3-astra-healthcare", "gpt-6.3-astra-healthcare"),
     ("gpt-6.1-sol", "gpt-6.1-sol"),
     ("openai/gpt-6.1-sol", "gpt-6.1-sol"),
     ("azure/gpt-6.1-sol", "gpt-6.1-sol"),
@@ -179,6 +187,9 @@ OPENAI_MODEL_CASES = [
     ("azure/gpt-6-luna", "gpt-6-luna"),
     ("global.openai.gpt-6-luna", "gpt-6-luna"),
     ("gpt-6-luna-2026-09-22", "gpt-6-luna"),
+    ("gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
+    ("openai/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
+    ("azure/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("gpt-5.5", "gpt-5.5"),
     ("openai/gpt-5.5", "gpt-5.5"),
     ("azure/gpt-5.5", "gpt-5.5"),
@@ -701,6 +712,32 @@ class TestGpt61TerraModelIds:
         )
 
 
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_1_TERRA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6.1-terra-healthcare", "gpt-6.1-terra"),
+    ("gpt-6.1-terra-healthcare", "gpt-6.1-sol-healthcare"),
+]
+
+
+class TestGpt61TerraHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.1-terra-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(1e-6)  # $1 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-6)  # $5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(5e-8)  # $0.05 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1.25e-6)  # $1.25 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_1_TERRA_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 class TestGpt56SolPublishedPrices:
     """Ratio checks alone let a wrong base price stay internally consistent and
     pass. Assert the absolute, provider-published rate directly
@@ -786,6 +823,32 @@ class TestGpt6PublishedPrices:
         expected = dict(zip(("input", "cacheRead", "cacheWrite", "output"), rates))
         for usage, per_million in expected.items():
             assert entry["prices"][usage] == pytest.approx(per_million / 1e6)
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_LUNA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6-luna-healthcare", "gpt-6-luna"),
+    ("gpt-6-luna-healthcare", "gpt-6.1-terra-healthcare"),
+]
+
+
+class TestGpt6LunaHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6-luna-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(1e-7)  # $0.10 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(5e-7)  # $0.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1e-8)  # $0.01 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1.25e-7)  # $0.125 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_LUNA_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 # (pattern owner, id it must not absorb): sibling models that keep their own price rows.
@@ -1062,6 +1125,32 @@ class TestGpt62AstraHealthcareModel:
         assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GPT_6_2_ASTRA_HEALTHCARE_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_3_ASTRA_HEALTHCARE_NON_MATCHES = [
+    ("gpt-6.3-astra-healthcare", "gpt-6.3-astra"),
+    ("gpt-6.3-astra-healthcare", "gpt-6-astra-healthcare"),
+]
+
+
+class TestGpt63AstraHealthcareModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.3-astra-healthcare")
+        assert entry["prices"]["input"] == pytest.approx(8e-6)  # $8 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-5)  # $40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4e-7)  # $0.40 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_3_ASTRA_HEALTHCARE_NON_MATCHES)
     def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
