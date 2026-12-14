@@ -98,6 +98,17 @@ export function useTracesExist(
 }
 
 /**
+ * Fetch-once policy for a trace detail. The SSE stream merges new spans into this
+ * query's cache, so a window-focus refetch only re-downloads a trace the view already
+ * holds — tens of MB for a large one — and a completed trace never changes at all.
+ * An explicit invalidate (cross-tab sync, a deliberate refresh) still refetches.
+ */
+export const TRACE_DETAIL_QUERY_OPTIONS = {
+  staleTime: Infinity,
+  refetchOnWindowFocus: false,
+} as const;
+
+/**
  * Hook for fetching a single trace with its spans
  */
 export function useTrace(projectId: string, traceId: string, enabled: boolean = true) {
@@ -110,6 +121,7 @@ export function useTrace(projectId: string, traceId: string, enabled: boolean = 
     queryKey: traceQueryKey(projectId, traceId),
     queryFn: () => getTrace(projectId, traceId, "", user),
     enabled: sessionReady && enabled,
+    ...TRACE_DETAIL_QUERY_OPTIONS,
   });
 }
 

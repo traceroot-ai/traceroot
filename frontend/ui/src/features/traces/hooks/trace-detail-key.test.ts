@@ -12,7 +12,18 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { traceQueryKey } from "./index";
+import { TRACE_DETAIL_QUERY_OPTIONS, traceQueryKey } from "./index";
+
+describe("TRACE_DETAIL_QUERY_OPTIONS", () => {
+  it("keeps a trace detail out of the window-focus and stale refetch paths", () => {
+    // The panel reads the trace once and the SSE stream keeps it current, so a
+    // focus refetch only re-downloads a trace the cache already holds.
+    expect(TRACE_DETAIL_QUERY_OPTIONS).toEqual({
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
+    });
+  });
+});
 
 describe("traceQueryKey", () => {
   it("includes source, so a self-trace and a customer trace cannot share a cache entry", () => {
