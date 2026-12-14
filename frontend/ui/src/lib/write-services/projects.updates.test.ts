@@ -420,6 +420,13 @@ describe("updateProject", () => {
 
   it("maps a rename collision on the live-name index to 409 and rethrows a P2002 on any other target", async () => {
     mockAccess();
+    // Prisma reports this raw-SQL partial index by its column list.
+    tx.project.update.mockRejectedValueOnce(prismaError("P2002", ["workspace_id", "name"]));
+    expect(await runUpdate({ name: "Taken" })).toEqual({
+      ok: false,
+      status: 409,
+      error: "A project with this name already exists",
+    });
     tx.project.update.mockRejectedValueOnce(prismaError("P2002", "uq_project_workspace_live_name"));
     expect(await runUpdate({ name: "Taken" })).toEqual({
       ok: false,
