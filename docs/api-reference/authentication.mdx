@@ -45,6 +45,8 @@ curl --request POST "https://app.traceroot.ai/api/cli/token" \
 
 The response holds `accessToken`, valid for 10 minutes. Mint a new one when it expires.
 
+Once you run `traceroot logout`, the session is revoked. Every request made with an access token minted from it, read or write, is then refused with `401`, even before the token expires.
+
 ## Which routes accept which credential
 
 | Routes | API key | Session token or CLI access token |
@@ -71,7 +73,7 @@ Without it, the request fails with `400` and `project_id query parameter is requ
 
 Creating, editing and deleting resources acts on your account, so these routes reject API keys with `403` and `this operation requires a user login; API keys are project-scoped`. Send a session token or access token instead.
 
-For detector, dashboard, widget and alert writes, send `project_id` in the create or edit body, or in the query on delete. Project updates and deletes take the project from the `{project_id}` path parameter. A write made with an access token is also refused with `401` once you run `traceroot logout`, even before the token expires.
+For detector, dashboard, widget and alert writes, send `project_id` in the create or edit body, or in the query on delete. Project updates and deletes take the project from the `{project_id}` path parameter.
 
 ### Ingest is API-key only
 
