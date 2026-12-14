@@ -627,7 +627,8 @@ def test_user_and_session_keep_dimension_behavior():
         breakdown="session_id",
     )
     sql, params = compile_(spec)
-    assert "GROUP BY bucket, session_id" in sql
+    assert "GROUP BY bucket, __breakdown" in sql
+    assert "__breakdown AS session_id" in sql
     assert params["f0"] == "u1"
 
 
