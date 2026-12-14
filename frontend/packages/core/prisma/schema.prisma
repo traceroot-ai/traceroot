@@ -87,6 +87,12 @@ model Workspace {
   projects              Project[]
   billingCustomerId     String?           @map("billing_customer_id")
   billingSubscriptionId String?           @map("billing_subscription_id")
+  // The checkout session currently allowed to be paid for this workspace, or
+  // `pending:<uuid>` while its creation is in flight. A completed id stays as a
+  // guard until its subscription is terminal; an expired id is cleared lazily or
+  // by the checkout.session.expired webhook.
+  billingCheckoutSessionId        String?   @map("billing_checkout_session_id")
+  billingCheckoutSessionCreatedAt DateTime? @map("billing_checkout_session_created_at") @db.Timestamp(6)
   billingPriceId        String?           @map("billing_price_id")
   billingStatus         String?           @map("billing_status") // active, canceled, past_due, trialing
   billingPeriodStart    DateTime?         @map("billing_period_start")
