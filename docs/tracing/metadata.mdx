@@ -54,3 +54,11 @@ Propagate metadata to all traces and spans within a block:
     ```
   </Tab>
 </Tabs>
+
+## OpenTelemetry resource attributes
+
+TraceRoot adds `service.name`, `service.namespace`, and `service.version` from an OpenTelemetry resource to span metadata. Set these on your resource or with `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. For each key, explicit object metadata wins, then the span attribute, then the resource value. If a span sets free text, an array, or another non-object value as metadata, TraceRoot keeps it unchanged and does not add service keys to it.
+
+A span's `traceroot.environment` takes precedence over the resource's `deployment.environment.name`, which takes precedence over the older `deployment.environment`. A stored trace uses its root span's environment when present. Otherwise, TraceRoot looks for an environment on other spans in the same export, preferring explicit values. When a root arrives in a later export, its batch replaces the provisional trace row; values from separate exports are not combined. The Traces list's Environment filter matches any recorded span.
+
+Resource defaults must be non-empty strings of at most 1,024 characters. `unknown_service` and `unknown_service:<process>` resource names are ignored. TraceRoot also limits the total bytes copied from resources to spans per batch; if a resource would exceed the remaining budget, its defaults are skipped without dropping its spans. Other resource attributes are not copied.
