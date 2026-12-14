@@ -205,6 +205,12 @@
                 ]
               }
             ]
+          },
+          {
+            "group": "Cookbooks",
+            "pages": [
+              "cookbooks/evaluate-rag-agents"
+            ]
           }
         ]
       },
