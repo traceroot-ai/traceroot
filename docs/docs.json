@@ -176,7 +176,8 @@
               "evals/scorers",
               "evals/running-evals",
               "evals/reading-results",
-              "evals/cli"
+              "evals/cli",
+              "evals/ci"
             ]
           },
           {

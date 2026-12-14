@@ -1,12 +1,141 @@
 ---
 title: Evaluations from the Terminal
 sidebarTitle: From the Terminal
-description: Read datasets, evaluations, and runs with the traceroot CLI
+description: Run evaluations, and read datasets, evaluations, and runs with the traceroot CLI
 ---
 
-The [traceroot CLI](/cli/get-started) reads the evaluation data the web app shows — your datasets, the versions you published, and the runs that scored them — without leaving the terminal where the eval ran.
+The [traceroot CLI](/cli/get-started) runs your evaluation files on your machine or in CI, and reads the evaluation data the web app shows — your datasets, the versions you published, and the runs that scored them — without leaving the terminal where the eval ran.
 
-[Get Started](/cli/get-started#install) covers installing the CLI and signing in. A project API key reads its own project. After a browser login, pass `--project <id>` or set `TRACEROOT_PROJECT_ID`, as in [Choose a project](/cli/authentication#choose-a-project).
+[Get Started](/cli/get-started#install) covers installing the CLI and signing in. A project API key reads its own project. After a browser login, pass `--project <id>` or set `TRACEROOT_PROJECT_ID`, as in [Choose a project](/cli/authentication#choose-a-project). Running an evaluation needs no sign-in unless it uploads.
+
+## Run an evaluation
+
+`traceroot evals run` runs one evaluation file through the eval runner of the SDK your project already has, and saves the run on your machine. An evaluation file defines its evaluations as `Evaluation` objects, at module level in Python and exported in TypeScript. Each one takes the same dataset, task and scorers as [`evaluate()`](/evals/running-evals).
+
+<Tabs>
+  <Tab title="Python">
+    ```python evals/capitals_eval.py
+    from traceroot import Dataset, Evaluation
+
+    ds = Dataset("Capitals QA", key="capitals-qa")
+    ds.add({"country": "France"}, expected="Paris")
+    ds.add({"country": "Japan"}, expected="Tokyo")
+
+    CAPITALS = {"France": "Paris", "Japan": "Tokyo"}
+
+    def task(input):
+        return CAPITALS.get(input["country"], "")
+
+    def matches_expected(input, output, expected=None):
+        return output == expected
+
+    evaluation = Evaluation(
+        name="capitals",
+        dataset=ds,
+        task=task,
+        scorers=[matches_expected],
+    )
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript evals/capitals.eval.ts
+    import { Dataset, Evaluation, type ScorerContext } from "@traceroot-ai/traceroot";
+
+    const ds = new Dataset("Capitals QA", null, { key: "capitals-qa" });
+    ds.add({ country: "France" }, { expected: "Paris" });
+    ds.add({ country: "Japan" }, { expected: "Tokyo" });
+
+    const CAPITALS: Record<string, string> = { France: "Paris", Japan: "Tokyo" };
+
+    function task(input: unknown) {
+      return CAPITALS[(input as { country: string }).country] ?? "";
+    }
+
+    function matchesExpected({ output, expected }: ScorerContext) {
+      return output === expected;
+    }
+
+    export const evaluation = new Evaluation({
+      name: "capitals",
+      dataset: ds,
+      task,
+      scorers: [matchesExpected],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+```bash
+traceroot evals run evals/capitals_eval.py
+```
+
+- A `.py` file runs under the project's virtual environment: a `.venv`, `venv` or `env` beside the file or at the repository root, then `$VIRTUAL_ENV`, then `python3`. It needs traceroot 0.3.0 or later.
+- A `.ts`, `.js` or `.mjs` file runs through the project's tsx 4.10.4 or later, on Node 20.6 or later, with @traceroot-ai/traceroot 0.8.0 or later.
+- Without `--upload`, the runner gets no API key and runs with tracing off, so the run stays on your machine.
+
+The summary gives each evaluation's run id, its case and error counts, each score's mean with how many cases scored it and how many passed and failed, and the files it saved. It lists the cases that raised, and, when the run can be a baseline, prints the command that compares the next run with it.
+
+### Files it writes
+
+Each evaluation's run is saved under `.traceroot/eval/runs/` in the directory you ran from, as two files named after its run id:
+
+- `<run id>.json`, the run file: the evaluation, its dataset revision, and its counts and score summaries. From traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 it also records which metrics each scorer gave and the SDK and version that recorded the run; @traceroot-ai/traceroot 0.8.4 adds each scorer's declared policy, which traceroot already records.
+- `<run id>.cases.jsonl`, the case file: one line per case, with its input, output, expected value, scores, and anything its task or scorers raised.
+
+The runner puts a `.gitignore` in that folder that ignores everything in it, and says "Do not commit", because case payloads can hold private data. To commit a run as a CI baseline, copy it out deliberately, as in [Record the baseline](/evals/ci#record-the-baseline).
+
+### Compare with a baseline
+
+```bash
+traceroot evals run evals/capitals_eval.py --baseline <run-id>
+```
+
+`--baseline` takes a run id saved under `.traceroot/eval/runs`, or the path of a run file. The command exits `18` when a case and scorer pair that passed in the baseline doesn't pass now, or a case that ran cleanly there errors now, and names each one.
+
+- A score from a new version of its scorer is never a regression. It's listed as changed.
+- Two runs are compared only when they're the same evaluation over the same dataset, with every case run in both. Otherwise the command exits `2` and says why. A sampled or interrupted baseline is refused before the runner starts.
+- Without `--baseline`, exit `0` isn't a claim that every case passed: it means nothing was compared.
+
+### Upload the run
+
+`--upload` also sends the run and each case's trace to traceroot, where the rest of the team can see it. The run is still saved under `.traceroot/eval/runs`, and the summary ends with the run's link and the `traceroot evals runs get` command that reads it.
+
+- It needs a project API key, from `--api-key`, `--env-file`, `TRACEROOT_API_KEY`, the config file `traceroot login --api-key` writes, or `./.env`. A browser login can't upload. The key is checked before any case runs: a key traceroot rejects exits `3`, and a host it can't reach exits `5`.
+- The cases have to be a `Dataset`, which the runner publishes first if traceroot doesn't have it. An evaluation whose cases are a plain list exits `17` before its cases run.
+- An evaluation defined with `local=True` (`local: true` in TypeScript) finishes without a traceroot run id, and exits `17`.
+- When every case ran but traceroot didn't confirm completing the run, traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 keep the run. The command says it was saved on this machine, and that traceroot didn't confirm completing the run it registered: its results may already be there, shown as running, or as completed if only the reply was lost. It exits `17`.
+
+### Gate a pull request
+
+`--gate` makes the run a strict acceptance check against one reviewed baseline, the shape a required CI check needs. `--summary-file` appends a Markdown summary of the run to a file, such as the job summary of a GitHub Actions step:
+
+```bash
+traceroot evals run evals/routing_eval.py --gate --baseline evals/baselines/routing.json \
+  --summary-file "$GITHUB_STEP_SUMMARY"
+```
+
+- Under `--gate`, `--baseline` takes the path of a run file, such as a baseline committed to the repository, with its `.cases.jsonl` beside it. A run id is a usage error.
+- The baseline has to be a full run in which every check passes. The new run has to have the same scorers, metrics and scorer policy, and pass every check, each verdict recomputed from its scorer's threshold.
+- The file has to run one evaluation, and every metric in it is a required check.
+- `--gate` needs traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later. An older SDK, or a pre-release of either version such as 0.5.3rc1, is refused before the evaluation runs.
+- `--summary-file` works without `--gate` too. It leaves out case payloads, error messages and the API key; [Read the result](/evals/ci#read-the-result) shows what it holds.
+
+[Evaluations in CI](/evals/ci) covers the gate's rules, the baseline and a complete GitHub Actions workflow.
+
+### Exit codes
+
+| Exit code | Meaning | Under `--gate` |
+| :- | :- | :- |
+| 0 | Nothing newly fails or newly errors, or no baseline was given | Every required check passes |
+| 2 | Invalid arguments, or a baseline the new run can't be compared with | A usage error, such as no `--baseline` or a run id, or refused with no quality verdict: an SDK too old, a baseline in which not every check passes, or a new run whose checks or scorer policy changed |
+| 3 | `--upload` found no project API key, or traceroot rejected it. Nothing ran | The same |
+| 4 | The baseline run doesn't exist, or with `--upload`, traceroot answered the key check with a 404 | Nothing at the baseline's path, or with `--upload`, the same 404 |
+| 5 | `--upload` couldn't reach traceroot. Nothing ran | The same |
+| 17 | The evaluation couldn't run, or with `--upload` wasn't uploaded | The same, and with `--upload`, a run whose upload traceroot didn't confirm in full |
+| 18 | A case and scorer pair newly fails, or a case newly errors | A required check fails, errors or is missing |
+| 130 | Ctrl+C. `SIGTERM` exits 143 and `SIGHUP` 129 | The same |
+
+Under `--gate`, `18` outranks `17`, which outranks `2`, and every reason is still printed. A `--summary-file` that can't be written after the evaluation ran exits `17`, unless a check failed (`18`) or the run was interrupted. The run is still saved, and the `--json` document's `outcome` agrees with the exit code: `failed` with `17`, `regressed` with `18`. A run refused before the evaluation runs keeps its `2` or `4`.
 
 ## Find a run
 
@@ -72,7 +201,7 @@ A dataset with nothing published yet has no version to read. The CLI says so ins
 
 ## Scripting
 
-Every evaluation and dataset command takes `--json` and prints the API response verbatim on stdout. Warnings and counts go to stderr, so a redirect stays valid JSON.
+Every evaluation and dataset read takes `--json` and prints the API response verbatim on stdout. Warnings and counts go to stderr, so a redirect stays valid JSON.
 
 ```bash
 traceroot evals runs get <run-id> --json > run.json
@@ -80,6 +209,16 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 ```
 
 [Exit codes](/cli/scripting#exit-codes) lists what each code means, so a script can retry a network failure (5) and stop on a missing run (4) without parsing the message.
+
+`evals run --json` prints a document of its own: the `outcome`, each run with its run file, case file, counts and scores, the `verdict` against `--baseline`, and under `--gate` a `gate` object with the `decision` (`pass`, `fail` or `refused`) and its `reasons`. Once an evaluation has finished, the document goes to stdout even when the command exits `2`, `17` or `18`, so a script still gets the new run's id. A runner that fails before any evaluation finishes, such as a file that can't be imported, prints the CLI's [error document](/cli/scripting#json-output) on stderr instead.
+
+```bash
+traceroot evals run evals/capitals_eval.py --baseline <run-id> --json | jq '.verdict.newly_failing'
+```
+
+Under `--gate`, a baseline the gate can't use, or an SDK too old, is refused before the runner starts. The document still goes to stdout, with `outcome` `refused`, the `gate` reasons and no new run: `sdk_too_old` for the SDK, `baseline_unreadable` for a file that can't be read as a run file, and otherwise each reason the baseline can't be used. An argument error, such as `--gate` without `--baseline`, a run id, or no file at the baseline's path, prints the CLI's [error document](/cli/scripting#json-output) on stderr instead.
+
+Only the exit code and `outcome` say whether the run was accepted. `gate.decision` is the quality verdict alone: it can be `pass` while the command exits `17`, for example when the upload or the summary file failed.
 
 ## Two things to know about the output
 
@@ -98,6 +237,7 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 | `evals list` | List evaluations with their run count and latest run. `--limit <n>`, `--name <substring>` |
 | `evals runs list` | List runs, newest first. `--limit <n>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: counts, per-scorer means, per-case cost and duration, and its URL. |
+| `evals run <file>` | Run an evaluation file and save the run. `--baseline <run>`, `--upload`, `--gate`, `--summary-file <path>` |
 
 ## Next steps
 
@@ -105,7 +245,10 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
   <Card title="Reading Results" icon="list-check" href="/evals/reading-results">
     The summary and per-case results <code>evaluate()</code> returns in process.
   </Card>
+  <Card title="Evaluations in CI" icon="code-pull-request" href="/evals/ci">
+    Gate every pull request on an evaluation and a reviewed baseline.
+  </Card>
   <Card title="CLI" icon="terminal" href="/cli/get-started">
-    Traces, exports, and the rest of what the CLI reads.
+    Traces, exports, and everything else the CLI does.
   </Card>
 </CardGroup>
