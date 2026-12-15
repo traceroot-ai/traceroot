@@ -157,6 +157,9 @@ export async function applyAssignment(
           hitCount: { increment: 1 },
           firstSeenAt: hit.seenAt < target.firstSeenAt ? hit.seenAt : target.firstSeenAt,
           lastSeenAt: hit.seenAt > target.lastSeenAt ? hit.seenAt : target.lastSeenAt,
+          ...(placement.kind === "group" && placement.groupKey.startsWith("loop:")
+            ? { anchorText: placement.anchorText }
+            : {}),
         },
       });
     } else {

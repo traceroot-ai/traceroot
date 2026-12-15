@@ -30,11 +30,11 @@ function hitsText(item: DigestItem): string {
   return `${item.hitCount} ${item.hitCount === 1 ? "hit" : "hits"}`;
 }
 
-/** The summary for an email line, bounded with an ellipsis; null when there is none. */
-function summaryText(item: DigestItem): string | null {
-  const summary = item.summary.trim();
-  if (!summary) return null;
-  return summary.length > SUMMARY_CAP ? `${summary.slice(0, SUMMARY_CAP - 1)}…` : summary;
+/** Bound free text with an ellipsis; null when empty. */
+function boundText(raw: string | undefined, cap: number): string | null {
+  const text = (raw ?? "").trim();
+  if (!text) return null;
+  return text.length > cap ? `${text.slice(0, cap - 1)}…` : text;
 }
 
 export function digestHeadline(items: readonly DigestItem[], projectName: string): string {
@@ -74,10 +74,13 @@ export function buildSignalDigestBlocks(params: {
       lines++;
       const title = truncateEscaped(escapeMrkdwn(item.title), TITLE_CAP);
       const detector = truncateEscaped(escapeMrkdwn(item.detectorName), TITLE_CAP);
+      const evidence = (item.evidence ?? "").trim();
       const summary = item.summary.trim();
-      const text =
-        `*<${signalUrl(params.projectId, item)}|${title}>* · ${detector} · ${hitsText(item)}` +
-        (summary ? `\n>${truncateEscaped(escapeMrkdwn(summary), SUMMARY_CAP)}` : "");
+      const quotes = [evidence, summary]
+        .filter(Boolean)
+        .map((line) => `\n>${truncateEscaped(escapeMrkdwn(line), SUMMARY_CAP)}`)
+        .join("");
+      const text = `*<${signalUrl(params.projectId, item)}|${title}>* · ${detector} · ${hitsText(item)}${quotes}`;
       blocks.push({ type: "section", text: { type: "mrkdwn", text: truncate(text) } });
     }
   }
@@ -110,15 +113,18 @@ export function buildSignalDigestEmail(params: {
     if (section.length === 0) continue;
     text.push(`${heading}:`);
     const rows = section.map((item) => {
-      const summary = summaryText(item);
+      const evidence = boundText(item.evidence, SUMMARY_CAP);
+      const summary = boundText(item.summary, SUMMARY_CAP);
       const title = item.title.slice(0, TITLE_CAP);
       text.push(`- ${title} · ${item.detectorName} · ${hitsText(item)}`);
+      if (evidence) text.push(`  ${evidence}`);
       if (summary) text.push(`  ${summary}`);
       text.push(`  ${signalUrl(params.projectId, item)}`);
       return (
         `<p style="margin: 6px 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;">` +
         `<a href="${signalUrl(params.projectId, item)}" style="color: ${C.ink}; font-weight: 600; text-decoration: none;">${escapeHtml(title)}</a>` +
         ` <span style="color: ${C.muted};">· ${escapeHtml(item.detectorName)} · ${escapeHtml(hitsText(item))}</span>` +
+        (evidence ? `<br/><span style="color: ${C.ink};">${escapeHtml(evidence)}</span>` : "") +
         (summary ? `<br/><span style="color: ${C.muted};">${escapeHtml(summary)}</span>` : "") +
         `</p>`
       );

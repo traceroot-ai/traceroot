@@ -9,16 +9,17 @@ import type { Placement } from "./write.js";
  * runner writes the data (loops/findings.ts), so data that does not parse is an
  * unusable hit, never one for the models.
  */
-export function loopGroup(data: unknown): Extract<Placement, { kind: "group" }> {
+export function loopGroup(data: unknown, summary = ""): Extract<Placement, { kind: "group" }> {
   const hit = loopHitDataSchema.safeParse(data);
   // Unusable, not a plain error: the round gives such a hit up after a few tries,
   // where a plain error reads as an outage and is retried for as long as it waits.
   if (!hit.success) throw new UnusableAnswerError("loop hit without valid finding data");
   const { loopFindingKey, title, covers } = hit.data;
+  const evidence = summary.trim();
   return {
     kind: "group",
     groupKey: loopSignalGroupKey(loopFindingKey),
     signal: { title, covers, excludes: "" },
-    anchorText: title,
+    anchorText: evidence || title,
   };
 }

@@ -50,6 +50,10 @@ export interface PendingSignal {
   title: string;
   /** The signal's summary: its "covers" criteria, as the signal page shows it. */
   criteriaCovers: string;
+  /** Stored anchor text; for loop signals, holds the finding's evidence summary. */
+  anchorText?: string;
+  /** Fixed grouping key (e.g. "loop:<key>" for loop signals). */
+  groupKey?: string | null;
   detectorId: string;
   status: string;
   hitCount: number;
@@ -70,6 +74,8 @@ export interface DigestItem {
   hitCount: number;
   /** The signal's summary. RCA results and status stay on the signal page. */
   summary: string;
+  /** Evidence with counts (e.g. from a loop finding's summary), when available. */
+  evidence?: string;
 }
 
 export interface DigestPlan {
@@ -101,6 +107,11 @@ export function planSignalDigest(input: {
       silent.push(s);
       continue;
     }
+    const rawEvidence = s.groupKey?.startsWith("loop:") ? s.anchorText?.trim() : undefined;
+    const evidence =
+      rawEvidence && rawEvidence !== s.title.trim() && rawEvidence !== s.criteriaCovers.trim()
+        ? rawEvidence
+        : undefined;
     items.push({
       signalId: s.id,
       title: s.title,
@@ -109,6 +120,7 @@ export function planSignalDigest(input: {
       hitCount: s.hitCount,
       kind: s.notifiedReopenSeq === null ? "new" : "reopened",
       summary: s.criteriaCovers,
+      ...(evidence ? { evidence } : {}),
     });
   }
 
@@ -150,7 +162,9 @@ type DigestDb = Pick<
 /** Read the project's signals with unreported changes and what the plan needs. */
 export async function loadDigestInput(db: DigestDb, projectId: string) {
   const signals = await db.$queryRaw<PendingSignal[]>`
-    SELECT id, title, criteria_covers AS "criteriaCovers", detector_id AS "detectorId",
+    SELECT id, title, criteria_covers AS "criteriaCovers",
+           anchor_text AS "anchorText", group_key AS "groupKey",
+           detector_id AS "detectorId",
            status, hit_count AS "hitCount",
            reopen_seq AS "reopenSeq", notified_reopen_seq AS "notifiedReopenSeq",
            notified_hit_count AS "notifiedHitCount", merged_into_id AS "mergedIntoId",
