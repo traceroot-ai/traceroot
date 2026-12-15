@@ -16,6 +16,10 @@ const MAX_OUTPUT = 10 * 1024 * 1024;
 const ME_TIMEOUT_MS = 30_000;
 /** A setup step that runs longer fails init(), which removes the box. */
 const SETUP_TIMEOUT_S = 600;
+/** A cloud box stops after this many idle seconds. */
+const CLOUD_AUTO_STOP_S = 15 * 60;
+/** BoxLite deletes a stopped cloud box once it has gone this many seconds without activity. */
+const CLOUD_AUTO_DELETE_S = 24 * 60 * 60;
 
 /**
  * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
@@ -91,11 +95,19 @@ export class BoxliteExecutor implements Executor {
     this.runtime ??= await openBoxliteRuntime();
     this.assertCurrent(generation);
     // Same base image and runtime tools as DaytonaExecutor. On the cloud,
-    // autoStop is its autoStopInterval, in seconds. The local runtime refuses
-    // autoStop and stops the box when this process exits. destroy() removes
-    // the box, stopped or not.
+    // autoStop is its autoStopInterval, in seconds. BoxLite keeps a stopped
+    // box, billed for its disk and counted against the organization's box
+    // limit, until something deletes it, so autoDelete removes it a day after
+    // its last command, as smol's ttlSeconds bounds a machine: a box this
+    // process never removes, because it crashed or remove() failed, still
+    // goes away. The local runtime refuses autoStop and stops the box when
+    // this process exits. destroy() removes the box, stopped or not.
     const image = "ubuntu:24.04";
-    const box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
+    const box = await this.runtime.create(
+      isCloud()
+        ? { image, autoStop: CLOUD_AUTO_STOP_S, autoDelete: CLOUD_AUTO_DELETE_S }
+        : { image },
+    );
     if (generation !== this.generation) {
       // destroy() ran while the box was being created and found nothing to
       // remove, so remove the box that arrived after it.

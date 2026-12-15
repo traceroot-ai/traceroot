@@ -152,7 +152,13 @@ describe("BoxliteExecutor", () => {
       pathPrefix: "org-1",
     });
     expect(sdk.withDefaultConfig).not.toHaveBeenCalled();
-    expect(sdk.runtime.create).toHaveBeenCalledWith({ image: "ubuntu:24.04", autoStop: 900 });
+    // A stopped box is kept until deleted, so one this process never removes
+    // must still delete itself.
+    expect(sdk.runtime.create).toHaveBeenCalledWith({
+      image: "ubuntu:24.04",
+      autoStop: 900,
+      autoDelete: 86_400,
+    });
   });
 
   it.each([
