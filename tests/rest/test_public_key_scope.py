@@ -1,11 +1,12 @@
 """Tests for access-key scope on the public API: how it is read, and how it refuses.
 
-The control plane stores a scope on every access key and reports it from
-``validate-api-key``. These tests cover the Python half: narrowing what is
-reported (``parse_scope``), carrying it onto the resolved credential
-(``AuthResult.scope``), and refusing a key that does not carry enough of it.
+The control plane stores a scope on every access key (``read < ingest < admin``)
+and reports it from ``validate-api-key``. These tests cover the Python half:
+narrowing what is reported (``parse_scope``), carrying it onto the resolved
+credential (``AuthResult.scope``), and refusing a key that does not carry enough
+of it.
 
-Two properties are load-bearing and each has a test that fails loudly if the
+Three properties are load-bearing and each has a test that fails loudly if the
 behaviour is reverted:
 
 * **A key that predates scoping keeps working.** The column arrived with
@@ -14,8 +15,12 @@ behaviour is reverted:
 * **A control plane that reports no scope is not a full-access grant.** Absence
   resolves to ``ingest`` — the narrow scope — not to ``admin`` and not to a 503
   that would take ingestion down for the length of a rolling deploy.
+* **A ``read`` key is never widened.** Exactly ``"read"`` resolves to ``read``,
+  and this service tells the control plane it understands ``read`` so an older
+  build is refused such a key rather than narrowing it to ``ingest``.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -27,10 +32,12 @@ from httpx import Response
 
 from rest.routers.public.deps import (
     INSUFFICIENT_SCOPE_DETAIL,
+    READ_ONLY_SCOPE_DETAIL,
     AuthResult,
     authenticate_api_key,
     parse_scope,
     require_admin_key_scope,
+    require_ingest_key_scope,
     require_scope,
 )
 
@@ -40,6 +47,7 @@ VALIDATE_URL = f"{BASE_URL}/api/internal/validate-api-key"
 CONTROL_PLANE_AUTH = (
     Path(__file__).resolve().parents[2] / "frontend" / "ui" / "src" / "lib" / "public-auth.ts"
 )
+EVAL_SURFACE_AUTH = CONTROL_PLANE_AUTH.parent / "eval" / "auth.ts"
 
 
 def _mock_validate(**extra):
@@ -86,19 +94,26 @@ def _user_auth() -> AuthResult:
 @pytest.mark.parametrize(
     "reported,expected",
     [
+        ("read", "read"),
         ("admin", "admin"),
         ("ingest", "ingest"),
         # Fail closed on anything this build does not recognise.
         ("Admin", "ingest"),
         ("ADMIN", "ingest"),
         ("admin ", "ingest"),
+        ("READ", "ingest"),
+        ("Read", "ingest"),
+        (" read", "ingest"),
+        ("readonly", "ingest"),
         ("owner", "ingest"),
         ("", "ingest"),
         # Non-strings, including the ones that would be truthy.
         (None, "ingest"),
         (True, "ingest"),
+        (0, "ingest"),
         (1, "ingest"),
         (["admin"], "ingest"),
+        (["read"], "ingest"),
         ({"scope": "admin"}, "ingest"),
     ],
 )
@@ -107,9 +122,9 @@ def test_parse_scope_narrows_to_a_known_scope(reported, expected):
 
 
 def test_parse_scope_mirrors_the_control_plane_rule():
-    """The rule is `=== "admin"`, so only that one value widens the scope."""
+    """Exactly ``"read"`` and exactly ``"admin"`` are themselves; all else is ingest."""
     source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
-    assert 'return value === "admin" ? "admin" : "ingest";' in source
+    assert 'return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";' in source
 
 
 # ── AuthResult.scope ────────────────────────────────────────────────────
@@ -125,6 +140,39 @@ async def test_reported_admin_scope_reaches_the_auth_result():
 async def test_reported_ingest_scope_reaches_the_auth_result():
     _mock_validate(scope="ingest")
     assert (await authenticate_api_key("Bearer tr-key")).scope == "ingest"
+
+
+@respx.mock
+async def test_reported_read_scope_reaches_the_auth_result():
+    _mock_validate(scope="read")
+    assert (await authenticate_api_key("Bearer tr-key")).scope == "read"
+
+
+@respx.mock
+async def test_validation_declares_that_this_build_enforces_read():
+    """The capability handshake: without the marker the control plane refuses a read key.
+
+    A build older than ``read`` would narrow such a key to ``ingest``, which can
+    write, so the control plane only hands a ``read`` key to a caller that says
+    it enforces the scope. Dropping the marker would lock every read key out
+    (401) rather than widen it, but this pins that the marker is sent at all.
+    """
+    route = _mock_validate(scope="read")
+    await authenticate_api_key("Bearer tr-key")
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["acceptsScopes"] == ["read"]
+    assert set(sent) == {"keyHash", "acceptsScopes"}
+
+
+@respx.mock
+async def test_a_control_plane_refusing_a_read_key_is_a_401():
+    """The other half of the handshake: ``valid: false`` stays an auth failure."""
+    respx.post(VALIDATE_URL).mock(
+        return_value=Response(200, json={"valid": False, "error": "not supported"})
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await authenticate_api_key("Bearer tr-key")
+    assert exc_info.value.status_code == 401
 
 
 @respx.mock
@@ -214,7 +262,33 @@ def test_every_key_passes_an_ingest_requirement(scope):
     assert require_scope(_key_auth(scope), "ingest") is None
 
 
+@pytest.mark.parametrize(
+    "scope,required",
+    [
+        ("read", "read"),
+        ("ingest", "read"),
+        ("admin", "read"),
+        (None, "read"),
+        ("ingest", "ingest"),
+        ("admin", "ingest"),
+        ("admin", "admin"),
+    ],
+)
+def test_scopes_are_ordered(scope, required):
+    """``read < ingest < admin``: a key passes any requirement at or below its own."""
+    assert require_scope(_key_auth(scope), required) is None
+
+
 @pytest.mark.parametrize("required", ["ingest", "admin"])
+def test_a_read_key_is_refused_anything_above_read(required):
+    """A read key gets the read-only message, never the ingestion one."""
+    with pytest.raises(HTTPException) as exc_info:
+        require_scope(_key_auth("read"), required)
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == READ_ONLY_SCOPE_DETAIL
+
+
+@pytest.mark.parametrize("required", ["read", "ingest", "admin"])
 def test_a_user_credential_is_not_scope_checked(required):
     """A scope requirement must never refuse a signed-in project member.
 
@@ -239,9 +313,28 @@ def test_refusal_detail_matches_the_control_plane():
     message out of the control plane's source and compares it.
     """
     source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
-    scope_case = source.split('case "insufficient_scope":', 1)[1].split("default:", 1)[0]
+    scope_case = source.split('case "insufficient_scope":', 1)[1].split("case ", 1)[0]
     messages = re.findall(r'publicError\(\s*"([^"]+)",\s*403,?\s*\)', scope_case)
     assert messages == [INSUFFICIENT_SCOPE_DETAIL], messages
+
+
+def test_read_only_detail_matches_the_control_plane():
+    """The read-only refusal is the same text on every layer and surface.
+
+    The control plane defines it once (``READ_ONLY_KEY_MESSAGE``) and both of its
+    surfaces — the Bearer public API's ``{detail}`` and the SDK reporting
+    routes' ``{error}`` — answer the ``read_only`` reason with that constant.
+    """
+    source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
+    defined = re.findall(r'READ_ONLY_KEY_MESSAGE =\s*"([^"]+)";', source)
+    assert defined == [READ_ONLY_SCOPE_DETAIL], defined
+
+    bearer_case = source.split('case "read_only":', 1)[1].split("default:", 1)[0]
+    assert "publicError(READ_ONLY_KEY_MESSAGE, 403)" in bearer_case
+
+    eval_source = EVAL_SURFACE_AUTH.read_text(encoding="utf-8")
+    eval_case = eval_source.split('case "read_only":', 1)[1]
+    assert "{ error: READ_ONLY_KEY_MESSAGE }, { status: 403 }" in eval_case
 
 
 def test_refusal_body_is_the_detail_shape_the_public_api_speaks():
@@ -291,6 +384,18 @@ def test_require_admin_key_scope_gates_a_key_only_route(scope, status_code):
     assert client.get("/needs-admin").status_code == status_code
 
 
+@pytest.mark.parametrize(
+    "scope,status_code", [("admin", 200), ("ingest", 200), (None, 200), ("read", 403)]
+)
+def test_require_ingest_key_scope_gates_a_key_only_route(scope, status_code):
+    """Applies whatever the method: this route is a GET, and a read key is still refused."""
+    client = _app_with(require_ingest_key_scope, authenticate_api_key, _key_auth(scope))
+    resp = client.get("/needs-admin")
+    assert resp.status_code == status_code
+    if status_code == 403:
+        assert resp.json() == {"detail": READ_ONLY_SCOPE_DETAIL}
+
+
 def test_scope_dependencies_share_the_credential_they_check():
     """Composing one onto a route must not cost a second validate-api-key hop.
 
@@ -299,7 +404,5 @@ def test_scope_dependencies_share_the_credential_they_check():
     a differently-wrapped copy instead would double every request's round-trip to
     the control plane, which is why this asserts the inner callable by identity.
     """
-    assert (
-        require_admin_key_scope.__annotations__["auth"].__metadata__[0].dependency
-        is authenticate_api_key
-    )
+    for dependency in (require_admin_key_scope, require_ingest_key_scope):
+        assert dependency.__annotations__["auth"].__metadata__[0].dependency is authenticate_api_key

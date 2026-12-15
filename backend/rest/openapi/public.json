@@ -8523,6 +8523,7 @@
           },
           "key_scope": {
             "enum": [
+              "read",
               "ingest",
               "admin"
             ],

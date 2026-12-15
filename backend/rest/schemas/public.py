@@ -35,7 +35,7 @@ class WhoamiResponse(BaseModel):
     # module reaches into a router, and a response schema should not be what
     # makes it start. The two are asserted identical by
     # tests/rest/test_whoami.py::test_reported_scopes_are_the_auth_layers_scopes.
-    key_scope: Literal["ingest", "admin"]
+    key_scope: Literal["read", "ingest", "admin"]
     host: str
     ui_base_url: str
     integrations_url: str = Field(

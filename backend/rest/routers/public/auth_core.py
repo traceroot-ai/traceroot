@@ -26,16 +26,24 @@ logger = logging.getLogger(__name__)
 # class; it extends a token's effective life by at most this much.
 CLOCK_SKEW_LEEWAY_SECONDS = 60
 
-# What an access key is allowed to do. Two values rather than a permission
-# matrix, and the vocabulary is the control plane's: these are the strings stored
-# in ``access_keys.scope`` and reported by ``validate-api-key``, so the two sides
-# cannot drift (frontend/ui/src/lib/public-auth.ts).
+# What an access key is allowed to do. Three ordered levels rather than a
+# permission matrix, and the vocabulary is the control plane's: these are the
+# strings stored in ``access_keys.scope`` and reported by ``validate-api-key``, so
+# the two sides cannot drift (frontend/ui/src/lib/public-auth.ts).
 #
-# ``ingest`` is the credential an instrumented application carries. It travels to
-# wherever that application runs — into CI, containers and images — so it may
-# send telemetry and read, and nothing else. ``admin`` is everything the project
-# allows, including managing the project's keys.
-ApiKeyScope = Literal["ingest", "admin"]
+# ``read`` is a key that can read project data but not write it — for exports,
+# BI tools, scripts and CI that only need to look: no telemetry, no labels, no
+# dataset or evaluation writes. ``ingest`` is the
+# credential an instrumented application carries. It travels to wherever that
+# application runs — into CI, containers and images — so it may send telemetry
+# and read, and nothing else. ``admin`` is everything the project allows,
+# including managing the project's keys.
+#
+# Each level includes the one below it (``read < ingest < admin``); compare them
+# with :data:`API_KEY_SCOPE_ORDER`, never by equality.
+ApiKeyScope = Literal["read", "ingest", "admin"]
+
+API_KEY_SCOPE_ORDER: dict[str, int] = {"read": 0, "ingest": 1, "admin": 2}
 
 
 @dataclass

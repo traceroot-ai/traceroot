@@ -30,19 +30,27 @@ rate-limited route — never on the unstamped intermediates.
 
 Access-key scope
 ----------------
-An API key additionally carries a scope — ``ingest`` or ``admin``. The
-annotation above fixes *which credential* a route accepts; the scope fixes *what
-that credential may do*, and the two are independent, so a route that accepts an
-API key still has to say whether an ``ingest`` one is enough.
+An API key additionally carries a scope, one of three ordered levels:
+``read < ingest < admin``. The annotation above fixes *which credential* a route
+accepts; the scope fixes *what that credential may do*, and the two are
+independent, so a route that accepts an API key still has to say which level is
+enough.
+
+The floor is decided centrally, in both key-accepting stamp functions
+(:func:`enforce_key_scope`), so no route can forget it: a read — a GET/HEAD, or
+an operation the tool curation marks ``readOnly`` (``POST /sql``,
+``POST /widgets/query``) — needs ``read``; anything else needs ``ingest``. A
+``read`` key therefore fails closed on every write, including a write route added
+later without a thought for scope. Ingestion, labels, and the evaluation SDK's
+dataset and run reporting writes (which the SDK performs with the same key it
+sends telemetry with) need ``ingest``.
 
 Key management (``/public/api-keys``) and trace deletion
-(``/public/trace-deletions``) require ``admin``. Every other route an API key can
-reach is reachable with an ``ingest`` key: ingestion, ``whoami``, the
-project-scoped reads, and the evaluation SDK's dataset and run reporting writes,
-which the SDK performs with the same key it sends telemetry with.
-
-To require more on a key-only route, depend on :func:`require_admin_key_scope`
-alongside the stamped annotation — see ``routers/public/api_keys.py`` for how.
+(``/public/trace-deletions``) require ``admin``: depend on
+:func:`require_admin_key_scope` alongside the stamped annotation — see
+``routers/public/api_keys.py`` for how. :func:`require_ingest_key_scope` is the
+same for ``ingest``, for a route that wants to state its floor explicitly; the
+central check already guarantees it.
 ``tests/rest/test_public_route_scopes.py`` pins the credential and scope of every
 public route, so adding one without deciding its scope fails there rather than
 shipping unchecked.
@@ -57,6 +65,7 @@ from fastapi import Depends, Header, HTTPException, Query, Request, status
 
 from rest.rate_limit import clear_request_rate_limit_exempt, set_rate_limit_identity
 from rest.routers.public.auth_core import (
+    API_KEY_SCOPE_ORDER,
     ApiKeyScope,
     AuthResult,
     auth_service_error,
@@ -69,6 +78,7 @@ from rest.routers.public.jwks_cache import get_jwks_cache
 from rest.routers.public.oauth_access import (
     authenticate_oauth_token,
     is_oauth_token,
+    is_read_request,
     refuse_oauth_token,
     require_oauth_read_only,
 )
@@ -255,14 +265,35 @@ INSUFFICIENT_SCOPE_DETAIL = (
     "This API key is scoped to telemetry ingestion and cannot manage project settings."
 )
 
+# The body for a ``read`` key on anything that is not a read. Its own message,
+# because the one above would tell a read-only key holder that their key can
+# ingest. Pinned to the control plane's ``read_only`` text (``requireApiKeyProject``
+# and ``requireEvalApiKeyProject``) by test_public_key_scope.py, for the same
+# reason as the one above.
+READ_ONLY_SCOPE_DETAIL = "This API key is read-only and cannot send telemetry or make changes."
+
+# Sent to ``validate-api-key`` so the control plane knows this build enforces the
+# ``read`` scope. A control plane that stores a ``read`` key answers ``valid: false``
+# to a caller that does not send it, so a REST image older than ``read`` refuses
+# such a key (401) instead of narrowing it to ``ingest`` — which can write.
+ACCEPTED_SCOPES = ("read",)
+
 
 def parse_scope(value: object) -> ApiKeyScope:
     """Narrow a reported scope, failing closed to ``ingest``.
 
     The Python mirror of ``parseScope()`` in ``lib/public-auth.ts``, and
-    deliberately total: anything that is not exactly ``"admin"`` — a scope this
-    build does not recognise, a non-string, or the field being absent — resolves
-    to the narrow scope.
+    deliberately total: an exact ``"read"`` is ``read``, an exact ``"admin"`` is
+    ``admin``, and anything else — a scope this build does not recognise, a
+    different casing, a non-string, or the field being absent — resolves to
+    ``ingest``, which is what every key could do before scopes were narrowed.
+
+    ``read`` has to be recognised here, and enforced, *before* any key can be
+    minted with it. A build that does not know ``read`` narrows it to ``ingest``
+    like any other unknown value, and ``ingest`` can write: a read-only key would
+    silently become a writing one. That is why this build ships the parser and
+    the enforcement on their own, and why it tells the control plane it accepts
+    ``read`` (:data:`ACCEPTED_SCOPES`) so an older build is refused such a key.
 
     Absence is the case that matters, and it is not hypothetical. A control plane
     older than the scope field omits it from every ``validate-api-key`` response,
@@ -278,10 +309,14 @@ def parse_scope(value: object) -> ApiKeyScope:
             ``None`` when it reported none.
 
     Returns:
-        ApiKeyScope: ``"admin"`` for an exact ``"admin"``, ``"ingest"`` for
-            anything else.
+        ApiKeyScope: ``"read"`` for an exact ``"read"``, ``"admin"`` for an
+            exact ``"admin"``, ``"ingest"`` for anything else.
     """
-    return "admin" if value == "admin" else "ingest"
+    if value == "read":
+        return "read"
+    if value == "admin":
+        return "admin"
+    return "ingest"
 
 
 async def authenticate_api_key(
@@ -323,7 +358,9 @@ async def _validate_api_key(api_key: str) -> AuthResult:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 f"{settings.traceroot_ui_url}/api/internal/validate-api-key",
-                json={"keyHash": key_hash},
+                # ``acceptsScopes`` is the capability handshake: without it the
+                # control plane refuses a ``read`` key (see ACCEPTED_SCOPES).
+                json={"keyHash": key_hash, "acceptsScopes": list(ACCEPTED_SCOPES)},
                 headers={"X-Internal-Secret": settings.internal_api_secret},
             )
     except httpx.RequestError as e:
@@ -425,13 +462,34 @@ async def _validate_api_key(api_key: str) -> AuthResult:
 KeyAuth = Annotated[AuthResult, Depends(authenticate_api_key)]
 
 
+def enforce_key_scope(request: Request, auth: AuthResult) -> None:
+    """Refuse an API key below the floor the request's method implies.
+
+    The central, fail-closed scope check both key-accepting stamp functions run,
+    so a route needs no opt-in to be protected: a read (see
+    :func:`is_read_request`) needs ``read``, anything else ``ingest``. A route
+    that needs more states it with :func:`require_admin_key_scope`. User and
+    OAuth credentials pass untouched (OAuth has its own read-only rule).
+
+    Args:
+        request (Request): The incoming request, routed by the time dependencies run.
+        auth (AuthResult): The resolved credential.
+
+    Raises:
+        HTTPException: 403 when an API key's scope is below the request's floor.
+    """
+    require_scope(auth, "read" if is_read_request(request) else "ingest")
+
+
 async def authenticate_and_stamp_identity(request: Request, auth: KeyAuth) -> AuthResult:
-    """Authenticate, then stamp the workspace/plan onto the request for limiting.
+    """Authenticate, enforce the key's scope floor, then stamp the workspace/plan.
 
     A thin wrapper over the API-key auth so the rate limiter can key the bucket
     by workspace and resolve the plan tier. It runs during dependency resolution
     — before slowapi evaluates the limit — so ``key_func`` sees the identity on
     ``request.state``. Shared by every enforced public route (ingest + reads).
+    It refuses a key whose scope is below the request's floor first
+    (:func:`enforce_key_scope`).
 
     Public API-key calls are never the trusted internal service-to-service caller,
     so a clean (non-exempt) baseline is established defensively.
@@ -443,7 +501,11 @@ async def authenticate_and_stamp_identity(request: Request, auth: KeyAuth) -> Au
 
     Returns:
         AuthResult: The authenticated result, passed through to the route handler.
+
+    Raises:
+        HTTPException: 403 when the key's scope is below the request's floor.
     """
+    enforce_key_scope(request, auth)
     clear_request_rate_limit_exempt()
     set_rate_limit_identity(request, auth.workspace_id, auth.billing_plan)
     return auth
@@ -672,7 +734,9 @@ async def authenticate_and_stamp_public_caller(request: Request, auth: _DualAuth
     read budget); an API-key result passes ``None`` so its key stays
     byte-identical to before per-user keys existed. It runs during dependency
     resolution — before slowapi evaluates the limit — so ``key_func`` sees the
-    identity on ``request.state``.
+    identity on ``request.state``. A read-only credential is refused anything
+    but a read first: an OAuth token by :func:`require_oauth_read_only`, an API
+    key below the request's floor by :func:`enforce_key_scope`.
 
     Args:
         request (Request): Incoming request; its ``state`` is stamped with the
@@ -682,9 +746,14 @@ async def authenticate_and_stamp_public_caller(request: Request, auth: _DualAuth
 
     Returns:
         AuthResult: The authenticated result, passed through to the route handler.
+
+    Raises:
+        HTTPException: 403 for an OAuth token on a write, or an API key whose
+            scope is below the request's floor.
     """
     if auth.kind == "oauth":
         require_oauth_read_only(request)
+    enforce_key_scope(request, auth)
     clear_request_rate_limit_exempt()
     set_rate_limit_identity(
         request,
@@ -858,10 +927,14 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
     fabricating the narrow one for a user would turn an admin-scoped route into
     one no person could call.
 
+    Scopes are ordered (``read < ingest < admin``), so a key passes when its
+    level is at least ``required``'s.
+
     403, not 401: the key is genuine, so sending the caller back to
     re-authenticate with a credential that will never work is a worse answer than
     naming what it lacks. The status and the body are the control plane's,
-    verbatim — see :data:`INSUFFICIENT_SCOPE_DETAIL`.
+    verbatim: :data:`READ_ONLY_SCOPE_DETAIL` for a ``read`` key,
+    :data:`INSUFFICIENT_SCOPE_DETAIL` for any other under-scoped one.
 
     Args:
         auth (AuthResult): The resolved credential.
@@ -875,15 +948,36 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
     """
     if auth.kind != "api_key":
         return
-    # The control plane's rule, kept literal (``resolveApiKeyProject``): the only
-    # requirement there is to express is ``admin``, and ``ingest`` is the floor
-    # every valid key already meets, so there is nothing to check for it. A third
-    # scope would need a rule here rather than another branch.
-    if required == "admin" and parse_scope(auth.scope) != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=INSUFFICIENT_SCOPE_DETAIL,
-        )
+    # The control plane's rule (``resolveApiKeyProject``): compare by order. The
+    # scope is narrowed again here so a result built without one (None) is read
+    # as ``ingest``, never as anything wider.
+    scope = parse_scope(auth.scope)
+    if API_KEY_SCOPE_ORDER[scope] >= API_KEY_SCOPE_ORDER[required]:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=READ_ONLY_SCOPE_DETAIL if scope == "read" else INSUFFICIENT_SCOPE_DETAIL,
+    )
+
+
+async def require_ingest_key_scope(auth: KeyAuth) -> None:
+    """Require an ``ingest``-scoped (or wider) key on a key-only public route.
+
+    Every key-accepting route already enforces this floor on a non-read request
+    (:func:`enforce_key_scope`); this lets a route state it explicitly, and
+    applies it regardless of method. Shares the cached inner credential with the
+    stamped annotation, like :func:`require_admin_key_scope`.
+
+    Args:
+        auth (AuthResult): The resolved API-key credential.
+
+    Returns:
+        None: The request may proceed.
+
+    Raises:
+        HTTPException: 403 when the key is ``read``-scoped.
+    """
+    require_scope(auth, "ingest")
 
 
 async def require_admin_key_scope(auth: KeyAuth) -> None:

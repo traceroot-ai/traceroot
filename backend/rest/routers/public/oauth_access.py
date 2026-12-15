@@ -182,13 +182,32 @@ async def authenticate_oauth_token(
     return result
 
 
-# Operations an OAuth token may call besides GET: the reads whose input travels
-# in a POST body, as the tool curation marks them. Anything else that is not a
-# GET is refused, so a token a user granted for reading can never write,
-# whatever route accepts it.
+# Operations a read-only credential may call besides GET: the reads whose input
+# travels in a POST body, as the tool curation marks them. Anything else that is
+# not a GET is refused, so a credential granted for reading can never write,
+# whatever route accepts it. Shared by OAuth tokens (here) and read-scoped API
+# keys (``deps.enforce_key_scope``), so the two read-only credentials agree on
+# what a read is.
 _READ_ONLY_OPERATIONS = frozenset(
     op_id for op_id, entry in _TOOL_CURATION.items() if entry.get("readOnly") is True
 )
+
+
+def is_read_request(request: Request) -> bool:
+    """Return whether a request is a read: a GET/HEAD or a ``readOnly`` operation.
+
+    Args:
+        request (Request): The incoming request, routed by the time dependencies run.
+
+    Returns:
+        bool: ``True`` for a GET/HEAD, or for an operation the tool curation
+            marks ``readOnly``; ``False`` for anything else, including a
+            non-GET route with no operation id.
+    """
+    if request.method in ("GET", "HEAD"):
+        return True
+    route = request.scope.get("route")
+    return getattr(route, "operation_id", None) in _READ_ONLY_OPERATIONS
 
 
 def require_oauth_read_only(request: Request) -> None:
@@ -201,10 +220,7 @@ def require_oauth_read_only(request: Request) -> None:
         HTTPException: 403 unless the request is a GET/HEAD or an operation
             the tool curation marks ``readOnly``.
     """
-    if request.method in ("GET", "HEAD"):
-        return
-    route = request.scope.get("route")
-    if getattr(route, "operation_id", None) in _READ_ONLY_OPERATIONS:
+    if is_read_request(request):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
