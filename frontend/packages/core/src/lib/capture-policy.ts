@@ -84,11 +84,12 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
   // The separator may be URL-encoded (`bearer%20…`, form `bearer+…`), and a
-  // JSON-serialised token may carry `\/` escapes, which must not end it early.
+  // JSON-serialised token may carry `\/` escapes, which must not end it early;
+  // nor may a URL-encoded `+`, `/`, `=` or `~` (`%2B`, `%2F`, `%3D`, `%7E`).
   // A token stops where another `bearer <token>` starts, so a run that glues
   // two together (`…stbearer FAKE…`) leaves neither second token behind.
   [
-    /(bearer(?:\s+|%20|\+))(?:(?!bearer(?:\s|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/)){8,}/gi,
+    /(bearer(?:\s+|%20|\+))(?:(?!bearer(?:\s|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/|%(?:2[BF]|3D|7E))){8,}/gi,
     keepPrefix,
   ],
   // `Authorization: Basic <base64>`, only after the header name: "Basic" alone

@@ -207,10 +207,15 @@ def _pem(m: re.Match[str]) -> str:
 # Right boundary for alnum / base64url-charset tokens: the next character does not
 # continue the token, so a fixed-length shape never matches the head of a longer run.
 _RB = r"(?![A-Za-z0-9_-])"
-# A bearer token's characters (RFC 6750 b64token), with JSON's `\/` escape.
-_TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/)"
+# A bearer token's characters (RFC 6750 b64token), with JSON's `\/` escape and the
+# percent escapes of the b64token characters a URL or form encodes (`+`, `/`, `=`,
+# `~`). Other escapes end the token: `%20`, `%26` or `%22` is the text around it.
+_TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/|%(?:2[BbFf]|3[Dd]|7[Ee]))"
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 # `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form.
 _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*[\\\"']*"
+# The same, also percent-encoded (`Authorization%3A%20Bearer%20…` in a URL or form).
+_AUTH_HEADER_OR_ENCODED = r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*[\\\"']*"
 # A URL user name: no separator, quote, escape, brace, bracket or angle bracket.
 # `"` is what keeps a match inside one JSON string; `'` is excluded for Python
 # reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
@@ -244,7 +249,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
     # `X-Authorization` and `HTTP_AUTHORIZATION` are covered.
     _Pattern(
         "bearer",
-        re.compile(rf"(?i:({_AUTH_HEADER}bearer(?:\s+|%20|\+))){_TOKEN}{{8,}}+"),
+        re.compile(rf"(?i:({_AUTH_HEADER_OR_ENCODED}bearer(?:\s+|%20|\+))){_TOKEN}{{8,}}+"),
         _keep_prefix,
         ("authorization",),
         ci=True,
@@ -265,7 +270,8 @@ _PATTERNS: tuple[_Pattern, ...] = (
     ),
     # `Bearer <token>` anywhere (also `bearer%20` / `bearer+` in URLs and forms).
     # Without the header name, prose must survive ("Use Bearer authentication"):
-    # the token needs 16+ characters and a digit, on the same line.
+    # the token needs 16+ characters and a digit (not one inside a `%2F`-style
+    # escape), on the same line.
     _Pattern(
         "bearer",
         re.compile(rf"(?i:(bearer(?:[ \t]+|%20|\+))){_TOKEN}{{16,}}+"),
@@ -273,7 +279,9 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ("bearer",),
         ci=True,
         boundary=_bearer_boundary_ok,
-        accept=lambda m: any(c.isdigit() for c in m.group(0)[len(m.group(1)) :]),
+        accept=lambda m: any(
+            c.isdigit() for c in _PERCENT_ESCAPE.sub("", m.group(0)[len(m.group(1)) :])
+        ),
     ),
     # A JWT: base64url `eyJ…` header, `.eyJ…` payload, `.signature`. Also right
     # after a raw `/` (a token in a URL path): its two dots keep it out of base64.

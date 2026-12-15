@@ -457,6 +457,8 @@ _ADVERSARIAL = {  # name -> size -> text
     "bearer/digitless_then_glued": lambda n: ("Bearer " + "a" * 20 + "bearer ") * (n // 34),
     "bearer/digitless_plus_dot_chain": lambda n: "bearer+abcdefghijklmnopq." * (n // 25),
     "bearer/header_glued": lambda n: "X-Authorization" * (n // 15),
+    "bearer/percent_escaped_digitless": lambda n: ("Bearer%20" + "%2Fabcdefgh" * 3) * (n // 42),
+    "bearer/header_percent_encoded": lambda n: "authorization%3A%20" * (n // 19),
     "slash/prefix_chain": lambda n: ("/ghp_" + "a" * 29) * (n // 34),
     "slash/sk_chain": lambda n: "/sk-" * (n // 4),
     "base64/wrapped_key_shaped_lines": lambda n: ("\n" + "sk-" + "a" * 73) * (n // 77),
