@@ -73,7 +73,14 @@ _LONG_RUN_MIN = 1024
 _B64 = r"[A-Za-z0-9+/_-]"
 _NOT_AFTER_B64 = r"(?<![A-Za-z0-9+/_-])"
 _LINE_BREAK = r"(?:\\r\\n|\\n|\r\n|\n)"
-_DATA_URI_BODY = re.compile(rf";base64,({_B64}*+(?:\\/{_B64}*+)*+={{0,2}})")
+# A data URI body is protected only when it is genuine base64: the standard alphabet
+# RFC 2397 uses, at most two `=`, then a character no token continues with, and a
+# decodable length (see `_decodable_length`). So a key pasted after `;base64,`
+# (`sk-…`, a JWT) is scanned, while a long base64url image is still a long run.
+_B64_STD = r"[A-Za-z0-9+/]"
+_DATA_URI_BODY = re.compile(
+    rf";base64,({_B64_STD}*+(?:\\/{_B64_STD}*+)*+={{0,2}})(?![A-Za-z0-9+/=_.~-])"
+)
 _BASE64_RUN = re.compile(rf"{_NOT_AFTER_B64}(?:{_B64}|\\/)++=*+")
 # A block's first line may also follow a JSON-escaped break (a PEM body in a JSON
 # string), whose `n` / `r` would otherwise read as part of the run.
@@ -126,13 +133,23 @@ def _all_hex(text: str, begin: int, end: int) -> bool:
     return all(c in _HEX for c in text[begin:end])
 
 
+def _decodable_length(text: str, start: int, end: int) -> bool:
+    """Whether the base64 body ``text[start:end]`` has a length base64 can decode.
+
+    ``\\/`` escapes count as one character. A padded body is a whole number of
+    4-character groups; an unpadded one cannot leave a single character over.
+    """
+    n = end - start - text.count("\\/", start, end)
+    return n % 4 == 0 or (text[end - 1 : end] != "=" and n % 4 != 1)
+
+
 def _base64_regions(text: str) -> tuple[list[int], list[int]]:
     """The base64 regions of ``text``, as sorted, disjoint ``(starts, ends)``.
 
     A prefix pattern can start anywhere inside a base64 run, so a match that starts
     in one of these is image bytes, not a credential:
 
-    - a data URI's body (each starts at a literal ``;base64,``);
+    - a data URI's body that is genuine base64 (each starts at a literal ``;base64,``);
     - a run of ``_LONG_RUN_MIN``+ base64 characters, since no prefix format is
       longer than ~200. JSON's ``\\/`` escape continues a run; ``=`` is padding and
       only ends one, so ``data=<run>=<key>`` does not make the key part of the run;
@@ -149,7 +166,8 @@ def _base64_regions(text: str) -> tuple[list[int], list[int]]:
     only where a run (or a line) starts and its repeats are possessive, so one
     pass over a 1 MiB image costs one scan of it.
     """
-    spans = [m.span(1) for m in _DATA_URI_BODY.finditer(text)] if ";base64," in text else []
+    uris = _DATA_URI_BODY.finditer(text) if ";base64," in text else ()
+    spans = [m.span(1) for m in uris if _decodable_length(text, *m.span(1))]
     spans += [m.span() for m in _BASE64_RUN.finditer(text) if m.end() - m.start() >= _LONG_RUN_MIN]
     for m in _WRAPPED_BLOCK.finditer(text):
         block = m.group()

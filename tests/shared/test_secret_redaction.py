@@ -309,11 +309,28 @@ def test_keys_one_per_line_are_not_a_wrapped_block():
 def test_key_shape_inside_base64_regions_is_left_alone():
     """A prefix match that starts in a data URI body or a long base64 run is data."""
     tail = base64.b64encode(_blob(7, 3000)).decode()
-    planted_uri = f'"data:image/png;base64,AKIAFAKEFAKEFAKE0000+{tail[:200]}"'
+    planted_uri = f'"data:image/png;base64,AKIAFAKEFAKEFAKE0000+{tail[:199]}"'  # 220: decodable
     planted_run = f'"AIza{"F" * 35}+{tail}"'
     planted_escaped = '"' + tail[:1500] + "\\/AKIAFAKEFAKEFAKE0000\\/" + tail[:1500] + '"'
     for text in (planted_uri, planted_run, planted_escaped):
         assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ANTHROPIC,  # base64url characters, not the standard alphabet
+        "eyJGQUtFIn0.eyJGQUtFIn0.FAKEfake0000",  # `.` is not base64
+        "AKIAFAKEFAKEFAKE0000+",  # 21 characters: no base64 decodes to that
+    ],
+)
+@pytest.mark.parametrize("media", ["image/png", "text/plain"])
+def test_a_data_uri_body_that_is_not_base64_is_scanned(body, media):
+    text = json.dumps({"url": f"data:{media};base64,{body}"})
+    out, counts = redact_text(text)
+    assert body not in out
+    assert counts
+    json.loads(out)
 
 
 def test_key_next_to_an_image_is_still_redacted():
