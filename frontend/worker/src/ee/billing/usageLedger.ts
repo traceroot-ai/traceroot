@@ -19,12 +19,11 @@ import { prisma } from "@traceroot/core";
 import {
   getUsageLogCounts,
   getUsageLogRepeats,
-  getWorkspaceUsageDetails,
   USAGE_SOURCES,
   type UsageLogCount,
   type UsageLogRepeat,
 } from "./clickhouse.js";
-import { addDeletedUsage, getDeletedUsage } from "./deletedUsage.js";
+import { getMeteredUsage } from "./meteredUsage.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -362,26 +361,16 @@ type WorkspaceResult = { workspaceId: string } & (
  * its totals cover a whole period, so they are never used here.
  */
 async function readLive(scope: LedgerScope, day: Date, dayEnd: Date) {
-  // The records are read BEFORE the stored rows, as billing reads them. A record
-  // is applied only once its rows are gone, so one applied before this read is
-  // already missing from the stored rows: nothing is counted twice. A deletion
-  // that finishes between the two reads can only make this side lower.
-  const deleted = await getDeletedUsage({
-    workspaceId: scope.workspaceId,
-    projectIds: scope.projectIds,
+  const { usage } = await getMeteredUsage({
+    ...scope,
     start: day,
     end: dayEnd,
-    // Required, but only traces and spans are compared.
+    // RCA runs are not compared; the day is as good a window as any.
     rcaStart: day,
     rcaEnd: dayEnd,
-  });
-  const stored = await getWorkspaceUsageDetails({
-    projectIds: scope.projectIds,
-    start: day,
-    end: dayEnd,
     timeoutMs: LEDGER_REQUEST_TIMEOUT_MS,
   });
-  return addDeletedUsage(stored, deleted).bySource;
+  return usage.bySource;
 }
 
 /**

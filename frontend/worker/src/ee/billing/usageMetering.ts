@@ -32,8 +32,7 @@ import {
   EVENT_QUOTAS,
   findPlanItem,
 } from "@traceroot/core";
-import { getWorkspaceUsageDetails } from "./clickhouse.js";
-import { addDeletedUsage, getDeletedUsage } from "./deletedUsage.js";
+import { billedProjectIds, getMeteredUsage } from "./meteredUsage.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
 import { isUsageLedgerEnabled, runUsageLedger } from "./usageLedger.js";
@@ -118,18 +117,6 @@ export async function runBillingJob(): Promise<void> {
   }
 }
 
-/** The projects whose usage a workspace is billed for. */
-function billedProjectIds(workspace: {
-  billingPlan: string;
-  projects: { id: string; deleteTime: Date | null; freeQuotaEligible: boolean }[];
-}): string[] {
-  const isFreePlan = workspace.billingPlan === PlanType.FREE;
-  // Eligible projects remain in free-plan accounting after soft deletion.
-  return workspace.projects
-    .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
-    .map((p) => p.id);
-}
-
 async function processWorkspace(
   workspace: {
     id: string;
@@ -188,13 +175,9 @@ async function processWorkspace(
     ? ctx.now
     : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
 
-  // Usage that trace deletions removed, read BEFORE the live counts below. A
-  // record is applied only once its rows are gone, so one applied before this
-  // read was already missing from the live reads: nothing is counted twice. A
-  // deletion that finishes between this read and the live ones can only
-  // undercount, and an overcount would stand on the meters Stripe receives
-  // only increases for.
-  const deleted = await getDeletedUsage({
+  // Stored rows plus the usage trace deletions removed, read in billing's order
+  // (meteredUsage.ts). The RCA records are read here too, before the live RCA count.
+  const { usage, deleted } = await getMeteredUsage({
     workspaceId: workspace.id,
     projectIds,
     start,
@@ -202,12 +185,6 @@ async function processWorkspace(
     rcaStart: aiPeriodStart,
     rcaEnd: aiPeriodEnd,
   });
-
-  // A projectless workspace short-circuits to zeros inside getWorkspaceUsageDetails.
-  const usage = addDeletedUsage(
-    await getWorkspaceUsageDetails({ projectIds, start, end }),
-    deleted,
-  );
 
   // Every stored row, whoever wrote it (747562e2). usage.bySource splits the
   // same total for display; it deliberately does not feed the cap, so blocking
