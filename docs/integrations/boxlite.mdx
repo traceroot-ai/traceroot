@@ -81,6 +81,10 @@ The Docker Compose agent image is Alpine Linux, and the BoxLite SDK has no build
 
 The cloud target needs an API key before it sends any request. Set `BOXLITE_API_KEY` in `.env` and restart the agent. If the key is rejected, the session's first sandbox call reports the HTTP status from `/v1/me`.
 
+### `Failed to acquire runtime lock`
+
+Another process, such as a second agent or `boxlite serve`, is using the same BoxLite home directory. The session's sandbox call fails with this error, and the agent keeps running. Stop the other process, or give this agent its own home with `BOXLITE_HOME`.
+
 ### Box setup fails
 
 If a setup step fails or runs longer than 10 minutes, the agent removes the box and reports the step's command and output as `Box setup failed at "<command>"`. The box needs outbound network access to install its tools. The session's next sandbox call creates a new box.
