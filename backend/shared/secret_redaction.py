@@ -24,7 +24,9 @@ What this module redacts, and what it deliberately does not:
   extraction runs after the transform), and a prefix pattern that can start
   anywhere inside a base64 run rewrites random image bytes. So a prefix match
   must start at a left boundary (see ``_left_boundary_ok``), and matches that
-  start inside a data URI's base64 body or a long base64 run are skipped.
+  start inside a data URI's base64 body, a long base64 run, or a block of
+  line-wrapped base64 (64/76 columns) are skipped. Known gap: a key on the line
+  right after such a block reads as that block's last line and is kept.
 - Serialized text stays valid: the fields are usually JSON (often JSON inside a
   JSON string), and no replacement contains a quote or a backslash. The PEM
   pattern stops before a closing quote when the END line is missing.
@@ -75,9 +77,12 @@ _LONG_RUN_MIN = 1024
 _B64 = r"[A-Za-z0-9+/_-]"
 _B64_PAD = r"[A-Za-z0-9+/=_-]"
 _DATA_URI_BODY = re.compile(rf";base64,({_B64}*+(?:\\/{_B64}*+)*+={{0,2}})")
-_RUN_FORWARD = re.compile(rf"{_B64_PAD}*+(?:\\/{_B64_PAD}*+)*+")
-# Matched against the reversed text before a position, so `\/` reads `/\`.
-_RUN_BACKWARD = re.compile(rf"(?:/\\|{_B64_PAD}){{0,{_LONG_RUN_MIN}}}")
+# `=` is padding: it may end a run but never continues one, so `data=<run>=<key>`
+# does not make the key part of the run before it.
+_RUN_FORWARD = re.compile(rf"{_B64}*+(?:\\/{_B64}*+)*+=*+")
+# Matched against the reversed text before a position, so `\/` reads `/\`, and an
+# `=` counts only when the character after it (before it here) is `=` too.
+_RUN_BACKWARD = re.compile(rf"(?:/\\|{_B64}|(?<==)=){{0,{_LONG_RUN_MIN}}}")
 
 
 def _left_boundary_ok(text: str, start: int) -> bool:
@@ -99,6 +104,26 @@ def _left_boundary_ok(text: str, start: int) -> bool:
     return start >= 3 and text[start - 3] == "%" and _all_hex(text, start - 2, start)
 
 
+def _left_boundary_or_slash_ok(text: str, start: int) -> bool:
+    """``_left_boundary_ok``, or right after a raw ``/`` (a URL path segment).
+
+    Only for prefixes containing ``-`` or ``_``: a standard-base64 run can hold
+    ``/`` but never ``-`` or ``_``, and base64url has no ``/``, so ``/`` followed
+    by such a prefix cannot come from inside one base64 alphabet. Alnum-only
+    prefixes (``AKIA``, ``AIza``, ``eyJ``) keep the plain boundary.
+    """
+    return (start > 0 and text[start - 1] == "/") or _left_boundary_ok(text, start)
+
+
+def _bearer_boundary_ok(text: str, start: int) -> bool:
+    """``bearer`` needs a boundary only in its ``bearer+`` form, the one base64 can spell.
+
+    A space or ``%20`` after it cannot occur in a base64 run, so those forms are
+    found wherever they are (``HTTP_AUTHORIZATIONbearer 1…``-style glue included).
+    """
+    return text[start + 6 : start + 7] != "+" or _left_boundary_ok(text, start)
+
+
 def _all_hex(text: str, begin: int, end: int) -> bool:
     return all(c in _HEX for c in text[begin:end])
 
@@ -108,7 +133,9 @@ class _Protected:
 
     Data URI bodies are found in one pass on first use (each starts at a literal
     ``;base64,``). Long runs are measured per match, from its start outwards, and
-    remembered, so the matches inside one image cost one scan of it.
+    remembered, so the matches inside one image cost one scan of it. A run that is
+    one line of line-wrapped base64 counts as long when the wrapped block around it
+    is (see ``_wrapped_block_length``).
     """
 
     def __init__(self, text: str) -> None:
@@ -117,6 +144,7 @@ class _Protected:
         self._uri_ends: list[int] = []
         self._run_starts: list[int] = []
         self._run_ends: list[int] = []
+        self._run_long: list[bool] = []
 
     def contains(self, pos: int) -> bool:
         if self._uri_starts is None:
@@ -129,18 +157,79 @@ class _Protected:
             return True
         i = bisect.bisect_right(self._run_starts, pos) - 1
         if i >= 0 and pos < self._run_ends[i]:
-            start, end = self._run_starts[i], self._run_ends[i]
-        else:
-            # Both patterns match the empty string, so neither returns None.
-            window = self._text[max(0, pos - _LONG_RUN_MIN) : pos][::-1]
-            back = _RUN_BACKWARD.match(window)
-            forward = _RUN_FORWARD.match(self._text, pos)
-            assert back is not None and forward is not None
-            start, end = pos - back.end(), forward.end()
-            i = bisect.bisect_left(self._run_starts, start)
-            self._run_starts.insert(i, start)
-            self._run_ends.insert(i, end)
-        return end - start >= _LONG_RUN_MIN
+            return self._run_long[i]
+        # Both patterns match the empty string, so neither returns None.
+        window = self._text[max(0, pos - _LONG_RUN_MIN) : pos][::-1]
+        back = _RUN_BACKWARD.match(window)
+        forward = _RUN_FORWARD.match(self._text, pos)
+        assert back is not None and forward is not None
+        start, end = pos - back.end(), forward.end()
+        long = end - start >= _LONG_RUN_MIN or (
+            _wrapped_block_length(self._text, start, end) >= _LONG_RUN_MIN
+        )
+        i = bisect.bisect_left(self._run_starts, start)
+        self._run_starts.insert(i, start)
+        self._run_ends.insert(i, end)
+        self._run_long.insert(i, long)
+        return long
+
+
+# Line-wrapped base64 (MIME: 76 columns, PEM: 64) puts a line break, raw or
+# JSON-escaped, every few dozen characters, and each line start is a left
+# boundary. Without this, a base64url line that happens to begin with `sk-` and
+# 32 alnum characters reads as a key (about 1 in 50 wrapped 1 MiB images). A line
+# counts as part of a block only at exactly one of these widths, so a list of keys,
+# one per line, never forms a block.
+_WRAP_WIDTHS = (64, 76)
+_LINE_BREAKS = ("\\r\\n", "\\n", "\r\n", "\n")
+_LINE_FORWARD = re.compile(rf"{_B64}{{0,{max(_WRAP_WIDTHS) + 1}}}")
+_LINE_BACKWARD = re.compile(rf"{_B64}{{0,{max(_WRAP_WIDTHS) + 1}}}")  # on reversed text
+
+
+def _match_len(regex: re.Pattern[str], text: str, pos: int) -> int:
+    """Length of ``regex`` matched at ``pos``; for patterns that also match empty."""
+    m = regex.match(text, pos)
+    assert m is not None
+    return m.end() - pos
+
+
+def _wrapped_block_length(text: str, start: int, end: int) -> int:
+    """How long the block of full-width wrapped lines around the run ``[start, end)`` is.
+
+    0 unless the run is one line of such a block: it follows a full-width line, or
+    is a full-width line itself followed by another line. Bounded at
+    ``_LONG_RUN_MIN`` in each direction.
+    """
+    # A JSON-escaped break leaves its `n` / `r` at the head of the measured run.
+    if start > 0 and text[start - 1] == "\\" and text[start : start + 1] in ("n", "r"):
+        start += 1
+    total = end - start
+    # Backwards: full-width lines ending right before this one.
+    line_start = start
+    while total < _LONG_RUN_MIN:
+        brk = next((b for b in _LINE_BREAKS if text.startswith(b, line_start - len(b))), None)
+        if brk is None:
+            break
+        line_end = line_start - len(brk)
+        window = text[max(0, line_end - max(_WRAP_WIDTHS) - 1) : line_end][::-1]
+        width = _match_len(_LINE_BACKWARD, window, 0)
+        if width and text[line_end - width - 1 : line_end - width + 1] in ("\\n", "\\r"):
+            width -= 1  # the `n` / `r` of the escaped break before this line
+        if width not in _WRAP_WIDTHS:
+            break
+        total += width
+        line_start = line_end - width
+    # Forwards: only from a full-width line, through the following ones.
+    line_end, width = end, end - start
+    while total < _LONG_RUN_MIN and width in _WRAP_WIDTHS:
+        brk = next((b for b in _LINE_BREAKS if text.startswith(b, line_end)), None)
+        if brk is None:
+            break
+        line_start = line_end + len(brk)
+        width = _match_len(_LINE_FORWARD, text, line_start)
+        total += width
+        line_end = line_start + width
+    return total
 
 
 def _inside(starts: list[int], ends: list[int], pos: int) -> bool:
@@ -157,8 +246,11 @@ class _Pattern:
     """Every literal a match can start with; only their occurrences are tried."""
     ci: bool = False
     """Case-insensitive: ``starts`` are lower case and found in the lower-cased text."""
-    prefix_token: bool = True
-    """Apply the left boundary and the base64-region skip (false for structural formats)."""
+    boundary: Callable[[str, int], bool] | None = _left_boundary_ok
+    """Checked at a candidate before the regex runs; ``None`` for formats whose own
+    context (``-----BEGIN``, ``://``, ``authorization:``) cannot occur in base64."""
+    skip_base64: bool = True
+    """Skip a match that starts inside a data URI body or a long base64 run."""
     accept: Callable[[re.Match[str]], bool] | None = None
     """A further condition on a match; a rejected match is not redacted."""
 
@@ -183,34 +275,40 @@ _RB = r"(?![A-Za-z0-9_-])"
 _TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/)"
 # `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form.
 _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*[\\\"']*"
-# A URL userinfo part: no separator, quote, escape or JSON / markup punctuation.
-_USERINFO = r"[^\s/:@\"'\\,{}\[\]<>]"
+# A URL userinfo part: no separator, quote, escape, brace, bracket or angle bracket.
+# `"` is what keeps a match inside one JSON string; `'` is excluded for Python
+# reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
+_USERINFO = r"[^\s/:@\"'\\{}\[\]<>]"
 
 # Order is the tie-break for matches starting at the same index: the more specific
 # shape first.
 _PATTERNS: tuple[_Pattern, ...] = (
     # `-----BEGIN [<TYPE> ]PRIVATE KEY[ BLOCK]-----` to the matching END line. With
-    # no END line it stops before a `"` / `\"` (the end of the JSON string holding
-    # it) or at the end of the text, so the surrounding JSON still parses.
+    # no END line it stops before a `"` and any backslashes escaping it (the end of
+    # the JSON string holding it, at any encoding depth) or at the end of the text,
+    # so every level of the surrounding JSON still parses.
     _Pattern(
         "private_key",
         re.compile(
             r"-----BEGIN (?P<label>(?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----"
-            r'(?:[^"\\]|\\(?!")[\s\S])*?'
-            r'(?:-----END (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----|(?=\\?")|\Z)'
+            r'(?:[^"\\]|\\++(?!"))*?'
+            r'(?:-----END (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----|(?=\\*")|\Z)'
         ),
         _pem,
         ("-----BEGIN ",),
-        prefix_token=False,
+        boundary=None,
+        skip_base64=False,
     ),
     # `Authorization: Bearer <token>`: the header name is context enough for a
-    # token of 8+ characters.
+    # token of 8+ characters. No left boundary, so `Proxy-Authorization`,
+    # `X-Authorization` and `HTTP_AUTHORIZATION` are covered.
     _Pattern(
         "bearer",
         re.compile(rf"(?i:({_AUTH_HEADER}bearer(?:\s+|%20|\+))){_TOKEN}{{8,}}+"),
         _keep_prefix,
         ("authorization",),
         ci=True,
+        boundary=None,
     ),
     # `Authorization: Basic <base64 user:pass>`, only after the header name:
     # "Basic" alone is an ordinary word.
@@ -223,16 +321,18 @@ _PATTERNS: tuple[_Pattern, ...] = (
         _keep_prefix,
         ("authorization",),
         ci=True,
+        boundary=None,
     ),
     # `Bearer <token>` anywhere (also `bearer%20` / `bearer+` in URLs and forms).
     # Without the header name, prose must survive ("Use Bearer authentication"):
-    # the token needs 16+ characters and a digit.
+    # the token needs 16+ characters and a digit, on the same line.
     _Pattern(
         "bearer",
-        re.compile(rf"(?i:(bearer(?:\s+|%20|\+))){_TOKEN}{{16,}}+"),
+        re.compile(rf"(?i:(bearer(?:[ \t]+|%20|\+))){_TOKEN}{{16,}}+"),
         _keep_prefix,
         ("bearer",),
         ci=True,
+        boundary=_bearer_boundary_ok,
         accept=lambda m: any(c.isdigit() for c in m.group(0)[len(m.group(1)) :]),
     ),
     # A JWT: base64url `eyJ…` header, `.eyJ…` payload, `.signature`.
@@ -249,7 +349,8 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_USERINFO}{{1,256}}@"),
         lambda m: f"{m.group(1)}{REDACTED}@",
         ("://", ":\\/\\/"),
-        prefix_token=False,
+        boundary=None,
+        skip_base64=False,
     ),
     # Anthropic: `sk-ant-api03-…` / `sk-ant-admin01-…` / `sk-ant-oat01-…`, ~108 chars
     # of base64url after the prefix.
@@ -258,13 +359,16 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(sk-ant-)[A-Za-z0-9_-]{20,}+"),
         _keep_prefix,
         ("sk-ant-",),
+        boundary=_left_boundary_or_slash_ok,
     ),
-    # OpenAI project / admin / service-account keys: base64url body (~150 chars).
+    # OpenAI project / admin / service-account / user (`sk-None-`) keys: base64url
+    # body (~150 chars).
     _Pattern(
         "openai",
-        re.compile(r"(sk-(?:proj|admin|svcacct)-)[A-Za-z0-9_-]{20,}+"),
+        re.compile(r"(sk-(?:proj|admin|svcacct|None)-)[A-Za-z0-9_-]{20,}+"),
         _keep_prefix,
-        ("sk-proj-", "sk-admin-", "sk-svcacct-"),
+        ("sk-proj-", "sk-admin-", "sk-svcacct-", "sk-None-"),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # OpenRouter: `sk-or-v1-` + 64 hex (any base64url char accepted so no tail is left).
     _Pattern(
@@ -272,14 +376,17 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(sk-or-v1-)[A-Za-z0-9_-]{20,}+"),
         _keep_prefix,
         ("sk-or-v1-",),
+        boundary=_left_boundary_or_slash_ok,
     ),
-    # Legacy `sk-` + alnum (OpenAI user keys: 48; several other providers: 32 hex).
-    # Alnum only and 32+ so `sk-learn` and the families above never match here.
+    # Legacy `sk-` + 32+ alnum (OpenAI user keys: 48; several other providers: 32
+    # hex), then any `-`/`_` suffix so a suffixed key leaves no tail. The 32-alnum
+    # run keeps `sk-learn-<words>` identifiers out.
     _Pattern(
         "sk_legacy",
-        re.compile(r"(sk-)[A-Za-z0-9]{32,}+" + _RB),
+        re.compile(r"(sk-)[A-Za-z0-9]{32,}+[A-Za-z0-9_-]*+"),
         _keep_prefix,
         ("sk-",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # Stripe secret / restricted keys: `sk_live_` / `sk_test_` / `rk_live_` / `rk_test_` + 24-99 alnum.
     _Pattern(
@@ -287,6 +394,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"([sr]k_(?:live|test)_)[A-Za-z0-9]{20,}+" + _RB),
         _keep_prefix,
         ("sk_live_", "sk_test_", "rk_live_", "rk_test_"),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # GitHub classic tokens: `ghp_` / `gho_` / `ghu_` / `ghs_` / `ghr_` + 36 alnum.
     _Pattern(
@@ -294,13 +402,16 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(gh[pousr]_)[A-Za-z0-9]{30,}+" + _RB),
         _keep_prefix,
         ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+        boundary=_left_boundary_or_slash_ok,
     ),
-    # GitHub fine-grained PAT: `github_pat_` + 22 alnum + `_` + 59 alnum.
+    # GitHub fine-grained PAT: `github_pat_` + 22 alnum + `_` + 59 alnum (looser
+    # lengths accepted).
     _Pattern(
         "github",
-        re.compile(r"(github_pat_)[A-Za-z0-9]{22}_[A-Za-z0-9]{59}" + _RB),
+        re.compile(r"(github_pat_)[A-Za-z0-9]{20,}+_[A-Za-z0-9]{50,}+" + _RB),
         _keep_prefix,
         ("github_pat_",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # Slack: `xoxb-` / `xoxp-` / `xoxa-` / `xoxe-` / … followed by the digits every
     # Slack token starts with (keeps `xoxo-<word>` prose out).
@@ -309,6 +420,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(xox[abeoprs]-)[0-9][A-Za-z0-9_-]{9,}+"),
         _keep_prefix,
         ("xoxa-", "xoxb-", "xoxe-", "xoxo-", "xoxp-", "xoxr-", "xoxs-"),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # AWS access key id: `AKIA` (long-term) / `ASIA` (temporary) + 16 upper alnum.
     _Pattern(
@@ -330,6 +442,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(gsk_)[A-Za-z0-9]{52}" + _RB),
         _keep_prefix,
         ("gsk_",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # xAI: `xai-` + 80 alnum (`_` tolerated so no tail is left).
     _Pattern(
@@ -337,6 +450,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(xai-)[A-Za-z0-9_]{70,90}+" + _RB),
         _keep_prefix,
         ("xai-",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # Hugging Face access token: `hf_` + 34 letters (digits tolerated).
     _Pattern(
@@ -344,6 +458,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(hf_)[A-Za-z0-9]{30,40}+" + _RB),
         _keep_prefix,
         ("hf_",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # Perplexity: `pplx-` + 48 alnum.
     _Pattern(
@@ -351,6 +466,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(pplx-)[A-Za-z0-9]{32,64}+" + _RB),
         _keep_prefix,
         ("pplx-",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # Replicate: `r8_` + 37 alnum.
     _Pattern(
@@ -358,6 +474,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         re.compile(r"(r8_)[A-Za-z0-9]{32,40}+" + _RB),
         _keep_prefix,
         ("r8_",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # TraceRoot API key: `tr-<uuid>`, any case (the key check is case-insensitive).
     _Pattern(
@@ -366,6 +483,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
         _keep_prefix,
         ("tr-",),
         ci=True,
+        boundary=_left_boundary_or_slash_ok,
     ),
 )
 
@@ -419,18 +537,22 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
         for n, start in enumerate(candidates):
             if start < resume:
                 continue
-            if pattern.prefix_token and not _left_boundary_ok(text, start):
+            if pattern.boundary is not None and not pattern.boundary(text, start):
                 continue
             m = matches[n] if matches is not None else pattern.regex.match(text, start)
             if m is None:
                 continue
-            # Past this match no candidate can start a new one of this pattern
-            # without overlapping it (and a rejected match's suffixes are rejected
-            # too), so skipping keeps repeated literals linear.
-            resume = m.end()
             if pattern.accept is not None and not pattern.accept(m):
+                # Only `bearer` has a condition (a digit in the token). A later
+                # candidate inside this token whose separator is `+` has a suffix
+                # of it as token, so no digit either; one with a space or `%20`
+                # must end where this token ends. So resume at the last literal
+                # that can still end there: linear, and nothing valid is skipped.
+                resume = m.end() - min(map(len, pattern.starts))
                 continue
-            if pattern.prefix_token:
+            # No candidate inside an accepted match can start a non-overlapping one.
+            resume = m.end()
+            if pattern.skip_base64:
                 if protected is None:
                     protected = _Protected(text)
                 if protected.contains(start):

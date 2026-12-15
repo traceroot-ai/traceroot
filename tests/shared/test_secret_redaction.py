@@ -8,6 +8,7 @@ import base64
 import json
 import logging
 import random
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -114,9 +115,8 @@ def test_untouched_text_is_returned_as_is():
         "hf_" + "F" * 41,
         "r8_" + "F" * 41,
         "pplx-" + "F" * 65,
-        "github_pat_" + "F" * 22 + "_" + "F" * 60,
+        "github_pat_" + "F" * 22 + "_" + "F" * 60 + "-tail",
         "tr-00000000-fa4e-fa4e-fa4e-0000000000001",
-        "sk-" + "F" * 40 + "_tail",  # legacy shape is alnum only
         "sk_test_" + "F" * 24 + "-tail",
     ],
 )
@@ -156,6 +156,23 @@ def test_unterminated_pem_inside_double_encoded_json_keeps_both_levels_parseable
     assert inner_parsed["after"] == [1, "x"]
     assert "MIIEFAKEFAKE" not in out
     assert inner_parsed["key"].startswith("-----BEGIN RSA PRIVATE KEY-----" + REDACTED)
+
+
+def test_pem_before_an_escaped_quote_keeps_both_json_levels_parseable():
+    value = '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\\"def'  # ends: backslash, quote, def
+    outer = json.dumps({"k": json.dumps({"p": value})})
+    inner = json.loads(json.loads(redact(outer))["k"])
+    assert (
+        inner["p"]
+        == f'-----BEGIN RSA PRIVATE KEY-----{REDACTED}-----END RSA PRIVATE KEY-----\\"def'
+    )
+
+
+def test_long_run_ends_at_padding():
+    """`=` only ends a base64 run, so a key after `<run>=` is not inside the run."""
+    run = "A" * 1100
+    assert redact(f"data={run}={ANTHROPIC}") == f"data={run}=sk-ant-{REDACTED}"
+    assert redact(f'"{run}==sk-ant-x"') == f'"{run}==sk-ant-x"'  # too short to be a key
 
 
 def test_unterminated_pem_in_plain_text_runs_to_the_end():
@@ -220,6 +237,33 @@ def test_wrapped_base64_is_byte_identical(seed):
     crlf_wrapped = "\r\n".join(lines)
     for text in (raw_wrapped, crlf_wrapped, json.dumps({"pem_like": raw_wrapped})):
         assert redact(text) == text
+
+
+@pytest.mark.parametrize("line", [0, 40, -1])
+@pytest.mark.parametrize("width", [64, 76])
+def test_wrapped_base64url_line_shaped_like_a_key_is_left_alone(line, width):
+    """A wrapped line that begins `sk-` + 32 alnum is image data, wherever it sits."""
+    url = base64.urlsafe_b64encode(_blob(5, 60_000)).decode()
+    lines = [url[i : i + width] for i in range(0, len(url), width)]
+    key_shaped = ("sk-" + "FAKEfake0000" * 8)[: len(lines[line])]
+    lines[line] = key_shaped
+    for sep in ("\n", "\r\n"):
+        text = sep.join(lines)
+        assert redact(text) == text
+        assert redact(json.dumps(text)) == json.dumps(text)
+
+
+def test_wrapped_regression_seed():
+    """A 1 MiB image that a looser legacy `sk-` shape once matched inside."""
+    url = base64.urlsafe_b64encode(random.Random(1008).randbytes(1024 * 1024)).decode()
+    wrapped = "\n".join(url[i : i + 76] for i in range(0, len(url), 76))
+    assert redact(wrapped) == wrapped
+    assert redact(json.dumps(wrapped)) == json.dumps(wrapped)
+
+
+def test_keys_one_per_line_are_not_a_wrapped_block():
+    keys = "\n".join([f"ghp_{'FAKEfake0000' * 3}"] * 40)
+    assert redact(keys) == "\n".join(["ghp_" + REDACTED] * 40)
 
 
 def test_key_shape_inside_base64_regions_is_left_alone():
@@ -302,7 +346,7 @@ class _Raising:
 
 def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
     broken = secret_redaction._Pattern(
-        "broken", _Raising(), lambda m: REDACTED, ("sk-",), prefix_token=False
+        "broken", _Raising(), lambda m: REDACTED, ("sk-",), boundary=None, skip_base64=False
     )
     monkeypatch.setattr(secret_redaction, "_PATTERNS", (broken,))
     metadata = json.dumps(
@@ -354,53 +398,63 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
 
 # --- linear time ----------------------------------------------------------------------
 
-_N = 100_000
 
 # Near-misses for every pattern: repeated literals, tokens that run on without
 # completing a shape, unterminated structures.
-_ADVERSARIAL = {
-    "private_key/no_end": "-----BEGIN PRIVATE KEY-----" + "A" * _N,
-    "private_key/fake_ends": "-----BEGIN PRIVATE KEY-----" + "-----END A A A A B " * (_N // 19),
-    "private_key/repeated_begin": "-----BEGIN PRIVATE KEY-----" * (_N // 27),
-    "private_key/escapes": "-----BEGIN PRIVATE KEY-----" + "\\\\" * (_N // 2),
-    "bearer/spaces": "bearer" + " " * _N,
-    "bearer/no_digit": "Bearer " + "a" * _N,
-    "bearer/repeated": "Bearer x" * (_N // 8),
-    "bearer/plus_chain": "bearer+" * (_N // 7),
-    "bearer/dot_chain": "bearer+x." * (_N // 9),
-    "bearer/header_spaces": "Authorization: Bearer" + " " * _N,
-    "bearer/header_repeated": "authorization: " * (_N // 15),
-    "basic_auth/repeated": "Authorization: Basic " * (_N // 21),
-    "basic_auth/no_padding_end": "Authorization: Basic " + "A" * _N + "_",
-    "jwt/segments": ("eyJ" + "a" * 20 + ".") * (_N // 24),
-    "jwt/eyj_run": "eyJ" * (_N // 3),
-    "jwt/no_dot": "eyJ" + "a" * _N,
-    "url_password/separators": "://" * (_N // 3),
-    "url_password/long_user": ("://" + "a" * 300 + ":") * (_N // 304),
-    "url_password/long_password": ("://a:" + "b" * 300) * (_N // 305),
-    "url_password/escaped": ":\\/\\/" * (_N // 5),
-    "anthropic/long": "sk-ant-" + "a" * _N,
-    "anthropic/repeated": ("sk-ant-" + "a" * 20 + " ") * (_N // 28),
-    "openai/repeated": "sk-proj-" * (_N // 8),
-    "sk_legacy/long_tail": "sk-" + "a" * _N + "_",
-    "sk_legacy/dot_chain": ("sk-" + "a" * 31 + ".") * (_N // 35),
-    "stripe/long_tail": "sk_test_" + "a" * _N + "-",
-    "github/long_tail": "ghp_" + "a" * _N + "_",
-    "github/pat_repeated": "github_pat_" * (_N // 11),
-    "slack/repeated": "xoxb-1" * (_N // 6),
-    "aws/escaped_slash_chain": "\\/AKIA0000000000000000" * (_N // 22),
-    "aws/plus_chain": ("AKIA" + "0" * 16 + "+") * (_N // 21),
-    "google/repeated": "AIza" * (_N // 4),
-    "groq/repeated": "gsk_" * (_N // 4),
-    "xai/repeated": "xai-" * (_N // 4),
-    "huggingface/repeated": "hf_" * (_N // 3),
-    "perplexity/repeated": "pplx-" * (_N // 5),
-    "replicate/repeated": "r8_" * (_N // 3),
-    "traceroot/repeated": "tr-" * (_N // 3),
-    "traceroot/near_uuid": "tr-00000000-0000-0000-0000-00000000000 " * (_N // 40),
-    "base64/data_uri_headers": ";base64," * (_N // 8),
-    "base64/runs_just_short": ("a" * 1023 + " AKIA0000000000000000 ") * (_N // 1045),
-    "base64/escaped_runs": ("\\/a" * 341 + " sk-ant-" + "a" * 20 + " ") * (_N // 1060),
+_ADVERSARIAL = {  # name -> size -> text
+    "private_key/escaped_quotes": lambda n: "-----BEGIN PRIVATE KEY-----" + '\\\\\\"x' * (n // 5),
+    "bearer/digitless_then_glued": lambda n: ("Bearer " + "a" * 20 + "bearer ") * (n // 34),
+    "bearer/digitless_plus_dot_chain": lambda n: "bearer+abcdefghijklmnopq." * (n // 25),
+    "bearer/header_glued": lambda n: "X-Authorization" * (n // 15),
+    "slash/prefix_chain": lambda n: ("/ghp_" + "a" * 29) * (n // 34),
+    "slash/sk_chain": lambda n: "/sk-" * (n // 4),
+    "base64/wrapped_key_shaped_lines": lambda n: ("\n" + "sk-" + "a" * 73) * (n // 77),
+    "base64/wrapped_escaped_key_lines": lambda n: ("\\n" + "ghp_" + "a" * 72) * (n // 78),
+    "base64/padded_runs": lambda n: ("A" * 1100 + "=sk-ant-" + "a" * 20 + " ") * (n // 1130),
+    "private_key/no_end": lambda n: "-----BEGIN PRIVATE KEY-----" + "A" * n,
+    "private_key/fake_ends": lambda n: (
+        "-----BEGIN PRIVATE KEY-----" + "-----END A A A A B " * (n // 19)
+    ),
+    "private_key/repeated_begin": lambda n: "-----BEGIN PRIVATE KEY-----" * (n // 27),
+    "private_key/escapes": lambda n: "-----BEGIN PRIVATE KEY-----" + "\\\\" * (n // 2),
+    "bearer/spaces": lambda n: "bearer" + " " * n,
+    "bearer/no_digit": lambda n: "Bearer " + "a" * n,
+    "bearer/repeated": lambda n: "Bearer x" * (n // 8),
+    "bearer/plus_chain": lambda n: "bearer+" * (n // 7),
+    "bearer/dot_chain": lambda n: "bearer+x." * (n // 9),
+    "bearer/header_spaces": lambda n: "Authorization: Bearer" + " " * n,
+    "bearer/header_repeated": lambda n: "authorization: " * (n // 15),
+    "basic_auth/repeated": lambda n: "Authorization: Basic " * (n // 21),
+    "basic_auth/no_padding_end": lambda n: "Authorization: Basic " + "A" * n + "_",
+    "jwt/segments": lambda n: ("eyJ" + "a" * 20 + ".") * (n // 24),
+    "jwt/eyj_run": lambda n: "eyJ" * (n // 3),
+    "jwt/no_dot": lambda n: "eyJ" + "a" * n,
+    "url_password/separators": lambda n: "://" * (n // 3),
+    "url_password/long_user": lambda n: ("://" + "a" * 300 + ":") * (n // 304),
+    "url_password/long_password": lambda n: ("://a:" + "b" * 300) * (n // 305),
+    "url_password/escaped": lambda n: ":\\/\\/" * (n // 5),
+    "anthropic/long": lambda n: "sk-ant-" + "a" * n,
+    "anthropic/repeated": lambda n: ("sk-ant-" + "a" * 20 + " ") * (n // 28),
+    "openai/repeated": lambda n: "sk-proj-" * (n // 8),
+    "sk_legacy/long_tail": lambda n: "sk-" + "a" * n + "_",
+    "sk_legacy/dot_chain": lambda n: ("sk-" + "a" * 31 + ".") * (n // 35),
+    "stripe/long_tail": lambda n: "sk_test_" + "a" * n + "-",
+    "github/long_tail": lambda n: "ghp_" + "a" * n + "_",
+    "github/pat_repeated": lambda n: "github_pat_" * (n // 11),
+    "slack/repeated": lambda n: "xoxb-1" * (n // 6),
+    "aws/escaped_slash_chain": lambda n: "\\/AKIA0000000000000000" * (n // 22),
+    "aws/plus_chain": lambda n: ("AKIA" + "0" * 16 + "+") * (n // 21),
+    "google/repeated": lambda n: "AIza" * (n // 4),
+    "groq/repeated": lambda n: "gsk_" * (n // 4),
+    "xai/repeated": lambda n: "xai-" * (n // 4),
+    "huggingface/repeated": lambda n: "hf_" * (n // 3),
+    "perplexity/repeated": lambda n: "pplx-" * (n // 5),
+    "replicate/repeated": lambda n: "r8_" * (n // 3),
+    "traceroot/repeated": lambda n: "tr-" * (n // 3),
+    "traceroot/near_uuid": lambda n: "tr-00000000-0000-0000-0000-00000000000 " * (n // 40),
+    "base64/data_uri_headers": lambda n: ";base64," * (n // 8),
+    "base64/runs_just_short": lambda n: ("a" * 1023 + " AKIA0000000000000000 ") * (n // 1045),
+    "base64/escaped_runs": lambda n: ("\\/a" * 341 + " sk-ant-" + "a" * 20 + " ") * (n // 1060),
 }
 
 
@@ -413,17 +467,39 @@ def _best_ms(text: str, runs: int = 3) -> float:
     return best
 
 
+# Timing asserts. CI runs the suite under coverage, which slows the regex-adjacent
+# Python several-fold and makes a tight wall-clock budget flaky. So the real check
+# is the SHAPE of the cost: doubling the input may at most ~double the time (a
+# quadratic pattern quadruples it). Absolute ceilings are 5x the design budgets
+# (100 ms per 100 KB adversarial input, 500 ms per 5 MB realistic payload), only to
+# catch something grossly wrong. Measured timings are printed (run with -s).
+_ADVERSARIAL_N = 100_000
+_RATIO_LIMIT = 3.0
+_FLOOR_MS = 2.0  # below this, timer noise dominates the ratio
+
+
+def _scaling(build) -> tuple[float, float]:
+    small = _best_ms(build(_ADVERSARIAL_N))
+    large = _best_ms(build(2 * _ADVERSARIAL_N))
+    return small, large / max(small, _FLOOR_MS)
+
+
 def test_adversarial_inputs_are_linear():
-    timings = {name: _best_ms(text) for name, text in _ADVERSARIAL.items()}
-    worst = max(timings, key=timings.__getitem__)
-    print(f"\nadversarial 100 KB: worst {worst} {timings[worst]:.1f} ms")
-    for name, ms in sorted(timings.items(), key=lambda kv: -kv[1])[:5]:
-        print(f"  {name:32s} {ms:6.1f} ms")
-    slow = {name: round(ms, 1) for name, ms in timings.items() if ms >= 100}
+    results = {name: _scaling(build) for name, build in _ADVERSARIAL.items()}
+    print(f"\nadversarial 100 KB, slowest 5 (ms, time(2N)/time(N)); tracing={_tracing()}")
+    for name, (ms, ratio) in sorted(results.items(), key=lambda kv: -kv[1][0])[:5]:
+        print(f"  {name:36s} {ms:6.1f} ms  x{ratio:.2f}")
+    superlinear = {k: round(r, 2) for k, (_, r) in results.items() if r >= _RATIO_LIMIT}
+    assert not superlinear
+    slow = {k: round(ms, 1) for k, (ms, _) in results.items() if ms >= 5 * 100}
     assert not slow
 
 
-def _realistic_payload() -> str:
+def _tracing() -> bool:
+    return sys.gettrace() is not None or "coverage" in sys.modules
+
+
+def _realistic_payload(turns: int = 1200) -> str:
     """~5 MB of LLM span input: chat turns, tool output, two images, a few secrets."""
     rnd = random.Random(11)
     words = [
@@ -450,7 +526,7 @@ def _realistic_payload() -> str:
     ]
     image = base64.b64encode(_blob(21)).decode()
     messages = []
-    for i in range(1200):
+    for i in range(turns):
         text = " ".join(rnd.choice(words) for _ in range(400))
         if i % 100 == 0:
             text += f" export ANTHROPIC_API_KEY={ANTHROPIC}"
@@ -482,5 +558,11 @@ def test_realistic_5mb_payload_within_budget():
     assert ANTHROPIC not in out
     assert _shape(json.loads(out)) == _shape(json.loads(payload))
     ms = _best_ms(payload)
-    print(f"\nrealistic {len(payload) / 1e6:.1f} MB payload: {ms:.1f} ms")
-    assert ms < 500
+    half_ms = _best_ms(_realistic_payload(600))
+    ratio = ms / max(half_ms, _FLOOR_MS)
+    print(
+        f"\nrealistic {len(payload) / 1e6:.1f} MB payload: {ms:.1f} ms "
+        f"(half the turns: {half_ms:.1f} ms, x{ratio:.2f}); tracing={_tracing()}"
+    )
+    assert ratio < _RATIO_LIMIT
+    assert ms < 5 * 500
