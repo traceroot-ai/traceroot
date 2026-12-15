@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma, type Prisma } from "@traceroot/core";
 import { generateApiKey, getKeyPrefix, hashApiKey } from "@/lib/api-keys";
 import { readLimitedJson } from "@/lib/eval/body";
+import { parseScope } from "@/lib/api-key-scope";
 import { publicError, requireApiKeyProject } from "@/lib/public-auth";
 
 /**
@@ -62,9 +63,9 @@ function serializeKey(key: Prisma.AccessKeyGetPayload<{ select: typeof keyMetada
     name: key.name,
     hint: key.keyHint,
     project_id: key.projectId,
-    // Now honest: the value is stored and enforced, so reporting it describes a
-    // real restriction rather than advertising one that does not exist.
-    scope: key.scope,
+    // Narrowed the way enforcement narrows it, so an unrecognised stored value
+    // is reported as the `ingest` it is enforced as, not echoed back verbatim.
+    scope: parseScope(key.scope),
     expires_at: key.expireTime ? key.expireTime.toISOString() : null,
     last_used_at: key.lastUseTime ? key.lastUseTime.toISOString() : null,
     created_at: key.createTime.toISOString(),

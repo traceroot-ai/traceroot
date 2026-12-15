@@ -215,3 +215,153 @@ it("shows each key's access level as a badge", async () => {
     "Admin",
   ]);
 });
+
+const keyRow = (id: string, scope: "read" | "ingest" | "admin", keyHint: string) => ({
+  id,
+  name: id,
+  scope,
+  key_hint: keyHint,
+  create_time: "2026-01-01T00:00:00Z",
+  last_use_time: null,
+  expire_time: null,
+});
+
+function envBlock() {
+  return screen.getByText(/^TRACEROOT_API_KEY=/).textContent;
+}
+
+async function createKey(scope: "read" | "ingest") {
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  const dialog = within(screen.getByRole("dialog"));
+  if (scope === "read") fireEvent.click(dialog.getByRole("radio", { name: /^Read only/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
+}
+
+function renderWithoutRetries() {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        })
+      }
+    >
+      <AccessKeysTab projectId="p" />
+    </QueryClientProvider>,
+  );
+}
+
+it("puts the newest key that can send telemetry in .env, never a read-only one", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({
+    access_keys: [
+      keyRow("newest-read", "read", "tr-rrrr0000rrrr"),
+      keyRow("older-ingest", "ingest", "tr-iiii1111iiii"),
+    ],
+  });
+  renderTab();
+  await screen.findByText("newest-read");
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
+});
+
+it("falls back to the placeholder when every key is read-only", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({
+    access_keys: [keyRow("only-read", "read", "tr-rrrr0000rrrr")],
+  });
+  renderTab();
+  await screen.findByText("only-read");
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-..."');
+});
+
+it("shows a fresh read-only key outside the .env block, labelled read-only", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({
+    access_keys: [keyRow("older-ingest", "ingest", "tr-iiii1111iiii")],
+  });
+  vi.mocked(createAccessKey).mockResolvedValue({
+    data: { ...keyRow("fresh", "read", "tr-fres"), key: "tr-fresh-read-secret" },
+  });
+  renderWithoutRetries();
+  await screen.findByText("older-ingest");
+  await createKey("read");
+
+  expect(await screen.findByText("tr-fresh-read-secret")).toBeTruthy();
+  expect(
+    screen.getByText("Read-only key: use it for reading project data; it can't send telemetry."),
+  ).toBeTruthy();
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
+});
+
+it("puts a fresh ingest key in .env without the read-only note", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
+  vi.mocked(createAccessKey).mockResolvedValue({
+    data: { ...keyRow("fresh", "ingest", "tr-fres"), key: "tr-fresh-ingest-secret" },
+  });
+  renderWithoutRetries();
+  await screen.findByText(/No API keys yet/);
+  await createKey("ingest");
+
+  expect(await screen.findByText("tr-fresh-ingest-secret")).toBeTruthy();
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-fresh-ingest-secret"');
+  expect(screen.queryByText(/Read-only key:/)).toBeNull();
+});
+
+it.each([
+  ["reports ingest", "ingest"],
+  ["reports no scope", undefined],
+])(
+  "revokes and hides the key when a read-only request comes back wider (server %s)",
+  async (_label, returnedScope) => {
+    vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
+    vi.mocked(createAccessKey).mockResolvedValue({
+      data: {
+        ...keyRow("wider", "ingest", "tr-wide"),
+        scope: returnedScope as "ingest",
+        key: "tr-wider-secret",
+      },
+    });
+    vi.mocked(deleteAccessKey).mockResolvedValue(undefined);
+    renderWithoutRetries();
+    await screen.findByText(/No API keys yet/);
+    await createKey("read");
+
+    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The server could not create a read-only key; nothing was created. Try again after the update finishes.",
+    );
+    expect(deleteAccessKey).toHaveBeenCalledWith("p", "wider");
+    expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
+    expect(screen.queryByText(/New API key created/)).toBeNull();
+  },
+);
+
+it("says so when the wider key could not be revoked, still without showing it", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
+  vi.mocked(createAccessKey).mockResolvedValue({
+    data: { ...keyRow("wider", "ingest", "tr-wide"), key: "tr-wider-secret" },
+  });
+  vi.mocked(deleteAccessKey).mockRejectedValue(new Error("network"));
+  renderWithoutRetries();
+  await screen.findByText(/No API keys yet/);
+  await createKey("read");
+
+  const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+  expect(alert.textContent).toMatch(/could not be removed\. Delete it from the list below/);
+  expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
+});
+
+it("accepts an ingest key from a server that reports no scope", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
+  vi.mocked(createAccessKey).mockResolvedValue({
+    data: {
+      ...keyRow("old", "ingest", "tr-old"),
+      scope: undefined as unknown as "ingest",
+      key: "tr-old-server-secret",
+    },
+  });
+  renderWithoutRetries();
+  await screen.findByText(/No API keys yet/);
+  await createKey("ingest");
+
+  expect(await screen.findByText("tr-old-server-secret")).toBeTruthy();
+  expect(deleteAccessKey).not.toHaveBeenCalled();
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-old-server-secret"');
+});

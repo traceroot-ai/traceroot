@@ -52,6 +52,24 @@ const SCOPE_BADGE_LABEL: Record<AccessKeyScope, string> = {
   admin: "Admin",
 };
 
+/**
+ * A read-only key was asked for but the server minted something wider. An older
+ * dashboard route drops the `scope` field it does not know and mints its
+ * default, `ingest`, so the client checks what it got rather than trusting the
+ * request. The key is revoked and never shown.
+ */
+class ReadOnlyKeyNotCreatedError extends Error {}
+
+const READ_ONLY_NOT_CREATED_MESSAGE =
+  "The server could not create a read-only key; nothing was created. Try again after the update finishes.";
+const READ_ONLY_NOT_REVOKED_MESSAGE =
+  "The server created a key that is not read-only and it could not be removed. Delete it from the list below, then try again after the update finishes.";
+
+/** Whether a key can send telemetry, i.e. belongs in the SDK's `.env`. */
+function canIngest(scope: AccessKeyScope | undefined): boolean {
+  return scope !== "read";
+}
+
 function formatKeyHint(keyHint: string): string {
   if (keyHint.startsWith("tr-")) {
     const rest = keyHint.slice(3);
@@ -70,7 +88,11 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyScope, setNewKeyScope] = useState<MintableAccessKeyScope>("ingest");
-  const [newKeyData, setNewKeyData] = useState<{ key: string; keyHint: string } | null>(null);
+  const [newKeyData, setNewKeyData] = useState<{
+    key: string;
+    keyHint: string;
+    scope: AccessKeyScope;
+  } | null>(null);
   const [editingKey, setEditingKey] = useState<{ id: string; name: string } | null>(null);
   const [keyToDelete, setKeyToDelete] = useState<AccessKey | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
@@ -81,11 +103,29 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const createMutation = useMutation({
-    mutationFn: ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) =>
-      createAccessKey(projectId, name || undefined, scope),
-    onSuccess: (response) => {
+    mutationFn: async ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) => {
+      const response = await createAccessKey(projectId, name || undefined, scope);
+      // Only a read request needs checking: an older server that ignores
+      // `scope` mints `ingest`, which is what an ingest request asked for.
+      if (scope === "read" && response.data.scope !== "read") {
+        try {
+          await deleteAccessKey(projectId, response.data.id);
+        } catch {
+          throw new ReadOnlyKeyNotCreatedError(READ_ONLY_NOT_REVOKED_MESSAGE);
+        } finally {
+          queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
+        }
+        throw new ReadOnlyKeyNotCreatedError(READ_ONLY_NOT_CREATED_MESSAGE);
+      }
+      return response;
+    },
+    onSuccess: (response, { scope }) => {
       queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
-      setNewKeyData({ key: response.data.key, keyHint: response.data.key_hint });
+      setNewKeyData({
+        key: response.data.key,
+        keyHint: response.data.key_hint,
+        scope: response.data.scope ?? scope,
+      });
       setNewKeyName("");
       setNewKeyScope("ingest");
       setShowCreateDialog(false);
@@ -126,11 +166,16 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const accessKeys = data?.access_keys || [];
 
-  const envBlockContent = newKeyData
-    ? `TRACEROOT_API_KEY="${newKeyData.key}"`
-    : accessKeys.length > 0
-      ? `TRACEROOT_API_KEY="${formatKeyHint(accessKeys[0].key_hint)}"`
-      : `TRACEROOT_API_KEY="tr-..."`;
+  // The `.env` block configures the SDK, which sends telemetry, so it only ever
+  // shows a key that can: a fresh ingest key, else the newest one in the list.
+  // The list is newest first. A read-only key is never offered here.
+  const newestIngestKey = accessKeys.find((k) => canIngest(k.scope));
+  const envBlockContent =
+    newKeyData && canIngest(newKeyData.scope)
+      ? `TRACEROOT_API_KEY="${newKeyData.key}"`
+      : newestIngestKey
+        ? `TRACEROOT_API_KEY="${formatKeyHint(newestIngestKey.key_hint)}"`
+        : `TRACEROOT_API_KEY="tr-..."`;
 
   if (error instanceof ImpersonationError) {
     return (
@@ -178,6 +223,11 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
             <p className="mb-2 text-xs font-medium text-success">
               New API key created! Copy it now - you won&apos;t see it again.
             </p>
+            {!canIngest(newKeyData.scope) && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                Read-only key: use it for reading project data; it can&apos;t send telemetry.
+              </p>
+            )}
             <div className="mb-2 flex items-center gap-2">
               <code className="flex-1 border bg-white px-2 py-1.5 font-mono text-xs dark:bg-black">
                 {newKeyData.key}
@@ -237,7 +287,8 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               ))}
             </div>
           </fieldset>
-          {createMutation.error instanceof ImpersonationError && (
+          {(createMutation.error instanceof ImpersonationError ||
+            createMutation.error instanceof ReadOnlyKeyNotCreatedError) && (
             <p role="alert" className="text-sm text-destructive">
               {createMutation.error.message}
             </p>

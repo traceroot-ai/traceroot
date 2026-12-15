@@ -30,7 +30,8 @@ import { READ_ONLY_KEY_MESSAGE, resolveApiKeyProject, type ApiKeyScope } from "@
  *
  * Keys issued before scoping were backfilled to `admin`, so narrowing a route
  * would not disturb them. It is *new* keys that would break: every key minted
- * today is `ingest` (see the mint in `api/projects/[projectId]/api-keys`). And
+ * today is `ingest` or `read` (see the mint in `api/projects/[projectId]/api-keys`),
+ * and a `read` key is already stopped by the method floor above. And
  * the eval SDK authors datasets with that same credential by design — a
  * non-local `evaluate()` publishes its local dataset as part of running the
  * eval, which is a `POST /datasets` and a `POST /datasets/[datasetId]/versions`

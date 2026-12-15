@@ -139,6 +139,25 @@ describe("GET /api/public/api-keys", () => {
     expect(JSON.stringify(body)).not.toContain("secretHash");
     expect(body.keys[0].key).toBeUndefined();
   });
+
+  it("reports each key's scope the way enforcement reads it", async () => {
+    findManyMock.mockResolvedValue([
+      keyRow({ id: "k-read", scope: "read" }),
+      keyRow({ id: "k-ingest", scope: "ingest" }),
+      keyRow({ id: "k-admin", scope: "admin" }),
+      keyRow({ id: "k-junk", scope: "READ" }),
+      keyRow({ id: "k-null", scope: null }),
+    ]);
+    const body = await (await GET(request())).json();
+
+    expect(body.keys.map((k: { id: string; scope: string }) => [k.id, k.scope])).toEqual([
+      ["k-read", "read"],
+      ["k-ingest", "ingest"],
+      ["k-admin", "admin"],
+      ["k-junk", "ingest"],
+      ["k-null", "ingest"],
+    ]);
+  });
 });
 
 describe("POST /api/public/api-keys", () => {
