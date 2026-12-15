@@ -255,4 +255,9 @@ ${renderEmailHeaderRow(header, logo)}
  * chose on 30 November 2026, knowing it is 2.4:1. Written out, not read from
  * email-card.ts, which imports this module.
  */
-export const EMAIL_BUTTON = { background: "#14B8B0", label: "#FFFBF5" } as const;
+export const EMAIL_BUTTON = {
+  background: "#14B8B0",
+  label: "#FFFBF5",
+  // Match the homepage CTA. Each layout keeps its own line height for vertical centering.
+  typography: `font-family:${MONO};font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase`,
+} as const;

@@ -107,6 +107,16 @@ describe("renderEmailCard", () => {
     expect(html.indexOf(".hdr-txt")).toBeLessThan(html.indexOf("</head>"));
   });
 
+  it("styles the CTA like the homepage and uses the monospace override in Outlook", () => {
+    const button = renderEmailCard(params).match(/<a [^>]+>/)?.[0];
+    expect(button).toContain("font-family:'Geist Mono',");
+    expect(button).toContain("monospace;");
+    expect(button).toContain(
+      "font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase",
+    );
+    expect(button).toContain('class="mono"');
+  });
+
   it("stays readable when a mail client darkens it", () => {
     const html = renderEmailCard(params);
 

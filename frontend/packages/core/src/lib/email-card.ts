@@ -172,7 +172,7 @@ ${bodyHtml}
           <table cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td bgcolor="${EMAIL_BUTTON.background}" style="background-color: ${EMAIL_BUTTON.background}; border: 1px solid ${EMAIL_BUTTON.background}; border-radius: 6px;">
-                <a href="${buttonUrl}" style="display: inline-block; padding: 11px 20px; color: ${EMAIL_BUTTON.label}; text-decoration: none; font-weight: 500; font-size: 14px; border-radius: 6px;">
+                <a href="${buttonUrl}" style="display: inline-block; padding: 11px 20px; color: ${EMAIL_BUTTON.label}; text-decoration: none; line-height: 22px; ${EMAIL_BUTTON.typography}; border-radius: 6px;" class="mono">
                   ${buttonLabel}
                 </a>
               </td>
