@@ -20,11 +20,17 @@ function execResult(stdout: string, exitCode = 0, stderr = "") {
   return { stdout, stderr, exitCode };
 }
 
+function newMachine() {
+  const machine = { name: "smol-newer", exec: vi.fn(), writeFile: vi.fn(), delete: vi.fn() };
+  machine.exec.mockResolvedValue(execResult(""));
+  return machine;
+}
+
 describe("SmolExecutor", () => {
   let executor: SmolExecutor;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(Machine.create).mockResolvedValue(mockMachine as never);
     mockMachine.exec.mockResolvedValue(execResult(""));
     executor = new SmolExecutor();
@@ -122,6 +128,65 @@ describe("SmolExecutor", () => {
     await expect(
       executor.cloneRepo("https://github.com/foo/bar.git", "/workspace/repos/bar"),
     ).rejects.toThrow("fatal: repository not found");
+  });
+
+  it("deletes a machine that arrives after destroy() and fails init()", async () => {
+    let finishCreate: (machine: typeof mockMachine) => void = () => {};
+    vi.mocked(Machine.create).mockImplementationOnce(
+      () => new Promise((resolve) => (finishCreate = resolve)) as never,
+    );
+
+    const initializing = executor.init();
+    await vi.waitFor(() => expect(Machine.create).toHaveBeenCalled());
+    await executor.destroy();
+    finishCreate(mockMachine);
+
+    await expect(initializing).rejects.toThrow("destroyed during init()");
+    expect(mockMachine.delete).toHaveBeenCalledTimes(1);
+    expect(mockMachine.exec).not.toHaveBeenCalled();
+    expect(executor.isReady()).toBe(false);
+  });
+
+  it("names a machine that arrives after destroy() and cannot be deleted", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      let finishCreate: (machine: typeof mockMachine) => void = () => {};
+      vi.mocked(Machine.create).mockImplementationOnce(
+        () => new Promise((resolve) => (finishCreate = resolve)) as never,
+      );
+      mockMachine.delete.mockRejectedValueOnce(new Error("network error"));
+
+      const initializing = executor.init();
+      await vi.waitFor(() => expect(Machine.create).toHaveBeenCalled());
+      await executor.destroy();
+      finishCreate(mockMachine);
+
+      await expect(initializing).rejects.toThrow("destroyed during init()");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("smol-test");
+      expect(warn.mock.calls[0][0]).toContain("network error");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the machine a newer init() created while the old one was being deleted", async () => {
+    await executor.init();
+    let finishDelete: () => void = () => {};
+    mockMachine.delete.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    const newer = newMachine();
+    vi.mocked(Machine.create).mockResolvedValueOnce(newer as never);
+
+    const destroying = executor.destroy();
+    await executor.init();
+    finishDelete();
+    await destroying;
+
+    expect(executor.isReady()).toBe(true);
+    await executor.exec("ls");
+    expect(newer.exec).toHaveBeenLastCalledWith(["sh", "-c", "ls"], expect.anything());
   });
 
   it("deletes the machine once, even when the delete fails", async () => {
