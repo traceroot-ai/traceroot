@@ -265,11 +265,6 @@ def _placeholder_names(query: str) -> set[str]:
 # The tenant the database enforces
 # ---------------------------------------------------------------------------
 
-#: Between the project and the random suffix of a query id. The row policies
-#: strip exactly ``len(":") + 36`` characters from the end, so the project is
-#: never split on this and may contain it.
-QUERY_ID_SEPARATOR = ":"
-
 
 def tenant_query_id(project_id: str) -> str:
     """The query id that lets a statement read *project_id*'s rows, and no others.
@@ -282,7 +277,7 @@ def tenant_query_id(project_id: str) -> str:
     The ``sql_gateway_tenant_scope`` row policies in
     ``bootstrap/sql_gateway_users.sql`` parse this format: change both together.
     """
-    return f"{project_id}{QUERY_ID_SEPARATOR}{uuid.uuid4()}"
+    return f"{project_id}:{uuid.uuid4()}"
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +391,7 @@ class SqlQueryService:
         violates the read-only contract, and ``SqlExecutionError`` if the
         database refuses or fails it.
         """
-        if not isinstance(project_id, str) or not project_id:
+        if not project_id:
             # Authentication always yields a project, so this is a defect upstream.
             # Refused here rather than sent: the policies would read nothing for an
             # empty tenant, and an empty answer would look like a quiet project.
