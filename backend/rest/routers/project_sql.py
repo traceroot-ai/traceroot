@@ -27,9 +27,12 @@ router = APIRouter(
 class InternalSqlResponse(SqlResponse):
     """Internal SQL response that also reports excluded offline-evaluation traces."""
 
-    evaluation_trace_count: int = Field(
-        default=0,
-        description="Distinct offline-evaluation traces in the query window excluded from SQL views.",
+    evaluation_trace_count: int | None = Field(
+        default=None,
+        description=(
+            "Distinct offline-evaluation traces from the SQL start onward excluded from "
+            "SQL views, or null when unbounded or unavailable."
+        ),
     )
 
 
@@ -44,7 +47,7 @@ async def run_sql(project_id: str, access: ProjectAccess, body: SqlRequest) -> I
     )
     return InternalSqlResponse(
         **response.model_dump(),
-        evaluation_trace_count=eval_count or 0,
+        evaluation_trace_count=eval_count,
     )
 
 

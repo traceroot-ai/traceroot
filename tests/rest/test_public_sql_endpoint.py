@@ -664,7 +664,8 @@ class FloorRecordingService:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
-        self.eval_count: int = 0
+        self.eval_count: int | None = 0
+        self.eval_error: Exception | None = None
         self.eval_calls: list[dict[str, Any]] = []
 
     def run(self, query, project_id, **kwargs):
@@ -673,6 +674,8 @@ class FloorRecordingService:
 
     def count_evaluation_traces(self, project_id, **kwargs):
         self.eval_calls.append({"project_id": project_id, **kwargs})
+        if self.eval_error is not None:
+            raise self.eval_error
         return self.eval_count
 
 
@@ -848,3 +851,27 @@ class TestStartAfterFloor:
         )
         assert public_resp.status_code == 200
         assert "evaluation_trace_count" not in public_resp.json()
+
+    def test_internal_route_degrades_eval_count_to_null_on_failure_and_skips_when_unbounded(
+        self, floor_recorder: FloorRecordingService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        floor_recorder.eval_error = RuntimeError("eval count failed")
+        failed_resp = TestClient(app).post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", "start_after": "2026-03-01T00:00:00Z"},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert failed_resp.status_code == 200
+        assert failed_resp.json()["evaluation_trace_count"] is None
+
+        floor_recorder.eval_error = None
+        floor_recorder.eval_calls.clear()
+        unbounded_resp = TestClient(app).post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans"},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert unbounded_resp.status_code == 200
+        assert unbounded_resp.json()["evaluation_trace_count"] is None
+        assert not floor_recorder.eval_calls

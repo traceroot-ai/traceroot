@@ -8,7 +8,7 @@ caller.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
@@ -669,30 +669,28 @@ class TestRetentionFloor:
 
 
 class TestCountEvaluationTraces:
-    def test_counts_union_of_traces_and_spans_without_floor(self) -> None:
+    def test_returns_none_without_retention_floor(self) -> None:
         client = FakeClient(rows=[[7]])
-        count = _service(client).count_evaluation_traces(PID)
-        assert count == 7
-        sql = client.last["query"]
-        params = client.last["parameters"]
-        assert "FROM traces" in sql
-        assert "FROM spans" in sql
-        assert "UNION DISTINCT" in sql
-        assert "is_evaluation = 1" in sql
-        assert params == {"project_id": PID}
+        service = SqlQueryService(client, eval_client=client)
+        assert service.count_evaluation_traces(PID, retention_floor=None) is None
+        assert not client.calls
 
-    def test_applies_retention_floor_to_both_halves(self) -> None:
+    def test_intersects_windowed_customer_rows_with_unbounded_eval_ids_and_utc_floor(self) -> None:
         floor = datetime(2026, 12, 1, 0, 0, 0)
         client = FakeClient(rows=[[3]])
-        count = _service(client).count_evaluation_traces(PID, retention_floor=floor)
+        service = SqlQueryService(client, eval_client=client)
+        count = service.count_evaluation_traces(PID, retention_floor=floor)
         assert count == 3
         sql = client.last["query"]
         params = client.last["parameters"]
-        assert "trace_start_time >= {start_after:DateTime64(3)}" in sql
-        assert "span_start_time >= {start_after:DateTime64(3)}" in sql
-        assert params == {"project_id": PID, "start_after": floor}
+        assert "WHERE trace_id IN (" in sql
+        assert "source = 'user'" in sql
+        assert "trace_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
+        assert "span_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
+        assert params == {"project_id": PID, "start_after": floor.replace(tzinfo=UTC)}
 
     def test_clickhouse_error_raises_sql_execution_error(self) -> None:
         client = FakeClient(raises=ClickHouseError("Code: 159. Timeout"))
+        service = SqlQueryService(client, eval_client=client)
         with pytest.raises(SqlExecutionError):
-            _service(client).count_evaluation_traces(PID)
+            service.count_evaluation_traces(PID, retention_floor=datetime(2026, 12, 1))

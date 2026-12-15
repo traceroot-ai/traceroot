@@ -264,11 +264,17 @@ async def _execute_sql_with_service(
                 max_rows=body.max_rows,
                 retention_floor=retention_floor,
             )
-            eval_count = (
-                service.count_evaluation_traces(project_id, retention_floor=retention_floor)
-                if include_evaluation_count
-                else None
-            )
+            eval_count: int | None = None
+            if include_evaluation_count and retention_floor is not None:
+                try:
+                    eval_count = service.count_evaluation_traces(
+                        project_id, retention_floor=retention_floor
+                    )
+                except Exception:
+                    logger.warning(
+                        "evaluation trace count failed; returning SQL result without count",
+                        exc_info=True,
+                    )
             return res, eval_count
 
         # Offloaded to a worker thread. The ClickHouse driver is synchronous, and a

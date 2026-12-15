@@ -167,8 +167,11 @@ export function formatSqlResult(data: unknown): string {
   ];
   if (typeof body.evaluation_trace_count === "number" && body.evaluation_trace_count > 0) {
     const noun = body.evaluation_trace_count === 1 ? "trace" : "traces";
-    lines.push(
-      `note: ${body.evaluation_trace_count} evaluation ${noun} in this window are excluded from SQL views (call list_traces with include_evaluations=true to inspect them).`,
+    const verb = body.evaluation_trace_count === 1 ? "is" : "are";
+    lines.splice(
+      1,
+      0,
+      `note: ${body.evaluation_trace_count} evaluation ${noun} from the SQL start onward ${verb} excluded from SQL views (call list_traces with include_evaluations=true to inspect them).`,
     );
   }
   const out = truncateHead(lines.join("\n"), { maxBytes: TRACE_TEXT_BYTES });

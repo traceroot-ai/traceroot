@@ -37,7 +37,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
@@ -310,8 +310,10 @@ class SqlQueryService:
         client: ClickHouseClient | None = None,
         *,
         max_rows_ceiling: int | None = None,
+        eval_client: ClickHouseClient | None = None,
     ) -> None:
         self._client = client
+        self._eval_client = eval_client
         # One below the server's row cap, because the sentinel row is fetched on
         # top of the ceiling. At the cap itself the sentinel trips Code 396 and a
         # large query fails instead of coming back truncated.
@@ -417,36 +419,59 @@ class SqlQueryService:
             elapsed_ms=elapsed_ms,
         )
 
+    def _resolve_eval_client(self) -> ClickHouseClient:
+        if self._eval_client is not None:
+            return self._eval_client
+        # The SQL gateway's readonly account only has SELECT on public_* views,
+        # not on the physical traces/spans tables; evaluation-trace counting uses
+        # the standard read client.
+        from db.clickhouse.client import get_clickhouse_client
+
+        self._eval_client = get_clickhouse_client()
+        return self._eval_client
+
     def count_evaluation_traces(
         self,
         project_id: str,
         *,
         retention_floor: datetime | None = None,
-    ) -> int:
-        """Count distinct offline-evaluation traces visible from ``retention_floor`` on.
+    ) -> int | None:
+        """Count distinct customer offline-evaluation traces active from ``retention_floor`` on.
 
-        Mirrors ``VIEW_EVALUATION_EXCLUSION`` by taking the union of ``traces``
-        and ``spans`` rows flagged ``is_evaluation = 1``, so an evaluation trace
-        whose ``traces`` row was later overwritten or merged away is still counted.
+        Returns ``None`` when ``retention_floor`` is ``None`` so an unbounded
+        enterprise call never scans full project history. Otherwise intersects
+        traces that have customer rows at or after ``retention_floor`` (bound
+        as UTC) with the unbounded evaluation-ID set matching
+        ``VIEW_EVALUATION_EXCLUSION``.
         """
-        params: dict[str, Any] = {"project_id": project_id}
-        traces_bound = ""
-        spans_bound = ""
-        if retention_floor is not None:
-            params["start_after"] = retention_floor
-            traces_bound = " AND trace_start_time >= {start_after:DateTime64(3)}"
-            spans_bound = " AND span_start_time >= {start_after:DateTime64(3)}"
+        if retention_floor is None:
+            return None
 
+        from rest.services.trace_reader import customer_traffic_only
+
+        source_guard = customer_traffic_only()
+        utc_floor = (
+            retention_floor.replace(tzinfo=UTC)
+            if retention_floor.tzinfo is None
+            else retention_floor.astimezone(UTC)
+        )
+        params: dict[str, Any] = {"project_id": project_id, "start_after": utc_floor}
         query = (
-            "SELECT count() FROM ("
+            "SELECT uniqExact(trace_id) FROM ("
             "SELECT trace_id FROM traces "
-            f"WHERE project_id = {{project_id:String}} AND is_evaluation = 1{traces_bound}"
+            f"WHERE project_id = {{project_id:String}} AND {source_guard}"
+            " AND trace_start_time >= {start_after:DateTime64(3, 'UTC')}"
             " UNION DISTINCT "
             "SELECT trace_id FROM spans "
-            f"WHERE project_id = {{project_id:String}} AND is_evaluation = 1{spans_bound}"
+            f"WHERE project_id = {{project_id:String}} AND {source_guard}"
+            " AND span_start_time >= {start_after:DateTime64(3, 'UTC')}"
+            ") WHERE trace_id IN ("
+            "SELECT trace_id FROM traces WHERE project_id = {project_id:String} AND is_evaluation = 1"
+            " UNION DISTINCT "
+            "SELECT trace_id FROM spans WHERE project_id = {project_id:String} AND is_evaluation = 1"
             ")"
         )
-        client = self._resolve_client()
+        client = self._resolve_eval_client()
         try:
             result = client.query(query, parameters=params)
         except ClickHouseError as exc:
