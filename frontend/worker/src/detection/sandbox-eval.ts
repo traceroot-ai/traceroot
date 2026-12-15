@@ -167,11 +167,64 @@ export function truncateSafeUtf16(text: string, maxChars: number): string {
  * Neutralize opening and closing `<tag>` forms (any case, optional inner
  * whitespace) so untrusted trace text cannot close or spoof its own fence.
  */
+const ASCII_UPPER_RE = /[A-Z]/g;
+const IDENT_CHAR_RE = /[a-zA-Z0-9_]/;
+const WHITESPACE_CHAR_RE = /\s/;
+
+/**
+ * Neutralize opening and closing `<tag>` forms (any case, optional inner
+ * whitespace and optional `/`) so untrusted trace text cannot close or spoof
+ * its own fence. Uses a linear single-pass index scan so pathological runs of
+ * `<` or whitespace cannot trigger regex backtracking.
+ */
 function escapeDelimiterTag(text: string, tag: string): string {
   const tagLower = tag.toLowerCase();
-  return text.replace(/<\s*(?:\/\s*)?([a-zA-Z0-9_]+)/g, (match, name: string) =>
-    name.toLowerCase() === tagLower ? `&lt;${match.slice(1)}` : match,
-  );
+  const tagLen = tagLower.length;
+  // ASCII-only lowercasing preserves 1:1 UTF-16 indices (unlike locale/full
+  // Unicode lowercasing of characters such as U+0130).
+  const asciiLower = text.replace(ASCII_UPPER_RE, (ch) => ch.toLowerCase());
+
+  let searchFrom = 0;
+  let floor = 0;
+  let out = "";
+  let lastCopied = 0;
+
+  while (true) {
+    const tagIdx = asciiLower.indexOf(tagLower, searchFrom);
+    if (tagIdx === -1) break;
+    const tagEnd = tagIdx + tagLen;
+    searchFrom = tagEnd;
+
+    const afterChar = text[tagEnd];
+    if (afterChar !== undefined && IDENT_CHAR_RE.test(afterChar)) {
+      floor = tagEnd;
+      continue;
+    }
+
+    let cursor = tagIdx - 1;
+    let sawSlash = false;
+    while (cursor >= floor) {
+      const ch = text[cursor];
+      if (WHITESPACE_CHAR_RE.test(ch)) {
+        cursor -= 1;
+      } else if (ch === "/" && !sawSlash) {
+        sawSlash = true;
+        cursor -= 1;
+      } else {
+        break;
+      }
+    }
+
+    if (cursor >= floor && text[cursor] === "<") {
+      out += `${text.slice(lastCopied, cursor)}&lt;`;
+      lastCopied = cursor + 1;
+      floor = Math.max(lastCopied, tagEnd);
+    } else {
+      floor = tagEnd;
+    }
+  }
+
+  return lastCopied === 0 ? text : `${out}${text.slice(lastCopied)}`;
 }
 
 export interface JudgePrompt {
