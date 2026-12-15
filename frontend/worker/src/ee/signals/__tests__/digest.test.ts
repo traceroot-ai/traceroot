@@ -39,11 +39,15 @@ vi.mock("@traceroot/core", () => ({
 }));
 
 import {
+  SIGNAL_DIGEST_BACKOFF_BASE_MS,
+  SIGNAL_DIGEST_MAX_RETRIES,
   enqueueSignalDigest,
   flushSignalDigest,
   loadDigestInput,
+  nextRetryDelayMs,
   planSignalDigest,
   recordDigest,
+  resetSignalDigestRetryStateForTests,
   sweepSignalDigests,
   type PendingSignal,
 } from "../digest.js";
@@ -71,6 +75,7 @@ const plan = (signals: PendingSignal[]) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetSignalDigestRetryStateForTests();
   vi.stubEnv("OPENAI_API_KEY", "sk");
   mockAdd.mockResolvedValue(undefined);
   mockSlack.mockResolvedValue(true);
@@ -462,6 +467,87 @@ describe("flushSignalDigest", () => {
       await flushSignalDigest("p1", T0, db as never);
       expect(updates).toHaveLength(0);
       expect(mockWebhook).not.toHaveBeenCalled();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("backs off retries across failures, skips sweeps before nextRetryAt, and stops after max retries", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValue(new Error("slack down"));
+      mockEmail.mockRejectedValue(new Error("smtp down"));
+      const spies = quiet();
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      // Attempts 1..4 back off exponentially and are skipped by sweepSignalDigests until due.
+      let now = T0;
+      for (let attempt = 1; attempt < SIGNAL_DIGEST_MAX_RETRIES; attempt++) {
+        const { db, updates } = fakeDb([sig()]);
+        await flushSignalDigest("p1", now, db as never);
+        expect(updates).toHaveLength(0);
+        const expectedDelay = nextRetryDelayMs(attempt);
+        expect(expectedDelay).toBe(SIGNAL_DIGEST_BACKOFF_BASE_MS * 2 ** (attempt - 1));
+        expect(mockAdd).toHaveBeenLastCalledWith(
+          "signal-digest-p1",
+          { kind: "signals", projectId: "p1" },
+          expect.objectContaining({ delay: expectedDelay }),
+        );
+
+        // Sweeping before nextRetryAt skips p1.
+        mockAdd.mockClear();
+        const { db: sweepDb } = fakeDb([]);
+        await sweepSignalDigests(sweepDb as never, now + expectedDelay - 1_000);
+        expect(mockAdd.mock.calls.map((c) => c[1].projectId)).not.toContain("p1");
+
+        now += expectedDelay;
+      }
+
+      // Attempt 5 (SIGNAL_DIGEST_MAX_RETRIES): escalates to console.error, records digest, stops retrying.
+      mockAdd.mockClear();
+      const { db: finalDb, updates: finalUpdates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", now, finalDb as never);
+      expect(finalUpdates).toHaveLength(1);
+      expect(mockWebhook).not.toHaveBeenCalled();
+      expect(mockAdd).not.toHaveBeenCalled();
+      expect(errSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `[Digest] signals project=p1 failed after ${SIGNAL_DIGEST_MAX_RETRIES} attempts; stopping retries`,
+        ),
+      );
+
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("clears retry state once a subsequent digest send succeeds", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValueOnce(new Error("slack down"));
+      mockEmail.mockRejectedValueOnce(new Error("smtp down"));
+      const spies = quiet();
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const { db: db1 } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0, db1 as never);
+
+      // Succeed on next attempt -> clears backoff, so a later failure starts at attempt 1 again.
+      mockSlack.mockResolvedValue(true);
+      mockEmail.mockResolvedValue(true);
+      const { db: db2, updates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0 + 600_000, db2 as never);
+      expect(updates).toHaveLength(1);
+
+      mockSlack.mockRejectedValueOnce(new Error("slack down"));
+      mockEmail.mockRejectedValueOnce(new Error("smtp down"));
+      mockAdd.mockClear();
+      const { db: db3 } = fakeDb([sig()]);
+      await flushSignalDigest("p1", T0 + 1_200_000, db3 as never);
+      expect(mockAdd).toHaveBeenLastCalledWith(
+        "signal-digest-p1",
+        { kind: "signals", projectId: "p1" },
+        expect.objectContaining({ delay: SIGNAL_DIGEST_BACKOFF_BASE_MS }),
+      );
+
+      warnSpy.mockRestore();
       spies.forEach((s) => s.mockRestore());
     });
 
