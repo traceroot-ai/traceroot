@@ -26,13 +26,32 @@ const SETUP_TIMEOUT_S = 600;
  */
 export async function openBoxliteRuntime(env: NodeJS.ProcessEnv = process.env): Promise<Boxlite> {
   const { ApiKeyCredential, JsBoxlite } = await import("@boxlite-ai/boxlite");
-  if (!isCloud(env)) return JsBoxlite.withDefaultConfig();
+  if (!isCloud(env)) return openLocalRuntime(JsBoxlite);
 
   const apiKey = env.BOXLITE_API_KEY?.trim();
   if (!apiKey) throw new Error("BOXLITE_TARGET=cloud needs BOXLITE_API_KEY");
   const url = (env.BOXLITE_REST_URL?.trim() || CLOUD_URL).replace(/\/+$/, "");
   const pathPrefix = await fetchPathPrefix(url, apiKey);
   return JsBoxlite.rest({ url, credential: new ApiKeyCredential(apiKey), pathPrefix });
+}
+
+let localRuntimeReady = false;
+
+// withDefaultConfig() aborts the whole process when it cannot build the
+// runtime, for example when another process holds the runtime home lock.
+// initDefault() reports the same failure as an error, so it builds the
+// process-wide runtime once, and withDefaultConfig() then returns that runtime.
+function openLocalRuntime(
+  JsBoxlite: Pick<
+    typeof import("@boxlite-ai/boxlite").JsBoxlite,
+    "initDefault" | "withDefaultConfig"
+  >,
+): Boxlite {
+  if (!localRuntimeReady) {
+    JsBoxlite.initDefault({});
+    localRuntimeReady = true;
+  }
+  return JsBoxlite.withDefaultConfig();
 }
 
 function isCloud(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -60,19 +79,30 @@ interface RunResult extends ExecResult {
 export class BoxliteExecutor implements Executor {
   private runtime: Boxlite | null = null;
   private box: Box | null = null;
+  /** Bumped by destroy(), so an init() that started earlier knows it was cancelled. */
+  private generation = 0;
   /** Where commands run: / until setup creates the workspace. */
   private workingDir: string | null = null;
 
   async init(): Promise<void> {
     console.log("[BoxliteExecutor] Creating box...");
 
+    const generation = this.generation;
     this.runtime ??= await openBoxliteRuntime();
+    this.assertCurrent(generation);
     // Same base image and runtime tools as DaytonaExecutor. On the cloud,
     // autoStop is its autoStopInterval, in seconds. The local runtime refuses
     // autoStop and stops the box when this process exits. destroy() removes
     // the box, stopped or not.
     const image = "ubuntu:24.04";
-    this.box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
+    const box = await this.runtime.create(isCloud() ? { image, autoStop: 15 * 60 } : { image });
+    if (generation !== this.generation) {
+      // destroy() ran while the box was being created and found nothing to
+      // remove, so remove the box that arrived after it.
+      await this.removeBox(box.id);
+      this.assertCurrent(generation);
+    }
+    this.box = box;
 
     await this.setup(
       `mkdir -p ${WORKSPACE_DIR}/repos ${WORKSPACE_DIR}/traces ${WORKSPACE_DIR}/notes`,
@@ -82,7 +112,13 @@ export class BoxliteExecutor implements Executor {
       "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null",
     );
 
-    console.log(`[BoxliteExecutor] Box ready: ${this.box.id}`);
+    console.log(`[BoxliteExecutor] Box ready: ${box.id}`);
+  }
+
+  private assertCurrent(generation: number): void {
+    if (generation !== this.generation) {
+      throw new Error("Box creation was cancelled: the sandbox was destroyed during init()");
+    }
   }
 
   // A failed step removes the box, so the next tool call runs init() again.
@@ -211,15 +247,22 @@ export class BoxliteExecutor implements Executor {
   }
 
   async destroy(): Promise<void> {
-    if (!this.box || !this.runtime) return;
+    this.generation += 1;
+    if (!this.box) return;
     const { id } = this.box;
     this.box = null;
     this.workingDir = null;
+    await this.removeBox(id);
+  }
+
+  // A box that cannot be removed is left running, so name it for the operator.
+  private async removeBox(id: string): Promise<void> {
     console.log(`[BoxliteExecutor] Removing box ${id}`);
     try {
-      await this.runtime.remove(id, true);
-    } catch {
-      // Ignore errors during cleanup
+      await this.runtime?.remove(id, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[BoxliteExecutor] Failed to remove box ${id}; remove it by hand: ${msg}`);
     }
   }
 

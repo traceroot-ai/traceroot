@@ -7,13 +7,18 @@ const sdk = vi.hoisted(() => ({
   runtime: { create: vi.fn(), remove: vi.fn() },
   box: { id: "box-test", exec: vi.fn() },
   withDefaultConfig: vi.fn(),
+  initDefault: vi.fn(),
   rest: vi.fn(),
 }));
 
 vi.mock("@boxlite-ai/boxlite", () => {
   sdk.loads += 1;
   return {
-    JsBoxlite: { withDefaultConfig: sdk.withDefaultConfig, rest: sdk.rest },
+    JsBoxlite: {
+      withDefaultConfig: sdk.withDefaultConfig,
+      initDefault: sdk.initDefault,
+      rest: sdk.rest,
+    },
     ApiKeyCredential: class {
       constructor(readonly key: string) {}
     },
@@ -229,6 +234,55 @@ describe("BoxliteExecutor", () => {
       expect(executor.isReady()).toBe(false);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("builds the local runtime with initDefault once and reports a lock conflict as an error", async () => {
+    vi.resetModules();
+    const { BoxliteExecutor: FreshExecutor } = await import("../boxlite.js");
+    sdk.initDefault.mockImplementationOnce(() => {
+      throw new Error("runtime home is locked by another process");
+    });
+
+    await expect(new FreshExecutor().init()).rejects.toThrow("locked by another process");
+    expect(sdk.withDefaultConfig).not.toHaveBeenCalled();
+
+    await new FreshExecutor().init();
+    await new FreshExecutor().init();
+    expect(sdk.initDefault).toHaveBeenCalledTimes(2);
+    expect(sdk.withDefaultConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes a box that arrives after destroy() and fails init()", async () => {
+    let finishCreate: (box: typeof sdk.box) => void = () => {};
+    sdk.runtime.create.mockImplementationOnce(
+      () => new Promise((resolve) => (finishCreate = resolve)),
+    );
+
+    const initializing = executor.init();
+    await vi.waitFor(() => expect(sdk.runtime.create).toHaveBeenCalled());
+    await executor.destroy();
+    finishCreate(sdk.box);
+
+    await expect(initializing).rejects.toThrow("destroyed during init()");
+    expect(sdk.runtime.remove).toHaveBeenCalledWith("box-test", true);
+    expect(sdk.box.exec).not.toHaveBeenCalled();
+    expect(executor.isReady()).toBe(false);
+  });
+
+  it("names a box it fails to remove", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await executor.init();
+      sdk.runtime.remove.mockRejectedValueOnce(new Error("network error"));
+
+      await executor.destroy();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("box-test");
+      expect(warn.mock.calls[0][0]).toContain("network error");
+    } finally {
+      warn.mockRestore();
     }
   });
 
