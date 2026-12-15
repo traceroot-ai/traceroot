@@ -1,4 +1,5 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
+import { LOOP_GROUP_KEY_PREFIX } from "@traceroot/core/loops";
 import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
@@ -107,7 +108,9 @@ export function planSignalDigest(input: {
       silent.push(s);
       continue;
     }
-    const rawEvidence = s.groupKey?.startsWith("loop:") ? s.anchorText?.trim() : undefined;
+    const rawEvidence = s.groupKey?.startsWith(LOOP_GROUP_KEY_PREFIX)
+      ? s.anchorText?.trim()
+      : undefined;
     const evidence =
       rawEvidence && rawEvidence !== s.title.trim() && rawEvidence !== s.criteriaCovers.trim()
         ? rawEvidence

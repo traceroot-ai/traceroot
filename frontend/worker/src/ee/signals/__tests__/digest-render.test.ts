@@ -167,4 +167,15 @@ describe("signal digest rendering", () => {
     expect(email.html).toContain("44 of 45 agent runs contain no LLM span");
     expect(email.html).toContain("Agent traces with no LLM child spans");
   });
+
+  it("drops a trailing high surrogate when truncating evidence at the cap", () => {
+    const atBoundary = `${"a".repeat(298)}😀tail`;
+    const email = buildSignalDigestEmail({
+      projectId: "p1",
+      projectName: "Shop",
+      items: [item({ evidence: atBoundary, summary: "" })],
+    });
+    expect(email.text).toContain(`  ${"a".repeat(298)}…`);
+    expect(email.text).not.toMatch(/[\uD800-\uDBFF]…/);
+  });
 });

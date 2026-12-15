@@ -30,11 +30,13 @@ function hitsText(item: DigestItem): string {
   return `${item.hitCount} ${item.hitCount === 1 ? "hit" : "hits"}`;
 }
 
-/** Bound free text with an ellipsis; null when empty. */
+/** Bound free text with an ellipsis without splitting a surrogate pair; null when empty. */
 function boundText(raw: string | undefined, cap: number): string | null {
   const text = (raw ?? "").trim();
   if (!text) return null;
-  return text.length > cap ? `${text.slice(0, cap - 1)}…` : text;
+  if (text.length <= cap) return text;
+  const cut = text.slice(0, cap - 1);
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
 }
 
 export function digestHeadline(items: readonly DigestItem[], projectName: string): string {

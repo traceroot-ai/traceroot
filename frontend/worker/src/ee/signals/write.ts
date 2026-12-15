@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@traceroot/core";
+import { LOOP_GROUP_KEY_PREFIX } from "@traceroot/core/loops";
 import { hitReopensSignal, lockSignalPartition, reopenSignalForHit } from "@traceroot/core/signals";
 import { RCA_COOLDOWN_MS } from "./config.js";
 import type { SignalText } from "./types.js";
@@ -55,6 +56,7 @@ type Tx = Prisma.TransactionClient;
 
 const TARGET_SELECT = {
   id: true,
+  groupKey: true,
   status: true,
   resolvedAt: true,
   reopenSeq: true,
@@ -157,7 +159,9 @@ export async function applyAssignment(
           hitCount: { increment: 1 },
           firstSeenAt: hit.seenAt < target.firstSeenAt ? hit.seenAt : target.firstSeenAt,
           lastSeenAt: hit.seenAt > target.lastSeenAt ? hit.seenAt : target.lastSeenAt,
-          ...(placement.kind === "group" && placement.groupKey.startsWith("loop:")
+          ...(placement.kind === "group" &&
+          placement.groupKey.startsWith(LOOP_GROUP_KEY_PREFIX) &&
+          target.groupKey === placement.groupKey
             ? { anchorText: placement.anchorText }
             : {}),
         },
