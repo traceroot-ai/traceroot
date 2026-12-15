@@ -17,16 +17,10 @@
 -- sql_gateway_users.sql a cached answer computed for one project could be served to
 -- a query naming another.
 --
--- The ALTER restates the CREATE because a profile from an earlier run is not touched
--- by IF NOT EXISTS, and ALTER ... SETTINGS replaces the whole list rather than merging
--- into it: a setting left out here is dropped from the profile. Keep the two equal.
-CREATE SETTINGS PROFILE IF NOT EXISTS sql_readonly_profile SETTINGS
-    readonly = 1,
-    max_execution_time = 30 CONST,
-    max_result_rows = 100000 CONST,
-    max_result_bytes = 536870912 CONST,
-    max_memory_usage = 4294967296 CONST,
-    use_query_cache = 0 CONST;
+-- The list lives only in the ALTER: IF NOT EXISTS leaves a profile from an earlier run
+-- untouched, and ALTER ... SETTINGS replaces the whole list rather than merging into it,
+-- so a setting left out here is dropped from the profile.
+CREATE SETTINGS PROFILE IF NOT EXISTS sql_readonly_profile;
 ALTER SETTINGS PROFILE sql_readonly_profile SETTINGS
     readonly = 1,
     max_execution_time = 30 CONST,
