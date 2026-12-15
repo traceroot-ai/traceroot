@@ -157,6 +157,7 @@ export class BoxliteExecutor implements Executor {
     options: ExecOptions & { stdin?: string },
   ): Promise<RunResult> {
     if (!this.box) throw new Error("Box not initialized");
+    const boxId = this.box.id;
 
     // The deadline and the abort listener start before dispatch, so a slow
     // dispatch counts against the timeout and an aborted call runs nothing.
@@ -224,10 +225,31 @@ export class BoxliteExecutor implements Executor {
         return { stdout: stdout.text, stderr: stopped ?? "Command killed", code: 1, truncated };
       }
       return { stdout: stdout.text, stderr: stderr.text, code: exited.exitCode, truncated };
+    } catch (err) {
+      await this.forgetBoxIfGone(boxId);
+      throw err;
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
     }
+  }
+
+  // BoxLite deletes a stopped cloud box on its own (autoDelete), so a session
+  // that kept its box that long holds an id the server no longer knows. Drop
+  // it, so the next sandbox call runs init() and gets a new box. Any other
+  // failure, or one where BoxLite cannot be asked, keeps the box.
+  private async forgetBoxIfGone(id: string): Promise<void> {
+    if (this.box?.id !== id || !this.runtime) return;
+    let info: Awaited<ReturnType<Boxlite["getInfo"]>>;
+    try {
+      info = await this.runtime.getInfo(id);
+    } catch {
+      return;
+    }
+    if (info !== null || this.box?.id !== id) return;
+    console.warn(`[BoxliteExecutor] Box ${id} no longer exists; the next call creates a new box`);
+    this.box = null;
+    this.workingDir = null;
   }
 
   getWorkspacePath(): string {
