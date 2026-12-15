@@ -7,6 +7,7 @@ the {data, meta} response envelope.
 
 import gzip
 import inspect
+import json
 import logging
 import typing
 from datetime import datetime
@@ -354,6 +355,23 @@ class TestWriteDetectorFinding:
         # A detector's row unless the writer says otherwise.
         assert "{source:String}" in sql
         assert mock_ch.query.call_args.kwargs["parameters"]["source"] == "detector"
+
+    def test_redacts_credentials_in_summary_and_payload(self, client, mock_ch, secret):
+        key = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0000"
+        payload = json.dumps([{"detectorId": "d1", "summary": f"trace leaked {key}"}])
+        resp = client.post(
+            "/api/v1/internal/detector-findings",
+            json={**self._body(), "summary": f"leaked {key}", "payload": payload},
+            headers={"X-Internal-Secret": secret},
+        )
+        assert resp.status_code == 200
+        params = mock_ch.query.call_args.kwargs["parameters"]
+        assert params["summary"] == "leaked sk-ant-[REDACTED]"
+        assert json.loads(params["payload"]) == [
+            {"detectorId": "d1", "summary": "trace leaked sk-ant-[REDACTED]"}
+        ]
+        assert params["finding_id"] == "f1"
+        assert params["trace_id"] == "trace-aaa"
 
     def test_writes_a_loops_finding_row_as_such(self, client, mock_ch, secret):
         resp = client.post(

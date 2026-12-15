@@ -36,10 +36,12 @@ import dataclasses
 import json
 import logging
 import math
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
 from shared.enums import EVALUATION_SPAN_KINDS, SpanKind, SpanStatus
+from shared.secret_redaction import redact_records
 from shared.span_attributes import (
     CAPTURE_MARKER_ATTRIBUTES,
     SPAN_IDS_PATH,
@@ -49,6 +51,13 @@ from shared.span_attributes import (
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
+
+# The stored text fields that credential redaction rewrites (see
+# shared.secret_redaction). Ids, names, model names, user/session ids and the git
+# ref and source file are left alone; a trace's `git_repo` is a remote URL, which
+# can carry `user:token@`. Spans store no git repo.
+_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message")
+_REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
 
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
@@ -1511,4 +1520,26 @@ def transform_otel_to_clickhouse(
             if attrs["git_repo"] is not None:
                 traces[trace_id]["git_repo"] = attrs["git_repo"]
 
-    return list(traces.values()), spans
+    # Credentials are redacted last, once every stored text field is final. Token
+    # estimation above has already read the original text, so counts and cost are
+    # what the sender's content implies; the size cut (attachment extraction) runs
+    # after this, so it only ever shortens redacted text. Every caller (the ingest
+    # task, the detector self-trace route) gets redacted rows from here.
+    trace_list = list(traces.values())
+    redaction_counts: Counter[str] = Counter()
+    redact_records(
+        spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans", counts=redaction_counts
+    )
+    redact_records(
+        trace_list,
+        _REDACTED_TRACE_FIELDS,
+        project_id=project_id,
+        kind="traces",
+        counts=redaction_counts,
+    )
+    if redaction_counts:
+        logger.info(
+            f"Redacted credentials for project {project_id}: {dict(sorted(redaction_counts.items()))}"
+        )
+
+    return trace_list, spans
