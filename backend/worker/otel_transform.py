@@ -705,6 +705,8 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # Infer from LLM-related attributes
     if (
         attrs.get("gen_ai.system")
+        # Current GenAI semconv renamed gen_ai.system to gen_ai.provider.name.
+        or attrs.get("gen_ai.provider.name")
         or attrs.get("gen_ai.request.model")
         or attrs.get("llm.model_name")
         or attrs.get("traceroot.llm.model")
@@ -730,7 +732,12 @@ def _extract_user_id(attrs: dict[str, Any]) -> str | None:
 
 def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     """Extract session_id from span attributes, checking multiple keys."""
-    return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
+    return str_or_none(
+        attrs.get("traceroot.trace.session_id")
+        or attrs.get("session.id")
+        # GenAI semconv: the conversation (session, thread) a call belongs to.
+        or attrs.get("gen_ai.conversation.id")
+    )
 
 
 def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:

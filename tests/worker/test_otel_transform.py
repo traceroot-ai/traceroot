@@ -2689,3 +2689,43 @@ class TestErrorType:
     def test_ok_span_always_carries_the_field(self):
         span = make_span(self.TRACE, self.SPAN)
         assert self._transform(span)["error_type"] == ""
+
+
+class TestCurrentGenAiSemconv:
+    """Spans that follow the current GenAI semconv, without the legacy keys."""
+
+    TRACE = "0af7651916cd43dd8448eb211c80319c"
+
+    def _transform(self, attrs: dict):
+        span = make_span(
+            self.TRACE,
+            "b7ad6b7169203331",
+            name="chat",
+            attributes=[make_attr(k, v) for k, v in attrs.items()],
+        )
+        traces, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+        return traces[0], spans[0]
+
+    def test_provider_name_alone_marks_an_llm_span(self):
+        # gen_ai.provider.name replaced the deprecated gen_ai.system.
+        assert get_span_kind({"gen_ai.provider.name": "openai"}, None) == "LLM"
+
+    def test_conversation_id_becomes_the_session(self):
+        trace, _ = self._transform(
+            {
+                "gen_ai.provider.name": "openai",
+                "gen_ai.request.model": "gpt-4o",
+                "gen_ai.conversation.id": "conv_123",
+            }
+        )
+        assert trace["session_id"] == "conv_123"
+
+    def test_explicit_session_id_still_wins_over_conversation_id(self):
+        trace, _ = self._transform(
+            {
+                "gen_ai.request.model": "gpt-4o",
+                "session.id": "sess_explicit",
+                "gen_ai.conversation.id": "conv_123",
+            }
+        )
+        assert trace["session_id"] == "sess_explicit"
