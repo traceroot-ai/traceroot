@@ -100,6 +100,7 @@ CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.*
     AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;
 CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.spans
     AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;
+-- Parses tenant_query_id() in rest/services/sql/service.py: change both together.
 CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope ON __DB__.spans
     AS PERMISSIVE FOR SELECT
     USING project_id = if(
@@ -109,6 +110,7 @@ CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope ON __DB__.spans
     TO sql_gateway_writer;
 CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.traces
     AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;
+-- Parses tenant_query_id() in rest/services/sql/service.py: change both together.
 CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope ON __DB__.traces
     AS PERMISSIVE FOR SELECT
     USING project_id = if(

@@ -278,6 +278,9 @@ def tenant_query_id(project_id: str) -> str:
     query with an id already in use, and the row policies accept only this
     exact shape, so anything else (an id the server generated, one with an
     upper-case or missing suffix) reads nothing.
+
+    The ``sql_gateway_tenant_scope`` row policies in
+    ``bootstrap/sql_gateway_users.sql`` parse this format: change both together.
     """
     return f"{project_id}{QUERY_ID_SEPARATOR}{uuid.uuid4()}"
 
