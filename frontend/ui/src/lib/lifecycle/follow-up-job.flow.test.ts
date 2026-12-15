@@ -8,6 +8,7 @@ const START = "2026-12-01T00:00:00Z";
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 
 const db = vi.hoisted(() => ({
+  sessions: [] as { projectId: string; kind: string; metered: boolean }[],
   users: [] as { id: string; email: string; name: string | null; createdAt: Date }[],
   onboarding: [] as {
     userId: string;
@@ -23,6 +24,7 @@ const db = vi.hoisted(() => ({
     firstTraceReceiveTime: Date | null;
     createTime: Date;
     deleteTime?: Date | null;
+    loops?: { status: string; id: string }[];
   }[],
   signals: [] as { projectId: string; status: string; mergedIntoId: string | null }[],
   github: [] as { workspaceId: string }[],
@@ -34,6 +36,24 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
   // The email layout constants are the real ones; only the database is stood in.
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
+    loopRun: { findFirst: async () => null },
+    aISession: {
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          projectId: { in: string[] };
+          messages: { some: { kind: string } };
+          metered?: boolean;
+        };
+      }) =>
+        db.sessions.find(
+          (s) =>
+            inList(s.projectId, where.projectId) &&
+            s.kind === where.messages.some.kind &&
+            (where.metered === undefined || s.metered === where.metered),
+        ) ?? null,
+    },
     user: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         db.users.find((u) => u.id === where.id) ?? null,
@@ -65,7 +85,10 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
         where: {
           workspaceId?: { in: string[] };
           deleteTime?: null;
-          workspace?: { members: { some: { userId: string } }; id?: { not: string } };
+          workspace?: {
+            members: { some: { userId: string; workspaceId?: { not: string } } };
+            id?: { not: string };
+          };
         };
       }) =>
         db.projects
@@ -79,8 +102,14 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
                   m.userId === where.workspace!.members.some.userId &&
                   m.workspaceId === p.workspaceId,
               ) &&
+                p.workspaceId !== where.workspace.members.some.workspaceId?.not &&
                 p.workspaceId !== where.workspace.id?.not),
           )
+          .map((p) => ({
+            ...p,
+            loops: p.loops ?? [],
+            workspace: { members: [{ role: "MEMBER" }], billingPlan: "pro" },
+          }))
           .sort((a, b) => +a.createTime - +b.createTime || a.id.localeCompare(b.id)),
       findFirst: async ({
         where,
@@ -151,7 +180,10 @@ vi.mock("@/env.client", () => ({
 }));
 vi.mock("@/lib/demo-workspace", () => ({
   demoWorkspaceId: () => "ws_demo",
-  userMembershipWhere: (userId: string) => ({ userId }),
+  userMembershipWhere: (userId: string, mode: string) => ({
+    userId,
+    ...(mode === "exclude-demo" && { workspaceId: { not: "ws_demo" } }),
+  }),
 }));
 
 import { followUpFacts, openSignalsFor, OPEN_SIGNALS_SOURCE, runFollowUps } from "./follow-up-job";
@@ -475,25 +507,26 @@ describe("the open-signals line in Slack and GitHub", () => {
 
 vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: vi.fn(() => true) }));
 import { isLoopsEnabled } from "@/lib/loops-enabled";
-vi.mock("./first-loop", () => ({ firstLoopTarget: vi.fn() }));
-import { firstLoopTarget } from "./first-loop";
+vi.mock("@traceroot/core/loops", async (original) => ({
+  ...(await original<typeof import("@traceroot/core/loops")>()),
+  countProjectLoopRunsSince: async () => 0,
+}));
 
-it("rechecks eligibility inside the claim, including retained activity and competing sends", async () => {
+const loopEnvironment = {
+  LIFECYCLE_EMAILS_ENABLED: "true",
+  LIFECYCLE_START_AT: START,
+  FIRST_LOOP_START_AT: START,
+};
+
+it("rechecks destination, consent and competing sends inside the claim", async () => {
   person("loop", 6, { trace: 3 });
-  const environment = {
-    LIFECYCLE_EMAILS_ENABLED: "true",
-    LIFECYCLE_START_AT: START,
-    FIRST_LOOP_START_AT: START,
-  };
-  const target = {
-    kind: "new" as const,
-    url: "https://app.example/projects/p_loop/loops/new?from=next-steps",
-  };
-  vi.mocked(firstLoopTarget).mockResolvedValue(target);
+  const environment = loopEnvironment;
+  const url = "https://app.example/projects/p_loop/loops/new?from=next-steps";
+
   vi.mocked(isLoopsEnabled).mockReturnValueOnce(false);
   await runFollowUps({ now: NOW, environment });
   await runFollowUps({ now: NOW, environment: { ...environment, FIRST_LOOP_START_AT: "invalid" } });
-  expect(firstLoopTarget).not.toHaveBeenCalled();
+  expect(mail.sendOnce).not.toHaveBeenCalled();
   expect(
     (
       await runFollowUps({
@@ -509,15 +542,15 @@ it("rechecks eligibility inside the claim, including retained activity and compe
   db.sends.push({ userId: "loop", campaign: "first_loop", sentAt: null, claimedAt: NOW });
   expect(await build()).toMatchObject({
     idempotencyKey: "first_loop/loop",
-    text: expect.stringContaining(target.url),
+    text: expect.stringContaining(url),
   });
-  vi.mocked(firstLoopTarget).mockResolvedValueOnce({
-    ...target,
-    url: "https://app.example/projects/other/loops",
-  });
+  const project = db.projects.find((p) => p.id === "p_loop")!;
+  project.id = "other";
   expect(await build()).toBeNull();
-  vi.mocked(firstLoopTarget).mockResolvedValueOnce(undefined);
+  project.id = "p_loop";
+  project.deleteTime = NOW;
   expect(await build()).toBeNull();
+  project.deleteTime = null;
   db.onboarding.push({ userId: "loop", followUpsPausedAt: null, unsubscribedAt: NOW });
   expect(await build()).toBeNull();
   db.onboarding[0] = { userId: "loop", followUpsPausedAt: NOW, unsubscribedAt: null };
@@ -526,3 +559,92 @@ it("rechecks eligibility inside the claim, including retained activity and compe
   db.sends.push({ userId: "loop", campaign: "last_note", sentAt: null, claimedAt: NOW });
   expect(await build()).toBeNull();
 });
+
+it.each([true, false])(
+  "suppresses a deleted Loop at decision and dispatch (metered=%s)",
+  async (metered) => {
+    person("loop", 6, { trace: 3 });
+    const options = {
+      now: NOW,
+      environment: loopEnvironment,
+    };
+    db.projects.push({
+      id: "other",
+      workspaceId: "ws_loop",
+      createTime: NOW,
+      firstTraceReceiveTime: null,
+    });
+    // Deletion leaves no Loop or run. Only the session message survives.
+    const retained = { projectId: "other", kind: "loop", metered };
+    db.sessions.push(retained);
+    await runFollowUps(options);
+    expect(mail.sendOnce).not.toHaveBeenCalled();
+    db.sessions.pop();
+    db.sessions.push(
+      { ...retained, kind: "chat" },
+      { ...retained, projectId: "p_demo" },
+      { ...retained, projectId: "inaccessible" },
+    );
+    await runFollowUps(options);
+    expect(mail.sendOnce).toHaveBeenCalledTimes(1);
+    const build = mail.sendOnce.mock.calls[0][2];
+    expect(await build()).toMatchObject({ idempotencyKey: "first_loop/loop" });
+    db.sessions.push(retained);
+    expect(await build()).toBeNull();
+  },
+);
+
+it.each([
+  {
+    statuses: [],
+    suffix: "/new?from=next-steps",
+    label: "Set up your first loop",
+    copy: "Choose what to check and how often. Select Create loop, then Run now to check your recent traces.",
+  },
+  {
+    statuses: ["paused", "active"],
+    suffix: "/1",
+    label: "Open your loop",
+    copy: "Open your Loop and select Run now to check your recent traces.",
+  },
+  {
+    statuses: ["active", "paused", "active"],
+    suffix: "",
+    label: "Choose a loop",
+    copy: "Choose an active Loop, then select Run now to check your recent traces.",
+  },
+  {
+    statuses: Array<string>(5).fill("active"),
+    suffix: "",
+    label: "Choose a loop",
+    copy: "Choose an active Loop, then select Run now to check your recent traces.",
+  },
+])(
+  "matches $label to its URL at the last millisecond with $statuses",
+  async ({ statuses, suffix, label, copy }) => {
+    person("loop", 8, { trace: 7 });
+    db.projects.find((p) => p.id === "p_loop")!.loops = statuses.map((status, i) => ({
+      status,
+      id: String(i),
+    }));
+    const options = {
+      now: new Date(+NOW - 1),
+      environment: loopEnvironment,
+    };
+    db.github.push({ workspaceId: "ws_loop" });
+    await runFollowUps(options);
+    expect(mail.sendOnce).not.toHaveBeenCalled();
+    db.slack.push({ workspaceId: "ws_loop" });
+    await runFollowUps(options);
+    expect(mail.sendOnce).toHaveBeenCalledTimes(1);
+    const build = mail.sendOnce.mock.calls[0][2];
+    const { text, html } = await build();
+    const url = "https://app.example/projects/p_loop/loops" + suffix;
+    expect(text).toContain(label + ": " + url);
+    expect(html).toContain('href="' + url + '"');
+    expect(html).toContain(label);
+    for (const part of [text, html]) expect(part).toContain(copy);
+    db.slack.pop();
+    expect(await build()).toBeNull();
+  },
+);

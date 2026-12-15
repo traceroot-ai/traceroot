@@ -43,23 +43,6 @@ it("chooses one actionable destination", async () => {
   db.project.findMany.mockResolvedValue([viewer, project("p", "paused")]);
   expect(await target()).toBeUndefined();
 });
-it("skips retained activity including unmetered sessions after deletion", async () => {
-  for (const kind of ["chat", "loop"]) {
-    for (const metered of [true, false]) {
-      db.aISession.findFirst.mockImplementation(({ where }) =>
-        kind === where.messages.some.kind &&
-        (where.metered === undefined || where.metered === metered)
-          ? { id: "s" }
-          : null,
-      );
-      expect(Boolean(await target())).toBe(kind === "chat");
-    }
-  }
-  expect(db.aISession.findFirst.mock.calls[0][0].where).toEqual({
-    projectId: { in: ["p"] },
-    messages: { some: { kind: "loop" } },
-  });
-});
 it("blocks any run or exhausted allowance", async () => {
   db.loopRun.findFirst.mockResolvedValueOnce({ id: "r" });
   expect(await target()).toBeUndefined();
