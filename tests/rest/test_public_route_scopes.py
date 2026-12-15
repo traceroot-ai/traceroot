@@ -95,6 +95,7 @@ EXPECTED_ROUTE_SCOPES = (
     ("POST", "/api/v1/public/evaluation-runs/{run_id}/results", "key", "ingest"),
     ("POST", "/api/v1/public/evaluation-runs/{subpath:path}", "key", "ingest"),
     ("GET", "/api/v1/public/evaluations", "key-or-user", "ingest"),
+    ("GET", "/api/v1/public/labels", "key-or-user", "ingest"),
     ("POST", "/api/v1/public/labels", "key", "ingest"),
     ("GET", "/api/v1/public/loop-memory", "key-or-user", "ingest"),
     ("GET", "/api/v1/public/loops", "key-or-user", "ingest"),

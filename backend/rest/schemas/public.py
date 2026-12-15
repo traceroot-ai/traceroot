@@ -910,3 +910,36 @@ class PublicSignalListResponse(BaseModel):
 
     data: list[SignalSummary]
     meta: PaginationMeta
+
+
+# ── labels ──────────────────────────────────────────────────────────────
+
+
+class PublicLabel(BaseModel):
+    """One label assignment on a production trace or span.
+
+    ``span_id`` is null for a label on the whole trace. ``create_time`` is when the
+    label was applied (UTC, microsecond precision), not when the trace ran, so a
+    label added late to an old trace appears at the end of the feed.
+    """
+
+    id: str
+    trace_id: str
+    span_id: str | None
+    value: str
+    source: Literal["human", "sdk"] = Field(
+        description="`human` for a label a project member applied in TraceRoot, `sdk` for "
+        "one sent with a project API key."
+    )
+    create_time: datetime
+
+
+class PublicLabelListResponse(BaseModel):
+    """A page of the label feed, oldest first by ``create_time`` then ``id``.
+
+    ``next_cursor`` is null only once the feed is read to its end; a page can hold
+    fewer than ``limit`` items, or none, while it is still set.
+    """
+
+    data: list[PublicLabel]
+    next_cursor: str | None

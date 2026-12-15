@@ -1,4 +1,4 @@
-"""Write-only label ingestion for existing project labels."""
+"""Label ingestion for existing project labels; labels_read.py serves them back."""
 
 from typing import Annotated
 

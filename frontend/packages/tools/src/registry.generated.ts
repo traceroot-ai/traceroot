@@ -1753,6 +1753,65 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "list_labels",
+    description:
+      "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out.",
+    method: "get",
+    path: "/api/v1/public/labels",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trace_id: {
+          items: {
+            maxLength: 128,
+            minLength: 1,
+            type: "string",
+          },
+          maxItems: 100,
+          type: "array",
+          description: "Only labels on these traces (repeatable, at most 100).",
+        },
+        created_after: {
+          format: "date-time",
+          type: "string",
+          description:
+            "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+        },
+        created_before: {
+          format: "date-time",
+          type: "string",
+          description:
+            "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+        },
+        value: {
+          maxLength: 100,
+          minLength: 1,
+          type: "string",
+          description: "Only labels with exactly this name.",
+        },
+        limit: {
+          default: 100,
+          description: "Most labels to return in one page.",
+          maximum: 500,
+          minimum: 1,
+          type: "integer",
+        },
+        cursor: {
+          maxLength: 512,
+          type: "string",
+          description: "The next_cursor of the previous page. Send the same filters with it.",
+        },
+        project_id: {
+          type: "string",
+          description:
+            "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_loop_memory",
     description:
       "List the memory notes the project's Loops share, newest first: what past runs chose to remember, with the Loop that last wrote each note, or null if that Loop was deleted. Expired notes are left out unless include_expired is true.",

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from typing import Literal
 
 import httpx
 from fastapi import HTTPException, status
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 MAX_LABEL_LENGTH = 100
 LABEL_LOOKUP_TIMEOUT_S = 10
+# A label's create_time as the label service sends it: UTC, microsecond precision.
+LABEL_TIME_PATTERN = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$"
 
 
 async def require_label_target(
@@ -119,4 +122,72 @@ async def resolve_labeled_trace_ids(
                 after_trace_id = next_trace_id
     except TimeoutError as e:
         logger.error("Label lookup exceeded its time budget in project %s", project_id)
+        raise service_error("Label") from e
+
+
+class LabelFeedRow(BaseModel):
+    """One label assignment from the label service's keyset feed.
+
+    ``create_time`` is UTC text with microseconds, as Postgres stores it. It stays
+    text so a cursor built from it compares exactly against the stored value.
+    """
+
+    id: str
+    trace_id: str = Field(alias="traceId")
+    span_id: str = Field(alias="spanId")
+    value: str
+    source: Literal["HUMAN", "SDK"]
+    create_time: str = Field(alias="createTime", pattern=LABEL_TIME_PATTERN)
+
+
+class LabelFeedPage(BaseModel):
+    """A page of label assignments, oldest first by ``(create_time, id)``."""
+
+    labels: list[LabelFeedRow]
+    has_more: StrictBool = Field(alias="hasMore")
+
+
+async def fetch_label_feed_page(
+    project_id: str,
+    *,
+    limit: int,
+    trace_ids: list[str] | None = None,
+    value: str | None = None,
+    created_after: str | None = None,
+    created_before: str | None = None,
+    after: tuple[str, str] | None = None,
+) -> LabelFeedPage:
+    """Read one keyset page of the project's label assignments from the Postgres control plane.
+
+    Times are UTC text with microseconds; ``after`` is the ``(create_time, id)`` of
+    the last row already read.
+    """
+    params: dict[str, str | list[str]] = {"projectId": project_id, "limit": str(limit)}
+    if trace_ids:
+        params["traceId"] = trace_ids
+    if value is not None:
+        params["value"] = value
+    if created_after is not None:
+        params["createdAfter"] = created_after
+    if created_before is not None:
+        params["createdBefore"] = created_before
+    if after is not None:
+        params["afterTime"], params["afterId"] = after
+    try:
+        async with httpx.AsyncClient(timeout=LABEL_LOOKUP_TIMEOUT_S) as client:
+            response = await client.get(
+                f"{settings.traceroot_ui_url.rstrip('/')}/api/internal/labels/feed",
+                params=params,
+                headers={"X-Internal-Secret": settings.internal_api_secret},
+            )
+        response.raise_for_status()
+        return LabelFeedPage.model_validate_json(response.content)
+    except (httpx.HTTPError, ValidationError) as e:
+        upstream_status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+        logger.error(
+            "Label feed read failed in project %s: %s (upstream status: %s)",
+            project_id,
+            type(e).__name__,
+            upstream_status,
+        )
         raise service_error("Label") from e
