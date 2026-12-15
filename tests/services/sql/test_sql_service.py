@@ -688,6 +688,10 @@ class TestCountEvaluationTraces:
         assert "trace_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
         assert "span_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
         assert params == {"project_id": PID, "start_after": floor.replace(tzinfo=UTC)}
+        assert client.last["settings"] == {
+            "max_execution_time": settings.clickhouse.sql_max_execution_time,
+            "max_memory_usage": settings.clickhouse.sql_max_memory_usage,
+        }
 
     def test_clickhouse_error_raises_sql_execution_error(self) -> None:
         client = FakeClient(raises=ClickHouseError("Code: 159. Timeout"))

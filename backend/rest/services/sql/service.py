@@ -473,7 +473,14 @@ class SqlQueryService:
         )
         client = self._resolve_eval_client()
         try:
-            result = client.query(query, parameters=params)
+            result = client.query(
+                query,
+                parameters=params,
+                settings={
+                    "max_execution_time": settings.clickhouse.sql_max_execution_time,
+                    "max_memory_usage": settings.clickhouse.sql_max_memory_usage,
+                },
+            )
         except ClickHouseError as exc:
             message, is_client_error = classify_ch_error(str(exc))
             logger.warning("evaluation trace count failed", exc_info=exc)
