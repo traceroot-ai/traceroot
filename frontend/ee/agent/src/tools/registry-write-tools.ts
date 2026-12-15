@@ -259,6 +259,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     // The public schema defaults an omitted filters list; the write service
@@ -309,6 +310,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     resourceKey: "alert",

@@ -114,6 +114,7 @@ model Workspace {
   aiMessages          AIMessage[]
   slackIntegration    SlackIntegration?
   usageNotifications  WorkspaceUsageNotification[]
+  deletedUsageHours   DeletedUsageHour[]
 
   // Backs the idempotent create: two concurrent create_workspace calls by the
   // same user with the same name cannot both insert.
@@ -121,6 +122,63 @@ model Workspace {
   @@index([billingCustomerId])
   @@index([billingSubscriptionId])
   @@map("workspaces")
+}
+
+// Usage that a trace deletion removed, per hour, so billing keeps counting it:
+// the hourly billing run recounts usage from the rows still stored. Written by
+// the trace deletion job: `pending` while the rows may still be stored, `applied`
+// once they are gone. Billing adds only
+// applied rows. No project relation, so a deleted project's history stays.
+model DeletedUsageHour {
+  requestId   String    @map("request_id") @db.VarChar
+  workspaceId String    @map("workspace_id") @db.VarChar
+  projectId   String    @map("project_id") @db.VarChar
+  meter       String    @db.VarChar // "traces" | "spans" | "detector_runs" | "rca_runs"
+  source      String    @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime  @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  state       String    @db.VarChar // "pending" | "applied"
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  appliedTime DateTime? @map("applied_time") @db.Timestamp(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([requestId, projectId, meter, source, hourStart])
+  @@index([workspaceId, state, hourStart], map: "ix_deleted_usage_hours_workspace_state_hour")
+  @@map("deleted_usage_hours")
+}
+
+// A request to delete one user's trace data in one project
+// (backend/rest/services/trace_deletion.py). The user id is kept only until the
+// request's traces are fixed; the hash keeps one open request per user. A
+// partial unique index uq_trace_deletion_open_user on (project_id,
+// user_id_sha256) WHERE status <> 'done' lives in the migration as raw SQL.
+model TraceDeletion {
+  id           String    @id @db.VarChar
+  projectId    String    @map("project_id") @db.VarChar
+  workspaceId  String    @map("workspace_id") @db.VarChar
+  userId       String?   @map("user_id") @db.VarChar
+  userIdSha256 String    @map("user_id_sha256") @db.VarChar
+  status       String    @db.VarChar // "pending" | "deleting" | "done"
+  traceCount   Int?      @map("trace_count") // the user's traces it covers, once fixed
+  traceIds     String[]  @default([]) @map("trace_ids") // the user's traces, then their agent traces too
+  findingIds   String[]  @default([]) @map("finding_ids")
+  sessionIds   String[]  @default([]) @map("session_ids") // the RCA sessions to blank
+  requestedAt  DateTime  @default(now()) @map("requested_at") @db.Timestamp(6)
+  fixedAt      DateTime? @map("fixed_at") @db.Timestamp(6)
+  countedAt    DateTime? @map("counted_at") @db.Timestamp(6)
+  postgresAt   DateTime? @map("postgres_at") @db.Timestamp(6) // RCAs, hits and labels deleted
+  completedAt  DateTime? @map("completed_at") @db.Timestamp(6)
+  /// When the deletion tick last looked at the request; each tick takes the requests it
+  /// looked at longest ago first.
+  updateTime   DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId], map: "ix_trace_deletion_project")
+  // A partial index ix_trace_deletion_open_queue on (update_time, requested_at, id)
+  // WHERE status <> 'done' backs the tick's queue; it lives in the migration as raw SQL.
+  @@map("trace_deletions")
 }
 
 // Per-(workspace, meter) state for free-plan usage-quota emails (80% warn,
@@ -206,6 +264,7 @@ model Project {
   dashboards            Dashboard[]
   alerts                Alert[]
   datasets              Dataset[]
+  traceDeletions        TraceDeletion[]
   evaluations           Evaluation[]
   labels                ProjectLabel[]
   sdkLabelReceipts      SdkLabelReceipt[]
@@ -214,6 +273,8 @@ model Project {
   // When the project first received a trace; see ui/src/lib/trace-activity.ts.
   // Not first_trace_time: that name is already a session field in the API.
   firstTraceReceiveTime DateTime?            @map("first_trace_receive_time") @db.Timestamp(6)
+  // When the First look Loop was claimed.
+  firstLookTime         DateTime?            @map("first_look_time") @db.Timestamp(6)
 
   // A partial unique index uq_project_workspace_live_name on
   // (workspace_id, name) WHERE delete_time IS NULL backs the idempotent
@@ -261,6 +322,7 @@ model Label {
   // SDK assignments are deduplicated by their project-scoped idempotency key.
   @@index([projectId, value, traceId], map: "ix_label_project_value_trace")
   @@index([projectId, traceId, spanId], map: "ix_label_target")
+  @@index([projectId, createTime], map: "ix_label_project_create_time")
   @@map("labels")
 }
 
@@ -413,6 +475,14 @@ model FirstTraceTracking {
   @@map("first_trace_tracking")
 }
 
+// When this deployment started offering First look; one row (a CHECK in the migration keeps id at 1).
+model FirstLookTracking {
+  id        Int      @id @default(1) @db.SmallInt
+  startedAt DateTime @default(now()) @map("started_at") @db.Timestamp(6)
+
+  @@map("first_look_tracking")
+}
+
 // Accounts - OAuth provider accounts (better-auth)
 model Account {
   id                    String    @id @default(cuid()) @db.VarChar
@@ -563,6 +633,8 @@ model AISession {
   title         String?                @db.VarChar
   status        String                 @default("active") @db.VarChar // active, completed, failed
   metadata      Json?                  @db.JsonB
+  // False for a session the plan does not count as a Loop run (a project's First look).
+  metered       Boolean                @default(true) @map("metered")
   // The execution that opened this system session (null for user sessions and
   // for system sessions predating executions — no backfill by design).
   executionId   String?                @map("execution_id") @db.VarChar
@@ -725,6 +797,8 @@ model Loop {
   nextRunAt         DateTime? @map("next_run_at") @db.Timestamp(6)
   lastRunAt         DateTime? @map("last_run_at") @db.Timestamp(6)
   failureStreak     Int       @default(0) @map("failure_streak")
+  // Set only by user edits, pauses and resumes.
+  userTouchTime     DateTime? @map("user_touch_time") @db.Timestamp(6)
   createdBy         String    @map("created_by") @db.VarChar
   createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime        DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
@@ -748,7 +822,7 @@ model LoopRun {
   loopId      String    @map("loop_id") @db.VarChar
   projectId   String    @map("project_id") @db.VarChar
   seq         Int // per-Loop, from 1
-  trigger     String    @db.VarChar // "schedule" | "manual"
+  trigger     String    @db.VarChar // "schedule" | "manual" | "first_look"
   slotAt      DateTime? @map("slot_at") @db.Timestamp(6) // the claimed slot; null for manual
   // "pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces"
   status      String    @default("pending") @db.VarChar
@@ -812,7 +886,7 @@ model DetectorTrigger {
 
 // Project-scoped alert config for detector findings.
 // One row per project; recipients of every detector finding for the project.
-// Future fields (Slack channel, webhook URL, etc.) extend this same row.
+// Further channels extend this same row.
 model DetectorAlertConfig {
   id             String   @id @default(cuid()) @db.VarChar
   projectId      String   @unique @map("project_id") @db.VarChar
@@ -831,6 +905,14 @@ model DetectorAlertConfig {
   // Project-level alert batching window. One of the ALERT_WINDOWS tokens.
   // Every alert is a windowed digest; defaults to DEFAULT_ALERT_WINDOW ("10m").
   alertWindow String @default("10m") @map("alert_window") @db.VarChar
+
+  // One signed webhook endpoint for the project's signal digest. The secret is
+  // AES-256-GCM encrypted (encryptKey); only its last four characters are kept
+  // readable, for display.
+  webhookEnabled         Boolean @default(false) @map("webhook_enabled")
+  webhookUrl             String? @map("webhook_url") @db.Text
+  webhookSecretEncrypted String? @map("webhook_secret_encrypted") @db.Text
+  webhookSecretLast4     String? @map("webhook_secret_last4") @db.VarChar(4)
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -860,7 +942,7 @@ model DetectorRca {
   executions DetectorRcaExecution[]
   signalRcas SignalRca[]
 
-  @@index([projectId], map: "ix_detector_rcas_project_id")
+  @@index([projectId, createTime], map: "ix_detector_rcas_project_create_time")
   @@map("detector_rcas")
 }
 
@@ -943,8 +1025,10 @@ model Signal {
   firstSeenAt       DateTime  @map("first_seen_at") @db.Timestamp(6)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamp(6)
   // Digest state. notifiedReopenSeq: the opening last announced (null = never);
-  // notifiedHitCount: number of hits with reportedAt; notifiedAt: last digest that
-  // included this signal (rate-limits ongoing-only digests).
+  // notifiedHitCount: hitCount minus the hits without reportedAt, so hits that
+  // trace_ttl_days deleted stay in both until a merge or move recounts them;
+  // notifiedAt: last digest that included this signal (rate-limits ongoing-only
+  // digests).
   notifiedReopenSeq Int?      @map("notified_reopen_seq")
   notifiedHitCount  Int       @default(0) @map("notified_hit_count")
   notifiedAt        DateTime? @map("notified_at") @db.Timestamp(6)
@@ -1001,6 +1085,7 @@ model SignalHit {
   @@index([signalId, traceStartTime], map: "ix_signal_hit_signal_trace_start")
   @@index([findingId], map: "ix_signal_hit_finding")
   @@index([projectId, traceId], map: "ix_signal_hit_project_trace")
+  @@index([projectId, seenAt], map: "ix_signal_hit_project_seen")
   // The pending-copy partial index is defined in the signals migration.
   @@map("signal_hits")
 }
@@ -1360,6 +1445,8 @@ model Alert {
   thresholdOperator  String    @map("threshold_operator") @db.VarChar
   threshold          Decimal   @db.Decimal(65, 30)
   renotify           Json      @db.JsonB
+  slackEnabled       Boolean   @default(true) @map("slack_enabled")
+  emailRecipient     String?   @map("email_recipient") @db.VarChar
   // What a window with nothing in it means for this rule (ALERT_NO_DATA_MODES).
   // Defaulted in the database, so a rule written before the column existed keeps
   // reading a gap the way it always did.
@@ -1392,14 +1479,16 @@ model Alert {
   // about yet (`AlertPendingClose`). The write that voids the state sets it; the
   // next tick posts the close and clears it. Null for every other rule.
   pendingClose       Json?     @map("pending_close") @db.JsonB
-  // When Slack accepted a page from the breach the rule is in now. Set by the
-  // delivery worker for an ALERT or a paged NO_DATA, and cleared when the recovery
-  // is delivered or the state is reset. Only a delivered page gets a close: an
-  // [OK] for an [ALERT] the channel never saw reads as noise. Null for a rule
-  // whose current breach, if any, has not reached Slack. Not backfilled: a breach
-  // already open when the column shipped reads null until its next delivered page
-  // (a renotify or the next breach), so an edit or resume before then closes nothing.
+  // A delivered opening can be closed on edit, resume or delete. An older
+  // Slack delivery has only this timestamp; new deliveries also record targets.
   pageDeliveredAt    DateTime? @map("page_delivered_at") @db.Timestamp(6)
+  // The destinations that actually received the outstanding notification.
+  pageEmailRecipient String?   @map("page_email_recipient") @db.VarChar
+  pageSlackChannelId String?   @map("page_slack_channel_id") @db.VarChar
+  // Emission stamps survive queue retries. An incident can have several reminders
+  // and a recovery, each of which is delivered once per destination.
+  slackDeliveredEmissionAt DateTime? @map("slack_delivered_emission_at") @db.Timestamp(6)
+  emailDeliveredEmissionAt DateTime? @map("email_delivered_emission_at") @db.Timestamp(6)
   // Null `nextRunAt` means due immediately; `lastClaimedAt` is the CAS token a
   // completing tick writes back against.
   nextRunAt          DateTime? @map("next_run_at") @db.Timestamp(6)

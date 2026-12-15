@@ -79,9 +79,17 @@ describe("listMemory", () => {
 
   it("hides expired notes unless asked, and marks them when shown", async () => {
     const rows = [row("shared", null), row("stale", new Date(now.getTime() - 1000), "l1")];
-    const { db } = fakeDb(rows);
-    expect((await listMemory(db, { projectId: "p1", now })).map((m) => m.key)).toEqual(["shared"]);
+    const { db, findMany } = fakeDb(rows);
+    await listMemory(db, { projectId: "p1", now });
+    expect(findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { projectId: "p1", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      }),
+    );
     const all = await listMemory(db, { projectId: "p1", now, includeExpired: true });
+    expect(findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { projectId: "p1" } }),
+    );
     expect(all.map((m) => [m.key, m.expired])).toEqual([
       ["shared", false],
       ["stale", true],
@@ -98,5 +106,11 @@ describe("listMemory", () => {
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({ include: { loop: { select: { name: true } } } }),
     );
+  });
+
+  it("caps the read at the limit when one is given", async () => {
+    const { db, findMany } = fakeDb();
+    await listMemory(db, { projectId: "p1", now, limit: 5 });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 5 }));
   });
 });
