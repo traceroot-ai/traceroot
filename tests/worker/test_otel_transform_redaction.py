@@ -19,7 +19,11 @@ from shared.span_attributes import SPAN_IDS_PATH, SPAN_PATH, SPAN_STARTS_PATH
 from tests.fixtures.images import data_url, make_png
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.detector_transform import transform_detector_traces
-from worker.otel_transform import transform_otel_to_clickhouse
+from worker.otel_transform import (
+    _REDACTED_SPAN_FIELDS,
+    _REDACTED_TRACE_FIELDS,
+    transform_otel_to_clickhouse,
+)
 
 ANTHROPIC_KEY = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0000"
 OPENAI_KEY = "sk-proj-FAKEFAKEFAKEFAKEFAKEFAKE0000"
@@ -94,6 +98,10 @@ def _payload() -> dict:
                 f"https://deploy:{REPO_PASSWORD}@github.com/acme/agent.git",
             ),
             make_attr("traceroot.git.ref", "main"),
+            make_attr("traceroot.git.source_file", "agent/run.py"),
+            make_attr("traceroot.git.source_line", 42),
+            make_attr("traceroot.git.source_function", "run"),
+            make_attr("traceroot.environment", "staging"),
             make_attr("traceroot.trace.session_id", "session-1"),
             make_attr("traceroot.trace.user_id", "user-1"),
             *_tree_attrs(["agent-run"], [ROOT]),
@@ -157,6 +165,52 @@ def test_every_stored_text_field_is_redacted():
     for value in (root["input"], root["output"], root["metadata"], child["metadata"]):
         json.loads(value)
     json.loads(trace["metadata"])
+
+
+# String fields the transform stores without redaction: ids, names, kinds, enums
+# and short tags. A new string field must be added to one of the redacted field
+# lists in otel_transform or, deliberately, here.
+_UNREDACTED_SPAN_STR_FIELDS = {
+    "span_id",
+    "trace_id",
+    "parent_span_id",
+    "project_id",
+    "name",
+    "span_kind",
+    "status",
+    "error_type",
+    "model_name",
+    "environment",
+    "git_source_file",
+    "git_source_function",
+}
+_UNREDACTED_TRACE_STR_FIELDS = {
+    "trace_id",
+    "project_id",
+    "name",
+    "user_id",
+    "session_id",
+    "environment",
+    "git_ref",
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "redacted", "unredacted"),
+    [
+        ("spans", _REDACTED_SPAN_FIELDS, _UNREDACTED_SPAN_STR_FIELDS),
+        ("traces", _REDACTED_TRACE_FIELDS, _UNREDACTED_TRACE_STR_FIELDS),
+    ],
+)
+def test_every_stored_string_field_is_redacted_or_known_safe(kind, redacted, unredacted):
+    traces, spans = transform_otel_to_clickhouse(_payload(), PROJECT)
+    rows = spans if kind == "spans" else traces
+
+    str_fields = {k for row in rows for k, v in row.items() if isinstance(v, str)}
+
+    assert str_fields - set(redacted) - unredacted == set()
+    # The safe list holds only fields this payload really produces, so it stays exact.
+    assert unredacted <= str_fields
 
 
 def test_metadata_keeps_its_structure_and_span_tree_keys(monkeypatch):
