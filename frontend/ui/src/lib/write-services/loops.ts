@@ -202,16 +202,13 @@ export async function updateLoop(input: {
       if (changed.length === 0) return { result: { ok: true, data: current, changed } };
 
       const { schedule, template, enableRca, ...columns } = data;
-      // The RCA setting lives on the hidden detector.
-      if (enableRca !== undefined) {
-        await tx.detector.update({ where: { id: existing.detectorId }, data: { enableRca } });
-      }
       const now = new Date();
       const row = await tx.loop.update({
         where: { id: existing.id },
         data: {
           ...columns,
           userTouchTime: now,
+          ...(enableRca === undefined ? {} : { detector: { update: { enableRca } } }),
           ...(template === undefined ? {} : { template: template ?? null }),
           ...(schedule === undefined
             ? {}

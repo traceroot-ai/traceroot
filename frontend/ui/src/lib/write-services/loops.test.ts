@@ -351,7 +351,7 @@ describe("updateLoop", () => {
     expect(tx.detector.update).not.toHaveBeenCalled();
   });
 
-  it("writes a changed enableRca to the hidden detector before the Loop", async () => {
+  it("writes a changed enableRca to the hidden detector through the Loop update", async () => {
     tx.loop.update.mockImplementationOnce(async ({ data }: { data: Record<string, unknown> }) =>
       loopRow({ ...data, detector: { enableRca: true } }),
     );
@@ -362,14 +362,9 @@ describe("updateLoop", () => {
       provenance,
     });
     expect(result).toMatchObject({ ok: true, changed: ["enable_rca"], data: { enableRca: true } });
-    expect(tx.detector.update).toHaveBeenCalledWith({
-      where: { id: "d1" },
-      data: { enableRca: true },
-    });
-    expect(tx.detector.update.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.loop.update.mock.invocationCallOrder[0],
-    );
+    expect(tx.detector.update).not.toHaveBeenCalled();
     const update = tx.loop.update.mock.calls[0][0];
+    expect(update.data.detector).toEqual({ update: { enableRca: true } });
     expect(update.data).not.toHaveProperty("enableRca");
     expect(update.include).toEqual(withDetector);
     expect(tx.loop.findFirst).toHaveBeenCalledWith(

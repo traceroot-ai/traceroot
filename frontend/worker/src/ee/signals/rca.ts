@@ -172,7 +172,7 @@ function summariesByDetector(payload: string): Map<string, string> {
 /** How the RCA names a hit's source: its Loop, a deleted Loop, or its detector. */
 function sourceName({ source, detectorName }: SourceFields): string {
   if (source.kind === "loop") return `Loop ${source.loopName}`;
-  if (source.kind === "deleted_loop") return "deleted loop";
+  if (source.kind === "deleted_loop") return "Deleted loop";
   return detectorName ?? "deleted detector";
 }
 
@@ -226,12 +226,12 @@ export async function loadSignalRcaContext(
     // One section per hit, even if merges left two openings for it.
     if (!hit || analysed.has(hit.detectorId)) continue;
     analysed.add(hit.detectorId);
-    const source = sourceOf(hit.detectorId);
+    const fields = sourceOf(hit.detectorId);
     // traceFindings leaves out Loop rows: a Loop hit is summarized by what its signal covers.
-    const loopCovers = source.source.kind === "detector" ? null : o.signal.criteriaCovers || null;
+    const loopCovers = fields.source.kind === "detector" ? null : o.signal.criteriaCovers || null;
     findings.push({
       detectorId: hit.detectorId,
-      detectorName: sourceName(source),
+      detectorName: sourceName(fields),
       summary: summaries.get(hit.detectorId) ?? loopCovers ?? o.signal.title,
       signalTitle: o.signal.title,
     });

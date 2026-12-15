@@ -237,7 +237,7 @@ describe("loadSignalRcaContext", () => {
       },
       {
         detectorId: "d2",
-        detectorName: "deleted loop",
+        detectorName: "Deleted loop",
         summary: "Bookings for the wrong city",
         signalTitle: "Wrong city",
       },
