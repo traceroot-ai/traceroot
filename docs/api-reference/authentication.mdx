@@ -26,7 +26,7 @@ Create a key in your project's settings in [traceroot Cloud](https://app.tracero
 
 A key belongs to one project, so requests made with it need no `project_id`. If you send one anyway, it must match the key's project, or the request fails with `400`.
 
-When you create a key, choose its access. **Ingest**, the default, sends telemetry and reads. **Read only** reads project data, including `POST /sql` and `POST /widgets/query`, but can't send telemetry or change anything: a write fails with `403` and `This API key is read-only and cannot send telemetry or make changes.` Use a read-only key for exports, BI tools, scripts, CI, and any integration that only needs to read. The key list in your project's settings shows each key's access.
+When you create a key, choose its access. **Ingest**, the default, sends telemetry, writes labels, datasets and evaluation runs, and reads. **Read only** reads project data, including `POST /sql` and `POST /widgets/query`, but can't send telemetry or change anything: a write fails with `403`. Use a read-only key for exports, BI tools, scripts, CI, and any integration that only needs to read. The key list in your project's settings shows each key's access. Older keys, and keys created with a signed-in user's credential, can show **Admin**, which can also manage the project's keys.
 
 ### Session token and CLI access token
 

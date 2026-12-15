@@ -11,10 +11,10 @@ const createKeySchema = z.object({
   /**
    * What the new key may do. Defaults to `ingest`, matching
    * `/api/public/api-keys`: the credential a deployed application carries
-   * should be able to send telemetry and nothing else, so the safe scope is
-   * the one you get by not thinking about it. Reading the first trace back is
-   * not a reason to widen it — an `ingest` key reads traces, which is why the
-   * wizard's other mint path has always verified with one.
+   * should be able to send telemetry and read, and nothing more, so the safe
+   * scope is the one you get by not thinking about it. Reading the first trace
+   * back is not a reason to widen it — an `ingest` key reads traces, which is
+   * why the wizard's other mint path has always verified with one.
    *
    * `read` is narrower than `ingest` — it reads project data but cannot send
    * telemetry or change anything — so the member threshold that allows an

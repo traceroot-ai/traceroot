@@ -38,7 +38,11 @@ const ACCESS_LEVEL_OPTIONS: {
   label: string;
   description: string;
 }[] = [
-  { value: "ingest", label: "Ingest", description: "Send telemetry and read" },
+  {
+    value: "ingest",
+    label: "Ingest",
+    description: "Send telemetry, write labels, datasets and evaluation runs, and read",
+  },
   {
     value: "read",
     label: "Read only",
@@ -261,7 +265,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               onKeyDown={(e) => e.key === "Enter" && handleCreate()}
             />
           </div>
-          <fieldset>
+          <fieldset className="min-w-0">
             <legend className="mb-2 block text-sm font-medium">Access</legend>
             <div className="space-y-2">
               {ACCESS_LEVEL_OPTIONS.map((option) => (
@@ -275,7 +279,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                     value={option.value}
                     checked={newKeyScope === option.value}
                     onChange={() => setNewKeyScope(option.value)}
-                    className="mt-0.5 accent-foreground"
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-foreground"
                   />
                   <span>
                     <span className="block text-[13px] font-medium">{option.label}</span>

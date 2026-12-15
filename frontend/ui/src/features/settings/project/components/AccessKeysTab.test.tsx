@@ -152,7 +152,9 @@ it("offers ingest and read-only access, with ingest chosen by default", () => {
   const read = group.getByRole("radio", { name: /^Read only/ }) as HTMLInputElement;
   expect(ingest.checked).toBe(true);
   expect(read.checked).toBe(false);
-  expect(dialog.getByText("Send telemetry and read")).toBeTruthy();
+  expect(
+    dialog.getByText("Send telemetry, write labels, datasets and evaluation runs, and read"),
+  ).toBeTruthy();
   expect(
     dialog.getByText("Can read project data but not send telemetry or change anything"),
   ).toBeTruthy();
