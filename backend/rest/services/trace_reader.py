@@ -285,8 +285,8 @@ def span_cost_details(
     )
     prices = get_model_price(model_name)
     details = cost_breakdown_from_buckets(prices, buckets) or {}
-    # A summed span (the Python Claude Agent SDK result span) is stored on the
-    # short card. Try that when the long card does not add up to the stored cost.
+    # A span that sums several calls is stored on the short card. Try that when the
+    # long card does not add up to the stored cost.
     if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
         details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
     # `cost` is Decimal64(9), so storage rounding stays far below this, while a

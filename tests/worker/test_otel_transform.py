@@ -1107,8 +1107,28 @@ class TestTransformOtelToClickhouse:
         expected = 100 * prices["input"] + 300 * prices["cacheWrite"] + 600 * prices["cacheWrite1h"]
         assert spans[0]["cost"] == pytest.approx(expected)
 
-    def test_claude_agent_sdk_session_total_stays_on_the_short_card(self):
-        """The Python SDK's result span carries the query total, not one prompt.
+    @pytest.mark.parametrize(
+        ("scope", "input_key", "output_key"),
+        [
+            (
+                "traceroot.claude-agent-sdk",
+                "llm.token_count.prompt",
+                "llm.token_count.completion",
+            ),
+            (
+                "@traceroot-ai/claude-agent-sdk",
+                "llm.token_count.prompt",
+                "llm.token_count.completion",
+            ),
+            (
+                "traceroot-mastra",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.output_tokens",
+            ),
+        ],
+    )
+    def test_a_summed_total_stays_on_the_short_card(self, scope, input_key, output_key):
+        """These scopes can put the usage of several calls on one span.
 
         A total past 100K stays on the short card. The same counts from another
         scope are one call and use the long card.
@@ -1136,8 +1156,8 @@ class TestTransformOtelToClickhouse:
                         "bb" * 8,
                         attributes=[
                             make_attr("gen_ai.request.model", "claude-haiku-5-5"),
-                            make_attr("llm.token_count.prompt", 150_000),
-                            make_attr("llm.token_count.completion", 2_000),
+                            make_attr(input_key, 150_000),
+                            make_attr(output_key, 2_000),
                         ],
                     )
                 ],
@@ -1147,7 +1167,7 @@ class TestTransformOtelToClickhouse:
                 _, spans = transform_otel_to_clickhouse(payload, "proj-1")
             return spans[0]["cost"]
 
-        assert cost_for("traceroot.claude-agent-sdk") == pytest.approx(short)
+        assert cost_for(scope) == pytest.approx(short)
         assert cost_for("openinference.instrumentation.anthropic") == pytest.approx(long)
 
     def test_no_1h_portion_omits_key_and_prices_at_combined_rate(self):

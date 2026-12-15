@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
 # deliberately-empty spans get fabricated counts. Python only — the TypeScript scope
-# ("@traceroot-ai/claude-agent-sdk") reports real per-turn usage and is excluded.
+# ("@traceroot-ai/claude-agent-sdk") puts usage on every LLM span and is excluded.
 _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
 
 
@@ -92,6 +92,17 @@ def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
 # scope-keyed check silently misses those traces. "invoke_agent" is a GenAI semconv
 # operation name; "agent_step" is an emitter extension, not in the spec enum.
 _AGGREGATE_USAGE_OPERATIONS = frozenset({"invoke_agent", "agent_step"})
+
+# Scopes that can put the usage of several model calls on one LLM span: a session's or
+# turn's total, or the sum of a generation's steps. Such a sum past a model's
+# long-context threshold is not a long prompt, so these spans keep the short rates.
+_SUMMED_USAGE_SCOPES = frozenset(
+    {
+        "traceroot.claude-agent-sdk",
+        "@traceroot-ai/claude-agent-sdk",
+        "traceroot-mastra",
+    }
+)
 
 
 def _span_aggregates_child_usage(
@@ -1182,12 +1193,10 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        # This scope's result span carries the query total, not one
-                        # prompt, so a sum past the threshold is not a long prompt.
                         cost = cost_from_buckets(
                             get_model_price(model_name),
                             buckets,
-                            long_context=not _scope_skips_text_token_estimation(scope_name),
+                            long_context=scope_name not in _SUMMED_USAGE_SCOPES,
                         )
                         if cost is not None:
                             span_record["cost"] = cost
