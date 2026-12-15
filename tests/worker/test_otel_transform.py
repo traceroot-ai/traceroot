@@ -696,6 +696,13 @@ class TestTransformOtelToClickhouse:
                 "gen_ai.usage.cache_read.input_tokens",
                 "gen_ai.usage.cache_creation.input_tokens",
             ),
+            # OTel GenAI semantic conventions keys.
+            (
+                "otel-genai",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.cache_read.input_tokens",
+                "gen_ai.usage.cache_write.input_tokens",
+            ),
             # pydantic-ai version variants whose cache key names differ — must
             # still be detected so cache isn't silently missed (then overcharged).
             (

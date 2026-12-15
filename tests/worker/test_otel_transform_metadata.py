@@ -202,6 +202,28 @@ def test_cache_and_reasoning_tokens_persisted_in_usage_details():
     assert "gen_ai.usage.details.cache_write_tokens" not in meta
 
 
+def test_otel_genai_cache_write_and_reasoning_keys_persisted():
+    """The OTel GenAI semantic convention spellings populate usage_details."""
+    payload = _otel_payload(
+        [
+            _attr("gen_ai.request.model", "claude-3-5-sonnet-20241022"),
+            _attr("gen_ai.usage.input_tokens", 1000),
+            _attr("gen_ai.usage.output_tokens", 200),
+            _attr("gen_ai.usage.cache_read.input_tokens", 400),
+            _attr("gen_ai.usage.cache_write.input_tokens", 300),
+            _attr("gen_ai.usage.reasoning.output_tokens", 70),
+        ]
+    )
+
+    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    assert spans[0]["input_tokens"] == 1000
+    assert spans[0]["output_tokens"] == 200
+    assert spans[0]["usage_details"]["cache_read_tokens"] == 400
+    assert spans[0]["usage_details"]["cache_write_tokens"] == 300
+    assert spans[0]["usage_details"]["reasoning_tokens"] == 70
+
+
 def test_openinference_reasoning_key_persisted():
     """The first-priority OpenInference reasoning key populates reasoning_tokens."""
     payload = _otel_payload(
