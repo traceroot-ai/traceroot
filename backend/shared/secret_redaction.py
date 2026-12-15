@@ -317,7 +317,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
     _Pattern(
         "url_password",
         re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_URL_PASSWORD}{{1,1024}}@"),
-        lambda m: f"{m.group(1)}{REDACTED}@",
+        lambda m: f"{redact_text(m.group(1))[0]}{REDACTED}@",
         ("://", ":\\/\\/"),
         boundary=None,
         skip_base64=False,
