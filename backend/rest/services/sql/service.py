@@ -30,23 +30,11 @@ learn the shape of the answer. The shape is therefore asked of the server, with
 ``DESCRIBE`` over the very SQL that just ran, so the names and types returned are
 the ones the query would have come back with had a row matched.
 
-**Every statement carries the tenant in its query id.** The curated views run
-as their DEFINER. Where the bootstrap row policies are installed
-(``bootstrap/sql_gateway_users.sql``: the compose stack today, with the Helm
-chart's provisioning a follow-up), that account's tables admit only rows whose
-``project_id`` is the one named in ``initialQueryID()``. The id is
-``<project_id>:<uuid4>``, the project read back as everything before a
-fixed-length suffix, so a project id may itself contain the separator.
-
-What that protects against, precisely: a defect in the validator or the
-rewriter that lets SQL through naming another project's view call. The
-database then answers with nothing rather than that project's rows, because
-the id this service sends names the authenticated project. It is NOT a defence
-against a leaked read-only password: the query id is chosen by whoever holds
-the credentials, so they can name any project they like. It also covers only
-reads through the views; on the self-host fallback, which runs as the
-privileged application account, SQL that reached a physical table directly
-would not be limited by it.
+**Every statement carries the tenant in its query id.** Each query, the
+``DESCRIBE`` included, is sent with ``tenant_query_id(project_id)`` for the
+authenticated project, which the row policies in
+``bootstrap/sql_gateway_users.sql`` read to limit the curated views to that
+project. The threat model, rollout and limits are documented there.
 """
 
 from __future__ import annotations

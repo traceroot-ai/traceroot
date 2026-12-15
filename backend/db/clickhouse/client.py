@@ -386,14 +386,9 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
       log a loud warning.
 
     Tenant isolation still depends on the application binding the authenticated
-    project_id into the view call. Where the bootstrap row policies are installed
-    (``bootstrap/sql_gateway_users.sql``, the compose stack today; the Helm chart does not
-    install them yet), reads THROUGH the curated views are additionally limited by the
-    database to the project named in the query id, on the fallback as on the read-only
-    account, because the policies follow the views' DEFINER. That backstop covers the
-    views only. The fallback runs user SQL as the privileged application account, which
-    those policies leave unrestricted, so SQL that slipped past the validator and rewriter
-    naming a physical table directly would still read every tenant's rows here.
+    project_id into the view call. Where the row policies in
+    ``bootstrap/sql_gateway_users.sql`` are installed they also limit reads through the
+    curated views, on either path; that file has the threat model and what they don't cover.
     """
     global _ro_client
     if _ro_client is not None:

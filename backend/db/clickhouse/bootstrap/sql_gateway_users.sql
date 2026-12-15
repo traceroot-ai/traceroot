@@ -36,30 +36,31 @@ GRANT SELECT ON __DB__.spans  TO sql_gateway_writer;
 GRANT SELECT ON __DB__.traces TO sql_gateway_writer;
 
 -- 2) Tenant scope, enforced by the database for reads through the curated views.
--- The views are SQL SECURITY DEFINER, so they read the physical tables AS the writer,
--- and the writer's row policies are the ones that apply, whoever called the view. (A
--- policy bound to the read-only caller does nothing inside a DEFINER view.) Each policy
--- admits a row only when its project_id is the tenant named in the query id:
+-- The views are SQL SECURITY DEFINER, so they read the physical tables AS the writer and
+-- the writer's row policies apply whoever called the view: the read-only account, or the
+-- application account on the self-host fallback. (A policy bound to the caller does
+-- nothing inside a DEFINER view.) Each policy admits a row only when its project_id is
+-- the tenant named in the query id:
 --
 --   query id = '<project_id>:<uuid4>'      (rest/services/sql/service.py)
 --   tenant   = everything before the last 37 characters, when the id has that shape
 --
 -- Anything else, including an id the server generated, yields NULL, and
--- `project_id = NULL` admits nothing. The project is cut from the END by a fixed
--- length rather than split on the separator, so a project id may contain ':'. The
--- column stays bare on the left so the primary key still prunes on it. Measured on 25.2
--- with 600k spans, a two-day count through spans_public_v1 as the read-only account read
--- the same 29 marks and 237,568 rows with and without the policies (read bytes rose from
--- 0.97 MB to 6.7 MB). The views did not use the spans projection either way.
+-- `project_id = NULL` admits nothing. Cutting a fixed length from the END rather than
+-- splitting on ':' lets a project id contain ':'. The column stays bare on the left so
+-- the primary key still prunes on it. Measured on 25.2 with 600k spans, a two-day count
+-- through spans_public_v1 as the read-only account read the same 29 marks and 237,568
+-- rows with and without the policies (read bytes rose from 0.97 MB to 6.7 MB). The views
+-- did not use the spans projection either way.
 --
 -- What this is: a backstop against a validator or rewriter defect that lets SQL through
 -- naming another project's view call. The API sends the AUTHENTICATED project in the
--- query id, so such SQL reads nothing. What it is not: a defence against a leaked
--- read-only password. The query id is a request parameter, chosen by whoever holds the
--- credentials, so they can name any project. It also covers the views only: an account
--- other than the writer (the application account the self-host fallback runs as) is
--- unrestricted below, so SQL reaching a physical table directly on that path is not
--- limited by it.
+-- query id, so such SQL reads nothing rather than that project's rows. What it is not:
+-- a defence against a leaked read-only password. The query id is a request parameter,
+-- chosen by whoever holds the credentials, so they can name any project. Nor does it
+-- cover anything but the views: every account other than the writer is unrestricted
+-- below, so on the self-host fallback, which runs user SQL as the privileged application
+-- account, SQL that reaches a physical table directly still reads every tenant's rows.
 --
 -- Where it exists: only where this script runs, which is the compose stack's
 -- clickhouse-init. The Helm chart provisions the gateway accounts itself and does not
@@ -79,8 +80,7 @@ GRANT SELECT ON __DB__.traces TO sql_gateway_writer;
 --       sql_gateway_tenant_scope ON __DB__.traces
 --
 -- Policies are name-based like the grants above, so this runs before the migrations
--- create the tables. They must follow the CREATE USER, though: a policy naming an
--- account that does not exist fails.
+-- create the tables, but after the CREATE USER: a policy naming a missing account fails.
 --
 -- Order matters, because clickhouse-client stops at the first failing statement and a
 -- table-level policy replaces the database-level ones on that table:
