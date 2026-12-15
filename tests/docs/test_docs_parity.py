@@ -20,6 +20,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = REPO_ROOT / "docs"
 FRONTEND_DIR = REPO_ROOT / "frontend"
+EXAMPLES_DIR = REPO_ROOT / "examples"
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -266,3 +267,130 @@ def test_snippets_drift_parity() -> None:
     assert result.returncode == 0, (
         f"Doc snippets are out of sync with examples/:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     )
+
+
+def _parse_version_tuple(raw: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in raw.split("."))
+
+
+def test_example_sdk_version_floors() -> None:
+    """Every example allows current traceroot SDK releases without 0.x lock-in."""
+    py_reqs = sorted(EXAMPLES_DIR.glob("python/*/requirements.txt"))
+    assert py_reqs, "No Python example requirements.txt files found"
+
+    for req_path in py_reqs:
+        lines = [
+            line.split("#", 1)[0].strip()
+            for line in req_path.read_text(encoding="utf-8").splitlines()
+        ]
+        traceroot_specs = [
+            line for line in lines if re.match(r"^traceroot(?:\[.*\])?(?:[<>=!~].*)?$", line)
+        ]
+        assert traceroot_specs, f"Missing traceroot dependency in {req_path.relative_to(REPO_ROOT)}"
+        for spec in traceroot_specs:
+            match = re.match(r"^traceroot(?:\[.*\])?>=(\d+\.\d+\.\d+)$", spec)
+            assert match and _parse_version_tuple(match.group(1)) >= (0, 2, 0), (
+                f"{req_path.relative_to(REPO_ROOT)} must use traceroot>=0.2.0+ (found {spec!r})"
+            )
+
+    ts_pkgs = sorted(EXAMPLES_DIR.glob("typescript/*/package.json"))
+    assert ts_pkgs, "No TypeScript example package.json files found"
+
+    for pkg_path in ts_pkgs:
+        data = json.loads(pkg_path.read_text(encoding="utf-8"))
+        deps = data.get("dependencies", {})
+        spec = deps.get("@traceroot-ai/traceroot")
+        assert isinstance(spec, str), (
+            f"Missing @traceroot-ai/traceroot dependency in {pkg_path.relative_to(REPO_ROOT)}"
+        )
+        # On 0.x versions, ^0.x.y only resolves 0.x.*, blocking newer 0.y releases.
+        assert not spec.startswith("^0."), (
+            f"{pkg_path.relative_to(REPO_ROOT)} uses 0.x caret range {spec!r}; "
+            "use '>=0.4.0 <1.0.0' so new 0.x releases resolve"
+        )
+        floor_match = re.search(r">=(\d+\.\d+\.\d+)", spec)
+        assert floor_match and _parse_version_tuple(floor_match.group(1)) >= (0, 4, 0), (
+            f"{pkg_path.relative_to(REPO_ROOT)} must require >=0.4.0 (found {spec!r})"
+        )
+
+
+def test_no_deprecated_or_invalid_models_in_docs_and_examples() -> None:
+    """Docs and examples must not reference retired, deprecated, or non-existent model IDs."""
+    forbidden_re = re.compile(
+        r"\b(?:"
+        r"gemini-2\.0-pro"
+        r"|claude-sonnet-4-20250514"
+        r"|claude-sonnet-4-5-20250929"
+        r"|claude-sonnet-4-6"
+        r"|claude-opus-4-6"
+        r"|claude-haiku-4-5-20251001"
+        r"|us\.anthropic\.claude-haiku-4-5-20251001-v1:0"
+        r"|gpt-4o-mini"
+        r"|gpt-4o"
+        r"|gpt-4\.1"
+        r"|gpt-audio-mini"
+        r")\b"
+    )
+    # Catalog/history pages document older IDs intentionally; pi stays on gpt-4o-mini until #2369.
+    allowed_paths = {
+        Path("docs/ai-agent/byok.mdx"),
+        Path("docs/integrations/internal-models.mdx"),
+        Path("docs/integrations/pi.mdx"),
+        Path("examples/typescript/pi-agent-sdk/agent.ts"),
+    }
+
+    scan_files: list[Path] = list(DOCS_DIR.rglob("*.mdx"))
+    for ext in ("*.py", "*.ts", "*.md", ".env.example"):
+        scan_files.extend(EXAMPLES_DIR.rglob(ext))
+
+    violations: list[str] = []
+    for file_path in sorted(scan_files):
+        rel = file_path.relative_to(REPO_ROOT)
+        if "node_modules" in rel.parts or rel in allowed_paths:
+            continue
+        text = file_path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            match = forbidden_re.search(line)
+            if match:
+                violations.append(f"{rel}:{lineno}: found {match.group(0)!r}")
+
+    assert not violations, (
+        "Deprecated or invalid model IDs found in docs/examples:\n" + "\n".join(violations)
+    )
+
+
+def test_updated_examples_respect_model_parameter_constraints() -> None:
+    """GPT-6 Luna tool/Chat Completions and Claude 5.5 examples avoid rejected parameters."""
+    reasoning_none_required = [
+        EXAMPLES_DIR / "python" / "openai-tool-agent" / "main.py",
+        EXAMPLES_DIR / "python" / "pydantic-ai-tool-agent" / "main.py",
+        EXAMPLES_DIR / "python" / "langgraph-code-agent" / "agent.py",
+        EXAMPLES_DIR / "python" / "llamaindex-rag" / "main.py",
+        EXAMPLES_DIR / "python" / "dspy-agent" / "main.py",
+        EXAMPLES_DIR / "typescript" / "openai" / "agent.ts",
+        EXAMPLES_DIR / "typescript" / "vercel-ai" / "agent.ts",
+    ]
+    for path in reasoning_none_required:
+        text = path.read_text(encoding="utf-8")
+        pattern = (
+            r"""["']?(?:reasoning_effort|openai_reasoning_effort|reasoningEffort)"""
+            r"""["']?\s*[:=]\s*["']none["']"""
+        )
+        assert re.search(pattern, text), (
+            f"{path.relative_to(REPO_ROOT)} must disable reasoning ('none') for GPT-6 Luna"
+        )
+
+    no_zero_temp_files = [
+        EXAMPLES_DIR / "python" / "langgraph-code-agent" / "agent.py",
+        EXAMPLES_DIR / "typescript" / "langchain" / "agent.ts",
+        EXAMPLES_DIR / "typescript" / "deepagents" / "agent.ts",
+        DOCS_DIR / "integrations" / "langchain.mdx",
+        DOCS_DIR / "integrations" / "langchain-deepagents.mdx",
+        DOCS_DIR / "cookbooks" / "debug-langgraph-agent.mdx",
+    ]
+    for path in no_zero_temp_files:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"temperature\s*[:=]\s*0\b", text), (
+            f"{path.relative_to(REPO_ROOT)} passes temperature=0 "
+            "which GPT-6 Luna / Claude 5.5 reject"
+        )

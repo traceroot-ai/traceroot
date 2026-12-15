@@ -20,7 +20,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 
     # OpenAI calls are tracked automatically; cost requires a priced model ID
     client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6-luna",
         messages=[{"role": "user", "content": "Hello"}],
     )
     traceroot.flush()
@@ -38,7 +38,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 
     // OpenAI calls are tracked automatically; cost requires a priced model ID
     await client.chat.completions.create({
-      model: 'gpt-4o',
+      model: 'gpt-6-luna',
       messages: [{ role: 'user', content: 'Hello' }],
     });
     await TraceRoot.shutdown();

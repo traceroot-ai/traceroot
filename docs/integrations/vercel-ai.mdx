@@ -69,7 +69,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 
     // The agent run, both model calls, and the getWeather tool call are all traced.
     const result = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       instructions: 'You are a concise weather assistant.',
       prompt: 'What is the weather in Tokyo?',
       stopWhen: isStepCount(5),
@@ -98,7 +98,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 
     // The agent run, both model calls, and the getWeather tool call are all traced.
     const result = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       system: 'You are a concise weather assistant.',
       prompt: 'What is the weather in Tokyo?',
       stopWhen: stepCountIs(5),
@@ -122,7 +122,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
 ## Verify
 
 Run your code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). On AI SDK 7, the root span is `invoke_agent <model>`, for example `invoke_agent gpt-4o-mini`, and `functionId` is recorded as `gen_ai.agent.name`. On AI SDK 6, the root span is `ai.generateText`, and `functionId` is a telemetry attribute that doesn't rename it.
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). On AI SDK 7, the root span is `invoke_agent <model>`, for example `invoke_agent gpt-6-luna`, and `functionId` is recorded as `gen_ai.agent.name`. On AI SDK 6, the root span is `ai.generateText`, and `functionId` is a telemetry attribute that doesn't rename it.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured

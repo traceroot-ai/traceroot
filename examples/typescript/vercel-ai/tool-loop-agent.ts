@@ -62,7 +62,7 @@ import { TraceRoot, observe, usingAttributes } from '@traceroot-ai/traceroot';
 TraceRoot.initialize();
 console.log('[Observability: traceroot]');
 
-const LLM = openai('gpt-4o-mini');
+const LLM = openai('gpt-6-luna');
 const EMBEDDINGS = openai.embedding('text-embedding-3-small');
 
 // ── Mock data (stands in for a real orders / policy backend) ────────────────────

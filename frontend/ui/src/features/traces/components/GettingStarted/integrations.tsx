@@ -205,7 +205,7 @@ traceroot.initialize(integrations=[
     name: "DSPy",
     href: "https://traceroot.ai/docs/integrations/dspy",
     category: "framework",
-    // DSPy is provider-agnostic; the docs example is dspy.LM("openai/gpt-4o-mini").
+    // DSPy is provider-agnostic; the docs example is dspy.LM("openai/gpt-6-luna", ...).
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/dspy.png",
     setup: {
@@ -248,7 +248,7 @@ traceroot.initialize(integrations=[Integration.GOOGLE_ADK])`,
     href: "https://traceroot.ai/docs/integrations/langchain",
     category: "framework",
     common: true,
-    // LangChain wraps any chat model; the docs example is ChatOpenAI(model="gpt-4o").
+    // LangChain wraps any chat model; the docs example is ChatOpenAI(model="gpt-6-luna").
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/langchain.png",
     setup: {
@@ -278,7 +278,7 @@ TraceRoot.initialize({
     name: "LangChain DeepAgents",
     href: "https://traceroot.ai/docs/integrations/langchain-deepagents",
     category: "framework",
-    // DeepAgents takes any model; the docs example is claude-sonnet-4-6 / ChatAnthropic.
+    // DeepAgents takes any model; the docs example is claude-sonnet-5-5 / ChatAnthropic.
     providerKey: { kind: "suggested", adapter: LLMAdapter.ANTHROPIC },
     logo: "/logo/integrations/langchain.png",
     setup: {
@@ -350,7 +350,7 @@ traceroot.initialize(integrations=[Integration.AGENT_FRAMEWORK])`,
     name: "Mastra",
     href: "https://traceroot.ai/docs/integrations/mastra",
     category: "framework",
-    // Mastra takes any AI SDK model; the docs example is anthropic("claude-haiku-4-5-...").
+    // Mastra takes any AI SDK model; the docs example is anthropic("claude-haiku-5-5").
     providerKey: { kind: "suggested", adapter: LLMAdapter.ANTHROPIC },
     logo: "/logo/integrations/mastra.svg",
     logoDark: "/logo/integrations/mastra-dark.svg",
@@ -442,7 +442,7 @@ TraceRoot.initialize({
     name: "Pydantic AI",
     href: "https://traceroot.ai/docs/integrations/pydantic-ai",
     category: "framework",
-    // Pydantic AI names the model as a string; the docs example is "openai:gpt-4o-mini".
+    // Pydantic AI names the model as a string; the docs example is "openai:gpt-6-luna".
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/pydantic-ai.png",
     setup: {
@@ -464,7 +464,7 @@ traceroot.initialize(integrations=[Integration.PYDANTIC_AI])`,
     href: "https://traceroot.ai/docs/integrations/vercel-ai",
     category: "framework",
     common: true,
-    // The AI SDK is provider-agnostic; the docs example is openai("gpt-4o-mini").
+    // The AI SDK is provider-agnostic; the docs example is openai("gpt-6-luna").
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/vercel-ai.svg",
     logoDark: "/logo/integrations/vercel-ai-dark.svg",
