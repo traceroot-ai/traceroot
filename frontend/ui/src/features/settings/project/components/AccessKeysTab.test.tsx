@@ -134,3 +134,84 @@ it("associates the API key name field with its visible label", () => {
   fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
   expect(within(screen.getByRole("dialog")).getByLabelText("Name (optional)")).toBeTruthy();
 });
+
+function renderTab() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AccessKeysTab projectId="p" />
+    </QueryClientProvider>,
+  );
+}
+
+it("offers ingest and read-only access, with ingest chosen by default", () => {
+  renderTab();
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const group = within(dialog.getByRole("group", { name: "Access" }));
+  const ingest = group.getByRole("radio", { name: /^Ingest/ }) as HTMLInputElement;
+  const read = group.getByRole("radio", { name: /^Read only/ }) as HTMLInputElement;
+  expect(ingest.checked).toBe(true);
+  expect(read.checked).toBe(false);
+  expect(dialog.getByText("Send telemetry and read")).toBeTruthy();
+  expect(
+    dialog.getByText("Can read project data but not send telemetry or change anything"),
+  ).toBeTruthy();
+});
+
+it.each([
+  ["the default", null, "ingest"],
+  ["Read only", /^Read only/, "read"],
+] as const)("sends the chosen scope when creating with %s", async (_label, choice, scope) => {
+  vi.mocked(createAccessKey).mockResolvedValue({
+    data: {
+      id: "key-new",
+      key: "tr-new",
+      key_hint: "tr-new",
+      name: "Exports",
+      scope,
+      expire_time: null,
+      last_use_time: null,
+      create_time: "2026-12-15T00:00:00Z",
+    },
+  });
+  renderTab();
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Name (optional)"), { target: { value: "Exports" } });
+  if (choice) fireEvent.click(dialog.getByRole("radio", { name: choice }));
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
+  expect(await screen.findByText(/New API key created/)).toBeTruthy();
+  expect(createAccessKey).toHaveBeenCalledWith("p", "Exports", scope);
+});
+
+it("resets the access choice to ingest when the dialog is reopened", () => {
+  renderTab();
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("radio", { name: /^Read only/ }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  const ingest = within(screen.getByRole("dialog")).getByRole("radio", {
+    name: /^Ingest/,
+  }) as HTMLInputElement;
+  expect(ingest.checked).toBe(true);
+});
+
+it("shows each key's access level as a badge", async () => {
+  const base = { key_hint: "tr-1234", create_time: "2026-01-01T00:00:00Z", last_use_time: null };
+  vi.mocked(getAccessKeys).mockResolvedValue({
+    access_keys: [
+      { ...base, id: "k1", name: "Exports", scope: "read" },
+      { ...base, id: "k2", name: "Production", scope: "ingest" },
+      { ...base, id: "k3", name: "Legacy", scope: "admin" },
+    ],
+  } as Awaited<ReturnType<typeof getAccessKeys>>);
+  renderTab();
+  await screen.findByText("Exports");
+  expect(screen.getByRole("columnheader", { name: "Access" })).toBeTruthy();
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("cell")[2].textContent)).toEqual([
+    "Read only",
+    "Ingest",
+    "Admin",
+  ]);
+});

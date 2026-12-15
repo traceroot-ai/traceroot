@@ -9,6 +9,7 @@ import { AddButton } from "@/components/ui/add-button";
 import { DeleteIconButton } from "@/components/ui/delete-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -25,10 +26,31 @@ import {
   deleteAccessKey,
   type AccessKey,
 } from "@/lib/api";
+import type { AccessKeyScope, MintableAccessKeyScope } from "@/types/api";
 
 interface AccessKeysTabProps {
   projectId: string;
 }
+
+/** The access levels the create dialog offers, default first. */
+const ACCESS_LEVEL_OPTIONS: {
+  value: MintableAccessKeyScope;
+  label: string;
+  description: string;
+}[] = [
+  { value: "ingest", label: "Ingest", description: "Send telemetry and read" },
+  {
+    value: "read",
+    label: "Read only",
+    description: "Can read project data but not send telemetry or change anything",
+  },
+];
+
+const SCOPE_BADGE_LABEL: Record<AccessKeyScope, string> = {
+  read: "Read only",
+  ingest: "Ingest",
+  admin: "Admin",
+};
 
 function formatKeyHint(keyHint: string): string {
   if (keyHint.startsWith("tr-")) {
@@ -47,6 +69,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyScope, setNewKeyScope] = useState<MintableAccessKeyScope>("ingest");
   const [newKeyData, setNewKeyData] = useState<{ key: string; keyHint: string } | null>(null);
   const [editingKey, setEditingKey] = useState<{ id: string; name: string } | null>(null);
   const [keyToDelete, setKeyToDelete] = useState<AccessKey | null>(null);
@@ -58,11 +81,13 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const createMutation = useMutation({
-    mutationFn: (name: string) => createAccessKey(projectId, name || undefined),
+    mutationFn: ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) =>
+      createAccessKey(projectId, name || undefined, scope),
     onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
       setNewKeyData({ key: response.data.key, keyHint: response.data.key_hint });
       setNewKeyName("");
+      setNewKeyScope("ingest");
       setShowCreateDialog(false);
     },
   });
@@ -86,7 +111,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const handleCreate = () => {
-    createMutation.mutate(newKeyName);
+    createMutation.mutate({ name: newKeyName, scope: newKeyScope });
   };
 
   const handleCloseNewKey = () => {
@@ -125,6 +150,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
         <AddButton
           onClick={() => {
             createMutation.reset();
+            setNewKeyScope("ingest");
             setShowCreateDialog(true);
           }}
         >
@@ -185,6 +211,32 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               onKeyDown={(e) => e.key === "Enter" && handleCreate()}
             />
           </div>
+          <fieldset>
+            <legend className="mb-2 block text-sm font-medium">Access</legend>
+            <div className="space-y-2">
+              {ACCESS_LEVEL_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className="flex cursor-pointer items-start gap-2 border px-3 py-2 has-[:checked]:border-foreground"
+                >
+                  <input
+                    type="radio"
+                    name={`${formId}-key-scope`}
+                    value={option.value}
+                    checked={newKeyScope === option.value}
+                    onChange={() => setNewKeyScope(option.value)}
+                    className="mt-0.5 accent-foreground"
+                  />
+                  <span>
+                    <span className="block text-[13px] font-medium">{option.label}</span>
+                    <span className="block text-[12px] text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           {createMutation.error instanceof ImpersonationError && (
             <p role="alert" className="text-sm text-destructive">
               {createMutation.error.message}
@@ -308,6 +360,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               <tr className="border-b text-left">
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Name</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Key</th>
+                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Access</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Created</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
                   Last Used
@@ -333,6 +386,9 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                     <code className="bg-muted px-1.5 py-0.5 font-mono text-[12px]">
                       {formatKeyHint(key.key_hint)}
                     </code>
+                  </td>
+                  <td className="px-3 py-2">
+                    {key.scope && <Badge>{SCOPE_BADGE_LABEL[key.scope]}</Badge>}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {formatRelativeTime(key.create_time)}
