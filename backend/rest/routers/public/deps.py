@@ -933,8 +933,9 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
     403, not 401: the key is genuine, so sending the caller back to
     re-authenticate with a credential that will never work is a worse answer than
     naming what it lacks. The status and the body are the control plane's,
-    verbatim: :data:`READ_ONLY_SCOPE_DETAIL` for a ``read`` key,
-    :data:`INSUFFICIENT_SCOPE_DETAIL` for any other under-scoped one.
+    verbatim: :data:`READ_ONLY_SCOPE_DETAIL` for a ``read`` key refused an
+    ``ingest`` requirement, :data:`INSUFFICIENT_SCOPE_DETAIL` for any key
+    (``read`` included) refused an ``admin`` one.
 
     Args:
         auth (AuthResult): The resolved credential.
@@ -956,17 +957,27 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail=READ_ONLY_SCOPE_DETAIL if scope == "read" else INSUFFICIENT_SCOPE_DETAIL,
+        # The read-only message is for a read key refused a write. Where admin is
+        # required, every lesser key — read included — gets the admin message, so
+        # a read key on an admin read (``GET /api-keys``) is not told "read-only"
+        # as if that were the reason.
+        detail=(
+            READ_ONLY_SCOPE_DETAIL
+            if scope == "read" and required == "ingest"
+            else INSUFFICIENT_SCOPE_DETAIL
+        ),
     )
 
 
 async def require_ingest_key_scope(auth: KeyAuth) -> None:
     """Require an ``ingest``-scoped (or wider) key on a key-only public route.
 
-    Every key-accepting route already enforces this floor on a non-read request
-    (:func:`enforce_key_scope`); this lets a route state it explicitly, and
-    applies it regardless of method. Shares the cached inner credential with the
-    stamped annotation, like :func:`require_admin_key_scope`.
+    Not needed to protect a write: the central :func:`enforce_key_scope`, run by
+    both key-accepting stamp functions, already applies the ``ingest`` floor to
+    every key request that is not a read. Use this only on a route that must
+    require ``ingest`` regardless of method — for example a GET that should stay
+    closed to ``read`` keys. Shares the cached inner credential with the stamped
+    annotation, like :func:`require_admin_key_scope`.
 
     Args:
         auth (AuthResult): The resolved API-key credential.

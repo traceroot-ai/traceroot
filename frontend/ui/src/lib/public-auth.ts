@@ -63,6 +63,11 @@ export const READ_ONLY_KEY_MESSAGE =
  * The scope a request needs by default: `read` for a GET/HEAD, `ingest` for
  * anything else. Applied to every request, so a write route that forgets to ask
  * for a scope still refuses a `read` key.
+ *
+ * Unlike the Python service, which also admits the POST reads the tool curation
+ * marks `readOnly` (SQL, widget queries), this treats only GET/HEAD as reads:
+ * no Next.js public route is a POST read today. A future POST read under
+ * /api/public must be listed here explicitly, or a `read` key will be refused it.
  */
 function methodFloor(request: Request): ApiKeyScope {
   // A request with no method is not taken for a read: fail closed.
@@ -139,8 +144,9 @@ function bearerToken(request: Request): string | null {
  *
  * The scope a request needs is derived from its method (`read` for GET/HEAD,
  * `ingest` otherwise); `require` can only raise that, never lower it. A `read`
- * key below the floor is refused as `read_only`, any other under-scoped key as
- * `insufficient_scope`.
+ * key refused by the method's floor (a write) is `read_only`; a key that clears
+ * the floor but not an explicit `admin` requirement (a `read` key on an admin
+ * read included) is `insufficient_scope`.
  *
  * It answers with a reason rather than a response because the surfaces do not
  * agree on the wire: the Bearer public API answers `{detail}` and tells an
@@ -221,7 +227,13 @@ export async function resolveApiKeyProject(
   const required =
     options.require !== undefined && !scopeCovers(floor, options.require) ? options.require : floor;
   if (!scopeCovers(scope, required)) {
-    return { ok: false, reason: scope === "read" ? "read_only" : "insufficient_scope" };
+    // `read_only` only when the method's floor is what refused the key, i.e. a
+    // read key on a write. A read key that clears the floor but not an explicit
+    // `admin` requirement (an admin read) is refused for the reason an ingest
+    // key is. This matches the Python service, whose central check refuses a
+    // read key on any write before an admin dependency runs.
+    const readOnly = !scopeCovers(scope, floor);
+    return { ok: false, reason: readOnly ? "read_only" : "insufficient_scope" };
   }
 
   return {

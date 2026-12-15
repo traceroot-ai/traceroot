@@ -279,13 +279,20 @@ def test_scopes_are_ordered(scope, required):
     assert require_scope(_key_auth(scope), required) is None
 
 
-@pytest.mark.parametrize("required", ["ingest", "admin"])
-def test_a_read_key_is_refused_anything_above_read(required):
-    """A read key gets the read-only message, never the ingestion one."""
+def test_a_read_key_is_refused_ingest_as_read_only():
+    """A read key refused a write gets the read-only message, never the ingestion one."""
     with pytest.raises(HTTPException) as exc_info:
-        require_scope(_key_auth("read"), required)
+        require_scope(_key_auth("read"), "ingest")
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == READ_ONLY_SCOPE_DETAIL
+
+
+def test_a_read_key_is_refused_admin_with_the_admin_message():
+    """Being read-only is not why a read key cannot manage keys; admin is."""
+    with pytest.raises(HTTPException) as exc_info:
+        require_scope(_key_auth("read"), "admin")
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == INSUFFICIENT_SCOPE_DETAIL
 
 
 @pytest.mark.parametrize("required", ["read", "ingest", "admin"])

@@ -212,12 +212,20 @@ describe("resolveApiKeyProject", () => {
     },
   );
 
-  it("refuses a read key where admin is required, as read_only", async () => {
+  it("refuses a read key on an admin read as insufficient_scope, not read_only", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
     expect(await resolveApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" })).toEqual({
       ok: false,
-      reason: "read_only",
+      reason: "insufficient_scope",
     });
+  });
+
+  it("refuses a read key on an admin write as read_only, like the Python service", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, "POST"), {
+      require: "admin",
+    });
+    expect(result).toEqual({ ok: false, reason: "read_only" });
   });
 
   it("never lets an explicit requirement lower the method's floor", async () => {
@@ -291,12 +299,24 @@ describe("requireApiKeyProject (Bearer public API)", () => {
     });
   });
 
-  it("answers 403 {detail} with the read-only message for a read key", async () => {
+  it("answers 403 {detail} with the read-only message for a read key on a write", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await requireApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, "POST"), {
+      require: "admin",
+    });
+    if (result.ok) throw new Error("expected a refusal");
+    expect(result.response.status).toBe(403);
+    expect(await result.response.json()).toEqual({ detail: READ_ONLY });
+  });
+
+  it("answers 403 {detail} with the admin message for a read key on an admin read", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
     const result = await requireApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" });
     if (result.ok) throw new Error("expected a refusal");
     expect(result.response.status).toBe(403);
-    expect(await result.response.json()).toEqual({ detail: READ_ONLY });
+    expect(await result.response.json()).toEqual({
+      detail: "This API key is scoped to telemetry ingestion and cannot manage project settings.",
+    });
   });
 });
 

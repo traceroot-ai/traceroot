@@ -79,6 +79,10 @@ export async function POST(request: NextRequest) {
   // would treat this key as `ingest`, so it is refused rather than answered:
   // during a rolling deploy an older backend then rejects read-only keys (401)
   // instead of letting them write.
+  //
+  // The reverse is not covered: rolling this web app back past this change
+  // while read keys exist would let the older `parseScope` treat them as
+  // `ingest`, which can write. Revoke read keys before any such rollback.
   if (scope === "read" && !acceptsScopes?.includes("read")) {
     return NextResponse.json(
       { valid: false, error: "This API key's scope is not supported by this API version" },

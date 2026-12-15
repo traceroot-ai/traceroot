@@ -143,10 +143,21 @@ def test_a_read_key_is_refused_every_write(method, path):
 
 
 @respx.mock
-@pytest.mark.parametrize("method,path", [("GET", "/api-keys"), ("POST", "/trace-deletions")])
-def test_a_read_key_is_refused_admin_routes_as_read_only(method, path):
+@pytest.mark.parametrize("path", ["/api-keys", "/trace-deletions/del_1"])
+def test_a_read_key_on_an_admin_read_gets_the_admin_message(path):
+    """An admin read clears the read floor; the admin requirement is what refuses it."""
     _mock_key("read")
-    resp = _client().request(method, f"{PREFIX}{path}", headers=KEY_HEADER, json={})
+    resp = _client().get(f"{PREFIX}{path}", headers=KEY_HEADER)
+    assert resp.status_code == 403, resp.text
+    assert resp.json() == {"detail": INSUFFICIENT_SCOPE_DETAIL}
+
+
+@respx.mock
+@pytest.mark.parametrize("path", ["/api-keys", "/trace-deletions"])
+def test_a_read_key_on_an_admin_write_is_refused_as_read_only(path):
+    """A write is refused by the central floor first, as on the control plane."""
+    _mock_key("read")
+    resp = _client().post(f"{PREFIX}{path}", headers=KEY_HEADER, json={})
     assert resp.status_code == 403, resp.text
     assert resp.json() == {"detail": READ_ONLY_SCOPE_DETAIL}
 
