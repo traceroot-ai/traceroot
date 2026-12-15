@@ -107,21 +107,6 @@ describe("renderEmailCard", () => {
     expect(html.indexOf(".hdr-txt")).toBeLessThan(html.indexOf("</head>"));
   });
 
-  it("styles the CTA like the homepage and uses the monospace override in Outlook", () => {
-    const html = renderEmailCard(params);
-    const head = html.split("</head>")[0];
-    expect(head).toContain("@font-face");
-    expect(head).toContain("font-family: 'Geist Mono CTA'");
-    expect(head).toContain("https://traceroot.ai/redesign/5f3d6ad60f29d6cb.woff2");
-    const button = html.match(/<a [^>]+>/)?.[0];
-    expect(button).toContain("font-family:'Geist Mono CTA','Geist Mono',");
-    expect(button).toContain("monospace;");
-    expect(button).toContain(
-      "font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase;-webkit-font-smoothing:antialiased",
-    );
-    expect(button).toContain('class="mono"');
-  });
-
   it("stays readable when a mail client darkens it", () => {
     const html = renderEmailCard(params);
 
@@ -133,10 +118,9 @@ describe("renderEmailCard", () => {
       expect(html).toContain("/images/email_header_wordmark_white.png");
       expect(html).toContain("/images/email_header_art_teal.png");
     }
-    // The teal button with the warm-white label; its border, in its own color,
-    // turns into an outline on a dark card.
+    // The teal border becomes an outline on a dark card.
     expect(html).toMatch(/background-color: #14B8B0; border: 1px solid #14B8B0;/);
-    expect(html).toContain("color: #FFFBF5;");
+    expect(html).toMatch(/<a [^>]*style="[^"]* color: #0B1015;[^"]*">\s*Do the thing/);
   });
 
   describe("with the logo setting", () => {

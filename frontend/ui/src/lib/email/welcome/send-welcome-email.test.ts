@@ -19,7 +19,7 @@ vi.mock("@traceroot/core", () => ({
   EMAIL_FONT_STACK: "sans-serif",
   emailLogoImg: (height: number) => `<img src="https://example.com/logo.png" height="${height}">`,
   EMAIL_PIXEL_WORDMARK_URL: "https://example.com/pixel.png",
-  EMAIL_BUTTON: { background: "#14B8B0", label: "#FFFBF5", typography: "font-family:monospace" },
+  EMAIL_BUTTON: { background: "#14B8B0", label: "#0B1015" },
   EMAIL_HEADER_HEAD: "",
   emailHeaderLines: {
     welcome: (variant: string) => ({ line1: "HELLO", line2: `HEADER ${variant.toUpperCase()}` }),

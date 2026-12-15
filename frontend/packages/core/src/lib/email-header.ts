@@ -153,9 +153,8 @@ export const emailHeaderLines = {
 };
 
 /**
- * Keep the CTA web font separate from the header text and the mobile rules.
- * Outlook on Windows uses Segoe UI and Consolas to avoid its Times New Roman
- * fallback when a font stack starts with a web font.
+ * Goes into `<head>`: the phone rules, and for Outlook on Windows (which shows
+ * Times New Roman when a stack starts with a web font) Segoe UI and Consolas.
  */
 export const EMAIL_HEADER_HEAD = `<style>
   @media (max-width: 600px) {
@@ -172,17 +171,7 @@ export const EMAIL_HEADER_HEAD = `<style>
   body, table, td, p, a, span, div, h1 { font-family: 'Segoe UI', Arial, sans-serif !important; }
   .mono { font-family: Consolas, 'Courier New', monospace !important; }
 </style>
-<![endif]-->
-<!--[if !mso]><!-->
-<style>
-  @font-face {
-    font-family: 'Geist Mono CTA';
-    src: url('https://traceroot.ai/redesign/5f3d6ad60f29d6cb.woff2') format('woff2');
-    font-weight: 500;
-    font-display: swap;
-  }
-</style>
-<!--<![endif]-->`;
+<![endif]-->`;
 
 function lines(
   l1: string,
@@ -262,13 +251,7 @@ ${renderEmailHeaderRow(header, logo)}
 }
 
 /**
- * Button colours: teal (EMAIL_COLORS.accent) with the warm-white label marketing
- * chose on 30 November 2026, knowing it is 2.4:1. Written out, not read from
- * email-card.ts, which imports this module.
+ * Use the ink and accent values directly to avoid reading EMAIL_COLORS
+ * while email-card.ts is importing this module.
  */
-export const EMAIL_BUTTON = {
-  background: "#14B8B0",
-  label: "#FFFBF5",
-  // Match the homepage CTA. Each layout keeps its own line height for vertical centering.
-  typography: `font-family:'Geist Mono CTA',${MONO};font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase;-webkit-font-smoothing:antialiased`,
-} as const;
+export const EMAIL_BUTTON = { background: "#14B8B0", label: "#0B1015" } as const;
