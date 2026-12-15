@@ -27,6 +27,7 @@ def _create_llm() -> ChatOpenAI:
     # Chat Completions without GPT-6 Luna rejecting temperature/tool settings.
     return ChatOpenAI(model="gpt-6-luna", reasoning_effort="none")
 
+
 # ---------------------------------------------------------------------------
 # State
 # ---------------------------------------------------------------------------

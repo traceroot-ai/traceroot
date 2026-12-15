@@ -183,7 +183,7 @@ class ReActAgent:
 
     Uses OpenRouter as the model provider by setting base_url on the
     OpenAI client. Any OpenRouter model string works — examples include
-    'anthropic/claude-sonnet-5-5', 'meta-llama/llama-4-maverick', etc.
+    'anthropic/claude-sonnet-5.5', 'meta-llama/llama-4-maverick', etc.
     """
 
     OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
