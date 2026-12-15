@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 from decimal import Decimal
+from functools import lru_cache
 
 import psycopg2
 
@@ -77,32 +78,65 @@ def _load_cache() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Public API (unchanged signatures)
+# Model lookup
 # ---------------------------------------------------------------------------
 
 
+# Model IDs come from spans. Bound both the number and size of retained keys.
+_MAX_CACHED_MODEL_LENGTH = 256
+_MAX_CACHED_ALIASES = 512
+
+
+class _PriceIndex:
+    """Resolve names against one snapshot of the catalog returned by _load_cache."""
+
+    def __init__(self, models: list[dict]) -> None:
+        self.models = models
+        self.exact: dict[str, dict[str, float]] = {}
+        for entry in models:
+            self.exact.setdefault(entry["model_name"], entry["prices"])
+
+        def match(model: str) -> dict[str, float] | None:
+            for entry in models:
+                try:
+                    if re.search(entry["match_pattern"], model, re.IGNORECASE):
+                        return entry["prices"]
+                except re.error:
+                    continue
+            return None
+
+        self.match = match
+        self.cached_match = lru_cache(maxsize=_MAX_CACHED_ALIASES)(match)
+
+    def lookup(self, model: str) -> dict[str, float] | None:
+        if model in self.exact:
+            return self.exact[model]
+        if len(model) > _MAX_CACHED_MODEL_LENGTH:
+            return self.match(model)
+        return self.cached_match(model)
+
+
+_index: _PriceIndex | None = None
+
+
 def get_model_price(model: str) -> dict[str, float] | None:
-    """Lookup price for model. Tries exact match, then regex fallback.
+    """Look up the exact model name, then the first matching pattern in catalog order.
 
-    Returns dict with keys like ``input``, ``output``, ``cacheRead``, ``cacheWrite``
-    (values in USD per token), or None if not found.
+    Returns per-token USD rates (input, output, cacheRead, cacheWrite, etc.)
+    or None if the model is unknown.
     """
-    cache = _load_cache()
+    global _index
+    models = _load_cache()
+    if not models:
+        # A failed DB read must still retry on the next call.
+        return None
 
-    # Exact match on model_name
-    for entry in cache:
-        if entry["model_name"] == model:
-            return entry["prices"]
-
-    # Regex fallback using match_pattern
-    for entry in cache:
-        try:
-            if re.search(entry["match_pattern"], model, re.IGNORECASE):
-                return entry["prices"]
-        except re.error:
-            continue
-
-    return None
+    # Keep the index and its positive and negative matches tied to the same snapshot.
+    index = _index
+    if index is None or index.models is not models:
+        index = _PriceIndex(models)
+        _index = index
+    return index.lookup(model)
 
 
 def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:
