@@ -13,6 +13,7 @@ type SignalRow = {
   lastSeenAt: Date;
   mergedIntoId: string | null;
   groupKey: string | null;
+  anchorText?: string;
   hitCount: number;
   criteriaVersion: number;
 };
