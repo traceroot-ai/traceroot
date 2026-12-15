@@ -2729,3 +2729,47 @@ class TestCurrentGenAiSemconv:
             }
         )
         assert trace["session_id"] == "sess_explicit"
+
+    def _transform_trace(self, spans: list[tuple[str, str | None, dict]]):
+        payload = make_otel_payload(
+            [
+                make_span(
+                    self.TRACE,
+                    span_id,
+                    name=span_id,
+                    parent_span_id_hex=parent,
+                    attributes=[make_attr(k, v) for k, v in attrs.items()],
+                )
+                for span_id, parent, attrs in spans
+            ]
+        )
+        traces, _ = transform_otel_to_clickhouse(payload, "proj-1")
+        return traces[0]
+
+    def test_child_session_id_beats_root_conversation_id(self):
+        trace = self._transform_trace(
+            [
+                ("aaaaaaaaaaaaaaaa", None, {"gen_ai.conversation.id": "conv_root"}),
+                ("bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa", {"session.id": "sess_child"}),
+            ]
+        )
+        assert trace["session_id"] == "sess_child"
+
+    def test_child_session_id_beats_earlier_child_conversation_id(self):
+        trace = self._transform_trace(
+            [
+                ("aaaaaaaaaaaaaaaa", None, {}),
+                ("bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa", {"gen_ai.conversation.id": "conv_1"}),
+                ("cccccccccccccccc", "aaaaaaaaaaaaaaaa", {"session.id": "sess_2"}),
+            ]
+        )
+        assert trace["session_id"] == "sess_2"
+
+    def test_root_conversation_id_beats_child_conversation_id(self):
+        trace = self._transform_trace(
+            [
+                ("bbbbbbbbbbbbbbbb", "aaaaaaaaaaaaaaaa", {"gen_ai.conversation.id": "conv_child"}),
+                ("aaaaaaaaaaaaaaaa", None, {"gen_ai.conversation.id": "conv_root"}),
+            ]
+        )
+        assert trace["session_id"] == "conv_root"
