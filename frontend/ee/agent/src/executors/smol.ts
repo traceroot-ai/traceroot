@@ -17,7 +17,8 @@ export class SmolExecutor implements Executor {
       { target },
     );
 
-    await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
+    // Run from /: /workspace does not exist until this step creates it.
+    await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes", "/");
     await this.setup(
       "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null",
     );
@@ -26,9 +27,9 @@ export class SmolExecutor implements Executor {
   }
 
   // A failed step deletes the machine, so the next tool call runs init() again.
-  private async setup(command: string): Promise<void> {
+  private async setup(command: string, workdir?: string): Promise<void> {
     try {
-      const { code, stdout, stderr } = await this.exec(command);
+      const { code, stdout, stderr } = await this.exec(command, undefined, workdir);
       if (code !== 0) throw new Error(`exit code ${code}: ${stderr || stdout}`);
     } catch (err) {
       await this.destroy();
@@ -37,12 +38,14 @@ export class SmolExecutor implements Executor {
     }
   }
 
-  async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
+  // Commands run in /workspace, like DockerExecutor; only setup passes another workdir.
+  async exec(command: string, options?: ExecOptions, workdir = "/workspace"): Promise<ExecResult> {
     if (!this.machine) throw new Error("Machine not initialized");
 
     // env travels over the guest agent connection, never in argv.
     const result = await this.machine.exec(["sh", "-c", command], {
       env: options?.env,
+      workdir,
       timeout: options?.timeout,
       signal: options?.signal,
     });
