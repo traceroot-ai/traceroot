@@ -6738,6 +6738,39 @@
             "title": "Error Type",
             "type": "string"
           },
+          "exception_source_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception Source File"
+          },
+          "exception_source_function": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception Source Function"
+          },
+          "exception_source_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception Source Line"
+          },
           "git_source_file": {
             "anyOf": [
               {

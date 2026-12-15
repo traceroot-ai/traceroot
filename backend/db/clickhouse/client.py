@@ -235,6 +235,9 @@ class ClickHouseClient:
                     s.get("ch_update_time") or now,  # ch_update_time
                     s.get("environment"),
                     1 if s.get("is_evaluation") else 0,
+                    s.get("exception_source_file"),
+                    s.get("exception_source_line"),
+                    s.get("exception_source_function"),
                 ]
             )
 
@@ -270,6 +273,9 @@ class ClickHouseClient:
                 "ch_update_time",
                 "environment",
                 "is_evaluation",
+                "exception_source_file",
+                "exception_source_line",
+                "exception_source_function",
             ],
         )
 

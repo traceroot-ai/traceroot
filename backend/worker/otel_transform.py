@@ -36,6 +36,7 @@ import dataclasses
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -222,6 +223,21 @@ _MAX_PLAUSIBLE_COST = 10**6
 
 # Matches the filter's MAX_VALUE_LENGTH: a longer value could never be filtered on.
 _MAX_ERROR_TYPE_LENGTH = 1024
+
+# Bounds on the exception-origin file/function parsed out of a stacktrace: the
+# columns are plain Nullable(String), so this only keeps a hostile or corrupted
+# stacktrace from storing an unbounded path. Far past any real file path.
+_MAX_EXCEPTION_SOURCE_LENGTH = 1024
+
+# Python traceback frames, outermost first: `  File "repro.py", line 7, in fail_step`.
+# The LAST match is where the exception was raised -- the frame the SDK's
+# call-site capture (`traceroot.git.source_*`) never sees.
+_PYTHON_FRAME_RE = re.compile(r'File "([^"\n]+)", line (\d+)(?:, in ([^\n]+))?')
+
+# V8 stack frames, innermost first: `    at failStep (/app/repro.ts:7:11)`. The
+# FIRST match is the throw site. The file group is greedy up to the last
+# `:line:col`, so Windows paths and `node:internal/...` frames parse too.
+_JS_FRAME_RE = re.compile(r"^\s*at\s+(?:([^\n(]+?)\s+\()?(.*):(\d+):(\d+)\)?\s*$", re.MULTILINE)
 
 
 def _usable_token_value(value: Any) -> bool:
@@ -733,6 +749,18 @@ def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
 
 
+def _last_exception_attributes(otel_span: dict) -> dict[str, Any] | None:
+    """Attributes of the span's last recorded exception event, or None.
+
+    The last event decides (see `_extract_error_type`): an earlier typed event
+    does not stand in for a later untyped one, and neither does its traceback.
+    """
+    exceptions = [e for e in otel_span.get("events") or [] if e.get("name") == "exception"]
+    if not exceptions:
+        return None
+    return attributes_to_dict(exceptions[-1].get("attributes") or [])
+
+
 def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
     """Return the bounded error group key for a span.
 
@@ -742,13 +770,74 @@ def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
     """
     if not span_is_error:
         return ""
-    exceptions = [e for e in otel_span.get("events") or [] if e.get("name") == "exception"]
-    if not exceptions:
+    attributes = _last_exception_attributes(otel_span)
+    if attributes is None:
         return "unknown"
-    error_type = attributes_to_dict(exceptions[-1].get("attributes") or []).get("exception.type")
+    error_type = attributes.get("exception.type")
     if not isinstance(error_type, str) or not error_type:
         return "unknown"
     return error_type[:_MAX_ERROR_TYPE_LENGTH]
+
+
+def _extract_exception_origin(
+    otel_span: dict, span_is_error: bool
+) -> tuple[str | None, int | None, str | None]:
+    """Return (file, line, function) where the span's exception was raised.
+
+    This is NOT the span's `git_source_*` call site: `@observe` records where
+    the decorated function was invoked, so a span that raised inside itself
+    would point at its caller. The raise site only exists in the exception
+    event the SDK recorded (`record_exception`): its `exception.stacktrace`
+    text, whose deepest Python frame (or first V8 frame) is the throw site.
+    An SDK may instead stamp the structured `exception.source_*` attributes
+    directly; those win over parsing. Only the location is kept -- no source
+    text, locals, or other traceback data is stored. `(None, None, None)` on
+    OK spans and whenever no stacktrace parses, so pre-existing spans and
+    SDKs that send no stacktrace simply have no origin to show.
+    """
+    if not span_is_error:
+        return None, None, None
+    attributes = _last_exception_attributes(otel_span)
+    if attributes is None:
+        return None, None, None
+
+    explicit_file = str_or_none(attributes.get("exception.source_file"))
+    if explicit_file:
+        line = int32_or_none(attributes.get("exception.source_line"))
+        function = str_or_none(attributes.get("exception.source_function"))
+        return (
+            explicit_file[:_MAX_EXCEPTION_SOURCE_LENGTH],
+            line if line is not None and line > 0 else None,
+            function[:_MAX_EXCEPTION_SOURCE_LENGTH] if function else None,
+        )
+
+    stacktrace = attributes.get("exception.stacktrace")
+    if not isinstance(stacktrace, str) or not stacktrace:
+        return None, None, None
+
+    python_frames = _PYTHON_FRAME_RE.findall(stacktrace)
+    if python_frames:
+        # Chained tracebacks print the earlier exception first, so the last
+        # frame overall belongs to the exception that finally propagated.
+        file, line, function = python_frames[-1]
+        return (
+            file[:_MAX_EXCEPTION_SOURCE_LENGTH],
+            int(line),
+            function.strip()[:_MAX_EXCEPTION_SOURCE_LENGTH] or None,
+        )
+
+    js_frame = _JS_FRAME_RE.search(stacktrace)
+    if js_frame:
+        function = (js_frame.group(1) or "").strip()
+        if function.startswith("async "):
+            function = function[len("async ") :]
+        return (
+            js_frame.group(2)[:_MAX_EXCEPTION_SOURCE_LENGTH],
+            int(js_frame.group(3)),
+            function[:_MAX_EXCEPTION_SOURCE_LENGTH] or None,
+        )
+
+    return None, None, None
 
 
 def transform_otel_to_clickhouse(
@@ -903,6 +992,21 @@ def transform_otel_to_clickhouse(
                     span_record["status"] = SpanStatus.ERROR
                     span_record["status_message"] = status.get("message")
                 span_record["error_type"] = _extract_error_type(otel_span, span_is_error)
+                # Where the exception was raised (issue #3909), kept apart from
+                # the git_source_* call site below so neither is mistaken for
+                # the other. Absent (key omitted) unless an ERROR span's last
+                # exception event carries a parseable stacktrace.
+                (
+                    exception_source_file,
+                    exception_source_line,
+                    exception_source_function,
+                ) = _extract_exception_origin(otel_span, span_is_error)
+                if exception_source_file is not None:
+                    span_record["exception_source_file"] = exception_source_file
+                if exception_source_line is not None:
+                    span_record["exception_source_line"] = exception_source_line
+                if exception_source_function is not None:
+                    span_record["exception_source_function"] = exception_source_function
 
                 # Extract git source fields for span
                 git_source_file = str_or_none(span_attrs.get("traceroot.git.source_file"))

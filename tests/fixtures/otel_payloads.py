@@ -54,11 +54,14 @@ def make_exception_event(
     exception_type: str | None = "ValueError",
     message: str = "boom",
     time_nanos: int = 1705320000500000000,
+    stacktrace: str | None = None,
 ) -> dict:
     """Build an OTEL exception event. ``exception_type=None`` omits the type attr."""
     attributes = [make_attr("exception.message", message)]
     if exception_type is not None:
         attributes.insert(0, make_attr("exception.type", exception_type))
+    if stacktrace is not None:
+        attributes.append(make_attr("exception.stacktrace", stacktrace))
     return {"name": "exception", "timeUnixNano": str(time_nanos), "attributes": attributes}
 
 

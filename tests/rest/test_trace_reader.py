@@ -231,6 +231,9 @@ class TestGetTraceSkeleton:
                         12,  # git_source_line
                         "fn",  # git_source_function
                         "",  # error_type
+                        None,  # exception_source_file
+                        None,  # exception_source_line
+                        None,  # exception_source_function
                     )
                 ]
             )
@@ -307,6 +310,9 @@ class TestGetTraceSkeleton:
         assert span["git_source_line"] == 12
         assert span["git_source_function"] == "fn"
         assert span["error_type"] == ""
+        assert span["exception_source_file"] is None
+        assert span["exception_source_line"] is None
+        assert span["exception_source_function"] is None
 
         # Trace-level I/O is preserved.
         assert result["input"] == "trace-in"
@@ -314,7 +320,9 @@ class TestGetTraceSkeleton:
         assert result["metadata"] == "trace-meta"
 
     def test_error_span_carries_error_type_through_to_the_response(self):
-        """error_type is the last column, so nothing before it moves; it round-trips."""
+        """error_type and the exception_source_* columns round-trip; the
+        git_source_* call-site columns before them are untouched, and the
+        raise site (line 7) is not confused with the call site (line 12)."""
         from rest.schemas.traces import SpanResponse
 
         def side_effect(query, parameters=None):
@@ -339,11 +347,14 @@ class TestGetTraceSkeleton:
                         None,
                         None,
                         {},
-                        None,
-                        None,
-                        None,
-                        None,
+                        None,  # metadata
+                        "repro.py",  # git_source_file (call site in handler)
+                        12,  # git_source_line
+                        "handler",  # git_source_function
                         "TimeoutError",  # error_type
+                        "repro.py",  # exception_source_file (raise site in fail_step)
+                        7,  # exception_source_line
+                        "fail_step",  # exception_source_function
                     )
                 ]
             )
@@ -352,7 +363,13 @@ class TestGetTraceSkeleton:
         span = service.get_trace("proj", "abc123")["spans"][0]
         assert span["status"] == "ERROR"
         assert span["error_type"] == "TimeoutError"
-        assert SpanResponse.model_validate(span).error_type == "TimeoutError"
+        assert span["git_source_line"] == 12
+        assert span["exception_source_file"] == "repro.py"
+        assert span["exception_source_line"] == 7
+        assert span["exception_source_function"] == "fail_step"
+        validated = SpanResponse.model_validate(span)
+        assert validated.error_type == "TimeoutError"
+        assert validated.exception_source_line == 7
 
     def test_returns_none_when_trace_missing(self):
         def side_effect(query, parameters=None):
