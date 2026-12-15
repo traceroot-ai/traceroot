@@ -89,6 +89,28 @@ def test_corpus_covers_every_pattern():
     assert set(seen) == set(PATTERN_NAMES)
 
 
+def test_every_kept_match_starts_with_a_listed_literal():
+    """`starts` must cover every way a regex can begin, or that shape is never tried.
+
+    A regex match the prefilter would never offer (its first characters are not one
+    of the pattern's `starts`) is a silent recall gap, so each match the boundary and
+    the extra condition would keep has to begin with a listed literal.
+    """
+    missed = []
+    for case in _POSITIVE:
+        text = case["input"]
+        for pattern in secret_redaction._PATTERNS:
+            for m in pattern.regex.finditer(text):
+                if pattern.boundary is not None and not pattern.boundary(text, m.start()):
+                    continue
+                if pattern.accept is not None and not pattern.accept(m):
+                    continue
+                head = m.group(0).lower() if pattern.ci else m.group(0)
+                if not head.startswith(pattern.starts):
+                    missed.append((case["id"], pattern.name, m.group(0)[:12]))
+    assert not missed
+
+
 def test_counts_by_pattern_name():
     text = json.dumps({"a": ANTHROPIC, "b": [ANTHROPIC, "AKIAFAKEFAKEFAKE0000"]})
     out, counts = redact_text(text)
