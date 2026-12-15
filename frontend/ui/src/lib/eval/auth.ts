@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveApiKeyProject, type ApiKeyScope } from "@/lib/public-auth";
+import { READ_ONLY_KEY_MESSAGE, resolveApiKeyProject, type ApiKeyScope } from "@/lib/public-auth";
 
 /**
  * Resolve the project for an API-key-authenticated request on the SDK reporting
@@ -16,9 +16,17 @@ import { resolveApiKeyProject, type ApiKeyScope } from "@/lib/public-auth";
  * onto the `{error}` bodies and wording that this surface's shipped SDK clients
  * already parse.
  *
- * `require` is accepted but no route passes it, so **both `ingest` and `admin`
- * keys may currently perform the dataset and evaluation-run writes behind these
- * routes**. That is deliberate, and the reason is not the obvious one.
+ * The scope each request needs comes from `resolveApiKeyProject`: `read` for a
+ * GET/HEAD, `ingest` for anything else. So a `read` key may list and fetch
+ * datasets, versions and runs here but is refused every dataset and
+ * evaluation-run write (403, read-only message), whichever route it hits. That
+ * floor is applied to every request rather than passed by each route, so a new
+ * write route cannot forget it.
+ *
+ * Above the floor, `require` is accepted but no route passes it, so **both
+ * `ingest` and `admin` keys may currently perform the dataset and
+ * evaluation-run writes behind these routes**. That is deliberate, and the
+ * reason is not the obvious one.
  *
  * Keys issued before scoping were backfilled to `admin`, so narrowing a route
  * would not disturb them. It is *new* keys that would break: every key minted
@@ -35,7 +43,7 @@ import { resolveApiKeyProject, type ApiKeyScope } from "@/lib/public-auth";
  * So the split this surface wants is not a `require` argument away. It needs
  * either a credential the eval SDK can carry for authoring — which first needs
  * any way at all to mint an `admin` key, i.e. the key-management surface rather
- * than this change — or a rule narrower than two scopes, along the lines of an
+ * than this change — or a rule narrower than these scopes, along the lines of an
  * `ingest` key being allowed to version the dataset it is reporting a run
  * against and nothing else. Until one of those exists, the hook is here so that
  * change is one argument at one route.
@@ -73,5 +81,9 @@ export async function requireEvalApiKeyProject(
           { status: 403 },
         ),
       };
+    case "read_only":
+      // The same text as the Bearer surface and the Python service: a read-only
+      // key is told it is read-only, not that it is an ingestion key.
+      return { error: NextResponse.json({ error: READ_ONLY_KEY_MESSAGE }, { status: 403 }) };
   }
 }

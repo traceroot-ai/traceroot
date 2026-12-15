@@ -22,17 +22,52 @@ import { isCloud } from "@/lib/server/cloud";
 /**
  * What a key is allowed to do.
  *
- * Deliberately two values, not a permission matrix. `ingest` is the credential
- * an instrumented application carries — it must be able to send telemetry and
- * nothing else, because it ships to wherever that application runs. `admin` is
+ * Deliberately three ordered levels, not a permission matrix: each includes the
+ * one below it (`read < ingest < admin`). `read` is a key that can read project
+ * data but not write it — for exports, BI tools, scripts and CI that only need
+ * to look. `ingest` is the credential an instrumented
+ * application carries — it must be able to send telemetry and read, and nothing
+ * else, because it ships to wherever that application runs. `admin` is
  * everything the project allows. Anything finer is speculation until a real
  * caller needs it.
  */
-export type ApiKeyScope = "ingest" | "admin";
+export type ApiKeyScope = "read" | "ingest" | "admin";
 
-/** Narrows an arbitrary stored value; unknown scopes fail closed to `ingest`. */
+const SCOPE_ORDER: Record<ApiKeyScope, number> = { read: 0, ingest: 1, admin: 2 };
+
+/** Whether a key of scope `held` may do what `required` allows. Compares by order. */
+function scopeCovers(held: ApiKeyScope, required: ApiKeyScope): boolean {
+  return SCOPE_ORDER[held] >= SCOPE_ORDER[required];
+}
+
+/**
+ * Narrows an arbitrary stored value. An exact `"read"` or `"admin"` is itself;
+ * anything else (another casing, an unknown value, null) fails closed to
+ * `ingest`, which is what every key could do before scopes were narrowed.
+ *
+ * `read` must be recognised and enforced here, and by `parse_scope` in the
+ * Python service, *before* any key can be minted with it: a build that does not
+ * know `read` narrows it to `ingest` like any other unknown value, and `ingest`
+ * can write. `internal/validate-api-key` refuses a `read` key to a caller that
+ * does not declare it understands the scope, for the same reason.
+ */
 export function parseScope(value: unknown): ApiKeyScope {
-  return value === "admin" ? "admin" : "ingest";
+  return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";
+}
+
+/** The read-only refusal text, shared verbatim by both public surfaces and the Python service. */
+export const READ_ONLY_KEY_MESSAGE =
+  "This API key is read-only and cannot send telemetry or make changes.";
+
+/**
+ * The scope a request needs by default: `read` for a GET/HEAD, `ingest` for
+ * anything else. Applied to every request, so a write route that forgets to ask
+ * for a scope still refuses a `read` key.
+ */
+function methodFloor(request: Request): ApiKeyScope {
+  // A request with no method is not taken for a read: fail closed.
+  const method = request.method?.toUpperCase();
+  return method === "GET" || method === "HEAD" ? "read" : "ingest";
 }
 
 /** The project a valid public API key grants access to. */
@@ -66,7 +101,8 @@ export type ApiKeyRejection =
   | "not_found"
   | "project_deleted"
   | "expired"
-  | "insufficient_scope";
+  | "insufficient_scope"
+  | "read_only";
 
 export type ApiKeyResolution =
   | { ok: true; auth: PublicApiKeyAuth }
@@ -100,6 +136,11 @@ function bearerToken(request: Request): string | null {
  * 200, and still runs its own lookup — reporting the raw stored `scope` for the
  * Python service to enforce on its own routes rather than deciding anything
  * here.
+ *
+ * The scope a request needs is derived from its method (`read` for GET/HEAD,
+ * `ingest` otherwise); `require` can only raise that, never lower it. A `read`
+ * key below the floor is refused as `read_only`, any other under-scoped key as
+ * `insufficient_scope`.
  *
  * It answers with a reason rather than a response because the surfaces do not
  * agree on the wire: the Bearer public API answers `{detail}` and tells an
@@ -176,8 +217,11 @@ export async function resolveApiKeyProject(
 
   const scope = parseScope(accessKey.scope);
 
-  if (options.require === "admin" && scope !== "admin") {
-    return { ok: false, reason: "insufficient_scope" };
+  const floor = methodFloor(request);
+  const required =
+    options.require !== undefined && !scopeCovers(floor, options.require) ? options.require : floor;
+  if (!scopeCovers(scope, required)) {
+    return { ok: false, reason: scope === "read" ? "read_only" : "insufficient_scope" };
   }
 
   return {
@@ -238,6 +282,8 @@ export async function requireApiKeyProject(
           403,
         ),
       };
+    case "read_only":
+      return { ok: false, response: publicError(READ_ONLY_KEY_MESSAGE, 403) };
     default:
       return { ok: false, response: publicError("Invalid API key", 401) };
   }

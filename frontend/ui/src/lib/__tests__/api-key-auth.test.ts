@@ -45,12 +45,18 @@ function keyRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function req(authorization?: string, internalSecret: string | null = INTERNAL_SECRET): Request {
+function req(
+  authorization?: string,
+  internalSecret: string | null = INTERNAL_SECRET,
+  method = "GET",
+): Request {
   const headers = new Headers();
   if (authorization !== undefined) headers.set("authorization", authorization);
   if (internalSecret !== null) headers.set("X-Internal-Secret", internalSecret);
-  return new Request("http://localhost/api/public/datasets", { headers });
+  return new Request("http://localhost/api/public/datasets", { headers, method });
 }
+
+const READ_ONLY = "This API key is read-only and cannot send telemetry or make changes.";
 
 beforeEach(() => {
   vi.stubEnv("INTERNAL_API_SECRET", INTERNAL_SECRET);
@@ -178,7 +184,59 @@ describe("resolveApiKeyProject", () => {
   it("fails an unrecognised stored scope closed to ingest", () => {
     expect(parseScope("superuser")).toBe("ingest");
     expect(parseScope(undefined)).toBe("ingest");
+    expect(parseScope(null)).toBe("ingest");
     expect(parseScope("admin")).toBe("admin");
+  });
+
+  it("recognises exactly `read`, and nothing that merely looks like it", () => {
+    expect(parseScope("read")).toBe("read");
+    for (const value of ["READ", "Read", " read", "read ", "readonly", ["read"], 0, true]) {
+      expect(parseScope(value)).toBe("ingest");
+    }
+  });
+
+  it.each(["GET", "HEAD"])("admits a read key on a %s", async (method) => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, method));
+    expect(result).toMatchObject({ ok: true, auth: { scope: "read" } });
+  });
+
+  it.each(["POST", "PATCH", "PUT", "DELETE"])(
+    "refuses a read key on a %s with no explicit requirement",
+    async (method) => {
+      prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+      expect(await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, method))).toEqual({
+        ok: false,
+        reason: "read_only",
+      });
+    },
+  );
+
+  it("refuses a read key where admin is required, as read_only", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    expect(await resolveApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" })).toEqual({
+      ok: false,
+      reason: "read_only",
+    });
+  });
+
+  it("never lets an explicit requirement lower the method's floor", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, "POST"), {
+      require: "read",
+    });
+    expect(result).toEqual({ ok: false, reason: "read_only" });
+  });
+
+  it.each([
+    ["ingest", "POST"],
+    ["ingest", "GET"],
+    ["admin", "POST"],
+    ["admin", "GET"],
+  ])("still admits an %s key on a %s", async (scope, method) => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope }));
+    const result = await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, method));
+    expect(result.ok).toBe(true);
   });
 });
 
@@ -232,6 +290,14 @@ describe("requireApiKeyProject (Bearer public API)", () => {
       detail: "This API key is scoped to telemetry ingestion and cannot manage project settings.",
     });
   });
+
+  it("answers 403 {detail} with the read-only message for a read key", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await requireApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" });
+    if (result.ok) throw new Error("expected a refusal");
+    expect(result.response.status).toBe(403);
+    expect(await result.response.json()).toEqual({ detail: READ_ONLY });
+  });
 });
 
 describe("requireEvalApiKeyProject (SDK reporting surface)", () => {
@@ -278,5 +344,18 @@ describe("requireEvalApiKeyProject (SDK reporting surface)", () => {
     expect(await result.error.json()).toEqual({
       error: "This API key is scoped to telemetry ingestion and cannot perform this write.",
     });
+  });
+
+  it("answers 403 {error} with the read-only message for a read key on a write", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    const result = await requireEvalApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, "POST"));
+    if (!result.error) throw new Error("expected a refusal");
+    expect(result.error.status).toBe(403);
+    expect(await result.error.json()).toEqual({ error: READ_ONLY });
+  });
+
+  it("lets a read key read on the reporting surface", async () => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
+    expect(await requireEvalApiKeyProject(req(`Bearer ${KEY}`))).toEqual({ projectId: "proj-1" });
   });
 });
