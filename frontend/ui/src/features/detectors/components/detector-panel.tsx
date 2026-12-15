@@ -11,6 +11,7 @@ import { TriggerEditor } from "./trigger-editor";
 import type { TriggerCondition } from "./trigger-editor";
 import { normalizeTriggerConditions, validateTriggerConditions } from "../trigger-fields";
 import { SignalsCard } from "./signals-card";
+import { DetectorModelHint } from "./detector-model-hint";
 import {
   detectorToFormValues,
   buildDetectorPatch,
@@ -256,9 +257,11 @@ export function DetectorPanel({
               defaultModelId={DETECTOR_SYSTEM_DEFAULT_MODEL_ID}
               allowDecisionModels
             />
-            <p className="mt-1 text-[12px] text-muted-foreground">
-              Used to evaluate each trace for this detector.
-            </p>
+            <DetectorModelHint
+              selection={editModelSelection}
+              template={detector?.template}
+              prompt={editPrompt}
+            />
           </div>
         </div>
 

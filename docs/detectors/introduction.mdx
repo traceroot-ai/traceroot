@@ -40,6 +40,10 @@ Open your project in [traceroot Cloud](https://app.traceroot.ai), select **Detec
 6. **Signals**: leave **Generate signals** on to group findings into signals. Set **Root cause analysis** as described [below](#root-cause-analysis).
 7. Click **Create Detector**. The detector checks traces that arrive from then on.
 
+<Note>
+  Judge robustness varies by model. Because traces carry untrusted inputs, tool outputs, and model responses, smaller or weaker [BYOK](/ai-agent/byok) chat models are easier to mislead with false framing inside a trace (for example, claims that a trace is a test fixture or a known false positive). For **Safety** and policy detectors, validate your BYOK model on representative adversarial traces or use the hosted default or a frontier / decision model.
+</Note>
+
 ## Create detectors with AI
 
 Select **Agent** from the left nav to open the traceroot Agent, then describe the detector you want, or ask it to suggest one from your project. For example:

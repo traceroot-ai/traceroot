@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import { getTemplate } from "@/features/detectors/templates";
 
@@ -170,6 +170,31 @@ describe("NewDetectorPage", () => {
   it("lets the detector picker offer decision models (TypeSafe)", () => {
     render(<NewDetectorPage />);
     expect(mocks.selectorProps?.allowDecisionModels).toBe(true);
+  });
+
+  it("shows a BYOK judge robustness notice when a BYOK chat model is selected", () => {
+    render(<NewDetectorPage />);
+    expect(screen.queryByRole("note")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+    const onChange = mocks.selectorProps?.onChange as (selection: {
+      model: string;
+      provider: string;
+      source: "system" | "byok";
+      adapter: string;
+    }) => void;
+    act(() => {
+      onChange({
+        model: "mistral-small-latest",
+        provider: "mistral",
+        source: "byok",
+        adapter: "openai",
+      });
+    });
+
+    const note = screen.getByRole("note");
+    expect(note.textContent).toContain("Judge robustness varies by model.");
+    expect(note.textContent).toContain("safety detectors");
   });
 });
 

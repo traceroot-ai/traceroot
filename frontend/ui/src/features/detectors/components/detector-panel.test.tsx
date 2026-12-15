@@ -203,6 +203,21 @@ describe("DetectorPanel", () => {
     expect(mocks.selectorProps?.allowDecisionModels).toBe(true);
   });
 
+  it("surfaces the judge robustness note when editing a BYOK-configured detector", () => {
+    mocks.detector = {
+      ...baseDetector,
+      template: "safety",
+      detectionSource: "byok",
+      detectionProvider: "mistral",
+      detectionModel: "mistral-small-latest",
+    };
+    renderPanel();
+
+    const note = screen.getByRole("note");
+    expect(note.textContent).toContain("Judge robustness varies by model.");
+    expect(note.textContent).toContain("safety detectors");
+  });
+
   it("clears the form and disables Save while the loaded detector does not match the id", () => {
     mocks.detector = baseDetector;
     renderPanel("det-2");
