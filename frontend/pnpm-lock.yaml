@@ -104,6 +104,9 @@ importers:
 
   ee/agent:
     dependencies:
+      '@boxlite-ai/boxlite':
+        specifier: 0.16.2
+        version: 0.16.2(playwright-core@1.63.0)
       '@daytonaio/sdk':
         specifier: 0.148.0
         version: 0.148.0(patch_hash=80c8d28cfcc0f0821b229cd652b3a77ed67f0d20e4ed135c864a026725435d03)(ws@8.23.1)
@@ -993,6 +996,35 @@ packages:
 
   '@better-fetch/fetch@1.3.3':
     resolution: {integrity: sha512-U6SlDt/GUWtK2JAxS/NhdoYTEim+EL1G5byz2TUj83KjLZBUpYzb5SmX0aXaCnbGkAjFKnV/o/0+cyXMbEcqqg==}
+
+  '@boxlite-ai/boxlite-darwin-arm64@0.16.2':
+    resolution: {integrity: sha512-XbSBO1JyRxrYXMoig89DG79TjuL9U8mPwCGOcU1iULCKNFeMr6gcTyMhulk/GzJIifqdzgpXdRSl03K4mCuv1w==}
+    engines: {node: '>=18.0.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@boxlite-ai/boxlite-linux-arm64-gnu@0.16.2':
+    resolution: {integrity: sha512-U8x+JF+Dx2OJvMf2mdHltKBpr3EQ+GEpB8dt2Q7OxQX+I3toMLpg/QAHhZuDCzGB4ZpFfNbZNzQESrrTPa+ZbA==}
+    engines: {node: '>=18.0.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@boxlite-ai/boxlite-linux-x64-gnu@0.16.2':
+    resolution: {integrity: sha512-qRYoVX720LK8fA2FhMc1HmSr17ALpkAg8x/DRPTR6w9S/SpDg7MwrjdO6GNsG+oAID+dS9Vh+LJRK7eDeF+OYQ==}
+    engines: {node: '>=18.0.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@boxlite-ai/boxlite@0.16.2':
+    resolution: {integrity: sha512-jLO+Ia1xA0mVGc2UQqzclxRdc4a7ZFVdYooQMJlc2fA+lyIGXQ5jK3ysAT9vp1FOYO0GQEjVnce1JZZDtrhelA==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      playwright-core: '>=1.58.0'
+    peerDependenciesMeta:
+      playwright-core:
+        optional: true
 
   '@bramus/specificity@2.4.2':
     resolution: {integrity: sha512-ctxtJ/eA+t+6q2++vj5j7FYX3nRu311q1wfYH3xjlLOsczhlhxAg2FWNUXhpGvAw3BWo1xBcvOV6/YLc2r5FJw==}
@@ -6542,6 +6574,22 @@ snapshots:
       '@noble/hashes': 2.2.0
 
   '@better-fetch/fetch@1.3.3': {}
+
+  '@boxlite-ai/boxlite-darwin-arm64@0.16.2':
+    optional: true
+
+  '@boxlite-ai/boxlite-linux-arm64-gnu@0.16.2':
+    optional: true
+
+  '@boxlite-ai/boxlite-linux-x64-gnu@0.16.2':
+    optional: true
+
+  '@boxlite-ai/boxlite@0.16.2(playwright-core@1.63.0)':
+    optionalDependencies:
+      '@boxlite-ai/boxlite-darwin-arm64': 0.16.2
+      '@boxlite-ai/boxlite-linux-arm64-gnu': 0.16.2
+      '@boxlite-ai/boxlite-linux-x64-gnu': 0.16.2
+      playwright-core: 1.63.0
 
   '@bramus/specificity@2.4.2':
     dependencies:

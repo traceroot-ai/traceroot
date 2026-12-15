@@ -77,7 +77,7 @@ Repository credentials reach `git` through environment variables and never appea
 
 ### The sandbox fails with `Unknown sandbox provider`
 
-`SANDBOX_PROVIDER` accepts `docker`, `daytona` or `smol`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
+`SANDBOX_PROVIDER` accepts `docker`, `daytona`, `smol` or `boxlite`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
 
 ### `SMOL_TARGET=local` doesn't work in Docker Compose
 
