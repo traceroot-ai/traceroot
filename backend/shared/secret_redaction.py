@@ -107,7 +107,8 @@ def _left_boundary_or_slash_ok(text: str, start: int) -> bool:
     Only for prefixes containing ``-`` or ``_``: a standard-base64 run can hold
     ``/`` but never ``-`` or ``_``, and base64url has no ``/``, so ``/`` followed
     by such a prefix cannot come from inside one base64 alphabet. Alnum-only
-    prefixes (``AKIA``, ``AIza``, ``eyJ``) keep the plain boundary.
+    prefixes (``AKIA``, ``AIza``) keep the plain boundary. ``eyJ`` is the
+    exception: a JWT needs two ``.``, which no base64 alphabet has.
     """
     return (start > 0 and text[start - 1] == "/") or _left_boundary_ok(text, start)
 
@@ -274,12 +275,14 @@ _PATTERNS: tuple[_Pattern, ...] = (
         boundary=_bearer_boundary_ok,
         accept=lambda m: any(c.isdigit() for c in m.group(0)[len(m.group(1)) :]),
     ),
-    # A JWT: base64url `eyJ…` header, `.eyJ…` payload, `.signature`.
+    # A JWT: base64url `eyJ…` header, `.eyJ…` payload, `.signature`. Also right
+    # after a raw `/` (a token in a URL path): its two dots keep it out of base64.
     _Pattern(
         "jwt",
         re.compile(r"eyJ[A-Za-z0-9_-]{8,}+\.eyJ[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}+" + _RB),
         _whole,
         ("eyJ",),
+        boundary=_left_boundary_or_slash_ok,
     ),
     # The password of `scheme://[user]:password@host` (also with JSON `\/` escapes).
     # Empty user allowed (`redis://:pw@host`); the scheme is not checked. A try
