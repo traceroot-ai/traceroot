@@ -3,6 +3,7 @@ import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
 
 type Box = Awaited<ReturnType<Boxlite["create"]>>;
+type Execution = Awaited<ReturnType<Box["exec"]>>;
 
 interface LineStream {
   next(): Promise<string | null>;
@@ -10,9 +11,11 @@ interface LineStream {
 
 const CLOUD_URL = "https://api.boxlite.ai";
 const WORKSPACE_DIR = "/workspace";
-/** Output kept per stream, as in DockerExecutor; the rest is read and dropped. */
+/** Output kept per stream in UTF-8 bytes, as in DockerExecutor; the rest is read and dropped. */
 const MAX_OUTPUT = 10 * 1024 * 1024;
 const ME_TIMEOUT_MS = 30_000;
+/** A setup step that runs longer fails init(), which removes the box. */
+const SETUP_TIMEOUT_S = 600;
 
 /**
  * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
@@ -85,7 +88,7 @@ export class BoxliteExecutor implements Executor {
   // A failed step removes the box, so the next tool call runs init() again.
   private async setup(command: string): Promise<void> {
     try {
-      const { code, stdout, stderr } = await this.exec(command);
+      const { code, stdout, stderr } = await this.exec(command, { timeout: SETUP_TIMEOUT_S });
       if (code !== 0) throw new Error(`exit code ${code}: ${stderr || stdout}`);
     } catch (err) {
       await this.destroy();
@@ -107,23 +110,15 @@ export class BoxliteExecutor implements Executor {
   ): Promise<RunResult> {
     if (!this.box) throw new Error("Box not initialized");
 
-    const env = options.env ? Object.entries(options.env) : null;
-    const execution = await this.box.exec(
-      "sh",
-      ["-c", command],
-      env,
-      null,
-      null,
-      null,
-      this.workingDir,
-    );
-
+    // The deadline and the abort listener start before dispatch, so a slow
+    // dispatch counts against the timeout and an aborted call runs nothing.
+    let execution: Execution | null = null;
     let stopped: string | undefined;
     let onStopped = () => {};
     const killed = new Promise<null>((resolve) => (onStopped = () => resolve(null)));
     const stop = (reason: string) => {
       stopped ??= reason;
-      void execution.kill().catch(() => {});
+      void execution?.kill().catch(() => {});
       onStopped();
     };
     const timer =
@@ -138,8 +133,28 @@ export class BoxliteExecutor implements Executor {
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      if (stopped) return { stdout: "", stderr: stopped, code: 1, truncated: false };
+      const env = options.env ? Object.entries(options.env) : null;
+      const dispatched = this.box.exec(
+        "sh",
+        ["-c", command],
+        env,
+        null,
+        null,
+        null,
+        this.workingDir,
+      );
+      const running = await Promise.race([dispatched, killed]);
+      execution = running;
+      if (!running) {
+        // Stopped while dispatching: kill the command once it has started.
+        dispatched.then((late) => late.kill()).catch(() => {});
+        return { stdout: "", stderr: stopped ?? "Command killed", code: 1, truncated: false };
+      }
+      if (stopped) void running.kill().catch(() => {});
+
       // Close stdin on every run, so a command that reads it gets EOF.
-      const stdin = await execution.stdin();
+      const stdin = await running.stdin();
       if (options.stdin !== undefined) await stdin.writeString(options.stdin);
       await stdin.close();
 
@@ -150,12 +165,12 @@ export class BoxliteExecutor implements Executor {
       // reading, and stop waiting for it to exit, once it is killed.
       await Promise.race([
         Promise.all([
-          drain(() => execution.stdout(), stdout, isStopped),
-          drain(() => execution.stderr(), stderr, isStopped),
+          drain(() => running.stdout(), stdout, isStopped),
+          drain(() => running.stderr(), stderr, isStopped),
         ]),
         killed,
       ]);
-      const exited = stopped ? null : await Promise.race([execution.wait(), killed]);
+      const exited = stopped ? null : await Promise.race([running.wait(), killed]);
       const truncated = stdout.truncated || stderr.truncated;
       if (stopped || !exited) {
         return { stdout: stdout.text, stderr: stopped ?? "Command killed", code: 1, truncated };
@@ -228,24 +243,31 @@ export class BoxliteExecutor implements Executor {
 const WRITE_FILE = `mkdir -p "$(dirname "$FILE_PATH")" && cat > "$FILE_PATH"`;
 const READ_FILE = `cat -- "$FILE_PATH"`;
 
-/** One output stream, kept up to MAX_OUTPUT characters. */
+/** One output stream, kept up to MAX_OUTPUT bytes of UTF-8. */
 class Output {
-  private readonly chunks: string[] = [];
+  private readonly chunks: Buffer[] = [];
   private size = 0;
   truncated = false;
 
   push(chunk: string): void {
+    if (this.truncated) return;
+    const bytes = Buffer.from(chunk, "utf8");
     const room = MAX_OUTPUT - this.size;
-    if (chunk.length > room) {
-      this.truncated = true;
-      chunk = chunk.slice(0, room);
+    if (bytes.length <= room) {
+      this.chunks.push(bytes);
+      this.size += bytes.length;
+      return;
     }
-    this.chunks.push(chunk);
-    this.size += chunk.length;
+    // Cut at the start of the character that crosses the cap, never inside it.
+    let end = room;
+    while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+    if (end > 0) this.chunks.push(bytes.subarray(0, end));
+    this.size += end;
+    this.truncated = true;
   }
 
   get text(): string {
-    return this.chunks.join("");
+    return Buffer.concat(this.chunks).toString("utf8");
   }
 }
 

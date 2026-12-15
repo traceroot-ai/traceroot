@@ -24,7 +24,8 @@ import { BoxliteExecutor } from "../boxlite.js";
 import { createExecutor } from "../index.js";
 
 interface Run {
-  stdout?: string;
+  /** One chunk, or the chunks in order. */
+  stdout?: string | string[];
   stderr?: string;
   exitCode?: number;
   /** Runs until killed. */
@@ -33,8 +34,8 @@ interface Run {
   holdOutput?: boolean;
 }
 
-function stream(text: string, open: boolean) {
-  const chunks = text ? [text] : [];
+function stream(text: string | string[], open: boolean) {
+  const chunks = Array.isArray(text) ? [...text] : text ? [text] : [];
   return {
     next: vi.fn(async () => chunks.shift() ?? (open ? new Promise<null>(() => {}) : null)),
   };
@@ -215,6 +216,22 @@ describe("BoxliteExecutor", () => {
     expect(executor.isReady()).toBe(false);
   });
 
+  it("fails a setup step that never finishes instead of hanging", async () => {
+    vi.useFakeTimers();
+    try {
+      sdk.box.exec.mockImplementation(async () => execution({ hang: true, holdOutput: true }));
+
+      const failed = expect(executor.init()).rejects.toThrow("Command timed out after 600s");
+      await vi.advanceTimersByTimeAsync(600_000);
+
+      await failed;
+      expect(sdk.runtime.remove).toHaveBeenCalledWith("box-test", true);
+      expect(executor.isReady()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("runs commands through sh with env out of argv and keeps the exit code", async () => {
     await executor.init();
     sdk.box.exec.mockImplementationOnce(async () =>
@@ -317,6 +334,61 @@ describe("BoxliteExecutor", () => {
     );
 
     await expect(executor.readFile("/workspace/traces/huge.json")).rejects.toThrow("larger than");
+  });
+
+  it("counts a slow dispatch against the timeout and kills the late command", async () => {
+    await executor.init();
+    const late = execution({ hang: true });
+    sdk.box.exec.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(late), 100)),
+    );
+
+    const started = Date.now();
+    const result = await executor.exec("sleep 600", { timeout: 0.01 });
+
+    expect(Date.now() - started).toBeLessThan(80);
+    expect(result).toEqual({ stdout: "", stderr: "Command timed out after 0.01s", code: 1 });
+    await vi.waitFor(() => expect(late.kill).toHaveBeenCalledTimes(1));
+  });
+
+  it("runs nothing when the signal is already aborted", async () => {
+    await executor.init();
+    const dispatched = sdk.box.exec.mock.calls.length;
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await executor.exec("rm -rf /workspace", { signal: controller.signal });
+
+    expect(result).toEqual({ stdout: "", stderr: "Command aborted", code: 1 });
+    expect(sdk.box.exec).toHaveBeenCalledTimes(dispatched);
+  });
+
+  it("caps output in UTF-8 bytes across many chunks", async () => {
+    await executor.init();
+    const cap = 10 * 1024 * 1024;
+    // 1 MiB of UTF-8 per chunk: each "é" is 2 bytes.
+    const chunk = "é".repeat(512 * 1024);
+    sdk.box.exec.mockImplementationOnce(async () =>
+      execution({ stdout: Array.from({ length: 12 }, () => chunk) }),
+    );
+
+    const { stdout } = await executor.exec("cat big.txt");
+
+    expect(Buffer.byteLength(stdout, "utf8")).toBe(cap);
+    expect(stdout).not.toContain("�");
+  });
+
+  it("never cuts a character in two at the cap", async () => {
+    await executor.init();
+    const cap = 10 * 1024 * 1024;
+    sdk.box.exec.mockImplementationOnce(async () =>
+      execution({ stdout: ["a".repeat(cap - 1), "é and more"] }),
+    );
+
+    const { stdout } = await executor.exec("cat big.txt");
+
+    expect(Buffer.byteLength(stdout, "utf8")).toBe(cap - 1);
+    expect(stdout.endsWith("a")).toBe(true);
   });
 
   it("writes a file with its path in env and its content on stdin", async () => {

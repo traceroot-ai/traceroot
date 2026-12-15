@@ -1,6 +1,7 @@
 ---
-title: BoxLite
-description: Run the traceroot Agent's sandbox in a BoxLite box, a microVM with its own kernel
+title: Run the traceroot Agent Sandbox in BoxLite
+sidebarTitle: BoxLite
+description: "Run the traceroot Agent's sandbox in a BoxLite box, a microVM with its own Linux kernel, on your own computer or on BoxLite cloud, for self-hosted traceroot."
 ---
 
 Run the traceroot Agent's sandbox in a [BoxLite](https://github.com/boxlite-ai/boxlite) box, a microVM with its own Linux kernel. The agent clones your repository into the sandbox, reads the code behind a failing span and runs commands there. With `SANDBOX_PROVIDER=boxlite`, each session's sandbox is one box, on your own computer or on BoxLite cloud.
@@ -62,9 +63,38 @@ Repository credentials and command environment variables reach the box through t
 ## Limitations
 
 - The Docker Compose stack cannot load the BoxLite SDK, because its agent image is Alpine Linux (musl). Use `make dev`.
-- A local box stops when the agent process exits, and is not part of the `docker` idle sweep. `SANDBOX_IDLE_TTL_MINUTES` and `SANDBOX_RECLAIM_ON_START` apply to the `docker` provider only.
+- The agent removes a box its session has not used for `SANDBOX_IDLE_TTL_MINUTES` (30 by default), as it does for the `docker` provider. A local box also stops when the agent process exits. `SANDBOX_RECLAIM_ON_START` applies to the `docker` provider only.
 - A command that runs past its timeout, or whose request is aborted, is killed and returns exit code 1, as with the `docker` provider.
-- If a setup step fails, the agent removes the box and reports the command and its output. The session's next sandbox call creates a new box.
+- If a setup step fails, or runs longer than 10 minutes, the agent removes the box and reports the command and its output. The session's next sandbox call creates a new box.
+
+## Troubleshooting
+
+### The sandbox fails with `Unknown sandbox provider`
+
+`SANDBOX_PROVIDER` accepts `docker`, `daytona`, `smol` or `boxlite`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
+
+### The agent cannot load `@boxlite-ai/boxlite` in Docker Compose
+
+The Docker Compose agent image is Alpine Linux, and the BoxLite SDK has no build for it, so neither target works there. Run traceroot with `make dev` on macOS on Apple Silicon or on Linux.
+
+### `BOXLITE_TARGET=cloud needs BOXLITE_API_KEY`
+
+The cloud target needs an API key before it sends any request. Set `BOXLITE_API_KEY` in `.env` and restart the agent. If the key is rejected, the session's first sandbox call reports the HTTP status from `/v1/me`.
+
+### Box setup fails
+
+If a setup step fails or runs longer than 10 minutes, the agent removes the box and reports the step's command and output as `Box setup failed at "<command>"`. The box needs outbound network access to install its tools. The session's next sandbox call creates a new box.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which sandbox provider does a self-hosted traceroot use?">
+    `docker`, unless `SANDBOX_PROVIDER` says otherwise. Set `SANDBOX_PROVIDER=boxlite` in `.env` to run each session's sandbox as a BoxLite box with its own Linux kernel, on your computer or, with `BOXLITE_TARGET=cloud`, on BoxLite cloud. The agent reads these settings when it starts, so restart traceroot after changing them.
+  </Accordion>
+  <Accordion title="What happens to a BoxLite box after a session?">
+    The agent removes the box when the session's sandbox is torn down, when the session leaves it unused for `SANDBOX_IDLE_TTL_MINUTES`, or when the agent shuts down. On BoxLite cloud, a box also stops after 15 minutes without a command. A local box stops when the agent process exits.
+  </Accordion>
+</AccordionGroup>
 
 ## Next steps
 
