@@ -1,17 +1,15 @@
-# Email button typography
+# Email button contrast
 
-Local renders at `4753a7c`, using the sending templates with sample data. No email was sent.
+Left is the original template at `27c018f`. Right is `e41f896`. The label changes from `#FFFBF5` to `#0B1015` on the same teal `#14B8B0` button. Contrast increases from 2.4:1 to 7.7:1.
 
-## Font verification
+Local previews use sample data and the sending templates. The button dimensions matched at 320, 390 and 680 px in all seven variants. No email was sent.
 
-The homepage button is on the left. The email button on the right uses the same text for comparison. Both rendered with **GeistMono-Medium**, verified from the fonts Chromium used to draw the glyphs. Both use 12px text, weight 500, uppercase and 0.72px letter spacing. Button padding and corners follow each layout.
+![Label comparison](buttons.png)
 
-![Homepage and email labels](same.png)
+## Usage warning
 
-## Plan notice
+[Mobile](warning-320.png) · [Desktop](warning-680.png)
 
-From left to right, the original on `27c018f`, the updated template with the homepage WOFF2, and the updated template with web fonts disabled. The latter used Menlo on the test Mac. This is a fallback simulation, not an inbox capture.
+## Welcome and follow-ups
 
-![Original, Geist Mono, and font fallback](plan.png)
-
-The font file matched the homepage asset byte for byte. All seven button variants fit at 320, 390 and 680 px with the font enabled and with the font rule removed. The heading font and responsive rules remain separate from the button font.
+[Welcome on mobile](exploring-320.png) · [Welcome on desktop](exploring-680.png) · [Setup reminder](last_note-320.png) · [First eval](first_eval-680.png)
