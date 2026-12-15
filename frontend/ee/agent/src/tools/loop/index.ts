@@ -88,7 +88,7 @@ export interface LoopToolsParams {
   existingFindingKeys: readonly string[];
   /** The same signals' finding keys by signal id: list_signals and get_signal show them. */
   findingKeysBySignal: ReadonlyMap<string, string>;
-  /** New keys this run may record: LOOP_LIMITS.newFindingKeysPerRun. */
+  /** New keys this run may record: its trigger policy's maxNewFindingKeys. */
   maxNewFindingKeys: number;
   /** Loop.dryRun: the tool says the finding is not recorded (the route answers none). */
   dryRun: boolean;
@@ -218,9 +218,11 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
     );
   const http = backendClient(params.userId);
   const bind = createRegistryBinder(params.projectId, params.userId);
-  const bindInWindow = (name: string, formatResult: (data: unknown) => string) =>
+  const bindInWindow = (name: string, formatResult: (data: unknown) => string, note = "") =>
     withinWindow(
-      bind(name, formatResult, { describe: (registryText) => `${registryText}${windowNote}` }),
+      bind(name, formatResult, {
+        describe: (registryText) => `${registryText}${windowNote}${note}`,
+      }),
       window,
     );
 
@@ -230,7 +232,12 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
   // Every start time in UTC; one outside the run's window says so.
   const time: TimeText = (v) => startTime(v, window);
   const reads = [
-    bindInWindow("list_traces", (data) => formatTraceList(data, time)),
+    bindInWindow(
+      "list_traces",
+      (data) => formatTraceList(data, time),
+      " Filters can match different spans of one trace, so open one with get_trace to check a " +
+        "single span matches them all.",
+    ),
     bindInWindow("list_sessions", (data) => formatSessionList(data, time)),
     bindInWindow("get_session", (data) => formatSessionDetail(data, time)),
     bind("get_trace", (data: unknown) => formatTraceDetail(data, window), {

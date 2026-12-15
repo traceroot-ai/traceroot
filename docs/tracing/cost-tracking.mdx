@@ -1,6 +1,7 @@
 ---
-title: Cost Tracking
-description: Automatic token counting and cost calculation for LLM calls
+title: "LLM Token & Cost Tracking (Python & TypeScript)"
+sidebarTitle: Cost Tracking
+description: "Track LLM token usage, cache tokens and USD cost in Python and TypeScript, priced for OpenAI, Anthropic and Gemini models or reported by you."
 ---
 
 traceroot captures token usage from instrumented LLM calls. It calculates cost when the reported model ID matches an entry in traceroot's pricing table, regardless of which integration emitted the span, or uses the cost you [report directly](#report-cost-directly).
@@ -22,6 +23,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
     )
+    traceroot.flush()
     ```
     {/* [end:snippet:tracing-cost-tracking-python] */}
   </Tab>
@@ -39,6 +41,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
       model: 'gpt-4o',
       messages: [{ role: 'user', content: 'Hello' }],
     });
+    await TraceRoot.shutdown();
     ```
     {/* [end:snippet:tracing-cost-tracking-typescript] */}
   </Tab>
@@ -295,3 +298,8 @@ Some providers bill in credits, and a credit's dollar price depends on your plan
 #### Time used
 
 Some tools bill by time, such as a remote browser billed per minute or per hour. Time the session and multiply by your rate, and report it in a `finally` block so a failed session is still billed. This is an estimate: the provider bills from its own usage records, which can run a little longer. [TinyFish](/integrations/tinyfish) and [Notte](/integrations/notte) browser sessions both work this way.
+
+## Related guides
+
+- [traceroot pricing](https://traceroot.ai/pricing)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)

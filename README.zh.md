@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/e6e4bcb9-8415-4dc8-a534-3ed257c98552
 | 步骤 | 描述 |
 | ---- | ----------- |
 | **[追踪](https://traceroot.ai/docs/tracing/get-started)** | 查看每次模型调用、工具调用和响应，以及输入、输出、延迟和成本。 |
-| **[检测](https://traceroot.ai/docs/detectors/get-started)** | 定义符合预期的行为，自动标记未达标准的生产运行。 |
+| **[检测](https://traceroot.ai/docs/detectors/introduction)** | 定义符合预期的行为，自动标记未达标准的生产运行。 |
 | **[信号](https://traceroot.ai/docs/signals/introduction)** | 将评审输出聚类为信号。后台编程 Agent 在沙箱中结合追踪与已连接的 GitHub 代码，调查问题并提出修复建议。 |
 | **[验证](https://traceroot.ai/docs/evals/get-started)** | 基于数据集运行评测并比较版本，衡量改进效果并发现回归问题。 |
 
@@ -85,6 +85,8 @@ npx -y traceroot-cli@latest setup
 - 自托管？通过 `--host`（API 源地址）和 `--auth-host`（Web 应用源地址）将 setup 指向你的实例。
 
 各步骤、自托管与故障排查请参阅[配置指南](https://traceroot.ai/docs/tracing/get-started)。
+
+追踪开始上报后，你的编程 Agent 可以通过 [MCP server](https://traceroot.ai/docs/mcp/get-started) 或 [CLI](https://traceroot.ai/docs/cli/get-started) 读取这些追踪。
 
 ### 手动配置 SDK
 
@@ -190,6 +192,7 @@ make prod-lite
 | [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | 通过 Agent Framework 内置的 OpenTelemetry 自动埋点 Agent 运行、模型调用以及工具执行。 |
 | [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | 通过 traceroot OTLP exporter 自动埋点。 |
 | [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 自动埋点 Agent 运行、工具执行以及 handoff 流转。 |
+| [pi SDK](https://traceroot.ai/docs/integrations/pi) | JS/TS | 自动埋点嵌入你应用的 pi coding-agent 会话：Agent 运行、LLM 调用、工具执行以及 token 用量。 |
 | [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | 通过 pydantic-ai 原生 OpenTelemetry 支持，自动埋点 Agent 运行、LLM 调用以及工具调用。 |
 | [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 原生 OpenTelemetry 追踪，无需配置 `instrumentModules`。AI SDK 7 需要 `@ai-sdk/otel`，AI SDK 6（旧版）使用 `experimental_telemetry`。 |
 
