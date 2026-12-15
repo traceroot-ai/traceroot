@@ -175,7 +175,7 @@ TOOL_SCHEMAS = [
 class ReActAgent:
     """ReAct-style agent that reasons and acts in a loop with streaming."""
 
-    def __init__(self, model: str = "gpt-4o-mini"):
+    def __init__(self, model: str = "gpt-6-luna"):
         self.client = openai.OpenAI()
         self.model = model
         self.messages: list[dict] = [
@@ -206,6 +206,7 @@ class ReActAgent:
             messages=self.messages,
             tools=TOOL_SCHEMAS,
             tool_choice="auto",
+            reasoning_effort="none",
             stream=True,
             stream_options={"include_usage": True},
         )

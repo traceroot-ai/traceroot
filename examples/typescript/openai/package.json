@@ -9,9 +9,9 @@
     "streaming": "tsx streaming-pipeline.ts"
   },
   "dependencies": {
-    "@traceroot-ai/traceroot": "^0.1.6",
+    "@traceroot-ai/traceroot": ">=0.4.0 <1.0.0",
     "dotenv": "^16.4.5",
-    "openai": "^6.7.0"
+    "openai": "^6.9.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

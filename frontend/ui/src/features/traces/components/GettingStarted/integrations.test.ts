@@ -75,7 +75,7 @@ describe("the provider key each integration asks for", () => {
   it("suggests the provider our own example calls for a framework that takes any", () => {
     // Each of these is derived from the integration's code example rather than
     // its name: LangChain's docs page builds ChatOpenAI, Mastra's builds
-    // anthropic("claude-haiku-4-5-..."), DeepAgents' names claude-sonnet-4-6.
+    // anthropic("claude-haiku-5-5"), DeepAgents' names claude-sonnet-5-5.
     const suggested: Record<string, LLMAdapter> = {
       langchain: LLMAdapter.OPENAI,
       crewai: LLMAdapter.OPENAI,

@@ -1,4 +1,8 @@
 claude-agent-sdk>=0.2.163
 python-dotenv>=1.0.0
 
+<<<<<<< HEAD
 traceroot==0.3.0
+=======
+traceroot>=0.2.0
+>>>>>>> 67296090c (fix(examples,docs): update stale model IDs, SDK ranges, and model params)
