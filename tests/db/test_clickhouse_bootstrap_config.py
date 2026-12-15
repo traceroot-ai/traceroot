@@ -291,3 +291,34 @@ def test_readonly_account_is_provisioned_only_with_its_password(compose_path, tm
     assert (
         _hash(on["sql_gateway_users.sql"], "sql_gateway_writer") == hashlib.sha256(b"w").hexdigest()
     )
+
+
+def _profile_settings(sql: str, verb: str) -> list[str]:
+    match = re.search(
+        rf"{verb} SETTINGS PROFILE[^;]*?sql_readonly_profile SETTINGS(.*?);", sql, re.S
+    )
+    assert match, f"no {verb} SETTINGS PROFILE for sql_readonly_profile"
+    return [" ".join(item.split()) for item in match.group(1).split(",")]
+
+
+def test_the_profile_alter_restates_every_setting_of_the_create():
+    """`ALTER SETTINGS PROFILE ... SETTINGS` replaces the whole list. The ALTER exists so
+    that an existing profile picks up a new cap, so a setting the CREATE has and the ALTER
+    lacks is silently dropped from every deployment that already had the profile."""
+    sql = (_BOOTSTRAP / "sql_gateway_readonly.sql").read_text()
+    created, altered = _profile_settings(sql, "CREATE"), _profile_settings(sql, "ALTER")
+    assert created == altered
+    assert "use_query_cache = 0 CONST" in created
+
+
+def test_the_writer_is_denied_before_any_tenant_policy_is_created():
+    """clickhouse-client stops at the first failing statement. With the deny first, a
+    failure partway leaves the writer reading nothing rather than everything."""
+    sql = (_BOOTSTRAP / "sql_gateway_users.sql").read_text()
+    deny = sql.index("CREATE ROW POLICY OR REPLACE sql_gateway_writer_deny ON __DB__.*")
+    tenants = [
+        m.start()
+        for m in re.finditer(r"CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope", sql)
+    ]
+    assert len(tenants) == 2
+    assert deny < min(tenants)

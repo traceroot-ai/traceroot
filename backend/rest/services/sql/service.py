@@ -29,6 +29,16 @@ empty of: a CSV rendering loses its header row, and nothing reading the JSON can
 learn the shape of the answer. The shape is therefore asked of the server, with
 ``DESCRIBE`` over the very SQL that just ran, so the names and types returned are
 the ones the query would have come back with had a row matched.
+
+**Every statement carries the tenant in its query id.** The curated views run
+as their DEFINER, and the row policies on that account's tables (see
+``bootstrap/sql_gateway_users.sql``) admit only rows whose ``project_id`` is
+the one named in ``initialQueryID()``. The id is ``<project_id>:<uuid4>``, the
+project read back as everything before a fixed-length suffix, so a project id
+may itself contain the separator. A statement sent without it reads nothing,
+whichever project its view call names: the database checks the tenant the
+rewriter bound instead of trusting it. This holds on the self-host fallback
+too, because the policies follow the view's DEFINER, not the caller.
 """
 
 from __future__ import annotations
@@ -36,6 +46,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -255,6 +266,27 @@ def _placeholder_names(query: str) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# The tenant the database enforces
+# ---------------------------------------------------------------------------
+
+#: Between the project and the random suffix of a query id. The row policies
+#: strip exactly ``len(":") + 36`` characters from the end, so the project is
+#: never split on this and may contain it.
+QUERY_ID_SEPARATOR = ":"
+
+
+def tenant_query_id(project_id: str) -> str:
+    """The query id that lets a statement read *project_id*'s rows, and no others.
+
+    A fresh lowercase uuid4 every call: ClickHouse refuses a second running
+    query with an id already in use, and the row policies accept only this
+    exact shape, so anything else (an id the server generated, one with an
+    upper-case or missing suffix) reads nothing.
+    """
+    return f"{project_id}{QUERY_ID_SEPARATOR}{uuid.uuid4()}"
+
+
+# ---------------------------------------------------------------------------
 # Describing a result the driver did not describe
 # ---------------------------------------------------------------------------
 
@@ -266,7 +298,7 @@ _DESCRIBE = "DESCRIBE (\n{sql}\n)"
 
 
 def _described_columns(
-    client: ClickHouseClient, sql: str, parameters: dict[str, Any]
+    client: ClickHouseClient, sql: str, parameters: dict[str, Any], project_id: str
 ) -> list[SqlColumn]:
     """Ask the server what the columns of *sql* are, for an answer with no rows.
 
@@ -286,11 +318,20 @@ def _described_columns(
     costs what the query itself cost. The account's settings profile caps it as
     it caps everything else.
 
+    It carries a tenant query id of its own like any other statement. The
+    shape of an answer does not depend on which rows the policies admit, but a
+    scalar subquery is evaluated while analysing, and that must read the same
+    rows the query did.
+
     Returns an empty list if the call fails, which leaves the response exactly
     as it would have been without this step.
     """
     try:
-        described = client.query(_DESCRIBE.format(sql=sql), parameters=parameters or None)
+        described = client.query(
+            _DESCRIBE.format(sql=sql),
+            parameters=parameters or None,
+            query_id=tenant_query_id(project_id),
+        )
         # DESCRIBE answers one row per column, name first and type second.
         return [SqlColumn(name=row[0], type=row[1]) for row in described.result_rows]
     except Exception:
@@ -356,6 +397,12 @@ class SqlQueryService:
         violates the read-only contract, and ``SqlExecutionError`` if the
         database refuses or fails it.
         """
+        if not isinstance(project_id, str) or not project_id:
+            # Authentication always yields a project, so this is a defect upstream.
+            # Refused here rather than sent: the policies would read nothing for an
+            # empty tenant, and an empty answer would look like a quiet project.
+            logger.error("public sql called without a project")
+            raise SqlExecutionError(_UNEXPECTED, is_client_error=False)
         effective_max = self._effective_max(max_rows)
         caller_params = _scrubbed(parameters)
 
@@ -375,8 +422,11 @@ class SqlQueryService:
         started = time.perf_counter()
         try:
             # No settings argument. See the module docstring: readonly = 1
-            # refuses every per-query override, stricter ones included.
-            result = client.query(wrapped, parameters=merged_params)
+            # refuses every per-query override, stricter ones included. The query
+            # id is not a setting; it names the tenant the row policies admit.
+            result = client.query(
+                wrapped, parameters=merged_params, query_id=tenant_query_id(project_id)
+            )
         except ClickHouseError as exc:
             message, is_client_error = classify_ch_error(str(exc))
             if _error_code(str(exc)) == _UNKNOWN_QUERY_PARAMETER and _caller_parameter_missing(
@@ -407,7 +457,7 @@ class SqlQueryService:
             # Only when the driver said nothing. See the module docstring: a
             # result with no rows carries no metadata, so the server is asked
             # for the shape of the statement it has just answered.
-            columns = _described_columns(client, wrapped, merged_params)
+            columns = _described_columns(client, wrapped, merged_params, project_id)
 
         return SqlResult(
             columns=columns,

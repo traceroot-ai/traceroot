@@ -34,3 +34,53 @@ CREATE USER IF NOT EXISTS sql_gateway_writer IDENTIFIED WITH sha256_hash BY '__W
 ALTER USER sql_gateway_writer IDENTIFIED WITH sha256_hash BY '__WRITER_HASH__';
 GRANT SELECT ON __DB__.spans  TO sql_gateway_writer;
 GRANT SELECT ON __DB__.traces TO sql_gateway_writer;
+
+-- 2) Tenant scope, enforced by the database. The curated views are SQL SECURITY
+-- DEFINER, so they read the physical tables AS the writer, and the writer's row
+-- policies are the ones that apply, whoever called the view. (A policy bound to the
+-- read-only caller does nothing inside a DEFINER view.) Each policy admits a row only
+-- when its project_id is the tenant the API put in the query id, which the SQL itself
+-- cannot set:
+--
+--   query id = '<project_id>:<uuid4>'      (rest/services/sql/service.py)
+--   tenant   = everything before the last 37 characters, when the id has that shape
+--
+-- Anything else, including an id the server generated, yields NULL, and
+-- `project_id = NULL` admits nothing. The project is cut from the END by a fixed
+-- length rather than split on the separator, so a project id may contain ':'. The
+-- column stays bare on the left so the primary key still prunes on it.
+--
+-- Rollout: the API must send the query id BEFORE these exist, or every SQL API read
+-- comes back empty. Policies are name-based like the grants above, so this runs
+-- before the migrations create the tables.
+--
+-- Deny first: on any other table of the database the writer reads nothing. This is a
+-- PERMISSIVE policy (RESTRICTIVE would AND with the tenant policies and zero them),
+-- and the table-level policies below replace it on spans and traces. It is created
+-- before them so that a failure partway leaves the writer denied, not open.
+CREATE ROW POLICY OR REPLACE sql_gateway_writer_deny ON __DB__.*
+    AS PERMISSIVE FOR SELECT USING 0 TO sql_gateway_writer;
+-- Every other account reads every row, as before. Stated rather than left to the
+-- server flag users_without_row_policies_can_read_rows: once a table has a policy,
+-- an account no policy names falls back to that flag, and a server with it off would
+-- hide every row from the application.
+CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.*
+    AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;
+CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope ON __DB__.spans
+    AS PERMISSIVE FOR SELECT
+    USING project_id = if(
+        match(initialQueryID(), '^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+        substring(initialQueryID(), 1, length(initialQueryID()) - 37),
+        NULL)
+    TO sql_gateway_writer;
+CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.spans
+    AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;
+CREATE ROW POLICY OR REPLACE sql_gateway_tenant_scope ON __DB__.traces
+    AS PERMISSIVE FOR SELECT
+    USING project_id = if(
+        match(initialQueryID(), '^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+        substring(initialQueryID(), 1, length(initialQueryID()) - 37),
+        NULL)
+    TO sql_gateway_writer;
+CREATE ROW POLICY OR REPLACE sql_gateway_others_unrestricted ON __DB__.traces
+    AS PERMISSIVE FOR SELECT USING 1 TO ALL EXCEPT sql_gateway_writer;

@@ -8,6 +8,7 @@ caller.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 from unittest.mock import patch
@@ -70,8 +71,12 @@ class FakeClient:
         self.describe_raises = describe_raises
         self.calls: list[dict[str, Any]] = []
 
-    def query(self, query: str, parameters: Any = None, settings: Any = None) -> FakeResult:
-        self.calls.append({"query": query, "parameters": parameters, "settings": settings})
+    def query(
+        self, query: str, parameters: Any = None, settings: Any = None, *, query_id: Any = None
+    ) -> FakeResult:
+        self.calls.append(
+            {"query": query, "parameters": parameters, "settings": settings, "query_id": query_id}
+        )
         if query.lstrip().startswith("DESCRIBE"):
             if self.describe_raises is not None:
                 raise self.describe_raises
@@ -126,6 +131,61 @@ class TestExecutedSql:
         client = FakeClient(rows=[["s1"]])
         _service(client, ceiling=10).run("SELECT span_id FROM spans LIMIT 5000", PID)
         assert client.last["query"].rstrip().endswith("LIMIT 11")
+
+
+# ---------------------------------------------------------------------------
+# The tenant the row policies admit
+# ---------------------------------------------------------------------------
+
+#: The shape the row policies in bootstrap/sql_gateway_users.sql accept (anything,
+#: a ':', a lowercase uuid, which they cut off by length), narrowed to a version-4
+#: uuid. PID itself contains ':', so the prefix is checked by equality, not split.
+_POLICY_SHAPE = re.compile(
+    r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
+
+
+class TestTenantQueryId:
+    def test_the_query_id_carries_the_authenticated_project(self) -> None:
+        client = FakeClient(rows=[["s1"]])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        query_id = client.last["query_id"]
+        assert _POLICY_SHAPE.fullmatch(query_id), query_id
+        # What the policy computes: everything but the last 37 characters.
+        assert query_id[:-37] == PID
+
+    def test_the_query_id_is_not_a_setting(self) -> None:
+        # Sent beside the settings, never in them: the readonly = 1 account would
+        # refuse a settings dict, and the "no settings" rule above still holds.
+        client = FakeClient(rows=[["s1"]])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        assert client.last["settings"] is None
+        assert client.last["query_id"] is not None
+
+    def test_every_statement_gets_a_fresh_id(self) -> None:
+        # ClickHouse refuses a second running query with an id already in use.
+        client = FakeClient(rows=[["s1"]])
+        service = _service(client)
+        service.run("SELECT span_id FROM spans", PID)
+        service.run("SELECT span_id FROM spans", PID)
+        first, second = (c["query_id"] for c in client.calls)
+        assert first != second
+        assert first[:-37] == second[:-37] == PID
+
+    def test_the_describe_carries_the_same_project(self) -> None:
+        client = FakeClient(rows=[], columns=[], describes=[("span_id", "String")])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        executed, described = client.calls
+        assert described["query_id"][:-37] == PID
+        assert described["query_id"] != executed["query_id"]
+
+    @pytest.mark.parametrize("project", ["", None])
+    def test_a_missing_project_is_refused_before_execution(self, project: Any) -> None:
+        client = FakeClient(rows=[["s1"]])
+        with pytest.raises(SqlExecutionError) as exc:
+            _service(client).run("SELECT span_id FROM spans", project)
+        assert not exc.value.is_client_error
+        assert not client.calls
 
 
 # ---------------------------------------------------------------------------
