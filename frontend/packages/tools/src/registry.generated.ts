@@ -1755,7 +1755,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "list_labels",
     description:
-      "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out.",
+      "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out. Labels from the last 30 seconds appear on a later read.",
     method: "get",
     path: "/api/v1/public/labels",
     inputSchema: {
@@ -1786,6 +1786,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
         value: {
           maxLength: 100,
           minLength: 1,
+          pattern: "^\\S(?:.*\\S)?$",
           type: "string",
           description: "Only labels with exactly this name.",
         },

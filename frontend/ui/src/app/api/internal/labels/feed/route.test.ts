@@ -58,7 +58,7 @@ describe("internal label feed", () => {
 
     const { text, values } = lastQuery();
     expect(text).toContain("FROM labels WHERE project_id = $1");
-    expect(text).toContain("create_time < (now() AT TIME ZONE 'UTC') - interval '5 seconds'");
+    expect(text).toContain("create_time < (now() AT TIME ZONE 'UTC') - interval '30 seconds'");
     expect(text).toContain("to_char(create_time, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')");
     expect(text).toContain("ORDER BY create_time, id LIMIT $2");
     expect(text).not.toContain("author_id");
@@ -150,10 +150,38 @@ describe("internal label feed", () => {
       "an impossible date",
       { projectId: "project-a", limit: "10", createdAfter: "2026-13-01T00:00:00.000000" },
     ],
+    ["an empty value", { projectId: "project-a", limit: "10", value: "" }],
+    [
+      "a value over 100 code points",
+      { projectId: "project-a", limit: "10", value: "v".repeat(101) },
+    ],
+    [
+      "a trace id over 128 code points",
+      { projectId: "project-a", limit: "10", traceId: "\u{1F600}".repeat(129) },
+    ],
   ])("rejects %s", async (_, params) => {
     const response = await read(params);
 
     expect(response.status).toBe(400);
     expect(mocks.queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("matches a value exactly, without trimming it", async () => {
+    await read({ projectId: "project-a", limit: "10", value: " good " });
+
+    expect(lastQuery().values).toEqual(["project-a", " good ", 11]);
+  });
+
+  it("measures ids in code points, as the public gateway does", async () => {
+    // 128 emoji are 256 UTF-16 units but 128 code points: the gateway accepts them.
+    const response = await read({
+      projectId: "project-a",
+      limit: "10",
+      traceId: "\u{1F600}".repeat(128),
+      afterTime: "2026-12-01T10:00:00.123456",
+      afterId: "\u{1F600}".repeat(128),
+    });
+
+    expect(response.status).toBe(200);
   });
 });

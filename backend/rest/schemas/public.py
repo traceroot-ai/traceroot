@@ -938,7 +938,8 @@ class PublicLabelListResponse(BaseModel):
     """A page of the label feed, oldest first by ``create_time`` then ``id``.
 
     ``next_cursor`` is null only once the feed is read to its end; a page can hold
-    fewer than ``limit`` items, or none, while it is still set.
+    fewer than ``limit`` items, or none, while it is still set. Labels from the last
+    30 seconds are left for a later read.
     """
 
     data: list[PublicLabel]

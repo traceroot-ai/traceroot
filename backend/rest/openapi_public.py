@@ -428,7 +428,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "label was applied, not when the trace ran). Pass next_cursor back as "
             "cursor with the same filters and keep going until it is null; a page "
             "can be short or empty before the end. Labels on evaluation traces, on "
-            "traces outside retention and on deleted traces are left out."
+            "traces outside retention and on deleted traces are left out. Labels "
+            "from the last 30 seconds appear on a later read."
         ),
         "enabled": True,
     },
@@ -1712,8 +1713,9 @@ _DOCS_USAGE_NOTES = {
     "write_label": "Use a project API key. Create the label in Project Settings before applying it.",
     "list_labels": (
         "Keep reading until `next_cursor` is null; a page can be short or empty before then. "
-        "To follow new labels, poll with `created_after` a little before the newest "
-        "`create_time` you have and dedupe on `id`. Removed labels do not appear."
+        "Labels from the last 30 seconds wait for a later read. To follow new labels, poll "
+        "with `created_after` a little before the newest `create_time` you have and dedupe "
+        "on `id`. Removed labels do not appear."
     ),
     "list_alerts": "Alerts are ordered oldest first.",
     "create_alert": "Each call creates a new alert, even when its name matches an existing one.",

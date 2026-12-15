@@ -180,6 +180,17 @@ async def fetch_label_feed_page(
                 params=params,
                 headers={"X-Internal-Secret": settings.internal_api_secret},
             )
+    except httpx.HTTPError as e:
+        logger.error("Label feed read failed in project %s: %s", project_id, type(e).__name__)
+        raise service_error("Label") from e
+    # The label service validates the same filters; a refusal is the caller's request,
+    # not an outage, so it stays a client error.
+    if response.status_code == status.HTTP_400_BAD_REQUEST:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid label feed request",
+        )
+    try:
         response.raise_for_status()
         return LabelFeedPage.model_validate_json(response.content)
     except (httpx.HTTPError, ValidationError) as e:

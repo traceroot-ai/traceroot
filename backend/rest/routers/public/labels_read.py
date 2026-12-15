@@ -10,9 +10,12 @@ left out.
 
 The feed is ordered by when a label was applied, not when its trace ran, so a
 caller keeping a local copy in sync by polling with ``created_after`` also picks
-up labels added late to old traces. ``next_cursor`` moves past every row scanned, served or not,
-so a page can be short or empty while the feed goes on; it is null only once the
-scan reaches the end. Deleted labels simply stop appearing: Postgres removes the
+up labels added late to old traces. ``next_cursor`` moves past every row scanned,
+served or not, so a page can be short or empty while the feed goes on; it is null
+only once the scan reaches the end. Labels from the last 30 seconds are held back
+until a later read, so the cursor is exact for rows older than that: a label is
+stamped when its write starts, not when it commits. Pollers should still overlap
+and dedupe on ``id``. Deleted labels simply stop appearing: Postgres removes the
 row, and there is no tombstone feed.
 
 ``author_id`` is not served. For a label applied in the UI it is a TraceRoot user
@@ -97,11 +100,24 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
     return create_time, label_id
 
 
-def _label_time(value: datetime | None) -> str | None:
+def _label_time(value: datetime | None, param: str) -> str | None:
     """Format a caller's bound as the label service's UTC microsecond text."""
     if value is None:
         return None
-    return to_utc_naive(value).isoformat(timespec="microseconds")
+    try:
+        return to_utc_naive(value).isoformat(timespec="microseconds")
+    except OverflowError as e:
+        # An offset that moves a time past year 1 or 9999 has no UTC equivalent.
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": ("query", param),
+                    "msg": "Time is out of range in UTC",
+                    "input": value.isoformat(),
+                }
+            ]
+        ) from e
 
 
 async def _eligible_rows(
@@ -180,6 +196,8 @@ async def list_labels(
         None,
         min_length=1,
         max_length=MAX_LABEL_LENGTH,
+        # Label names are stored trimmed, so a blank or padded name can never match.
+        pattern=r"^\S(?:.*\S)?$",
         description="Only labels with exactly this name.",
     ),
     limit: int = Query(
@@ -196,17 +214,18 @@ async def list_labels(
     Keep reading until `next_cursor` is null. A page can hold fewer than `limit`
     labels, or none, while `next_cursor` is still set: labels whose trace is an
     evaluation trace, outside retention, or deleted are skipped. Labels applied in
-    the last few seconds wait for the next read. To follow new labels, poll again
-    later with `created_after` a little before the newest `create_time` you have
-    seen, and drop labels whose `id` you already have. Removed labels do not
+    the last 30 seconds wait for a later read, so the cursor is exact for older
+    labels. To follow new labels, poll again later with `created_after` a little
+    before the newest `create_time` you have seen, and drop labels whose `id` you
+    already have. Removed labels do not
     appear in the feed.
     """
     after = _decode_cursor(cursor) if cursor is not None else None
     scope = {
         "trace_ids": trace_id,
         "value": value,
-        "created_after": _label_time(created_after),
-        "created_before": _label_time(created_before),
+        "created_after": _label_time(created_after, "created_after"),
+        "created_before": _label_time(created_before, "created_before"),
     }
 
     page = await fetch_label_feed_page(auth.project_id, limit=limit, after=after, **scope)

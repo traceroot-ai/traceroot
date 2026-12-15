@@ -1,11 +1,28 @@
 import { Prisma, prisma } from "@traceroot/core";
 import { z } from "zod";
 import { errorResponse, successResponse, verifyInternalSecret } from "@/lib/auth-helpers";
-import { labelTargetIdSchema, labelValueSchema } from "@/lib/labels";
+import { labelTargetIdSchema } from "@/lib/labels";
 
 // The public gateway asks for at most twice its own 500-row page cap.
 const MAX_PAGE_SIZE = 1000;
 const MAX_REQUESTED_TRACE_IDS = 100;
+const MAX_ID_LENGTH = 128;
+const MAX_VALUE_LENGTH = 100;
+// create_time is stamped when the write's transaction starts, before it commits, and an
+// interactive Prisma transaction may run for 5 s by default; a wider margin keeps a cursor
+// from passing a row that has not committed yet.
+const HOLDBACK_SECONDS = 30;
+// A constant, so it is spliced in as SQL text rather than bound as a parameter.
+const HOLDBACK_INTERVAL = Prisma.raw(`interval '${HOLDBACK_SECONDS} seconds'`);
+
+// Lengths count code points, as the public gateway's own checks do, so both sides refuse
+// the same input. No trimming: label names are stored trimmed and matched exactly.
+function exactText(max: number) {
+  return z
+    .string()
+    .min(1)
+    .refine((text) => [...text].length <= max);
+}
 
 // Postgres `timestamp(6)` text in UTC, e.g. 2026-12-15T10:00:00.123456. Keeping the
 // microseconds as text is what makes the keyset exact: a JS Date stops at milliseconds.
@@ -17,12 +34,12 @@ const timestampSchema = z
 const feedSchema = z
   .strictObject({
     projectId: labelTargetIdSchema,
-    traceIds: z.array(labelTargetIdSchema).max(MAX_REQUESTED_TRACE_IDS),
-    value: labelValueSchema.optional(),
+    traceIds: z.array(exactText(MAX_ID_LENGTH)).max(MAX_REQUESTED_TRACE_IDS),
+    value: exactText(MAX_VALUE_LENGTH).optional(),
     createdAfter: timestampSchema.optional(),
     createdBefore: timestampSchema.optional(),
     afterTime: timestampSchema.optional(),
-    afterId: labelTargetIdSchema.optional(),
+    afterId: exactText(MAX_ID_LENGTH).optional(),
     limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE),
   })
   .refine((query) => (query.afterTime === undefined) === (query.afterId === undefined));
@@ -61,9 +78,7 @@ export async function GET(request: Request) {
     query.data;
   const conditions = [
     Prisma.sql`project_id = ${projectId}`,
-    // Rows from the last few seconds wait for the next poll, so a row whose insert commits a
-    // moment after its create_time is not skipped by a cursor that has already passed it.
-    Prisma.sql`create_time < (now() AT TIME ZONE 'UTC') - interval '5 seconds'`,
+    Prisma.sql`create_time < (now() AT TIME ZONE 'UTC') - ${HOLDBACK_INTERVAL}`,
   ];
   if (traceIds.length) conditions.push(Prisma.sql`trace_id IN (${Prisma.join(traceIds)})`);
   if (value !== undefined) conditions.push(Prisma.sql`value = ${value}`);

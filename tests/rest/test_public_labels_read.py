@@ -358,6 +358,13 @@ def test_next_cursor_is_null_only_when_the_scan_is_exhausted(client, labels, tra
         {"cursor": base64.urlsafe_b64encode(b"2026-13-01T00:00:00.000000|id").decode()},
         {"cursor": base64.urlsafe_b64encode(b"2026-01-01T00:00:00.000000|").decode()},
         {"created_after": "yesterday"},
+        {"value": ""},
+        {"value": "   "},
+        {"value": " good"},
+        {"value": "good\t"},
+        # Aware times that have no UTC equivalent.
+        {"created_after": "0001-01-01T00:00:00+05:00"},
+        {"created_before": "9999-12-31T23:59:59-05:00"},
     ],
 )
 def test_out_of_range_requests_are_422(client, labels, traces, params):
@@ -397,3 +404,27 @@ def test_trace_check_failure_is_500(client, labels, monkeypatch):
     response = client.get(_PUBLIC)
     assert response.status_code == 500
     assert response.json()["detail"] == "Failed to check label traces"
+
+
+def test_value_with_inner_spaces_is_sent_as_is(client, labels, traces):
+    traces.add("t1")
+    labels.rows.append(_label("l1", "t1", _NOW - timedelta(hours=1), value="needs review"))
+    assert _ids(client.get(_PUBLIC, params={"value": "needs review"}).json()) == ["l1"]
+    assert labels.requests[-1]["value"] == ["needs review"]
+
+
+def test_out_of_range_time_names_its_parameter(client, labels, traces):
+    response = client.get(_PUBLIC, params={"created_after": "0001-01-01T00:00:00+05:00"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "created_after: Time is out of range in UTC"
+
+
+def test_label_service_refusal_is_a_client_error(client, monkeypatch, traces):
+    monkeypatch.setattr(settings, "internal_api_secret", "test-secret")
+    with respx.mock() as router:
+        router.get(f"{settings.traceroot_ui_url.rstrip('/')}{_FEED}").mock(
+            return_value=Response(400, json={"error": "Invalid label feed request"})
+        )
+        response = client.get(_PUBLIC)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid label feed request"
