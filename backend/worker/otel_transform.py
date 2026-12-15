@@ -672,9 +672,17 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
 
     # Check OpenInference semantic conventions (handle None values)
     openinference_type = str_attr(attrs.get("openinference.span.kind")).upper()
+    operation_name = str_attr(attrs.get("gen_ai.operation.name")).lower()
     # Embeddings use the existing LLM kind, just like GenAI's embeddings operation.
     if openinference_type in (SpanKind.LLM, "EMBEDDING"):
-        return SpanKind.LLM
+        # Aggregate agent/step spans (e.g. Vercel AI SDK "step N" via openinference-vercel)
+        # are labelled openinference.span.kind=LLM alongside gen_ai.operation.name=agent_step
+        # or invoke_agent; let the GenAI operation check classify them as AGENT so they
+        # are not counted as unpriced LLM calls.
+        if not (
+            openinference_type == SpanKind.LLM and operation_name in _AGGREGATE_USAGE_OPERATIONS
+        ):
+            return SpanKind.LLM
     elif openinference_type == SpanKind.AGENT:
         return SpanKind.AGENT
     elif openinference_type == SpanKind.TOOL:
@@ -692,14 +700,13 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
         return SpanKind.LLM
 
     # GenAI semconv operation name (pydantic-ai, native OTel GenAI instrumentors)
-    operation_name = str_attr(attrs.get("gen_ai.operation.name")).lower()
     if operation_name in ("chat", "text_completion", "embeddings"):
         return SpanKind.LLM
     if operation_name == "execute_tool":
         return SpanKind.TOOL
-    # Agent-invocation roots carry gen_ai.request.model too; decide AGENT here
-    # so the model fallback below cannot flip them to LLM.
-    if operation_name == "invoke_agent":
+    # Agent-invocation roots and step wrappers carry gen_ai.request.model too; decide
+    # AGENT here so the model fallback below cannot flip them to LLM.
+    if operation_name in _AGGREGATE_USAGE_OPERATIONS:
         return SpanKind.AGENT
 
     # Infer from LLM-related attributes
