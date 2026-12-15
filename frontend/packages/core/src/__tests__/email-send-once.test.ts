@@ -86,3 +86,10 @@ describe("sendOnce", () => {
     expect(deleteMany).not.toHaveBeenCalled();
   });
 });
+
+it("releases a cancelled post-claim check without transport", async () => {
+  create.mockResolvedValue({ id: "claim" });
+  expect((await sendOnce(db, key, async () => null, options)).status).toBe("skipped");
+  expect(deleteMany).toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+});

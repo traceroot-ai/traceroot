@@ -29,6 +29,7 @@ function facts(overrides: Partial<FollowUpFacts> = {}): FollowUpFacts {
  * answers which emails went out on which day after sign-up.
  */
 function simulate(person: {
+  firstLoopStartAt?: Date;
   firstTraceDay?: number;
   connectedDay?: number;
   evalDay?: number;
@@ -40,6 +41,7 @@ function simulate(person: {
     const decision = decideFollowUp(
       facts({
         now,
+        firstLoopStartAt: person.firstLoopStartAt,
         firstTraceAt: at(person.firstTraceDay) ? day(person.firstTraceDay!) : null,
         githubConnected: at(person.connectedDay),
         slackConnected: at(person.connectedDay),
@@ -240,6 +242,21 @@ describe("first_loop", () => {
     expect(invite(day(7))).toBeNull();
     expect(invite(day(5), { slackConnected: false })).toBe("first_loop");
     expect(invite(new Date(+day(5) + 1), { slackConnected: false })).toBeNull();
+  });
+  it("protects the weekly integration slot even with monthly capacity", () => {
+    const sends = [{ campaign: "welcome" as const, at: day(1) }];
+    expect(invite(day(3), { sends })).toBe("first_loop");
+    expect(invite(day(3), { sends, slackConnected: false })).toBeNull();
+  });
+  it("keeps every reminder date for early and late first traces", () => {
+    for (let firstTraceDay = 0; firstTraceDay <= 15; firstTraceDay++) {
+      for (const connectedDay of [0, undefined]) {
+        const scenario = { firstTraceDay, connectedDay };
+        const actual = simulate({ ...scenario, firstLoopStartAt: SIGNED_UP });
+        expect(actual.filter((x) => !x.endsWith("first_loop"))).toEqual(simulate(scenario));
+        expect(actual.filter((x) => x.endsWith("first_loop")).length).toBeLessThanOrEqual(1);
+      }
+    }
   });
   it("reserves days 15 and 22 after setup reminders", () => {
     const late: Partial<FollowUpFacts> = {
