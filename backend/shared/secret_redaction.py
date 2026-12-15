@@ -12,7 +12,9 @@ What this module redacts, and what it deliberately does not:
   rules (``password=…``, ``?key=…``, ``x-api-key:``): ingest redaction is
   destructive and irreversible, and a name rule would permanently blank ordinary
   customer fields called ``key`` or ``token``. Unprefixed provider keys, AWS
-  secret access keys and name-only headers are known recall gaps.
+  secret access keys and name-only headers are known recall gaps, as is a URL
+  password holding a raw ``/`` (``scheme://u:pa/ss@host`` reads the same as
+  ``http://host:8080/path@x``, a port then a path).
 - The marker is the same ``[REDACTED]`` the read side uses
   (``frontend/packages/core/src/lib/capture-policy.ts``), and a recognizable
   prefix is kept where the read side keeps one (``sk-ant-[REDACTED]``,
@@ -208,10 +210,14 @@ _RB = r"(?![A-Za-z0-9_-])"
 _TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/)"
 # `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form.
 _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*[\\\"']*"
-# A URL userinfo part: no separator, quote, escape, brace, bracket or angle bracket.
+# A URL user name: no separator, quote, escape, brace, bracket or angle bracket.
 # `"` is what keeps a match inside one JSON string; `'` is excluded for Python
 # reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
 _USERINFO = r"[^\s/:@\"'\\{}\[\]<>]"
+# A URL password: the same, but `:` and `@` are allowed (both are legal in a
+# password, and an unencoded `@` is common), so the password runs to the LAST `@`
+# before a `/`, quote, escape or space and no tail of it is left as the "host".
+_URL_PASSWORD = r"[^\s/\"'\\{}\[\]<>]"
 
 # Order is the tie-break for matches starting at the same index: the more specific
 # shape first.
@@ -276,10 +282,12 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ("eyJ",),
     ),
     # The password of `scheme://[user]:password@host` (also with JSON `\/` escapes).
-    # Empty user allowed (`redis://:pw@host`); the scheme is not checked.
+    # Empty user allowed (`redis://:pw@host`); the scheme is not checked. A try
+    # stops at the next `/` (every candidate starts with one), so between them the
+    # tries read the text about once.
     _Pattern(
         "url_password",
-        re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_USERINFO}{{1,256}}@"),
+        re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_URL_PASSWORD}{{1,1024}}@"),
         lambda m: f"{m.group(1)}{REDACTED}@",
         ("://", ":\\/\\/"),
         boundary=None,

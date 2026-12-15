@@ -129,10 +129,12 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   ],
   // `scheme://[user]:pass@host` — the password segment of a connection URL,
   // also with an empty user (`redis://:pass@…`) or JSON-escaped `:\/\/`.
-  // User and password exclude quotes, `\`, whitespace, `/` and `@`, and are
-  // bounded, so a match cannot run out of one JSON string into the next
-  // (`{"url":"http://host:8080","contact":"a@b.c"}` stays as it is).
-  [/(:(?:\\?\/){2}[^\s/:@"'\\]{0,256}:)[^\s/@"'\\]{1,256}@/g, (_m, head) => `${head}${REDACTED}@`],
+  // User and password exclude quotes, `\`, whitespace and `/`, and are bounded,
+  // so a match cannot run out of one JSON string into the next
+  // (`{"url":"http://host:8080","contact":"a@b.c"}` stays as it is). The user
+  // also excludes `:` and `@`; the password may hold both and runs to the last
+  // `@`, so `p@ss@host` leaves no `ss` behind.
+  [/(:(?:\\?\/){2}[^\s/:@"'\\]{0,256}:)[^\s/"'\\]{1,1024}@/g, (_m, head) => `${head}${REDACTED}@`],
 ];
 
 // Credential-shaped object KEYS, checked independently of the text patterns

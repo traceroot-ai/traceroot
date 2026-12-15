@@ -99,6 +99,12 @@ describe("redactSecrets", () => {
     );
   });
 
+  it("redacts a connection-URL password holding `@` up to its last `@`", () => {
+    expect(redactSecrets("svc://app:hun@ter2@db.internal/app")).toBe(
+      "svc://app:[REDACTED]@db.internal/app",
+    );
+  });
+
   it("does not run a connection-URL match across JSON fields", () => {
     // A port, then an email in a later field: the password class stops at the
     // closing quote, so nothing between them is mistaken for `user:pass@`.
