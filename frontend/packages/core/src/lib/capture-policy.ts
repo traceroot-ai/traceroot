@@ -85,7 +85,12 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
   // The separator may be URL-encoded (`bearer%20…`, form `bearer+…`), and a
   // JSON-serialised token may carry `\/` escapes, which must not end it early.
-  [/(bearer(?:\s+|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/){8,}/gi, keepPrefix],
+  // A token stops where another `bearer <token>` starts, so a run that glues
+  // two together (`…stbearer FAKE…`) leaves neither second token behind.
+  [
+    /(bearer(?:\s+|%20|\+))(?:(?!bearer(?:\s|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/)){8,}/gi,
+    keepPrefix,
+  ],
   // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
   // is an ordinary word.
   [
@@ -124,7 +129,10 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   ],
   // `scheme://[user]:pass@host` — the password segment of a connection URL,
   // also with an empty user (`redis://:pass@…`) or JSON-escaped `:\/\/`.
-  [/(:(?:\\?\/){2}[^\s/:@]*:)[^@\s/]+@/g, (_m, head) => `${head}${REDACTED}@`],
+  // User and password exclude quotes, `\`, whitespace, `/` and `@`, and are
+  // bounded, so a match cannot run out of one JSON string into the next
+  // (`{"url":"http://host:8080","contact":"a@b.c"}` stays as it is).
+  [/(:(?:\\?\/){2}[^\s/:@"'\\]{0,256}:)[^\s/@"'\\]{1,256}@/g, (_m, head) => `${head}${REDACTED}@`],
 ];
 
 // Credential-shaped object KEYS, checked independently of the text patterns
