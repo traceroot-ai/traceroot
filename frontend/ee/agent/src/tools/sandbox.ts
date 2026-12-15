@@ -138,11 +138,16 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       }
 
       // Get total line count first
-      const countResult = await executor.exec(`wc -l < ${shellEscape(path)}`, { signal });
+      // awk counts records, so a final line without a trailing newline still counts
+      // and a trailing newline does not add an extra line (wc -l counts newlines only).
+      const countResult = await executor.exec(`awk 'END { print NR }' < ${shellEscape(path)}`, {
+        signal,
+      });
       if (countResult.code !== 0) {
         throw new Error(countResult.stderr || `Failed to read file: ${path}`);
       }
-      const totalFileLines = parseInt(countResult.stdout.trim(), 10) + 1; // wc -l counts newlines, not lines
+      // An empty file has no records; keep it readable as a single empty line.
+      const totalFileLines = Math.max(1, parseInt(countResult.stdout.trim(), 10));
 
       const startLine = offset ? Math.max(1, offset) : 1;
 
