@@ -129,7 +129,11 @@ def test_parse_scope_mirrors_the_control_plane_rule():
     source = CONTROL_PLANE_SCOPE.read_text(encoding="utf-8")
     assert 'return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";' in source
     auth_source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
-    assert 'import { parseScope, type ApiKeyScope } from "@/lib/api-key-scope";' in auth_source
+    # The control plane uses this rule rather than a copy of it; how the import
+    # is spelled (order, type-only names) is not the point.
+    assert re.search(
+        r'import \{[^}]*\bparseScope\b[^}]*\} from "@/lib/api-key-scope";', auth_source
+    )
 
 
 # ── AuthResult.scope ────────────────────────────────────────────────────
