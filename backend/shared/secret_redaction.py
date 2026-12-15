@@ -23,10 +23,8 @@ What this module redacts, and what it deliberately does not:
 - Base64 stays byte-identical. Images arrive here as data URIs (attachment
   extraction runs after the transform), and a prefix pattern that can start
   anywhere inside a base64 run rewrites random image bytes. So a prefix match
-  must start at a left boundary (see ``_left_boundary_ok``), and matches that
-  start inside a data URI's base64 body, a long base64 run, or a block of
-  line-wrapped base64 (64/76 columns) are skipped. Known gap: a key on the line
-  right after such a block reads as that block's last line and is kept.
+  must start at a left boundary (see ``_left_boundary_ok``) and outside every
+  base64 region (see ``_base64_regions``).
 - Serialized text stays valid: the fields are usually JSON (often JSON inside a
   JSON string), and no replacement contains a quote or a backslash. The PEM
   pattern stops before a closing quote when the END line is missing.
@@ -69,20 +67,17 @@ span-tree paths and capture markers is dropped, and this key says why. It is not
 _RUN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-")
 _HEX = frozenset("0123456789abcdefABCDEF")
 
-# A prefix match that starts inside one of these is base64 data, not a credential:
-# a data URI's body, or a run of 1024+ base64 characters (no prefix format is longer
-# than ~200). JSON's `\/` escape continues a run. Unrolled loops of single-class
-# repeats, so a 1 MiB image is scanned at class-repeat speed.
 _LONG_RUN_MIN = 1024
 _B64 = r"[A-Za-z0-9+/_-]"
-_B64_PAD = r"[A-Za-z0-9+/=_-]"
+_NOT_AFTER_B64 = r"(?<![A-Za-z0-9+/_-])"
+_LINE_BREAK = r"(?:\\r\\n|\\n|\r\n|\n)"
 _DATA_URI_BODY = re.compile(rf";base64,({_B64}*+(?:\\/{_B64}*+)*+={{0,2}})")
-# `=` is padding: it may end a run but never continues one, so `data=<run>=<key>`
-# does not make the key part of the run before it.
-_RUN_FORWARD = re.compile(rf"{_B64}*+(?:\\/{_B64}*+)*+=*+")
-# Matched against the reversed text before a position, so `\/` reads `/\`, and an
-# `=` counts only when the character after it (before it here) is `=` too.
-_RUN_BACKWARD = re.compile(rf"(?:/\\|{_B64}|(?<==)=){{0,{_LONG_RUN_MIN}}}")
+_BASE64_RUN = re.compile(rf"{_NOT_AFTER_B64}(?:{_B64}|\\/)++=*+")
+# A block's first line may also follow a JSON-escaped break (a PEM body in a JSON
+# string), whose `n` / `r` would otherwise read as part of the run.
+_WRAPPED_BLOCK = re.compile(
+    rf"(?:{_NOT_AFTER_B64}|(?<=\\[nr]))(?:(?:{_B64}{{76}}|{_B64}{{64}}){_LINE_BREAK})++{_B64}*+"
+)
 
 
 def _left_boundary_ok(text: str, start: int) -> bool:
@@ -128,108 +123,46 @@ def _all_hex(text: str, begin: int, end: int) -> bool:
     return all(c in _HEX for c in text[begin:end])
 
 
-class _Protected:
-    """The base64 regions of one text, worked out only around the matches that need it.
+def _base64_regions(text: str) -> tuple[list[int], list[int]]:
+    """The base64 regions of ``text``, as sorted, disjoint ``(starts, ends)``.
 
-    Data URI bodies are found in one pass on first use (each starts at a literal
-    ``;base64,``). Long runs are measured per match, from its start outwards, and
-    remembered, so the matches inside one image cost one scan of it. A run that is
-    one line of line-wrapped base64 counts as long when the wrapped block around it
-    is (see ``_wrapped_block_length``).
+    A prefix pattern can start anywhere inside a base64 run, so a match that starts
+    in one of these is image bytes, not a credential:
+
+    - a data URI's body (each starts at a literal ``;base64,``);
+    - a run of ``_LONG_RUN_MIN``+ base64 characters, since no prefix format is
+      longer than ~200. JSON's ``\\/`` escape continues a run; ``=`` is padding and
+      only ends one, so ``data=<run>=<key>`` does not make the key part of the run;
+    - a block of line-wrapped base64 (MIME: 76 columns, PEM: 64) with raw or
+      JSON-escaped line breaks, holding ``_LONG_RUN_MIN``+ base64 characters. Each
+      wrapped line starts at a left boundary, so without this a base64url line that
+      happens to begin with ``sk-`` and 32 alnum characters reads as a key (about 1
+      in 50 wrapped 1 MiB images). Only lines of exactly 64 or 76 characters, then
+      one last line of any length, form a block, so a list of keys, one per line,
+      never does. Known gap: a key on the line right after such a block reads as
+      that block's last line and is kept.
+
+    Found once per text, on the first match that needs them. Each regex is tried
+    only where a run (or a line) starts and its repeats are possessive, so one
+    pass over a 1 MiB image costs one scan of it.
     """
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._uri_starts: list[int] | None = None
-        self._uri_ends: list[int] = []
-        self._run_starts: list[int] = []
-        self._run_ends: list[int] = []
-        self._run_long: list[bool] = []
-
-    def contains(self, pos: int) -> bool:
-        if self._uri_starts is None:
-            self._uri_starts, self._uri_ends = [], []
-            if ";base64," in self._text:
-                for m in _DATA_URI_BODY.finditer(self._text):
-                    self._uri_starts.append(m.start(1))
-                    self._uri_ends.append(m.end(1))
-        if _inside(self._uri_starts, self._uri_ends, pos):
-            return True
-        i = bisect.bisect_right(self._run_starts, pos) - 1
-        if i >= 0 and pos < self._run_ends[i]:
-            return self._run_long[i]
-        # Both patterns match the empty string, so neither returns None.
-        window = self._text[max(0, pos - _LONG_RUN_MIN) : pos][::-1]
-        back = _RUN_BACKWARD.match(window)
-        forward = _RUN_FORWARD.match(self._text, pos)
-        assert back is not None and forward is not None
-        start, end = pos - back.end(), forward.end()
-        long = end - start >= _LONG_RUN_MIN or (
-            _wrapped_block_length(self._text, start, end) >= _LONG_RUN_MIN
-        )
-        i = bisect.bisect_left(self._run_starts, start)
-        self._run_starts.insert(i, start)
-        self._run_ends.insert(i, end)
-        self._run_long.insert(i, long)
-        return long
-
-
-# Line-wrapped base64 (MIME: 76 columns, PEM: 64) puts a line break, raw or
-# JSON-escaped, every few dozen characters, and each line start is a left
-# boundary. Without this, a base64url line that happens to begin with `sk-` and
-# 32 alnum characters reads as a key (about 1 in 50 wrapped 1 MiB images). A line
-# counts as part of a block only at exactly one of these widths, so a list of keys,
-# one per line, never forms a block.
-_WRAP_WIDTHS = (64, 76)
-_LINE_BREAKS = ("\\r\\n", "\\n", "\r\n", "\n")
-_LINE_FORWARD = re.compile(rf"{_B64}{{0,{max(_WRAP_WIDTHS) + 1}}}")
-_LINE_BACKWARD = re.compile(rf"{_B64}{{0,{max(_WRAP_WIDTHS) + 1}}}")  # on reversed text
-
-
-def _match_len(regex: re.Pattern[str], text: str, pos: int) -> int:
-    """Length of ``regex`` matched at ``pos``; for patterns that also match empty."""
-    m = regex.match(text, pos)
-    assert m is not None
-    return m.end() - pos
-
-
-def _wrapped_block_length(text: str, start: int, end: int) -> int:
-    """How long the block of full-width wrapped lines around the run ``[start, end)`` is.
-
-    0 unless the run is one line of such a block: it follows a full-width line, or
-    is a full-width line itself followed by another line. Bounded at
-    ``_LONG_RUN_MIN`` in each direction.
-    """
-    # A JSON-escaped break leaves its `n` / `r` at the head of the measured run.
-    if start > 0 and text[start - 1] == "\\" and text[start : start + 1] in ("n", "r"):
-        start += 1
-    total = end - start
-    # Backwards: full-width lines ending right before this one.
-    line_start = start
-    while total < _LONG_RUN_MIN:
-        brk = next((b for b in _LINE_BREAKS if text.startswith(b, line_start - len(b))), None)
-        if brk is None:
-            break
-        line_end = line_start - len(brk)
-        window = text[max(0, line_end - max(_WRAP_WIDTHS) - 1) : line_end][::-1]
-        width = _match_len(_LINE_BACKWARD, window, 0)
-        if width and text[line_end - width - 1 : line_end - width + 1] in ("\\n", "\\r"):
-            width -= 1  # the `n` / `r` of the escaped break before this line
-        if width not in _WRAP_WIDTHS:
-            break
-        total += width
-        line_start = line_end - width
-    # Forwards: only from a full-width line, through the following ones.
-    line_end, width = end, end - start
-    while total < _LONG_RUN_MIN and width in _WRAP_WIDTHS:
-        brk = next((b for b in _LINE_BREAKS if text.startswith(b, line_end)), None)
-        if brk is None:
-            break
-        line_start = line_end + len(brk)
-        width = _match_len(_LINE_FORWARD, text, line_start)
-        total += width
-        line_end = line_start + width
-    return total
+    spans = [m.span(1) for m in _DATA_URI_BODY.finditer(text)] if ";base64," in text else []
+    spans += [m.span() for m in _BASE64_RUN.finditer(text) if m.end() - m.start() >= _LONG_RUN_MIN]
+    for m in _WRAPPED_BLOCK.finditer(text):
+        block = m.group()
+        breaks = block.count("\n") + block.count("\r") + 2 * block.count("\\")
+        if len(block) - breaks >= _LONG_RUN_MIN:
+            spans.append(m.span())
+    spans.sort()
+    starts: list[int] = []
+    ends: list[int] = []
+    for start, end in spans:
+        if ends and start < ends[-1]:
+            ends[-1] = max(ends[-1], end)
+        else:
+            starts.append(start)
+            ends.append(end)
+    return starts, ends
 
 
 def _inside(starts: list[int], ends: list[int], pos: int) -> bool:
@@ -250,7 +183,7 @@ class _Pattern:
     """Checked at a candidate before the regex runs; ``None`` for formats whose own
     context (``-----BEGIN``, ``://``, ``authorization:``) cannot occur in base64."""
     skip_base64: bool = True
-    """Skip a match that starts inside a data URI body or a long base64 run."""
+    """Skip a match that starts inside a base64 region (see ``_base64_regions``)."""
     accept: Callable[[re.Match[str]], bool] | None = None
     """A further condition on a match; a rejected match is not redacted."""
 
@@ -515,7 +448,7 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
         matched) and how many secrets each pattern replaced, by pattern name.
     """
     lower: str | None = None
-    protected: _Protected | None = None
+    protected: tuple[list[int], list[int]] | None = None
     # (start, end, priority, replacement, name) for every accepted match.
     found: list[tuple[int, int, int, str, str]] = []
     for priority, pattern in enumerate(_PATTERNS):
@@ -554,8 +487,8 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
             resume = m.end()
             if pattern.skip_base64:
                 if protected is None:
-                    protected = _Protected(text)
-                if protected.contains(start):
+                    protected = _base64_regions(text)
+                if _inside(*protected, start):
                     continue
             replacement = pattern.replace(m)
             if replacement != m.group(0):

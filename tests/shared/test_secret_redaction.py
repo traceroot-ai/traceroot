@@ -253,6 +253,17 @@ def test_wrapped_base64url_line_shaped_like_a_key_is_left_alone(line, width):
         assert redact(json.dumps(text)) == json.dumps(text)
 
 
+@pytest.mark.parametrize("sep", ["\n", "\r\n"])
+def test_wrapped_block_after_a_header_line_is_left_alone(sep):
+    """In a JSON string the block's first line follows an escaped break (`\\n`), not a quote."""
+    url = base64.urlsafe_b64encode(_blob(5, 60_000)).decode()
+    lines = [url[i : i + 76] for i in range(0, len(url), 76)]
+    lines[40] = ("sk-" + "FAKEfake0000" * 8)[:76]
+    text = "-----BEGIN CERTIFICATE-----" + sep + sep.join(lines)
+    assert redact(text) == text
+    assert redact(json.dumps({"pem": text})) == json.dumps({"pem": text})
+
+
 def test_wrapped_regression_seed():
     """A 1 MiB image that a looser legacy `sk-` shape once matched inside."""
     url = base64.urlsafe_b64encode(random.Random(1008).randbytes(1024 * 1024)).decode()
