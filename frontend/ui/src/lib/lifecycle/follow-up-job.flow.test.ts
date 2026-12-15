@@ -472,3 +472,57 @@ describe("the open-signals line in Slack and GitHub", () => {
     expect(email.tags.variant).toBeUndefined();
   });
 });
+
+vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: vi.fn(() => true) }));
+import { isLoopsEnabled } from "@/lib/loops-enabled";
+vi.mock("./first-loop", () => ({ firstLoopTarget: vi.fn() }));
+import { firstLoopTarget } from "./first-loop";
+
+it("rechecks eligibility inside the claim, including retained activity and competing sends", async () => {
+  person("loop", 6, { trace: 3 });
+  const environment = {
+    LIFECYCLE_EMAILS_ENABLED: "true",
+    LIFECYCLE_START_AT: START,
+    FIRST_LOOP_START_AT: START,
+  };
+  const target = {
+    kind: "new" as const,
+    url: "https://app.example/projects/p_loop/loops/new?from=next-steps",
+  };
+  vi.mocked(firstLoopTarget).mockResolvedValue(target);
+  vi.mocked(isLoopsEnabled).mockReturnValueOnce(false);
+  await runFollowUps({ now: NOW, environment });
+  await runFollowUps({ now: NOW, environment: { ...environment, FIRST_LOOP_START_AT: "invalid" } });
+  expect(firstLoopTarget).not.toHaveBeenCalled();
+  expect(
+    (
+      await runFollowUps({
+        now: NOW,
+        environment: { ...environment, LIFECYCLE_EMAILS_DRY_RUN: "true" },
+      })
+    ).due,
+  ).toEqual({ first_loop: 1 });
+  expect(mail.sendOnce).not.toHaveBeenCalled();
+  await runFollowUps({ now: NOW, environment });
+  const [, key, build] = mail.sendOnce.mock.calls[0];
+  expect(key).toMatchObject({ campaign: "first_loop", userId: "loop" });
+  db.sends.push({ userId: "loop", campaign: "first_loop", sentAt: null, claimedAt: NOW });
+  expect(await build()).toMatchObject({
+    idempotencyKey: "first_loop/loop",
+    text: expect.stringContaining(target.url),
+  });
+  vi.mocked(firstLoopTarget).mockResolvedValueOnce({
+    ...target,
+    url: "https://app.example/projects/other/loops",
+  });
+  expect(await build()).toBeNull();
+  vi.mocked(firstLoopTarget).mockResolvedValueOnce(undefined);
+  expect(await build()).toBeNull();
+  db.onboarding.push({ userId: "loop", followUpsPausedAt: null, unsubscribedAt: NOW });
+  expect(await build()).toBeNull();
+  db.onboarding[0] = { userId: "loop", followUpsPausedAt: NOW, unsubscribedAt: null };
+  expect(await build()).toBeNull();
+  db.onboarding.length = 0;
+  db.sends.push({ userId: "loop", campaign: "last_note", sentAt: null, claimedAt: NOW });
+  expect(await build()).toBeNull();
+});
