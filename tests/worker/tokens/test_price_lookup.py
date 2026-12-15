@@ -38,10 +38,41 @@ def test_catalog_replacement_invalidates_hits_and_misses():
         assert pricing.get_model_price("new-alias") == {"input": 4.0}
 
 
-def test_failed_load_does_not_cache_a_miss():
-    with patch.object(pricing, "_load_cache", side_effect=[[], _catalog()]):
+def test_empty_catalog_retries_after_sync_without_querying_per_span(monkeypatch):
+    monkeypatch.setattr(pricing, "_cache", None)
+    monkeypatch.setattr(pricing, "_index", None)
+    monkeypatch.setattr(pricing, "_empty_retry_at", None)
+    with (
+        patch.object(pricing, "monotonic", return_value=100.0) as clock,
+        patch.object(pricing.psycopg2, "connect") as connect,
+    ):
+        cursor = connect.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchall.side_effect = [[], [], [("first", "^vendor/", "input", 1.0)]]
+
+        for attempt in (1, 2):
+            assert pricing.get_model_price("vendor/alias") is None
+            clock.return_value += pricing._EMPTY_CATALOG_RETRY_SECONDS - 1
+            for _ in range(100):
+                assert pricing.get_model_price("vendor/alias") is None
+            assert connect.call_count == attempt
+            clock.return_value += 1
+
+        assert pricing.get_model_price("vendor/alias") == {"input": 1.0}
+        clock.return_value += pricing._EMPTY_CATALOG_RETRY_SECONDS
+        assert pricing.get_model_price("first") == {"input": 1.0}
+        assert connect.call_count == 3
+
+
+def test_failed_load_does_not_cache_a_miss(monkeypatch):
+    monkeypatch.setattr(pricing, "_cache", None)
+    monkeypatch.setattr(pricing, "_index", None)
+    monkeypatch.setattr(pricing, "_empty_retry_at", None)
+    with patch.object(pricing.psycopg2, "connect") as connect:
+        cursor = connect.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchall.side_effect = [ConnectionError(), [("first", "^vendor/", "input", 1.0)]]
         assert pricing.get_model_price("vendor/alias") is None
         assert pricing.get_model_price("vendor/alias") == {"input": 1.0}
+        assert connect.call_count == 2
 
 
 def test_exact_match_precedes_patterns_and_first_matching_pattern_wins():

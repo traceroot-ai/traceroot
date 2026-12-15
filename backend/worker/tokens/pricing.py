@@ -2,8 +2,8 @@
 
 Prices are loaded from the ``standard_models`` / ``standard_model_prices``
 PostgreSQL tables (synced from standard-model-prices.json by the TS services).
-The in-memory cache is populated on first call and persists for the process
-lifetime (prices only change on deploy/restart).
+The first non-empty catalog is cached for the process lifetime. A worker
+that starts before the initial price sync retries on a later lookup.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import logging
 import re
 from decimal import Decimal
 from functools import lru_cache
+from time import monotonic
 
 import psycopg2
 
@@ -23,18 +24,21 @@ from .usage import count_tokens
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# In-memory cache (populated on first call)
+# In-memory price catalog
 # ---------------------------------------------------------------------------
 
 _cache: list[dict] | None = None
+_EMPTY_CATALOG_RETRY_SECONDS = 5
+_empty_retry_at: float | None = None
 
 
 def _load_cache() -> list[dict]:
-    global _cache
+    global _cache, _empty_retry_at
     if _cache is not None:
         return _cache
+    if _empty_retry_at is not None and monotonic() < _empty_retry_at:
+        return []
 
-    models: list[dict] = []
     try:
         conn = psycopg2.connect(settings.database_url)
         try:
@@ -59,6 +63,11 @@ def _load_cache() -> list[dict]:
         )
         return []
 
+    if not rows:
+        # Sync may still be running. Avoid a new connection for every span until it catches up.
+        _empty_retry_at = monotonic() + _EMPTY_CATALOG_RETRY_SECONDS
+        return []
+
     # Group rows by model_name
     by_model: dict[str, dict] = {}
     for model_name, match_pattern, usage_type, price in rows:
@@ -72,8 +81,8 @@ def _load_cache() -> list[dict]:
             float(price) if isinstance(price, Decimal) else price
         )
 
-    models = list(by_model.values())
-    _cache = models
+    _empty_retry_at = None
+    _cache = list(by_model.values())
     return _cache
 
 
@@ -128,7 +137,6 @@ def get_model_price(model: str) -> dict[str, float] | None:
     global _index
     models = _load_cache()
     if not models:
-        # A failed DB read must still retry on the next call.
         return None
 
     # Keep the index and its positive and negative matches tied to the same snapshot.
