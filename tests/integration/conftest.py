@@ -402,7 +402,6 @@ def gateway() -> Iterator[Gateway]:
         ro_hash = hashlib.sha256(  # codeql[py/weak-sensitive-data-hashing]
             ro_password.encode()
         ).hexdigest()
-        bootstrap_client = admin
 
         def run_bootstrap() -> None:
             for name in ("sql_gateway_users.sql", "sql_gateway_readonly.sql"):
@@ -416,7 +415,7 @@ def gateway() -> Iterator[Gateway]:
                     .replace("__DB__", DATABASE)
                 )
                 for statement in _statements(script):
-                    bootstrap_client.command(statement)
+                    admin.command(statement)
 
         run_bootstrap()
         provisioned = {row[0] for row in root.query("SELECT name FROM system.users").result_rows}
