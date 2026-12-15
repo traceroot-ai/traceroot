@@ -41,6 +41,13 @@ export function signedPoints(value: number, digits = 1): string {
   return signed(value * 100, digits);
 }
 
+/** A change's magnitude as shown, or null when it shows the same as no change (float noise, sub-precision). */
+export function visibleChange(change: number, fmt: (n: number) => string): string | null {
+  if (change === 0) return null;
+  const text = fmt(Math.abs(change));
+  return text === fmt(0) ? null : text;
+}
+
 /**
  * Reads a change the way a person would, not by arithmetic sign. Everything in
  * v1 is higher-is-better, but the direction stays explicit.
