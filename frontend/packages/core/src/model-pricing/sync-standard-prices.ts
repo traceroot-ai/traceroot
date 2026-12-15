@@ -13,6 +13,16 @@ interface StandardModelEntry {
     cacheWrite: number | null;
     // Optional 1-hour cache-write rate; synced generically via Object.entries.
     cacheWrite1h?: number | null;
+    // Optional OpenAI service-tier rates, named "<usage type>Fast" (Fast mode,
+    // formerly Priority) and "<usage type>Flex"; also synced generically.
+    inputFast?: number | null;
+    outputFast?: number | null;
+    cacheReadFast?: number | null;
+    cacheWriteFast?: number | null;
+    inputFlex?: number | null;
+    outputFlex?: number | null;
+    cacheReadFlex?: number | null;
+    cacheWriteFlex?: number | null;
   };
 }
 

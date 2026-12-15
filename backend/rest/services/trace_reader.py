@@ -16,7 +16,11 @@ from shared.span_attributes import (
     SPAN_TREE_ATTRIBUTES,
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
-from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price
+from worker.tokens.pricing import (
+    cost_breakdown_from_buckets,
+    get_model_price,
+    service_tier_from_usage_details,
+)
 
 # Lookback for the trace-detail spans query lower bound:
 # span_start_time >= trace_start_time - this value.
@@ -261,7 +265,8 @@ def span_cost_details(
 
     Rebuilds the disjoint token buckets from the stored GROSS input_tokens and the
     cache counts in usage_details, then prices each bucket with the model's current
-    rates. Display-only: returned only when the values sum to the span's stored
+    rates for the service tier usage_details records (Fast or Flex; Standard when it
+    records none), the same rates ingest priced it at. Display-only: returned only when the values sum to the span's stored
     `cost`, so a caller-reported cost or a since-changed rate yields {}. Returns {}
     when the model has no known prices or the span has no cost.
     """
@@ -283,7 +288,14 @@ def span_cost_details(
         cache_write=cache_write,
         cache_write_1h=cache_write_1h,
     )
-    details = cost_breakdown_from_buckets(get_model_price(model_name), buckets) or {}
+    details = (
+        cost_breakdown_from_buckets(
+            get_model_price(model_name),
+            buckets,
+            service_tier_from_usage_details(usage_details),
+        )
+        or {}
+    )
     # `cost` is Decimal64(9), so storage rounding stays far below this, while a
     # caller-reported cost or a since-changed list price differs by much more.
     if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
