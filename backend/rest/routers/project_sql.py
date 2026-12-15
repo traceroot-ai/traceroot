@@ -10,10 +10,11 @@ to the enterprise plan, so ``start_after`` is the only floor a caller gets.
 """
 
 from fastapi import APIRouter, Depends
+from pydantic import Field
 
 from rest.routers.deps import ProjectAccess
 from rest.routers.internal import verify_internal_secret
-from rest.routers.public.sql import execute_sql, sql_schema
+from rest.routers.public.sql import _execute_sql_with_service, sql_schema
 from rest.schemas.public import SqlRequest, SqlResponse, SqlSchemaResponse
 
 router = APIRouter(
@@ -23,10 +24,28 @@ router = APIRouter(
 )
 
 
-@router.post("", response_model=SqlResponse)
-async def run_sql(project_id: str, access: ProjectAccess, body: SqlRequest) -> SqlResponse:
+class InternalSqlResponse(SqlResponse):
+    """Internal SQL response that also reports excluded offline-evaluation traces."""
+
+    evaluation_trace_count: int = Field(
+        default=0,
+        description="Distinct offline-evaluation traces in the query window excluded from SQL views.",
+    )
+
+
+@router.post("", response_model=InternalSqlResponse)
+async def run_sql(project_id: str, access: ProjectAccess, body: SqlRequest) -> InternalSqlResponse:
     """Run one read-only SQL query scoped to the path's project."""
-    return await execute_sql(project_id, access.billing_plan, body)
+    response, eval_count = await _execute_sql_with_service(
+        project_id,
+        access.billing_plan,
+        body,
+        include_evaluation_count=True,
+    )
+    return InternalSqlResponse(
+        **response.model_dump(),
+        evaluation_trace_count=eval_count or 0,
+    )
 
 
 @router.get("/schema", response_model=SqlSchemaResponse)

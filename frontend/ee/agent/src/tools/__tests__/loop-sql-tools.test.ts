@@ -195,6 +195,39 @@ describe("formatSqlResult", () => {
     expect(lines[2]).toBe('a\\nb | 3 | {"k":"v"}');
     expect(lines[3]).toBe(`${"x".repeat(1000)}… (200 more chars) | null | []`);
   });
+
+  it("notes excluded evaluation traces when evaluation_trace_count > 0 and omits when 0", () => {
+    const withOne = formatSqlResult({
+      columns: [{ name: "n", type: "UInt64" }],
+      rows: [[0]],
+      row_count: 1,
+      truncated: false,
+      evaluation_trace_count: 1,
+    });
+    expect(withOne).toContain(
+      "note: 1 evaluation trace in this window are excluded from SQL views (call list_traces with include_evaluations=true to inspect them).",
+    );
+
+    const withMany = formatSqlResult({
+      columns: [{ name: "n", type: "UInt64" }],
+      rows: [[0]],
+      row_count: 1,
+      truncated: false,
+      evaluation_trace_count: 4,
+    });
+    expect(withMany).toContain(
+      "note: 4 evaluation traces in this window are excluded from SQL views (call list_traces with include_evaluations=true to inspect them).",
+    );
+
+    const withZero = formatSqlResult({
+      columns: [{ name: "n", type: "UInt64" }],
+      rows: [[0]],
+      row_count: 1,
+      truncated: false,
+      evaluation_trace_count: 0,
+    });
+    expect(withZero).not.toContain("evaluation");
+  });
 });
 
 describe("formatTraceDetail's span ids", () => {

@@ -416,3 +416,43 @@ class SqlQueryService:
             truncated=truncated,
             elapsed_ms=elapsed_ms,
         )
+
+    def count_evaluation_traces(
+        self,
+        project_id: str,
+        *,
+        retention_floor: datetime | None = None,
+    ) -> int:
+        """Count distinct offline-evaluation traces visible from ``retention_floor`` on.
+
+        Mirrors ``VIEW_EVALUATION_EXCLUSION`` by taking the union of ``traces``
+        and ``spans`` rows flagged ``is_evaluation = 1``, so an evaluation trace
+        whose ``traces`` row was later overwritten or merged away is still counted.
+        """
+        params: dict[str, Any] = {"project_id": project_id}
+        traces_bound = ""
+        spans_bound = ""
+        if retention_floor is not None:
+            params["start_after"] = retention_floor
+            traces_bound = " AND trace_start_time >= {start_after:DateTime64(3)}"
+            spans_bound = " AND span_start_time >= {start_after:DateTime64(3)}"
+
+        query = (
+            "SELECT count() FROM ("
+            "SELECT trace_id FROM traces "
+            f"WHERE project_id = {{project_id:String}} AND is_evaluation = 1{traces_bound}"
+            " UNION DISTINCT "
+            "SELECT trace_id FROM spans "
+            f"WHERE project_id = {{project_id:String}} AND is_evaluation = 1{spans_bound}"
+            ")"
+        )
+        client = self._resolve_client()
+        try:
+            result = client.query(query, parameters=params)
+        except ClickHouseError as exc:
+            message, is_client_error = classify_ch_error(str(exc))
+            logger.warning("evaluation trace count failed", exc_info=exc)
+            raise SqlExecutionError(message, is_client_error=is_client_error) from exc
+        if not result.result_rows:
+            return 0
+        return int(result.result_rows[0][0])

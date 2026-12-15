@@ -664,10 +664,16 @@ class FloorRecordingService:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.eval_count: int = 0
+        self.eval_calls: list[dict[str, Any]] = []
 
     def run(self, query, project_id, **kwargs):
         self.calls.append(kwargs)
         return _ok_result()
+
+    def count_evaluation_traces(self, project_id, **kwargs):
+        self.eval_calls.append({"project_id": project_id, **kwargs})
+        return self.eval_count
 
 
 @pytest.fixture()
@@ -817,3 +823,28 @@ class TestStartAfterFloor:
         )
         assert resp.status_code == 403
         assert not floor_recorder.calls
+
+    def test_internal_route_returns_evaluation_trace_count_and_public_omits_it(
+        self, floor_recorder: FloorRecordingService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        floor_recorder.eval_count = 5
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        internal_resp = TestClient(app).post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", "start_after": "2026-03-01T00:00:00Z"},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert internal_resp.status_code == 200
+        assert internal_resp.json()["evaluation_trace_count"] == 5
+        assert floor_recorder.eval_calls == [
+            {"project_id": CALLER_PROJECT, "retention_floor": datetime(2026, 3, 1)}
+        ]
+
+        app.dependency_overrides[authenticate_public_caller] = lambda: make_auth(billing_plan="pro")
+        public_resp = TestClient(app).post(
+            "/api/v1/public/sql",
+            json={"query": "SELECT span_id FROM spans"},
+            headers=AUTH_HEADER,
+        )
+        assert public_resp.status_code == 200
+        assert "evaluation_trace_count" not in public_resp.json()

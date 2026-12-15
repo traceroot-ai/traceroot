@@ -666,3 +666,33 @@ class TestRetentionFloor:
         ) as render:
             _service(client).run("SELECT span_id FROM spans", PID)
         assert render.call_args.kwargs == {"retention_floor": None}
+
+
+class TestCountEvaluationTraces:
+    def test_counts_union_of_traces_and_spans_without_floor(self) -> None:
+        client = FakeClient(rows=[[7]])
+        count = _service(client).count_evaluation_traces(PID)
+        assert count == 7
+        sql = client.last["query"]
+        params = client.last["parameters"]
+        assert "FROM traces" in sql
+        assert "FROM spans" in sql
+        assert "UNION DISTINCT" in sql
+        assert "is_evaluation = 1" in sql
+        assert params == {"project_id": PID}
+
+    def test_applies_retention_floor_to_both_halves(self) -> None:
+        floor = datetime(2026, 12, 1, 0, 0, 0)
+        client = FakeClient(rows=[[3]])
+        count = _service(client).count_evaluation_traces(PID, retention_floor=floor)
+        assert count == 3
+        sql = client.last["query"]
+        params = client.last["parameters"]
+        assert "trace_start_time >= {start_after:DateTime64(3)}" in sql
+        assert "span_start_time >= {start_after:DateTime64(3)}" in sql
+        assert params == {"project_id": PID, "start_after": floor}
+
+    def test_clickhouse_error_raises_sql_execution_error(self) -> None:
+        client = FakeClient(raises=ClickHouseError("Code: 159. Timeout"))
+        with pytest.raises(SqlExecutionError):
+            _service(client).count_evaluation_traces(PID)

@@ -65,6 +65,10 @@ describe("getLoopSystemPrompt", () => {
     expect(prompt).toContain("Pass them start_after and end_before to read part of it");
     expect(prompt).toContain("run_sql reads from its start on, with no end bound");
     expect(prompt).toContain("join spans to traces whenever you count spans");
+    expect(prompt).toContain(
+      "run_sql and list_traces exclude offline-evaluation traces by default",
+    );
+    expect(prompt).toContain("call list_traces with include_evaluations=true");
     expect(prompt).toContain("Compare full dates and times, never the time of day alone");
   });
 

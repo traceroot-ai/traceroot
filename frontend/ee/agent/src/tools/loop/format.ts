@@ -150,6 +150,7 @@ export function formatSqlResult(data: unknown): string {
     rows?: unknown[][];
     row_count?: number;
     truncated?: boolean;
+    evaluation_trace_count?: number;
   };
   const columns = Array.isArray(body.columns) ? body.columns : [];
   const rows = Array.isArray(body.rows) ? body.rows : [];
@@ -164,6 +165,12 @@ export function formatSqlResult(data: unknown): string {
     columns.map((c) => `${c.name ?? "?"} (${c.type ?? "?"})`).join(" | "),
     ...rows.map((row) => (Array.isArray(row) ? row.map(cell).join(" | ") : cell(row))),
   ];
+  if (typeof body.evaluation_trace_count === "number" && body.evaluation_trace_count > 0) {
+    const noun = body.evaluation_trace_count === 1 ? "trace" : "traces";
+    lines.push(
+      `note: ${body.evaluation_trace_count} evaluation ${noun} in this window are excluded from SQL views (call list_traces with include_evaluations=true to inspect them).`,
+    );
+  }
   const out = truncateHead(lines.join("\n"), { maxBytes: TRACE_TEXT_BYTES });
   return out.truncated ? `${out.content}\n(result text truncated)` : out.content;
 }
