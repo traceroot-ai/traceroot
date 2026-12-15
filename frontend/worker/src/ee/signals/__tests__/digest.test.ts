@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockAdd, mockRecipients, mockSlack, mockEmail, mockAlertConfig, mockWebhook } = vi.hoisted(
-  () => ({
+const { mockAdd, mockRecipients, mockSlack, mockEmail, mockAlertConfig, mockWebhook, mockClient } =
+  vi.hoisted(() => ({
     mockAdd: vi.fn(),
     mockWebhook: vi.fn(),
     mockRecipients: vi.fn(),
     mockSlack: vi.fn(),
     mockEmail: vi.fn(),
     mockAlertConfig: vi.fn(),
-  }),
-);
+    mockClient: { value: undefined as Promise<unknown> | undefined },
+  }));
 vi.mock("../webhook.js", () => ({ deliverSignalWebhook: mockWebhook }));
 vi.mock("../../../notifications/digest-schedule.js", () => ({
-  getDigestQueue: () => ({ add: mockAdd }),
+  getDigestQueue: () => ({ add: mockAdd, client: mockClient.value }),
   // The real token table is in core; these are the windows the tests use.
   alertWindowMs: (w: string | null | undefined) =>
     ({ "1m": 60_000, "30m": 1_800_000 })[w ?? ""] ?? 600_000,
@@ -75,6 +75,7 @@ const plan = (signals: PendingSignal[]) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockClient.value = undefined;
   resetSignalDigestRetryStateForTests();
   vi.stubEnv("OPENAI_API_KEY", "sk");
   mockAdd.mockResolvedValue(undefined);
@@ -489,14 +490,21 @@ describe("flushSignalDigest", () => {
         expect(mockAdd).toHaveBeenLastCalledWith(
           "signal-digest-p1",
           { kind: "signals", projectId: "p1" },
-          expect.objectContaining({ delay: expectedDelay }),
+          expect.objectContaining({
+            jobId: `signal-digest-p1-retry-${attempt}`,
+            delay: expectedDelay,
+          }),
         );
 
-        // Sweeping before nextRetryAt skips p1.
+        // Sweeping before nextRetryAt skips p1; sweeping at nextRetryAt re-enqueues p1.
         mockAdd.mockClear();
         const { db: sweepDb } = fakeDb([]);
         await sweepSignalDigests(sweepDb as never, now + expectedDelay - 1_000);
         expect(mockAdd.mock.calls.map((c) => c[1].projectId)).not.toContain("p1");
+
+        mockAdd.mockClear();
+        await sweepSignalDigests(sweepDb as never, now + expectedDelay);
+        expect(mockAdd.mock.calls.map((c) => c[1].projectId)).toContain("p1");
 
         now += expectedDelay;
       }
@@ -544,9 +552,88 @@ describe("flushSignalDigest", () => {
       expect(mockAdd).toHaveBeenLastCalledWith(
         "signal-digest-p1",
         { kind: "signals", projectId: "p1" },
-        expect.objectContaining({ delay: SIGNAL_DIGEST_BACKOFF_BASE_MS }),
+        expect.objectContaining({
+          jobId: "signal-digest-p1-retry-1",
+          delay: SIGNAL_DIGEST_BACKOFF_BASE_MS,
+        }),
       );
 
+      warnSpy.mockRestore();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("clears retry state when recorded with no configured recipients", async () => {
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValueOnce(new Error("slack down"));
+      mockEmail.mockRejectedValueOnce(new Error("smtp down"));
+      const spies = quiet();
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      await flushSignalDigest("p1", T0, fakeDb([sig()]).db as never);
+
+      // Channels removed -> terminal record clears prior retry state.
+      mockRecipients.mockResolvedValue(null);
+      await flushSignalDigest("p1", T0 + 60_000, fakeDb([sig()]).db as never);
+
+      // Re-added and failing -> starts at attempt 1 again.
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValueOnce(new Error("slack down"));
+      mockEmail.mockRejectedValueOnce(new Error("smtp down"));
+      mockAdd.mockClear();
+      await flushSignalDigest("p1", T0 + 120_000, fakeDb([sig()]).db as never);
+      expect(mockAdd).toHaveBeenLastCalledWith(
+        "signal-digest-p1",
+        { kind: "signals", projectId: "p1" },
+        expect.objectContaining({ jobId: "signal-digest-p1-retry-1" }),
+      );
+
+      warnSpy.mockRestore();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("persists retry state in Redis when configured and fails closed on Redis errors", async () => {
+      vi.stubEnv("REDIS_URL", "redis://localhost:6379");
+      const store = new Map<string, string>();
+      const redis = {
+        get: vi.fn(async (k: string) => store.get(k) ?? null),
+        set: vi.fn(async (k: string, v: string) => {
+          store.set(k, v);
+          return "OK";
+        }),
+        del: vi.fn(async (k: string) => store.delete(k)),
+      };
+      mockClient.value = Promise.resolve(redis);
+      mockRecipients.mockResolvedValue(withHook);
+      mockSlack.mockRejectedValue(new Error("slack down"));
+      mockEmail.mockRejectedValue(new Error("smtp down"));
+      const spies = quiet();
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await flushSignalDigest("p1", T0, fakeDb([sig()]).db as never);
+      expect(redis.set).toHaveBeenCalledWith(
+        "signal-digest:retry:p1",
+        JSON.stringify({ attempts: 1, nextRetryAt: T0 + SIGNAL_DIGEST_BACKOFF_BASE_MS }),
+        "PX",
+        7 * 24 * 3_600_000,
+      );
+
+      // Redis read error fails closed (preserves in-memory / near-cap state, never resets to 0).
+      mockAdd.mockClear();
+      redis.get.mockRejectedValueOnce(new Error("redis read error"));
+      await sweepSignalDigests(fakeDb([]).db as never, T0 + 1_000);
+      expect(mockAdd.mock.calls.map((c) => c[1].projectId)).not.toContain("p1");
+
+      // Redis write + del errors do not crash; terminal record still cleans up.
+      redis.set.mockRejectedValueOnce(new Error("redis write error"));
+      await flushSignalDigest("p1", T0 + 600_000, fakeDb([sig()]).db as never);
+      redis.del.mockRejectedValueOnce(new Error("redis del error"));
+      mockSlack.mockResolvedValue(true);
+      mockEmail.mockResolvedValue(true);
+      await flushSignalDigest("p1", T0 + 1_200_000, fakeDb([sig()]).db as never);
+      expect(redis.del).toHaveBeenCalledWith("signal-digest:retry:p1");
+
+      errSpy.mockRestore();
       warnSpy.mockRestore();
       spies.forEach((s) => s.mockRestore());
     });
