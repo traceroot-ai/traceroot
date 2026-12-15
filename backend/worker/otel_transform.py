@@ -779,6 +779,19 @@ def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
     return error_type[:_MAX_ERROR_TYPE_LENGTH]
 
 
+def _bounded_line_number(raw: Any) -> int | None:
+    """Line number iff it fits the Nullable(Int32) column and is positive.
+
+    Stacktrace text is ingester-controlled, so its digits are unbounded: a
+    value past Int32 would fail the whole batch insert (and, at thousands of
+    digits, `int()` itself raises). Routing every path -- explicit attributes
+    and both stacktrace parsers -- through `int32_or_none` keeps a malformed
+    line to "no line shown" instead of a rejected batch.
+    """
+    line = int32_or_none(raw)
+    return line if line is not None and line > 0 else None
+
+
 def _extract_exception_origin(
     otel_span: dict, span_is_error: bool
 ) -> tuple[str | None, int | None, str | None]:
@@ -803,11 +816,10 @@ def _extract_exception_origin(
 
     explicit_file = str_or_none(attributes.get("exception.source_file"))
     if explicit_file:
-        line = int32_or_none(attributes.get("exception.source_line"))
         function = str_or_none(attributes.get("exception.source_function"))
         return (
             explicit_file[:_MAX_EXCEPTION_SOURCE_LENGTH],
-            line if line is not None and line > 0 else None,
+            _bounded_line_number(attributes.get("exception.source_line")),
             function[:_MAX_EXCEPTION_SOURCE_LENGTH] if function else None,
         )
 
@@ -822,7 +834,7 @@ def _extract_exception_origin(
         file, line, function = python_frames[-1]
         return (
             file[:_MAX_EXCEPTION_SOURCE_LENGTH],
-            int(line),
+            _bounded_line_number(line),
             function.strip()[:_MAX_EXCEPTION_SOURCE_LENGTH] or None,
         )
 
@@ -833,7 +845,7 @@ def _extract_exception_origin(
             function = function[len("async ") :]
         return (
             js_frame.group(2)[:_MAX_EXCEPTION_SOURCE_LENGTH],
-            int(js_frame.group(3)),
+            _bounded_line_number(js_frame.group(3)),
             function[:_MAX_EXCEPTION_SOURCE_LENGTH] or None,
         )
 

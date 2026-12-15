@@ -602,6 +602,24 @@ def test_exception_source_migration_appends_columns_and_down_restores_018():
     for column in EXCEPTION_SOURCE_COLUMNS:
         assert column in provided, f"019 inner SELECT does not provide {column!r}"
 
+    # Stronger than the alias check: stripping the three new expressions from
+    # BOTH the outer and inner SELECT must reproduce 018's body exactly, so a
+    # drift anywhere else in 019's restated view (bounds, dedup, exclusion
+    # sub-selects) fails here the way it would in the 018 test.
+    stripped = added.copy()
+    stripped.set(
+        "expressions",
+        [e for e in stripped.expressions if e.alias_or_name not in EXCEPTION_SOURCE_COLUMNS],
+    )
+    stripped_inner = stripped.args["from"].this
+    if isinstance(stripped_inner, exp.Subquery):
+        stripped_inner = stripped_inner.this
+    stripped_inner.set(
+        "expressions",
+        [e for e in stripped_inner.expressions if e.alias_or_name not in EXCEPTION_SOURCE_COLUMNS],
+    )
+    assert stripped == original, "019 Up is not the 018 spans view plus exception_source_*"
+
     for column in EXCEPTION_SOURCE_COLUMNS:
         assert re.search(rf"ADD COLUMN IF NOT EXISTS {column}\b", up), column
         assert re.search(rf"DROP COLUMN IF EXISTS {column}", down), column

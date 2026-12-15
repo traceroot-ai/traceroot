@@ -2817,6 +2817,26 @@ class TestExceptionSource:
             assert "exception_source_line" not in s
             assert "exception_source_function" not in s
 
+    def test_oversized_stacktrace_line_is_omitted_not_stored(self):
+        # The stacktrace is ingester-controlled text: a line past the Int32
+        # column range must degrade to "no line shown", never reach the
+        # insert (which would reject the whole batch).
+        for line in ("2147483648", "9" * 5000):
+            stacktrace = (
+                "Traceback (most recent call last):\n"
+                f'  File "repro.py", line {line}, in fail_step\n'
+                "ValueError: boom"
+            )
+            s = self._transform(self._error_span(stacktrace))
+            assert s["exception_source_file"] == "repro.py"
+            assert "exception_source_line" not in s
+
+    def test_oversized_js_line_is_omitted_not_stored(self):
+        stacktrace = "Error: boom\n    at failStep (/app/repro.ts:9999999999:11)"
+        s = self._transform(self._error_span(stacktrace))
+        assert s["exception_source_file"] == "/app/repro.ts"
+        assert "exception_source_line" not in s
+
     def test_last_exception_event_decides_the_origin(self):
         # Matches error_type: an earlier event's stacktrace does not stand in
         # for a later event that carries none.
