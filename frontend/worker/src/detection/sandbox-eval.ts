@@ -168,8 +168,10 @@ export function truncateSafeUtf16(text: string, maxChars: number): string {
  * whitespace) so untrusted trace text cannot close or spoof its own fence.
  */
 function escapeDelimiterTag(text: string, tag: string): string {
-  const pattern = new RegExp(`<(\\s*/?\\s*)(${tag})`, "gi");
-  return text.replace(pattern, (_match, slash: string, name: string) => `&lt;${slash}${name}`);
+  const tagLower = tag.toLowerCase();
+  return text.replace(/<\s*(?:\/\s*)?([a-zA-Z0-9_]+)/g, (match, name: string) =>
+    name.toLowerCase() === tagLower ? `&lt;${match.slice(1)}` : match,
+  );
 }
 
 export interface JudgePrompt {
