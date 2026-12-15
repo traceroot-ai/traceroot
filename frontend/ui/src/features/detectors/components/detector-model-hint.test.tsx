@@ -16,10 +16,19 @@ describe("isSafetyShapedDetector", () => {
     expect(
       isSafetyShapedDetector({ template: "custom", prompt: "Detect prompt injection attempts" }),
     ).toBe(true);
+    expect(
+      isSafetyShapedDetector({
+        template: "custom",
+        prompt: "Alert on leaked credentials, API secrets, exfiltration, or jailbreaks",
+      }),
+    ).toBe(true);
   });
 
   it("does not flag non-safety templates or empty prompts", () => {
     expect(isSafetyShapedDetector({ template: "failure", prompt: "Detect tool errors" })).toBe(
+      false,
+    );
+    expect(isSafetyShapedDetector({ template: "custom", prompt: "Monitor secretary notes" })).toBe(
       false,
     );
     expect(isSafetyShapedDetector({ template: null, prompt: null })).toBe(false);

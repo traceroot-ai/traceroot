@@ -4,7 +4,7 @@ import { isDecisionAdapter, isDecisionModelId } from "@traceroot/core/llm-provid
 import type { ModelSelection } from "@/features/ai-assistant/components/model-selector";
 
 const SAFETY_PROMPT_PATTERN =
-  /\b(safety|prompt injection|jailbreak|pii|unsafe|harmful|credential|secret|exfiltrat|unauthorized|malicious)\b/i;
+  /\b(safety|security|insecure|prompt[-_\s]+injections?|jailbreak[a-z]*|pii|unsafe(?:ly)?|harmful(?:ly)?|credentials?|secrets?|exfiltrat[a-z]*|unauthorized|malicious(?:ly)?)\b/i;
 
 /**
  * True when a detector's template or prompt checks for safety/security issues,
