@@ -228,6 +228,11 @@ def test_metadata_keeps_its_structure_and_span_tree_keys(monkeypatch):
 
 
 def test_ids_names_and_counts_are_untouched(monkeypatch):
+    # Cost needs a price, and prices are read from Postgres, which unit tests do not have.
+    monkeypatch.setattr(
+        "worker.tokens.pricing.get_model_price",
+        lambda model: {"input": 0.000003, "output": 0.000015},
+    )
     traces, spans = transform_otel_to_clickhouse(_payload(), PROJECT)
     traces_before, spans_before = _unredacted(monkeypatch)
 
