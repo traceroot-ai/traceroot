@@ -56,7 +56,8 @@ function req(
   return new Request("http://localhost/api/public/datasets", { headers, method });
 }
 
-const READ_ONLY = "This API key is read-only and cannot send telemetry or make changes.";
+const READ_ONLY =
+  "This API key is read-only: it can read project data but cannot send telemetry, make changes, or manage project settings.";
 
 beforeEach(() => {
   vi.stubEnv("INTERNAL_API_SECRET", INTERNAL_SECRET);
@@ -212,15 +213,15 @@ describe("resolveApiKeyProject", () => {
     },
   );
 
-  it("refuses a read key on an admin read as insufficient_scope, not read_only", async () => {
+  it("refuses a read key on an admin read as read_only", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
     expect(await resolveApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" })).toEqual({
       ok: false,
-      reason: "insufficient_scope",
+      reason: "read_only",
     });
   });
 
-  it("refuses a read key on an admin write as read_only, like the Python service", async () => {
+  it("refuses a read key on an admin write as read_only", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
     const result = await resolveApiKeyProject(req(`Bearer ${KEY}`, INTERNAL_SECRET, "POST"), {
       require: "admin",
@@ -309,14 +310,12 @@ describe("requireApiKeyProject (Bearer public API)", () => {
     expect(await result.response.json()).toEqual({ detail: READ_ONLY });
   });
 
-  it("answers 403 {detail} with the admin message for a read key on an admin read", async () => {
+  it("answers 403 {detail} with the read-only message for a read key on an admin read", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(keyRow({ scope: "read" }));
     const result = await requireApiKeyProject(req(`Bearer ${KEY}`), { require: "admin" });
     if (result.ok) throw new Error("expected a refusal");
     expect(result.response.status).toBe(403);
-    expect(await result.response.json()).toEqual({
-      detail: "This API key is scoped to telemetry ingestion and cannot manage project settings.",
-    });
+    expect(await result.response.json()).toEqual({ detail: READ_ONLY });
   });
 });
 

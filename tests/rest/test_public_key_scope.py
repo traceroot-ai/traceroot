@@ -287,12 +287,12 @@ def test_a_read_key_is_refused_ingest_as_read_only():
     assert exc_info.value.detail == READ_ONLY_SCOPE_DETAIL
 
 
-def test_a_read_key_is_refused_admin_with_the_admin_message():
-    """Being read-only is not why a read key cannot manage keys; admin is."""
+def test_a_read_key_is_refused_admin_with_the_read_only_message():
+    """The ingestion message would be false for a read key, so it never gets it."""
     with pytest.raises(HTTPException) as exc_info:
         require_scope(_key_auth("read"), "admin")
     assert exc_info.value.status_code == 403
-    assert exc_info.value.detail == INSUFFICIENT_SCOPE_DETAIL
+    assert exc_info.value.detail == READ_ONLY_SCOPE_DETAIL
 
 
 @pytest.mark.parametrize("required", ["read", "ingest", "admin"])

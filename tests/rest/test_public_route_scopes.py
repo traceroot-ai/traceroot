@@ -249,23 +249,39 @@ def test_no_key_reachable_route_is_missing_a_scope_decision():
 
 
 def test_no_key_reachable_write_resolves_to_read():
-    """Only a GET or a curated ``readOnly`` operation may be open to a ``read`` key.
+    """Every key-reachable write refuses a ``read`` key, checked on the real enforcement.
 
-    The invariant behind the ``read`` level, stated apart from the table: a
-    non-GET key-reachable route outside the ``readOnly`` set that resolved to
-    ``read`` would be a write a read-only key could perform.
+    The invariant behind the ``read`` level, stated apart from how the table is
+    derived: for each key-reachable route and method in the table that is not a
+    GET/HEAD and not a curated ``readOnly`` operation, the central check both
+    stamp functions run (``enforce_key_scope``) must refuse a ``read`` key with
+    the read-only message. A wider notion of "read" in the enforcement — a
+    method or operation let through that should not be — fails here.
     """
-    readonly_paths = {
-        route.path for route in _public_routes() if route.operation_id in _READ_ONLY_OPERATIONS
+    routes = {
+        (method, route.path): route
+        for route in _public_routes()
+        for method in route.methods - {"HEAD", "OPTIONS"}
     }
-    leaks = [
-        row
-        for row in _actual_route_scopes()
-        if row[2] != "user"
-        and row[0] != "GET"
-        and row[3] == "read"
-        and row[1] not in readonly_paths
+    writes = [
+        (method, path)
+        for method, path, credential, _scope in EXPECTED_ROUTE_SCOPES
+        if credential != "user"
+        and method not in ("GET", "HEAD")
+        and routes[(method, path)].operation_id not in _READ_ONLY_OPERATIONS
     ]
+    assert writes, "expected key-reachable writes on the public surface"
+    leaks = []
+    for method, path in writes:
+        request = _routed_request(routes[(method, path)], method)
+        try:
+            enforce_key_scope(request, _key("read"))
+        except HTTPException as exc:
+            if exc.status_code == 403 and exc.detail == READ_ONLY_SCOPE_DETAIL:
+                continue
+            leaks.append((method, path, exc.status_code, exc.detail))
+        else:
+            leaks.append((method, path, "admitted"))
     assert not leaks, leaks
     # The two read-only POSTs, and nothing else, are what the curation marks today.
     assert {"run_sql", "run_widget_query"} == _READ_ONLY_OPERATIONS

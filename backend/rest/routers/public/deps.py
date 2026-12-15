@@ -265,12 +265,16 @@ INSUFFICIENT_SCOPE_DETAIL = (
     "This API key is scoped to telemetry ingestion and cannot manage project settings."
 )
 
-# The body for a ``read`` key on anything that is not a read. Its own message,
-# because the one above would tell a read-only key holder that their key can
-# ingest. Pinned to the control plane's ``read_only`` text (``requireApiKeyProject``
+# The body for every refusal of a ``read`` key — a write, or an admin route
+# (even an admin read such as ``GET /api-keys``). One message, worded to be true
+# in both cases; the one above would tell a read-only key holder that their key
+# can ingest. Pinned to the control plane's ``read_only`` text (``requireApiKeyProject``
 # and ``requireEvalApiKeyProject``) by test_public_key_scope.py, for the same
 # reason as the one above.
-READ_ONLY_SCOPE_DETAIL = "This API key is read-only and cannot send telemetry or make changes."
+READ_ONLY_SCOPE_DETAIL = (
+    "This API key is read-only: it can read project data but cannot send telemetry, "
+    "make changes, or manage project settings."
+)
 
 # Sent to ``validate-api-key`` so the control plane knows this build enforces the
 # ``read`` scope. A control plane that stores a ``read`` key answers ``valid: false``
@@ -933,9 +937,9 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
     403, not 401: the key is genuine, so sending the caller back to
     re-authenticate with a credential that will never work is a worse answer than
     naming what it lacks. The status and the body are the control plane's,
-    verbatim: :data:`READ_ONLY_SCOPE_DETAIL` for a ``read`` key refused an
-    ``ingest`` requirement, :data:`INSUFFICIENT_SCOPE_DETAIL` for any key
-    (``read`` included) refused an ``admin`` one.
+    verbatim: :data:`READ_ONLY_SCOPE_DETAIL` for any refused ``read`` key,
+    whatever was required, and :data:`INSUFFICIENT_SCOPE_DETAIL` for an
+    ``ingest`` key refused an ``admin`` requirement.
 
     Args:
         auth (AuthResult): The resolved credential.
@@ -957,15 +961,9 @@ def require_scope(auth: AuthResult, required: ApiKeyScope) -> None:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        # The read-only message is for a read key refused a write. Where admin is
-        # required, every lesser key — read included — gets the admin message, so
-        # a read key on an admin read (``GET /api-keys``) is not told "read-only"
-        # as if that were the reason.
-        detail=(
-            READ_ONLY_SCOPE_DETAIL
-            if scope == "read" and required == "ingest"
-            else INSUFFICIENT_SCOPE_DETAIL
-        ),
+        # One message for every refusal of a read key, whatever was required:
+        # the ingestion message would be false for it.
+        detail=READ_ONLY_SCOPE_DETAIL if scope == "read" else INSUFFICIENT_SCOPE_DETAIL,
     )
 
 

@@ -46,7 +46,8 @@ import { POST as completeRun } from "./evaluation-runs/[runId]/complete/route";
 import { POST as upsertResult } from "./evaluation-runs/[runId]/results/route";
 import { POST as addScores } from "./evaluation-runs/[runId]/results/[testCaseId]/scores/route";
 
-const READ_ONLY = "This API key is read-only and cannot send telemetry or make changes.";
+const READ_ONLY =
+  "This API key is read-only: it can read project data but cannot send telemetry, make changes, or manage project settings.";
 
 type Handler = (request: Request, context: { params: Promise<never> }) => Promise<unknown>;
 

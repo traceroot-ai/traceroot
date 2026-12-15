@@ -55,9 +55,12 @@ export function parseScope(value: unknown): ApiKeyScope {
   return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";
 }
 
-/** The read-only refusal text, shared verbatim by both public surfaces and the Python service. */
+/**
+ * The text for every refusal of a `read` key (a write or an admin route), shared
+ * verbatim by both public surfaces and the Python service.
+ */
 export const READ_ONLY_KEY_MESSAGE =
-  "This API key is read-only and cannot send telemetry or make changes.";
+  "This API key is read-only: it can read project data but cannot send telemetry, make changes, or manage project settings.";
 
 /**
  * The scope a request needs by default: `read` for a GET/HEAD, `ingest` for
@@ -144,9 +147,8 @@ function bearerToken(request: Request): string | null {
  *
  * The scope a request needs is derived from its method (`read` for GET/HEAD,
  * `ingest` otherwise); `require` can only raise that, never lower it. A `read`
- * key refused by the method's floor (a write) is `read_only`; a key that clears
- * the floor but not an explicit `admin` requirement (a `read` key on an admin
- * read included) is `insufficient_scope`.
+ * key is refused as `read_only` whatever was required (a write, or an admin
+ * route); an `ingest` key refused an `admin` requirement is `insufficient_scope`.
  *
  * It answers with a reason rather than a response because the surfaces do not
  * agree on the wire: the Bearer public API answers `{detail}` and tells an
@@ -227,13 +229,9 @@ export async function resolveApiKeyProject(
   const required =
     options.require !== undefined && !scopeCovers(floor, options.require) ? options.require : floor;
   if (!scopeCovers(scope, required)) {
-    // `read_only` only when the method's floor is what refused the key, i.e. a
-    // read key on a write. A read key that clears the floor but not an explicit
-    // `admin` requirement (an admin read) is refused for the reason an ingest
-    // key is. This matches the Python service, whose central check refuses a
-    // read key on any write before an admin dependency runs.
-    const readOnly = !scopeCovers(scope, floor);
-    return { ok: false, reason: readOnly ? "read_only" : "insufficient_scope" };
+    // One reason for every refusal of a read key, as in the Python service: the
+    // ingestion message would be false for it, even on an admin read.
+    return { ok: false, reason: scope === "read" ? "read_only" : "insufficient_scope" };
   }
 
   return {
