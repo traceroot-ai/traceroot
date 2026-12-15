@@ -8,12 +8,16 @@ error that reveals nothing about the query's rewritten form.
 
 Two constraints here are not obvious and were both learned the expensive way.
 
-**The service sends no per-query settings.** Under ``readonly = 1`` the
-read-only account returns ``Code: 164`` for *any* settings override, including
-one stricter than the profile it already has. Execution-time, result-row,
-result-byte and memory caps therefore live on the account's settings profile in
-a hardened deployment, and on the client handle in the self-host fallback where
-no read-only account exists. Sending them from here breaks every query.
+**``run()`` sends no per-query settings.** Under ``readonly = 1`` the
+read-only account (``_resolve_client``) returns ``Code: 164`` for *any* settings
+override, including one stricter than the profile it already has. Execution-time,
+result-row, result-byte and memory caps for public queries therefore live on the
+account's settings profile in a hardened deployment, and on the client handle in
+the self-host fallback where no read-only account exists. Sending them from ``run()``
+breaks every query. By contrast, ``count_evaluation_traces()`` uses the standard
+(non-readonly) client (``_resolve_eval_client``), which accepts explicit
+``max_execution_time`` and ``max_memory_usage`` settings because the read-only
+account has no ``SELECT`` grants on the physical ``traces``/``spans`` tables.
 
 **The row cap is a wrapper, not a clause the caller can influence.** The cap is
 applied as ``SELECT * FROM (<rewritten>) LIMIT n+1`` around the whole rewritten
