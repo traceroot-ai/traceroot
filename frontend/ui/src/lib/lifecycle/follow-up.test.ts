@@ -219,3 +219,41 @@ describe("isInvitedOnly", () => {
     expect(isInvitedOnly("u1", workspaces)).toBe(invited);
   });
 });
+
+describe("first_loop", () => {
+  const invite = (now: Date, overrides: Partial<FollowUpFacts> = {}) =>
+    decideFollowUp(
+      facts({
+        now,
+        firstLoopStartAt: SIGNED_UP,
+        firstTraceAt: day(0),
+        githubConnected: true,
+        slackConnected: true,
+        ...overrides,
+      }),
+    ).send;
+  it("respects launch, window and projected spacing", () => {
+    expect(invite(day(3))).toBe("first_loop");
+    expect(invite(new Date(+day(3) - 1))).toBeNull();
+    expect(invite(day(3), { firstLoopStartAt: day(1) })).toBeNull();
+    expect(invite(new Date(+day(7) - 1))).toBe("first_loop");
+    expect(invite(day(7))).toBeNull();
+    expect(invite(day(5), { slackConnected: false })).toBe("first_loop");
+    expect(invite(new Date(+day(5) + 1), { slackConnected: false })).toBeNull();
+  });
+  it("reserves days 15 and 22 after setup reminders", () => {
+    const late: Partial<FollowUpFacts> = {
+      firstTraceAt: day(8),
+      sends: [
+        { campaign: "welcome", at: day(0) },
+        { campaign: "setup_help", at: day(3) },
+        { campaign: "last_note", at: day(7) },
+      ],
+    };
+    expect(invite(day(11), late)).toBe("first_loop");
+    expect(invite(day(11), { ...late, githubConnected: false })).toBeNull();
+    expect(invite(day(11), { ...late, githubConnected: false, hasRunEval: true })).toBe(
+      "first_loop",
+    );
+  });
+});
