@@ -420,9 +420,6 @@ _PATTERNS: tuple[_Pattern, ...] = (
     ),
 )
 
-PATTERN_NAMES: tuple[str, ...] = tuple(dict.fromkeys(p.name for p in _PATTERNS))
-"""Every name ``redact_text`` may count a redaction under."""
-
 
 def _starts_at(haystack: str, literals: tuple[str, ...]) -> list[int]:
     """Every index where one of ``literals`` occurs in ``haystack``, ascending."""
@@ -519,11 +516,6 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
         pos = end
     parts.append(text[pos:])
     return "".join(parts), counts
-
-
-def redact(text: str) -> str:
-    """``redact_text`` without the counts."""
-    return redact_text(text)[0]
 
 
 def _withhold(field: str, value: str) -> str:

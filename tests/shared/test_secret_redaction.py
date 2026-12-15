@@ -18,13 +18,20 @@ import pytest
 from shared import secret_redaction
 from shared.secret_redaction import (
     METADATA_WITHHELD_KEY,
-    PATTERN_NAMES,
     REDACTED,
-    redact,
     redact_records,
     redact_text,
 )
 from shared.span_attributes import SPAN_IDS_PATH, SPAN_PATH, TRUNCATED
+
+PATTERN_NAMES = {p.name for p in secret_redaction._PATTERNS}
+"""Every name ``redact_text`` may count a redaction under."""
+
+
+def redact(text: str) -> str:
+    """``redact_text`` without the counts."""
+    return redact_text(text)[0]
+
 
 _CORPUS = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "credential_cases.json").read_text()
