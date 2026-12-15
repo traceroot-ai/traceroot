@@ -49,15 +49,43 @@ const SECRET_QUERY_PARAM =
 
 type Replacer = (match: string, ...groups: string[]) => string;
 
+// Left boundary for a prefixed token: what `\b` gives, plus right after an
+// escape that ends a word in serialized text — a JSON escape (`\n`, `\t`,
+// `\u003e`) or a percent escape (`%20`, `%22`). `\b` alone sees `\nsk-…` as
+// one word and lets the key through.
+const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})`;
+const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
+const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
+
 const PATTERNS: Array<[RegExp, Replacer]> = [
-  [/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
-  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`.
-  [/\b(sk[-_](?:live_|test_)?)[A-Za-z0-9_-]{16,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
-  [/\bAKIA[0-9A-Z]{12,}/g, () => `AKIA${REDACTED}`],
-  [/\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
+  // A PEM private key, header to footer (or to the end of the text if the
+  // footer is missing — the block is never worth keeping partially). First, so
+  // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
+  // leave the body behind.
+  [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+  ],
+  [token(String.raw`(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}`), keepPrefix],
+  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`, and Stripe's
+  // restricted `rk_live_…` / `rk_test_…`.
+  [token(String.raw`(sk[-_](?:live_|test_)?|rk_(?:live|test)_)[A-Za-z0-9_-]{16,}`), keepPrefix],
+  // AWS access key ids: long-term `AKIA…` and temporary (STS) `ASIA…`.
+  [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
+  // Slack tokens, including the `xoxe-` refresh token.
+  [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
+  // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
+  [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],
+  [token(String.raw`(xai-)[A-Za-z0-9_]{20,}`), keepPrefix],
+  [token(String.raw`(hf_)[A-Za-z0-9]{30,}`), keepPrefix],
+  [token(String.raw`(pplx-)[A-Za-z0-9]{32,}`), keepPrefix],
+  [token(String.raw`(r8_)[A-Za-z0-9]{32,}`), keepPrefix],
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
-  [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, (_m, prefix) => `${prefix}${REDACTED}`],
+  // The separator may be URL-encoded (`bearer%20…`, form `bearer+…`), and a
+  // JSON-serialised token may carry `\/` escapes, which must not end it early.
+  [/(bearer(?:\s+|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/){8,}/gi, keepPrefix],
   // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
   // is an ordinary word.
   [
@@ -65,10 +93,16 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     (_m, prefix) => `${prefix}${REDACTED}`,
   ],
   // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
-  [/\btr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, () => `tr-${REDACTED}`],
-  [/\bAIza[0-9A-Za-z_-]{35}/g, () => REDACTED],
+  [
+    token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
+    () => `tr-${REDACTED}`,
+  ],
+  [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
   // A JWT outside a bearer header.
-  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, () => REDACTED],
+  [
+    token(String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+    () => REDACTED,
+  ],
   [
     new RegExp(`([?&](?:${SECRET_QUERY_PARAM})=)([^&#\\s"'<>]+)`, "gi"),
     (match, head, value) => (isRedacted(value) ? match : `${head}${REDACTED}`),
@@ -88,14 +122,9 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     (match, prefix, word, quote, sep, value) =>
       isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
   ],
-  // `scheme://user:pass@host` — the password segment of a connection URL.
-  [/(:\/\/[^\s/:@]+:)[^@\s/]+@/g, (_m, head) => `${head}${REDACTED}@`],
-  // A PEM private key, header to footer (or to the end of the text if the
-  // footer is missing — the block is never worth keeping partially).
-  [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
-  ],
+  // `scheme://[user]:pass@host` — the password segment of a connection URL,
+  // also with an empty user (`redis://:pass@…`) or JSON-escaped `:\/\/`.
+  [/(:(?:\\?\/){2}[^\s/:@]*:)[^@\s/]+@/g, (_m, head) => `${head}${REDACTED}@`],
 ];
 
 // Credential-shaped object KEYS, checked independently of the text patterns
