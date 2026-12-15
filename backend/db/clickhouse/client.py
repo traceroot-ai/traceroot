@@ -385,9 +385,15 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
     * **Self-host / dev** (``ENABLE_BILLING=false``): fall back to the default client and
       log a loud warning.
 
-    Either way the curated views run as their DEFINER, whose row policies admit only
-    the project named in the query id (see ``rest/services/sql/service.py``), so the
-    fallback is tenant-scoped by the database exactly as the read-only account is.
+    Tenant isolation still depends on the application binding the authenticated
+    project_id into the view call. Where the bootstrap row policies are installed
+    (``bootstrap/sql_gateway_users.sql``, the compose stack today; the Helm chart does not
+    install them yet), reads THROUGH the curated views are additionally limited by the
+    database to the project named in the query id, on the fallback as on the read-only
+    account, because the policies follow the views' DEFINER. That backstop covers the
+    views only. The fallback runs user SQL as the privileged application account, which
+    those policies leave unrestricted, so SQL that slipped past the validator and rewriter
+    naming a physical table directly would still read every tenant's rows here.
     """
     global _ro_client
     if _ro_client is not None:
@@ -425,6 +431,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            # The read-only profile pins this off (CONST). The cache keys on SQL text and
+            # settings, not on the query id, so it could serve one tenant's view answer
+            # to another under the row policies.
+            "use_query_cache": 0,
         }
     )
     return _ro_client

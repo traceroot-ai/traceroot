@@ -329,8 +329,11 @@ def test_bootstrap_over_an_old_profile_brings_it_up_to_date(gateway):
 # ---------------------------------------------------------------------------
 
 #: A direct view call naming PROJECT_B, which user SQL can never write (the rewriter
-#: refuses a view name) but a defect in the rewriter or a caller holding the read-only
-#: account's credentials could. These go to the database with no rewriter involved.
+#: refuses a view name). These go to the database with no rewriter involved, standing in
+#: for a validator or rewriter defect that lets SQL through naming another project: the
+#: service's query id still names the authenticated project, so the policies answer with
+#: nothing. They are no defence against a leaked read-only password, since whoever holds
+#: it also chooses the query id.
 DIRECT_CALLS = {
     "spans": "SELECT count() FROM spans_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
     "traces": "SELECT count() FROM traces_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
@@ -441,7 +444,11 @@ def test_the_policies_are_the_ones_the_bootstrap_declares(gateway):
 def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
     """With no read-only account the service runs on the privileged client. The views
     still run as their DEFINER, so the writer's policies apply to that caller too: the
-    service's query id is what lets it read, and a direct call without one reads nothing."""
+    service's query id is what lets it read, and a direct call without one reads nothing.
+
+    Only through the views. The privileged account itself is unrestricted, so SQL that
+    reached a physical table on this path would read every tenant; the last assertion
+    pins that limit so nobody reads more into the backstop than it gives."""
     ch = settings.clickhouse
     fallback = ClickHouseClient(gateway.admin).with_default_settings(
         {
@@ -449,6 +456,7 @@ def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            "use_query_cache": 0,
         }
     )
     result = SqlQueryService(fallback).run("SELECT count() FROM spans", PROJECT_A)
@@ -459,6 +467,10 @@ def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
         DIRECT_CALLS["spans"], parameters={"p": PROJECT_B}, query_id=tenant_query_id(PROJECT_A)
     ).result_rows
     assert as_a == [(0,)]
+    physical = fallback.query(
+        "SELECT uniqExact(project_id) >= 2 FROM spans", query_id=tenant_query_id(PROJECT_A)
+    ).result_rows
+    assert physical == [(1,)], "the privileged account is not scoped outside the views"
 
 
 def test_the_rewriter_still_refuses_a_direct_view_call(gateway):
