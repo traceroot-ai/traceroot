@@ -17,7 +17,12 @@ import shared.secret_redaction as secret_redaction
 from shared.secret_redaction import METADATA_WITHHELD_KEY, REDACTED, redact_records
 from shared.span_attributes import SPAN_IDS_PATH, SPAN_PATH, SPAN_STARTS_PATH
 from tests.fixtures.images import data_url, make_png
-from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
+from tests.fixtures.otel_payloads import (
+    make_attr,
+    make_exception_event,
+    make_otel_payload,
+    make_span,
+)
 from worker.detector_transform import transform_detector_traces
 from worker.otel_transform import (
     _REDACTED_SPAN_FIELDS,
@@ -121,6 +126,7 @@ def _payload() -> dict:
         ],
     )
     child["status"]["message"] = f"401 from provider: invalid x-api-key {ANTHROPIC_KEY}"
+    child["events"] = [make_exception_event(f"AuthError[{OPENAI_KEY}]")]
     return make_otel_payload([root, child])
 
 
@@ -154,6 +160,8 @@ def test_every_stored_text_field_is_redacted():
     assert f"sk-ant-{REDACTED}" in child["input"]
     assert f"Bearer {REDACTED}" in child["metadata"]
     assert child["status_message"] == f"401 from provider: invalid x-api-key sk-ant-{REDACTED}"
+    assert child["error_type"] == f"AuthError[sk-proj-{REDACTED}]"
+    assert root["error_type"] == ""
 
     (trace,) = traces
     assert trace["input"] == root["input"]
@@ -178,7 +186,6 @@ _UNREDACTED_SPAN_STR_FIELDS = {
     "name",
     "span_kind",
     "status",
-    "error_type",
     "model_name",
     "environment",
     "git_source_file",
@@ -209,6 +216,7 @@ def test_every_stored_string_field_is_redacted_or_known_safe(kind, redacted, unr
     str_fields = {k for row in rows for k, v in row.items() if isinstance(v, str)}
 
     assert str_fields - set(redacted) - unredacted == set()
+    assert not set(redacted) & unredacted
     # The safe list holds only fields this payload really produces, so it stays exact.
     assert unredacted <= str_fields
 
@@ -244,7 +252,6 @@ def test_ids_names_and_counts_are_untouched(monkeypatch):
         "name",
         "model_name",
         "status",
-        "error_type",
         "input_tokens",
         "output_tokens",
         "total_tokens",
@@ -336,8 +343,8 @@ def test_fails_closed_when_redaction_raises(monkeypatch, caplog):
     _no_secret_anywhere(traces)
     _no_secret_anywhere(spans)
     for span in spans:
-        for field in ("input", "output", "status_message"):
-            if span.get(field) is not None:
+        for field in ("input", "output", "status_message", "error_type"):
+            if span.get(field):
                 assert span[field] == REDACTED, field
         metadata = json.loads(span["metadata"])
         assert metadata[METADATA_WITHHELD_KEY] == REDACTED

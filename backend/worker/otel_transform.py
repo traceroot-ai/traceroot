@@ -54,8 +54,9 @@ logger = logging.getLogger(__name__)
 # The stored text fields that credential redaction rewrites (see
 # shared.secret_redaction). Ids, names, model names, user/session ids and the git
 # ref and source file are left alone; a trace's `git_repo` is a remote URL, which
-# can carry `user:token@`. Spans store no git repo.
-_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message")
+# can carry `user:token@`. Spans store no git repo. `error_type` is the sender's
+# `exception.type`, free text like the status message.
+_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message", "error_type")
 _REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
 
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is

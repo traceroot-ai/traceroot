@@ -603,7 +603,7 @@ def redact_records(
     for record in records:
         for field in fields:
             value = record.get(field)
-            if not isinstance(value, str):
+            if not isinstance(value, str) or not value:
                 continue
             hit = memo.get(value)
             if hit is None:
