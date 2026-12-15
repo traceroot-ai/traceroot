@@ -269,25 +269,28 @@ def test_inline_image_passes_byte_identical():
 
 
 def test_counts_are_logged_without_values(caplog):
-    with caplog.at_level(logging.INFO, logger="worker.otel_transform"):
+    with caplog.at_level(logging.INFO, logger="shared.secret_redaction"):
         transform_otel_to_clickhouse(_payload(), PROJECT)
 
-    (line,) = [r.getMessage() for r in caplog.records if "Redacted credentials" in r.message]
-    assert PROJECT in line
-    assert "'anthropic'" in line
-    for secret in SECRETS:
-        assert secret not in line
+    lines = [r.getMessage() for r in caplog.records if "Redacted credentials" in r.getMessage()]
+    assert len(lines) == 2  # one per record kind
+    for line, kind in zip(lines, ("spans", "traces")):
+        assert PROJECT in line
+        assert f"kind={kind}" in line
+        assert "'anthropic'" in line
+        for secret in SECRETS:
+            assert secret not in line
 
 
 def test_nothing_is_logged_when_nothing_matched(caplog):
     payload = make_otel_payload(
         [make_span(TRACE, ROOT, attributes=[make_attr("traceroot.span.input", "hello")])]
     )
-    with caplog.at_level(logging.INFO, logger="worker.otel_transform"):
+    with caplog.at_level(logging.INFO, logger="shared.secret_redaction"):
         _, spans = transform_otel_to_clickhouse(payload, PROJECT)
 
     assert spans[0]["input"] == "hello"
-    assert not [r for r in caplog.records if "Redacted credentials" in r.message]
+    assert not [r for r in caplog.records if "Redacted credentials" in r.getMessage()]
 
 
 def test_error_span_without_message_keeps_none():

@@ -36,7 +36,6 @@ import dataclasses
 import json
 import logging
 import math
-from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1526,20 +1525,7 @@ def transform_otel_to_clickhouse(
     # after this, so it only ever shortens redacted text. Every caller (the ingest
     # task, the detector self-trace route) gets redacted rows from here.
     trace_list = list(traces.values())
-    redaction_counts: Counter[str] = Counter()
-    redact_records(
-        spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans", counts=redaction_counts
-    )
-    redact_records(
-        trace_list,
-        _REDACTED_TRACE_FIELDS,
-        project_id=project_id,
-        kind="traces",
-        counts=redaction_counts,
-    )
-    if redaction_counts:
-        logger.info(
-            f"Redacted credentials for project {project_id}: {dict(sorted(redaction_counts.items()))}"
-        )
+    redact_records(spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans")
+    redact_records(trace_list, _REDACTED_TRACE_FIELDS, project_id=project_id, kind="traces")
 
     return trace_list, spans

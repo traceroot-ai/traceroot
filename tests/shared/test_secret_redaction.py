@@ -319,7 +319,16 @@ def test_key_next_to_an_image_is_still_redacted():
 # --- redact_records -------------------------------------------------------------------
 
 
-def test_redact_records_redacts_listed_string_fields_only():
+def _logged_counts(caplog) -> list[dict[str, int]]:
+    """The counts of every "Redacted credentials" line, in order."""
+    return [
+        r.args[2]
+        for r in caplog.records
+        if r.name == "shared.secret_redaction" and r.msg.startswith("Redacted credentials")
+    ]
+
+
+def test_redact_records_redacts_listed_string_fields_only(caplog):
     meta = {"n": 1}
     records = [
         {
@@ -331,14 +340,13 @@ def test_redact_records_redacts_listed_string_fields_only():
         },
         {"input": ["list", ANTHROPIC], "output": "tok AKIAFAKEFAKEFAKE0000"},
     ]
-    counts: Counter[str] = Counter()
-    redact_records(
-        records,
-        ("input", "output", "metadata", "status_message"),
-        project_id="p1",
-        kind="spans",
-        counts=counts,
-    )
+    with caplog.at_level(logging.INFO, logger="shared.secret_redaction"):
+        redact_records(
+            records,
+            ("input", "output", "metadata", "status_message"),
+            project_id="p1",
+            kind="spans",
+        )
     assert records[0]["input"] == f"key sk-ant-{REDACTED}"
     assert records[0]["output"] is None
     assert records[0]["metadata"] is meta
@@ -346,10 +354,13 @@ def test_redact_records_redacts_listed_string_fields_only():
     assert records[0]["name"] == ANTHROPIC  # not a listed field
     assert records[1]["input"] == ["list", ANTHROPIC]  # not a str: untouched
     assert records[1]["output"] == f"tok AKIA{REDACTED}"
-    assert counts == Counter({"anthropic": 1, "aws_access_key_id": 1})
+    assert _logged_counts(caplog) == [{"anthropic": 1, "aws_access_key_id": 1}]
+    (line,) = [r.getMessage() for r in caplog.records if "Redacted credentials" in r.getMessage()]
+    assert "p1" in line and "spans" in line
+    assert "FAKE" not in line
 
 
-def test_redact_records_memoizes_identical_strings(monkeypatch):
+def test_redact_records_memoizes_identical_strings(monkeypatch, caplog):
     calls = []
     real = secret_redaction.redact_text
 
@@ -360,11 +371,11 @@ def test_redact_records_memoizes_identical_strings(monkeypatch):
     monkeypatch.setattr(secret_redaction, "redact_text", counting)
     shared = json.dumps({"messages": [{"content": ANTHROPIC}]})
     records = [{"input": shared, "output": shared}, {"input": shared}]
-    counts: Counter[str] = Counter()
-    redact_records(records, ("input", "output"), project_id="p", kind="traces", counts=counts)
+    with caplog.at_level(logging.INFO, logger="shared.secret_redaction"):
+        redact_records(records, ("input", "output"), project_id="p", kind="traces")
     assert calls == [shared]
     assert {r["input"] for r in records} == {redact(shared)}
-    assert counts == Counter({"anthropic": 3})  # every stored copy counts
+    assert _logged_counts(caplog) == [{"anthropic": 3}]  # every stored copy counts
 
 
 class _Raising:

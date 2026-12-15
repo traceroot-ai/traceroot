@@ -552,24 +552,24 @@ def redact_records(
     *,
     project_id: str,
     kind: str,
-    counts: Counter[str] | None = None,
 ) -> None:
     """Redact ``fields`` of every record in place.
 
     Only ``str`` values are touched. Identical strings are redacted once per call
-    (a trace's input is usually its root span's input). Fails closed per field: if
-    redaction raises, the field is withheld (see ``_withhold``) and one log line
-    per call names the project, record kind and fields — never a value.
+    (a trace's input is usually its root span's input). One log line per call
+    counts the redactions by pattern name (repeated strings count each time). Fails
+    closed per field: if redaction raises, the field is withheld (see ``_withhold``)
+    and one log line per call names the project, record kind and fields. Neither
+    line ever holds a value.
 
     Args:
         records (list[dict]): Rows about to be stored.
         fields (tuple[str, ...]): Field names to redact where present.
-        project_id (str): For the failure log.
-        kind (str): Record kind for the failure log, e.g. ``"spans"``.
-        counts (Counter[str] | None): When given, incremented by pattern name with
-            every redaction made (repeated strings count each time).
+        project_id (str): For the log lines.
+        kind (str): Record kind for the log lines, e.g. ``"spans"``.
     """
     memo: dict[str, tuple[str, dict[str, int]]] = {}
+    counts: Counter[str] = Counter()
     failed: dict[str, str] = {}  # field -> exception type name
     for record in records:
         for field in fields:
@@ -588,8 +588,14 @@ def redact_records(
             redacted, found = hit
             if redacted is not value:
                 record[field] = redacted
-            if counts is not None and found:
-                counts.update(found)
+            counts.update(found)
+    if counts:
+        logger.info(
+            "Redacted credentials: project_id=%s kind=%s counts=%s",
+            project_id,
+            kind,
+            dict(sorted(counts.items())),
+        )
     if failed:
         # The exception's message is not logged: it could quote the value.
         logger.error(
