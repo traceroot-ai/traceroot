@@ -26,7 +26,7 @@ Change the model by passing a different OpenRouter model string to `new ReActAge
 
 ```typescript
 const agent = new ReActAgent("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
-const agent = new ReActAgent("anthropic/claude-sonnet-5-5");
+const agent = new ReActAgent("anthropic/claude-sonnet-5.5");
 const agent = new ReActAgent("meta-llama/llama-4-maverick");
 ```
 

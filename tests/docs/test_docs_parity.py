@@ -354,8 +354,8 @@ def test_no_deprecated_or_invalid_models_in_docs_and_examples() -> None:
             if match:
                 violations.append(f"{rel}:{lineno}: found {match.group(0)!r}")
 
-    assert not violations, (
-        "Deprecated or invalid model IDs found in docs/examples:\n" + "\n".join(violations)
+    assert not violations, "Deprecated or invalid model IDs found in docs/examples:\n" + "\n".join(
+        violations
     )
 
 

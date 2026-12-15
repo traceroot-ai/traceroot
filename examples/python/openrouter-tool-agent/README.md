@@ -35,7 +35,7 @@ Change the model by passing a different OpenRouter model string to `ReActAgent()
 
 ```python
 agent = ReActAgent(model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
-agent = ReActAgent(model="anthropic/claude-sonnet-5-5")
+agent = ReActAgent(model="anthropic/claude-sonnet-5.5")
 agent = ReActAgent(model="meta-llama/llama-4-maverick")
 ```
 
