@@ -20,6 +20,8 @@ const SETUP_TIMEOUT_S = 600;
 const CLOUD_AUTO_STOP_S = 15 * 60;
 /** BoxLite deletes a stopped cloud box once it has gone this many seconds without activity. */
 const CLOUD_AUTO_DELETE_S = 24 * 60 * 60;
+/** How long a failed call waits to learn whether its box still exists; past it the box is kept. */
+const BOX_LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
  * BOXLITE_TARGET=cloud runs boxes on BoxLite cloud with BOXLITE_API_KEY, or on
@@ -226,7 +228,15 @@ export class BoxliteExecutor implements Executor {
       }
       return { stdout: stdout.text, stderr: stderr.text, code: exited.exitCode, truncated };
     } catch (err) {
-      await this.forgetBoxIfGone(boxId);
+      if (await this.forgetBoxIfGone(boxId, options.signal)) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `The sandbox no longer exists on BoxLite (a cloud sandbox is deleted a day after its last ` +
+            `command), so its files are gone. The next command starts a new, empty sandbox: clone ` +
+            `repositories and download traces again. (${reason})`,
+          { cause: err },
+        );
+      }
       throw err;
     } finally {
       clearTimeout(timer);
@@ -236,20 +246,33 @@ export class BoxliteExecutor implements Executor {
 
   // BoxLite deletes a stopped cloud box on its own (autoDelete), so a session
   // that kept its box that long holds an id the server no longer knows. Drop
-  // it, so the next sandbox call runs init() and gets a new box. Any other
-  // failure, or one where BoxLite cannot be asked, keeps the box.
-  private async forgetBoxIfGone(id: string): Promise<void> {
-    if (this.box?.id !== id || !this.runtime) return;
+  // it, so the next sandbox call runs init() and gets a new box, and return
+  // true. Any other failure, or one where BoxLite cannot be asked within
+  // BOX_LOOKUP_TIMEOUT_MS or before the call is aborted, keeps the box.
+  private async forgetBoxIfGone(id: string, signal?: AbortSignal): Promise<boolean> {
+    if (this.box?.id !== id || !this.runtime) return false;
     let info: Awaited<ReturnType<Boxlite["getInfo"]>>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort = () => {};
+    const giveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("box lookup timed out")), BOX_LOOKUP_TIMEOUT_MS);
+      onAbort = () => reject(new Error("box lookup aborted"));
+      if (signal?.aborted) onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
     try {
-      info = await this.runtime.getInfo(id);
+      info = await Promise.race([this.runtime.getInfo(id), giveUp]);
     } catch {
-      return;
+      return false;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
-    if (info !== null || this.box?.id !== id) return;
+    if (info !== null || this.box?.id !== id) return false;
     console.warn(`[BoxliteExecutor] Box ${id} no longer exists; the next call creates a new box`);
     this.box = null;
     this.workingDir = null;
+    return true;
   }
 
   getWorkspacePath(): string {

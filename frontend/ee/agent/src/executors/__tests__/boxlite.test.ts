@@ -532,7 +532,9 @@ describe("BoxliteExecutor", () => {
     sdk.box.exec.mockRejectedValueOnce(new Error("box not found"));
     sdk.runtime.getInfo.mockResolvedValueOnce(null);
 
-    await expect(executor.exec("ls")).rejects.toThrow("box not found");
+    const failed = executor.exec("ls");
+    await expect(failed).rejects.toThrow(/no longer exists on BoxLite.*new, empty sandbox/);
+    await expect(failed).rejects.toMatchObject({ cause: new Error("box not found") });
 
     expect(sdk.runtime.getInfo).toHaveBeenCalledWith("box-test");
     expect(executor.isReady()).toBe(false);
@@ -556,6 +558,38 @@ describe("BoxliteExecutor", () => {
     answer();
 
     await expect(executor.exec("ls")).rejects.toThrow("connection reset");
+
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it("keeps the box and rethrows when BoxLite does not answer the lookup", async () => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("connection reset"));
+    sdk.runtime.getInfo.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const failed = expect(executor.exec("ls")).rejects.toThrow("connection reset");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it("stops waiting for the lookup when the call is aborted", async () => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("connection reset"));
+    const controller = new AbortController();
+    sdk.runtime.getInfo.mockImplementationOnce(() => {
+      controller.abort();
+      return new Promise(() => {});
+    });
+
+    await expect(executor.exec("ls", { signal: controller.signal })).rejects.toThrow(
+      "connection reset",
+    );
 
     expect(executor.isReady()).toBe(true);
   });
