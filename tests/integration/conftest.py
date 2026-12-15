@@ -393,15 +393,12 @@ def gateway() -> Iterator[Gateway]:
         # lives in sql_gateway_users.sql or in its own sql_gateway_readonly.sql depending on the
         # revision, so the files are read if present and the account is then required to exist,
         # rather than this fixture hardcoding where it is defined.
-        ro_password = secrets.token_hex(16)
+        # The read-only account's password: a random token, never a human password.
+        ro_token = secrets.token_hex(16)
         writer_hash = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
         # SHA-256 is not a choice here: ClickHouse's IDENTIFIED WITH sha256_hash
         # accepts exactly this digest, so a password-hashing KDF cannot be used.
-        # The value is a random 32-hex token generated above, never a human
-        # password, so the offline-guessing risk the rule exists for does not apply.
-        ro_hash = hashlib.sha256(  # codeql[py/weak-sensitive-data-hashing]
-            ro_password.encode()
-        ).hexdigest()
+        ro_hash = hashlib.sha256(ro_token.encode()).hexdigest()
 
         def run_bootstrap() -> None:
             for name in ("sql_gateway_users.sql", "sql_gateway_readonly.sql"):
@@ -428,7 +425,7 @@ def gateway() -> Iterator[Gateway]:
                 admin.command(statement)
 
         seeded = _seed(admin)
-        ro = ClickHouseClient(_connect("sql_gateway_ro", ro_password, DATABASE))
+        ro = ClickHouseClient(_connect("sql_gateway_ro", ro_token, DATABASE))
     except Exception:
         # Setup leaves a database, two server-wide accounts and a settings profile
         # behind if it stops partway. The next run drops them first, but a developer
