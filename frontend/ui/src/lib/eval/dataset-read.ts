@@ -55,15 +55,16 @@ export async function listDatasetsPage(input: {
   const { projectId, cursor } = input;
   const limit = clampLimit(input.limit, DATASET_LIST_DEFAULT_LIMIT, DATASET_LIST_MAX_LIMIT);
   const name = input.name?.trim();
-  if (cursor && !(await prisma.dataset.findFirst({ where: { id: cursor, projectId } }))) {
+  const where = {
+    projectId,
+    ...(name ? { name: { contains: name, mode: "insensitive" as Prisma.QueryMode } } : {}),
+  };
+  if (cursor && !(await prisma.dataset.findFirst({ where: { id: cursor, ...where } }))) {
     return INVALID_CURSOR;
   }
 
   const rows = await prisma.dataset.findMany({
-    where: {
-      projectId,
-      ...(name ? { name: { contains: name, mode: "insensitive" as Prisma.QueryMode } } : {}),
-    },
+    where,
     orderBy: { id: "desc" },
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
