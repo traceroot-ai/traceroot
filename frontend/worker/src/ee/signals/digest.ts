@@ -24,13 +24,17 @@ interface RetryState {
   nextRetryAt: number;
 }
 
+interface FallbackRetryEntry extends RetryState {
+  expiresAt: number;
+}
+
 interface RedisLike {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, mode: "PX", ttlMs: number): Promise<unknown>;
   del(key: string): Promise<unknown>;
 }
 
-const fallbackRetryState = new Map<string, RetryState>();
+const fallbackRetryState = new Map<string, FallbackRetryEntry>();
 
 export function nextRetryDelayMs(attempts: number): number {
   return Math.min(
@@ -54,22 +58,36 @@ async function resolveRetryRedis(): Promise<RedisLike | null> {
   }
 }
 
+function readFallbackRetryState(projectId: string, now: number): RetryState | null {
+  const entry = fallbackRetryState.get(projectId);
+  if (!entry) return null;
+  if (now >= entry.expiresAt) {
+    fallbackRetryState.delete(projectId);
+    return null;
+  }
+  return { attempts: entry.attempts, nextRetryAt: entry.nextRetryAt };
+}
+
 async function readRetryState(projectId: string, now: number): Promise<RetryState | null> {
   const redis = await resolveRetryRedis();
-  if (!redis) return fallbackRetryState.get(projectId) ?? null;
+  if (!redis) return readFallbackRetryState(projectId, now);
   try {
     const raw = await redis.get(retryKey(projectId));
-    if (!raw) return fallbackRetryState.get(projectId) ?? null;
+    if (!raw) {
+      // Redis key is absent or expired: do not resurrect stale in-memory state.
+      fallbackRetryState.delete(projectId);
+      return null;
+    }
     const parsed = JSON.parse(raw) as Partial<RetryState>;
     if (typeof parsed.attempts === "number" && typeof parsed.nextRetryAt === "number") {
       return { attempts: parsed.attempts, nextRetryAt: parsed.nextRetryAt };
     }
-    return fallbackRetryState.get(projectId) ?? null;
+    return null;
   } catch {
     // Fail closed on Redis read error: preserve in-process state or treat as near-cap so
     // an outage cannot reset attempts to zero and bypass the retry cap.
     return (
-      fallbackRetryState.get(projectId) ?? {
+      readFallbackRetryState(projectId, now) ?? {
         attempts: SIGNAL_DIGEST_MAX_RETRIES - 1,
         nextRetryAt: now + SIGNAL_DIGEST_BACKOFF_MAX_MS,
       }
@@ -77,8 +95,8 @@ async function readRetryState(projectId: string, now: number): Promise<RetryStat
   }
 }
 
-async function writeRetryState(projectId: string, state: RetryState): Promise<void> {
-  fallbackRetryState.set(projectId, state);
+async function writeRetryState(projectId: string, state: RetryState, now: number): Promise<void> {
+  fallbackRetryState.set(projectId, { ...state, expiresAt: now + RETRY_KEY_TTL_MS });
   const redis = await resolveRetryRedis();
   if (!redis) return;
   try {
@@ -122,20 +140,13 @@ async function projectWindowMs(
  * while one is waiting, later enqueues are no-ops, so the changes of a window
  * share a digest.
  */
-export async function enqueueSignalDigest(
-  projectId: string,
-  delayMs?: number,
-  jobIdSuffix?: string,
-): Promise<void> {
+export async function enqueueSignalDigest(projectId: string, delayMs?: number): Promise<void> {
   const delay = delayMs ?? (await projectWindowMs(prisma, projectId));
-  const jobId = jobIdSuffix
-    ? `signal-digest-${projectId}-${jobIdSuffix}`
-    : `signal-digest-${projectId}`;
   await getDigestQueue().add(
     `signal-digest-${projectId}`,
     { kind: "signals", projectId },
     {
-      jobId,
+      jobId: `signal-digest-${projectId}`,
       delay,
       removeOnComplete: true,
       removeOnFail: true,
@@ -422,8 +433,7 @@ export async function flushSignalDigest(
           return plan;
         }
         const delayMs = nextRetryDelayMs(attempts);
-        await writeRetryState(projectId, { attempts, nextRetryAt: now + delayMs });
-        await enqueueSignalDigest(projectId, delayMs, `retry-${attempts}`);
+        await writeRetryState(projectId, { attempts, nextRetryAt: now + delayMs }, now);
         console.warn(
           `[Digest] signals project=${projectId} not sent (attempt ${attempts}/${SIGNAL_DIGEST_MAX_RETRIES}); retrying in ${Math.round(delayMs / 60_000)}m`,
         );

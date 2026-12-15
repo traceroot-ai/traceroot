@@ -482,21 +482,15 @@ describe("flushSignalDigest", () => {
       // Attempts 1..4 back off exponentially and are skipped by sweepSignalDigests until due.
       let now = T0;
       for (let attempt = 1; attempt < SIGNAL_DIGEST_MAX_RETRIES; attempt++) {
+        mockAdd.mockClear();
         const { db, updates } = fakeDb([sig()]);
         await flushSignalDigest("p1", now, db as never);
         expect(updates).toHaveLength(0);
         const expectedDelay = nextRetryDelayMs(attempt);
         expect(expectedDelay).toBe(SIGNAL_DIGEST_BACKOFF_BASE_MS * 2 ** (attempt - 1));
-        expect(mockAdd).toHaveBeenLastCalledWith(
-          "signal-digest-p1",
-          { kind: "signals", projectId: "p1" },
-          expect.objectContaining({
-            jobId: `signal-digest-p1-retry-${attempt}`,
-            delay: expectedDelay,
-          }),
-        );
+        expect(mockAdd).not.toHaveBeenCalled();
 
-        // Sweeping before nextRetryAt skips p1; sweeping at nextRetryAt re-enqueues p1.
+        // Sweeping before nextRetryAt skips p1; sweeping at nextRetryAt enqueues the single base job.
         mockAdd.mockClear();
         const { db: sweepDb } = fakeDb([]);
         await sweepSignalDigests(sweepDb as never, now + expectedDelay - 1_000);
@@ -546,17 +540,21 @@ describe("flushSignalDigest", () => {
 
       mockSlack.mockRejectedValueOnce(new Error("slack down"));
       mockEmail.mockRejectedValueOnce(new Error("smtp down"));
-      mockAdd.mockClear();
       const { db: db3 } = fakeDb([sig()]);
       await flushSignalDigest("p1", T0 + 1_200_000, db3 as never);
-      expect(mockAdd).toHaveBeenLastCalledWith(
-        "signal-digest-p1",
-        { kind: "signals", projectId: "p1" },
-        expect.objectContaining({
-          jobId: "signal-digest-p1-retry-1",
-          delay: SIGNAL_DIGEST_BACKOFF_BASE_MS,
-        }),
+      // At attempt 1 again -> sweep skips before +5m and enqueues at +5m.
+      mockAdd.mockClear();
+      await sweepSignalDigests(
+        fakeDb([]).db as never,
+        T0 + 1_200_000 + SIGNAL_DIGEST_BACKOFF_BASE_MS - 1_000,
       );
+      expect(mockAdd.mock.calls.map((c) => c[1].projectId)).not.toContain("p1");
+      mockAdd.mockClear();
+      await sweepSignalDigests(
+        fakeDb([]).db as never,
+        T0 + 1_200_000 + SIGNAL_DIGEST_BACKOFF_BASE_MS,
+      );
+      expect(mockAdd.mock.calls.map((c) => c[1].projectId)).toContain("p1");
 
       warnSpy.mockRestore();
       spies.forEach((s) => s.mockRestore());
@@ -575,17 +573,17 @@ describe("flushSignalDigest", () => {
       mockRecipients.mockResolvedValue(null);
       await flushSignalDigest("p1", T0 + 60_000, fakeDb([sig()]).db as never);
 
-      // Re-added and failing -> starts at attempt 1 again.
+      // Re-added and failing -> starts at attempt 1 again (5m backoff, not 10m).
       mockRecipients.mockResolvedValue(withHook);
       mockSlack.mockRejectedValueOnce(new Error("slack down"));
       mockEmail.mockRejectedValueOnce(new Error("smtp down"));
-      mockAdd.mockClear();
       await flushSignalDigest("p1", T0 + 120_000, fakeDb([sig()]).db as never);
-      expect(mockAdd).toHaveBeenLastCalledWith(
-        "signal-digest-p1",
-        { kind: "signals", projectId: "p1" },
-        expect.objectContaining({ jobId: "signal-digest-p1-retry-1" }),
+      mockAdd.mockClear();
+      await sweepSignalDigests(
+        fakeDb([]).db as never,
+        T0 + 120_000 + SIGNAL_DIGEST_BACKOFF_BASE_MS,
       );
+      expect(mockAdd.mock.calls.map((c) => c[1].projectId)).toContain("p1");
 
       warnSpy.mockRestore();
       spies.forEach((s) => s.mockRestore());
@@ -632,6 +630,13 @@ describe("flushSignalDigest", () => {
       mockEmail.mockResolvedValue(true);
       await flushSignalDigest("p1", T0 + 1_200_000, fakeDb([sig()]).db as never);
       expect(redis.del).toHaveBeenCalledWith("signal-digest:retry:p1");
+
+      // Expired Redis key (redis.get returns null) is not resurrected from fallbackRetryState.
+      await flushSignalDigest("p1", T0 + 2_000_000, fakeDb([sig()]).db as never);
+      store.clear();
+      mockAdd.mockClear();
+      await sweepSignalDigests(fakeDb([]).db as never, T0 + 2_001_000);
+      expect(mockAdd.mock.calls.map((c) => c[1].projectId)).toContain("p1");
 
       errSpy.mockRestore();
       warnSpy.mockRestore();
