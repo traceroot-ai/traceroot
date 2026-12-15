@@ -536,6 +536,8 @@ services:
       STRIPE_PRICE_ID_DETECTOR_USAGE: ${STRIPE_PRICE_ID_DETECTOR_USAGE:-}
       # --- Worker config ---
       USAGE_METERING_CRON: ${USAGE_METERING_CRON:-"5 * * * *"}
+      # Freezes hourly usage and compares it with metering, in shadow. Off unless "true".
+      USAGE_LEDGER_ENABLED: ${USAGE_LEDGER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
