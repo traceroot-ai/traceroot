@@ -48,6 +48,9 @@ CONTROL_PLANE_AUTH = (
     Path(__file__).resolve().parents[2] / "frontend" / "ui" / "src" / "lib" / "public-auth.ts"
 )
 EVAL_SURFACE_AUTH = CONTROL_PLANE_AUTH.parent / "eval" / "auth.ts"
+# ``parseScope`` lives in a module with no server-only imports, so dashboard
+# routes can share it; ``public-auth.ts`` re-exports it.
+CONTROL_PLANE_SCOPE = CONTROL_PLANE_AUTH.parent / "api-key-scope.ts"
 
 
 def _mock_validate(**extra):
@@ -123,8 +126,10 @@ def test_parse_scope_narrows_to_a_known_scope(reported, expected):
 
 def test_parse_scope_mirrors_the_control_plane_rule():
     """Exactly ``"read"`` and exactly ``"admin"`` are themselves; all else is ingest."""
-    source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
+    source = CONTROL_PLANE_SCOPE.read_text(encoding="utf-8")
     assert 'return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";' in source
+    auth_source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
+    assert 'import { parseScope, type ApiKeyScope } from "@/lib/api-key-scope";' in auth_source
 
 
 # ── AuthResult.scope ────────────────────────────────────────────────────

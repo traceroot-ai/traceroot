@@ -160,6 +160,15 @@ describe("POST /api/internal/user-create-project-key", () => {
     expect(keyCreateMock.mock.calls[0][0].data.scope).toBe("ingest");
   });
 
+  it("lets a member mint a read-only key", async () => {
+    // Narrower than ingest, so the member threshold that allows ingest allows it.
+    const res = await POST(makeRequest({ ...VALID, scope: "read" }));
+
+    expect(res.status).toBe(201);
+    expect((await res.json()).scope).toBe("read");
+    expect(keyCreateMock.mock.calls[0][0].data.scope).toBe("read");
+  });
+
   it("refuses a duplicate key name in the same project", async () => {
     keyFindFirstMock.mockResolvedValue({ id: "existing" });
 

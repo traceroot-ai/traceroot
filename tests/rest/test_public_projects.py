@@ -104,6 +104,28 @@ def test_minting_a_key_reaches_the_project_scoped_route():
 
 
 @respx.mock
+def test_minting_a_read_only_key_passes_the_scope_through():
+    """``read`` is forwarded unchanged; the control plane owns which scopes exist."""
+    _mock_account_auth()
+    internal = _mock_internal("user-create-project-key", {**CREATED_KEY, "scope": "read"})
+
+    resp = TestClient(app).post(
+        "/api/v1/public/projects/proj-1/api-keys",
+        json={"name": "exports", "scope": "read"},
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 201
+    assert resp.json()["scope"] == "read"
+    assert json.loads(internal.calls.last.request.content) == {
+        "userId": "u1",
+        "projectId": "proj-1",
+        "name": "exports",
+        "scope": "read",
+    }
+
+
+@respx.mock
 def test_a_project_api_key_cannot_mint_a_project_key():
     """This is an account-scope write; a project key is refused before any write."""
     internal = _mock_internal("user-create-project-key", CREATED_PROJECT)

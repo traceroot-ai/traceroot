@@ -16,12 +16,16 @@ const createKeySchema = z.object({
    * not a reason to widen it — an `ingest` key reads traces, which is why the
    * wizard's other mint path has always verified with one.
    *
+   * `read` is narrower than `ingest` — it reads project data but cannot send
+   * telemetry or change anything — so the member threshold that allows an
+   * ingest key allows it too.
+   *
    * `admin` stays accepted because a key-management credential is the one key
    * no project key can mint, so a project with none yet has no other way to
    * obtain one. It is not what belongs in an application's environment, and
    * asking for it requires the workspace admin role (enforced below).
    */
-  scope: z.enum(["ingest", "admin"]).optional(),
+  scope: z.enum(["read", "ingest", "admin"]).optional(),
   expiresInDays: z.number().int().positive().max(3650).nullable().optional(),
 });
 

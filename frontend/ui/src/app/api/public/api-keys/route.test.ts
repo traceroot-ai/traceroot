@@ -225,7 +225,7 @@ describe("POST /api/public/api-keys", () => {
     const res = await POST(request({ name: "x", scope: "admin" }));
     expect(res.status).toBe(403);
     expect((await res.json()).detail).toBe(
-      "An API key can only create ingest-scoped keys. Create an admin key with a signed-in user's credential.",
+      "An API key can only create read- or ingest-scoped keys. Create an admin key with a signed-in user's credential.",
     );
     expect(findFirstMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
@@ -242,11 +242,27 @@ describe("POST /api/public/api-keys", () => {
     expect(createMock.mock.calls[0][0].data.scope).toBe("ingest");
   });
 
+  it("mints a read-only key when an admin key asks for one", async () => {
+    findFirstMock.mockResolvedValue(null);
+    createMock.mockResolvedValue(keyRow({ scope: "read" }));
+    const res = await POST(request({ name: "exports", scope: "read" }));
+    expect(res.status).toBe(201);
+    expect(createMock.mock.calls[0][0].data.scope).toBe("read");
+    expect((await res.json()).scope).toBe("read");
+  });
+
   it("refuses key management to an ingest-scoped key", async () => {
     // Without this a leaked application credential could mint itself
     // successors that outlive its revocation.
     findUniqueMock.mockResolvedValue(authRow({ scope: "ingest" }));
     expect((await POST(request({ name: "x" }))).status).toBe(403);
+    expect((await GET(request())).status).toBe(403);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses key management to a read-only key", async () => {
+    findUniqueMock.mockResolvedValue(authRow({ scope: "read" }));
+    expect((await POST(request({ name: "x", scope: "read" }))).status).toBe(403);
     expect((await GET(request())).status).toBe(403);
     expect(createMock).not.toHaveBeenCalled();
   });
