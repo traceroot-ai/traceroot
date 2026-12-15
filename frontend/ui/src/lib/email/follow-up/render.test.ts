@@ -128,7 +128,7 @@ describe("every follow-up", () => {
       const { text, html } = render(campaign);
       expect(html.match(/border-radius:6px"><a /g) ?? []).toHaveLength(1);
       expect(html).toMatch(
-        /<a [^>]*font-family:'Geist Mono'[^>]*text-transform:uppercase[^>]*class="mono"/,
+        /<a [^>]*font-family:'Geist Mono CTA','Geist Mono'[^>]*text-transform:uppercase[^>]*class="mono"/,
       );
       expect(text).toContain(SIGNOFF);
       expect(text.endsWith(OPT_OUT)).toBe(true);

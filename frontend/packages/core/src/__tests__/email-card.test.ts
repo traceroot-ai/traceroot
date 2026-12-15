@@ -108,11 +108,16 @@ describe("renderEmailCard", () => {
   });
 
   it("styles the CTA like the homepage and uses the monospace override in Outlook", () => {
-    const button = renderEmailCard(params).match(/<a [^>]+>/)?.[0];
-    expect(button).toContain("font-family:'Geist Mono',");
+    const html = renderEmailCard(params);
+    const head = html.split("</head>")[0];
+    expect(head).toContain("@font-face");
+    expect(head).toContain("font-family: 'Geist Mono CTA'");
+    expect(head).toContain("https://traceroot.ai/redesign/5f3d6ad60f29d6cb.woff2");
+    const button = html.match(/<a [^>]+>/)?.[0];
+    expect(button).toContain("font-family:'Geist Mono CTA','Geist Mono',");
     expect(button).toContain("monospace;");
     expect(button).toContain(
-      "font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase",
+      "font-size:12px;font-weight:500;letter-spacing:0.72px;text-transform:uppercase;-webkit-font-smoothing:antialiased",
     );
     expect(button).toContain('class="mono"');
   });

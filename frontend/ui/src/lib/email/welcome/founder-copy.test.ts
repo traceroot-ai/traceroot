@@ -85,7 +85,7 @@ describe("the cloud welcome email, as approved", () => {
     );
     expect(html).toContain(`<a href="${BASE.demoUrl}" style="display:inline-block`);
     expect(html).toMatch(
-      /<a [^>]*font-family:'Geist Mono'[^>]*text-transform:uppercase[^>]*class="mono"/,
+      /<a [^>]*font-family:'Geist Mono CTA','Geist Mono'[^>]*text-transform:uppercase[^>]*class="mono"/,
     );
     expect(html).toContain(">Open the demo project</a>");
   });
