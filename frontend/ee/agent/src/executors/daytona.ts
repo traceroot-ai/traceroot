@@ -25,15 +25,19 @@ const LOOKUP_TIMEOUT_MS = 5_000;
  * comes back into the sandbox it was called on, so a bad answer loses the id.
  */
 async function isGone(sandboxId: string): Promise<boolean> {
+  // As the SDK's client does. fetch would refuse a key with a line break in it,
+  // and quote the whole key in the error logged below.
+  const apiKey = (process.env.DAYTONA_API_KEY ?? "").replace(/[^\x20-\x7e]/g, "");
   try {
     const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, {
-      headers: { Authorization: `Bearer ${process.env.DAYTONA_API_KEY}` },
+      headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
     if (res.status === 404) return true;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { state } = (await res.json()) as { state?: SandboxState };
-    return state !== undefined && GONE_STATES.has(state);
+    if (state === undefined) throw new Error("the answer has no sandbox state");
+    return GONE_STATES.has(state);
   } catch (error) {
     console.warn(`[DaytonaExecutor] Could not look up sandbox ${sandboxId}, keeping it:`, error);
     return false;

@@ -219,6 +219,22 @@ describe("POST messages after the provider deleted the session's sandbox", () =>
     expect(promptContexts().at(-1)?.workspaceReset).toBe(true);
   });
 
+  it("frees the session when its sandbox provider is unknown", async () => {
+    vi.stubEnv("SANDBOX_PROVIDER", "nope");
+    vi.mocked(getSession).mockResolvedValue({
+      id: "expired-6",
+      projectId: "p1",
+      workspaceId: "w1",
+    } as never);
+    const failed = await post("expired-6");
+    await failed.text();
+    expect(failed.status).toBe(500);
+
+    vi.stubEnv("SANDBOX_PROVIDER", "daytona");
+    await turn("expired-6");
+    expect(outputs).toEqual(["ran ls in sbx-1"]);
+  });
+
   it("frees the session when a step between the sandbox check and the agent fails", async () => {
     await turn("expired-5");
     vi.mocked(getSystemPrompt).mockImplementationOnce(() => {

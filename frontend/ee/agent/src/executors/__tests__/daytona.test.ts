@@ -363,6 +363,33 @@ describe("DaytonaExecutor", () => {
       expect(executor.isReady()).toBe(true);
     });
 
+    it("keeps a sandbox in an error state, which going idle doesn't cause", async () => {
+      await executor.init();
+      lookup.mockResolvedValueOnce(answer(200, { state: "error" }));
+
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("never logs the key, even one with a line break that fetch would refuse", async () => {
+      vi.stubEnv("DAYTONA_API_KEY", "test\nkey\n");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await executor.init();
+        // What fetch does with its headers before it sends anything.
+        lookup.mockImplementationOnce(async (_url, init) => {
+          expect(new Headers(init!.headers).get("authorization")).toBe("Bearer testkey");
+          throw new TypeError("fetch failed");
+        });
+
+        await expect(executor.dropIfGone()).resolves.toBe(false);
+        expect(warn).toHaveBeenCalledOnce();
+        expect(warn.mock.calls.flat().map(String).join(" ")).toContain("fetch failed");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("forgets a sandbox Daytona no longer has, so the next init creates a new one", async () => {
       await executor.init();
       lookup.mockResolvedValueOnce(answer(404));
@@ -444,6 +471,7 @@ describe("DaytonaExecutor", () => {
 
         const dropped = executor.dropIfGone();
         expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+        expect(lookup.mock.calls[0]![1]!.signal).toBe(timer.signal);
         timer.abort();
         await expect(dropped).resolves.toBe(false);
         expect(executor.isReady()).toBe(true);
