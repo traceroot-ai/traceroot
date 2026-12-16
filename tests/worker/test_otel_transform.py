@@ -290,6 +290,7 @@ class TestTransformOtelToClickhouse:
         if field == "attributes":
             assert len(traces) == 1
             assert len(spans) == 1
+            assert spans[0].get("metadata") is None
         else:
             assert traces == []
             assert spans == []
