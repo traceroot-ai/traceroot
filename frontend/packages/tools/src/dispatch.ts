@@ -45,7 +45,7 @@ export async function dispatch(
   const pathParams = new Set([...template.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1]));
   const bodyParams = new Set(entry.bodyParams ?? []);
 
-  const query: Record<string, string> = {};
+  const query: Record<string, string | string[]> = {};
   for (const name of Object.keys(entry.inputSchema.properties)) {
     if (pathParams.has(name) || bodyParams.has(name)) {
       continue;
@@ -54,7 +54,12 @@ export async function dispatch(
     if (value === undefined || value === null) {
       continue;
     }
-    query[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
+    if (Array.isArray(value) && value.every((item) => typeof item !== "object")) {
+      // An array of scalars goes out as a repeated key (trace_id=a&trace_id=b).
+      query[name] = value.map(String);
+    } else {
+      query[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
   }
 
   if (bodyParams.size === 0) {

@@ -103,6 +103,26 @@ describe("dispatch", () => {
     expect(parsed.searchParams.get("limit")).toBe("5");
   });
 
+  it("sends an array of scalars as a repeated query key", async () => {
+    const fetchImpl = fakeFetch(200, { data: [] });
+    const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
+    const listEntry: RegistryEntry = {
+      name: "list_labels",
+      description: "List labels.",
+      method: "get",
+      path: "/api/v1/public/labels",
+      inputSchema: {
+        type: "object",
+        properties: { trace_id: { type: "array" } },
+        required: [],
+        additionalProperties: false,
+      },
+    };
+    await dispatch(listEntry, { trace_id: ["t1", "t2"] }, client);
+    const [url] = fetchImpl.mock.calls[0]!;
+    expect(new URL(String(url)).searchParams.getAll("trace_id")).toEqual(["t1", "t2"]);
+  });
+
   it("forwards the caller's abort signal to fetch", async () => {
     const fetchImpl = fakeFetch(200, { data: {} });
     const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
