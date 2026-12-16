@@ -938,6 +938,136 @@ class TestTimeRange:
         assert "'1999-01-01'" in _view_call(rendered, "traces_public_v1")
         assert "'1999-01-01'" not in _view_call(rendered, "spans_public_v1")
 
+    @pytest.mark.parametrize(
+        "view,sql",
+        [
+            (
+                "spans_public_v1",
+                "SELECT span_id FROM spans WHERE span_id IN"
+                " (SELECT parent_span_id FROM spans WHERE span_start_time >= '2026-09-01')",
+            ),
+            (
+                "traces_public_v1",
+                "SELECT trace_id FROM traces WHERE trace_id IN"
+                " (SELECT trace_id FROM traces WHERE trace_start_time >= '2026-09-01')",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT span_id FROM spans WHERE name ="
+                " (SELECT name FROM spans WHERE span_start_time >= '2026-09-01' LIMIT 1)",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT s.span_id FROM spans AS s WHERE s.span_id IN"
+                " (SELECT s.parent_span_id FROM spans AS s WHERE s.span_start_time >= '2026-09-01')",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
+                " WHERE span_start_time >= '2026-09-01' AND trace_id IN (SELECT trace_id FROM traces))",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT span_id FROM spans WHERE span_id IN"
+                " (SELECT parent_span_id FROM spans WHERE span_start_time = '2026-09-01')",
+            ),
+            (
+                "spans_public_v1",
+                "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
+                " WHERE span_start_time BETWEEN '2026-09-01' AND '2026-09-02')",
+            ),
+        ],
+        ids=[
+            "IN subquery",
+            "traces",
+            "scalar subquery",
+            "an alias the outer table shares",
+            "a subquery with one of its own",
+            "equality",
+            "BETWEEN",
+        ],
+    )
+    def test_a_subquery_s_own_window_bounds_the_subquery(self, view: str, sql: str) -> None:
+        # The name resolves to the subquery's own table, so it is that scope's
+        # window, not an unscopeable filter on the outer one.
+        rendered, _ = scope_and_render(sql, PID)
+        outer = _view_call(rendered, view)
+        inner = _view_call(rendered[rendered.index(outer) + len(outer) :], view)
+        assert "'2026-09-01'" not in outer
+        assert "'2026-09-01'" in inner
+
+    def test_an_outer_and_a_subquery_window_each_bound_their_own_call(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT span_id FROM spans WHERE span_start_time >= '2026-09-02' AND span_id IN"
+            " (SELECT parent_span_id FROM spans WHERE span_start_time >= '2026-09-01')",
+            PID,
+        )
+        outer = _view_call(rendered, "spans_public_v1")
+        inner = _view_call(rendered[rendered.index(outer) + len(outer) :], "spans_public_v1")
+        assert "'2026-09-02'" in outer and "'2026-09-01'" not in outer
+        assert "'2026-09-01'" in inner and "'2026-09-02'" not in inner
+
+    # Each of these mentions the time column inside a subquery whose own scope
+    # would neither bound nor refuse it, so the outer scope still has to.
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            # ClickHouse reads a bare name in WHERE as the SELECT alias first.
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id,"
+            " span_end_time AS span_start_time FROM spans"
+            " WHERE span_start_time < '2026-09-01 10:30:00')",
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
+            " ARRAY JOIN mapKeys(metadata) AS span_start_time"
+            " WHERE span_start_time >= '2026-09-01')",
+            # Aliases are case-sensitive: `s.` is the outer, correlated table, not `S`.
+            "SELECT s.span_id FROM spans AS s WHERE s.span_id IN (SELECT S.parent_span_id"
+            " FROM spans AS S WHERE s.span_start_time >= '2026-09-01')",
+            "SELECT span_id FROM spans"
+            " WHERE trace_id IN (SELECT trace_id FROM traces WHERE span_start_time >= '2026-09-01')",
+            "SELECT span_id FROM spans AS o WHERE EXISTS (SELECT 1 FROM spans AS c"
+            " WHERE c.parent_span_id = o.span_id AND o.span_start_time >= '2026-09-01')",
+            # Rewritten, the inner source is `spans_public_v1(...) AS c`, so `spans.`
+            # can only name the outer table.
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT c.parent_span_id"
+            " FROM spans AS c WHERE spans.span_start_time >= '2026-09-01')",
+            "SELECT span_id FROM spans WHERE trace_id IN (SELECT s.trace_id FROM spans AS s"
+            " JOIN traces AS t ON s.trace_id = t.trace_id"
+            " WHERE toDate(span_start_time) = '2026-09-01')",
+            "SELECT span_id FROM spans WHERE span_id IN"
+            " (SELECT parent_span_id FROM spans PREWHERE span_start_time >= '2026-09-01')",
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
+            " JOIN (SELECT trace_id FROM traces) AS t"
+            " ON spans.trace_id = t.trace_id AND span_start_time >= '2026-09-01'"
+            " WHERE name = 'x')",
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
+            " WHERE name = 'x' GROUP BY parent_span_id, span_start_time"
+            " HAVING span_start_time >= '2026-09-01')",
+        ],
+        ids=[
+            "a SELECT alias with the column's name",
+            "an ARRAY JOIN alias with the column's name",
+            "an outer alias differing only in case",
+            "no column of its own",
+            "qualified to the outer table",
+            "the bare table name of an aliased source",
+            "two public tables in the subquery",
+            "PREWHERE",
+            "JOIN ON",
+            "HAVING",
+        ],
+    )
+    def test_a_subquery_filtering_the_outer_table_still_refuses(self, sql: str) -> None:
+        with pytest.raises(SqlValidationError, match="cannot be scoped"):
+            scope_and_render(sql, PID)
+
+    def test_a_refused_subquery_filter_says_where_it_has_to_go(self) -> None:
+        with pytest.raises(SqlValidationError, match="that subquery's own WHERE clause"):
+            scope_and_render(
+                "SELECT span_id FROM spans WHERE span_id IN"
+                " (SELECT parent_span_id FROM spans PREWHERE span_start_time >= '2026-09-01')",
+                PID,
+            )
+
     def test_an_ambiguous_unqualified_column_yields_open_bounds(self) -> None:
         # Two public tables in one scope and a bare column: guessing which table
         # it bounds would bound one view by the other's predicate.

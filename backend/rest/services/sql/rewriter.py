@@ -259,6 +259,39 @@ def _is_time_column(node: exp.Expression, column: str, aliases: set[str], qualif
     return not qualified
 
 
+def _resolved_by_nested_query(node: exp.Column, column: str, aliased: set[str]) -> bool:
+    """True if *node* is in the WHERE clause of a query nested in this one, and that
+    query's own scope is certain to bound or refuse it.
+
+    ClickHouse resolves a name in the innermost query that has it, so in
+    ``IN (SELECT … FROM spans WHERE span_start_time >= X)`` the filter is the
+    subquery's, and its scope reads it like any other WHERE clause. That holds
+    only for a bare name over the subquery's one public table, or a name
+    qualified by that table's own alias (its bare name, once aliased, is not:
+    the rewrite leaves only the alias). Qualifiers are compared as written, since
+    ClickHouse aliases are case-sensitive. Anything else, a mention in PREWHERE,
+    ON or HAVING, a correlated ``o.span_start_time``, or a name some alias in the
+    query also takes (*aliased*, which ClickHouse reads before the column), stays
+    this scope's. *node* is from a detached copy of the WHERE clause, so an
+    unnested one has no enclosing ``SELECT``.
+    """
+    inner = node.find_ancestor(exp.Select)
+    where = inner.args.get("where") if inner is not None else None
+    if where is None or node.find_ancestor(exp.Where) is not where or column in aliased:
+        return False
+    public = [
+        table
+        for table in inner.find_all(exp.Table)
+        if table.find_ancestor(exp.Select) is inner
+        and isinstance(table.this, exp.Identifier)
+        and table.name.lower() in TABLE_VIEW_MAP
+    ]
+    owners = [table for table in public if _TIME_COLUMN[table.name.lower()] == column]
+    if not node.table:
+        return len(public) == 1 and len(owners) == 1
+    return any(table.alias_or_name == node.table for table in owners)
+
+
 def _narrowest(bounds: list[exp.Expression], func: str) -> exp.Expression | None:
     """Combine several bounds on the same side into the one the caller implies.
 
@@ -332,7 +365,11 @@ def _desugar_equivalents(
 
 
 def _extract_time_bounds(
-    where: exp.Expression | None, column: str, aliases: set[str], qualified: bool
+    where: exp.Expression | None,
+    column: str,
+    aliases: set[str],
+    qualified: bool,
+    aliased: set[str] | None = None,
 ) -> tuple[exp.Expression | None, exp.Expression | None]:
     """Read the caller's time window out of one scope's WHERE clause.
 
@@ -362,6 +399,9 @@ def _extract_time_bounds(
     parameter. A parameter carries a value, and the most common window in this
     product is relative (``now() - INTERVAL 1 HOUR``), which has no value until
     the server evaluates it. The expression has already passed Layer 1.
+
+    *aliased* names every alias in the query. A mention inside a nested query is
+    left to that query's scope only when ``_resolved_by_nested_query`` says so.
     """
     if where is None:
         return None, None
@@ -435,12 +475,23 @@ def _extract_time_bounds(
     # message names the rule this loop enforces rather than the mistake it would
     # otherwise have to guess at.
     for node in where.walk():
-        if _is_time_column(node, column, aliases, qualified) and id(node) not in consumed:
+        if (
+            _is_time_column(node, column, aliases, qualified)
+            and id(node) not in consumed
+            and not _resolved_by_nested_query(node, column, aliased or set())
+        ):
+            nested = node.find_ancestor(exp.Select) is not None
             raise SqlValidationError(
                 "Query filters on a time column in a form that cannot be scoped. A filter "
                 f"on `{column}` has to compare it directly against a constant, using `>=`, "
                 "`>`, `<`, `<=`, `=` or `BETWEEN`, and has to be joined to the rest of the "
                 f"WHERE clause by AND, as in `{column} >= X AND {column} < Y`."
+                + (
+                    " Inside a subquery, it has to sit in that subquery's own WHERE clause"
+                    " and name a table the subquery reads."
+                    if nested
+                    else ""
+                )
             )
 
     return _narrowest(starts, "greatest"), _narrowest(ends, "least")
@@ -561,7 +612,7 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
-            start, end = _extract_time_bounds(where, column, aliases, qualified)
+            start, end = _extract_time_bounds(where, column, aliases, qualified, aliased)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
             if alone and trace_column is not None and trace_column not in aliased:
