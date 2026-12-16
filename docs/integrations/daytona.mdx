@@ -70,7 +70,7 @@ Repository credentials reach `git` through environment variables and never appea
 - `SANDBOX_IDLE_TTL_MINUTES` and `SANDBOX_RECLAIM_ON_START` apply to the `docker` provider. Daytona stops and deletes its own sandboxes.
 - If Daytona takes longer than 60 seconds to create a sandbox, the session's sandbox call fails.
 - V2 setup commands have bounded execution times. User commands run from `/workspace` with no default execution timeout; an explicit tool timeout applies to that command. An uncertain submission or ordinary-command outcome, or a cancellation cleanup error, discards the sandbox handle and attempts bounded deletion. The next tool call must download its traces or repositories again. Invalid timeout inputs are rejected before command submission and preserve the existing sandbox.
-- V2 keeps the sandbox when the server refuses a request that only starts a command. A failure from a combined start-and-wait call can have an uncertain outcome and still discards it. Confirmed process completion preserves the sandbox even if fetching its output fails.
+- V2 keeps the sandbox for recognized server refusals of a request that only starts a command (HTTP 400, 413, 422 or 429). A failure from a combined start-and-wait call can have an uncertain outcome and still discards it. Confirmed process completion preserves the sandbox even if fetching its output fails.
 - File reads bound output inside the sandbox before returning it. If the provider reports that the beginning of the output was dropped, the read fails rather than assigning incorrect line numbers. Retry with a smaller `limit`.
 - The v2 client's internal telemetry is disabled, including when `DAYTONA_OTEL_ENABLED` is set. The agent's own tracing remains separate.
 
