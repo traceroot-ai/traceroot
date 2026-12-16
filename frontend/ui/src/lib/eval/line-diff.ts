@@ -6,7 +6,7 @@
  * The diff itself never decodes: decoding twice would turn the string "1.50" into 1.5.
  * `markChangedWords` then marks the words that changed inside each changed line.
  */
-import { canonicalJson, decodeJsonValue } from "./json-value";
+import { canonicalJson, decodeJsonValue, losesDigits } from "./json-value";
 
 export type DiffLineType = "context" | "add" | "remove";
 export interface DiffLine {
@@ -38,21 +38,46 @@ const LCS_CELL_CAP = 2_000_000;
 
 const looksStructured = (s: string) => s.startsWith("{") || s.startsWith("[");
 
+/** Text that may hold a number a double can't (`losesDigits`): 16 digits or more, or a
+ *  three-digit exponent. */
+const LONG_NUMBER = /\d[\d.]{15}|\d[eE][+-]?\d{3}/;
+/** A string or a number in JSON text. */
+const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
+
+/** Decodes like `decodeJsonValue`, except that inside an object or array a number a double
+ *  can't hold is kept as its digits, in a string `writeJson` takes the quotes off again: two
+ *  ids that differ only past 2^53 would otherwise decode to one number. */
+function decodeKeepingDigits(text: string): unknown {
+  const value = decodeJsonValue(text);
+  if (value === null || typeof value !== "object" || !LONG_NUMBER.test(text)) return value;
+  return JSON.parse(
+    text.replace(JSON_TOKEN, (token) =>
+      !token.startsWith('"') && losesDigits(token) ? `"\\u0000#${token}"` : token,
+    ),
+  );
+}
+
+/** Two-space JSON, each number `decodeKeepingDigits` kept as digits written as that number. */
+const writeJson = (value: unknown) =>
+  JSON.stringify(value, null, 2).replace(/"\\u0000#(-?\d[\d.eE+-]*)"/g, "$1");
+
 /**
  * The text a value is shown and diffed as. A stored output is usually JSON-encoded:
  * a string shows as its text, an object or array as two-space JSON with keys sorted
  * (so key order, spacing and a double-encoded copy all read the same), any other
- * scalar as JSON. Text that isn't JSON, or nests too deep to indent, is returned
- * unchanged.
+ * scalar as JSON. A number on its own is returned as stored, since the SDKs send a string
+ * such as "1.50" unquoted, and a long number in an object keeps every digit. Text that
+ * isn't JSON, or nests too deep to indent, is returned unchanged.
  */
 export function normalizeForDiff(text: string): string {
-  let value = decodeJsonValue(text);
+  let value = decodeKeepingDigits(text);
+  if (typeof value === "number") return text.trim();
   // Tool output is often stored as a JSON string that itself holds JSON. Two passes at
   // most, so a pathologically nested string can't loop.
   for (let depth = 0; depth < 2 && typeof value === "string"; depth++) {
     const inner = value.trim();
     if (!looksStructured(inner)) break;
-    const decoded = decodeJsonValue(inner);
+    const decoded = decodeKeepingDigits(inner);
     if (decoded === inner) break;
     value = decoded;
   }
@@ -63,7 +88,7 @@ export function normalizeForDiff(text: string): string {
     // except that integer-like keys ("2", "10") come first, in numeric order, as in any
     // object. Every value takes the same steps, so two that differ only in key order
     // still read the same.
-    return JSON.stringify(JSON.parse(canonicalJson(value)), null, 2);
+    return writeJson(JSON.parse(canonicalJson(value)));
   } catch {
     // Indenting recurses, so a value nested deeper than the call stack allows can't be
     // indented; showing it as stored keeps the page up.
