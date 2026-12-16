@@ -11,7 +11,7 @@ export interface LoopCallUsage {
   cost: number;
 }
 
-/** Keep each call privately until its execution settles. */
+/** Keep late calls private for reconciliation after terminal settlement. */
 export async function recordLoopCallUsage(
   db: PrismaClient,
   owner: LoopAttemptOwner,
@@ -25,11 +25,11 @@ export async function recordLoopCallUsage(
       WHERE owner = ${owner.owner} AND run_id = ${owner.runId} AND project_id = ${owner.projectId}
         AND session_id = ${owner.sessionId} AND attempt = ${owner.attempt}
       FOR UPDATE`;
-    if (!rows.length || rows[0].usage_finalized) throw new Error("Loop usage cannot be recorded");
+    if (!rows.length) throw new Error("Loop usage cannot be recorded");
     const inserted = await tx.$executeRaw`
-      INSERT INTO loop_call_receipts (owner, call_index, model, provider, is_byok, input_tokens, output_tokens, cost)
+      INSERT INTO loop_call_receipts (owner, call_index, model, provider, is_byok, input_tokens, output_tokens, cost, late)
       VALUES (${owner.owner}, ${callIndex}, ${usage.model}, ${usage.provider}, ${usage.isByok},
-        ${usage.inputTokens}, ${usage.outputTokens}, ${usage.cost})
+        ${usage.inputTokens}, ${usage.outputTokens}, ${usage.cost}, ${rows[0].usage_finalized})
       ON CONFLICT (owner, call_index) DO NOTHING`;
     if (inserted) return true;
     const existing = await tx.$queryRaw<Array<{ owner: string }>>`

@@ -115,7 +115,33 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
     );
     expect(await finalizeLoopUsage(db, winner)).toBe(true);
     expect(await finalizeLoopUsage(db, winner)).toBe(false);
-    await expect(recordLoopCallUsage(db, winner, 1, usage)).rejects.toThrow("cannot be recorded");
+    const beforeReceipt = new Date();
+    expect(await recordLoopCallUsage(db, winner, 1, usage)).toBe(true);
+    const [firstReceipt] = await db.$queryRaw<Array<{ received_at: Date }>>`
+      SELECT received_at FROM loop_call_receipts WHERE owner = ${winner.owner} AND call_index = 1`;
+    expect(firstReceipt.received_at.getTime()).toBeGreaterThanOrEqual(
+      beforeReceipt.getTime() - 1000,
+    );
+    expect(firstReceipt.received_at.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(await recordLoopCallUsage(db, winner, 1, usage)).toBe(false);
+    const [duplicateReceipt] = await db.$queryRaw<Array<{ received_at: Date }>>`
+      SELECT received_at FROM loop_call_receipts WHERE owner = ${winner.owner} AND call_index = 1`;
+    expect(duplicateReceipt.received_at).toEqual(firstReceipt.received_at);
+    const duplicates = await Promise.all([
+      recordLoopCallUsage(db, winner, 2, usage),
+      recordLoopCallUsage(db, winner, 2, usage),
+    ]);
+    expect(duplicates.filter(Boolean)).toHaveLength(1);
+    await expect(
+      recordLoopCallUsage(db, { ...winner, owner: "invalid" }, 2, usage),
+    ).rejects.toThrow("cannot be recorded");
+    const late = await db.$queryRaw<Array<{ call_index: number; late: boolean }>>`
+      SELECT call_index, late FROM loop_call_receipts WHERE owner = ${winner.owner} ORDER BY call_index`;
+    expect(late).toEqual([
+      { call_index: 0, late: false },
+      { call_index: 1, late: true },
+      { call_index: 2, late: true },
+    ]);
     const totals = await db.aIMessage.aggregate({
       where: { workspaceId, kind: "loop", inputTokens: { not: null } },
       _sum: { inputTokens: true, outputTokens: true, cost: true },

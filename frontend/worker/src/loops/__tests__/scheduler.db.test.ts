@@ -1124,10 +1124,16 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       where: { sessionId: session.id, kind: "loop" },
     });
     expect(messages).toHaveLength(1);
-    const count = receipt.status === "fulfilled" ? 2 : 1;
+    expect(receipt.status).toBe("fulfilled");
+    const [raced] = await prisma.$queryRaw<Array<{ late: boolean }>>`
+      SELECT late FROM loop_call_receipts WHERE owner = ${owner.owner} AND call_index = 1`;
+    const count = raced.late ? 1 : 2;
     expect(messages[0]).toMatchObject({ inputTokens: 10 * count, outputTokens: 5 * count });
     expect(Number(messages[0]?.cost)).toBe(0.02 * count);
-    await expect(recordLoopCallUsage(prisma, owner, 2, usage)).rejects.toThrow();
+    expect(await recordLoopCallUsage(prisma, owner, 2, usage)).toBe(true);
+    const [late] = await prisma.$queryRaw<Array<{ late: boolean }>>`
+      SELECT late FROM loop_call_receipts WHERE owner = ${owner.owner} AND call_index = 2`;
+    expect(late.late).toBe(true);
     await reconcileDurableRuns(new Date());
     expect(await prisma.aIMessage.count({ where: { sessionId: session.id, kind: "loop" } })).toBe(
       1,

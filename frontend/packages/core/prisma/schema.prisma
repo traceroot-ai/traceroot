@@ -920,6 +920,8 @@ model LoopCallReceipt {
   inputTokens Int @map("input_tokens")
   outputTokens Int @map("output_tokens")
   cost Decimal @db.Decimal
+  late Boolean @default(false)
+  receivedAt DateTime @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("received_at") @db.Timestamp(6)
   attemptOwner LoopAttemptOwner @relation(fields: [owner], references: [owner], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([owner, callIndex])
