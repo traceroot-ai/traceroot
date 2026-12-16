@@ -46,6 +46,10 @@ RECORDS: dict[str, dict[str, Any]] = {
         "yoy_growth_pct": 13.9,
     },
 }
+CLAUSE_SPLIT_RE = re.compile(
+    r"(?<!\d)\.(?!\d)|(?<=\d)\.(?!\d)|[!?\n;]+|"
+    r"\b(?:while|whereas|vs\.?|versus|compared to)\b"
+)
 
 
 def char_ngram_cosine_similarity(a: str, b: str, n: int = 2) -> float:
@@ -96,7 +100,7 @@ def extract_numbers(text: str) -> list[float]:
 
 
 def segment_entities(segment: str, retrieved: dict[str, dict[str, Any]]) -> list[str]:
-    """Identify which retrieved companies or tickers are referenced in a text segment."""
+    """Identify which retrieved companies or tickers appear in a text segment."""
     seg_lower = segment.lower()
     matched: list[str] = []
     for company, record in retrieved.items():
@@ -113,7 +117,7 @@ def verify_numbers_against_records(
     retrieved: dict[str, dict[str, Any]],
     tol: float = 1e-3,
 ) -> tuple[bool, list[float]]:
-    """Verify that every number reported in `draft` matches its attributed company's record."""
+    """Verify every number in `draft` matches its attributed company's record."""
     reported = extract_numbers(draft)
     if not reported or not retrieved:
         return False, reported
@@ -127,11 +131,7 @@ def verify_numbers_against_records(
         for company, record in retrieved.items()
     }
 
-    segments = [
-        s.strip()
-        for s in re.split(r"(?<!\d)\.(?!\d)|(?<=\d)\.(?!\d)|[!?\n;]+|\b(?:while|whereas|vs\.?|versus|compared to)\b", draft)
-        if s.strip()
-    ]
+    segments = [s.strip() for s in CLAUSE_SPLIT_RE.split(draft) if s.strip()]
     ungrounded: list[float] = []
 
     for segment in segments:
@@ -153,6 +153,7 @@ def verify_numbers_against_records(
                 ungrounded.append(num)
 
     return len(ungrounded) == 0, ungrounded
+
 
 
 class GroundedState(TypedDict):
