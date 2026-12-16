@@ -632,7 +632,7 @@ def _ingested_result(*spans):
     estimates, so a row written by hand can't show one."""
     stored = []
     driver, ch = MagicMock(), MagicMock()
-    driver.insert.side_effect = lambda _table, rows, column_names: stored.extend(
+    driver.insert.side_effect = lambda _table, rows, column_names, **_: stored.extend(
         dict(zip(column_names, row, strict=True)) for row in rows
     )
     payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
