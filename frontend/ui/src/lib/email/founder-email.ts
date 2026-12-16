@@ -67,7 +67,7 @@ function buttonHtml(label: string, url: string): string {
 export function renderFounderEmail(
   copy: FounderEmailCopy,
   input: { firstName: string | null; unsubscribeUrl: string; header: EmailHeader },
-): { subject: string; text: string; html: string } {
+): { header: EmailHeader; subject: string; text: string; html: string } {
   const after = copy.after ?? [];
   const text = [
     greeting(input.firstName),
@@ -85,7 +85,7 @@ export function renderFounderEmail(
     "<!doctype html>",
     `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
     `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface};font-family:${EMAIL_FONT_STACK};font-size:15px;line-height:1.6;color:${EMAIL_COLORS.ink}">`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden;word-break:break-word;overflow-wrap:anywhere">`,
     renderEmailHeaderRow(input.header),
     '<tr><td style="padding:24px 32px 28px">',
     `<p>${escapeHtml(greeting(input.firstName))}</p>`,
@@ -101,5 +101,5 @@ export function renderFounderEmail(
     "</body></html>",
   ].join("\n");
 
-  return { subject: copy.subject, text, html };
+  return { header: input.header, subject: copy.subject, text, html };
 }

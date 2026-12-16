@@ -6,6 +6,7 @@ import {
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
   EMAIL_HEADER_HEAD,
+  type EmailHeader,
   emailHeaderLines,
   emailLogoImg,
   escapeHtml,
@@ -43,6 +44,7 @@ export function renderWelcome(input: RenderWelcomeInput): {
   subject: string;
   text: string;
   html: string;
+  header: EmailHeader;
 } {
   const body = welcomeBody({
     appUrl: input.appUrl,
@@ -79,12 +81,13 @@ export function renderWelcome(input: RenderWelcomeInput): {
     `<p style="margin-top:32px;font-size:12px;color:${EMAIL_COLORS.muted}">${optOutLineHtml(escapeHtml(input.unsubscribeUrl))}</p>`,
   ];
 
+  const header = emailHeaderLines.selfHostedWelcome();
   const html = [
     "<!doctype html>",
     `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
     `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface};font-family:${EMAIL_FONT_STACK};font-size:15px;line-height:1.6;color:${EMAIL_COLORS.ink}">`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
-    renderEmailHeaderRow(emailHeaderLines.selfHostedWelcome()),
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden;word-break:break-word;overflow-wrap:anywhere">`,
+    renderEmailHeaderRow(header),
     '<tr><td style="padding:24px 32px 28px">',
     ...htmlParts,
     `<p style="margin:8px 0 0;font-size:12px;color:${EMAIL_COLORS.muted}">${PRODUCT_FOOTER_SLOT}</p>`,
@@ -92,5 +95,5 @@ export function renderWelcome(input: RenderWelcomeInput): {
     "</body></html>",
   ].join("\n");
 
-  return { subject: WELCOME_SUBJECT, text: textLines.join("\n"), html };
+  return { subject: WELCOME_SUBJECT, text: textLines.join("\n"), html, header };
 }
