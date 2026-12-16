@@ -16,6 +16,7 @@ import {
   LOOP_LIMITS,
   createLoopWithDetector,
   createRun,
+  recordLoopCallUsage,
 } from "@traceroot/core/loops";
 import {
   claimDueLoops,
@@ -1053,11 +1054,18 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
   it("ends an expired owner as lost without enqueueing another execution", async () => {
     const loop = await loopDueAt(null);
     const run = await runOf(loop.id, { status: "running" });
+    const session = await prisma.aISession.create({
+      data: { projectId: ids.project, workspaceId: ids.workspace },
+    });
+    const owner = `lost-${suffix}`;
+    await prisma.$executeRaw`INSERT INTO loop_attempt_owners (owner, run_id, project_id, session_id, attempt)
+      VALUES (${owner}, ${run.id}, ${ids.project}, ${session.id}, ${run.attempts})`;
     await prisma.loopRun.update({
       where: { id: run.id },
       data: {
+        sessionId: session.id,
         durableDeadline: new Date(Date.now() + 60_000),
-        durableOwner: "test-owner",
+        durableOwner: owner,
         durableLeaseUntil: new Date(Date.now() - 1),
       },
     });
@@ -1071,5 +1079,58 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       error: "The agent executing this loop stopped.",
     });
     expect(queue.added).not.toContain(`loop-run-${run.id}`);
+  });
+  it("settles saved usage once when a durable owner expires", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    const session = await prisma.aISession.create({
+      data: { projectId: ids.project, workspaceId: ids.workspace },
+    });
+    const owner = {
+      owner: `usage-${suffix}`,
+      runId: run.id,
+      loopId: loop.id,
+      projectId: ids.project,
+      sessionId: session.id,
+      attempt: run.attempts,
+    };
+    await prisma.loopRun.update({
+      where: { id: run.id },
+      data: {
+        sessionId: session.id,
+        durableDeadline: new Date(Date.now() + 60_000),
+        durableOwner: owner.owner,
+        durableLeaseUntil: new Date(Date.now() - 1),
+      },
+    });
+    await prisma.$executeRaw`INSERT INTO loop_attempt_owners (owner, run_id, project_id, session_id, attempt)
+      VALUES (${owner.owner}, ${owner.runId}, ${owner.projectId}, ${owner.sessionId}, ${owner.attempt})`;
+    const usage = {
+      model: "test-model",
+      provider: "test-provider",
+      isByok: false,
+      inputTokens: 10,
+      outputTokens: 5,
+      cost: 0.02,
+    };
+    await recordLoopCallUsage(prisma, owner, 0, usage);
+    const [reconciled, receipt] = await Promise.allSettled([
+      reconcileDurableRuns(new Date()),
+      recordLoopCallUsage(prisma, owner, 1, usage),
+    ]);
+    expect(reconciled.status).toBe("fulfilled");
+    await reconcileDurableRuns(new Date());
+    const messages = await prisma.aIMessage.findMany({
+      where: { sessionId: session.id, kind: "loop" },
+    });
+    expect(messages).toHaveLength(1);
+    const count = receipt.status === "fulfilled" ? 2 : 1;
+    expect(messages[0]).toMatchObject({ inputTokens: 10 * count, outputTokens: 5 * count });
+    expect(Number(messages[0]?.cost)).toBe(0.02 * count);
+    await expect(recordLoopCallUsage(prisma, owner, 2, usage)).rejects.toThrow();
+    await reconcileDurableRuns(new Date());
+    expect(await prisma.aIMessage.count({ where: { sessionId: session.id, kind: "loop" } })).toBe(
+      1,
+    );
   });
 });

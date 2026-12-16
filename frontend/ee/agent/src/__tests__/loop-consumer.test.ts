@@ -130,6 +130,46 @@ describe("durable Loop consumer", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("waits for an aborted execution and usage settlement during shutdown", async () => {
+    process.env.LOOP_DURABLE_EXECUTION = "true";
+    const identity = {
+      runId: "run",
+      loopId: "loop",
+      projectId: "project",
+      sessionId: "session",
+      attempt: 1,
+      owner: "owner",
+    };
+    claim
+      .mockResolvedValueOnce({
+        identity,
+        deadline: new Date(Date.now() + 60_000),
+        model: null,
+        provider: null,
+        source: null,
+      })
+      .mockResolvedValue(null);
+    let finish!: () => void;
+    execute.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: "error" });
+        }),
+    );
+    const stop = startLoopConsumer();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let stopped = false;
+    const shutdown = stop().then(() => {
+      stopped = true;
+    });
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    finish();
+    await shutdown;
+    expect(finalize).toHaveBeenCalledWith({}, identity);
+    expect(store).not.toHaveBeenCalled();
+  });
+
   it.each(["heartbeat", "deadline", "shutdown"])(
     "aborts on %s without storing a result",
     async (reason) => {

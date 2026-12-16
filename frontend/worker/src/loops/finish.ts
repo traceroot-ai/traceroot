@@ -6,7 +6,11 @@
  * them (see publish.ts).
  */
 import { prisma, type Prisma } from "@traceroot/core";
-import { LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
+import {
+  finalizeLoopUsageInTransaction,
+  LOOP_LIMITS,
+  type LoopRunStatus,
+} from "@traceroot/core/loops";
 
 /**
  * A run's end state. The gates' skips are written by startLoopRun; an empty
@@ -62,9 +66,10 @@ export async function finishLoopRun(
           ...finish.metadata,
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
+    let durableOwner: string | null = null;
     if (run.durable) {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM loop_runs WHERE id = ${run.id} AND status = 'running'
+      const locked = await tx.$queryRaw<Array<{ id: string; durable_owner: string | null }>>`
+        SELECT id, durable_owner FROM loop_runs WHERE id = ${run.id} AND status = 'running'
           AND attempts = ${run.attempts} AND durable_deadline IS NOT NULL
           AND ((${run.durable} = 'result' AND durable_result IS NOT NULL)
             OR (${run.durable} = 'timeout' AND durable_result IS NULL AND durable_deadline <= (clock_timestamp() AT TIME ZONE 'UTC'))
@@ -72,6 +77,7 @@ export async function finishLoopRun(
               AND durable_owner IS NOT NULL AND durable_lease_until <= (clock_timestamp() AT TIME ZONE 'UTC')))
         FOR UPDATE`;
       if (!locked.length) return false;
+      durableOwner = locked[0]!.durable_owner;
     }
     const written = await tx.loopRun.updateMany({
       where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
@@ -87,6 +93,32 @@ export async function finishLoopRun(
       },
     });
     if (written.count === 0) return false;
+
+    if (run.durable) {
+      const owners = await tx.$queryRaw<
+        Array<{
+          owner: string;
+          project_id: string;
+          session_id: string;
+        }>
+      >`
+        SELECT o.owner, o.project_id, o.session_id
+        FROM loop_attempt_owners o JOIN loop_runs r
+          ON r.id = o.run_id AND r.durable_owner = o.owner
+          AND r.project_id = o.project_id AND r.session_id = o.session_id
+        WHERE r.id = ${run.id} AND o.attempt = ${run.attempts}`;
+      const owner = owners[0];
+      if (durableOwner && !owner) throw new Error("Loop usage owner is missing");
+      if (owner)
+        await finalizeLoopUsageInTransaction(tx, {
+          owner: owner.owner,
+          runId: run.id,
+          loopId: run.loopId,
+          attempt: run.attempts,
+          projectId: owner.project_id,
+          sessionId: owner.session_id,
+        });
+    }
 
     // A skipped run did not run: the Loop's lastRunAt and streak stay as they were.
     if (finish.status !== "skipped_no_traces") await settleLoop(tx, run, finish.status, now);

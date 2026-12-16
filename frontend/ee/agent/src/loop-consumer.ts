@@ -16,7 +16,7 @@ const CONCURRENCY = 2;
 export function startLoopConsumer(): () => Promise<void> {
   if (process.env.LOOP_DURABLE_EXECUTION !== "true") return async () => undefined;
   let stopped = false;
-  const active = new Set<AbortController>();
+  const active = new Map<AbortController, Promise<void>>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const claims = new Set<Promise<unknown>>();
   async function poll(): Promise<void> {
@@ -41,7 +41,11 @@ export function startLoopConsumer(): () => Promise<void> {
       if (stopped) return;
       if (job) {
         const controller = new AbortController();
-        active.add(controller);
+        let finishExecution!: () => void;
+        const execution = new Promise<void>((resolve) => {
+          finishExecution = resolve;
+        });
+        active.set(controller, execution);
         let heartbeatBusy = false;
         const heartbeat = setInterval(() => {
           if (heartbeatBusy) return;
@@ -80,6 +84,7 @@ export function startLoopConsumer(): () => Promise<void> {
           clearInterval(heartbeat);
           clearTimeout(deadline);
           active.delete(controller);
+          finishExecution();
         }
       }
     } catch {
@@ -98,7 +103,7 @@ export function startLoopConsumer(): () => Promise<void> {
   return async () => {
     stopped = true;
     for (const timer of timers) clearTimeout(timer);
-    for (const controller of active) controller.abort();
-    await Promise.allSettled([...claims]);
+    for (const controller of active.keys()) controller.abort();
+    await Promise.allSettled([...claims, ...active.values()]);
   };
 }

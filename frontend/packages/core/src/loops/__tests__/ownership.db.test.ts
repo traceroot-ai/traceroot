@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { claimNextLoopAttempt, dispatchLoopAttempt } from "../durable-dispatch.ts";
-import { finalizeLoopUsage, recordLoopCallUsage } from "../attempt-usage.ts";
+import {
+  finalizeLoopUsage,
+  finalizeLoopUsageInTransaction,
+  recordLoopCallUsage,
+} from "../attempt-usage.ts";
 import {
   claimLoopAttempt,
   heartbeatLoopAttempt,
@@ -97,6 +101,15 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
     await expect(recordLoopCallUsage(db, winner, 0, { ...usage, inputTokens: 99 })).rejects.toThrow(
       "cannot be recorded",
     );
+    expect(await db.aIMessage.count({ where: { workspaceId, inputTokens: { not: null } } })).toBe(
+      0,
+    );
+    await expect(
+      db.$transaction(async (tx) => {
+        expect(await finalizeLoopUsageInTransaction(tx, winner)).toBe(true);
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
     expect(await db.aIMessage.count({ where: { workspaceId, inputTokens: { not: null } } })).toBe(
       0,
     );

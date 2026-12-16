@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { LoopAttemptOwner } from "./ownership.ts";
 
 export interface LoopCallUsage {
@@ -47,16 +47,22 @@ export async function finalizeLoopUsage(
   db: PrismaClient,
   owner: LoopAttemptOwner,
 ): Promise<boolean> {
+  return db.$transaction((tx) => finalizeLoopUsageInTransaction(tx, owner));
+}
+
+export async function finalizeLoopUsageInTransaction(
+  tx: Prisma.TransactionClient,
+  owner: LoopAttemptOwner,
+): Promise<boolean> {
   const id = `loop_usage_${createHash("sha256").update(owner.owner).digest("hex")}`;
-  return db.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<Array<{ usage_finalized: boolean }>>`
+  const rows = await tx.$queryRaw<Array<{ usage_finalized: boolean }>>`
       SELECT usage_finalized FROM loop_attempt_owners
       WHERE owner = ${owner.owner} AND run_id = ${owner.runId} AND project_id = ${owner.projectId}
         AND session_id = ${owner.sessionId} AND attempt = ${owner.attempt}
       FOR UPDATE`;
-    if (!rows.length) throw new Error("Loop usage cannot be finalized");
-    if (rows[0].usage_finalized) return false;
-    const written = await tx.$executeRaw`
+  if (!rows.length) throw new Error("Loop usage cannot be finalized");
+  if (rows[0].usage_finalized) return false;
+  const written = await tx.$executeRaw`
       INSERT INTO ai_messages (id, workspace_id, session_id, kind, turn_kind, role, content,
         model, provider, is_byok, input_tokens, output_tokens, cost_usd)
       SELECT ${id}, s.workspace_id, s.id, 'loop', 'loop_execution'::"TurnKind", 'assistant', '',
@@ -68,7 +74,6 @@ export async function finalizeLoopUsage(
         WHERE owner = c.owner ORDER BY call_index DESC LIMIT 1) latest ON true
       WHERE c.owner = ${owner.owner}
       GROUP BY s.workspace_id, s.id, latest.model, latest.provider, latest.is_byok`;
-    await tx.$executeRaw`UPDATE loop_attempt_owners SET usage_finalized = true WHERE owner = ${owner.owner}`;
-    return written === 1;
-  });
+  await tx.$executeRaw`UPDATE loop_attempt_owners SET usage_finalized = true WHERE owner = ${owner.owner}`;
+  return written === 1;
 }
