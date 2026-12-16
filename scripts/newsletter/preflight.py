@@ -82,6 +82,13 @@ class Message(HTMLParser):
                     css.get("height") == "auto" or css.get("width") == "auto",
                     "Image label has fixed bounds",
                 )
+                # A block image can wrap its missing-image symbol above the label.
+                # A fixed-height box then clips the second line even at auto width.
+                if css.get("height") != "auto":
+                    require(
+                        css.get("display") == "inline",
+                        f"Fixed-height image can clip the label for {attr['alt']}",
+                    )
                 require(
                     css.get("color")
                     and css.get("background-color")

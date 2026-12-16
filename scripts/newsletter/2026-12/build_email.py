@@ -125,11 +125,11 @@ def asset(key, mode):
 
 
 def footer(mode, unsub):
-    # Keep loaded icons square via their intrinsic aspect ratio. Without images the
-    # linked names can use their natural width and wrap as a group below the logo.
+    # Inline icons stay square when loaded. With images blocked, the missing-image
+    # symbol and label can share a line instead of wrapping inside a 28px block.
     icons = "".join(
         f'<td style="padding:0 0 0 {8 if i else 0}px"><a href="{u}" style="color:{INK};text-decoration:none">'
-        f'<img src="{asset(key, mode)}" width="28" height="28" alt="{t}" style="display:block;border:0;width:auto;height:28px;{ALT_STYLE}"></a></td>'
+        f'<img src="{asset(key, mode)}" width="28" height="28" alt="{t}" style="display:inline;vertical-align:middle;border:0;width:auto;height:28px;{ALT_STYLE}"></a></td>'
         for i, (t, key, u) in enumerate(SOCIAL)
     )
     maps = (

@@ -89,6 +89,11 @@ def test_resend_contact_field_is_accepted_only_in_an_export(tmp_path):
         ('width="560"', 'width="1120"', "December Update"),
         ("box-sizing:border-box;", "", "Image border exceeds"),
         ("width:auto;height:28px", "width:28px;height:28px", "fixed bounds"),
+        (
+            "display:inline;vertical-align:middle",
+            "display:block;vertical-align:middle",
+            "clip the label for GitHub",
+        ),
         ("height:auto;font-size:15px", "height:auto;font-size:0", "Missing image fallback"),
         (
             "color:#FFFFFF;background-color:#0B1015",

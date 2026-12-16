@@ -65,6 +65,9 @@ offline checks on every issue. To repeat them locally, run `python3 ../preflight
 - The footer row is the logo on the left and GitHub, Discord, LinkedIn and X on the right. The
   logo is the wordmark on a white plate, as in the product emails; on a darkened card the plate
   shows. The icons are white marks on ink circles so they read on a light and a darkened card.
+  Keep the four images inline. A block image can wrap the missing-image symbol above
+  the link name and cut off the second line. With images blocked, check all four names
+  at 320 and 390 px after import. With images loaded, each icon should be 28 × 28 px.
   The GitHub mark is the current Invertocat from brand.github.com. Discord, LinkedIn and X are the
   marks on the traceroot.ai header (`client/public/redesign/*.svg` in traceroot-website).
 - Button labels use the dark ink colour. On an iPhone in dark mode, Gmail darkened the teal button
