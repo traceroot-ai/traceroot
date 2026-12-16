@@ -178,6 +178,13 @@ describe("saveResultToDataset — a new case keeps the values of the case the re
     expect([added.input, added.expected]).toEqual(["42", "8"]);
   });
 
+  it("keeps a null input null, though its result holds no text for it", async () => {
+    const source = { input: "null", expected: null, metadata: null };
+    const added = await save(source, { input: "" });
+    expect(added.input).toBe("null");
+    expect(added.testCaseId).toBe(stableCaseId("k", "null", 0));
+  });
+
   it("reads an object or array as one when the case the result ran isn't known", async () => {
     const added = await save(null, { input: OBJECT_INPUT }, { expected: '["a"]' });
     expect(JSON.parse(added.input)).toEqual({ question: "refund?", lang: "en" });

@@ -201,11 +201,13 @@ export async function saveResultToDataset(opts: {
     select: { input: true, expected: true, metadata: true },
   });
 
-  // The raw text of a brand-new case's input: the caller's value, or the result's own.
-  const rawInputText = inputProvided ? (opts.input ?? "") : result.input;
+  // An input the caller didn't give is copied as the case stored it, not read from the result,
+  // which holds a null one as an empty string.
   const input = source
-    ? encodeEditedText(source.input, rawInputText)
-    : encodeResultText(rawInputText);
+    ? inputProvided
+      ? encodeEditedText(source.input, opts.input ?? "")
+      : source.input
+    : encodeResultText(inputProvided ? (opts.input ?? "") : result.input);
 
   const newSeedBase: Omit<TestCaseSeed, "testCaseId"> = {
     input,
