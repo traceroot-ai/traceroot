@@ -1,4 +1,4 @@
-import { prisma, type Prisma } from "@traceroot/core";
+import { prisma } from "@traceroot/core";
 import { decodeJsonValue } from "@/lib/eval/json-value";
 import type { EvalReadResult } from "@/lib/eval/read-result";
 import { resolvePublicDataset, TEST_CASE_ORDER } from "@/lib/eval/versions";
@@ -45,6 +45,14 @@ export function clampLimit(raw: unknown, fallback: number, max: number): number 
   return Math.max(1, Math.min(Math.floor(n), max));
 }
 
+/** Prisma's contains uses PostgreSQL ILIKE. The API accepts a literal substring. */
+export function catalogNameFilter(raw: string | null) {
+  const name = raw?.trim();
+  if (!name) return {};
+  const contains = name.replace(/[\\%_]/g, "\\$&");
+  return { name: { contains, mode: "insensitive" as const } };
+}
+
 /** List the project's datasets, newest first. The cursor is an opaque dataset row id. */
 export async function listDatasetsPage(input: {
   projectId: string;
@@ -54,11 +62,7 @@ export async function listDatasetsPage(input: {
 }): Promise<EvalReadResult<Body>> {
   const { projectId, cursor } = input;
   const limit = clampLimit(input.limit, DATASET_LIST_DEFAULT_LIMIT, DATASET_LIST_MAX_LIMIT);
-  const name = input.name?.trim();
-  const where = {
-    projectId,
-    ...(name ? { name: { contains: name, mode: "insensitive" as Prisma.QueryMode } } : {}),
-  };
+  const where = { projectId, ...catalogNameFilter(input.name) };
   if (cursor && !(await prisma.dataset.findFirst({ where: { id: cursor, ...where } }))) {
     return INVALID_CURSOR;
   }

@@ -1,5 +1,5 @@
 import { EVAL_RUN_STATUSES, prisma, type EvalRunStatus } from "@traceroot/core";
-import { clampLimit } from "@/lib/eval/dataset-read";
+import { catalogNameFilter, clampLimit } from "@/lib/eval/dataset-read";
 import type { EvalReadResult } from "@/lib/eval/read-result";
 
 /**
@@ -61,11 +61,7 @@ export async function listEvaluationsPage(input: {
 }): Promise<EvalReadResult<Body>> {
   const { projectId, cursor } = input;
   const limit = clampLimit(input.limit, EVALUATION_LIST_DEFAULT_LIMIT, EVALUATION_LIST_MAX_LIMIT);
-  const name = input.name?.trim();
-  const where = {
-    projectId,
-    ...(name ? { name: { contains: name, mode: "insensitive" as const } } : {}),
-  };
+  const where = { projectId, ...catalogNameFilter(input.name) };
   if (cursor && !(await prisma.evaluation.findFirst({ where: { id: cursor, ...where } }))) {
     return INVALID_CURSOR;
   }
