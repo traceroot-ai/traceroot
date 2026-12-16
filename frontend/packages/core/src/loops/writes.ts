@@ -30,6 +30,8 @@ export interface NewLoop {
   source: "system" | "byok" | null;
   /** The first run is scheduled after this instant. */
   now: Date;
+  /** "active" when unset. A paused Loop keeps its nextRunAt; resume recomputes it. */
+  status?: "active" | "paused";
 }
 
 /** Create a Loop and its hidden detector, named by its own id so a Loop rename leaves it. */
@@ -65,6 +67,7 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       model: input.model,
       provider: input.provider,
       source: input.source,
+      status: input.status ?? "active",
       nextRunAt: nextRunAt(input.schedule, input.now),
       createdBy: input.createdBy,
     },
@@ -88,17 +91,24 @@ export async function deleteLoopKeepingDetector(tx: Tx, loop: { id: string }): P
   await tx.loop.delete({ where: { id: loop.id } });
 }
 
+interface LockedLoop {
+  id: string;
+  name: string;
+  status: string;
+  userTouchTime: Date | null;
+}
+
 /**
- * The Loop, read under a row lock: a pause, delete or second "Run now"
+ * The Loop, read under a row lock: a pause, edit, delete or second "Run now"
  * committed meanwhile is seen here. Null when the project has no such Loop.
  */
 export async function lockLoop(
   tx: Tx,
   projectId: string,
   loopId: string,
-): Promise<{ id: string; name: string; status: string } | null> {
-  const [loop] = await tx.$queryRaw<{ id: string; name: string; status: string }[]>`
-    SELECT id, name, status FROM loops
+): Promise<LockedLoop | null> {
+  const [loop] = await tx.$queryRaw<LockedLoop[]>`
+    SELECT id, name, status, user_touch_time AS "userTouchTime" FROM loops
     WHERE id = ${loopId} AND project_id = ${projectId}
     FOR NO KEY UPDATE`;
   return loop ?? null;

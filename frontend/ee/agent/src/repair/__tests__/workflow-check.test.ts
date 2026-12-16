@@ -2,7 +2,7 @@
  * The gate workflow static check, rule by rule, on the committed fixture's
  * workflow. Each test changes one thing and expects its specific reason.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { parseRecipeConfig } from "../recipe.js";
 import { checkGateWorkflow, type WorkflowFile } from "../workflow-check.js";
@@ -34,6 +34,7 @@ function check(
     recipe: r,
     sandboxNode: NODE,
     baseRef: "main",
+    rootNames: [".github", ".traceroot", "evals", "package.json", "repair", "src"],
   });
 }
 
@@ -912,5 +913,189 @@ describe("the gate job's layout and order", () => {
       steps[stepIndex(steps, isSetupNode)].with["node-version-file"] = ".nvmrc";
     });
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_node_version" });
+  });
+});
+
+describe("the base checkout's folder", () => {
+  const withBase = (path: string) =>
+    edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isBaseCheckout)].with.path = path;
+      const gate = steps[stepIndex(steps, isGate)];
+      gate.run = gate.run.replace("--baseline base/", `--baseline ${path}/`);
+    });
+
+  // actions/checkout empties an existing folder first, so the base's code would replace it.
+  it.each([
+    ["the pull request's source", "src"],
+    ["a folder inside it", "src/base"],
+    ["the recipe's folder", "evals"],
+    ["a name that differs only in case", "SRC"],
+    ["the installed CLI", "node_modules/traceroot-cli"],
+    ["the repository's own data", ".git"],
+  ])("blocks a base checkout over %s", (_label, path) => {
+    expect(check(withBase(path))).toMatchObject({ ok: false, reason: "workflow_checkout_layout" });
+  });
+
+  it.each(["base", "reviewed/base", "src2"])("accepts the new folder %s", (path) => {
+    expect(check(withBase(path))).toMatchObject({ ok: true });
+  });
+
+  it("blocks a base checkout that the pull request's checkout would delete", () => {
+    const text = edit((_wf, _job, steps) => {
+      const [pr] = steps.splice(stepIndex(steps, isPrCheckout), 1);
+      steps.splice(stepIndex(steps, isBaseCheckout) + 1, 0, pr);
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_checkout_layout" });
+  });
+});
+
+describe("the tsconfig the harness is compiled with", () => {
+  it.each([
+    ["not set", undefined],
+    ["empty, which tsx reads as not set", ""],
+    ["the repository's own", "tsconfig.json"],
+    ["a file of the base checkout", "base/tsconfig.json"],
+  ])("blocks a gate job with it %s", (_label, value) => {
+    const text = edit((_wf, job) => {
+      if (value === undefined) delete job.env.TSX_TSCONFIG_PATH;
+      else job.env.TSX_TSCONFIG_PATH = value;
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_wiring" });
+  });
+});
+
+describe("workflows GitHub would reject", () => {
+  it.each(["ENV", "steps", "x-notes"])("blocks the unknown top-level key %s", (key) => {
+    const text = edit((wf) => (wf[key] = { NODE_OPTIONS: "--require ./x.cjs" }));
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_unreadable" });
+  });
+
+  it("accepts every top-level key GitHub knows", () => {
+    const text = edit((wf) => {
+      wf["run-name"] = "Gate";
+      wf.description = "Re-runs the healthy cases";
+      wf.defaults = { run: { shell: "bash" } };
+      wf.concurrency = { group: "gate" };
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it("blocks branches together with branches-ignore", () => {
+    const text = edit((wf) => {
+      wf.on = { pull_request: { branches: ["main"], "branches-ignore": ["x"] }, merge_group: null };
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_trigger_filter" });
+  });
+});
+
+describe("check names other jobs can report", () => {
+  const job = (extra: Obj) => stringify({ on: "push", jobs: { x: { "runs-on": "u", ...extra } } });
+  const others = (text: string) => [{ path: ".github/workflows/other.yml", text }];
+
+  it.each([
+    ["an expression alone", { name: "${{ matrix.a }}" }],
+    ["expressions around a literal", { name: "${{ a }}repair${{ b }}" }],
+    ["adjacent expressions", { name: "Trace${{ a }}${{ b }}gate" }],
+    ["a literal start and end that meet", { name: "TraceRoot repair${{ a }} gate" }],
+  ])("blocks a name with %s that can produce it", (_label, extra) => {
+    expect(check(gateText, others(job(extra)))).toMatchObject({ reason: "check_name_not_unique" });
+  });
+
+  it("blocks a name that a matrix or a reusable workflow extends to it", () => {
+    const named = (name: string, extra: Obj) => {
+      const text = edit((_wf, gate) => (gate.name = name));
+      return check(text, others(job(extra)), { ...recipe, requiredCheck: name });
+    };
+    const matrix = { name: "gate", strategy: { matrix: { node: [24] } } };
+    expect(named("gate (24)", matrix)).toMatchObject({ reason: "check_name_not_unique" });
+    expect(named("gate 24", matrix)).toMatchObject({ ok: true });
+    const reusable = { name: "gate", uses: "a/b/.github/workflows/c.yml@v1" };
+    expect(named("gate / run", reusable)).toMatchObject({ reason: "check_name_not_unique" });
+    expect(named("gate", reusable)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["a literal it lacks", { name: "${{ a }}deploy${{ b }}" }],
+    ["literals in another order", { name: "${{ a }}gate${{ b }}repair${{ c }}" }],
+    ["a start and end that would overlap", { name: "TraceRoot repair g${{ a }} gate" }],
+    ["an unclosed expression", { name: "TraceRoot ${{ a" }],
+    [
+      "a reusable workflow",
+      { name: "TraceRoot repair gate", uses: "a/b/.github/workflows/c.yml@v1" },
+    ],
+  ])("allows a name with %s", (_label, extra) => {
+    expect(check(gateText, others(job(extra)))).toMatchObject({ ok: true });
+  });
+});
+
+describe("the work one workflow file can cause", () => {
+  const exec = RegExp.prototype.exec;
+  afterEach(() => {
+    RegExp.prototype.exec = exec;
+  });
+
+  /** Fails as soon as a pattern of the check itself is given more text than the gate job may hold. */
+  function boundPatterns() {
+    RegExp.prototype.exec = function (this: RegExp, text: string) {
+      if (String(text).length > 8192) {
+        const caller = new Error()
+          .stack!.split("\n")
+          .find((l) => /\/src\/|node_modules/.test(l) && !l.includes("workflow-check.test"));
+        if (caller?.includes("workflow-check")) {
+          throw new Error(`${this} was given ${String(text).length} characters`);
+        }
+      }
+      return exec.call(this, text);
+    };
+  }
+
+  const step = (run: string) => (_wf: Obj, _job: Obj, steps: Obj[]) =>
+    steps.splice(stepIndex(steps, isInstall), 0, { run });
+  const otherName = (name: string) => stringify({ on: "push", jobs: { x: { name, steps: [] } } });
+  // Each repeats a piece that some pattern would scan from every one of its positions.
+  const gateTexts: Array<[string, (n: number) => (wf: Obj, job: Obj, steps: Obj[]) => void]> = [
+    ["spaces in a run line", (n) => step(`a${" ".repeat(n)}b`)],
+    ["npm installs", (n) => step("npm i ".repeat(n / 6))],
+    ["global npm installs", (n) => step("npm i ".repeat(n / 12) + " -g".repeat(n / 6))],
+    ["npx calls", (n) => step("npx ".repeat(n / 4))],
+    [
+      "spaces in the base commit",
+      (n) => (_wf, job) => (job.env.TRACEROOT_BASE_SHA = `\${{${" ".repeat(n)}x`),
+    ],
+    [
+      "slashes in the base folder",
+      (n) => (_wf, _job, steps) =>
+        (steps[stepIndex(steps, isBaseCheckout)].with.path = `a${"/".repeat(n)}b`),
+    ],
+    [
+      "unclosed expressions in a step name",
+      (n) => (_wf, _job, steps) => (steps[stepIndex(steps, isGate)].name = "${{".repeat(n / 3)),
+    ],
+    [
+      "many small steps",
+      (n) => (_wf, _job, steps) => {
+        for (let i = 0; i < n / 20; i += 1) steps.push({ run: "npx npm i -g traceroot" });
+      },
+    ],
+  ];
+
+  it.each(gateTexts)("is bounded for %s, however long", (_label, mutate) => {
+    // The long one first: a pattern that sees it fails here instead of stalling on the short one.
+    for (const n of [300_000, 6_000]) {
+      const text = edit(mutate(n));
+      boundPatterns();
+      expect(check(text).ok).toBe(false);
+      RegExp.prototype.exec = exec;
+    }
+  });
+
+  it.each([
+    ["adjacent expressions", "${{ matrix.a }}".repeat(20_000) + "!"],
+    ["unclosed expressions", "${{".repeat(100_000)],
+    ["a very long literal", "a".repeat(300_000)],
+  ])("is bounded for another job's name of %s", (_label, name) => {
+    const other = { path: ".github/workflows/other.yml", text: otherName(name) };
+    boundPatterns();
+    expect(check(gateText, [other])).toMatchObject({ ok: true });
   });
 });
