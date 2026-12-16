@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Type } from "@earendil-works/pi-ai";
 import type { Message, ProviderStreamOptions, Tool, ToolCall } from "@earendil-works/pi-ai";
+import { priceReportedCall } from "@traceroot/core";
 import { fetchProviderConfig, resolvePiModel } from "@traceroot/core/model-resolver";
 import { DIGEST_SUMMARY_SYSTEM_MODEL_ID } from "@traceroot/core/llm-providers";
 import { formatWindowRange } from "@traceroot/slack";
@@ -27,6 +28,36 @@ export interface DigestSummaryInput {
 // exceeded we drop WHOLE detectors (never mid-sentence truncation) and
 // disclose the omission to the model.
 export const DIGEST_SUMMARY_MAX_PROMPT_CHARS = 16_000;
+
+/** Catalogue price when the stream total is 0. A positive total is the provider's bill. */
+async function pricedDigestCost(
+  modelId: string,
+  usage:
+    | {
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+        cacheWrite1h?: number;
+        cost?: { total?: number };
+      }
+    | undefined,
+): Promise<number> {
+  const reported = usage?.cost?.total ?? 0;
+  try {
+    return await priceReportedCall(modelId, {
+      input: usage?.input ?? 0,
+      output: usage?.output ?? 0,
+      cacheRead: usage?.cacheRead ?? 0,
+      cacheWrite: usage?.cacheWrite ?? 0,
+      cacheWrite1h: usage?.cacheWrite1h ?? 0,
+      cost: reported,
+    });
+  } catch (err) {
+    console.error(`[DigestSummary] Pricing lookup failed for "${modelId}":`, err);
+    return reported > 0 ? reported : 0;
+  }
+}
 
 const SYSTEM_PROMPT = `You write one short alert summary for an on-call engineer from AI-detector findings on production traces.
 
@@ -289,7 +320,7 @@ export async function generateDigestSummary(
           isByok: Boolean(byokConfig),
           inputTokens: response.usage?.input ?? 0,
           outputTokens: response.usage?.output ?? 0,
-          cost: response.usage?.cost?.total ?? 0,
+          cost: await pricedDigestCost(response.model ?? model.id, response.usage),
         });
       }
       return {
@@ -300,7 +331,7 @@ export async function generateDigestSummary(
           isByok: Boolean(byokConfig),
           inputTokens: response.usage?.input ?? 0,
           outputTokens: response.usage?.output ?? 0,
-          cost: response.usage?.cost?.total ?? 0,
+          cost: await pricedDigestCost(response.model ?? model.id, response.usage),
         },
         ...(emitted ? { trace: emitted } : {}),
       };
