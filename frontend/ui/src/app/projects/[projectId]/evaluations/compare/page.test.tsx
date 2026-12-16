@@ -244,7 +244,7 @@ describe("CompareRunsPage — writes that follow each other before a render", ()
     onChangeAnalysis?.({
       q: "",
       filters: [{ kind: "errors", scorer: null, runId: "any" }],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     });
     onInspect({ caseToken: "id:tc_1", pair: ["a", "b"] });
     expect(now()).toEqual({
@@ -263,7 +263,7 @@ describe("CompareRunsPage — writes that follow each other before a render", ()
     onChangeAnalysis?.({
       q: "",
       filters: [{ kind: "errors", scorer: null, runId: "any" }],
-      sort: { kind: "dataset" },
+      sort: { kind: "baseline" },
     });
     expect(now()).toMatchObject({ case: "id:tc_1", pair: "a,b", f: "errors:any:any" });
   });

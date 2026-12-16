@@ -78,10 +78,15 @@ interface SideValues {
   spanId: string | null;
 }
 
-/** A span's values, fetched under its own trace; a placeholder for a span that never
- *  arrived has none stored. A provided trace (a reconstruction) carries them on the span. */
-function useSpanValues(projectId: string, traceId: string, span: Span | null): SideValues {
-  const spanId = span && !span.pending ? span.span_id : null;
+/** A span's values, fetched under its own trace. A placeholder for a span that never arrived
+ *  has none stored, and neither has a reconstruction, whose spans carry them. */
+function useSpanValues(
+  projectId: string,
+  traceId: string,
+  span: Span | null,
+  reconstructed = false,
+): SideValues {
+  const spanId = span && !span.pending && !reconstructed ? span.span_id : null;
   const { data, isLoading, isError } = useSpanIO(projectId, traceId, spanId);
   // A span's own path-only metadata isn't its stored value: until the fetch returns that,
   // there is none to compare or copy, so the box says it's loading or couldn't load.
@@ -119,8 +124,18 @@ function traceValues(trace: TraceDetail): SideValues {
  *  side the selection doesn't exist on is null. */
 function useDiffSides(projectId: string, trace: TraceDetail, diff: SpanInfoDiff) {
   const { node, baseline } = diff;
-  const baselineSpan = useSpanValues(projectId, baseline?.trace_id ?? "", node?.baseline ?? null);
-  const candidateSpan = useSpanValues(projectId, trace.trace_id, node?.candidate ?? null);
+  const baselineSpan = useSpanValues(
+    projectId,
+    baseline?.trace_id ?? "",
+    node?.baseline ?? null,
+    diff.reconstructed?.baseline,
+  );
+  const candidateSpan = useSpanValues(
+    projectId,
+    trace.trace_id,
+    node?.candidate ?? null,
+    diff.reconstructed?.candidate,
+  );
   if (!node) {
     return { baseline: baseline ? traceValues(baseline) : null, candidate: traceValues(trace) };
   }
