@@ -7,7 +7,8 @@ projection, the parameterized + DEFINER + dedup shape, and that no forbidden
 column is projected.
 
 Migration 012 created both views, and a later migration may replace one of them
-(015 replaces the spans view to add ``error_type``, and 018 to take ``trace_ids``).
+(015 replaces the spans view to add ``error_type``, and 018 to take ``trace_ids``;
+020 replaces both to check the tenant in the query id).
 What is deployed is the last ``CREATE VIEW`` for each view, so that is what is read
 here: a check pinned to 012 would keep passing on a definition no server runs any more.
 
@@ -48,6 +49,21 @@ TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "018_add_trace_ids_to_public_spans_view.s
 # The predicate 018 adds to the spans view: inside the dedup subquery and in both
 # evaluation sub-selects.
 TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
+
+# The migration that replaced both views to check the tenant in the query id.
+TENANT_CHECK_MIGRATION = MIGRATIONS_DIR / "020_check_tenant_in_public_sql_views.sql"
+
+# The scope every project-bound scan in a public view starts with.
+PROJECT_SCOPE = "project_id = {project_id:String}"
+
+# The conjunct 020 appends to every project scope: the view argument must be the tenant
+# in the query id that tenant_query_id() in rest/services/sql/service.py builds.
+TENANT_CHECK = (
+    "{project_id:String} = if("
+    "match(initialQueryID(), '^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),"
+    " substring(initialQueryID(), 1, length(initialQueryID()) - 37),"
+    " NULL)"
+)
 
 # Every contract table paired with the view it rewrites to, for per-view parametrizing.
 VIEWS = sorted(TABLE_VIEW_MAP.items())
@@ -171,14 +187,29 @@ def _predicate(text: str) -> exp.Expression:
     return sqlglot.parse_one(f"SELECT 1 WHERE {text}", read="clickhouse").args["where"].this
 
 
-def _narrow_to_trace_ids(select: exp.Select) -> None:
-    """AND 018's trace_ids predicate onto *select*'s WHERE, in place."""
+def _and_onto(select: exp.Select, predicate: str) -> None:
+    """AND *predicate* onto *select*'s WHERE as its last conjunct, in place."""
     select.set(
         "where",
-        exp.Where(
-            this=exp.And(this=select.args["where"].this, expression=_predicate(TRACE_IDS_PREDICATE))
-        ),
+        exp.Where(this=exp.And(this=select.args["where"].this, expression=_predicate(predicate))),
     )
+
+
+def _narrow_to_trace_ids(select: exp.Select) -> None:
+    """AND 018's trace_ids predicate onto *select*'s WHERE, in place."""
+    _and_onto(select, TRACE_IDS_PREDICATE)
+
+
+def _add_tenant_check(select: exp.Select) -> None:
+    """AND 020's tenant check onto *select*'s WHERE, in place."""
+    _and_onto(select, TENANT_CHECK)
+
+
+def _project_scoped_selects(select: exp.Select) -> list[exp.Select]:
+    """Every SELECT in a view body whose WHERE binds the project argument: the dedup
+    scan and the evaluation sub-selects, today."""
+    scope = _predicate(PROJECT_SCOPE)
+    return [node for node in select.find_all(exp.Select) if scope in _conjuncts(node)]
 
 
 def test_migration_exists(text):
@@ -191,10 +222,13 @@ def test_both_views_created(text):
 
 
 def test_views_are_parameterized_on_project_id(sql):
-    """Six bindings, not two: each view scopes its own rows once, and each of the two
+    """Six scopes, not two: each view scopes its own rows once, and each of the two
     evaluation sub-selects rebinds the scope because a parameterized view cannot see
-    the caller's WHERE clause."""
-    assert sql.count("{project_id:String}") == 6
+    the caller's WHERE clause. Each scope carries the tenant check (020), which names
+    the argument once more, and nothing else does."""
+    assert sql.count(PROJECT_SCOPE) == 6
+    assert sql.count("initialQueryID()") == 6 * 3, "one tenant check per scope"
+    assert sql.count("{project_id:String}") == 6 * 2
     for view in ("spans", "traces"):
         assert re.search(rf"FROM {view}\s+WHERE project_id = \{{project_id:String\}}", sql), (
             f"{view} view must scope its own rows"
@@ -561,6 +595,80 @@ def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it()
         assert TABLE_VIEW_MAP["traces"] not in section
 
 
+def test_tenant_check_migration_adds_the_check_to_every_scope_and_down_restores_it():
+    """020 appends one conjunct to each of the three project scopes in each view, and
+    changes nothing else: spans is 018's view and traces is 012's. Down puts both back,
+    definer clause included."""
+    up, down = _sections(TENANT_CHECK_MIGRATION)
+    previous = {
+        TABLE_VIEW_MAP["spans"]: _sections(TRACE_IDS_MIGRATION)[0],
+        TABLE_VIEW_MAP["traces"]: _sections(MIGRATION)[0],
+    }
+    for view, section in previous.items():
+        replaced = _create_statement(up, view)
+        restored = _create_statement(down, view)
+        assert replaced, f"020 Up must replace {view}"
+        assert restored, f"020 Down must restore {view}, not drop it"
+        for statement in (replaced, restored):
+            assert re.search(
+                r"DEFINER\s*=\s*sql_gateway_writer\s+SQL SECURITY DEFINER", statement
+            ), f"020 must keep sql_gateway_writer as the {view} definer, in Up and in Down"
+
+        original = _view_select(_create_statement(section, view), view)
+        assert _view_select(restored, view) == original, f"020 Down does not restore {view}"
+
+        expected = original.copy()
+        scopes = _project_scoped_selects(expected)
+        assert len(scopes) == 3, f"{view} has a dedup scan and two evaluation sub-selects"
+        for scope in scopes:
+            _add_tenant_check(scope)
+        assert _view_select(replaced, view) == expected, (
+            f"020 Up must be the previous {view} plus the tenant check on every project scope"
+        )
+        assert "initialQueryID()" not in restored
+
+
+def _public_views() -> list[str]:
+    """Every view any migration creates under a ``_public_`` name, so a new public view
+    is checked here the day it is added, whether or not the contract maps it yet."""
+    names = set()
+    for path in MIGRATIONS_DIR.glob("[0-9]*.sql"):
+        names.update(re.findall(rf"{CREATE_VIEW} (\w*_public_\w*)", _sections(path)[0]))
+    return sorted(names)
+
+
+def test_public_views_include_the_contract_views():
+    assert set(TABLE_VIEW_MAP.values()) <= set(_public_views())
+
+
+@pytest.mark.parametrize("view", _public_views())
+def test_every_project_scope_in_a_public_view_carries_the_tenant_check(view):
+    """The backstop against a validator defect lives in the views, so it covers only
+    the scans that carry it: a public view, or one scope inside it, written without
+    the check would answer for any project the SQL names. The scope stays the first
+    conjunct, bare, so the primary key prunes on it, and the check is the last.
+
+    Read off the effective definition, the last migration to create the view. The
+    integration suite asserts the same of the views a migrated server holds."""
+    defined = [
+        statement
+        for path in sorted(MIGRATIONS_DIR.glob("[0-9]*.sql"))
+        if (statement := _create_statement(_sections(path)[0], view))
+    ]
+    select = _view_select(defined[-1], view)
+    scopes = _project_scoped_selects(select)
+    assert scopes, f"{view} binds no project scope"
+    check = _predicate(TENANT_CHECK)
+    for scope in scopes:
+        conjuncts = _conjuncts(scope)
+        assert conjuncts[0] == _predicate(PROJECT_SCOPE), (
+            f"{view} has a scan whose first conjunct is not the bare project scope"
+        )
+        assert conjuncts[-1] == check, f"{view} has a project scope without the tenant check"
+    # Only the scopes name the argument, each once for the scope and once in the check.
+    assert defined[-1].count("{project_id:String}") == 2 * len(scopes)
+
+
 @pytest.mark.parametrize("table,view", VIEWS)
 def test_view_projects_exactly_the_contract_columns(text, table, view):
     """Exact and in contract order. A curated column added to the contract or to the
@@ -651,9 +759,11 @@ def test_view_applies_the_contract_evaluation_exclusion(text, table, view):
     project scope inside each, and the membership shape all have to match the contract.
     The spans view also narrows both halves to the trace IDs a query names (018)."""
     exclusion = _predicate(VIEW_EVALUATION_EXCLUSION)
-    if view == TABLE_VIEW_MAP["spans"]:
-        for half in exclusion.find_all(exp.Select):
+    for half in exclusion.find_all(exp.Select):
+        if view == TABLE_VIEW_MAP["spans"]:
             _narrow_to_trace_ids(half)
+        # The contract states the scope; 020 adds the tenant check after it in the view.
+        _add_tenant_check(half)
     assert exclusion in _conjuncts(_view_select(text, view)), (
         f"{view} does not apply the contract's evaluation exclusion"
     )
