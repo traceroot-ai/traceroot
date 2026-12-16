@@ -44,10 +44,17 @@ export function compareSpansForStableDisplay(a: Span, b: Span): number {
 function parseMetadata(metadata: string | null): Record<string, unknown> {
   if (!metadata) return {};
   try {
-    return JSON.parse(metadata) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(metadata);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 /**
@@ -75,10 +82,10 @@ export function enrichSpansWithPending(spans: Span[]): Span[] {
     // that set explicit user metadata, which the ingest transform merges the
     // paths into rather than replacing.
     const meta = parseMetadata(span.metadata ?? null);
-    const idsPath = meta["traceroot.span.ids_path"] as string[] | undefined;
-    const namePath = meta["traceroot.span.path"] as string[] | undefined;
+    const idsPath = meta["traceroot.span.ids_path"];
+    const namePath = meta["traceroot.span.path"];
 
-    if (!idsPath || !namePath || idsPath.length === 0) continue;
+    if (!isStringArray(idsPath) || idsPath.length === 0 || !isStringArray(namePath)) continue;
     const ancestorNames = namePath.slice(0, -1);
     if (idsPath.length !== ancestorNames.length) continue;
 
@@ -165,7 +172,7 @@ export function getSpanDuration(span: Span): number | null {
   if (!span.span_start_time) return null;
   const start = parseTimestamp(span.span_start_time);
   const end = span.span_end_time ? parseTimestamp(span.span_end_time) : Date.now();
-  return Math.max(0, end - start);
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
 }
 
 /**
@@ -184,18 +191,21 @@ export function getTraceDuration(trace: TraceDetail): number | null {
   if (!allSpans.length) return null;
 
   const now = Date.now();
-  const minStart = Math.min(...allSpans.map((s) => parseTimestamp(s.span_start_time)));
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
   // Pending placeholders never define the trace's extent: their end time is
   // unknown, and treating it as now() would stretch a long-finished trace whose
   // ancestors never arrived (killed process) all the way to the present — the
   // timeline scale would then squash every real span into an invisible sliver.
   // Real spans with no end are genuinely running and still grow against now().
-  const realSpans = allSpans.filter((s) => !s.pending);
-  const maxEnd = Math.max(
-    ...(realSpans.length ? realSpans : allSpans).map((s) =>
-      s.span_end_time ? parseTimestamp(s.span_end_time) : now,
-    ),
-  );
+  for (const span of allSpans) {
+    const start = parseTimestamp(span.span_start_time);
+    if (Number.isFinite(start)) minStart = Math.min(minStart, start);
+    if (span.pending) continue;
+    const end = span.span_end_time ? parseTimestamp(span.span_end_time) : now;
+    if (Number.isFinite(start) && Number.isFinite(end)) maxEnd = Math.max(maxEnd, end);
+  }
+  if (!Number.isFinite(minStart) || !Number.isFinite(maxEnd)) return null;
   const extent = Math.max(0, maxEnd - minStart);
 
   const root = allSpans.find((s) => !s.parent_span_id);
@@ -320,18 +330,20 @@ export function getTraceTokenUsage(trace: TraceDetail): {
   cacheWriteTokens: number;
   reasoningTokens: number;
 } | null {
-  const spansWithTokens = trace.spans.filter((s) => s.total_tokens !== null);
+  const spansWithTokens = trace.spans.filter(
+    (s) => s.total_tokens != null || s.input_tokens != null || s.output_tokens != null,
+  );
   if (spansWithTokens.length === 0) return null;
   // Preserve the unknown-vs-zero distinction: only coerce input/output to a
   // number when at least one span actually reports it, so a total-only trace
   // renders "-" (via formatTokenFlow) instead of a misleading 0.
-  const hasInput = spansWithTokens.some((s) => s.input_tokens !== null);
-  const hasOutput = spansWithTokens.some((s) => s.output_tokens !== null);
+  const hasInput = spansWithTokens.some((s) => s.input_tokens != null);
+  const hasOutput = spansWithTokens.some((s) => s.output_tokens != null);
   const acc = spansWithTokens.reduce(
     (acc, s) => {
       acc.inputTokens += s.input_tokens ?? 0;
       acc.outputTokens += s.output_tokens ?? 0;
-      acc.totalTokens += s.total_tokens ?? 0;
+      acc.totalTokens += s.total_tokens ?? (s.input_tokens ?? 0) + (s.output_tokens ?? 0);
       acc.cacheReadTokens += s.usage_details?.cache_read_tokens ?? 0;
       acc.cacheWriteTokens += s.usage_details?.cache_write_tokens ?? 0;
       acc.reasoningTokens += s.usage_details?.reasoning_tokens ?? 0;

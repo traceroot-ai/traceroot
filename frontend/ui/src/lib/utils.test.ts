@@ -6,12 +6,22 @@ process.env.TZ = "America/Los_Angeles";
 
 import { describe, it, expect } from "vitest";
 
-import { formatCost, formatDuration, parseAsUTC } from "./utils";
+import { formatCost, formatDate, formatDuration, formatRelativeTime, parseAsUTC } from "./utils";
 
 // The intended UTC instant for a "2026-06-04T06:37:30" backend timestamp.
 const UTC_063730 = Date.UTC(2026, 5, 4, 6, 37, 30);
 
 describe("parseAsUTC", () => {
+  it("preserves a compact negative UTC offset", () => {
+    expect(parseAsUTC("2026-06-04T06:37:30-0700").getTime()).toBe(
+      Date.UTC(2026, 5, 4, 13, 37, 30),
+    );
+  });
+
+  it("accepts a lowercase UTC designator", () => {
+    expect(parseAsUTC("2026-06-04T06:37:30z").getTime()).toBe(UTC_063730);
+  });
+
   it("parses a naive timestamp with microseconds as UTC", () => {
     expect(parseAsUTC("2026-06-04T06:37:30.862000").getTime()).toBe(UTC_063730 + 862);
   });
@@ -57,6 +67,13 @@ describe("parseAsUTC", () => {
   it("returns a Date instance unchanged", () => {
     const d = new Date("2026-06-04T06:37:30Z");
     expect(parseAsUTC(d)).toBe(d);
+  });
+});
+
+describe("unavailable trace timestamps", () => {
+  it("uses the missing value placeholder for an invalid date", () => {
+    expect(formatDate("unavailable")).toBe("-");
+    expect(formatRelativeTime(new Date(NaN))).toBe("-");
   });
 });
 
