@@ -3,7 +3,7 @@
 import * as React from "react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { DiffBox, DiffChoice } from "@/features/traces/components/DiffBox";
-import { ValueDiff, type DiffSide } from "@/features/traces/components/ValueDiff";
+import { LongValueDiff, type DiffSide } from "@/features/traces/components/ValueDiff";
 import { canonicalInputKey } from "@/lib/eval/json-value";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow } from "../../types";
@@ -221,7 +221,9 @@ export function CaseDetail({
           />
         }
       >
-        <ValueDiff
+        <LongValueDiff
+          // Another case or pair starts from its preview again.
+          key={`${row.key}:${baselineId}:${candidateId}`}
           before={mode === "vs_expected" ? expectedSide : outputSide(baseline)}
           after={outputSide(candidate)}
         />

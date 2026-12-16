@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatCost,
+  formatMetricChange,
   formatMetricDelta,
   formatMetricValue,
   formatMs,
@@ -66,6 +67,14 @@ describe("formatMetricDelta", () => {
     expect(formatMetricDelta(0, PROPORTION)).toBe("0.0 pp");
     expect(formatMetricDelta(-0.0001, PROPORTION)).toBe("0.0 pp");
     expect(formatMetricDelta(0.001, NUMBER)).toBe("0");
+  });
+});
+
+describe("formatMetricChange", () => {
+  it("reads a change too small for the column's unit as less than its smallest", () => {
+    expect(formatMetricChange(0.0002, PROPORTION)).toBe("+<0.1 pp");
+    expect(formatMetricChange(-0.001, NUMBER)).toBe("−<0.01");
+    expect(formatMetricChange(0.036, PROPORTION)).toBe("+3.6 pp");
   });
 });
 

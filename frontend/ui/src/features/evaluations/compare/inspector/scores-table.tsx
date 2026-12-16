@@ -14,7 +14,7 @@ import {
   scoreRowsOf,
   scorerCellState,
 } from "../cell-state";
-import { formatMetricDelta } from "../metric-format";
+import { formatMetricChange } from "../metric-format";
 import type { ScorerColumn } from "../model";
 import { formatScore, MismatchMarker } from "../score-cell";
 
@@ -53,21 +53,19 @@ function ScoreChange({
     return <MismatchMarker reason={cell.reason} />;
   }
   if (!isCompared(cell)) return <span className="text-muted-foreground">—</span>;
-  // A categorical scorer's values are labels: they changed or they didn't. Read as the pair
+  // Whether it changed is the comparison's to say, as the summary's counts and the filters
+  // read it, so a change too small for the column's unit still reads as one ("+<0.1 pp").
+  if (cell?.classification === "unchanged") {
+    return <span className="text-muted-foreground">No change</span>;
+  }
+  // A categorical scorer's values are labels: they changed, by no amount. Read as the pair
   // compared them, as the table and its summary do.
   const { categorical, direction } = cellPolicy(cell, column);
   const delta = categorical ? null : cellDelta(cell);
-  const text = delta === null ? "" : formatMetricDelta(delta, column.format);
-  // A change that rounds to nothing in the column's unit has no sign, and `Delta` draws
-  // nothing for it: it reads as no change, as its two values do.
-  if (delta === null || !/^[+−]/.test(text)) {
-    return (
-      <span className="text-muted-foreground">
-        {cell?.classification === "changed" ? "Changed" : "No change"}
-      </span>
-    );
-  }
-  return <Delta value={delta} text={text} direction={direction} />;
+  if (!delta) return <span className="text-muted-foreground">Changed</span>;
+  return (
+    <Delta value={delta} text={formatMetricChange(delta, column.format)} direction={direction} />
+  );
 }
 
 // The table fills a box like the ones above it, its text on their inner edge rather than

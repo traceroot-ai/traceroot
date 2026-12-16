@@ -550,4 +550,20 @@ describe("Comparison case — usage", () => {
       .map((label) => label.parentElement?.textContent);
     expect(taskCosts).toEqual(["Task cost$0.0100", "Task cost$0.0200"]);
   });
+
+  it.each([
+    ["can't be found", () => traces.notFound],
+    ["is outside the retention window", retentionError],
+    ["failed to load", () => new ApiError(500, "Internal error")],
+  ])("reads — in the breakdown when the trace %s, as its chip does", async (_why, error) => {
+    traces.errors.set("trace-c2", error());
+    open("refund");
+    fireEvent.click(await within(inspector()).findByRole("button", { name: "Usage breakdown" }));
+    const usage = within(inspector()).getByRole("region", { name: "Usage breakdown" });
+    expect(within(usage).queryByText("Loading")).toBeNull();
+    const tokens = within(usage)
+      .getAllByText("Tokens")
+      .map((label) => label.parentElement?.textContent);
+    expect(tokens).toContain("Tokens—");
+  });
 });

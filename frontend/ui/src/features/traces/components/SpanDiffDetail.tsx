@@ -1,10 +1,9 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { EyeOff } from "lucide-react";
 import { SpanStatus } from "@traceroot/core";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
-import { Button } from "@/components/ui/button";
 import { normalizeForDiff } from "@/lib/eval/line-diff";
 import { describeMatchReason } from "@/lib/eval/span-match";
 import {
@@ -21,7 +20,7 @@ import { beforeAfter, moveClass, traceFigures, UNION_STATE_CLASS } from "../util
 import { isPathOnlyMetadata, splitInternalMetadata } from "../utils/metadata";
 import { DiffBox } from "./DiffBox";
 import { TraceIOSection } from "./TraceIOValue";
-import { ValueDiff, type DiffSide } from "./ValueDiff";
+import { LongValueDiff, type DiffSide } from "./ValueDiff";
 
 /** How one side of a diff is named: "Baseline · #1", with its run's dot. */
 export interface DiffSideLabel {
@@ -55,10 +54,6 @@ const DEFAULT_SIDES = {
   baseline: { label: "Baseline" },
   candidate: { label: "This run" },
 } satisfies SpanInfoDiff["sides"];
-
-// A prompt or tool result can run to megabytes; a box shows this much of each value until
-// asked for the rest.
-const IO_PREVIEW_CHARS = 20_000;
 
 type Field = "input" | "output" | "metadata";
 const FIELDS: { field: Field; title: string }[] = [
@@ -361,12 +356,10 @@ function DiffField({
   after: SideValues;
   sides: NonNullable<SpanInfoDiff["sides"]>;
 }) {
-  const [full, setFull] = useState(false);
   const rawBefore = before.values[field];
   const rawAfter = after.values[field];
   const textBefore = useMemo(() => rawBefore && normalizeForDiff(rawBefore), [rawBefore]);
   const textAfter = useMemo(() => rawAfter && normalizeForDiff(rawAfter), [rawAfter]);
-  const long = [textBefore, textAfter].some((t) => (t?.length ?? 0) > IO_PREVIEW_CHARS);
   const side = (label: DiffSideLabel, values: SideValues, text: string | null): DiffSide => ({
     ...label,
     text,
@@ -374,32 +367,11 @@ function DiffField({
   });
   return (
     <DiffBox title={title}>
-      <div className="space-y-2">
-        {long && (
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <span>
-              {full
-                ? "Showing each value in full."
-                : `Showing the first ${IO_PREVIEW_CHARS.toLocaleString("en-US")} characters of each value.`}
-            </span>
-            {/* One button for both states, so focus stays on it when it toggles. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[12px]"
-              onClick={() => setFull((v) => !v)}
-            >
-              {full ? "Show less" : "Show full"}
-            </Button>
-          </div>
-        )}
-        <ValueDiff
-          before={side(sides.baseline, before, textBefore)}
-          after={side(sides.candidate, after, textAfter)}
-          valueName={field}
-          previewChars={full ? undefined : IO_PREVIEW_CHARS}
-        />
-      </div>
+      <LongValueDiff
+        before={side(sides.baseline, before, textBefore)}
+        after={side(sides.candidate, after, textAfter)}
+        valueName={field}
+      />
     </DiffBox>
   );
 }
