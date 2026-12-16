@@ -235,11 +235,18 @@ describe("result → dataset: idempotency", () => {
     const lookup = vi.spyOn(fakePrisma.testCase, "findMany");
     try {
       expect(await duplicate("second")).toEqual({ ...second, replayed: true });
-      expect(lookup).toHaveBeenCalledWith(
-        expect.objectContaining({
-          select: expect.objectContaining({ datasetVersionId: true, testCaseId: true }),
-        }),
-      );
+      expect(lookup).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          datasetId: "ds1",
+          projectId: PROJECT_ID,
+          sourceResultId: "res1",
+          version: {
+            datasetId: "ds1",
+            versionNumber: { in: [first.version_number, second.version_number] },
+          },
+        },
+        select: { datasetVersionId: true, testCaseId: true },
+      });
     } finally {
       lookup.mockRestore();
     }
