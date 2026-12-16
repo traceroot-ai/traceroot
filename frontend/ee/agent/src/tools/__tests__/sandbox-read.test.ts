@@ -83,6 +83,14 @@ describe("sandbox read output", () => {
     expect(existsSync(join(directory, "injected"))).toBe(false);
   });
 
+  it.each(["one", "one\n", "one\ntwo", "one\ntwo\n", "界"])(
+    "preserves file content and its final newline: %j",
+    async (content) => {
+      writeFileSync(file, content);
+      expect(await read()).toBe(content);
+    },
+  );
+
   it("reports a read failure after the line count instead of a successful empty read", async () => {
     writeFileSync(file, "before deletion\n");
     execute.mockImplementationOnce(async (command: string) => {

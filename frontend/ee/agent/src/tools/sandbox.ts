@@ -173,7 +173,7 @@ export function createReadTool(executor: Executor): AgentTool<any> {
         startLine + Math.min(limit ?? DEFAULT_MAX_LINES, DEFAULT_MAX_LINES),
       );
       const script =
-        `sed -n '${startLine},${endLine}p;${endLine}q' ${shellEscape(path)} | head -c ${DEFAULT_MAX_BYTES + 1}\n` +
+        `head -n ${endLine} < ${shellEscape(path)} | tail -n +${startLine} | head -c ${DEFAULT_MAX_BYTES + 1}\n` +
         // head may close its pipe intentionally; retain genuine read failures.
         `statuses=("\${PIPESTATUS[@]}")\n` +
         `for status in "\${statuses[@]}"; do\n` +
