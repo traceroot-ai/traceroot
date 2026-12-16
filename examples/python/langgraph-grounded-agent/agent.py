@@ -129,7 +129,7 @@ def verify_numbers_against_records(
 
     segments = [
         s.strip()
-        for s in re.split(r"[.!?\n;]+|\b(?:while|whereas|vs\.?|versus|compared to)\b", draft)
+        for s in re.split(r"(?<!\d)\.(?!\d)|(?<=\d)\.(?!\d)|[!?\n;]+|\b(?:while|whereas|vs\.?|versus|compared to)\b", draft)
         if s.strip()
     ]
     ungrounded: list[float] = []
@@ -266,3 +266,5 @@ def run_grounded_agent(query: str) -> dict[str, Any]:
         "retries": result["retry_count"],
         "entities": result["entities"],
     }
+
+
