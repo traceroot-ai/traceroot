@@ -96,7 +96,8 @@ export function beforeAfter(pair: MetricPair, format: (n: number) => string): st
 /** Where a span's bar sits on the timeline, from the start of its own trace. */
 export interface DiffBar {
   offsetMs: number;
-  durationMs: number;
+  /** Null for a placeholder: its span never arrived, so how long it ran is unknown. */
+  durationMs: number | null;
   inProgress: boolean;
 }
 
@@ -116,7 +117,7 @@ export function unionBars(
   const barOf = (span: Span | null, start: number): DiffBar | null =>
     span && {
       offsetMs: parseTimestamp(span.span_start_time) - start,
-      durationMs: getSpanDuration(span) ?? 0,
+      durationMs: getSpanDuration(span),
       // A placeholder has no end because it never arrived, not because it is running.
       inProgress: span.span_end_time === null && !span.pending,
     };
