@@ -19,6 +19,14 @@ vi.mock("@traceroot/core", () => ({
   EMAIL_FONT_STACK: "sans-serif",
   emailLogoImg: (height: number) => `<img src="https://example.com/logo.png" height="${height}">`,
   EMAIL_PIXEL_WORDMARK_URL: "https://example.com/pixel.png",
+  EMAIL_BUTTON: { background: "#14B8B0", label: "#FFFBF5" },
+  EMAIL_HEADER_HEAD: "",
+  emailHeaderLines: {
+    welcome: (variant: string) => ({ line1: "HELLO", line2: `HEADER ${variant.toUpperCase()}` }),
+    selfHostedWelcome: () => ({ line1: "SELF-HOSTED", line2: "HEADER SELF-HOSTED" }),
+  },
+  renderEmailHeaderRow: (h: { line1: string; line2: string }) =>
+    `<tr><td>${h.line1} / ${h.line2}</td></tr>`,
 }));
 
 const deployment = vi.hoisted(() => ({ cloud: false, mode: "off" }));
@@ -96,7 +104,8 @@ describe("on the cloud service", () => {
     expect(email.subject).toBe("A trace you can explore");
     expect(email.text).toContain(
       "Open the demo project: https://app.example.com/projects/demo/traces",
-    );
+    ); // The header names the version it heads.
+    expect(email.html).toContain("HELLO / HEADER EXPLORING");
   });
 
   it.each([

@@ -1,4 +1,4 @@
-import type { NextResponse } from "next/server";
+import type { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { isPlainObject } from "@/lib/is-plain-object";
 import {
@@ -6,6 +6,7 @@ import {
   requireAuth,
   requireProjectAccess,
   type AuthenticatedUser,
+  type WorkspaceMembership,
   type Role,
 } from "@/lib/auth-helpers";
 
@@ -21,7 +22,7 @@ export async function requireProjectAuth<P extends { projectId: string }>(
   params: Promise<P>,
   minRole?: Role,
 ): Promise<
-  | { user: AuthenticatedUser; params: P; error?: never }
+  | { user: AuthenticatedUser; params: P; membership: WorkspaceMembership; error?: never }
   | { user?: never; params?: never; error: NextResponse }
 > {
   const authResult = await requireAuth();
@@ -29,7 +30,21 @@ export async function requireProjectAuth<P extends { projectId: string }>(
   const resolved = await params;
   const accessResult = await requireProjectAccess(authResult.user.id, resolved.projectId, minRole);
   if (accessResult.error) return { error: accessResult.error };
-  return { user: authResult.user, params: resolved };
+  return { user: authResult.user, params: resolved, membership: accessResult.membership };
+}
+
+/** The highest `page` a list read accepts, so `page * limit` stays a small, safe offset. */
+export const MAX_PAGE = 10_000;
+
+/** `page` (0-based, at most `MAX_PAGE`) and `limit` (1-200, default 50) from the query string. */
+export function readPaging(req: NextRequest) {
+  const { searchParams } = req.nextUrl;
+  const rawLimit = parseInt(searchParams.get("limit") ?? "50", 10);
+  const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
+  return {
+    limit: isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200),
+    page: isNaN(rawPage) ? 0 : Math.min(Math.max(rawPage, 0), MAX_PAGE),
+  };
 }
 
 /**

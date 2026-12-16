@@ -271,6 +271,10 @@ class ClickHouseClient:
                 "environment",
                 "is_evaluation",
             ],
+            # usage_log_mv (migration 019) copies each span's ids into the usage log. If
+            # that view ever fails, ClickHouse logs a warning and the span still lands:
+            # a lost log row is caught by the ledger's checks, a failed insert is lost ingest.
+            settings={"materialized_views_ignore_errors": 1},
         )
 
     def query(
@@ -313,6 +317,17 @@ class ClickHouseClient:
         # lower the configured cap rather than pass a per-query override.
         merged = {**(settings or {}), **self._default_settings}
         return self._client.query(query, parameters=parameters, settings=merged or None)
+
+    def command(self, sql: str, parameters: dict[str, Any] | None = None) -> None:
+        """Run a statement that returns no rows, such as ``ALTER TABLE ... DELETE``.
+
+        Args:
+            sql (str): SQL text, optionally with ``{name:Type}`` server-side
+                parameter bindings.
+            parameters (dict[str, Any] | None): Values for the server-side
+                bindings.
+        """
+        self._client.command(sql, parameters=parameters)
 
     def close(self) -> None:
         """Close the client connection."""
