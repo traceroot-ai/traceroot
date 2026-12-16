@@ -381,6 +381,28 @@ class TestInsertSpansBatch:
         assert rows[1][source_idx] == "user"
         assert all(len(row) == len(columns) for row in rows)
 
+    def test_a_failing_usage_log_view_cannot_fail_the_insert(self):
+        """usage_log_mv runs inside every spans insert; if it breaks, the span must still land."""
+        mock_internal = MagicMock()
+        client = ClickHouseClient(mock_internal)
+
+        client.insert_spans_batch(
+            [
+                {
+                    "span_id": "span-1",
+                    "trace_id": "trace-1",
+                    "project_id": "proj-1",
+                    "span_start_time": datetime(2024, 1, 15, 12, 0, 0),
+                    "name": "span",
+                    "span_kind": "SPAN",
+                }
+            ]
+        )
+
+        assert mock_internal.insert.call_args[1]["settings"] == {
+            "materialized_views_ignore_errors": 1
+        }
+
 
 class TestDerivedColumnsAreNotInserted:
     """The queryable metadata map is derived in ClickHouse, so the writer never sends it.
