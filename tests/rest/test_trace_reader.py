@@ -5,7 +5,7 @@ Pure logic — get_model_price is patched, so no DB/ClickHouse is needed.
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -475,7 +475,7 @@ class TestGetTraceSkeleton:
         "ch_update_time",
         [
             datetime(1970, 1, 1),
-            datetime(1970, 1, 1, tzinfo=timezone.utc),
+            datetime(1970, 1, 1, tzinfo=UTC),
         ],
     )
     def test_spans_query_is_unbounded_for_placeholder_trace(self, ch_update_time):
@@ -541,7 +541,7 @@ class TestGetTraceSkeleton:
                             None,  # input
                             None,  # output
                             None,  # metadata
-                            datetime(2024, 1, 1, 13, 31, tzinfo=timezone.utc),
+                            datetime(2024, 1, 1, 13, 31, tzinfo=UTC),
                         )
                     ]
                 )
