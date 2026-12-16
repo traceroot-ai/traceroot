@@ -1056,7 +1056,8 @@ def transform_otel_to_clickhouse(
                             # (python + ts) spells the same bucket with
                             # Anthropic's "cache_creation" word:
                             "llm.token_count.prompt_details.cache_creation",
-                            # OTel GenAI semantic conventions spelling:
+                            # OTel GenAI semantic conventions: the current name, then
+                            # the name it was renamed from, still sent by older senders.
                             "gen_ai.usage.cache_write.input_tokens",
                             "gen_ai.usage.cache_creation.input_tokens",
                             "gen_ai.usage.cache_creation_input_tokens",

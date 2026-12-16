@@ -172,16 +172,34 @@ def test_no_metadata_when_no_extra_attributes():
     assert "metadata" not in spans[0]
 
 
-def test_cache_and_reasoning_tokens_persisted_in_usage_details():
+@pytest.mark.parametrize(
+    ("cache_read_key", "cache_write_key", "reasoning_key"),
+    [
+        (
+            "gen_ai.usage.cache_read_input_tokens",
+            "gen_ai.usage.cache_creation_input_tokens",
+            "gen_ai.usage.reasoning_tokens",
+        ),
+        # OTel GenAI semantic conventions names.
+        (
+            "gen_ai.usage.cache_read.input_tokens",
+            "gen_ai.usage.cache_write.input_tokens",
+            "gen_ai.usage.reasoning.output_tokens",
+        ),
+    ],
+)
+def test_cache_and_reasoning_tokens_persisted_in_usage_details(
+    cache_read_key, cache_write_key, reasoning_key
+):
     """Cache + reasoning token counts land in the usage_details map, not metadata."""
     payload = _otel_payload(
         [
             _attr("llm.model_name", "claude-3-5-sonnet-20241022"),
             _attr("gen_ai.usage.input_tokens", 1000),
             _attr("gen_ai.usage.output_tokens", 200),
-            _attr("gen_ai.usage.cache_read_input_tokens", 800),
-            _attr("gen_ai.usage.cache_creation_input_tokens", 50),
-            _attr("gen_ai.usage.reasoning_tokens", 120),
+            _attr(cache_read_key, 800),
+            _attr(cache_write_key, 50),
+            _attr(reasoning_key, 120),
         ]
     )
 
@@ -198,30 +216,7 @@ def test_cache_and_reasoning_tokens_persisted_in_usage_details():
     assert span["usage_details"]["reasoning_tokens"] == 120
     # The breakdown must NOT be duplicated into metadata.
     meta = json.loads(span["metadata"]) if span.get("metadata") else {}
-    assert "gen_ai.usage.details.cache_read_tokens" not in meta
-    assert "gen_ai.usage.details.cache_write_tokens" not in meta
-
-
-def test_otel_genai_cache_write_and_reasoning_keys_persisted():
-    """The OTel GenAI semantic convention spellings populate usage_details."""
-    payload = _otel_payload(
-        [
-            _attr("gen_ai.request.model", "claude-3-5-sonnet-20241022"),
-            _attr("gen_ai.usage.input_tokens", 1000),
-            _attr("gen_ai.usage.output_tokens", 200),
-            _attr("gen_ai.usage.cache_read.input_tokens", 400),
-            _attr("gen_ai.usage.cache_write.input_tokens", 300),
-            _attr("gen_ai.usage.reasoning.output_tokens", 70),
-        ]
-    )
-
-    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
-
-    assert spans[0]["input_tokens"] == 1000
-    assert spans[0]["output_tokens"] == 200
-    assert spans[0]["usage_details"]["cache_read_tokens"] == 400
-    assert spans[0]["usage_details"]["cache_write_tokens"] == 300
-    assert spans[0]["usage_details"]["reasoning_tokens"] == 70
+    assert not {cache_read_key, cache_write_key, reasoning_key} & meta.keys()
 
 
 def test_openinference_reasoning_key_persisted():
