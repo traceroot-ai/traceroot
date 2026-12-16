@@ -109,8 +109,8 @@ describe("renderEmailCard", () => {
   it("stays readable when a mail client darkens it", () => {
     const html = renderEmailCard(params);
 
-    // Clients that honor it keep the card light.
-    expect(html).toContain('<meta name="color-scheme" content="light only">');
+    // Gmail on iPhone respects light-only metadata on the original but strips it in quotes.
+    expect(html).not.toMatch(/<meta[^>]+(?:supported-)?color-schemes?[^>]+light only/i);
     // No separate image or fixed-width graphic to split off in a quote.
     expect(html).not.toContain("email_header_art");
     // The teal border becomes an outline on a dark card.

@@ -264,7 +264,10 @@ async function capture(
     text.includes(fact) && html.replace(/<[^>]*>/g, "").includes(fact),
     id + " missing " + fact,
   );
-  if (!baseline) assert.doesNotMatch(html, /header:start|header:end/);
+  if (!baseline) {
+    assert.doesNotMatch(html, /header:start|header:end/);
+    assert.doesNotMatch(html, /<meta[^>]+(?:supported-)?color-schemes?[^>]+light only/i);
+  }
   checkLinks(html, text, target);
   assert.doesNotMatch(html, /<!--traceroot:|\bundefined\b/);
   if (expectImage) {

@@ -25,16 +25,24 @@ const colors = {
 
 // Recolor CSS and bgcolor attributes, without touching links, body text or images.
 function dark(html) {
-  return html.replace(/\b(?:style|bgcolor)="[^"]*"/gi, (attribute) =>
-    attribute.replace(
+  return html.replace(/\b(?:style|bgcolor)="[^"]*"/gi, (attribute, offset) => {
+    // Preserve Resend's default blue only on links containing one image.
+    // The image has its own fallback text color, checked below like any other text.
+    if (
+      attribute === 'style="color:#067df7;text-decoration-line:none"' &&
+      html.startsWith("<a ", html.lastIndexOf("<", offset)) &&
+      /^[^>]*>\s*<img\b[^>]*>\s*<\/a>/i.test(html.slice(offset + attribute.length))
+    )
+      return attribute;
+    return attribute.replace(
       /(?:(?<![-\w])(color\s*:\s*))?#([a-f\d]{6}|[a-f\d]{3})\b/gi,
       (_, text, hex) => {
         const key = (hex.length === 3 ? hex.replace(/./g, "$&$&") : hex).toUpperCase();
         assert.ok(colors[key], "Add a dark-mode fixture for #" + key);
         return (text ?? "") + "#" + colors[key][text ? 1 : 0];
       },
-    ),
-  );
+    );
+  });
 }
 
 function measure() {
