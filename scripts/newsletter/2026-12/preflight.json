@@ -1,0 +1,96 @@
+{
+  "subject": "traceroot in December: Dec 13 hackathon in SF, plus Loops and MCP",
+  "preview": "The winning team gets office hours with a YC General Partner. Also new: a loop that reviews your production traces on a schedule, and an MCP server for your assistant.",
+  "greeting": "Hi {{{FIRST_NAME|there}}},",
+  "postal": "989 Market St, San Francisco, CA 94103",
+  "button_colors": ["#0b1015", "#14b8b0"],
+  "buttons": [
+    ["Set up your first loop", "https://app.traceroot.ai"],
+    ["Apply through YC", "https://events.ycombinator.com/PersonalAgentsHackathon"]
+  ],
+  "links": [
+    ["Read the blog →", "https://traceroot.ai/blog/agentic-observability-loops-background-agent"],
+    ["Apply through YC →", "https://events.ycombinator.com/PersonalAgentsHackathon"],
+    ["traceroot v1.3.13", "https://github.com/traceroot-ai/traceroot/releases/tag/v1.3.13"],
+    ["Signals", "https://traceroot.ai/docs/signals/introduction"],
+    ["Read the blog →", "https://traceroot.ai/blog/agentic-observability-loops-background-agent"],
+    ["Loops blog post", "https://traceroot.ai/blog/agentic-observability-loops-background-agent"],
+    ["v1.3.13 release notes", "https://github.com/traceroot-ai/traceroot/releases/tag/v1.3.13"],
+    ["Signals docs", "https://traceroot.ai/docs/signals/introduction"],
+    ["traceroot v1.3.14", "https://github.com/traceroot-ai/traceroot/releases/tag/v1.3.14"],
+    ["Connect your assistant →", "https://traceroot.ai/docs/mcp/get-started"],
+    ["Notte", "https://www.notte.cc/"],
+    ["smol machines", "https://smolmachines.com/"],
+    ["YC's event page", "https://events.ycombinator.com/PersonalAgentsHackathon"],
+    ["Luma", "https://luma.com/dfwf?utm_source=newsletter&utm_medium=email&utm_campaign=2026-12-personal-agents-hackathon&utm_content=loops-newsletter"],
+    ["Personal Agent Bench", "https://github.com/traceroot-ai/personal-agent-bench"],
+    ["Discord", "https://discord.gg/TM2m3CtKuC"],
+    ["Docs", "https://traceroot.ai/docs"],
+    ["Blog", "https://traceroot.ai/blog"],
+    ["989 Market St, San Francisco, CA 94103", "https://www.google.com/maps/search/?api=1&query=989+Market+St+San+Francisco+CA+94103"],
+    ["Unsubscribe from product emails", "{{{RESEND_UNSUBSCRIBE_URL}}}"]
+  ],
+  "images": [
+    {
+      "alt": "traceroot: December Update. Log in",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/ea558151-96bd-45b2-93d1-c6233cc4883d",
+      "size": [1120, 336], "display": [560, 168],
+      "href": "https://app.traceroot.ai",
+      "file": "header-december.png"
+    },
+    {
+      "alt": "Signals list with the recurring problems one loop recorded and the traces each one affects",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/81cba044-c202-4189-9280-c0812ee985d2",
+      "size": [992, 242], "display": [496, 121]
+    },
+    {
+      "alt": "Signal recorded by a loop, with its summary, count and example traces",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/312a172c-da76-4dc6-b3f0-470c8db05c9e",
+      "size": [992, 791], "display": [496, 396]
+    },
+    {
+      "alt": "Run summary that mentions a Signal the team dismissed as expected behaviour",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/fb8b0d34-e023-4725-9528-0edae32b1a59",
+      "size": [992, 703], "display": [496, 352]
+    },
+    {
+      "alt": "Runs list with duration, cost, summary and status for each run",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/c1ca3d5a-78b1-4e58-913e-8914d0e840f9",
+      "size": [992, 175], "display": [496, 88]
+    },
+    {
+      "alt": "traceroot",
+      "src": "https://raw.githubusercontent.com/traceroot-ai/traceroot/b5ba62b900f511ceece96980ad7adc5abf428674/frontend/ui/public/images/traceroot_wordmark_email.png",
+      "size": [572, 144], "display": [111, 28],
+      "href": "https://traceroot.ai"
+    },
+    {
+      "alt": "GitHub",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/9cbf9380-3b8a-4785-8ff2-04ebffadf5b5",
+      "size": [112, 112], "display": [28, 28],
+      "href": "https://github.com/traceroot-ai/traceroot",
+      "file": "icon-github.png"
+    },
+    {
+      "alt": "Discord",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/13ddff79-cb92-44cc-961d-66fdb09bf7ae",
+      "size": [112, 112], "display": [28, 28],
+      "href": "https://discord.gg/TM2m3CtKuC",
+      "file": "icon-discord.png"
+    },
+    {
+      "alt": "LinkedIn",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/c6731425-9140-4400-a855-866d1ac2184e",
+      "size": [112, 112], "display": [28, 28],
+      "href": "https://www.linkedin.com/company/traceroot-ai",
+      "file": "icon-linkedin.png"
+    },
+    {
+      "alt": "X",
+      "src": "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ/53934df7-479c-4b35-9ef8-c9876267f145",
+      "size": [112, 112], "display": [28, 28],
+      "href": "https://x.com/TracerootAI",
+      "file": "icon-x.png"
+    }
+  ]
+}

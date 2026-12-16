@@ -1,8 +1,7 @@
 """Build the newsletter email (HTML + plain text) from newsletter.md.
 
-Layout follows the product emails in the traceroot repo (email-header.ts,
-founder-email.ts): ink header with two live lines, white card 560px wide,
-teal buttons, founder sign-off, opt-out line.
+The Broadcast uses one linked header image, a white 560px card, teal buttons,
+a founder sign-off and an opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
   mode "cid"   -> images as cid:<file name without .png> (test send with inline attachments)

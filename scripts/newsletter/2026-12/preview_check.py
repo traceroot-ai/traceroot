@@ -1,7 +1,7 @@
 """Render newsletter.html the way phones and dark mode show it, before any test send.
 
 Usage: python3 preview_check.py            (after build_email.py url)
-Writes preview/<name>.png for: desktop, mobile (390px), and each of those with
+Writes preview/<name>.png for desktop (680px), mobile (390px), compact (320px), each with
 a dark-mode simulation. Gmail on iOS recolours live text and backgrounds in dark
 mode and leaves images alone. The simulation maps Lab lightness with the curves
 measured on an iPhone on 2026-12-09 (test send of this email): backgrounds go
@@ -130,7 +130,7 @@ def shot(html_path, name, width):
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     src = sys.argv[1] if len(sys.argv) > 1 else "newsletter.html"  # e.g. newsletter-b.html
-    tag = os.path.splitext(src)[0].replace("newsletter", "").strip("-")
+    tag = Path(src).stem.replace("newsletter", "").strip("-")
     tag = tag + "-" if tag else ""
     doc = Path(HERE, src).read_text(encoding="utf-8")
     # The previews live in preview/; images built in "local" mode sit next to this script.
@@ -139,5 +139,5 @@ if __name__ == "__main__":
     for label, body in (("light", doc), ("dark", dark)):
         path = os.path.join(OUT, f"_{tag}{label}.html")
         Path(path).write_text(body, encoding="utf-8")
-        for dev, w in (("desktop", 700), ("mobile", 390)):
+        for dev, w in (("desktop", 680), ("mobile", 390), ("compact", 320)):
             print(shot(path, f"{tag}{dev}-{label}", w))
