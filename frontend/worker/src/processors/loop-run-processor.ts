@@ -164,7 +164,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
         resolved = model;
         const result = await callAgent({
           runId: run.id,
-          sessionId: run.sessionId,
+          attempts: run.attempts,
           projectId: project.id,
           workspaceId: project.workspaceId,
           metered: loopRunPolicy(run.trigger).metered,
@@ -172,6 +172,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
           resolved,
           timeoutMs,
         });
+        if (!result) return; // The scheduler reclaimed this attempt before dispatch.
         ranOn = result.modelUsed;
         finish = outcomeOf(result, timeoutMs);
         if (finish.status === "quiet") findings = result.findings;
@@ -231,14 +232,14 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
 
 async function callAgent(params: {
   runId: string;
-  sessionId: string | null;
+  attempts: number;
   projectId: string;
   workspaceId: string;
   metered: boolean;
   title: string;
   resolved: ResolvedModel | null;
   timeoutMs: number;
-}): Promise<LoopAgentResult> {
+}): Promise<LoopAgentResult | null> {
   const headers = {
     "Content-Type": "application/json",
     // a system call, not a user's: the session's userId is stored as null
@@ -246,7 +247,13 @@ async function callAgent(params: {
   };
   // A reclaimed run's retry goes on in its first try's session: the plan and
   // the daily cap count a run by its session, so one run must keep one.
-  const sessionId = params.sessionId ?? (await createSession(params, headers));
+  const owned = await prisma.loopRun.findFirst({
+    where: { id: params.runId, status: "running", attempts: params.attempts },
+    select: { sessionId: true },
+  });
+  if (!owned) return null;
+  const sessionId = owned.sessionId ?? (await createSession(params, headers));
+  if (sessionId === null) return null;
 
   const res = await fetch(
     `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/loop-runs/${params.runId}`,
@@ -279,9 +286,9 @@ async function callAgent(params: {
 }
 
 async function createSession(
-  params: { runId: string; projectId: string; metered: boolean; title: string },
+  params: { runId: string; attempts: number; projectId: string; metered: boolean; title: string },
   headers: Record<string, string>,
-): Promise<string> {
+): Promise<string | null> {
   // Created first, as runRcaSession does, so the run links to its chat even
   // when the run itself fails.
   let sessionRes: Response;
@@ -302,11 +309,19 @@ async function createSession(
   }
   const session = (await sessionRes.json()) as { id: string };
   // Metered or not before the agent writes to it.
-  await prisma.$transaction([
-    prisma.loopRun.update({ where: { id: params.runId }, data: { sessionId: session.id } }),
-    prisma.aISession.update({ where: { id: session.id }, data: { metered: params.metered } }),
-  ]);
-  return session.id;
+  return prisma.$transaction(async (tx) => {
+    const linked = await tx.loopRun.updateMany({
+      where: { id: params.runId, status: "running", attempts: params.attempts, sessionId: null },
+      data: { sessionId: session.id },
+    });
+    if (linked.count === 0) {
+      // Reclaimed while the session service was responding. This fresh session never ran.
+      await tx.aISession.delete({ where: { id: session.id } });
+      return null;
+    }
+    await tx.aISession.update({ where: { id: session.id }, data: { metered: params.metered } });
+    return session.id;
+  });
 }
 
 export function startLoopRunWorker(): Worker<LoopRunJob> {
