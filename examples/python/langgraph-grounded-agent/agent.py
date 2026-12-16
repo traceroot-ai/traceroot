@@ -101,15 +101,7 @@ def extract_numbers(text: str) -> list[float]:
 
 def segment_entities(segment: str, retrieved: dict[str, dict[str, Any]]) -> list[str]:
     """Identify which retrieved companies or tickers appear in a text segment."""
-    seg_lower = segment.lower()
-    matched: list[str] = []
-    for company, record in retrieved.items():
-        ticker = str(record.get("ticker", "")).lower()
-        company_hit = bool(re.search(rf"\b{re.escape(company.lower())}\b", seg_lower))
-        ticker_hit = bool(ticker and re.search(rf"\b{re.escape(ticker)}\b", seg_lower))
-        if company_hit or ticker_hit:
-            matched.append(company)
-    return matched
+    return [company for company in resolve_entities(segment) if company in retrieved]
 
 
 def verify_numbers_against_records(
