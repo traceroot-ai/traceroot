@@ -16,9 +16,8 @@
 -- naming another project's view call reads nothing, because the query id still names
 -- the authenticated project. It fails closed: a missing id, one the server generated
 -- and a malformed one all read nothing. It compares the argument with the id and
--- references no column, so ClickHouse folds it to a constant per query: measured on
--- 25.2, reads through both views were identical to the views without it (rows, marks,
--- bytes), and a mismatch skips the scan outright.
+-- references no column, so ClickHouse folds it to a constant per query: it adds no
+-- reads, and a mismatch skips the scan outright.
 --
 -- What it is not: a defence against a leaked read-only password, since whoever calls
 -- the server picks the query id. It does not cover the self-host fallback's direct
@@ -29,16 +28,17 @@
 --
 -- The query cache must stay off for every account that runs gateway SQL
 -- (`use_query_cache = 0 CONST` in bootstrap/sql_gateway_readonly.sql, and the
--- fallback client's default). It keys on the SQL text and settings, not the query id;
--- measured, it served one project's cached answer to a query carrying another's id.
+-- fallback client's default). It keys on the SQL text and settings, not the query id,
+-- so it would serve one project's cached answer to a query carrying another's id.
 --
 -- Deploy order: in the cloud, migrations run before the new API pods, so the API that
 -- sends the query id must already be deployed. It ships separately, first. An older
 -- API gets empty answers here, not errors. Self-host compose runs the migrations, then
 -- recreates rest, so the old container answers empty during that restart window.
 --
--- Rollback: a Helm rollback does not run goose Down. Run `goose down` to 019 BEFORE
--- rolling the API back to a release that sends no query id.
+-- Rollback: a Helm rollback does not run goose Down. Run `goose down-to 19` (which
+-- also reverts any later migration) BEFORE rolling the API back to a release that
+-- sends no query id.
 --
 -- The replacements restate the definer clause; without it a view runs with the
 -- caller's privileges, and the read-only account holds no grant on the physical
