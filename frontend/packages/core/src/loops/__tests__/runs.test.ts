@@ -87,6 +87,14 @@ describe("runToDto", () => {
       error: null,
       metadata: null,
       costUsd: { toString: () => "0.123456" } as unknown as Prisma.Decimal,
+      durableReady: false,
+      durableModel: null,
+      durableProvider: null,
+      durableSource: null,
+      durableOwner: null,
+      durableLeaseUntil: null,
+      durableDeadline: null,
+      durableResult: null,
       createTime: at,
     });
     expect(dto).toMatchObject({ slotAt: at.toISOString(), costUsd: 0.123456, findingKeys: ["a"] });

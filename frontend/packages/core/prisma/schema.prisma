@@ -291,6 +291,7 @@ model Project {
   detectors             Detector[]
   loops                 Loop[]
   loopRuns              LoopRun[]
+  loopAttemptOwners     LoopAttemptOwner[]
   loopMemories          LoopMemory[]
   alertConfig           DetectorAlertConfig?
   detectorRcas          DetectorRca[]
@@ -681,6 +682,7 @@ model AISession {
   // DetectorRcaExecution.sessionId) — the reverse of `execution` above.
   rcaExecutions DetectorRcaExecution[] @relation("executionSession")
   loopRuns      LoopRun[]
+  loopAttemptOwners LoopAttemptOwner[]
 
   @@index([projectId], map: "ix_ai_session_project_id")
   @@index([workspaceId], map: "ix_ai_session_workspace_id")
@@ -874,6 +876,14 @@ model LoopRun {
   error       String?   @db.Text
   metadata    Json?     @db.JsonB
   costUsd     Decimal?  @map("cost_usd") @db.Decimal(10, 6)
+  durableReady Boolean @default(false) @map("durable_ready")
+  durableModel String? @map("durable_model") @db.VarChar
+  durableProvider String? @map("durable_provider") @db.VarChar
+  durableSource String? @map("durable_source") @db.VarChar
+  durableOwner String? @map("durable_owner") @db.Text
+  durableLeaseUntil DateTime? @map("durable_lease_until") @db.Timestamp(6)
+  durableDeadline DateTime? @map("durable_deadline") @db.Timestamp(6)
+  durableResult Json? @map("durable_result") @db.JsonB
   createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
 
   loop    Loop       @relation(fields: [loopId], references: [id], onDelete: Cascade)
@@ -885,6 +895,35 @@ model LoopRun {
   @@unique([loopId, slotAt], map: "uq_loop_run_loop_slot")
   @@index([projectId, createTime], map: "ix_loop_run_project_time")
   @@map("loop_runs")
+}
+
+model LoopAttemptOwner {
+  owner String @id @db.Text
+  runId String @map("run_id") @db.VarChar
+  projectId String @map("project_id") @db.VarChar
+  sessionId String @map("session_id") @db.VarChar
+  attempt Int
+  usageFinalized Boolean @default(false) @map("usage_finalized")
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  session AISession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  calls LoopCallReceipt[]
+
+  @@map("loop_attempt_owners")
+}
+
+model LoopCallReceipt {
+  owner String @db.Text
+  callIndex Int @map("call_index")
+  model String @db.VarChar
+  provider String @db.VarChar
+  isByok Boolean @map("is_byok")
+  inputTokens Int @map("input_tokens")
+  outputTokens Int @map("output_tokens")
+  cost Decimal @db.Decimal
+  attemptOwner LoopAttemptOwner @relation(fields: [owner], references: [owner], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([owner, callIndex])
+  @@map("loop_call_receipts")
 }
 
 // Short notes Loops keep between runs, keyed by topic. Every note is shared by

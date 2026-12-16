@@ -1,3 +1,5 @@
+import { prisma } from "@traceroot/core";
+import { recordLoopCallUsage, type LoopAttemptOwner } from "@traceroot/core/loops";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { runAgent, type AgentEventHandler } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
@@ -36,6 +38,7 @@ export interface RunStreamOptions {
   /** The requesting user who can answer confirmation cards (empty when unattended). */
   channelUserId: string;
   isByok: boolean;
+  loopOwner?: LoopAttemptOwner;
   sessionManager: Pick<SessionManager, "appendMessage">;
   /**
    * Who and what this turn is, stamped on every row the run persists (the
@@ -155,7 +158,14 @@ export async function runAgentStream(
   ) =>
     options.sessionManager.appendMessage(role, content, options.attribution, metadata, tokenUsage);
   // Accumulates token usage across all message_end events (tool-use loops)
-  const usageAccumulator = new UsageAccumulator();
+  const usageAccumulator = new UsageAccumulator(
+    options.loopOwner
+      ? async (index, usage) => {
+          await recordLoopCallUsage(prisma, options.loopOwner!, index, usage);
+        }
+      : undefined,
+    options.isByok,
+  );
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
   let usage: TokenUsageData | undefined;
@@ -324,7 +334,7 @@ export async function runAgentStream(
       // tool-only turn with the flag off would gain an extra empty assistant
       // row that main never writes (byte-identical row set with the flag off).
       await persister.finish(
-        tokenUsage,
+        options.loopOwner ? undefined : tokenUsage,
         outcome.trace === "disabled" || !options.trace
           ? undefined
           : { traceId: options.trace.traceId, status: outcome.trace },
@@ -347,6 +357,7 @@ export async function runAgentStream(
       }
     } catch (cleanupError) {
       console.error("[Agent] Error while completing a run:", cleanupError);
+      if (options.loopOwner) throw cleanupError;
     }
     // Deferred flush: the turn is over for the user; settle the row's status
     // in the background. Not awaited — the finally below releases the run.
@@ -354,7 +365,7 @@ export async function runAgentStream(
       const rowId = persister.finalSegmentId();
       void outcome.flushed.then((status) => {
         if (!rowId) return;
-        return stampTraceStatus(rowId, status).catch((err: unknown) => {
+        return stampTraceStatus(rowId, status, options.loopOwner).catch((err: unknown) => {
           console.error(`[Agent] Could not record trace status for session ${sessionId}:`, err);
         });
       });

@@ -1,4 +1,5 @@
-import { prisma, type TurnKind } from "@traceroot/core";
+import { prisma, type Prisma, type TurnKind } from "@traceroot/core";
+import { withLoopAttempt, type LoopAttemptOwner } from "@traceroot/core/loops";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { automatedRcaMessage } from "./automated-rca.js";
 import type {
@@ -252,7 +253,12 @@ export function restoreToolStep(metadata: unknown, rowId: string): RestoredToolS
 }
 
 export class SessionManager {
-  constructor(private sessionId: string) {}
+  constructor(
+    private sessionId: string,
+    private loopOwner?: LoopAttemptOwner,
+  ) {
+    if (loopOwner && loopOwner.sessionId !== sessionId) throw new Error("Loop session mismatch");
+  }
 
   /**
    * Build conversation context for the Agent.
@@ -388,35 +394,43 @@ export class SessionManager {
     metadata?: Record<string, unknown>,
     tokenUsage?: TokenUsageData,
   ): Promise<Awaited<ReturnType<typeof prisma.aIMessage.create>>> {
-    const session = await prisma.aISession.findUnique({
-      where: { id: this.sessionId },
-      select: { workspaceId: true },
-    });
-    if (!session) {
-      throw new Error(`AISession not found: ${this.sessionId}`);
-    }
+    const append = async (tx: Prisma.TransactionClient) => {
+      const session = await tx.aISession.findUnique({
+        where: { id: this.sessionId },
+        select: { workspaceId: true },
+      });
+      if (!session) {
+        throw new Error(`AISession not found: ${this.sessionId}`);
+      }
 
-    return prisma.aIMessage.create({
-      data: {
-        sessionId: this.sessionId,
-        workspaceId: session.workspaceId,
-        kind: LEGACY_KIND[attribution.turnKind],
-        turnKind: attribution.turnKind,
-        role,
-        content,
-        metadata: (role === "user" && attribution.initiatorUserId
-          ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
-          : metadata) as any,
-        ...(tokenUsage && {
-          model: tokenUsage.model,
-          provider: tokenUsage.provider,
-          isByok: tokenUsage.isByok,
-          inputTokens: tokenUsage.inputTokens,
-          outputTokens: tokenUsage.outputTokens,
-          cost: tokenUsage.cost,
-        }),
-      },
-    });
+      const row = await tx.aIMessage.create({
+        data: {
+          sessionId: this.sessionId,
+          workspaceId: session.workspaceId,
+          kind: LEGACY_KIND[attribution.turnKind],
+          turnKind: attribution.turnKind,
+          role,
+          content,
+          metadata: (role === "user" && attribution.initiatorUserId
+            ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
+            : metadata) as any,
+          ...(tokenUsage && {
+            model: tokenUsage.model,
+            provider: tokenUsage.provider,
+            isByok: tokenUsage.isByok,
+            inputTokens: tokenUsage.inputTokens,
+            outputTokens: tokenUsage.outputTokens,
+            cost: tokenUsage.cost,
+          }),
+        },
+      });
+
+      return row;
+    };
+    if (!this.loopOwner) return append(prisma);
+    const written = await withLoopAttempt(prisma, this.loopOwner, append);
+    if (!written) throw new Error("Loop attempt no longer owns this session");
+    return written;
   }
 }
 
@@ -557,18 +571,23 @@ export async function executionBelongsToProject(
 export async function stampTraceStatus(
   messageId: string,
   status: "available" | "failed",
+  owner?: LoopAttemptOwner,
 ): Promise<void> {
-  const row = await prisma.aIMessage.findUnique({
-    where: { id: messageId },
-    select: { metadata: true },
-  });
-  if (!row) return;
-  const metadata =
-    row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
-      ? (row.metadata as Record<string, unknown>)
-      : {};
-  await prisma.aIMessage.update({
-    where: { id: messageId },
-    data: { metadata: { ...metadata, traceStatus: status } },
-  });
+  const write = async (tx: Prisma.TransactionClient) => {
+    const row = await tx.aIMessage.findUnique({
+      where: { id: messageId },
+      select: { metadata: true, sessionId: true },
+    });
+    if (!row || (owner && row.sessionId !== owner.sessionId)) return;
+    const metadata =
+      row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : {};
+    await tx.aIMessage.update({
+      where: { id: messageId },
+      data: { metadata: { ...metadata, traceStatus: status } },
+    });
+  };
+  if (owner) await withLoopAttempt(prisma, owner, write);
+  else await write(prisma);
 }
