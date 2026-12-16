@@ -72,7 +72,7 @@ def resolve_entities(query: str) -> list[str]:
     tokens = re.findall(r"[a-zA-Z]+", q_lower)
 
     for company, data in RECORDS.items():
-        if company.lower() in q_lower or data["ticker"].lower() in tokens:
+        if re.search(rf"\b{re.escape(company.lower())}\b", q_lower) or data["ticker"].lower() in tokens:
             matched.append(company)
             continue
         for tok in tokens:
