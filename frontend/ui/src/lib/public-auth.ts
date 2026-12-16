@@ -3,6 +3,7 @@ import { prisma } from "@traceroot/core";
 import { hashApiKey } from "@/lib/api-keys";
 import { verifyInternalSecret } from "@/lib/internal-secret";
 import { isCloud } from "@/lib/server/cloud";
+import { parseScope, SCOPE_ORDER, scopeCovers, type ApiKeyScope } from "@/lib/api-key-scope";
 
 /**
  * Bearer-API-key authentication for the public API surface.
@@ -19,41 +20,7 @@ import { isCloud } from "@/lib/server/cloud";
  * real 401. Any change to what makes a key acceptable belongs in both.
  */
 
-/**
- * What a key is allowed to do.
- *
- * Deliberately three ordered levels, not a permission matrix: each includes the
- * one below it (`read < ingest < admin`). `read` is a key that can read project
- * data but not write it — for exports, BI tools, scripts and CI that only need
- * to look. `ingest` is the credential an instrumented
- * application carries — it must be able to send telemetry and read, and nothing
- * else, because it ships to wherever that application runs. `admin` is
- * everything the project allows. Anything finer is speculation until a real
- * caller needs it.
- */
-export type ApiKeyScope = "read" | "ingest" | "admin";
-
-const SCOPE_ORDER: Record<ApiKeyScope, number> = { read: 0, ingest: 1, admin: 2 };
-
-/** Whether a key of scope `held` may do what `required` allows. Compares by order. */
-function scopeCovers(held: ApiKeyScope, required: ApiKeyScope): boolean {
-  return SCOPE_ORDER[held] >= SCOPE_ORDER[required];
-}
-
-/**
- * Narrows an arbitrary stored value. An exact `"read"` or `"admin"` is itself;
- * anything else (another casing, an unknown value, null) fails closed to
- * `ingest`, which is what every key could do before scopes were narrowed.
- *
- * `read` must be recognised and enforced here, and by `parse_scope` in the
- * Python service, *before* any key can be minted with it: a build that does not
- * know `read` narrows it to `ingest` like any other unknown value, and `ingest`
- * can write. `internal/validate-api-key` refuses a `read` key to a caller that
- * does not declare it understands the scope, for the same reason.
- */
-export function parseScope(value: unknown): ApiKeyScope {
-  return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";
-}
+export { parseScope, type ApiKeyScope };
 
 /**
  * The text for every refusal of a `read` key (a write or an admin route), shared
@@ -227,7 +194,7 @@ export async function resolveApiKeyProject(
 
   const floor = methodFloor(request);
   const required =
-    options.require !== undefined && !scopeCovers(floor, options.require) ? options.require : floor;
+    options.require && SCOPE_ORDER[options.require] > SCOPE_ORDER[floor] ? options.require : floor;
   if (!scopeCovers(scope, required)) {
     // One reason for every refusal of a read key, as in the Python service: the
     // ingestion message would be false for it, even on an admin read.

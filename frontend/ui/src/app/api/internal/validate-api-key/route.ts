@@ -106,22 +106,7 @@ export async function POST(request: NextRequest) {
     workspaceName: accessKey.project.workspace.name,
     keyName: accessKey.name ?? null,
     keyHint: accessKey.keyHint,
-    // Reported so the Python service can enforce scope on its own routes, which
-    // it does. Narrowed here with `parseScope`, so an unknown stored value goes
-    // out as `ingest`; the Python side narrows it again with `parse_scope` and
-    // refuses an under-scoped key with the same 403 and the same message as
-    // `requireApiKeyProject`, so a caller cannot tell which layer refused it.
-    // There, every key-accepting route needs `read` for a read (GET/HEAD, or a
-    // read-only POST such as SQL) and `ingest` for anything else, decided
-    // centrally rather than per route; its key-management and trace-deletion
-    // routes require `admin` and refuse anything less before forwarding to the
-    // routes here, which require the same scope and still re-validate — two
-    // checks, not a relocated one. Routes that take a user credential only
-    // refuse a key outright, before scope is ever consulted. Omitting this field
-    // (an older deployment of this app) is read there as `ingest`, never as full
-    // access, so a key-management call is refused during a rollout rather than
-    // let through. A `read` key only gets this far for a caller that declared it
-    // enforces `read` (see the handshake above).
+    // Enforced by the Python service too: backend/rest/routers/public/key_scope.py.
     scope,
     billingPlan,
     ingestionBlocked: accessKey.project.workspace.ingestionBlocked,

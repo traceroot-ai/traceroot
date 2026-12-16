@@ -23,12 +23,8 @@ from httpx import Response
 import rest.routers.public.sql as sql_router
 import rest.routers.public.traces_read as traces_read
 from rest.main import app
-from rest.routers.public.deps import (
-    INSUFFICIENT_SCOPE_DETAIL,
-    READ_ONLY_SCOPE_DETAIL,
-    DualStampedAuth,
-    KeyStampedAuth,
-)
+from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth
+from rest.routers.public.key_scope import INSUFFICIENT_SCOPE_DETAIL, READ_ONLY_SCOPE_DETAIL
 from rest.services.sql.service import SqlColumn, SqlResult
 from shared.config import settings
 

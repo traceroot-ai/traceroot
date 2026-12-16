@@ -11,11 +11,11 @@ from httpx import Response
 
 from rest.main import app
 from rest.routers.public.deps import (
-    ApiKeyScope,
     AuthResult,
     authenticate_api_key,
     authenticate_public_caller,
 )
+from rest.routers.public.key_scope import ApiKeyScope
 from rest.schemas.public import WhoamiResponse
 
 BASE_URL = "http://localhost:3000"

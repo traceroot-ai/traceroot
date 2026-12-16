@@ -30,14 +30,11 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from rest.routers.public.deps import (
+from rest.routers.public.deps import AuthResult, authenticate_api_key, require_admin_key_scope
+from rest.routers.public.key_scope import (
     INSUFFICIENT_SCOPE_DETAIL,
     READ_ONLY_SCOPE_DETAIL,
-    AuthResult,
-    authenticate_api_key,
     parse_scope,
-    require_admin_key_scope,
-    require_ingest_key_scope,
     require_scope,
 )
 
@@ -48,6 +45,7 @@ CONTROL_PLANE_AUTH = (
     Path(__file__).resolve().parents[2] / "frontend" / "ui" / "src" / "lib" / "public-auth.ts"
 )
 EVAL_SURFACE_AUTH = CONTROL_PLANE_AUTH.parent / "eval" / "auth.ts"
+CONTROL_PLANE_SCOPE = CONTROL_PLANE_AUTH.parent / "api-key-scope.ts"
 
 
 def _mock_validate(**extra):
@@ -123,8 +121,12 @@ def test_parse_scope_narrows_to_a_known_scope(reported, expected):
 
 def test_parse_scope_mirrors_the_control_plane_rule():
     """Exactly ``"read"`` and exactly ``"admin"`` are themselves; all else is ingest."""
-    source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
-    assert 'return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";' in source
+    source = CONTROL_PLANE_SCOPE.read_text(encoding="utf-8")
+    assert 'return value === "read" || value === "admin" ? value : "ingest";' in source
+    auth_source = CONTROL_PLANE_AUTH.read_text(encoding="utf-8")
+    assert re.search(
+        r'import \{[^}]*\bparseScope\b[^}]*\} from "@/lib/api-key-scope";', auth_source
+    )
 
 
 # ── AuthResult.scope ────────────────────────────────────────────────────
@@ -391,18 +393,6 @@ def test_require_admin_key_scope_gates_a_key_only_route(scope, status_code):
     assert client.get("/needs-admin").status_code == status_code
 
 
-@pytest.mark.parametrize(
-    "scope,status_code", [("admin", 200), ("ingest", 200), (None, 200), ("read", 403)]
-)
-def test_require_ingest_key_scope_gates_a_key_only_route(scope, status_code):
-    """Applies whatever the method: this route is a GET, and a read key is still refused."""
-    client = _app_with(require_ingest_key_scope, authenticate_api_key, _key_auth(scope))
-    resp = client.get("/needs-admin")
-    assert resp.status_code == status_code
-    if status_code == 403:
-        assert resp.json() == {"detail": READ_ONLY_SCOPE_DETAIL}
-
-
 def test_scope_dependencies_share_the_credential_they_check():
     """Composing one onto a route must not cost a second validate-api-key hop.
 
@@ -411,5 +401,5 @@ def test_scope_dependencies_share_the_credential_they_check():
     a differently-wrapped copy instead would double every request's round-trip to
     the control plane, which is why this asserts the inner callable by identity.
     """
-    for dependency in (require_admin_key_scope, require_ingest_key_scope):
-        assert dependency.__annotations__["auth"].__metadata__[0].dependency is authenticate_api_key
+    auth = require_admin_key_scope.__annotations__["auth"]
+    assert auth.__metadata__[0].dependency is authenticate_api_key

@@ -186,7 +186,7 @@ async def authenticate_oauth_token(
 # travels in a POST body, as the tool curation marks them. Anything else that is
 # not a GET is refused, so a credential granted for reading can never write,
 # whatever route accepts it. Shared by OAuth tokens (here) and read-scoped API
-# keys (``deps.enforce_key_scope``), so the two read-only credentials agree on
+# keys (``key_scope.enforce_key_scope``), so the two read-only credentials agree on
 # what a read is.
 _READ_ONLY_OPERATIONS = frozenset(
     op_id for op_id, entry in _TOOL_CURATION.items() if entry.get("readOnly") is True
