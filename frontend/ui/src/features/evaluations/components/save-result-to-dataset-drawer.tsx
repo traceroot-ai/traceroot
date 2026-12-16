@@ -154,7 +154,7 @@ export function SaveResultToDatasetDrawer({
         action,
         dataset_id: meta.picksDataset ? targetDatasetId : undefined,
         // Left out unless edited: an update then keeps the case's input, which may be newer
-        // than this result's, and a new case takes the result's own.
+        // than this result's, and a new case copies the input this result ran on.
         input: inputEdited ? input : undefined,
         // The candidate output only lands in `expected` through the explicit flag —
         // never by copying the field.

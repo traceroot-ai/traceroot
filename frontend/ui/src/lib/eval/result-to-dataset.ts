@@ -46,8 +46,8 @@ export class NoOriginatingCase extends Error {
 export class CircularSaveConflict extends Error {
   constructor(public readonly existingTestCaseId: string) {
     super(
-      "This result already maps to a test case in its originating dataset. Use " +
-        "update_existing_case, or duplicate_as_variant to intentionally add a second case.",
+      "This result already has a case in this dataset. Use “Update source case” to change it, " +
+        "or “Duplicate as a variant” to add a second one.",
     );
     this.name = "CircularSaveConflict";
   }
