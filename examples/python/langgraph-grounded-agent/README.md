@@ -8,7 +8,7 @@ Demonstrates tracing and offline evaluation for a self-correcting grounding loop
 Retrieve -> Draft -> Verify (retry Draft if any numeric claim is ungrounded)
 ```
 
-> **Note:** Any numeric token in the model response that does not appear in the retrieved records (including calendar years like `2025`) triggers a regeneration pass with feedback. If `max_retries` is exhausted, the latest draft is returned with `verified=False`.
+> **Note:** Any numeric token in the model response that does not match a retrieved numeric value within the verifier tolerance (including calendar years like `2025`) triggers a regeneration pass with feedback. If `max_retries` is exhausted, the latest draft is returned with `verified=False`.
 
 ## Setup
 
