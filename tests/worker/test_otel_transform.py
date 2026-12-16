@@ -189,6 +189,7 @@ class TestAttributesToDict:
             {"key": "kvlist", "value": {"kvlistValue": {"values": None}}},
             {"key": "array_wrapper", "value": {"arrayValue": None}},
             {"key": "kvlist_wrapper", "value": {"kvlistValue": None}},
+            {"key": "int_value", "value": {"intValue": None}},
             {
                 "key": "kvlist_entry",
                 "value": {
@@ -208,6 +209,7 @@ class TestAttributesToDict:
             "kvlist": {},
             "array_wrapper": [],
             "kvlist_wrapper": {},
+            "int_value": None,
             "kvlist_entry": {"unset": None, "null": None, "": "null key"},
             "unset": None,
         }

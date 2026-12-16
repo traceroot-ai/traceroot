@@ -602,7 +602,8 @@ def extract_attribute_value(attr_value: dict) -> Any:
     if "stringValue" in attr_value:
         return attr_value["stringValue"]
     elif "intValue" in attr_value:
-        return int(attr_value["intValue"])
+        int_value = attr_value["intValue"]
+        return int(int_value) if int_value is not None else None
     elif "boolValue" in attr_value:
         return attr_value["boolValue"]
     elif "doubleValue" in attr_value:
