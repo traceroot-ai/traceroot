@@ -293,6 +293,14 @@ async function processWorkspace(
     lastReportedPeriodStart: previousDetector.lastReportedPeriodStart ?? null,
   };
 
+  // The AI and RCA overage baselines, kept as the last run saved them unless
+  // step 5 runs. Dropping them on a run that skips Stripe would make the next
+  // run re-report units Stripe already accepted.
+  const { ai: previousAi, rca: previousRca } = (workspace.currentUsage ?? {}) as {
+    ai?: HostedBaseline;
+    rca?: HostedBaseline;
+  };
+
   const updateData: {
     currentUsage: object;
     ingestionBlocked?: boolean;
@@ -330,6 +338,8 @@ async function processWorkspace(
           outputTokens: row._sum.outputTokens ?? 0,
           cost: Number(row._sum.cost ?? 0),
         })),
+        lastReportedUnits: previousAi?.lastReportedUnits ?? 0,
+        lastReportedPeriodStart: previousAi?.lastReportedPeriodStart ?? null,
       },
       rca: {
         runsUsed: rcaRunsUsed,
@@ -345,8 +355,8 @@ async function processWorkspace(
           outputTokens: row._sum.outputTokens ?? 0,
           cost: Number(row._sum.cost ?? 0),
         })),
-        lastReportedUnits: 0,
-        lastReportedPeriodStart: null as string | null,
+        lastReportedUnits: previousRca?.lastReportedUnits ?? 0,
+        lastReportedPeriodStart: previousRca?.lastReportedPeriodStart ?? null,
       },
       detector: detectorUsage,
       // The billing tab's Loop usage card reads currentUsage.loop.runsUsed.
