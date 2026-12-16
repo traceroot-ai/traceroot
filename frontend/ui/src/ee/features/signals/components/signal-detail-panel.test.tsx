@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { FIRST_LOOK_NOTICE } from "@traceroot/core/loops/pure";
 import type { SignalSource } from "@traceroot/core/signals";
 
 const layoutMocks = vi.hoisted(() => ({
@@ -309,12 +310,15 @@ describe("SignalDetailPanel provenance", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     renderPanel();
     const link = screen.getByRole("link", { name: "Found by loop Coding agents" });
     expect(link.getAttribute("href")).toBe("/projects/proj-1/loops/loop-1");
     // Styled as the run links beside it.
     expect(link.className).toContain("text-foreground");
+    // A Loop a user created carries no "By TraceRoot" pill.
+    expect(screen.queryByRole("button", { name: "By TraceRoot" })).toBeNull();
     // The runs that found it are read for that Loop.
     expect(useLoopRuns).toHaveBeenCalledWith(
       "proj-1",
@@ -324,6 +328,19 @@ describe("SignalDetailPanel provenance", () => {
     );
   });
 
+  it("marks a Loop TraceRoot set up with a pill that explains it", () => {
+    signalDetail.signal.detectorName = null;
+    signalDetail.signal.source = {
+      kind: "loop",
+      loopId: "loop-1",
+      loopName: "First look",
+      firstLook: true,
+    };
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "By TraceRoot" }));
+    expect(screen.getByText(FIRST_LOOK_NOTICE)).toBeTruthy();
+  });
+
   it("names the Loop without a link, and reads none of its runs, where loops are switched off", () => {
     layoutMocks.loopsEnabled = false;
     signalDetail.signal.detectorName = null;
@@ -331,6 +348,7 @@ describe("SignalDetailPanel provenance", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     useLoopRuns.mockReturnValue({
       data: { data: [{ id: "run-12", seq: 12 }], meta: { page: 0, limit: 3, total: 1 } },
@@ -425,6 +443,7 @@ describe("SignalDetailPanel for a Loop's signal", () => {
       kind: "loop",
       loopId: "loop-1",
       loopName: "Coding agents",
+      firstLook: false,
     };
     // A Loop's detector checks no traces, so the route sends no unaffected count.
     signalDetail.hitSeries = [

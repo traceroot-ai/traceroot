@@ -161,12 +161,14 @@ def test_ingestion_documents_protobuf_request_body():
 
 def test_ingestion_documents_runtime_error_responses():
     # The ingest route raises 400 (bad/empty/undecodable body), 402 (plan limit),
-    # 415 (wrong Content-Type) and 500 (S3 storage failure) at runtime.
+    # 415 (wrong Content-Type) and 503 (S3 storage or queueing failure) at runtime.
     post = _schema()["paths"]["/api/v1/public/traces"]["post"]
-    for code in ("400", "402", "415", "500"):
+    for code in ("400", "402", "415", "503"):
         assert code in post["responses"], code
+    # a storage failure is a 503 now, so no 500 is documented for this route
+    assert "500" not in post["responses"]
     # existing responses are preserved
-    assert set(post["responses"]) >= {"200", "401", "422", "400", "402", "415", "500"}
+    assert set(post["responses"]) >= {"200", "401", "422", "400", "402", "415", "503"}
 
 
 def _public_operations(schema):
@@ -1464,6 +1466,32 @@ def test_reference_pages_have_short_summaries_and_keep_usage_notes():
     delete_note = operations["delete_workspace"]["x-mint"]["content"]
     assert "current name" in delete_note
     assert "only workspace" in delete_note
+
+
+def test_only_account_administration_pages_are_noindexed():
+    """Account, workspace, project and identity pages carry `noindex`; every page
+    about a project's data stays indexable."""
+    docs = build_docs_schema(_schema())
+    noindexed = {
+        op["operationId"]
+        for op in _public_operations(docs)
+        if "noindex" in op["x-mint"]["metadata"]
+    }
+    assert noindexed == {
+        "whoami",
+        "list_workspaces",
+        "create_workspace",
+        "update_workspace",
+        "delete_workspace",
+        "list_projects",
+        "create_project",
+        "update_project",
+        "delete_project",
+    }
+    for op in _public_operations(docs):
+        if op["operationId"] in noindexed:
+            assert op["x-mint"]["metadata"]["noindex"] is True
+    assert not any("noindex" in json.dumps(op) for op in _public_operations(_schema()))
 
 
 def test_docs_copy_labels_the_sdk_driven_operations():
