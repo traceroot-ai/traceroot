@@ -187,9 +187,24 @@ class TestAttributesToDict:
         attrs = [
             {"key": "array", "value": {"arrayValue": {"values": None}}},
             {"key": "kvlist", "value": {"kvlistValue": {"values": None}}},
+            {"key": "array_wrapper", "value": {"arrayValue": None}},
+            {"key": "kvlist_wrapper", "value": {"kvlistValue": None}},
+            {
+                "key": "kvlist_entry",
+                "value": {
+                    "kvlistValue": {"values": [{"key": "unset"}, {"key": "null", "value": None}]}
+                },
+            },
             {"key": "unset", "value": None},
         ]
-        assert attributes_to_dict(attrs) == {"array": [], "kvlist": {}, "unset": None}
+        assert attributes_to_dict(attrs) == {
+            "array": [],
+            "kvlist": {},
+            "array_wrapper": [],
+            "kvlist_wrapper": {},
+            "kvlist_entry": {"unset": None, "null": None},
+            "unset": None,
+        }
 
 
 # ── get_span_kind ───────────────────────────────────────────────────────

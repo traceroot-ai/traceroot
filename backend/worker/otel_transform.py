@@ -608,13 +608,14 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in (attr_value["arrayValue"].get("values") or [])]
+        array_value = attr_value["arrayValue"] or {}
+        return [extract_attribute_value(v) for v in (array_value.get("values") or [])]
     elif "kvlistValue" in attr_value:
-        # proto3 JSON omits an unset `value` and an empty `key`. Read both the way
-        # attributes_to_dict does, so one such entry cannot fail the whole batch.
+        # Proto3 JSON may omit unset values and empty keys; also tolerate explicit nulls.
+        kvlist_value = attr_value["kvlistValue"] or {}
         return {
-            kv.get("key", ""): extract_attribute_value(kv.get("value", {}))
-            for kv in (attr_value["kvlistValue"].get("values") or [])
+            kv.get("key", ""): extract_attribute_value(kv.get("value") or {})
+            for kv in (kvlist_value.get("values") or [])
         }
     else:
         return None
