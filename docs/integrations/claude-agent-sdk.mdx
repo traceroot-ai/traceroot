@@ -123,15 +123,15 @@ Every span also records its start and end time, so the latency of each step show
 
 The Agent SDK reports part of a query's usage only as a total per model. This includes the output of subagents, the last model call of a subagent that runs in the foreground, and calls the Agent SDK makes itself, such as compaction.
 
-When the query ends, traceroot records that usage on one more LLM span per model, `ClaudeAgent.unattributed_usage`. With it, the trace's tokens and cost add up to the Agent SDK's own totals. The span isn't a single model call, so it has no input and no duration, and it can hold most of a trace's cost. Like every span, it counts as an event.
+When the query ends, traceroot records that usage on one more LLM span per model, `ClaudeAgent.unattributed_usage`. With it, the trace's tokens and cost add up to what the Agent SDK reports for the query. The span isn't a single model call, so it has no input and no duration, and it can hold most of a trace's cost. Like every span, it counts as an event.
 
 In Python, the model calls of subagents have no token counts of their own. All of their usage is on this span.
 
 ## Limitations
 
-- **Resumed sessions:** when a session is resumed or continued, the Agent SDK's totals can include its earlier queries. traceroot then leaves out the [usage without a model call](#usage-without-a-model-call), so tokens and cost are too low. With Python's `ClaudeSDKClient`, this only affects the first turn after connecting.
-- **Custom launch options:** the same happens when traceroot can't tell whether a session is new. In Python, that is with `extra_args`, `cli_path` or a custom transport. In TypeScript, it is with `extraArgs`, `executableArgs`, `pathToClaudeCodeExecutable` or `spawnClaudeCodeProcess` on `@anthropic-ai/claude-agent-sdk` versions before 0.3.309.
-- **Sessions resumed by other code:** if a library around the Agent SDK resumes a session itself, the session's earlier usage can be counted again. This affects `claude-agent-sdk` 0.2.157 and later in Python, and `@anthropic-ai/claude-agent-sdk` 0.3.277 to 0.3.308 in TypeScript.
+- **Resumed sessions with an older Agent SDK:** when a session is resumed or continued, the totals can include its earlier queries. Before `claude-agent-sdk` 0.2.173 in Python and `@anthropic-ai/claude-agent-sdk` 0.3.309 in TypeScript, nothing shows how much of them is new. traceroot then leaves out the [usage without a model call](#usage-without-a-model-call), so tokens and cost are too low. With Python's `ClaudeSDKClient`, this only affects the first turn after connecting.
+- **Custom launch options with an older Agent SDK:** before the same versions, this also happens when traceroot can't tell whether a session is new. In Python, that is with `extra_args`, `cli_path` or a custom transport. In TypeScript, it is with `extraArgs`, `executableArgs`, `pathToClaudeCodeExecutable` or `spawnClaudeCodeProcess`.
+- **Sessions resumed by other code:** if a library around the Agent SDK resumes a session itself, the session's earlier usage can be counted again. This affects `claude-agent-sdk` 0.2.157 to 0.2.172 in Python, and `@anthropic-ai/claude-agent-sdk` 0.3.277 to 0.3.308 in TypeScript.
 - **Queries left early:** the totals arrive with the query's result. If your app stops reading before that, the trace has no token counts in Python, and only those of its model calls in TypeScript.
 - **Refused calls without a span:** in TypeScript, a tool call that the Agent SDK refuses before it runs any hook has no tool span, such as `Read` on a path with a deny rule.
 - **Prices:** prompt cache writes with a 1-hour lifetime are priced at the 5-minute rate, and costs that aren't tokens, such as web searches, aren't included.
