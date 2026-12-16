@@ -44,6 +44,8 @@ export function ResultUsageSummary({
 }) {
   const pending = usage.state === "pending";
   const hasJudge = usage.scorer.spanCount > 0;
+  // A total that left one half's unknown tokens out would read as the whole.
+  const totalKnown = usage.task.tokensKnown && usage.scorer.tokensKnown;
 
   return (
     <div className="w-full rounded-[2px] border border-border bg-background px-2.5 py-2 text-[12px]">
@@ -98,9 +100,9 @@ export function ResultUsageSummary({
         <div className="mt-2 border-t border-border pt-1.5 text-muted-foreground">
           Total including evaluation:{" "}
           <span className="font-medium text-foreground">
-            {usage.combined.totalTokens.toLocaleString("en-US")}
-          </span>{" "}
-          tokens
+            {totalKnown ? usage.combined.totalTokens.toLocaleString("en-US") : unknownText}
+          </span>
+          {totalKnown && " tokens"}
         </div>
       )}
     </div>
