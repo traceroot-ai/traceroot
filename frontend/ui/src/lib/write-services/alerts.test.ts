@@ -77,6 +77,8 @@ const createdRow = {
   ],
   renotify: { mode: "EVERY", intervalMinutes: 60 },
   noDataMode: "HOLD",
+  slackEnabled: true,
+  emailRecipient: null,
 };
 
 function run(rule: unknown = validRule, overrides: Record<string, unknown> = {}) {
@@ -120,6 +122,33 @@ beforeEach(() => {
 });
 
 describe("validateAlertCreate", () => {
+  it.each([
+    { email: null, slack: false },
+    { email: "a@example.com, b@example.com", slack: true },
+    { email: "bad email", slack: false },
+    { email: "a@example.com", slack: "false" },
+  ])("rejects invalid channel selections", (channels) => {
+    expect(validateAlertCreate({ ...validRule, channels }).ok).toBe(false);
+  });
+
+  it("requires a configured transport only for a selected email destination", async () => {
+    mockAccess();
+    const rule = { ...validRule, channels: { email: " oncall@example.com ", slack: false } };
+    vi.stubEnv("TRACEROOT_SMTP_URL", "");
+    try {
+      expect(await run(rule)).toMatchObject({ ok: false, status: 400 });
+      expect(tx.alert.create).not.toHaveBeenCalled();
+      vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+      expect(await run(rule)).toMatchObject({ ok: true });
+      expect(tx.alert.create.mock.calls[0]?.[0].data).toMatchObject({
+        emailRecipient: "oncall@example.com",
+        slackEnabled: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns the rule with canonical filters, keys kept only on keyed fields", () => {
     const result = validateAlertCreate(validRule);
     expect(result).toEqual({
@@ -171,12 +200,44 @@ describe("validateAlertCreate", () => {
       error: "Invalid aggregation for measure",
     });
   });
+
+  it("accepts `< 0` under NOTIFY, the gap-only rule on a measure that is never negative", () => {
+    const gapOnly = { ...validRule, thresholdOperator: "<", threshold: 0, noDataMode: "NOTIFY" };
+    expect(validateAlertCreate(gapOnly)).toMatchObject({
+      ok: true,
+      rule: { thresholdOperator: "<", threshold: 0, noDataMode: "NOTIFY" },
+    });
+  });
 });
 
 describe("createAlert", () => {
+  it("refuses demo members before creating an alert", async () => {
+    vi.stubEnv("DEMO_WORKSPACE_ID", "w1");
+    try {
+      mockAccess("MEMBER");
+      expect(await run()).toMatchObject({ ok: false, status: 403 });
+      expect(tx.alert.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects an invalid rule with 400 before touching the database", async () => {
     const r = await run({ ...validRule, thresholdOperator: "~" });
     expect(r).toEqual({ ok: false, status: 400, error: "Invalid thresholdOperator" });
+    expect(tx.project.findUnique).not.toHaveBeenCalled();
+    expect(tx.alert.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a negative threshold on a measure that can never be negative with 400", async () => {
+    // `> -5` on a latency fires on every window with data.
+    mockAccess();
+    const r = await run({ ...validRule, threshold: -5 });
+    expect(r).toEqual({
+      ok: false,
+      status: 400,
+      error: "Threshold must be zero or more: latency can never be negative",
+    });
     expect(tx.project.findUnique).not.toHaveBeenCalled();
     expect(tx.alert.create).not.toHaveBeenCalled();
   });
@@ -310,6 +371,7 @@ describe("createAlert", () => {
         filters: createdRow.filters,
         renotify: { mode: "EVERY", intervalMinutes: 60 },
         noDataMode: "HOLD",
+        channels: { slack: true, email: null },
       },
     });
     expect(tx.auditLog.create).not.toHaveBeenCalled();

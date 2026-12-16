@@ -1,0 +1,166 @@
+---
+title: Set Up Observability with Coding Agents & CLI
+sidebarTitle: Coding agents
+description: Let Claude Code, Codex, or Cursor instrument your repo with traceroot-cli, query production traces, and fix AI agent failures from your terminal.
+---
+
+Your coding agent can set up traceroot, look up these docs, read your project's traces through the MCP server or the CLI, and send its own sessions to traceroot.
+
+## Set up tracing
+
+You need Node.js 20.12 or later and a Python or TypeScript/JavaScript application. If you don't have a traceroot account yet, you can create one when you sign in. Paste this into Claude Code, Codex, or another coding agent, from the root of your repository:
+
+```text Setup prompt wrap
+Set up traceroot tracing in this repo with the traceroot setup wizard.
+
+1. From the repo root, run: npx -y traceroot-cli@latest setup --no-input
+   - If it says no credential is configured, run npx -y traceroot-cli@latest login
+     (allow up to 10 minutes), show me the URL and code it prints, and wait while
+     I sign in. Then run setup again.
+   - If it stops for any other reason, follow the remedy it prints. Ask me before
+     choosing a project.
+2. Setup writes a project API key to .env.local or .env and an instrumentation task to
+   .traceroot/prompts/setup-instrument.md. Carry out that task yourself, in this session.
+3. When the task is done, don't stop. Rerun the same setup command, keeping all flags,
+   and add --resume. You're done when it prints a link to the first trace.
+4. In your final reply, share the trace link first. If setup also printed a workspace
+   Integrations URL, share that exact URL as an optional next step. Explain that GitHub
+   links findings to code and Slack sends alerts to a channel I choose.
+   If setup printed only the trace link, share that link.
+
+Don't print the API key or commit the file that holds it.
+Reference: https://traceroot.ai/docs/cli/get-started.md
+```
+
+Your agent runs setup, shows you a sign-in link and code if it needs one, adds the traceroot SDK, and finishes with a link to your first trace. Setup never reverts your agent's edits, so review them with `git status` and `git diff`.
+
+To run setup in your terminal instead, see [Tracing](/tracing/get-started). If you're self-hosting, start with [Self-hosted traceroot](/tracing/get-started#self-hosted-traceroot).
+
+## Skills
+
+Skills teach your agent how to work with traceroot. Setup installs its own instrumentation skill, so you don't need one to set up tracing.
+
+| Skill | Use it to |
+| :- | :- |
+| `traceroot-cli` | Read traces, evaluations, datasets, and detector findings from the terminal |
+| `traceroot-eval` | Write and run offline evaluations |
+| `traceroot-quickstart` | Send a first test trace without an existing LLM application |
+
+Install one with:
+
+```bash
+npx skills add traceroot-ai/traceroot-skills --skill traceroot-cli
+```
+
+`npx skills` is a third-party CLI that needs Node.js 22.20 or later. The `traceroot-cli` skill expects the `traceroot` command, so install it with `npm install -g traceroot-cli`.
+
+## Docs MCP
+
+`https://traceroot.ai/docs/mcp` lets your agent search and read these docs, with no API key. To read your project's traces, connect the [MCP server](#mcp-server) or use [the CLI](#the-cli).
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http traceroot-docs https://traceroot.ai/docs/mcp
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```bash
+    codex mcp add traceroot-docs --url https://traceroot.ai/docs/mcp
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    Add this to `.cursor/mcp.json`:
+
+    ```json
+    {
+      "mcpServers": {
+        "traceroot-docs": {
+          "url": "https://traceroot.ai/docs/mcp"
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## MCP server
+
+The traceroot MCP server lets your agent read your project's traces, sessions, detector findings, alerts, dashboards, datasets and evaluation runs, and run read-only SQL, while you talk to it. Connecting asks you to sign in, pick a project and approve; no API key is needed.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http traceroot https://mcp.traceroot.ai/mcp
+    ```
+
+    Then run `/mcp` inside Claude Code and follow the browser sign-in.
+  </Tab>
+  <Tab title="Cursor">
+    Add this to `.cursor/mcp.json`:
+
+    ```json
+    {
+      "mcpServers": {
+        "traceroot": {
+          "url": "https://mcp.traceroot.ai/mcp"
+        }
+      }
+    }
+    ```
+
+    Cursor starts the sign-in when the server asks for it.
+  </Tab>
+</Tabs>
+
+Ask in plain language, for example "what did the hallucination detector flag this week?" or "which spans made yesterday's slowest trace slow?". [MCP server](/mcp/get-started) has the steps for Claude on the web, ChatGPT and Gemini, the full tool list, and self-hosting.
+
+## Markdown docs
+
+For any page as Markdown, add `.md` to its URL. Requests that send `Accept: text/markdown` get Markdown too.
+
+- [llms.txt](https://traceroot.ai/docs/llms.txt) lists every page. Start here.
+- [llms-full.txt](https://traceroot.ai/docs/llms-full.txt) holds every page in one file, about 300 KB.
+- [skill.md](https://traceroot.ai/docs/skill.md) is a short guide for agents: setup, common mistakes, and where to look next.
+
+## The CLI
+
+Your agent works with your project through the traceroot CLI: traces, detector findings, alerts, dashboards, evaluations, and SQL. Run these from the directory you ran setup in. Anywhere else, sign in with `traceroot login` and [scope to a project](/cli/get-started#scope-to-a-project) first. Without a global install, replace `traceroot` with `npx -y traceroot-cli@latest`.
+
+```bash
+# Recent traces
+traceroot traces list --since 1h --limit 10 --json
+
+# One trace, with span input and output
+traceroot traces get <trace-id> --fields full --json
+
+# Recent detector findings
+traceroot findings list --since 24h --json
+
+# Recent evaluation runs
+traceroot evals runs list --json
+```
+
+Without `--fields full`, `traces get --json` leaves span input and output `null`.
+
+Run `traceroot <command> --help` for every flag, and `traceroot doctor` to check your setup. [Scripting and CI](/cli/scripting) covers what scripts and agents can rely on.
+
+## Trace your coding agent
+
+Plugins for [Claude Code](/integrations/claude-code), [Codex](/integrations/codex), and [pi](/integrations/pi-cli) send your coding agent's own sessions to traceroot, which is separate from tracing your application. Sessions can include your prompts, tool input and output, commands, and file contents.
+
+If you export `TRACEROOT_API_KEY` for a plugin, it also applies to anything else you or your agent start from that shell, and it takes priority over the key in a repository's env file.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Tracing" icon="route" href="/tracing/get-started">
+    Run setup yourself, add the SDK by hand, and troubleshoot.
+  </Card>
+  <Card title="CLI" icon="terminal" href="/cli/get-started">
+    Work with traces, findings, alerts, and evaluations from the terminal.
+  </Card>
+  <Card title="MCP server" icon="plug" href="/mcp/get-started">
+    Let Claude, ChatGPT, Cursor and Gemini read your project's data.
+  </Card>
+</CardGroup>

@@ -1,3 +1,4 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -18,6 +19,8 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
+import { auditProviderEndpoint } from "./audit";
+import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const ADAPTER_VALUES = [
   LLMAdapter.OPENAI,
@@ -141,6 +144,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
+  if (baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
+
   // Determine the credential to encrypt
   let credentialToEncrypt: string;
   let credentialPreview: string;
@@ -172,50 +184,62 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     providerConfig.awsRegion = awsRegion;
   }
 
-  const modelProvider = await prisma.modelProvider.upsert({
+  const existingProvider = await prisma.modelProvider.findUnique({
     where: {
       workspaceId_provider: { workspaceId, provider },
     },
-    create: {
-      workspaceId,
-      adapter,
-      provider,
-      keyCipher,
-      keyPreview: credentialPreview,
-      baseUrl: baseUrl || null,
-      customModels,
-      withDefaultModels,
-      config: Object.keys(providerConfig).length > 0 ? (providerConfig as object) : undefined,
-      enabled: enabled ?? true,
-      createdBy: user.id,
-    },
-    update: {
-      adapter,
-      keyCipher,
-      keyPreview: credentialPreview,
-      baseUrl: baseUrl || null,
-      customModels,
-      withDefaultModels,
-      config: Object.keys(providerConfig).length > 0 ? (providerConfig as object) : undefined,
-      enabled: enabled ?? true,
-    },
-    select: {
-      id: true,
-      adapter: true,
-      provider: true,
-      keyPreview: true,
-      baseUrl: true,
-      customModels: true,
-      withDefaultModels: true,
-      config: true,
-      enabled: true,
-      createdBy: true,
-      createTime: true,
-      updateTime: true,
-    },
   });
+  if (existingProvider) {
+    return errorResponse("A provider with this name already exists in this workspace", 409);
+  }
 
-  return successResponse(modelProvider, 201);
+  try {
+    const modelProvider = await prisma.modelProvider.create({
+      data: {
+        workspaceId,
+        adapter,
+        provider,
+        keyCipher,
+        keyPreview: credentialPreview,
+        baseUrl: baseUrl || null,
+        customModels,
+        withDefaultModels,
+        config: Object.keys(providerConfig).length > 0 ? (providerConfig as object) : undefined,
+        enabled: enabled ?? true,
+        createdBy: user.id,
+      },
+      select: {
+        id: true,
+        adapter: true,
+        provider: true,
+        keyPreview: true,
+        baseUrl: true,
+        customModels: true,
+        withDefaultModels: true,
+        config: true,
+        enabled: true,
+        createdBy: true,
+        createTime: true,
+        updateTime: true,
+      },
+    });
+
+    if (baseUrl) {
+      await auditProviderEndpoint({
+        actorUserId: user.id,
+        workspaceId,
+        providerId: modelProvider.id,
+        previousBaseUrl: null,
+        baseUrl,
+      });
+    }
+    return successResponse(modelProvider, 201);
+  } catch (error) {
+    if (isPrismaKnownError(error, "P2002")) {
+      return errorResponse("A provider with this name already exists in this workspace", 409);
+    }
+    throw error;
+  }
 }
 export const GET = withImpersonationPolicy(handleGET);
 export const POST = withImpersonationPolicy(handlePOST);

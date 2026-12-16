@@ -44,7 +44,7 @@ make env-secrets
 
 This helper copies `.env.example` to `.env` if `.env` does not already exist, sets file permissions to `chmod 600`, and populates 32-byte hex secrets for any missing or placeholder values without placing credentials in process arguments (`argv`).
 
-Or generate each secret manually using `openssl` and paste unique values into your `.env`:
+Or first run `chmod 600 .env`, then generate each secret manually using `openssl` and paste unique values into your `.env`:
 
 ```bash
 # Run this command to generate distinct 32-byte hex strings:
