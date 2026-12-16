@@ -185,12 +185,18 @@ export async function createRepairAttempt(
   } catch (error) {
     // A concurrent create with the same key committed first.
     if (!isUniqueViolation(error)) throw error;
-    const existing = await db.repairAttempt.findFirst({
-      where: { ...key.projectId_initiatorUserId_idempotencyKey, project: { deleteTime: null } },
-    });
+    const existing = await findRepairAttemptByKey(db, key.projectId_initiatorUserId_idempotencyKey);
     if (!existing) return { ok: false, reason: "project_not_found" };
     return replay(existing);
   }
+}
+
+/** The attempt this member's idempotency key already created in a live project, or null. */
+export async function findRepairAttemptByKey(
+  db: Pick<PrismaClient, "repairAttempt">,
+  key: { projectId: string; initiatorUserId: string; idempotencyKey: string },
+): Promise<RepairAttempt | null> {
+  return db.repairAttempt.findFirst({ where: { ...key, project: { deleteTime: null } } });
 }
 
 async function findLiveAttempt(db: Db, projectId: string, attemptId: string) {

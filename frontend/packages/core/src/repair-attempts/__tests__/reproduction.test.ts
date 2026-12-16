@@ -15,6 +15,7 @@ import {
   RepairReproduceRequestSchema,
   RepairStartCheckSchema,
   repairInputFromCheck,
+  startRepeatsAttempt,
   StartRepairAttemptRequestSchema,
   type RepairStartCheckReady,
 } from "../reproduction.ts";
@@ -222,6 +223,53 @@ describe("prepare and start bodies", () => {
     expect(confirmationMatches(check, { ...ok, baselineRunSha256: "0".repeat(64) })).toBe(false);
     expect(confirmationMatches(check, { ...ok, baseSha: "c".repeat(40) })).toBe(false);
     expect(confirmationMatches(check, { ...ok, lastChangedCommit: "c".repeat(40) })).toBe(false);
+  });
+});
+
+describe("a repeated start", () => {
+  const source = { traceId: "t1", spanId: null, findingId: "f1", signalId: null };
+  const check = readyCheck();
+  const { owner, name, baseRef } = check.repository;
+  const start = {
+    source,
+    repository: { owner, name, baseRef },
+    originalCase: CASE,
+    idempotencyKey: "k1",
+    sessionId: "s1",
+    confirm: {
+      baseSha: check.repository.baseSha,
+      baselineRunSha256: check.reviewedBaseline.runSha256,
+      baselineCasesSha256: check.reviewedBaseline.casesSha256,
+      lastChangedCommit: check.reviewedBaseline.lastChangedCommit,
+    },
+  };
+  const attempt = {
+    sessionId: "s1",
+    inputVersion: 1,
+    input: repairInputFromCheck({ source, check, originalCase: CASE }),
+  };
+
+  it("matches the attempt it created, whatever order its fields arrive in", () => {
+    expect(startRepeatsAttempt(StartRepairAttemptRequestSchema.parse(start), attempt)).toBe(true);
+    const originalCase = { ...CASE, input: { intent: "refund", orderId: "o-77" } };
+    expect(startRepeatsAttempt({ ...start, originalCase }, attempt)).toBe(true);
+    // Its chat was deleted since, which clears the link, or it was started without one.
+    expect(startRepeatsAttempt(start, { ...attempt, sessionId: null })).toBe(true);
+  });
+
+  it.each([
+    ["failure", { source: { ...source, traceId: "t2" } }],
+    ["branch", { repository: { owner, name, baseRef: "release" } }],
+    ["original case", { originalCase: { ...CASE, input: "another" } }],
+    ["chat", { sessionId: null }],
+    ["confirmed baseline", { confirm: { ...start.confirm, baselineRunSha256: "0".repeat(64) } }],
+    ["confirmed commit", { confirm: { ...start.confirm, baseSha: "c".repeat(40) } }],
+  ])("does not match with another %s", (_what, changed) => {
+    expect(startRepeatsAttempt({ ...start, ...changed }, attempt)).toBe(false);
+  });
+
+  it("does not match an input this build cannot read", () => {
+    expect(startRepeatsAttempt(start, { ...attempt, inputVersion: 2 })).toBe(false);
   });
 });
 

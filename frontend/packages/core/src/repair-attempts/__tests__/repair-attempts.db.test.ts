@@ -10,6 +10,7 @@ import { APPROVAL_REQUIRED_EVIDENCE, type RepairAttemptState } from "../contract
 import {
   claimRepairAttemptLease,
   createRepairAttempt,
+  findRepairAttemptByKey,
   interruptExpiredRepairAttempt,
   listExpiredRepairLeases,
   renewRepairAttemptLease,
@@ -189,6 +190,13 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       expect(again).toMatchObject({ ok: true, created: false });
       if (!first.ok || !again.ok) return;
       expect(again.attempt.id).toBe(first.attempt.id);
+      // The key finds it for its own member and project, and for nobody else.
+      const { idempotencyKey } = request;
+      const find = (projectId: string, initiatorUserId: string) =>
+        findRepairAttemptByKey(db, { projectId, initiatorUserId, idempotencyKey });
+      expect((await find(ids.project, ids.member))?.id).toBe(first.attempt.id);
+      expect(await find(ids.project, ids.viewer)).toBeNull();
+      expect(await find(ids.otherProject, ids.member)).toBeNull();
       expect(first.attempt).toMatchObject({ state: "pending", rowVersion: 0, inputVersion: 1 });
     });
 
@@ -702,6 +710,13 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       const attempt = await newAttempt(project);
       await db.project.update({ where: { id: project }, data: { deleteTime: NOW } });
       expect(await getRepairAttempt(db, { projectId: project, attemptId: attempt.id })).toBeNull();
+      expect(
+        await findRepairAttemptByKey(db, {
+          projectId: project,
+          initiatorUserId: attempt.initiatorUserId,
+          idempotencyKey: attempt.idempotencyKey,
+        }),
+      ).toBeNull();
       expect(
         await transitionRepairAttempt(db, {
           projectId: project,
