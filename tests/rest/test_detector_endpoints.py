@@ -1384,9 +1384,10 @@ def _meter_fake_query(versions: list[tuple]):
     """A mock ``ch.query`` evaluating the meter over fixture versions.
 
     Mirrors the production query's semantics: collapse each
-    (project_id, detector_id, run_id) to its latest version by
-    (timestamp, status, used_inference) — same-millisecond ties resolve to
-    'failed', and to a billed row — window on the collapsed timestamp, then
+    (project_id, detector_id, run_id) to its latest status by (timestamp, status)
+    and its latest usage flag by (timestamp, used_inference, status) — a
+    same-millisecond tie resolves the status to 'failed' and the flag to billed
+    if any tied row was — window on the collapsed timestamp, then
     count runs whose latest version completed or recorded inference usage.
     Project and window bounds are read from the bound parameters, matching the
     SQL's parameterized filters; the scope assertions in the tests check the
@@ -1411,19 +1412,20 @@ def _meter_fake_query(versions: list[tuple]):
         wanted = set(parameters["project_ids"])
         detectors_only = "source = 'detector'" in _collapse_scopes(sql)[0]
         start, end = parameters["start"], parameters["end"]
-        latest: dict[tuple, tuple] = {}
+        by_status: dict[tuple, tuple] = {}
+        by_usage: dict[tuple, tuple] = {}
         for project_id, detector_id, run_id, status, used_inference, ts, *rest in versions:
             source = rest[0] if rest else "detector"
             if project_id not in wanted or (detectors_only and source != "detector"):
                 continue
             key = (project_id, detector_id, run_id)
-            candidate = (ts, status, used_inference)
-            if key not in latest or candidate >= latest[key]:
-                latest[key] = candidate
+            by_status[key] = max(by_status.get(key, (ts, status)), (ts, status))
+            usage_key = (ts, used_inference, status)
+            by_usage[key] = max(by_usage.get(key, usage_key), usage_key)
         total = sum(
             1
-            for ts, status, used in latest.values()
-            if start <= ts < end and (status == "completed" or used)
+            for key, (ts, status) in by_status.items()
+            if start <= ts < end and (status == "completed" or by_usage[key][1])
         )
         return _make_query_result([(total,)], ["total"])
 
@@ -1565,7 +1567,7 @@ class TestUsageBillsEveryStoredRow:
         # classification picked with the same ordering, preferring a billed
         # row on a full tie so a billed call is never forgotten.
         assert "argmax(status, (timestamp, status))" in inner
-        assert "argmax(used_inference, (timestamp, status, used_inference))" in inner
+        assert "argmax(used_inference, (timestamp, used_inference, status))" in inner
         # Project isolation: the parameterized project filter lives in the
         # inner scope so the collapse sees every version of the project's
         # runs; the outer scope must not see (or leak) other projects' rows.
@@ -1679,6 +1681,17 @@ class TestUsageBillsEveryStoredRow:
             ("p1", "d1", "tie-billed", "failed", False, "2026-07-10 10:00:00"),
         ]
         assert self._meter_count(client, mock_ch, secret, tie_billed) == 1
+        # A billed completed row tied with an unbilled failed one: the status
+        # resolves to failed, but the billed call still counts.
+        tie_billed_completed = [
+            ("p1", "d1", "tie-billed-completed", "completed", True, "2026-07-10 10:00:00"),
+            ("p1", "d1", "tie-billed-completed", "failed", False, "2026-07-10 10:00:00"),
+        ]
+        assert self._meter_count(client, mock_ch, secret, tie_billed_completed) == 1
+        # The query, not only this mirror: the usage flag is collapsed with
+        # used_inference ahead of status, so a tied billed row wins.
+        runs_sql = " ".join(mock_ch.query.call_args_list[-1].args[0].split())
+        assert "argMax(used_inference, (timestamp, used_inference, status))" in runs_sql
 
     def test_usage_details_legacy_rows_follow_the_default_classification(
         self, client, mock_ch, secret

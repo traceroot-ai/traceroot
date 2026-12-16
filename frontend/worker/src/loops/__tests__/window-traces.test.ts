@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loopWindowStart, windowHasTraces } from "../window-traces.js";
+import { firstLookStats, loopWindowStart, windowHasTraces } from "../window-traces.js";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const fetchMock = vi.fn();
@@ -60,5 +60,57 @@ describe("windowHasTraces", () => {
     await expect(windowHasTraces("p1", 24, NOW)).rejects.toThrow("HTTP 503");
     fetchMock.mockResolvedValueOnce(Response.json({ detail: "x" }));
     await expect(windowHasTraces("p1", 24, NOW)).rejects.toThrow("without data");
+  });
+});
+
+describe("firstLookStats", () => {
+  beforeEach(() => {
+    vi.stubEnv("INTERNAL_API_SECRET", "unit-test-secret");
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("reads the trace list's totals: all traces, and those with a model or tool span", async () => {
+    fetchMock.mockImplementation(async (target: string) =>
+      Response.json({
+        data: [],
+        meta: { total: new URL(target).searchParams.has("filters") ? 29 : 42 },
+      }),
+    );
+    const start = new Date("2026-11-01T00:00:00.000Z");
+    expect(await firstLookStats("p/1", start)).toEqual({ traces: 42, modelOrToolTraces: 29 });
+
+    const urls = fetchMock.mock.calls.map(([target]) => new URL(target));
+    for (const url of urls) {
+      expect(url.pathname).toBe("/api/v1/projects/p%2F1/traces");
+      expect(url.searchParams.get("limit")).toBe("1");
+      expect(url.searchParams.get("start_after")).toBe(start.toISOString());
+    }
+    expect(urls.map((u) => u.searchParams.get("filters"))).toEqual([
+      null,
+      JSON.stringify([{ field: "span_kind", op: "in", value: ["LLM", "DECISION", "TOOL"] }]),
+    ]);
+    expect(fetchMock.mock.calls[0]![1].headers).toEqual({
+      "X-Internal-Secret": "unit-test-secret",
+    });
+  });
+
+  it("throws on a non-2xx answer or one without a total, and stops when aborted", async () => {
+    fetchMock.mockImplementation(async () => new Response("boom", { status: 503 }));
+    await expect(firstLookStats("p1", NOW)).rejects.toThrow("HTTP 503");
+    fetchMock.mockImplementation(async () => Response.json({ data: [] }));
+    await expect(firstLookStats("p1", NOW)).rejects.toThrow("without a total");
+
+    const shutdown = new AbortController();
+    shutdown.abort();
+    fetchMock.mockImplementation(async (_target: string, init: RequestInit) => {
+      init.signal?.throwIfAborted();
+      return Response.json({ data: [], meta: { total: 1 } });
+    });
+    await expect(firstLookStats("p1", NOW, shutdown.signal)).rejects.toThrow();
   });
 });

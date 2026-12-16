@@ -34,11 +34,14 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
 }));
 
 const verifyInternalSecretMock = vi.fn();
+const getWorkspaceMembershipMock = vi.fn();
 vi.mock("@/lib/auth-helpers", () => ({
   verifyInternalSecret: (...args: unknown[]) => verifyInternalSecretMock(...args),
+  getWorkspaceMembership: (...args: unknown[]) => getWorkspaceMembershipMock(...args),
 }));
 
 import { POST } from "./route";
+import { alertSummarySelect } from "@/app/api/projects/[projectId]/alerts/serialize";
 
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
@@ -101,6 +104,7 @@ beforeEach(() => {
   alertCountMock.mockReset();
   userFindManyMock.mockReset();
   verifyInternalSecretMock.mockReset();
+  getWorkspaceMembershipMock.mockReset();
   verifyInternalSecretMock.mockReturnValue(true);
   userFindManyMock.mockResolvedValue([
     { id: "user-1", name: "Ada Lovelace", email: "ada@example.com" },
@@ -167,12 +171,14 @@ describe("POST /api/internal/project-alerts", () => {
       ],
       meta: { page: 0, limit: 50, total: 2, capacity: { used: 2, max: 100 } },
     });
-    expect(alertFindManyMock.mock.calls[0][0]).toMatchObject({
+    expect(alertFindManyMock).toHaveBeenCalledWith({
       where: { projectId: "proj-1" },
+      select: alertSummarySelect,
       orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: 0,
       take: 50,
     });
+    expect(alertFindManyMock.mock.calls[0][0].select).not.toHaveProperty("emailRecipient");
     // Without a search the page count doubles as the capacity count.
     expect(alertCountMock).toHaveBeenCalledTimes(1);
   });
@@ -221,9 +227,14 @@ describe("POST /api/internal/project-alerts", () => {
       filters: [{ field: "model_name", op: "=", value: "gpt-4o" }],
       renotify: { mode: "EVERY", intervalMinutes: 60 },
       noDataMode: "HOLD",
+      slackEnabled: false,
+      emailRecipient: "owner@example.com",
+      project: { workspaceId: "ws-own" },
     });
 
-    const res = await POST(makeRequest({ projectId: "proj-1", alertId: "alert-1" }));
+    const res = await POST(
+      makeRequest({ projectId: "proj-1", alertId: "alert-1", userId: "user-1" }),
+    );
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -232,13 +243,47 @@ describe("POST /api/internal/project-alerts", () => {
         filters: [{ field: "model_name", op: "=", value: "gpt-4o" }],
         renotify: { mode: "EVERY", intervalMinutes: 60 },
         noDataMode: "HOLD",
+        channels: { slack: false, email: "owner@example.com" },
       },
     });
     expect(alertFindFirstMock.mock.calls[0][0]).toMatchObject({
       where: { id: "alert-1", projectId: "proj-1" },
     });
     expect(alertFindManyMock).not.toHaveBeenCalled();
+    expect(getWorkspaceMembershipMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [undefined, null, null],
+    ["user-1", null, null],
+    ["user-1", "VIEWER", null],
+    ["user-1", "MEMBER", null],
+    ["user-1", "ADMIN", "oncall@example.com"],
+  ])(
+    "applies demo recipient visibility for identity %s with role %s",
+    async (userId, role, email) => {
+      vi.stubEnv("DEMO_WORKSPACE_ID", "ws-demo");
+      try {
+        getWorkspaceMembershipMock.mockResolvedValue(role ? { role } : null);
+        alertFindFirstMock.mockResolvedValue({
+          ...summaryRow,
+          filters: [],
+          renotify: { mode: "OFF" },
+          noDataMode: "HOLD",
+          slackEnabled: true,
+          emailRecipient: "oncall@example.com",
+          project: { workspaceId: "ws-demo" },
+        });
+        const res = await POST(makeRequest({ projectId: "proj-1", alertId: "alert-1", userId }));
+        expect(res.status).toBe(200);
+        expect((await res.json()).alert.channels).toEqual({ slack: true, email });
+        if (userId) expect(getWorkspaceMembershipMock).toHaveBeenCalledWith(userId, "ws-demo");
+        else expect(getWorkspaceMembershipMock).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it("returns 404 when the alert is not in the project", async () => {
     alertFindFirstMock.mockResolvedValue(null);

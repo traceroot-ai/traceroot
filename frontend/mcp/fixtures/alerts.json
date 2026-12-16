@@ -38,6 +38,7 @@
   "detail": {
     "id": "alert-001",
     "name": "Slow traces",
+    "channels": { "slack": true, "email": null },
     "view": "SPANS",
     "measure": "latency",
     "aggregation": "p95",

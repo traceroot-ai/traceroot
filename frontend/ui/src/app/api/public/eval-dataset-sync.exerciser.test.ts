@@ -426,6 +426,8 @@ describe("A3: patch dataset metadata", () => {
 
 describe("B3: additive scores", () => {
   beforeEach(() => {
+    // The result's run, as its foreign key requires: the scores route reads its status.
+    fakePrisma.evaluationRun.rows.push({ id: "run1", projectId: PROJECT_ID, status: "running" });
     fakePrisma.evaluationResult.rows.push({
       id: "res1",
       runId: "run1",
@@ -492,20 +494,21 @@ describe("B2: /complete is replay-safe and terminal", () => {
     expect(afterFirst.completedAt).toBeInstanceOf(Date);
     const firstCompletedAt = afterFirst.completedAt as Date;
 
-    // A retried/corrected completion is accepted — the SDK completing with final
-    // counts a second time is the normal retry shape — but must not re-stamp the
-    // finish time.
+    // A retried completion is accepted — the SDK completing a second time is the
+    // normal retry shape — as a replay: it keeps the status the run finished with
+    // and must not re-stamp the finish time.
     const replay = await complete({ status: "failed" });
     expect(replay.status).toBe(200);
+    expect((await readJson(replay)).status).toBe("completed");
     const afterReplay = fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!;
-    expect(afterReplay.status).toBe("failed");
+    expect(afterReplay.status).toBe("completed");
     expect(afterReplay.completedAt).toEqual(firstCompletedAt);
 
     // A finished run can never be walked back to "running".
     const reopen = await complete({ status: "running" });
     expect(reopen.status).toBe(409);
     expect((await readJson(reopen)).error as string).toContain("cannot be reopened");
-    expect(fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!.status).toBe("failed");
+    expect(fakePrisma.evaluationRun.rows.find((r) => r.id === "run1")!.status).toBe("completed");
   });
 });
 

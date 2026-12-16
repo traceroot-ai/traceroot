@@ -108,6 +108,17 @@ describe("LoopRunsTable", () => {
     expect(onOpen).toHaveBeenCalledWith(withSession);
   });
 
+  it("labels a First look run", () => {
+    render(
+      <LoopRunsTable
+        runs={[run("quiet", { trigger: "first_look" })]}
+        onOpenTranscript={() => {}}
+      />,
+    );
+    expect(screen.getByText(/· First look$/)).toBeTruthy();
+    expect(screen.queryByText(/· Scheduled/)).toBeNull();
+  });
+
   it("lists quiet and skipped runs as ordinary rows", () => {
     render(
       <LoopRunsTable

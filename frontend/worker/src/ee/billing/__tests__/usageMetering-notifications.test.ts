@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@traceroot/core", () => ({
   prisma: {
     workspace: { findMany: mocks.workspaceFindMany, update: mocks.workspaceUpdate },
+    deletedUsageHour: {
+      groupBy: vi.fn().mockResolvedValue([]),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
+    },
     detectorRca: { count: mocks.detectorRcaCount },
     aIMessage: {
       count: vi.fn().mockResolvedValue(0),
