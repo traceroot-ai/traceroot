@@ -107,7 +107,11 @@ export function CaseInspector({
   );
 
   // Only the open case's two traces are fetched.
-  const { trace: baselineTrace } = useCaseTrace(projectId, baselineResult, baselineRun);
+  const { fetch: baselineFetch, trace: baselineTrace } = useCaseTrace(
+    projectId,
+    baselineResult,
+    baselineRun,
+  );
   const { fetch: candidateFetch, trace: candidateTrace } = useCaseTrace(
     projectId,
     candidateResult,
@@ -120,6 +124,15 @@ export function CaseInspector({
 
   const baselineTag = tagOf(baselineId);
   const candidateTag = tagOf(candidateId);
+
+  // The baseline's trace may still arrive, or load the next time; the plan's retention window
+  // is final. Offered through a retry too, which clears the error, so focus stays on it.
+  const retryBaseline =
+    baselineTrace.kind === "missing" ||
+    (baselineTrace.kind === "reported" &&
+      !baselineTrace.trace &&
+      baselineFetch.errorUpdateCount > 0 &&
+      !isRetentionError(baselineTrace.error));
 
   // With no trace of the candidate's to show, the panel says why in its place.
   const notice =
@@ -221,13 +234,18 @@ export function CaseInspector({
           defaultDiffOn
           diffBaseline={diffBaseline}
           diffToolbar={
-            <PairPicker
-              runs={model.runs}
-              pair={pair}
-              tagOf={tagOf}
-              dotFor={dotFor}
-              onChange={onChangePair}
-            />
+            <>
+              {retryBaseline && (
+                <TryTraceAgain trace={baselineFetch} name={`${baselineTag}'s trace`} />
+              )}
+              <PairPicker
+                runs={model.runs}
+                pair={pair}
+                tagOf={tagOf}
+                dotFor={dotFor}
+                onChange={onChangePair}
+              />
+            </>
           }
           // A missing trace can be checked for again, as on run detail.
           spanHeaderAction={

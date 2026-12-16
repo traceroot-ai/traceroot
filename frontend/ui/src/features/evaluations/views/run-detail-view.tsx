@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { ProjectBreadcrumb } from "@/features/projects/components";
-import { useSeedTraceIO } from "@/features/offline-eval/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
@@ -81,10 +80,6 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
     () => (run && openResult && !useRealTrace ? buildEvalTrace(openResult, run) : undefined),
     [run, openResult, useRealTrace],
   );
-  // Seed its span I/O when it opens, for the span panel to read from the cache: a
-  // span is only selected by a click, after this runs.
-  const seededTraces = React.useMemo(() => (fallbackTrace ? [fallbackTrace] : []), [fallbackTrace]);
-  useSeedTraceIO(projectId, seededTraces);
 
   const panelTraceId = useRealTrace ? realTraceId : fallbackTrace?.trace_id;
   const panelOverride = useRealTrace ? undefined : fallbackTrace;

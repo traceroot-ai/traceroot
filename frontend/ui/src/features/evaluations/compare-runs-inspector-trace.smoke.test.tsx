@@ -220,6 +220,7 @@ beforeEach(() => {
       isLoading: false,
       isFetching: false,
       isError: !!error,
+      errorUpdateCount: error ? 1 : 0,
       refetch: traces.refetch,
     };
   });
@@ -396,10 +397,23 @@ describe("A comparison case in the trace panel", () => {
     expect(divergence()).toBe("#2's trace has expired or isn't ingested yet");
   });
 
+  it.each([
+    ["can't be found", undefined, "#2's trace has expired or isn't ingested yet"],
+    ["failed to load", new ApiError(500, "boom"), "Couldn't load #2's trace"],
+  ])("checks again for a baseline's trace that %s", (_, error, reason) => {
+    if (error) traces.errors.set("trace-c2", error);
+    withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
+    expect(divergence()).toBe(reason);
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Try again: #2's trace" }));
+    expect(traces.refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("says when the baseline's trace is outside the plan's retention window", () => {
     traces.errors.set("trace-c2", retentionError());
     withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
     expect(divergence()).toBe("#2's trace is outside your retention window");
+    // Trying again can't bring it back.
+    expect(within(inspector()).queryByRole("button", { name: /^Try again/ })).toBeNull();
   });
 
   it("says so when the baseline has no result for the case", () => {
