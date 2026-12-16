@@ -14,7 +14,7 @@ import { useSession as useAuthSession } from "@/lib/auth-client";
 import { ContentRenderer } from "./ContentRenderer";
 import { formatDuration, formatCost, formatTokens, buildUrlWithFilters } from "@/lib/utils";
 import { toTimestampBounds } from "@/lib/date-filter";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import type { SessionTraceItem } from "@/types/api";
 

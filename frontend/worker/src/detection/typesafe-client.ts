@@ -1,3 +1,4 @@
+import { InvalidProviderUrlError, providerFetch } from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for TypeSafe's System One (`POST {baseUrl}/systemone`).
  *
@@ -93,7 +94,7 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
       let response: Response;
       let text: string;
       try {
-        response = await fetch(url, {
+        response = await providerFetch(url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -106,9 +107,13 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
         text = await response.text();
       } catch (err) {
         if (controller.signal.aborted) throw new Error(timeoutMessage);
-        throw new Error(
-          `TypeSafe request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const reason =
+          err instanceof Error && err.cause instanceof InvalidProviderUrlError
+            ? err.cause.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        throw new Error(`TypeSafe request failed: ${reason}`);
       }
 
       if (response.ok) return parseResult(text, questions);
@@ -181,7 +186,7 @@ function describeDetail(rawBody: string): string | null {
 }
 
 /** retry-after-ms, then retry-after (seconds or HTTP date), then exponential backoff. */
-function retryDelayMs(headers: Headers, attempt: number): number {
+export function retryDelayMs(headers: Headers, attempt: number): number {
   const ms = Number(headers.get("retry-after-ms"));
   if (headers.get("retry-after-ms") !== null && Number.isFinite(ms) && ms >= 0) return ms;
   const retryAfter = headers.get("retry-after");
@@ -194,7 +199,7 @@ function retryDelayMs(headers: Headers, attempt: number): number {
   return BASE_BACKOFF_MS * 2 ** attempt;
 }
 
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const t = setTimeout(done, ms);

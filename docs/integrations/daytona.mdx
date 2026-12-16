@@ -1,0 +1,111 @@
+---
+title: Run the traceroot Agent Sandbox on Daytona
+sidebarTitle: Daytona
+description: "Set SANDBOX_PROVIDER=daytona in self-hosted traceroot so the Agent clones your repository, reads code, and runs commands in a hosted Daytona sandbox."
+---
+
+Run the traceroot Agent's sandbox on [Daytona](https://www.daytona.io), a hosted sandbox service. The agent clones your repository into the sandbox, reads the code behind a failing span and runs commands there. With `SANDBOX_PROVIDER=daytona`, each session's sandbox is created in your Daytona account, and the machine that runs traceroot needs no Docker access for it.
+
+<Note>
+  This page is for a self-hosted traceroot run from its repository. `docker` stays the default sandbox provider, and nothing changes until you set `SANDBOX_PROVIDER`. See [Self-Hosting](/developer/self-hosting) to get traceroot running first.
+</Note>
+
+## Requirements
+
+- traceroot run from its repository with `make dev` or the Docker Compose stack (`make prod`), and a model provider key for the agent.
+- A Daytona account and an API key. Daytona's [API keys](https://www.daytona.io/docs/en/api-keys/) page covers creating one.
+- Outbound HTTPS from the agent to `app.daytona.io`.
+
+## Set up
+
+Add both settings to `.env` at the root of the repository:
+
+```bash
+SANDBOX_PROVIDER=daytona
+DAYTONA_API_KEY=your-api-key
+```
+
+The same two lines work under `make dev` and in the Docker Compose stack. The agent reads them when it starts. Start traceroot, or restart it if it is already running.
+
+## Verify
+
+1. **In the traceroot UI**: open the agent and ask it to run `cat /etc/os-release` in its sandbox. The answer names Ubuntu 24.04.
+2. **In the Daytona dashboard**: a sandbox with the label `traceroot.session` appears while the session is active.
+3. **In the agent's log**: once the sandbox is set up, the log prints `[DaytonaExecutor] Sandbox ready, workDir: /workspace`. With Docker Compose, read it with:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml logs -f agent
+   ```
+
+## What the agent sets up
+
+The agent creates the sandbox the first time a session needs it.
+
+| Setting | Value |
+|---------|-------|
+| Base image | `ubuntu:24.04` |
+| Tools installed | Git, jq, curl and CA certificates, on a best-effort basis: a failed install is not reported |
+| Workspace | `/workspace`, with `repos`, `traces` and `notes` folders |
+| Region | Daytona's `us` target |
+| Idle stop | After 15 minutes with no call from the agent, even if a process is still running in the sandbox |
+| Lifetime | Ephemeral, so Daytona deletes the sandbox once it stops |
+
+Repository credentials reach `git` through environment variables and never appear in a command line. The agent deletes the sandbox when the session's sandbox is torn down or the agent shuts down.
+
+## Limitations
+
+- The agent connects to Daytona's hosted service at `app.daytona.io` in the `us` target. A self-managed Daytona or another region cannot be set from `.env`.
+- A sandbox that stops after 15 idle minutes is deleted, along with the repository clone and notes in it.
+- `SANDBOX_IDLE_TTL_MINUTES` and `SANDBOX_RECLAIM_ON_START` apply to the `docker` provider. Daytona stops and deletes its own sandboxes.
+- If Daytona takes longer than 60 seconds to create a sandbox, the session's sandbox call fails.
+
+## Troubleshooting
+
+### The sandbox fails with `Unknown sandbox provider`
+
+`SANDBOX_PROVIDER` accepts `docker`, `daytona`, `smol` or `boxlite`. Any other value makes the agent's first sandbox call in a session fail with `Unknown sandbox provider: <value>`. Fix the value in `.env` and restart the agent.
+
+### Sandbox creation fails or times out
+
+The agent creates the sandbox in Daytona's `us` target with `DAYTONA_API_KEY` from `.env`, and waits up to 60 seconds. Check that the key is set for the agent process, and that the agent can reach `app.daytona.io` over HTTPS. Then start a new session.
+
+### The repository clone is gone
+
+A sandbox idle for 15 minutes stops, and Daytona deletes it because it is ephemeral, along with the clone and notes in it. The session keeps pointing at the deleted sandbox, so its later sandbox calls fail. Start a new session to get a new sandbox.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Which sandbox provider does a self-hosted traceroot use?">
+    `docker`, unless `SANDBOX_PROVIDER` says otherwise. Set `SANDBOX_PROVIDER=daytona` and `DAYTONA_API_KEY` in `.env` to create each session's sandbox in your Daytona account instead. The setting works under `make dev` and in the Docker Compose stack, and the agent reads it when it starts, so restart traceroot after changing it.
+  </Accordion>
+  <Accordion title="What happens to a Daytona sandbox after a session?">
+    The agent deletes the sandbox when the session's sandbox is torn down or the agent shuts down. If no call reaches it for 15 minutes, Daytona stops it, and because it is created as ephemeral, Daytona then deletes it with the repository clone and notes in it. `SANDBOX_IDLE_TTL_MINUTES` does not apply to Daytona.
+  </Accordion>
+  <Accordion title="Does a self-hosted traceroot have the free plan's event limit?">
+    No. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. A self-hosted traceroot runs with `ENABLE_BILLING=false`, as in `.env.example`, and skips that check, so ingestion is not limited. [Pricing](https://traceroot.ai/pricing) lists the Cloud plans.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Fixing the reporting query behind the agent's answer](https://traceroot.ai/blog/root-cause-analysis-reporting-query)
+- [The traceroot agent: ask your traces what changed](https://traceroot.ai/blog/2026-10-01-ask-your-traces-what-changed)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Root cause analysis" icon="magnifying-glass" href="/ai-agent/root-cause-analysis">
+    What the agent does in its sandbox when a trace has errors.
+  </Card>
+  <Card title="GitHub integration" icon="github" href="/ai-agent/github-integration">
+    Connect a repository so the agent can clone it into the sandbox.
+  </Card>
+  <Card title="Self-Hosting" icon="server" href="/developer/self-hosting">
+    Run traceroot from its repository.
+  </Card>
+  <Card title="Daytona sandboxes" icon="cube" href="https://www.daytona.io/docs/en/sandboxes/">
+    Daytona's docs on how its sandboxes work.
+  </Card>
+</CardGroup>
