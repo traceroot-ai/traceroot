@@ -266,7 +266,8 @@ def _resolved_by_nested_query(node: exp.Column, column: str, aliased: set[str]) 
     ClickHouse resolves a name in the innermost query that has it, so in
     ``IN (SELECT … FROM spans WHERE span_start_time >= X)`` the filter is the
     subquery's, and its scope reads it like any other WHERE clause. That holds
-    only for a bare name over the subquery's one public table, or a name
+    only for a bare name in a subquery that reads its one public table and
+    nothing else (beside a CTE or a join the name may be the other source's), or a name
     qualified by that table's own alias (its bare name, once aliased, is not:
     the rewrite leaves only the alias). Qualifiers are compared as written, since
     ClickHouse aliases are case-sensitive. Anything else, a mention in PREWHERE,
@@ -288,7 +289,14 @@ def _resolved_by_nested_query(node: exp.Column, column: str, aliased: set[str]) 
     ]
     owners = [table for table in public if _TIME_COLUMN[table.name.lower()] == column]
     if not node.table:
-        return len(public) == 1 and len(owners) == 1
+        source = inner.args.get("from")
+        return (
+            len(public) == 1
+            and len(owners) == 1
+            and not inner.args.get("joins")
+            and source is not None
+            and source.this is owners[0]
+        )
     return any(table.alias_or_name == node.table for table in owners)
 
 

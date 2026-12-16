@@ -1013,8 +1013,8 @@ class TestTimeRange:
         "sql",
         [
             # ClickHouse reads a bare name in WHERE as the SELECT alias first.
-            "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id,"
-            " span_end_time AS span_start_time FROM spans"
+            "SELECT span_id FROM spans WHERE span_id IN (SELECT"
+            " toString(span_end_time) AS span_start_time FROM spans"
             " WHERE span_start_time < '2026-09-01 10:30:00')",
             "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
             " ARRAY JOIN mapKeys(metadata) AS span_start_time"
@@ -1042,6 +1042,13 @@ class TestTimeRange:
             "SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans"
             " WHERE name = 'x' GROUP BY parent_span_id, span_start_time"
             " HAVING span_start_time >= '2026-09-01')",
+            # Beside a CTE the bare name may be the CTE's.
+            "WITH w AS (SELECT trace_id, span_start_time FROM spans)"
+            " SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id FROM spans, w"
+            " WHERE span_start_time >= '2026-09-01')",
+            "WITH w AS (SELECT trace_id, span_start_time FROM spans)"
+            " SELECT span_id FROM spans WHERE span_id IN (SELECT parent_span_id"
+            " FROM (w JOIN spans USING (trace_id)) WHERE span_start_time >= '2026-09-01')",
         ],
         ids=[
             "a SELECT alias with the column's name",
@@ -1054,6 +1061,8 @@ class TestTimeRange:
             "PREWHERE",
             "JOIN ON",
             "HAVING",
+            "a CTE joined to it",
+            "a CTE joined to it in brackets",
         ],
     )
     def test_a_subquery_filtering_the_outer_table_still_refuses(self, sql: str) -> None:
