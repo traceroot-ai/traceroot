@@ -22,14 +22,7 @@ export class SmolExecutor implements Executor {
     if (generation !== this.generation) {
       // destroy() ran while the machine was being created and found nothing to
       // delete, so delete the machine that arrived after it.
-      try {
-        await machine.delete();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(
-          `[SmolExecutor] Failed to delete machine ${machine.name}; delete it by hand: ${msg}`,
-        );
-      }
+      await deleteMachine(machine);
       throw new Error("Machine creation was cancelled: the sandbox was destroyed during init()");
     }
     this.machine = machine;
@@ -95,11 +88,7 @@ export class SmolExecutor implements Executor {
     const machine = this.machine;
     this.machine = null;
     console.log(`[SmolExecutor] Deleting machine ${machine.name}`);
-    try {
-      await machine.delete();
-    } catch {
-      // Ignore errors during cleanup
-    }
+    await deleteMachine(machine);
   }
 
   // Shared with DockerExecutor: caller-supplied values reach git only through env.
@@ -116,5 +105,17 @@ export class SmolExecutor implements Executor {
     if (result.code !== 0) {
       throw new Error(result.stdout || result.stderr || "git clone failed");
     }
+  }
+}
+
+// A machine that cannot be deleted keeps running, so name it for the operator.
+async function deleteMachine(machine: Machine): Promise<void> {
+  try {
+    await machine.delete();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[SmolExecutor] Failed to delete machine ${machine.name}; delete it by hand: ${msg}`,
+    );
   }
 }

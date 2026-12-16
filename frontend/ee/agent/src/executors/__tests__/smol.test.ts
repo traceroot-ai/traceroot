@@ -189,17 +189,25 @@ describe("SmolExecutor", () => {
     expect(newer.exec).toHaveBeenLastCalledWith(["sh", "-c", "ls"], expect.anything());
   });
 
-  it("deletes the machine once, even when the delete fails", async () => {
-    await executor.destroy();
-    expect(mockMachine.delete).not.toHaveBeenCalled();
+  it("deletes the machine once, even when the delete fails, and names it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await executor.destroy();
+      expect(mockMachine.delete).not.toHaveBeenCalled();
 
-    await executor.init();
-    mockMachine.delete.mockRejectedValueOnce(new Error("network error"));
-    await executor.destroy();
-    await executor.destroy();
+      await executor.init();
+      mockMachine.delete.mockRejectedValueOnce(new Error("network error"));
+      await executor.destroy();
+      await executor.destroy();
 
-    expect(mockMachine.delete).toHaveBeenCalledTimes(1);
-    expect(executor.isReady()).toBe(false);
+      expect(mockMachine.delete).toHaveBeenCalledTimes(1);
+      expect(executor.isReady()).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("smol-test");
+      expect(warn.mock.calls[0][0]).toContain("network error");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("is what createExecutor returns for SANDBOX_PROVIDER=smol", () => {
