@@ -5,9 +5,9 @@ founder-email.ts): ink header with two live lines, white card 560px wide,
 teal buttons, founder sign-off, opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
-  mode "cid"   -> images as cid:<name> (test send with inline attachments)
+  mode "cid"   -> images as cid:<file name without .png> (test send with inline attachments)
   mode "url"   -> images at the Resend URLs in IMAGE_URL and NEW_ASSETS (broadcast)
-  mode "local" -> new images from the files next to this script (previews only)
+  mode "local" -> new images from the files in NEW_FILES, next to this script (previews only)
 Writes newsletter.html and newsletter.txt next to this file.
 """
 
@@ -42,8 +42,16 @@ IMAGE_SIZE = {  # displayed at 496px wide; files are 992px wide
 }
 R = "https://resend-attachments.s3.amazonaws.com/LArCMwcCPRoAPH_jtK40AJ"
 HEADER_LINK = "https://app.traceroot.ai"  # the whole header image is the Log in link
-# Images added in this revision. Upload each file in the Resend editor and replace the
-# file name with its URL; "url" and "cid" refuse to build while any is still a file name.
+# Images added in this revision, as files next to this script ("local" and "cid") and as
+# the URLs they were uploaded to in the Resend editor ("url"). "url" refuses to build while
+# an entry in NEW_ASSETS is not a URL yet.
+NEW_FILES = {
+    "header": "header-december.png",
+    "github": "icon-github.png",
+    "discord": "icon-discord.png",
+    "linkedin": "icon-linkedin.png",
+    "x": "icon-x.png",
+}
 NEW_ASSETS = {
     "header": f"{R}/ea558151-96bd-45b2-93d1-c6233cc4883d",  # 1120x336, "Log in" top right between the teal shapes, no arrow
     "github": f"{R}/9cbf9380-3b8a-4785-8ff2-04ebffadf5b5",  # 112x112 each, white mark on an ink circle
@@ -105,9 +113,14 @@ def button(label, url):
 
 
 def asset(key, mode):
+    name = NEW_FILES[key]
+    if mode == "local":
+        return name
+    if mode == "cid":
+        return f"cid:{Path(name).stem}"
     src = NEW_ASSETS[key]
-    if mode != "local" and "://" not in src:
-        sys.exit(f"Upload {src} in the Resend editor and put its URL in NEW_ASSETS first.")
+    if "://" not in src:
+        sys.exit(f"Upload {name} in the Resend editor and put its URL in NEW_ASSETS first.")
     return src
 
 

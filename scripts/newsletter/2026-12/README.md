@@ -20,9 +20,10 @@ python3 build_email.py url
 ```
 
 Writes the broadcast version, with Resend merge tags for the first name and the unsubscribe link.
-`python3 build_email.py url Sam` writes a test version with a fixed first name. `url` and `cid`
-stop with a message while an image in `NEW_ASSETS` is still a file name; `python3 build_email.py
-local` uses the files next to the script, for previews.
+`python3 build_email.py url Sam` writes a test version with a fixed first name. `url` stops with a
+message while an image in `NEW_ASSETS` has no URL yet. `python3 build_email.py local` uses the
+files next to the script, for previews, and `cid` refers to every image as `cid:<file name>` for a
+test send with inline attachments.
 
 ## Preview
 
