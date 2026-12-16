@@ -14,7 +14,6 @@ from rest.rate_limit import (
 )
 from rest.routers.loop_read_common import loop_detail_from_internal, loop_run_from_internal
 from rest.routers.public.account_write import (
-    _NAME_CONFLICT_RESPONSES,
     _WRITE_ERROR_RESPONSES,
     DeleteProjectId,
     DeleteReason,
@@ -68,7 +67,10 @@ def _loop_update_response(data: dict[str, Any]) -> UpdateLoopResponse:
         **_WRITE_ERROR_RESPONSES,
         409: {
             "model": ErrorResponse,
-            "description": "Name already in use, or the project has reached its Loop limit",
+            "description": (
+                "Name already in use, the project has reached its Loop limit, "
+                "or the Loop was deleted during the write"
+            ),
         },
     },
     summary="Create a Loop",
@@ -112,7 +114,13 @@ async def create_loop(
     "/loops/{loop_id}",
     operation_id="update_loop",
     response_model=UpdateLoopResponse,
-    responses=_NAME_CONFLICT_RESPONSES,
+    responses={
+        **_WRITE_ERROR_RESPONSES,
+        409: {
+            "model": ErrorResponse,
+            "description": "Name already in use, or the Loop was deleted during the write",
+        },
+    },
     summary="Edit a Loop",
 )
 @limiter.shared_limit(

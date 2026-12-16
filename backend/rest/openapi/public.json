@@ -13874,7 +13874,7 @@
                 }
               }
             },
-            "description": "Name already in use, or the project has reached its Loop limit"
+            "description": "Name already in use, the project has reached its Loop limit, or the Loop was deleted during the write"
           },
           "422": {
             "content": {
@@ -14231,7 +14231,7 @@
                 }
               }
             },
-            "description": "Name already in use"
+            "description": "Name already in use, or the Loop was deleted during the write"
           },
           "422": {
             "content": {
