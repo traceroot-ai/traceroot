@@ -116,14 +116,10 @@ export function formatTokenFlow(
 export function parseAsUTC(date: string | Date): Date {
   if (date instanceof Date) return date;
 
-  // If the string doesn't have timezone info, treat it as UTC.
-  // A real offset must carry a sign (e.g. "-07:00"); require [+-] so the trailing
-  // "MM:SS" of a whole-second timestamp (e.g. "2026-06-04T06:37:30", emitted when
-  // microseconds are zero) is NOT mistaken for an offset and parsed as local time.
-  if (!date.endsWith("Z") && !date.includes("+") && !/[+-]\d{2}:\d{2}$/.test(date.slice(-6))) {
-    return new Date(date + "Z");
-  }
-  return new Date(date);
+  const timestamp = date.trim();
+  // Require a sign on an offset so the final minutes and seconds do not
+  // make a timezone-less timestamp parse in the browser's local timezone.
+  return new Date(/(?:z|[+-]\d{2}:?\d{2})$/i.test(timestamp) ? timestamp : timestamp + "Z");
 }
 
 /**
@@ -135,6 +131,7 @@ export function formatRelativeTime(date: string | Date | null | undefined): stri
 
   const now = new Date();
   const then = parseAsUTC(date);
+  if (!Number.isFinite(then.getTime())) return "-";
   const diffMs = now.getTime() - then.getTime();
   const diffSeconds = Math.floor(diffMs / 1000);
   const diffMinutes = Math.floor(diffSeconds / 60);
@@ -173,6 +170,7 @@ export function formatDate(date: string | Date | null | undefined): string {
   if (!date) return "-";
 
   const d = parseAsUTC(date);
+  if (!Number.isFinite(d.getTime())) return "-";
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");

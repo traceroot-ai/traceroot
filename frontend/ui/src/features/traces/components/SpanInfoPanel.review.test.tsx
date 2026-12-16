@@ -118,6 +118,7 @@ describe("SpanInfoPanel - Error box source location badges", () => {
 
     const fileParentDiv = fileSpan.parentElement;
     expect(fileParentDiv).toBeTruthy();
+    expect(screen.getByText("Span source").parentElement).toBe(fileParentDiv);
     expect(fileParentDiv?.className).toContain("inline-flex");
     expect(fileParentDiv?.className).toContain("min-w-0");
 

@@ -387,8 +387,12 @@ export function SpanInfoPanel({
                     </div>
                   )}
                   {selection.span.git_source_file && (
-                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                    <div
+                      className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs"
+                      title="Source location recorded for the span, such as the call site"
+                    >
                       <FileCode className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="shrink-0 text-danger">Span source</span>
                       <span className="min-w-0 break-all font-mono text-danger">
                         {selection.span.git_source_file}
                         {selection.span.git_source_line && (
