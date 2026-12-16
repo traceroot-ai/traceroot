@@ -110,6 +110,7 @@ jobs:
           push: false
           load: true
           tags: traceroot-${{ matrix.service }}:test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Match the publishing workflow; each service needs its own cache.
+          cache-from: type=gha,scope=traceroot-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=traceroot-${{ matrix.service }}
           platforms: linux/amd64
