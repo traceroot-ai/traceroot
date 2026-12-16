@@ -305,29 +305,10 @@ def test_the_profile_settings_are_written_once_in_the_alter():
     assert "use_query_cache = 0 CONST" in altered
 
 
-def _policy_order() -> list[str]:
-    """``<policy> ON <target>`` for each CREATE ROW POLICY, in the order the script runs
-    them. Comment lines are dropped first, since the rollback note quotes policy names."""
-    sql = (_BOOTSTRAP / "sql_gateway_users.sql").read_text()
-    code = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
-    return [
-        f"{name} ON {target}"
-        for name, target in re.findall(r"CREATE ROW POLICY OR REPLACE (\w+) ON __DB__\.(\S+)", code)
-    ]
 
-
-def test_the_row_policies_are_created_in_the_order_that_fails_safe():
-    """clickhouse-client stops at the first failing statement, and a table-level policy
-    replaces the database-level ones on its table. So the writer's deny comes first (a
-    failure partway leaves the writer reading nothing rather than everything), and on
-    each table the unrestricted policy for every other account comes before the tenant
-    policy (a failure partway never leaves the application unnamed on a policied table,
-    which would hand its reads to the users_without_row_policies_can_read_rows flag)."""
-    assert _policy_order() == [
-        "sql_gateway_writer_deny ON *",
-        "sql_gateway_others_unrestricted ON *",
-        "sql_gateway_others_unrestricted ON spans",
-        "sql_gateway_tenant_scope ON spans",
-        "sql_gateway_others_unrestricted ON traces",
-        "sql_gateway_tenant_scope ON traces",
-    ]
+def test_the_bootstrap_installs_no_row_policy():
+    """The tenant check lives in the public views (migration 020), once per query. Row
+    policies evaluated it on every row the views read, which multiplied read bytes, and
+    reached only the compose stack; none should come back beside the view check."""
+    for script in sorted(_BOOTSTRAP.glob("*.sql")):
+        assert "ROW POLICY" not in script.read_text().upper(), script.name

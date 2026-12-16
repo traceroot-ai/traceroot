@@ -32,9 +32,11 @@ the ones the query would have come back with had a row matched.
 
 **Every statement carries the tenant in its query id.** Each query, the
 ``DESCRIBE`` included, is sent with ``tenant_query_id(project_id)`` for the
-authenticated project, which the row policies in
-``bootstrap/sql_gateway_users.sql`` read to limit the curated views to that
-project. The threat model, rollout and limits are documented there.
+authenticated project. The public views' tenant check (migration
+``020_check_tenant_in_public_sql_views.sql``) reads the tenant from this id and
+returns nothing when it does not match the project the SQL names; an id the
+server generated, or any other shape, reads nothing. That migration's header has
+the threat model, rollout and limits.
 """
 
 from __future__ import annotations
@@ -270,12 +272,15 @@ def tenant_query_id(project_id: str) -> str:
     """The query id that lets a statement read *project_id*'s rows, and no others.
 
     A fresh lowercase uuid4 every call: ClickHouse refuses a second running
-    query with an id already in use, and the row policies accept only this
-    exact shape, so anything else (an id the server generated, one with an
-    upper-case or missing suffix) reads nothing.
+    query with an id already in use. The tenant is everything before the last
+    37 characters (the ':' and the uuid), so a project id may itself contain
+    ':'. The views' check accepts only this exact shape, so anything else (an
+    id the server generated, one with an upper-case or missing suffix) reads
+    nothing.
 
-    The ``sql_gateway_tenant_scope`` row policies in
-    ``bootstrap/sql_gateway_users.sql`` parse this format: change both together.
+    The public views' tenant check in migration
+    ``020_check_tenant_in_public_sql_views.sql`` parses this format: change both
+    together.
     """
     return f"{project_id}:{uuid.uuid4()}"
 
@@ -313,7 +318,7 @@ def _described_columns(
     it caps everything else.
 
     It carries a tenant query id of its own like any other statement. The
-    shape of an answer does not depend on which rows the policies admit, but a
+    shape of an answer does not depend on which rows the tenant check admits, but a
     scalar subquery is evaluated while analysing, and that must read the same
     rows the query did.
 
@@ -393,7 +398,7 @@ class SqlQueryService:
         """
         if not project_id:
             # Authentication always yields a project, so this is a defect upstream.
-            # Refused here rather than sent: the policies would read nothing for an
+            # Refused here rather than sent: the views would answer nothing for an
             # empty tenant, and an empty answer would look like a quiet project.
             logger.error("public sql called without a project")
             raise SqlExecutionError(_UNEXPECTED, is_client_error=False)
@@ -417,7 +422,7 @@ class SqlQueryService:
         try:
             # No settings argument. See the module docstring: readonly = 1
             # refuses every per-query override, stricter ones included. The query
-            # id is not a setting; it names the tenant the row policies admit.
+            # id is not a setting; it names the tenant the public views admit.
             result = client.query(
                 wrapped, parameters=merged_params, query_id=tenant_query_id(project_id)
             )

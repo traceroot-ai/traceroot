@@ -134,13 +134,13 @@ class TestExecutedSql:
 
 
 # ---------------------------------------------------------------------------
-# The tenant the row policies admit
+# The tenant carried in the query id
 # ---------------------------------------------------------------------------
 
-#: The shape the row policies in bootstrap/sql_gateway_users.sql accept (anything,
-#: a ':', a lowercase uuid, which they cut off by length), narrowed to a version-4
-#: uuid. PID itself contains ':', so the prefix is checked by equality, not split.
-_POLICY_SHAPE = re.compile(
+#: The shape the public views' tenant check accepts (anything, a ':', a lowercase
+#: uuid, which it cuts off by length), narrowed to a version-4 uuid. PID itself
+#: contains ':', so the prefix is checked by equality, not split.
+_QUERY_ID_SHAPE = re.compile(
     r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
 
@@ -150,8 +150,8 @@ class TestTenantQueryId:
         client = FakeClient(rows=[["s1"]])
         _service(client).run("SELECT span_id FROM spans", PID)
         query_id = client.last["query_id"]
-        assert _POLICY_SHAPE.fullmatch(query_id), query_id
-        # What the policy computes: everything but the last 37 characters.
+        assert _QUERY_ID_SHAPE.fullmatch(query_id), query_id
+        # What the tenant check computes: everything but the last 37 characters.
         assert query_id[:-37] == PID
 
     def test_the_query_id_is_not_a_setting(self) -> None:

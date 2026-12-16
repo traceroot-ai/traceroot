@@ -13,9 +13,8 @@
 
 -- 1) Read-only caps as CONST (immutable; a readonly=1 user cannot change them).
 -- The query cache is off for the same reason the caps are CONST: it keys on the SQL
--- text and settings, not on the query id, so with the tenant row policies in
--- sql_gateway_users.sql a cached answer computed for one project could be served to
--- a query naming another.
+-- text and settings, not the query id, so it would serve one project's cached answer
+-- past the public views' tenant check (migration 020) to a query naming another.
 --
 -- The list lives only in the ALTER: IF NOT EXISTS leaves a profile from an earlier run
 -- untouched, and ALTER ... SETTINGS replaces the whole list rather than merging into it,

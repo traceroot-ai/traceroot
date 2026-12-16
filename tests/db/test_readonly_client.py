@@ -202,9 +202,9 @@ class TestReadonlyClient:
 
     def test_the_fallback_turns_the_query_cache_off(self, monkeypatch):
         """The read-only profile pins use_query_cache = 0 CONST: the cache keys on SQL
-        text and settings, not the query id the row policies read, so it could hand one
-        tenant's view answer to another. The fallback has no profile, so it rides on the
-        handle, where the caller cannot override it."""
+        text and settings, not the query id the views' tenant check reads (migration
+        020), so it could hand one tenant's view answer to another. The fallback has no
+        profile, so it rides on the handle, where the caller cannot override it."""
         ch = ch_client_mod.settings.clickhouse
         monkeypatch.setattr(ch, "ro_user", None, raising=False)
         monkeypatch.setenv("ENABLE_BILLING", "false")

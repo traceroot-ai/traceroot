@@ -311,9 +311,9 @@ class ClickHouseClient:
             query_id (str | None): The id the server records for this query and
                 exposes to it as ``initialQueryID()``. Not a ClickHouse setting:
                 the driver sends it as the HTTP ``query_id`` parameter, so a
-                ``readonly = 1`` user may set it and the SQL itself cannot. The SQL
-                gateway's row policies read the tenant from it. ``None`` lets the
-                server generate one.
+                ``readonly = 1`` user may set it and the SQL itself cannot. The
+                public views' tenant check reads the tenant from it. ``None`` lets
+                the server generate one.
 
         Returns:
             QueryResult: The clickhouse-connect query result.
@@ -386,9 +386,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
       log a loud warning.
 
     Tenant isolation still depends on the application binding the authenticated
-    project_id into the view call. Where the row policies in
-    ``bootstrap/sql_gateway_users.sql`` are installed they also limit reads through the
-    curated views, on either path; that file has the threat model and what they don't cover.
+    project_id into the view call; DB grants do not enforce the tenant choice. The
+    views' tenant check (migration ``020_check_tenant_in_public_sql_views.sql``) also
+    limits reads through them, on either path, to the project in the query id; that
+    migration has the threat model and what it does not cover.
     """
     global _ro_client
     if _ro_client is not None:
@@ -427,8 +428,8 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
             # The read-only profile pins this off (CONST). The cache keys on SQL text and
-            # settings, not on the query id, so it could serve one tenant's view answer
-            # to another under the row policies.
+            # settings, not on the query id, so it would serve one tenant's cached view
+            # answer to another past the views' tenant check (migration 020).
             "use_query_cache": 0,
         }
     )
