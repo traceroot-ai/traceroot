@@ -305,6 +305,7 @@ export class DaytonaV2Executor implements Executor {
   ): Promise<CommandResult> {
     const tag = `exec-${randomUUID()}`;
     let submitted = false;
+    let terminated = false;
     let stopping: Promise<readonly string[]> | undefined;
     const stop = () =>
       (stopping ??= within(
@@ -333,22 +334,28 @@ export class DaytonaV2Executor implements Executor {
       });
       // rawReason is the server's own verdict: its deadline already killed the
       // process. Without it only our wait ran out and the process may be alive.
-      if (result.reason === "timed_out" && result.rawReason === undefined) await stop();
+      terminated = result.reason !== "timed_out" || result.rawReason !== undefined;
+      if (!terminated) {
+        await stop();
+        terminated = true;
+      }
       let stdout = "";
       let stderr = "";
       let truncatedHead = false;
       let cursor: string | undefined;
       for (;;) {
         const page = await process.logs({ cursor, signal });
-        if (page.truncatedHead && !truncatedHead) {
-          truncatedHead = true;
-          stderr += "[The sandbox dropped the start of this output; only the end is shown.]\n";
-        }
+        truncatedHead ||= page.truncatedHead;
         for (const frame of page.items) {
           if (frame.channel === "stderr") stderr += frame.data;
           else if (frame.channel === "stdout" || frame.channel === "pty") stdout += frame.data;
         }
-        if (page.eof) return { ...result, stdout, stderr, truncatedHead };
+        if (page.eof) {
+          if (truncatedHead) {
+            stderr += `${stderr ? "\n" : ""}[The sandbox dropped the start of this output; only the end is shown.]`;
+          }
+          return { ...result, stdout, stderr, truncatedHead };
+        }
         if (!page.nextCursor || page.nextCursor === cursor || page.items.length === 0) {
           throw new Error("Sandbox command output was incomplete");
         }
@@ -365,6 +372,8 @@ export class DaytonaV2Executor implements Executor {
           { cause: error },
         );
       }
+      // Losing logs does not make a server-confirmed terminal process run again.
+      if (terminated) throw error;
       try {
         await stop();
       } catch (cleanupError) {

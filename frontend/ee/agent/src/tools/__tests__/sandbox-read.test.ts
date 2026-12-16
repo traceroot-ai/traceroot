@@ -65,7 +65,7 @@ describe("sandbox read output", () => {
 
   it("bounds an oversized first line and handles the intentional closed pipe", async () => {
     writeFileSync(file, "x".repeat(400_000) + "\nsecond line\n");
-    expect(await read()).toMatch(/^\[Line 1 is .* exceeds 50.0KB limit/);
+    expect(await read()).toMatch(/^\[Line 1 exceeds 50.0KB limit/);
   });
 
   it("keeps UTF-8 text at complete line boundaries", async () => {

@@ -615,6 +615,26 @@ fi
       expect(executor.isReady()).toBe(true);
     });
 
+    it.each(["timed_out", "exited", "signaled", "unknown"])(
+      "preserves the sandbox if logs fail after server-confirmed completion: %s",
+      async (reason) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const logError = new Error("logs unavailable");
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait: vi.fn().mockResolvedValue({ reason, rawReason: reason }),
+          logs: vi.fn().mockRejectedValue(logError),
+        });
+        mockSandbox.process.killAll.mockRejectedValue(new Error("kill refused"));
+        await expect(
+          executor.exec("work", { timeout: 1, signal: new AbortController().signal }),
+        ).rejects.toBe(logError);
+        expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+        expect(mockV2.delete).not.toHaveBeenCalled();
+        expect(executor.isReady()).toBe(true);
+      },
+    );
+
     it("says when the sandbox dropped the start of the output", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
@@ -630,6 +650,25 @@ fi
       expect(result.stdout).toBe("tail");
       expect(result.stderr).toMatch(/dropped the start/);
       expect(result.truncatedHead).toBe(true);
+    });
+
+    it("keeps the lost-output warning visible after truncating a large stderr", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
+        logs: vi.fn().mockResolvedValue({
+          items: [{ channel: "stderr", data: "x".repeat(90_000) }],
+          eof: true,
+          truncatedHead: true,
+        }),
+      });
+      const result = await createBashTool(executor).execute(
+        "bash",
+        { label: "Read logs", command: "work" },
+        new AbortController().signal,
+      );
+      expect((result.content[0] as { text: string }).text).toContain("sandbox dropped the start");
     });
 
     it("throws before init", async () => {

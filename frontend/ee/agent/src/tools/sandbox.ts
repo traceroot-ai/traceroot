@@ -209,10 +209,7 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       let details: ReadToolDetails | undefined;
 
       if (truncation.firstLineExceedsLimit) {
-        const firstLineSize = formatSize(
-          Buffer.byteLength(selectedContent.split("\n")[0], "utf-8"),
-        );
-        outputText = `[Line ${startLine} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLine}p' ${path} | head -c ${DEFAULT_MAX_BYTES}]`;
+        outputText = `[Line ${startLine} exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLine}p' ${path} | head -c ${DEFAULT_MAX_BYTES}]`;
         details = { truncation };
       } else if (truncation.truncated) {
         const endLineDisplay = startLine + truncation.outputLines - 1;
