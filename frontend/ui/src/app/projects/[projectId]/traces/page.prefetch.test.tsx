@@ -58,7 +58,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(searchParamsValue),
   useRouter: () => ({ replace: vi.fn(), push: pushMock }),
 }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({ setHideAiButton: vi.fn() }),
 }));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));

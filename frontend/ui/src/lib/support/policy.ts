@@ -10,7 +10,7 @@ export function impersonationDenial(
   method: string,
   role: string | null | undefined,
 ): string | null {
-  if (/^\/api\/(support|auth|cli|internal|public)(\/|$)/.test(path)) {
+  if (/^\/api\/(support|auth|cli|internal|public|oauth)(\/|$)/.test(path)) {
     return "Exit impersonation before managing accounts or credentials";
   }
   if (
@@ -24,6 +24,10 @@ export function impersonationDenial(
   // keys on the next agent request. Neither staff tier may manage credentials.
   if (/^\/api\/workspaces\/[^/]+\/model-providers(\/|$)/.test(path) && !isRead(method))
     return "Provider credentials are unavailable while impersonating";
+  // The signal webhook URL can carry a token in its path or query, and the first
+  // save returns the signing secret. Neither staff tier may read or change it.
+  if (/^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/signal-webhook(\/|$)/.test(path))
+    return "Webhook settings are unavailable while impersonating";
   if (role !== "admin" && !isRead(method)) return "Read-only while impersonating";
   return null;
 }

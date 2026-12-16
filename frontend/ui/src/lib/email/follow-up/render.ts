@@ -1,8 +1,11 @@
 import {
+  EMAIL_BUTTON,
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
-  EMAIL_PIXEL_WORDMARK_URL,
+  EMAIL_HEADER_HEAD,
+  emailHeaderLines,
   escapeHtml,
+  renderEmailHeaderRow,
 } from "@traceroot/core";
 import { PRODUCT_FOOTER_SLOT } from "@traceroot/core/email";
 import type { FollowUp } from "@/lib/lifecycle/follow-up";
@@ -18,12 +21,9 @@ const toText = (paragraph: string) => paragraph.replace(LINK, "$1 ($2)");
 // The approved layout, in pixels. Every gap is the top margin of the block
 // below it, so none depends on a mail client's default paragraph spacing.
 const LAYOUT = {
-  column: 500,
-  side: 24,
-  top: 32,
+  side: 32,
+  afterHeader: 28,
   bottom: 28,
-  wordmarkWidth: 160,
-  afterWordmark: 32,
   afterGreeting: 12,
   betweenParagraphs: 16,
   beforeButton: 20,
@@ -46,13 +46,13 @@ function toHtml(paragraph: string, marginTop: number): string {
   return `<p style="margin:${marginTop}px 0 0;${TEXT}">${escapeHtml(paragraph).replace(LINK, `<a href="$2" ${LINK_STYLE}>$1</a>`)}</p>`;
 }
 
-/** The black button of the product's email card, one per email at most, left-aligned. */
+/** The teal button of the product's email card, one per email at most, left-aligned. */
 function buttonHtml(label: string, url: string): string {
   const h = LAYOUT.buttonHeight;
   return [
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="margin:${LAYOUT.beforeButton}px 0 0;border-collapse:separate"><tr>`,
-    `<td height="${h}" bgcolor="${EMAIL_COLORS.ink}" style="height:${h}px;background-color:${EMAIL_COLORS.ink};border-radius:6px">`,
-    `<a href="${escapeHtml(url)}" style="display:inline-block;height:${h}px;line-height:${h}px;padding:0 18px;color:#FFFFFF;text-decoration:none;font-weight:500;font-size:14px;border-radius:6px">${escapeHtml(label)}</a>`,
+    `<td height="${h}" bgcolor="${EMAIL_BUTTON.background}" style="height:${h}px;background-color:${EMAIL_BUTTON.background};border-radius:6px">`,
+    `<a href="${escapeHtml(url)}" style="display:inline-block;height:${h}px;line-height:${h}px;padding:0 18px;color:${EMAIL_BUTTON.label};text-decoration:none;font-weight:500;font-size:14px;border-radius:6px">${escapeHtml(label)}</a>`,
     "</td></tr></table>",
     // Ends the left float some clients give an aligned table.
     '<div style="clear:both;font-size:0;line-height:0">&nbsp;</div>',
@@ -66,7 +66,7 @@ export interface RenderFollowUpInput {
   unsubscribeUrl: string;
 }
 
-/** One follow-up email in the approved layout: wordmark, greeting, body, button, sign-off, opt-out, address. */
+/** One follow-up email in the email card: header, greeting, body, button, sign-off, opt-out, address. */
 export function renderFollowUp(input: RenderFollowUpInput): {
   subject: string;
   text: string;
@@ -95,10 +95,11 @@ export function renderFollowUp(input: RenderFollowUpInput): {
   ];
   const html = [
     "<!doctype html>",
-    '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>',
-    `<body style="margin:0;padding:0;background-color:#FFFFFF">`,
-    `<div style="max-width:${LAYOUT.column}px;margin:0 auto;padding:${LAYOUT.top}px ${LAYOUT.side}px ${LAYOUT.bottom}px;font-family:${EMAIL_FONT_STACK};${TEXT};color:${EMAIL_COLORS.ink}">`,
-    `<img src="${EMAIL_PIXEL_WORDMARK_URL}" alt="traceroot" width="${LAYOUT.wordmarkWidth}" style="display:block;border:0;width:${LAYOUT.wordmarkWidth}px;height:auto;margin:0 0 ${LAYOUT.afterWordmark}px">`,
+    `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
+    `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface}">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
+    renderEmailHeaderRow(emailHeaderLines.followUp(input.campaign)),
+    `<tr><td style="padding:${LAYOUT.afterHeader}px ${LAYOUT.side}px ${LAYOUT.bottom}px;font-family:${EMAIL_FONT_STACK};${TEXT};color:${EMAIL_COLORS.ink}">`,
     `<p style="margin:0 0 ${LAYOUT.afterGreeting}px;${TEXT}">${escapeHtml(greeting(input.firstName))}</p>`,
     ...body,
     `<p style="margin:${LAYOUT.beforeSignoff}px 0 0;${SIGNOFF}">${FOUNDER_SIGNOFF.map(escapeHtml).join("<br>")}</p>`,
@@ -106,7 +107,7 @@ export function renderFollowUp(input: RenderFollowUpInput): {
     // The provider adds the postal address here (PRODUCT_FOOTER_SLOT), so it
     // sits in the same column and style as the unsubscribe line.
     `<p style="margin:${LAYOUT.beforeAddress}px 0 0;${footerStyle()}">${PRODUCT_FOOTER_SLOT}</p>`,
-    "</div>",
+    "</td></tr></table>",
     "</body></html>",
   ].join("\n");
 

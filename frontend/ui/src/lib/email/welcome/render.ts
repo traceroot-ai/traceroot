@@ -1,13 +1,14 @@
-// Renders the welcome as text and HTML. Deliberately not the card template: the
-// welcome reads as a short note, so the HTML is a few paragraphs, one list and links,
-// headed by the website footer's pixel wordmark and signed with the wordmark
-// under the sign-off.
+// Renders the self-hosted welcome as text and HTML: a short note of a few
+// paragraphs, one list and links, in the product's email card under the header,
+// signed with the wordmark under the sign-off.
 import {
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
-  EMAIL_PIXEL_WORDMARK_URL,
+  EMAIL_HEADER_HEAD,
+  emailHeaderLines,
   emailLogoImg,
   escapeHtml,
+  renderEmailHeaderRow,
 } from "@traceroot/core";
 import { clientEnv } from "@/env.client";
 import {
@@ -69,7 +70,6 @@ export function renderWelcome(input: RenderWelcomeInput): {
   };
 
   const htmlParts = [
-    `<p style="margin:0 0 28px"><img src="${EMAIL_PIXEL_WORDMARK_URL}" alt="" width="480" height="77" style="display:block;border:0;width:100%;max-width:480px;height:auto"></p>`,
     `<p>${escapeHtml(greeting(input.firstName))}</p>`,
     ...body.map(toHtml),
     `<p>${WELCOME_SIGNOFF.map(escapeHtml).join("<br>")}</p>`,
@@ -80,11 +80,13 @@ export function renderWelcome(input: RenderWelcomeInput): {
 
   const html = [
     "<!doctype html>",
-    '<html><head><meta charset="utf-8"></head>',
-    `<body style="margin:0;padding:24px 16px;font-family:${EMAIL_FONT_STACK};font-size:15px;line-height:1.6;color:${EMAIL_COLORS.ink}">`,
-    '<div style="max-width:560px;margin:0 auto">',
+    `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
+    `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface};font-family:${EMAIL_FONT_STACK};font-size:15px;line-height:1.6;color:${EMAIL_COLORS.ink}">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
+    renderEmailHeaderRow(emailHeaderLines.selfHostedWelcome()),
+    '<tr><td style="padding:24px 32px 28px">',
     ...htmlParts,
-    "</div>",
+    "</td></tr></table>",
     "</body></html>",
   ].join("\n");
 

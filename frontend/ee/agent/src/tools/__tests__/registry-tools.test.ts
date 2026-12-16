@@ -1118,6 +1118,7 @@ describe("formatters", () => {
         threshold: 2000,
         renotify: { mode: "EVERY", interval_minutes: 60 },
         no_data_mode: "HOLD",
+        channels: { slack: true, email: "oncall@example.com" },
         status: "ACTIVE",
         severity: "ALERT",
         severity_changed_at: "2026-09-11T20:00:00Z",
@@ -1138,6 +1139,7 @@ describe("formatters", () => {
         'Filters: [{"field":"model_name","op":"=","value":"gpt-5"}]\n' +
         "State: ACTIVE | severity: ALERT (since 2026-09-11T20:00:00Z) | alerted 2026-09-11T20:00:00Z | last evaluated 2026-09-11T20:10:00Z\n" +
         "Created by Ada Lovelace | created 2026-08-01T00:00:00Z | updated 2026-08-02T00:00:00Z\n" +
+        "Notification channels: Slack on | Email oncall@example.com\n" +
         "Last error: query timed out (2026-09-11T19:00:00Z)\n" +
         "Last notification: FAILED at 2026-09-11T20:00:00Z — channel missing",
     );
