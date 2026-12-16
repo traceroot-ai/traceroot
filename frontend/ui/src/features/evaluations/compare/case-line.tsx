@@ -25,7 +25,7 @@ import {
   type CellState,
   type LineFailure,
 } from "./cell-state";
-import { formatCost, formatMetricDelta, formatMs, signedWith } from "./metric-format";
+import { formatCost, formatMetricChange, formatMs, signedWith } from "./metric-format";
 import type { ScorerColumn } from "./model";
 import { formatScore, MismatchMarker } from "./score-cell";
 
@@ -57,7 +57,11 @@ function ScorerValue({
         <span className="ml-1 text-muted-foreground">changed</span>
       )}
       {delta !== null && (
-        <Delta value={delta} text={formatMetricDelta(delta, column.format)} direction={direction} />
+        <Delta
+          value={delta}
+          text={formatMetricChange(delta, column.format)}
+          direction={direction}
+        />
       )}
     </span>
   );

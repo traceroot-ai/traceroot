@@ -111,13 +111,14 @@ export function cellDelta(cell: ScorerCellComparison | undefined): number | null
 
 /** Whether a cell's values are labels, and which way is better, as its pair compared them.
  *  That can differ from its column's when another run recorded another kind of value for
- *  the scorer. A cell the pair has none of reads as its column. */
+ *  the scorer. In a pair that recorded both numbers and labels for it, a cell with a
+ *  numeric change is one of the numbers. A cell the pair has none of reads as its column. */
 export function cellPolicy(
   cell: ScorerCellComparison | undefined,
   column: { valueType: ScorerValueType; direction: ScorerDirection },
 ): { categorical: boolean; direction: ScorerDirection } {
   return {
-    categorical: (cell?.valueType ?? column.valueType) === "categorical",
+    categorical: cell?.delta == null && (cell?.valueType ?? column.valueType) === "categorical",
     direction: cell?.direction ?? column.direction,
   };
 }

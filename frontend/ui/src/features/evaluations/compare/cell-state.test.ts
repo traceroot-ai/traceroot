@@ -9,7 +9,14 @@ import {
   scorerCellState,
   taskErrorOf,
 } from "./cell-state";
-import { QUALITY, fixtureResult, fixtureRun, fixtureScore } from "./__tests__/paired-fixture";
+import { buildCompareModel, comparePairs, type RunBundle } from "./model";
+import {
+  QUALITY,
+  fixtureResult,
+  fixtureRun,
+  fixtureScore,
+  scorerManifest,
+} from "./__tests__/paired-fixture";
 import type { ResultRow, ScoreRow } from "../types";
 
 const result = (scores: ScoreRow[], overrides: Partial<ResultRow> = {}) =>
@@ -234,11 +241,28 @@ describe("cellPolicy", () => {
     });
   });
 
-  it("falls back to the column for what the cell leaves open, or with no cell", () => {
-    expect(cellPolicy(cell({ valueType: null, direction: null }), labels)).toEqual({
-      categorical: true,
-      direction: "none",
+  it("reads each cell of a scorer that records numbers and labels by its own values", () => {
+    const run = (id: string, day: number, number: number, label: string): RunBundle => ({
+      run: fixtureRun(id, day, id, `2026-11-0${day}T00:00:00Z`, {
+        scorers: scorerManifest([{ name: QUALITY, version: "1", direction: "higher_is_better" }]),
+      }),
+      results: [
+        fixtureResult(id, "tc-1", "one", [fixtureScore(QUALITY, number)]),
+        fixtureResult(id, "tc-2", "two", [fixtureScore(QUALITY, label)]),
+      ],
     });
+    const model = buildCompareModel([run("a", 1, 0.6, "bad"), run("b", 2, 0.8, "good")], "a");
+    const { byCase } = comparePairs(model).get("b")!;
+    const policyOf = (testCaseId: string) =>
+      cellPolicy(byCase.get(`id:${testCaseId}`)!.scorerCells[0], model.scorers[0]);
+    expect(byCase.get("id:tc-1")!.scorerCells[0].classification).toBe("improved");
+    expect(policyOf("tc-1")).toEqual({ categorical: false, direction: "higher_is_better" });
+    expect(policyOf("tc-2").categorical).toBe(true);
+  });
+
+  it("falls back to the column for what the cell leaves open, or with no cell", () => {
+    const open = cell({ valueType: null, direction: null, delta: null });
+    expect(cellPolicy(open, labels)).toEqual({ categorical: true, direction: "none" });
     expect(cellPolicy(undefined, labels)).toEqual({ categorical: true, direction: "none" });
   });
 });
