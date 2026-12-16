@@ -1,0 +1,148 @@
+---
+title: Trace MCP Tool Calls in Python
+sidebarTitle: MCP
+description: "Trace Model Context Protocol tool calls in Python with traceroot: tool name, arguments and result on each call, with the MCP server's work in the same trace."
+---
+
+traceroot traces tool calls an agent makes over the Model Context Protocol with the `mcp` Python SDK. Each call records the tool name, its arguments, its result and whether it failed, and the spans the MCP server records join the caller's trace. The integration is available in Python only. Tool calls carry no tokens, so cost comes from your LLM spans. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot mcp
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+Initialize traceroot in the agent that calls the tools. To see the server's work in the same trace, initialize it in the MCP server too. Call `traceroot.initialize()` before importing `mcp` in both processes.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.MCP])
+
+    from mcp import ClientSession  # import mcp after initialize()
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Once initialized, every `call_tool` is captured automatically:
+
+```python
+import asyncio
+import os
+import sys
+
+import traceroot
+from traceroot import Integration, observe
+
+traceroot.initialize(integrations=[Integration.MCP])
+
+from mcp import ClientSession, StdioServerParameters, stdio_client
+
+server = StdioServerParameters(
+    command=sys.executable,
+    args=["server.py"],
+    # Pass traceroot's settings so the server can trace too.
+    env={k: v for k, v in os.environ.items() if k.startswith("TRACEROOT_")},
+)
+
+
+@observe(name="weather_agent", type="agent")
+async def weather_agent() -> str:
+    async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        # This call is automatically traced
+        result = await session.call_tool("get_forecast", {"city": "Tokyo"})
+        return result.content[0].text
+
+
+print(asyncio.run(weather_agent()))
+traceroot.flush()
+```
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `weather_agent`, holding a tool span named after the tool, `get_forecast`. Without an `@observe` parent, the tool span is the root.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each `ClientSession.call_tool`, and each `Client.call_tool` on mcp 2.x, in the agent | Tool name (`gen_ai.tool.name`), arguments as input, the tool's full result as output, and an error status when the result is an error |
+| Tool | Each tool the MCP server runs (mcp 2.x, server traced) | Recorded by the `mcp` SDK: tool name and an error status when the tool fails |
+| Span | Each MCP request on mcp 2.x, in both processes (`MCP send tools/call get_forecast` in the agent, `tools/list` in the server) | Recorded by the `mcp` SDK: MCP method (`mcp.method.name`) and request ID |
+
+Spans your server records inside a tool, such as `@observe` functions, nest under the tool span of the call that ran them.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
+## Limitations
+
+- Python only. The TypeScript SDK has no MCP integration yet.
+- With mcp 1.x, `traceroot.initialize()` must run before `mcp` is imported, in the agent and the server, for the server's spans to join the agent's trace. If it runs later, traceroot logs `mcp was imported before traceroot.initialize()`; tool spans are still recorded.
+- With mcp 2.x, each session adds a one-span `notifications/initialized` trace on the server side, because the `mcp` SDK sends notifications without trace context.
+
+## Troubleshooting
+
+### The server's spans show up as a separate trace
+
+Both processes must call `traceroot.initialize(integrations=[Integration.MCP])`, before importing `mcp`. For stdio servers, `stdio_client` passes only a few environment variables to the server process, so pass `TRACEROOT_API_KEY` and `TRACEROOT_HOST_URL` in `StdioServerParameters(env=...)` as in the usage example.
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If `mcp` isn't installed in the same environment, it logs `traceroot: skipping mcp integration` and runs without it. Set `TRACEROOT_API_KEY` and install `mcp` next to `traceroot`.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
+
+## Run the example
+
+Clone the repo and run an agent and an MCP server end-to-end. No model API key is needed.
+
+<Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/mcp-client-server">
+  Run the Python example
+</Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's MCP tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and wraps the MCP client's `call_tool`, so each tool call becomes an OpenTelemetry span. Trace context travels with each request as W3C `traceparent` in the request's `_meta`: mcp 2.x sends it itself, and on mcp 1.x the OpenInference MCP instrumentation adds it. The SDK batches spans and sends them over OTLP.
+  </Accordion>
+  <Accordion title="Does traceroot calculate the cost of MCP tool calls?">
+    No, because a tool call uses no model tokens. traceroot calculates cost on LLM spans by matching the model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). If your agent picks tools with an LLM, enable that provider's integration too, and the model calls show their tokens and cost next to the MCP tool spans in the same trace.
+  </Accordion>
+  <Accordion title="Can I trace MCP on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>

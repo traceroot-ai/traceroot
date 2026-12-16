@@ -1,0 +1,4 @@
+mcp>=2.0
+python-dotenv>=1.0.0
+
+traceroot>=0.5.3
