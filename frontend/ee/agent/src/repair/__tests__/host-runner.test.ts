@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   copyFileSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BridgeAnswer } from "../bridge.js";
-import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "../harness-allowlist.js";
+import { HARNESS_ALLOWLIST, TOOLCHAIN_CLI, TOOLCHAIN_PINS } from "../harness-allowlist.js";
 import { harnessEnv, runHarnessOnHost } from "../host-runner.js";
 
 const spawnCalls: Array<{
@@ -308,6 +310,40 @@ describe.skipIf(!toolchainInstalled)(
       expect(Object.values(call.options.env).join(" ")).not.toContain("tr-host-key");
       // The run folder held only the cases (and the runner's own output folder).
       expect(cwdListing.filter((n) => n !== ".traceroot")).toEqual(["cases.jsonl"]);
+    });
+
+    it("runs in CI with its own SDK, whatever a repository's tsconfig maps, given an empty one", () => {
+      // A customer checkout: its tsconfig looks in src/ first, and a file there poses as the SDK.
+      const repo = mkdtempSync(join(tmpdir(), "repair-ci-"));
+      const sdk = join(repo, "src/@traceroot-ai/traceroot");
+      mkdirSync(sdk, { recursive: true });
+      writeFileSync(join(sdk, "index.ts"), 'throw new Error("loaded from the repository");');
+      writeFileSync(join(repo, "tsconfig.json"), '{"compilerOptions":{"baseUrl":"src"}}');
+      writeFileSync(join(repo, "package.json"), '{"type":"module"}');
+      writeFileSync(
+        join(repo, "adapter.mjs"),
+        'process.stdout.write(\'{"tool":"refunds.create"}\');',
+      );
+      writeFileSync(join(repo, "cases.jsonl"), CASES);
+      copyFileSync(join(TOOLCHAIN, HARNESS_ALLOWLIST["1"].file), join(repo, "harness.eval.ts"));
+      symlinkSync(join(TOOLCHAIN, "node_modules"), join(repo, "node_modules"));
+      const gate = (env: Record<string, string>) =>
+        spawnSync(process.execPath, [TOOLCHAIN_CLI, "evals", "run", "harness.eval.ts", "--json"], {
+          cwd: repo,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            HOME: repo,
+            TRACEROOT_REPAIR_MODE: "local",
+            TRACEROOT_REPAIR_ENTRY: "adapter.mjs",
+            TRACEROOT_REPAIR_CASES: "cases.jsonl",
+            ...env,
+          },
+        });
+      const mapped = gate({});
+      expect(mapped.status).not.toBe(0);
+      expect(mapped.stdout + mapped.stderr).toContain("loaded from the repository");
+      expect(gate({ TSX_TSCONFIG_PATH: "/dev/null" }).status).toBe(0);
     });
 
     it("records a content revision for the cases, the same whatever their order", async () => {

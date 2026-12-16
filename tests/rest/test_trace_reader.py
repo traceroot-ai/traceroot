@@ -111,6 +111,27 @@ def test_span_cost_details_empty_for_unknown_model():
         assert span_cost_details("mystery-model", 100, 50, {}, 0.001) == {}
 
 
+def test_span_cost_details_uses_the_short_card_when_that_is_what_was_stored():
+    from rest.services.trace_reader import span_cost_details
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    prices = {
+        **CLAUDE_PRICES,
+        "long": {"threshold": 100, "prices": {"input": 0.00003, "output": 0.00015}},
+    }
+    expected = cost_from_buckets(
+        prices,
+        TokenBuckets(input_uncached=200, output=10, cache_read=0, cache_write=0),
+        long_context=False,
+    )
+    with patch("rest.services.trace_reader.get_model_price", return_value=prices):
+        details = span_cost_details("claude-haiku-5-5", 200, 10, {}, expected)
+
+    assert details["input_uncached_cost"] == pytest.approx(200 * CLAUDE_PRICES["input"])
+    assert sum(details.values()) == pytest.approx(expected)
+
+
 def test_span_cost_details_only_when_it_sums_to_cost():
     from rest.services.trace_reader import span_cost_details
 

@@ -43,6 +43,8 @@ A number outside ±(2^53 − 1), or too small for a double, is refused wherever 
 
 The cases form an SDK dataset, so a run records a revision (`rev_<16 hex>`) computed from their ids, inputs and expected values. The same cases in another order keep it, and any change to a case gives another, so two runs can be compared by it.
 
+In customer CI, the gate job must also set `TSX_TSCONFIG_PATH: /dev/null`, an empty TypeScript config. Otherwise `tsx` applies the repository's root `tsconfig.json` to the harness's own imports, and one whose `baseUrl` or `paths` reaches a source folder lets a pull request add a file that replaces the SDK, and with it the scores. The harness doesn't pass the variable to the adapter, so an adapter that runs the repository's own TypeScript keeps its path aliases.
+
 ## Host runs
 
 The host runs `node node_modules/traceroot-cli/bin/traceroot.mjs evals run <harness> --json` with:

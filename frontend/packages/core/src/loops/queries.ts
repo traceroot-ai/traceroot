@@ -8,10 +8,11 @@ import {
   type LoopMemoryDto,
   type LoopRunDto,
   type LoopRunStatus,
-  type LoopRunTrigger,
   type LoopStatus,
   type LoopSummaryDto,
   type Paged,
+  parseLoopRunTrigger,
+  UNMETERED_RUN_TRIGGERS,
 } from "./contracts.ts";
 import { LOOP_GROUP_KEY_PREFIX, findingKeyOfGroupKey } from "./keys.ts";
 import { scheduleFromColumns } from "./schedule.ts";
@@ -47,7 +48,7 @@ export function runToDto(run: LoopRun): LoopRunDto {
     id: run.id,
     loopId: run.loopId,
     seq: run.seq,
-    trigger: run.trigger as LoopRunTrigger,
+    trigger: parseLoopRunTrigger(run.trigger),
     slotAt: run.slotAt?.toISOString() ?? null,
     status: run.status as LoopRunStatus,
     attempts: run.attempts,
@@ -222,8 +223,9 @@ export async function getLoopRun(
 /**
  * Loop runs a Free workspace has used, read live: every run whose agent
  * replied, over the workspace's lifetime as the billing pass counts Free
- * usage, plus each running run that has not replied yet. Gating on this
- * instead of the hourly `loopBlocked` keeps the cap between billing passes.
+ * usage, plus each running run that has not replied yet; unmetered runs are
+ * left out. Gating on this instead of the hourly `loopBlocked` keeps the cap
+ * between billing passes.
  */
 export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promise<number> {
   const replied = await db.aIMessage.groupBy({
@@ -232,12 +234,17 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
       workspaceId,
       kind: "loop",
       sessionId: { not: null },
+      session: { metered: true },
       OR: LOOP_REPLIED_MESSAGE_WHERE,
     },
   });
   const repliedSessions = new Set(replied.map((row) => row.sessionId));
   const running = await db.loopRun.findMany({
-    where: { status: "running", project: { workspaceId } },
+    where: {
+      status: "running",
+      trigger: { notIn: [...UNMETERED_RUN_TRIGGERS] },
+      project: { workspaceId },
+    },
     select: { sessionId: true },
   });
   const notYetReplied = running.filter(
@@ -258,7 +265,7 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
  *
  * Both parts are read in one statement, so they share one snapshot: a kickoff
  * the agent service commits meanwhile is seen by both parts or by neither, and
- * its run is counted exactly once.
+ * its run is counted exactly once. Unmetered runs are left out.
  */
 export async function countProjectLoopRunsSince(
   db: Db,
@@ -271,12 +278,14 @@ export async function countProjectLoopRunsSince(
     SELECT
       (SELECT count(*) FROM ai_sessions s
         WHERE s.project_id = ${projectId}
+          AND s.metered
           AND EXISTS (SELECT 1 FROM ai_messages m
             WHERE m.session_id = s.id AND m.kind = 'loop' AND m.create_time >= bound.since_utc))
       +
       (SELECT count(*) FROM loop_runs r
         WHERE r.project_id = ${projectId}
           AND r.status = 'running'
+          AND NOT (r.trigger = ANY(${UNMETERED_RUN_TRIGGERS}))
           AND r.create_time >= bound.since_utc
           AND (r.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM ai_messages m
             WHERE m.session_id = r.session_id AND m.kind = 'loop' AND m.create_time >= bound.since_utc)))
