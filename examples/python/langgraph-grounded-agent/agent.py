@@ -4,6 +4,7 @@ Grounded retrieval and verification agent using LangGraph, instrumented with tra
 Pipeline:
   Retrieve -> Draft -> Verify (retry Draft if numeric claims are ungrounded, up to 2 retries)
 """
+
 from __future__ import annotations
 
 import difflib
