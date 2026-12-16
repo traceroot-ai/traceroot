@@ -18,7 +18,6 @@ from rest.routers.public.account_write import (
     _WRITE_ERROR_RESPONSES,
     DeleteProjectId,
     DeleteReason,
-    LiveSession,
     _camel,
     _deleted,
     _envelope,
@@ -82,7 +81,6 @@ async def create_loop(
     response: Response,
     auth: AccountStampedAuth,
     payload: CreateLoopRequest,
-    _live: LiveSession,
 ) -> CreateLoopResponse:
     """Create a Loop in a project the authenticated user can write to (MEMBER or higher)."""
     body = _envelope(
@@ -126,7 +124,6 @@ async def update_loop(
     auth: AccountStampedAuth,
     loop_id: str,
     payload: UpdateLoopRequest,
-    _live: LiveSession,
 ) -> UpdateLoopResponse:
     """Edit a Loop; fields left out are untouched."""
     body = _patch_body(auth, payload)
@@ -155,7 +152,6 @@ async def set_loop_status(
     auth: AccountStampedAuth,
     loop_id: str,
     payload: LoopStatusRequest,
-    _live: LiveSession,
 ) -> UpdateLoopResponse:
     """Pause or resume a Loop; setting the status it already has changes nothing."""
     data = await _send_internal_write(
@@ -181,7 +177,6 @@ async def delete_loop(
     loop_id: str,
     project_id: DeleteProjectId,
     reason: DeleteReason,
-    _live: LiveSession,
 ) -> DeleteLoopResponse:
     """Delete a Loop and its runs; its hidden detector and signals stay."""
     data = await _send_internal_write(
@@ -222,7 +217,6 @@ async def run_loop(
     auth: AccountStampedAuth,
     loop_id: str,
     payload: RunLoopRequest,
-    _live: LiveSession,
 ) -> RunLoopResponse:
     """Queue a run of a Loop now."""
     data = await _send_internal_write(

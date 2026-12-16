@@ -67,6 +67,12 @@ export interface ProjectNextSteps {
   detector: boolean;
   signal: boolean;
   eval_run: boolean;
+  /** Omitted when ineligible. A temporary read failure returns null so Home can retry. */
+  loop?: {
+    done: boolean;
+    active: boolean;
+    target: "new" | "list" | { id: string } | null;
+  } | null;
 }
 
 export async function getProjectNextSteps(projectId: string): Promise<ProjectNextSteps> {

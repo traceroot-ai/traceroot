@@ -85,9 +85,10 @@ const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
 
 /**
  * The first reason a case value cannot be run as given, and where in it, or null.
- * JSON must carry it, within the nesting bound, and the harness refuses two things
- * JSON allows: a number past ±(2^53 − 1), where JSON readers round integers, and text,
- * keys included, with an unpaired surrogate.
+ * JSON must carry it, within the nesting bound, and the harness refuses two more things
+ * a parsed value can hold: a number past ±(2^53 − 1), where JSON readers round integers,
+ * and text, keys included, with an unpaired surrogate. A number too small to hold, such
+ * as `1e-400`, cannot be seen here: parsing already made it 0, so the case stores 0.
  */
 function caseValueProblem(value: unknown, depth = 0): CaseValueProblem | null {
   if (value === null || typeof value === "boolean") return null;
