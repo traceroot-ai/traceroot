@@ -1939,6 +1939,8 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("global.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("ca.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("ca.anthropic.claude-haiku-5-5", "claude-haiku-5-5"),
     # Sonnet 4.6 — [1m] variant (Claude Code's 1M-context model id)
     ("claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
     ("anthropic/claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
@@ -2108,8 +2110,8 @@ class TestBedrockRegionalPremium:
     @pytest.mark.parametrize("prefix", _REGIONAL_PREFIXES)
     def test_regional_profile_is_ten_percent_over_global(self, real_cache, prefix):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
-            base = get_model_price("global.anthropic.claude-sonnet-4-6")
-            regional = get_model_price(f"{prefix}.anthropic.claude-sonnet-4-6")
+            base = get_model_price("global.anthropic.claude-haiku-5-5")
+            regional = get_model_price(f"{prefix}.anthropic.claude-haiku-5-5")
         assert base is not None and regional is not None
         for key in _RATE_KEYS:
             assert regional[key] == pytest.approx(base[key] * 1.1), key
@@ -2131,6 +2133,21 @@ class TestBedrockRegionalPremium:
             price = get_model_price("us.anthropic.claude-sonnet-4-6")
         assert price is not None
         assert price["input"] == pytest.approx(3.3e-6)
+
+    @pytest.mark.parametrize(
+        "model_id,rates",
+        [
+            ("ca.anthropic.claude-sonnet-5-5", (2.2e-6, 1.1e-5, 1.1e-7, 2.75e-6, 4.4e-6)),
+            ("ca.anthropic.claude-haiku-5-5", (1.1e-7, 5.5e-7, 1.1e-8, 1.375e-7, 2.2e-7)),
+        ],
+    )
+    def test_canada_profiles_bill_the_published_rates(self, real_cache, model_id, rates):
+        # AWS's on-demand price list for ca-central-1, standard tier.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None
+        keys = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
+        assert tuple(price[key] for key in keys) == pytest.approx(rates)
 
     def test_a_cleared_premium_of_zero_stays_on_the_card(self):
         from worker.tokens.pricing import _rates_for

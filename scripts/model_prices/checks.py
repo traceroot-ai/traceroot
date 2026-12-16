@@ -25,7 +25,7 @@ ONE_MILLION = 1_000_000
 # worker bills an ID that starts with one of these at its row's rates times the row's
 # regionalPremium; a global. or bare ID bills the row's own rates. Must match the
 # regional prefixes in the worker's pricing (backend/worker/tokens/pricing.py).
-REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in")
+REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
 REGIONAL_PROFILE = re.compile(rf"^(?:{'|'.join(REGIONAL_PREFIXES)})\.", re.IGNORECASE)
 # The highest regionalPremium a row may set.
 MAX_PREMIUM = 2

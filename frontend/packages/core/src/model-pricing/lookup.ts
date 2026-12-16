@@ -36,7 +36,7 @@ interface CachedModel {
 
 // Bedrock regional and country profiles. global. is the base endpoint.
 // Same list as _REGIONAL_PREFIXES in the Python worker.
-export const REGIONAL_PREFIXES = ["us", "eu", "apac", "jp", "au", "in"] as const;
+export const REGIONAL_PREFIXES = ["us", "eu", "apac", "jp", "au", "in", "ca"] as const;
 const REGIONAL_PROFILE = new RegExp(`^(?:${REGIONAL_PREFIXES.join("|")})\\.`, "i");
 
 // `matchPattern` values are authored for the Python worker, which accepts the PCRE
