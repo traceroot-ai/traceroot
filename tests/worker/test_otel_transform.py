@@ -183,6 +183,14 @@ class TestAttributesToDict:
     def test_empty_list(self):
         assert attributes_to_dict([]) == {}
 
+    def test_null_values_are_empty(self):
+        attrs = [
+            {"key": "array", "value": {"arrayValue": {"values": None}}},
+            {"key": "kvlist", "value": {"kvlistValue": {"values": None}}},
+            {"key": "unset", "value": None},
+        ]
+        assert attributes_to_dict(attrs) == {"array": [], "kvlist": {}, "unset": None}
+
 
 # ── get_span_kind ───────────────────────────────────────────────────────
 
@@ -229,6 +237,29 @@ class TestTransformOtelToClickhouse:
         traces, spans = transform_otel_to_clickhouse({}, "proj-1")
         assert traces == []
         assert spans == []
+
+    @pytest.mark.parametrize("field", ["resourceSpans", "scopeSpans", "spans", "attributes"])
+    def test_null_otlp_list_fields_are_empty(self, field):
+        payload = make_otel_payload(
+            [make_span("aa" * 16, "bb" * 8, attributes=[make_attr("key", "value")])]
+        )
+        if field == "resourceSpans":
+            payload[field] = None
+        elif field == "scopeSpans":
+            payload["resourceSpans"][0][field] = None
+        elif field == "spans":
+            payload["resourceSpans"][0]["scopeSpans"][0][field] = None
+        else:
+            payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0][field] = None
+
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        if field == "attributes":
+            assert len(traces) == 1
+            assert len(spans) == 1
+        else:
+            assert traces == []
+            assert spans == []
 
     def test_single_root_span(self):
         """Root span (no parent) creates both trace and span records."""
