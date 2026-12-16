@@ -225,7 +225,7 @@ class TestOrphans:
 
     def test_stops_when_the_time_budget_is_spent_and_resumes(self, store, s3, monkeypatch):
         monkeypatch.setattr(repair_evidence_sweep, "SWEEP_BUDGET_SECONDS", 3.5)
-        for n in range(4):
+        for n in range(6):
             s3.objects[f"repair-evidence/proj-gone/att_{n}/gate_output"] = (b"x", "x")
         cursor = FakeCursor()
         report = sweep(store, s3, NOW, cursor=cursor, clock=Ticker(1.0))
@@ -242,8 +242,52 @@ class TestOrphans:
         cursor = FakeCursor()
         report = sweep(store, s3, NOW, cursor=cursor)
         assert (report.orphan_listing_failed, report.orphan_settle_failed) == (True, False)
-        assert report.orphan_objects == 2
-        assert cursor.value == "repair-evidence/proj-gone/att_1/gate_output"
+        # The second attempt may have had more keys to list, so it waits.
+        assert report.orphan_objects == 1
+        assert cursor.value == "repair-evidence/proj-gone/att_0/gate_output"
+
+    @pytest.fixture()
+    def raced(self, store, s3) -> list[str]:
+        """Three objects of one attempt on record whose evidence has expired."""
+        store.add_attempt(attempt_id="att_old", evidence_expired_at=NOW)
+        kinds = ["baseline_cases", "gate_output", "original_case"]
+        keys = [f"repair-evidence/proj-1/att_old/{kind}" for kind in kinds]
+        for key in keys:
+            s3.objects[key] = (b"late", "x")
+        return keys
+
+    def test_a_delete_that_fails_in_a_full_batch_keeps_the_attempts_receipts(
+        self, store, s3, raced, monkeypatch
+    ):
+        monkeypatch.setattr(repair_evidence_sweep, "ORPHAN_BATCH", 2)
+        s3.fail_delete_prefix = raced[0]
+        report = sweep(store, s3, NOW)
+        assert list(s3.objects) == [raced[0]]
+        assert report.failed_objects == 1
+        assert store.receipts_expired_for == []
+
+    def test_the_key_cap_never_stops_inside_an_attempt(self, store, s3, raced, monkeypatch):
+        monkeypatch.setattr(repair_evidence_sweep, "MAX_LISTED_KEYS", 2)
+        orphan = "repair-evidence/proj-2/att_9/gate_output"
+        s3.objects[orphan] = (b"x", "x")
+        cursor = FakeCursor()
+        report = sweep(store, s3, NOW, cursor=cursor)
+        assert report.orphans_incomplete is True
+        assert list(s3.objects) == [orphan]
+        assert store.receipts_expired_for == [(PROJECT, "att_old")]
+        assert cursor.value == raced[-1]
+
+    def test_an_attempt_cut_off_by_a_failed_listing_waits_whole(self, store, s3, raced):
+        first = "repair-evidence/proj-0/att_1/gate_output"
+        s3.objects[first] = (b"x", "x")
+        s3.fail_list_prefix = "repair-evidence/"
+        s3.fail_list_after = 3
+        cursor = FakeCursor()
+        report = sweep(store, s3, NOW, cursor=cursor)
+        assert report.orphan_listing_failed is True
+        assert sorted(s3.objects) == raced
+        assert store.receipts_expired_for == [("proj-0", "att_1")]
+        assert cursor.value == first
 
     def test_counts_only_the_orphans_it_deleted(self, store, s3):
         for n in range(3):
