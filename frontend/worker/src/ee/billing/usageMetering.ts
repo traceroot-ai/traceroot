@@ -32,9 +32,10 @@ import {
   EVENT_QUOTAS,
   findPlanItem,
 } from "@traceroot/core";
-import { getWorkspaceUsageDetails } from "./clickhouse.js";
+import { billedProjectIds, getMeteredUsage } from "./meteredUsage.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
+import { isUsageLedgerEnabled, runUsageLedger } from "./usageLedger.js";
 
 const FAR_FUTURE_END = new Date("2100-01-01T00:00:00Z");
 
@@ -100,6 +101,16 @@ export async function runBillingJob(): Promise<void> {
     }
 
     console.log("[Billing] Job completed successfully");
+
+    // Usage ledger, in shadow: once every workspace is billed, so it can neither
+    // delay nor change a bill, and after billing's log line, so billing's
+    // duration excludes it. It reads the same projects billing did.
+    if (isUsageLedgerEnabled()) {
+      await runUsageLedger(
+        now,
+        workspaces.map((w) => ({ workspaceId: w.id, projectIds: billedProjectIds(w) })),
+      );
+    }
   } catch (error) {
     console.error("[Billing] Job failed:", error);
     throw error;
@@ -131,10 +142,7 @@ async function processWorkspace(
 ): Promise<void> {
   const plan = workspace.billingPlan as PlanType;
   const isFreePlan = plan === PlanType.FREE;
-  // Eligible projects remain in free-plan accounting after soft deletion.
-  const projectIds = workspace.projects
-    .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
-    .map((p) => p.id);
+  const projectIds = billedProjectIds(workspace);
 
   // =========================================================================
   // 1. Query event usage (traces + spans + detector runs) from ClickHouse
@@ -160,8 +168,23 @@ async function processWorkspace(
     end = new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1);
   }
 
-  // A projectless workspace short-circuits to zeros inside getWorkspaceUsageDetails.
-  const usage = await getWorkspaceUsageDetails({ projectIds, start, end });
+  const aiPeriodStart = isFreePlan
+    ? ctx.allTimeStart
+    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
+  const aiPeriodEnd = isFreePlan
+    ? ctx.now
+    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
+
+  // Stored rows plus the usage trace deletions removed, read in billing's order
+  // (meteredUsage.ts). The RCA records are read here too, before the live RCA count.
+  const { usage, deleted } = await getMeteredUsage({
+    workspaceId: workspace.id,
+    projectIds,
+    start,
+    end,
+    rcaStart: aiPeriodStart,
+    rcaEnd: aiPeriodEnd,
+  });
 
   // Every stored row, whoever wrote it (747562e2). usage.bySource splits the
   // same total for display; it deliberately does not feed the cap, so blocking
@@ -171,13 +194,6 @@ async function processWorkspace(
   // =========================================================================
   // 2. Query AI usage from PostgreSQL
   // =========================================================================
-  const aiPeriodStart = isFreePlan
-    ? ctx.allTimeStart
-    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
-  const aiPeriodEnd = isFreePlan
-    ? ctx.now
-    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
-
   // =========================================================================
   // 2a-2d. Aggregate aIMessage rows by kind for billing + usage display.
   //
@@ -193,7 +209,7 @@ async function processWorkspace(
 
   const periodWindow = { createTime: { gte: aiPeriodStart, lt: aiPeriodEnd } };
 
-  const [chatAgg, rcaAgg, detectorAgg, rcaRunsUsed] = await Promise.all([
+  const [chatAgg, rcaAgg, detectorAgg, liveRcaRuns] = await Promise.all([
     aggregateMessagesForKind(workspace.id, "chat", periodWindow),
     aggregateMessagesForKind(workspace.id, "rca", periodWindow),
     aggregateMessagesForKind(workspace.id, "detector", periodWindow),
@@ -201,6 +217,7 @@ async function processWorkspace(
       where: { project: { workspaceId: workspace.id }, ...periodWindow },
     }),
   ]);
+  const rcaRunsUsed = liveRcaRuns + deleted.rcaRuns;
 
   const runsUsed = chatAgg.runsUsedCount;
   const systemAgg = chatAgg.systemAgg;

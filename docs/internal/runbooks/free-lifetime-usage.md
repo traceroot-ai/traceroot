@@ -65,7 +65,10 @@ and clear free-plan event/detector blocks.
 ## Limits
 
 Accounting depends on the stored telemetry and eligible project records; it is not
-an ingestion ledger. Retention currently restricts access without deleting
-telemetry. Physical deletion or future data removal would require revisiting this
-approach. This change does not alter hourly enforcement timing, RCA/AI accounting,
+an ingestion ledger. Plan retention restricts access without deleting telemetry.
+A project's `trace_ttl_days` does delete it, so while billing is on, the deletion
+sweep (`backend/rest/services/trace_ttl.py`) skips Free-plan workspaces. Rows it
+deleted while a workspace was on a paid plan stay uncounted if the workspace later
+moves to Free. Any other physical deletion would require revisiting this approach.
+This change does not alter hourly enforcement timing, RCA/AI accounting,
 detector run-status selection, Stripe pricing, or notification delivery behavior.
