@@ -632,7 +632,7 @@ def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
     """
     result = {}
     for attr in attributes:
-        key = attr.get("key", "")
+        key = attr.get("key") or ""
         value = attr.get("value") or {}
         result[key] = extract_attribute_value(value)
     return result

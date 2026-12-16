@@ -243,6 +243,16 @@ class TestGetSpanKind:
 
 
 class TestTransformOtelToClickhouse:
+    def test_null_attribute_key_does_not_fail_span_transformation(self):
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            attributes=[{"key": None, "value": {"stringValue": "value"}}],
+        )
+        _, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+
+        assert spans[0]["metadata"] == '{"": "value"}'
+
     def test_empty_payload(self):
         traces, spans = transform_otel_to_clickhouse({"resourceSpans": []}, "proj-1")
         assert traces == []
