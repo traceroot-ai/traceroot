@@ -45,6 +45,7 @@ vi.mock("@/components/ui/select", () => ({
 import {
   SaveResultToDatasetDrawer,
   type ResultDatasetAction,
+  type ResultForDataset,
 } from "./components/save-result-to-dataset-drawer";
 
 const RESULT = {
@@ -85,7 +86,7 @@ function stubFetch(postResponse?: { ok: boolean; status: number; body: unknown }
 function mount(
   action: ResultDatasetAction,
   onOpenChange = () => {},
-  result: typeof RESULT = RESULT,
+  result: ResultForDataset = RESULT,
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -192,6 +193,23 @@ describe("SaveResultToDatasetDrawer", () => {
     fireEvent.click(screen.getByRole("switch"));
     expect(save.hasAttribute("disabled")).toBe(false);
   });
+
+  it.each([
+    { candidateOutput: "Reference answer", disabled: true },
+    { candidateOutput: "Corrected answer", disabled: false },
+    { candidateOutput: null, disabled: false },
+  ])(
+    "compares candidate $candidateOutput with the existing reference before enabling Save",
+    ({ candidateOutput, disabled }) => {
+      mount("update_existing_case", () => {}, {
+        ...RESULT,
+        expectedOutput: "Reference answer",
+        candidateOutput,
+      });
+      fireEvent.click(screen.getByRole("switch"));
+      expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(disabled);
+    },
+  );
 
   it.each([null, "Reference answer"])(
     "omits an older run's untouched expected answer (%j) when updating only the input",
