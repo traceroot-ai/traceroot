@@ -8,6 +8,7 @@
  * - Web tick: BullMQ scheduler that runs the web app's periodic work
  * - Loops: the Loop tick, the BullMQ worker running Loop runs, and the First look sweep
  *   (LOOP_SCHEDULER_ENABLED)
+ * - Repair evidence: the daily sweep of expired repair evidence (on unless switched off)
  */
 
 import { prisma } from "@traceroot/core";
@@ -32,6 +33,12 @@ import {
   removeTraceDeletionScheduler,
   startTraceDeletionWorker,
 } from "./trace-deletions/trace-deletions.js";
+import {
+  closeRepairEvidenceWorker,
+  isRepairEvidenceSchedulerEnabled,
+  removeRepairEvidenceScheduler,
+  startRepairEvidenceWorker,
+} from "./repair-evidence/repair-evidence.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
@@ -53,6 +60,7 @@ let alertScheduler: ReturnType<typeof startAlertScheduler> | undefined;
 let webTickWorker: ReturnType<typeof startWebTickWorker> | undefined;
 let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
 let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
+let repairEvidenceWorker: ReturnType<typeof startRepairEvidenceWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
 let firstLookWorker: ReturnType<typeof startFirstLookWorker> | undefined;
@@ -80,6 +88,9 @@ async function shutdown(signal: string): Promise<void> {
     }
     if (traceDeletionWorker) {
       await closeTraceDeletionWorker(traceDeletionWorker);
+    }
+    if (repairEvidenceWorker) {
+      await closeRepairEvidenceWorker(repairEvidenceWorker);
     }
     if (firstLookWorker) {
       await closeFirstLookWorker(firstLookWorker);
@@ -175,6 +186,19 @@ async function main(): Promise<void> {
     void removeTraceDeletionScheduler();
     console.log(
       '[Detector Worker] Trace deletion tick off (set TRACE_DELETION_SCHEDULER_ENABLED="true" to run it)',
+    );
+  }
+
+  // Once a day, asks the backend to delete repair evidence past its retention and
+  // objects no live attempt owns. On unless REPAIR_EVIDENCE_SCHEDULER_ENABLED is
+  // "false": evidence must expire whether or not repairs are enabled.
+  if (isRepairEvidenceSchedulerEnabled()) {
+    repairEvidenceWorker = startRepairEvidenceWorker();
+    console.log("[Detector Worker] Repair evidence sweep scheduled");
+  } else {
+    void removeRepairEvidenceScheduler();
+    console.log(
+      "[Detector Worker] Repair evidence sweep off (REPAIR_EVIDENCE_SCHEDULER_ENABLED is false)",
     );
   }
 
