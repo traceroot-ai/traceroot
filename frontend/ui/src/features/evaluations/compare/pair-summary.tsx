@@ -2,7 +2,12 @@
 
 import * as React from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { CountBlock, ScorerDirection } from "@/lib/eval/comparison";
+import type {
+  CountBlock,
+  ScorerAggregate,
+  ScorerDirection,
+  ScorerValueType,
+} from "@/lib/eval/comparison";
 import { Delta } from "./cells";
 import { formatMetricDelta, formatMetricValue } from "./metric-format";
 import type { Exclusion, PairComparison, ScorerColumn } from "./model";
@@ -124,6 +129,29 @@ function MeanLine({
   );
 }
 
+const VALUE_KINDS: Record<ScorerValueType, string> = {
+  numeric: "numbers",
+  boolean: "true/false values",
+  categorical: "labels",
+};
+
+/** What a scorer's count covers, or why those cases have no mean. */
+function scoredCasesText({
+  pairedCount: n,
+  direction,
+  mixedValueTypes,
+  transitions,
+}: ScorerAggregate) {
+  if (n === 0) return "No case was scored in both runs.";
+  const scored = `the ${casesText(n)} both runs scored`;
+  if (mixedValueTypes && direction !== "none") {
+    const kinds = mixedValueTypes.map((type) => VALUE_KINDS[type]);
+    const list = new Intl.ListFormat("en", { type: "conjunction" }).format(kinds);
+    return `No mean: ${scored} mix ${list}.`;
+  }
+  return `${transitions || mixedValueTypes ? "Changes across" : "Mean of"} ${scored}.`;
+}
+
 /** A candidate's line under a scorer: both means over the cases the pair scored and the
  *  change, or for a categorical scorer how many of those cases changed value; then n and
  *  the improved/regressed counts. */
@@ -148,20 +176,20 @@ export function ScorerSummary({
   const count = (
     <PairedCount
       n={n}
-      covers={
-        n === 0
-          ? "No case was scored in both runs."
-          : `${agg.transitions ? "Changes across" : "Mean of"} the ${casesText(n)} both runs scored.`
-      }
+      covers={scoredCasesText(agg)}
       notIncluded={exclusions?.get(column.name)?.map((e) => describeExclusion(e, tagOf))}
     />
   );
-  if (agg.transitions) {
+  const cells = counts?.get(column.name);
+  // With no better or worse, a scorer that records numbers and labels counts its changes too.
+  const changed =
+    agg.transitions?.changed ??
+    (agg.mixedValueTypes && agg.direction === "none" ? cells?.changed : undefined);
+  if (changed !== undefined) {
     // Unknown is a dash, as for a mean: "changed 0 of 0" would read as no change.
-    const main = n === 0 ? "—" : `changed ${agg.transitions.changed} of ${n}`;
+    const main = n === 0 ? "—" : `changed ${changed} of ${n}`;
     return <SummaryValue main={main} sub={count} />;
   }
-  const cells = counts?.get(column.name);
   const sub = (
     <>
       {count}
