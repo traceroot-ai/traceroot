@@ -202,8 +202,9 @@
   {
     "id": "tr-claude-sonnet-5-5",
     "modelName": "claude-sonnet-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|global\\.anthropic\\.)?claude-sonnet-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|global\\.anthropic\\.|ca\\.anthropic\\.)?claude-sonnet-5[.-]5$",
     "provider": "anthropic",
+    "regionalPremium": 1.1,
     "prices": {
       "input": 2e-6,
       "output": 1e-5,
@@ -271,7 +272,7 @@
   {
     "id": "tr-claude-haiku-5-5",
     "modelName": "claude-haiku-5-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.|ca\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {

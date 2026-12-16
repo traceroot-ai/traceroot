@@ -22,9 +22,9 @@ from .usage import count_tokens
 logger = logging.getLogger(__name__)
 
 # Bedrock regional and country inference profiles. global. is the base rate.
-# India sits with Japan and Australia: same kind of profile, same 10% premium.
+# India and Canada sit with Japan and Australia: same kind of profile, same 10% premium.
 # The catalogue patterns and the TypeScript lookup keep this same list.
-_REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in")
+_REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
 _REGIONAL_PROFILE = re.compile(
     rf"^(?:{'|'.join(_REGIONAL_PREFIXES)})\.",
     re.IGNORECASE,
