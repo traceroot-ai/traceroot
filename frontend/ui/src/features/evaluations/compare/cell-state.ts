@@ -41,7 +41,8 @@ export type CellFailure = Exclude<CellState["kind"], "value">;
 export function taskErrorOf(result: ResultRow): string | null {
   if (result.taskError) return result.taskError;
   if (result.status !== "errored" || result.candidateOutput !== null) return null;
-  return result.scores.some((s) => s.error) ? null : "";
+  // As the comparison reads a score: an error with no message is still an error.
+  return result.scores.some((s) => readScore(s).kind === "error") ? null : "";
 }
 
 export function scorerCellState(result: ResultRow | undefined, scorerName: string): CellState {

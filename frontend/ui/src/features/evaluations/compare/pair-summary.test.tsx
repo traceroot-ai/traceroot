@@ -132,6 +132,44 @@ describe("ScorerSummary", () => {
     expect(screen.getByText("+0.4").className).toContain("text-emerald-600");
   });
 
+  /** Two runs that record a number for one case and a label for the other. */
+  const mixed = (direction?: string) =>
+    two(
+      [
+        fixtureResult("a", "tc-1", "one", [fixtureScore(QUALITY, 0.6)]),
+        fixtureResult("a", "tc-2", "two", [fixtureScore(QUALITY, "bad")]),
+      ],
+      [
+        fixtureResult("b", "tc-1", "one", [fixtureScore(QUALITY, 0.8)]),
+        fixtureResult("b", "tc-2", "two", [fixtureScore(QUALITY, "good")]),
+      ],
+    ).map((bundle) => ({
+      ...bundle,
+      run: {
+        ...bundle.run,
+        scorers: scorerManifest([{ name: QUALITY, version: "1", ...(direction && { direction }) }]),
+      },
+    }));
+
+  it("says why a scorer that records numbers and labels has no mean", async () => {
+    const { container } = renderScorer(mixed("higher_is_better"), "a", "b", QUALITY);
+    expect(container.textContent).toMatch(/^—n=2↗ 1↘ 0/);
+    fireEvent.focus(screen.getByText("n=2"));
+    const tooltip = within(await screen.findByRole("tooltip"));
+    expect(
+      tooltip.getByText("No mean: the 2 cases both runs scored mix numbers and labels."),
+    ).toBeTruthy();
+  });
+
+  it("counts the changes of one with no direction, which has no improved or regressed", async () => {
+    const { container } = renderScorer(mixed(), "a", "b", QUALITY);
+    expect(container.textContent).toMatch(/^changed 2 of 2n=2/);
+    expect(container.textContent).not.toMatch(/[↗↘]/);
+    fireEvent.focus(screen.getByText("n=2"));
+    const tooltip = within(await screen.findByRole("tooltip"));
+    expect(tooltip.getByText("Changes across the 2 cases both runs scored.")).toBeTruthy();
+  });
+
   it("reads a categorical scorer as how many cases changed", async () => {
     const { container } = renderScorer(PAIRED_FIXTURE, BASELINE_RUN.id, CANDIDATE_RUN.id, ROUTE);
     expect(container.textContent).toContain("changed 1 of 8");

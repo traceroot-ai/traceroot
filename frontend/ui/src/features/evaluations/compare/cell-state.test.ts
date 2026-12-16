@@ -75,6 +75,12 @@ describe("scorerCellState", () => {
     expect(scorerCellState(scorerFailed, "len")).toEqual({ kind: "value", value: 0 });
     expect(scorerCellState(scorerFailed, "route")).toEqual({ kind: "not_scored" });
     expect(taskErrorOf(scorerFailed)).toBeNull();
+    // A scorer can fail without saying why.
+    const silent = result([fixtureScore(QUALITY, null, "")], {
+      status: "errored",
+      candidateOutput: null,
+    });
+    expect(scorerCellState(silent, QUALITY)).toEqual({ kind: "scorer_error", message: "" });
   });
 
   it("is a scorer error when the scorer failed, with its message", () => {
