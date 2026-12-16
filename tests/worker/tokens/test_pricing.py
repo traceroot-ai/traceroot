@@ -100,6 +100,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-sol", "gpt-5.6-sol"),
     ("azure/gpt-5.6-sol", "gpt-5.6-sol"),
     ("global.openai.gpt-5.6-sol", "gpt-5.6-sol"),
+    ("us.openai.gpt-5.6-sol", "gpt-5.6-sol"),
     ("gpt-5.6-sol-2026-07-09", "gpt-5.6-sol"),
     # gpt-5.6 is the provider-documented alias for gpt-5.6-sol.
     ("gpt-5.6", "gpt-5.6-sol"),
@@ -107,10 +108,13 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-terra", "gpt-5.6-terra"),
     ("azure/gpt-5.6-terra", "gpt-5.6-terra"),
     ("global.openai.gpt-5.6-terra", "gpt-5.6-terra"),
+    ("us.openai.gpt-5.6-terra", "gpt-5.6-terra"),
+    ("in.openai.gpt-5.6-terra", "gpt-5.6-terra"),
     ("gpt-6.1-terra", "gpt-6.1-terra"),
     ("openai/gpt-6.1-terra", "gpt-6.1-terra"),
     ("azure/gpt-6.1-terra", "gpt-6.1-terra"),
     ("global.openai.gpt-6.1-terra", "gpt-6.1-terra"),
+    ("us.openai.gpt-6.1-terra", "gpt-6.1-terra"),
     ("gpt-6-1-terra", "gpt-6.1-terra"),
     ("gpt-6.1-terra-2026-11-01", "gpt-6.1-terra"),
     ("gpt-6.1-terra-healthcare", "gpt-6.1-terra-healthcare"),
@@ -121,18 +125,23 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-luna", "gpt-5.6-luna"),
     ("azure/gpt-5.6-luna", "gpt-5.6-luna"),
     ("global.openai.gpt-5.6-luna", "gpt-5.6-luna"),
+    ("us.openai.gpt-5.6-luna", "gpt-5.6-luna"),
+    ("in.openai.gpt-5.6-luna", "gpt-5.6-luna"),
     ("gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("openai/gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("azure/gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("global.openai.gpt-5.6-cyber", "gpt-5.6-cyber"),
+    ("us.openai.gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("gpt-6-cyber", "gpt-6-cyber"),
     ("openai/gpt-6-cyber", "gpt-6-cyber"),
     ("azure/gpt-6-cyber", "gpt-6-cyber"),
     ("global.openai.gpt-6-cyber", "gpt-6-cyber"),
+    ("us.openai.gpt-6-cyber", "gpt-6-cyber"),
     ("gpt-6-astra", "gpt-6-astra"),
     ("openai/gpt-6-astra", "gpt-6-astra"),
     ("azure/gpt-6-astra", "gpt-6-astra"),
     ("global.openai.gpt-6-astra", "gpt-6-astra"),
+    ("us.openai.gpt-6-astra", "gpt-6-astra"),
     ("gpt-6-astra-2026-07-09", "gpt-6-astra"),
     ("gpt-6-rosalind", "gpt-6-rosalind"),
     ("openai/gpt-6-rosalind", "gpt-6-rosalind"),
@@ -153,12 +162,14 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.3-astra", "gpt-6.3-astra"),
     ("azure/gpt-6.3-astra", "gpt-6.3-astra"),
     ("global.openai.gpt-6.3-astra", "gpt-6.3-astra"),
+    ("us.openai.gpt-6.3-astra", "gpt-6.3-astra"),
     ("gpt-6-3-astra", "gpt-6.3-astra"),
     ("gpt-6.3-astra-2026-12-01", "gpt-6.3-astra"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
     ("global.openai.gpt-6.2-astra", "gpt-6.2-astra"),
+    ("us.openai.gpt-6.2-astra", "gpt-6.2-astra"),
     ("gpt-6-2-astra", "gpt-6.2-astra"),
     ("gpt-6.2-astra-2026-11-01", "gpt-6.2-astra"),
     ("gpt-6.2-astra-law", "gpt-6.2-astra-law"),
@@ -177,6 +188,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.1-sol", "gpt-6.1-sol"),
     ("azure/gpt-6.1-sol", "gpt-6.1-sol"),
     ("global.openai.gpt-6.1-sol", "gpt-6.1-sol"),
+    ("us.openai.gpt-6.1-sol", "gpt-6.1-sol"),
     ("gpt-6.1-sol-2026-09-29", "gpt-6.1-sol"),
     ("gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
     ("openai/gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
@@ -186,6 +198,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
     ("azure/gpt-6.2-sol", "gpt-6.2-sol"),
     ("global.openai.gpt-6.2-sol", "gpt-6.2-sol"),
+    ("us.openai.gpt-6.2-sol", "gpt-6.2-sol"),
     ("gpt-6-2-sol", "gpt-6.2-sol"),
     ("gpt-6.2-sol-2026-11-01", "gpt-6.2-sol"),
     ("gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
@@ -196,16 +209,19 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6-sol", "gpt-6-sol"),
     ("azure/gpt-6-sol", "gpt-6-sol"),
     ("global.openai.gpt-6-sol", "gpt-6-sol"),
+    ("us.openai.gpt-6-sol", "gpt-6-sol"),
     ("gpt-6-sol-2026-09-22", "gpt-6-sol"),
     ("gpt-6-luna", "gpt-6-luna"),
     ("openai/gpt-6-luna", "gpt-6-luna"),
     ("azure/gpt-6-luna", "gpt-6-luna"),
     ("global.openai.gpt-6-luna", "gpt-6-luna"),
+    ("us.openai.gpt-6-luna", "gpt-6-luna"),
     ("gpt-6-luna-2026-09-22", "gpt-6-luna"),
     ("gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("openai/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("azure/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("gpt-5.5", "gpt-5.5"),
+    ("us.openai.gpt-5.5", "gpt-5.5"),
     ("openai/gpt-5.5", "gpt-5.5"),
     ("azure/gpt-5.5", "gpt-5.5"),
     ("gpt-5.5-2026-03-15", "gpt-5.5"),
@@ -216,6 +232,7 @@ OPENAI_MODEL_CASES = [
     ("azure/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5-5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5.4", "gpt-5.4"),
+    ("us.openai.gpt-5.4", "gpt-5.4"),
     ("gpt-5-4", "gpt-5.4"),
     ("gpt-5-5", "gpt-5.5"),
     ("gpt-5.4-mini", "gpt-5.4-mini"),
@@ -405,6 +422,7 @@ XAI_MODEL_CASES = [
     ("xai/grok-4.6", "grok-4.6"),
     ("x-ai/grok-4.6", "grok-4.6"),
     ("global.xai.grok-4.6", "grok-4.6"),
+    ("us.xai.grok-4.6", "grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
     ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
@@ -412,6 +430,7 @@ XAI_MODEL_CASES = [
     ("xai/grok-4.7", "grok-4.7"),
     ("x-ai/grok-4.7", "grok-4.7"),
     ("global.xai.grok-4.7", "grok-4.7"),
+    ("us.xai.grok-4.7", "grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
     ("grok-4.7-latest", "grok-4.7"),
 ]
@@ -1893,6 +1912,10 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic/claude-opus-5-5", "claude-opus-5-5"),
     ("anthropic.claude-opus-5-5", "claude-opus-5-5"),
     ("global.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("eu.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("jp.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("au.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     # Opus 4.8 — plain, [1m] variant, Bedrock, Vertex
     ("claude-opus-4-8", "claude-opus-4-8"),
     ("claude-opus-4-8[1m]", "claude-opus-4-8"),
@@ -1940,6 +1963,10 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("global.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("ca.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("eu.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("jp.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("au.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("ca.anthropic.claude-haiku-5-5", "claude-haiku-5-5"),
     # Sonnet 4.6 — [1m] variant (Claude Code's 1M-context model id)
     ("claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
@@ -2149,6 +2176,28 @@ class TestBedrockRegionalPremium:
         keys = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
         assert tuple(price[key] for key in keys) == pytest.approx(rates)
 
+    @pytest.mark.parametrize(
+        "model_id,input_rate,output_rate,cache_read_rate",
+        [
+            ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
+            ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
+            ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
+            ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
+        ],
+    )
+    def test_regional_profiles_bill_the_published_rates(
+        self, real_cache, model_id, input_rate, output_rate, cache_read_rate
+    ):
+        # AWS's on-demand price list, regional standard tier.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None
+        assert price["input"] == pytest.approx(input_rate)
+        assert price["output"] == pytest.approx(output_rate)
+        assert price["cacheRead"] == pytest.approx(cache_read_rate)
+
     def test_a_cleared_premium_of_zero_stays_on_the_card(self):
         from worker.tokens.pricing import _rates_for
 
@@ -2204,6 +2253,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-mythos-5-1[1m]", "claude-mythos-5-1"),
     ("anthropic/claude-mythos-5-1", "claude-mythos-5-1"),
     ("global.anthropic.claude-mythos-5-1", "claude-mythos-5-1"),
+    ("us.anthropic.claude-mythos-5-1", "claude-mythos-5-1"),
     ("anthropic/claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4-8-fast", "claude-opus-4-8-fast"),
@@ -2214,9 +2264,13 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # Fable 5.1 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.1", "claude-fable-5-1"),
     ("global.anthropic.claude-fable-5-1", "claude-fable-5-1"),
+    ("us.anthropic.claude-fable-5-1", "claude-fable-5-1"),
     ("claude-opus-4.7", "claude-opus-4-7"),
     ("claude-opus-4.6", "claude-opus-4-6"),
     ("global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("us.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("eu.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("au.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
     ("claude-opus-4.5", "claude-opus-4-5"),
     ("anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"),
     ("claude-sonnet-4.6[1m]", "claude-sonnet-4-6"),
@@ -2230,11 +2284,13 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("us.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     # Mythos 5.2 — bare, gateway slug and Bedrock global ids
     ("claude-mythos-5-2", "claude-mythos-5-2"),
     ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
     ("anthropic/claude-mythos-5-2", "claude-mythos-5-2"),
     ("global.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
+    ("us.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     # Fast mode on Opus 4.7 — separately priced at 6x standard (not 4.8's 2x)
     ("anthropic/claude-opus-4.7-fast", "claude-opus-4-7-fast"),
     ("claude-opus-4-7-fast", "claude-opus-4-7-fast"),
@@ -2327,15 +2383,11 @@ class TestClaudeFastAndDotNotationIds:
         assert all(e["model_name"] != "claude-opus-4-6-fast" for e in real_cache)
 
 
-# (pattern owner, id it must not absorb): Bedrock bills the regional and GovCloud
-# profiles of the 5.5 models above the global rate, and OpenRouter's :batch at half.
+# (pattern owner, id it must not absorb): Bedrock bills the GovCloud profiles of the
+# 5.5 models above the regional rate, and OpenRouter's :batch at half.
 CLAUDE_5_5_NON_MATCHES = [
-    ("claude-opus-5-5", "us.anthropic.claude-opus-5-5"),
-    ("claude-opus-5-5", "eu.anthropic.claude-opus-5-5"),
     ("claude-opus-5-5", "us-gov.anthropic.claude-opus-5-5"),
     ("claude-opus-5-5", "anthropic/claude-opus-5.5:batch"),
-    ("claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5"),
-    ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"),
     ("claude-sonnet-5-5", "us-gov.anthropic.claude-sonnet-5-5"),
     ("claude-sonnet-5-5", "anthropic/claude-sonnet-5.5:batch"),
 ]
@@ -2351,12 +2403,11 @@ class TestClaude55Ids:
 
 
 # (pattern owner, id it must not absorb): the next Mythos version, and the Bedrock
-# regional profiles AWS bills 10% over the global rate.
+# in-region ID AWS bills 10% over the global rate.
 CLAUDE_MYTHOS_5_1_NON_MATCHES = [
     ("claude-mythos-5-1", "claude-mythos-5"),
     ("claude-mythos-5-1", "claude-mythos-5-2"),
     ("claude-mythos-5-1", "claude-mythos-5-1-fast"),
-    ("claude-mythos-5-1", "us.anthropic.claude-mythos-5-1"),
     ("claude-mythos-5-1", "anthropic.claude-mythos-5-1"),
 ]
 
