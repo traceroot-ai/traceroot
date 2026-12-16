@@ -34,10 +34,13 @@ vi.mock("../prompts/system.js", () => ({ getSystemPrompt: vi.fn(() => "system pr
 
 const { app } = await import("../index.js");
 const { getOrCreateAgent, runAgent } = await import("../agent.js");
+const { SandboxRegistry } = await import("../executors/registry.js");
 
 let server: Server;
 
 beforeAll(async () => {
+  // Nothing here needs the run's own trace, which would be sent to a real backend.
+  vi.stubEnv("AGENT_SELF_TRACE", "0");
   server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }) as Server;
   await once(server, "listening");
 });
@@ -45,6 +48,7 @@ beforeAll(async () => {
 afterAll(() => {
   server.closeAllConnections();
   server.close();
+  vi.unstubAllEnvs();
 });
 
 function post(signal?: AbortSignal) {
@@ -67,6 +71,9 @@ it("accepts the next message after a caller left before the response started", a
   vi.mocked(getOrCreateAgent).mockResolvedValue(built).mockReturnValueOnce(building);
   vi.mocked(runAgent).mockImplementation(async (_agent, _message, handler) => handler.onDone());
 
+  const giveSandboxBack = vi.fn();
+  vi.spyOn(SandboxRegistry.prototype, "retain").mockReturnValueOnce(giveSandboxBack);
+
   const responses: ServerResponse[] = [];
   server.once("request", (_req, res: ServerResponse) => responses.push(res));
   const caller = new AbortController();
@@ -77,7 +84,7 @@ it("accepts the next message after a caller left before the response started", a
   expect(await left).toBe("AbortError");
   await closed;
 
-  // The run still goes ahead, and frees the session when it ends.
+  // The run still goes ahead, and frees the session and its sandbox when it ends.
   finishBuild();
   await vi.waitFor(() => expect(runAgent).toHaveBeenCalledTimes(1));
   await vi.waitFor(async () => {
@@ -85,4 +92,5 @@ it("accepts the next message after a caller left before the response started", a
     await next.text();
     expect(next.status).toBe(200);
   });
+  expect(giveSandboxBack).toHaveBeenCalledOnce();
 });
