@@ -1133,4 +1133,41 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       1,
     );
   });
+  it("only fails a rejected dispatch while the same attempt is unready and before deadline", async () => {
+    const loop = await loopDueAt(null);
+    const ready = await runOf(loop.id, { status: "running" });
+    const expired = await runOf(loop.id, { status: "running" });
+    const rejected = await runOf(loop.id, { status: "running" });
+    await prisma.loopRun.update({
+      where: { id: ready.id },
+      data: {
+        durableDeadline: new Date(Date.now() + 60_000),
+        durableReady: true,
+      },
+    });
+    await prisma.loopRun.update({
+      where: { id: expired.id },
+      data: {
+        durableDeadline: new Date(Date.now() - 1000),
+      },
+    });
+    await prisma.loopRun.update({
+      where: { id: rejected.id },
+      data: {
+        durableDeadline: new Date(Date.now() + 60_000),
+      },
+    });
+    const finish = async (run: typeof ready) =>
+      finishLoopRun(
+        { ...run, fromStatus: "running", durable: "dispatch_failed" },
+        { status: "failed", error: "Dispatch rejected" },
+      );
+    expect(await finish(ready)).toBe(false);
+    expect(await finish(expired)).toBe(false);
+    expect(await finish({ ...rejected, attempts: rejected.attempts + 1 })).toBe(false);
+    expect(await finish(rejected)).toBe(true);
+    expect((await prisma.loopRun.findUniqueOrThrow({ where: { id: rejected.id } })).status).toBe(
+      "failed",
+    );
+  });
 });

@@ -45,7 +45,7 @@ interface FinishTarget {
    */
   attempts: number;
   metadata?: Prisma.JsonValue | null;
-  durable?: "result" | "timeout" | "lost";
+  durable?: "result" | "timeout" | "lost" | "dispatch_failed";
 }
 
 /**
@@ -74,7 +74,9 @@ export async function finishLoopRun(
           AND ((${run.durable} = 'result' AND durable_result IS NOT NULL)
             OR (${run.durable} = 'timeout' AND durable_result IS NULL AND durable_deadline <= (clock_timestamp() AT TIME ZONE 'UTC'))
             OR (${run.durable} = 'lost' AND durable_result IS NULL AND durable_deadline > (clock_timestamp() AT TIME ZONE 'UTC')
-              AND durable_owner IS NOT NULL AND durable_lease_until <= (clock_timestamp() AT TIME ZONE 'UTC')))
+              AND durable_owner IS NOT NULL AND durable_lease_until <= (clock_timestamp() AT TIME ZONE 'UTC'))
+            OR (${run.durable} = 'dispatch_failed' AND durable_result IS NULL AND durable_ready = false
+              AND durable_owner IS NULL AND durable_deadline > (clock_timestamp() AT TIME ZONE 'UTC')))
         FOR UPDATE`;
       if (!locked.length) return false;
       durableOwner = locked[0]!.durable_owner;

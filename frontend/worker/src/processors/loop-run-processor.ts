@@ -269,7 +269,7 @@ async function dispatchDurableRun(params: {
     ));
   // An ambiguous handoff is left for reconciliation, never retried here.
   try {
-    await dispatchLoopAttempt(prisma, {
+    const dispatched = await dispatchLoopAttempt(prisma, {
       runId: run.id,
       projectId: run.projectId,
       attempt: run.attempts,
@@ -279,6 +279,19 @@ async function dispatchDurableRun(params: {
       provider: resolved?.providerName ?? null,
       source: resolved?.source ?? null,
     });
+    if (!dispatched) {
+      await finishLoopRun(
+        {
+          id: run.id,
+          loopId: run.loopId,
+          trigger: run.trigger,
+          attempts: run.attempts,
+          fromStatus: "running",
+          durable: "dispatch_failed",
+        },
+        { status: "failed", error: "The agent could not start this loop." },
+      );
+    }
   } catch (error) {
     throw new DurableDispatchError("Durable dispatch needs reconciliation", { cause: error });
   }
