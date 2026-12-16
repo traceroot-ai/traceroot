@@ -63,6 +63,20 @@ describe("scorerCellState", () => {
     });
   });
 
+  it("counts an errored case whose task returned nothing as the error of the scorer that failed", () => {
+    const scorerFailed = result(
+      [fixtureScore(QUALITY, null, "'NoneType' has no attribute 'lower'"), fixtureScore("len", 0)],
+      { status: "errored", candidateOutput: null },
+    );
+    expect(scorerCellState(scorerFailed, QUALITY)).toEqual({
+      kind: "scorer_error",
+      message: "'NoneType' has no attribute 'lower'",
+    });
+    expect(scorerCellState(scorerFailed, "len")).toEqual({ kind: "value", value: 0 });
+    expect(scorerCellState(scorerFailed, "route")).toEqual({ kind: "not_scored" });
+    expect(taskErrorOf(scorerFailed)).toBeNull();
+  });
+
   it("is a scorer error when the scorer failed, with its message", () => {
     const failed = result([fixtureScore(QUALITY, null, "judge timed out")]);
     expect(scorerCellState(failed, QUALITY)).toEqual({
