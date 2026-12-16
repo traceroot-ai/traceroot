@@ -9,10 +9,15 @@
  * from the base commit, with no model or provider credential. This check reads
  * the workflow file alone, so it accepts only the job below, step for step, and
  * refuses everything else: another step, shell, container or service; any
- * environment variable but the four below, or one of them with another value; any
- * expression but the base commit's and the runner's; and trigger filters that can
- * skip the pull request. It cannot see what the runner image, a repository setting
- * or, when the recipe runs them, install scripts add to the job.
+ * environment variable but the five below, or one of them with another value; any
+ * expression but the base commit's and the runner's; a base checkout over files the
+ * repository already has, which would replace the pull request's; and trigger filters
+ * that can skip the pull request. It cannot see what the runner image, a repository
+ * setting or, when the recipe runs them, install scripts add to the job.
+ *
+ * Every chat and attempt of an agent shares its thread, and the text here is the
+ * repository's. So names are matched without patterns, and patterns run only on the
+ * gate job, which may hold at most MAX_GATE_TEXT characters.
  *
  * The gate job has this shape (spellings are the recipe's, documented with it):
  *
@@ -21,26 +26,30 @@
  *                                if set, lists the base branch)
  *   jobs.<id>:
  *     name: <recipe requiredCheck>      literal, no matrix, unique across workflows
- *     runs-on: <any runner>             (timeout-minutes and `defaults: run: shell: bash`
- *                                        allowed; nothing else)
+ *     runs-on: <a Linux or macOS runner> (timeout-minutes and `defaults: run: shell: bash`
+ *                                        allowed; nothing else. Not checked: on Windows there
+ *                                        is no /dev/null, so the gate step fails)
  *     permissions: { contents: read }   (or the workflow's, when the job has none)
  *     env:
  *       TRACEROOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
  *       TRACEROOT_REPAIR_MODE: local
  *       TRACEROOT_REPAIR_CASES: <recipe healthyDataset>
  *       TRACEROOT_REPAIR_ENTRY: <recipe entry>
+ *       TSX_TSCONFIG_PATH: /dev/null      an empty config: the repository's own tsconfig could
+ *                                        point the harness's SDK import at another file
  *     steps:
  *       - uses: actions/checkout@…           with: { persist-credentials: false }
  *       - run: test -n "$TRACEROOT_BASE_SHA"
  *       - uses: actions/checkout@…           with: { ref: ${{ env.TRACEROOT_BASE_SHA }}, path: <dir>, persist-credentials: false }
+ *                                     (<dir> is a new folder: its first part is nothing at the base's root)
  *       - uses: actions/setup-node@…         with: { node-version: <repair sandbox Node> }
  *       - run: npm ci <recipe flags>
  *       - run: node node_modules/traceroot-cli/bin/traceroot.mjs evals run <harness> --gate --baseline <dir>/<recipe baseline run>
  *                                     (optionally --json and --summary-file "$GITHUB_STEP_SUMMARY")
  *
  * Steps may also have a `name`, an `id`, `env` and `timeout-minutes`, and run steps
- * `shell: bash`. The TRACEROOT_* variables may also be set on the workflow or a step,
- * with the same values.
+ * `shell: bash`. The five variables may also be set on the workflow or a step, with
+ * the same values.
  */
 import { isScalar, parseDocument, visit, type Document } from "yaml";
 import { RepairBlocked } from "./blocked.js";
@@ -73,6 +82,8 @@ export interface WorkflowCheckInput {
   sandboxNode: string;
   /** The branch repairs target; a `branches` trigger filter must list it. */
   baseRef: string;
+  /** The names at the root of the base commit; the base checkout needs a folder of its own. */
+  rootNames: string[];
 }
 
 type Obj = Record<string, unknown>;
@@ -112,23 +123,51 @@ export function parseWorkflow(text: string): Obj | null {
   }
 }
 
-/** `${{ a  ||  b }}` → `${{ a || b }}`, so expressions compare as written, not as spaced. */
-function normalizeExpression(value: string): string {
-  return value
-    .trim()
-    .replace(
-      /\$\{\{\s*([\s\S]*?)\s*\}\}/g,
-      (_m, inner: string) => `\${{ ${inner.replace(/\s+/g, " ")} }}`,
-    );
+/** An expression as compared: a run of white space is one space, with none inside the braces. */
+const canonical = (text: string) =>
+  text.trim().replace(/\s+/g, " ").replace("${{ ", "${{").replace(" }}", "}}");
+
+/** The literal pieces of a text around its `${{ … }}` expressions: one piece when it has none. */
+function literalParts(text: string): string[] {
+  const parts: string[] = [];
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("${{", from);
+    const close = open === -1 ? -1 : text.indexOf("}}", open);
+    parts.push(text.slice(from, close === -1 ? undefined : open));
+    if (close === -1) return parts;
+    from = close + 2;
+  }
 }
 
-const EXPRESSION = /\$\{\{[\s\S]*?\}\}/;
+/** Whether a text has an expression, or an unclosed one, which GitHub rejects. */
+const hasExpression = (text: string) => text.includes("${{");
 
 /** Absent, or one value with no expression in it. */
 const isLiteral = (value: unknown) =>
   value === undefined ||
   value === null ||
-  (typeof value !== "object" && !EXPRESSION.test(String(value)));
+  (typeof value !== "object" && !hasExpression(String(value)));
+
+/**
+ * The most text the gate job may hold in all. The documented job needs about a
+ * thousand characters, and under half of this with every path at its longest.
+ */
+const MAX_GATE_TEXT = 8192;
+
+/** Whether the strings in a value hold more than MAX_GATE_TEXT characters together. */
+function holdsTooMuchText(value: unknown): boolean {
+  const left: unknown[] = [value];
+  let size = 0;
+  while (left.length > 0 && size <= MAX_GATE_TEXT) {
+    const next = left.pop();
+    if (typeof next === "string") size += next.length;
+    else if (typeof next === "object" && next !== null) {
+      for (const item of Object.values(next)) left.push(item);
+    }
+  }
+  return size > MAX_GATE_TEXT;
+}
 
 function events(workflow: Obj): string[] {
   const on = workflow.on;
@@ -152,8 +191,8 @@ function stringList(value: unknown): string[] | null {
 /**
  * Refuse trigger filters that can keep the gate from running on a repair pull
  * request: `paths` or `paths-ignore` (the repair's files are not known yet), types
- * without GitHub's defaults, `branches` that do not list the base branch, and
- * `branches-ignore` that is or may match it.
+ * without GitHub's defaults, `branches` that do not list the base branch,
+ * `branches-ignore` that is or may match it, and the two together.
  */
 function checkTriggerFilters(workflow: Obj, declared: WorkflowEvent[], baseRef: string) {
   const on = isObj(workflow.on) ? workflow.on : {};
@@ -176,6 +215,9 @@ function checkTriggerFilters(workflow: Obj, declared: WorkflowEvent[], baseRef: 
         named(`lists branches without ${baseRef}, the branch repairs target`);
       }
     }
+    if (filters.branches !== undefined && filters["branches-ignore"] !== undefined) {
+      named("sets both branches and branches-ignore, which GitHub does not accept");
+    }
     if (filters["branches-ignore"] !== undefined) {
       const ignored = stringList(filters["branches-ignore"]);
       if (!ignored || ignored.some((b) => b === baseRef || /[*?[\]+!]/.test(b))) {
@@ -185,21 +227,29 @@ function checkTriggerFilters(workflow: Obj, declared: WorkflowEvent[], baseRef: 
   }
 }
 
-/** The check run name pattern(s) a job can produce, as regular expressions. */
-function checkNamePatterns(jobId: string, job: Obj): RegExp[] {
-  const raw = job.name === undefined || job.name === null ? jobId : String(job.name);
-  const literal = raw
-    .split(/(\$\{\{[\s\S]*?\}\})/)
-    .map((part) =>
-      EXPRESSION.test(part) ? "[\\s\\S]*" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    )
-    .join("");
-  const patterns = [new RegExp(`^${literal}$`)];
-  if (job.uses !== undefined) return [new RegExp(`^${literal} / [\\s\\S]*$`)];
-  if (isObj(job.strategy) && job.strategy.matrix !== undefined) {
-    patterns.push(new RegExp(`^${literal} \\([\\s\\S]*\\)$`));
+/** Whether a name starts with the first part, ends with the last and holds the others between, in order. */
+function fits(name: string, parts: string[]): boolean {
+  if (parts.length === 1) return name === parts[0];
+  const last = parts[parts.length - 1];
+  if (!name.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  for (const part of parts.slice(1, -1)) {
+    const found = name.indexOf(part, at);
+    if (found === -1) return false;
+    at = found + part.length;
   }
-  return patterns;
+  return name.length - last.length >= at && name.endsWith(last);
+}
+
+/** Whether a job can report its check under this name: an expression in its own name can be any text. */
+function canReport(name: string, jobId: string, job: Obj): boolean {
+  const parts = literalParts(
+    job.name === undefined || job.name === null ? jobId : String(job.name),
+  );
+  const followedBy = (text: string) => [...parts.slice(0, -1), `${parts[parts.length - 1]}${text}`];
+  if (job.uses !== undefined) return fits(name, [...followedBy(" / "), ""]);
+  const matrix = isObj(job.strategy) && job.strategy.matrix !== undefined;
+  return fits(name, parts) || (matrix && fits(name, [...followedBy(" ("), ")"]));
 }
 
 /** An `env` or a step's `with`: absent, or a mapping. One expression for it all would hide its names. */
@@ -228,9 +278,11 @@ function checkEnv(env: Obj, where: string, documented: Record<string, string[]>)
         `${where} sets ${name}; the gate job's environment may hold only ${Object.keys(documented).join(", ")}`,
       );
     }
-    const given =
-      name === BASE_SHA && typeof value === "string" ? normalizeExpression(value) : value;
-    if (!(documented[name] as unknown[]).includes(given)) {
+    const same = (wanted: string) =>
+      name === BASE_SHA && typeof value === "string"
+        ? canonical(value) === canonical(wanted)
+        : value === wanted;
+    if (!documented[name].some(same)) {
       refuse(
         name === BASE_SHA ? "workflow_base_ref" : "workflow_wiring",
         `${where} must set ${name} to ${documented[name][0]}`,
@@ -302,7 +354,7 @@ function mentionsCli(run: string): boolean {
 const NPM_INSTALL =
   /(^|[;&|\s])npm\s+(ci|clean-install|install|i|add|isntall|in|ins|inst|insta|instal|install-ci-test|cit)(\s|$)/m;
 const NPM_UPGRADE =
-  /\bnpm\s+(i|install|add|update|up|upgrade)\b[^\n]*(\s-g\b|--global\b|--location[= ]global\b)[^\n]*\bnpm\b|\bnpx\s+(-y\s+|--yes\s+)?npm@|\bcorepack\s+(enable|prepare|use|install|up)\b|\bvolta\s+(install|pin)\b/;
+  /\bnpm\s+(i|install|add|update|up|upgrade)\b[^\n]*(\s-g\b|--global\b|--location[= ]global\b)|\bnpx\s+(-y\s+|--yes\s+)?npm@|\bcorepack\s+(enable|prepare|use|install|up)\b|\bvolta\s+(install|pin)\b/;
 
 /** The base-commit expression the recipe requires for the declared triggers. */
 function expectedBaseExpressions(declared: WorkflowEvent[]): string[] {
@@ -313,6 +365,18 @@ function expectedBaseExpressions(declared: WorkflowEvent[]): string[] {
     : [`\${{ ${pr} }}`];
 }
 
+/** The top-level keys GitHub accepts; it rejects a workflow with any other. */
+const WORKFLOW_KEYS = new Set([
+  "name",
+  "description",
+  "run-name",
+  "on",
+  "permissions",
+  "env",
+  "defaults",
+  "concurrency",
+  "jobs",
+]);
 /** Job keys the gate job may have; the matrix, reusable and conditional keys have their own reasons. */
 const JOB_KEYS = new Set([
   "name",
@@ -360,6 +424,12 @@ function checkGateJob(
   declared: WorkflowEvent[],
 ) {
   const { recipe } = input;
+  if (holdsTooMuchText([workflow.env, workflow.defaults, job])) {
+    refuse(
+      "workflow_gate_job",
+      `The gate job holds more than ${MAX_GATE_TEXT} characters, far more than its documented steps need`,
+    );
+  }
   if (job.uses !== undefined) {
     refuse(
       "workflow_gate_reusable",
@@ -397,6 +467,7 @@ function checkGateJob(
     TRACEROOT_REPAIR_MODE: ["local"],
     TRACEROOT_REPAIR_CASES: [recipe.healthyDataset],
     TRACEROOT_REPAIR_ENTRY: [recipe.entry],
+    TSX_TSCONFIG_PATH: ["/dev/null"],
   };
   const workflowEnv = envOf(workflow.env, "The workflow's");
   const jobEnv = envOf(job.env, "The gate job's");
@@ -454,7 +525,7 @@ function checkGateJob(
   const baseWith = withOf(base.s);
   if (
     typeof baseWith.ref !== "string" ||
-    normalizeExpression(baseWith.ref) !== "${{ env.TRACEROOT_BASE_SHA }}"
+    canonical(baseWith.ref) !== canonical("${{ env.TRACEROOT_BASE_SHA }}")
   ) {
     refuse("workflow_base_ref", "The base checkout's ref must be `${{ env.TRACEROOT_BASE_SHA }}`");
   }
@@ -466,6 +537,22 @@ function checkGateJob(
     refuse(
       "workflow_checkout_layout",
       "The base checkout needs its own folder as a plain relative `path`",
+    );
+  }
+  // actions/checkout empties an existing folder first: the base's files would replace the
+  // pull request's, or the installed CLI. Some runners' file systems ignore case.
+  const folder = basePath.split("/")[0].toLowerCase();
+  const taken = ["node_modules", ".git", ...input.rootNames].map((name) => name.toLowerCase());
+  if (taken.includes(folder)) {
+    refuse(
+      "workflow_checkout_layout",
+      `The base checkout's folder must be a new one; ${folder} already exists`,
+    );
+  }
+  if (base.i < pr.i) {
+    refuse(
+      "workflow_checkout_layout",
+      "The pull request must be checked out before the base commit, whose folder its checkout would delete",
     );
   }
   const checkoutKeys: Array<[Step, string[]]> = [
@@ -525,7 +612,7 @@ function checkGateJob(
   if (all.some(({ run }) => run !== null && NPM_UPGRADE.test(run))) {
     refuse(
       "workflow_npm_upgrade",
-      "The gate job changes npm itself; the install must use the image's npm",
+      "The gate job installs a global package or changes npm itself; it must use the image's npm",
     );
   }
   const installs = all.filter(({ run }) => run !== null && NPM_INSTALL.test(run));
@@ -692,6 +779,13 @@ export function checkGateWorkflow(input: WorkflowCheckInput): WorkflowCheckResul
         `${input.gate.path} is not a readable workflow (YAML, no aliases or repeated keys)`,
       );
     }
+    const unknownKey = Object.keys(workflow).find((key) => !WORKFLOW_KEYS.has(key));
+    if (unknownKey !== undefined) {
+      refuse(
+        "workflow_unreadable",
+        `${input.gate.path} sets \`${unknownKey}\`, which GitHub rejects`,
+      );
+    }
     const triggers = events(workflow);
     const allowed = new Set(["pull_request", "merge_group"]);
     if (!triggers.includes("pull_request") || triggers.some((t) => !allowed.has(t))) {
@@ -706,7 +800,7 @@ export function checkGateWorkflow(input: WorkflowCheckInput): WorkflowCheckResul
     checkTriggerFilters(workflow, declared, input.baseRef);
 
     const name = input.recipe.requiredCheck;
-    if (!/^[\x20-\x7E]{1,128}$/.test(name) || name.trim() !== name || EXPRESSION.test(name)) {
+    if (!/^[\x20-\x7E]{1,128}$/.test(name) || name.trim() !== name || hasExpression(name)) {
       refuse(
         "workflow_check_name_invalid",
         "The required check name must be printable ASCII, at most 128 characters",
@@ -720,7 +814,7 @@ export function checkGateWorkflow(input: WorkflowCheckInput): WorkflowCheckResul
       if (!isObj(job)) refuse("workflow_unreadable", `Job ${jobId} is not a mapping`);
       const literalName = job.name === undefined || job.name === null ? jobId : String(job.name);
       if (literalName === name) gateIds.push(jobId);
-      else if (checkNamePatterns(jobId, job).some((p) => p.test(name))) rivals.push(jobId);
+      else if (canReport(name, jobId, job)) rivals.push(jobId);
     }
     if (gateIds.length === 0) {
       refuse(
@@ -747,7 +841,7 @@ export function checkGateWorkflow(input: WorkflowCheckInput): WorkflowCheckResul
       for (const [jobId, job] of Object.entries(isObj(parsed.jobs) ? parsed.jobs : {})) {
         if (!isObj(job))
           refuse("other_workflow_unreadable", `${other.path} job ${jobId} is not a mapping`);
-        if (checkNamePatterns(jobId, job).some((p) => p.test(name))) {
+        if (canReport(name, jobId, job)) {
           refuse(
             "check_name_not_unique",
             `${other.path} job ${jobId} can also report the check ${JSON.stringify(name)}`,

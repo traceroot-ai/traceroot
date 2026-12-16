@@ -146,6 +146,14 @@ describe("checking a repair start at the base commit", () => {
     expect(check).toMatchObject({ status: "blocked", reason: "harness_not_allowlisted" });
   });
 
+  it("blocks a gate whose base checkout would land on a folder of the base commit", async () => {
+    const files = fixtureRepo({ "base/router.mjs": "export const x = 1;\n" });
+    expect(await run({ files }).result).toMatchObject({
+      status: "blocked",
+      reason: "workflow_checkout_layout",
+    });
+  });
+
   it("hashes the committed blob, and refuses bytes that are not that blob", async () => {
     const check = await run({ tamperBlobs: ["evals/repair-harness-v1.eval.ts"] }).result;
     expect(check).toMatchObject({ status: "blocked", reason: "blob_mismatch" });
