@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  coverageNotes,
   coverageSummary,
   hasPairedCases,
   noResultsText,
@@ -56,6 +57,43 @@ describe("partialRunNotes", () => {
   });
 });
 
+describe("coverageNotes", () => {
+  const tagOf = (runId: string) => `#${runId.replace("run-", "")}`;
+  const bundle = (n: number, datasetId: string, inputs: string[], caseCount = inputs.length) => ({
+    run: fixtureRun(`run-${n}`, n, `v${n}`, `2026-11-0${n}T00:00:00Z`, { datasetId, caseCount }),
+    results: inputs.map((input, i) => fixtureResult(`run-${n}`, `case-${n}-${i}`, input, [])),
+  });
+  const notes = (...bundles: ReturnType<typeof bundle>[]) =>
+    coverageNotes(buildCompareModel(bundles, "run-1"), tagOf);
+
+  it("says how many cases repeat an input in a run lined up by input", () => {
+    const baseline = bundle(1, "ds1", ["hi", "yo"]);
+    expect(notes(baseline, bundle(2, "ds2", ["hi", "hi", "yo"]))).toEqual([
+      "#2 has 1 case whose input repeats an earlier one, so it isn't compared.",
+    ]);
+    expect(notes(baseline, bundle(2, "ds2", ["hi", "hi", "hi"]))).toEqual([
+      "#2 has 2 cases whose inputs repeat earlier ones, so they aren't compared.",
+    ]);
+  });
+
+  it("gives a run one note, so the line counts runs", () => {
+    expect(notes(bundle(1, "ds1", ["hi"]), bundle(2, "ds2", ["hi", "hi"], 3))).toEqual([
+      "#2 reported 2 of 3 cases. #2 has 1 case whose input repeats an earlier one, so it isn't compared.",
+    ]);
+  });
+
+  it("folds runs that only repeat inputs into a line that doesn't say cases are missing", () => {
+    const repeating = (n: number) => bundle(n, "ds2", ["hi", "hi", "yo"]);
+    const all = notes(bundle(1, "ds1", ["hi", "yo"]), repeating(2), repeating(3));
+    expect(all).toHaveLength(2);
+    expect(partialNotesLine(all)).toBe("2 runs have cases left out");
+  });
+
+  it("says nothing of repeated inputs in runs lined up by case, which are all compared", () => {
+    expect(notes(bundle(1, "ds1", ["hi", "hi"]), bundle(2, "ds2", ["hi"]))).toEqual([]);
+  });
+});
+
 describe("noResultsText", () => {
   it("names each run without results", () => {
     expect(noResultsText(["#3"])).toBe("#3 has no results.");
@@ -71,7 +109,7 @@ describe("partialNotesLine", () => {
 
   it("counts the runs when several are short", () => {
     expect(partialNotesLine(["#2 reported 11 of 12 cases.", "#3 has no results."])).toBe(
-      "2 runs are missing cases",
+      "2 runs have cases left out",
     );
   });
 });
