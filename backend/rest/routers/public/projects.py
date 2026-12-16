@@ -41,7 +41,6 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.public.account_write import LiveSession
 from rest.routers.public.deps import AccountStampedAuth
 from shared.config import settings
 
@@ -212,13 +211,19 @@ async def create_project_api_key(
     request: Request,
     response: Response,
     auth: AccountStampedAuth,
-    _live: LiveSession,
 ) -> Response:
     """Mint an API key for one of this user's projects.
 
     Distinct from ``POST /public/api-keys``, which authenticates with a key for
     the same project it mints into — useful for rotation, useless before the
     first key exists.
+
+    A mint can commit and still lose its reply: the control plane writes the key,
+    then the answer times out, drops, or arrives in a shape this cannot read. The
+    caller then gets a 503 although the key exists, and a retry under the same
+    name gets a 409, because the name is now taken. The secret is not
+    recoverable, since it was only ever in the lost reply, so a caller retries
+    under a new name, and the first key stays live until it expires or is revoked.
 
     Args:
         project_id (str): The project to mint into.
@@ -227,9 +232,6 @@ async def create_project_api_key(
         response (Response): Outgoing response (rate-limit plumbing).
         auth (AccountStampedAuth): Account-scope user auth (session token or CLI
             access JWT); carries the resolved ``user_id``.
-        _live (LiveSession): Refuses a JWT whose minting session has been revoked
-            or expired. The key minted here does not expire by default, so a
-            revoked token must not be able to leave one behind.
 
     Returns:
         Response: 201 with the minted key, which appears in this response and
@@ -273,7 +275,6 @@ async def revoke_project_api_key(
     request: Request,
     response: Response,
     auth: AccountStampedAuth,
-    _live: LiveSession,
 ) -> Response:
     """Revoke an API key in one of this user's projects.
 
@@ -292,8 +293,6 @@ async def revoke_project_api_key(
         response (Response): Outgoing response (rate-limit plumbing).
         auth (AccountStampedAuth): Account-scope user auth (session token or CLI
             access JWT); carries the resolved ``user_id``.
-        _live (LiveSession): Refuses a JWT whose minting session has been revoked
-            or expired, as on the mint.
 
     Returns:
         Response: 204 once the key is revoked.
