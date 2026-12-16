@@ -492,6 +492,9 @@ export class FakePrisma {
    * `hasMany` from datasetVersion to evaluationRun here.
    */
   private wireRelations() {
+    this.testCase.relations = {
+      version: { kind: "belongsTo", model: this.datasetVersion, fk: "datasetVersionId" },
+    };
     this.datasetVersion.relations = {
       testCases: { kind: "hasMany", model: this.testCase, fk: "datasetVersionId" },
       dataset: { kind: "belongsTo", model: this.dataset, fk: "datasetId" },
