@@ -52,6 +52,7 @@ export async function startLoopRun(run: {
       select: {
         status: true,
         trigger: true,
+        sessionId: true,
         project: {
           select: {
             deleteTime: true,
@@ -82,12 +83,21 @@ export async function startLoopRun(run: {
       // The daily cap counts the agent's sessions, not loop_runs: deleting a Loop
       // deletes its runs, and must not hand the project a fresh allowance.
       if (
-        await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType)
+        await freePlanRunsUsedUp(
+          tx,
+          project.workspaceId,
+          project.workspace.billingPlan as PlanType,
+          current.sessionId,
+        )
       ) {
         skip = { status: "skipped_blocked", error: LOOP_PLAN_SKIP };
       } else if (
-        (await countProjectLoopRunsSince(tx, run.projectId, new Date(now.getTime() - DAY_MS))) >=
-        LOOP_LIMITS.runsPerProjectPerDay
+        (await countProjectLoopRunsSince(
+          tx,
+          run.projectId,
+          new Date(now.getTime() - DAY_MS),
+          current.sessionId,
+        )) >= LOOP_LIMITS.runsPerProjectPerDay
       ) {
         skip = { status: "skipped_blocked", error: LOOP_DAILY_CAP_SKIP };
       }
@@ -113,8 +123,9 @@ async function freePlanRunsUsedUp(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   plan: PlanType,
+  pendingSessionId: string | null,
 ): Promise<boolean> {
   if (!isBillingEnabled() || plan !== PlanType.FREE) return false;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('loop_plan_runs'), hashtext(${workspaceId}))`;
-  return isLoopRunBlocked(plan, await countFreeLoopRunsUsed(tx, workspaceId));
+  return isLoopRunBlocked(plan, await countFreeLoopRunsUsed(tx, workspaceId, pendingSessionId));
 }
