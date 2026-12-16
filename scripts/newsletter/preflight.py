@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 UNSUBSCRIBE = "{{{RESEND_UNSUBSCRIBE_URL}}}"
 NAME = "{{{FIRST_NAME|there}}}"
+EXPORTED_NAME = "<!-- -->{{{contact.first_name|there}}}<!-- -->"
 IMAGE_HOSTS = {"resend-attachments.s3.amazonaws.com", "raw.githubusercontent.com"}
 
 
@@ -175,7 +176,10 @@ def check_issue(issue, imported=None):
     )
     if imported is not None:
         doc = imported.read_text(encoding="utf-8")
-        require(check_html(doc, expected) == text, "Imported content changed")
+        # Resend renames the contact field and surrounds it with React text separators.
+        # Compare the equivalent spelling, but render the unmodified export.
+        comparison = doc.replace(EXPORTED_NAME, NAME)
+        require(check_html(comparison, expected) == text, "Imported content changed")
     return doc, expected["images"]
 
 

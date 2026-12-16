@@ -44,6 +44,9 @@ checks. Pick a fresh filename on each run. Only upload the original URL build to
 The preview uses Google Chrome on macOS. Inspect the light and simulated dark screenshots
 at 320, 390 and 680 px. If a trusted HTML export of the imported draft is available, run
 the same checks with `--imported /path/to/export.html` and a fresh `--inline` copy.
+Resend exports the first-name tag as `<!-- -->{{{contact.first_name|there}}}<!-- -->`.
+Preflight recognizes that spelling only when comparing the export. It keeps the original
+markup for the preview and rejects changes to the contact field or fallback.
 Investigate changes to link targets, image references, content or the footer. An absent
 export leaves that check pending. Check actual originals and quoted replies separately.
 

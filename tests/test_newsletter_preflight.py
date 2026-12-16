@@ -53,6 +53,20 @@ def test_export_round_trip_allows_formatting_only(tmp_path):
     assert len(images) == 10
 
 
+def test_resend_contact_field_is_accepted_only_in_an_export(tmp_path):
+    doc = (DECEMBER / "newsletter.html").read_text()
+    greeting = "Hi <!-- -->{{{contact.first_name|there}}}<!-- -->,"
+    rewritten = doc.replace("Hi {{{FIRST_NAME|there}}},", greeting)
+    export = tmp_path / "export.html"
+    export.write_text(rewritten)
+    imported, _ = preflight.check_issue(DECEMBER, export)
+    assert greeting in imported
+    assert imported == rewritten
+    manifest = json.loads((DECEMBER / "preflight.json").read_text())
+    with pytest.raises(ValueError, match="FIRST_NAME"):
+        preflight.check_html(rewritten, manifest)
+
+
 @pytest.mark.parametrize(
     ("old", "new", "problem"),
     [
@@ -87,6 +101,9 @@ def test_export_round_trip_allows_formatting_only(tmp_path):
         ("Most traces", "{{IMAGE_URL}} Most traces", "Unexpected template placeholder"),
         ("Apply through YC</a>", "Apply elsewhere</a>", "Apply through YC"),
         ("{{{FIRST_NAME|there}}}", "Sam", "greeting|FIRST_NAME"),
+        ("{{{FIRST_NAME|there}}}", "<!-- -->{{{contact.last_name|there}}}<!-- -->", "FIRST_NAME"),
+        ("{{{FIRST_NAME|there}}}", "<!-- -->{{{contact.first_name|friend}}}<!-- -->", "FIRST_NAME"),
+        ("Most traces", "<!-- -->{{{contact.first_name|there}}}<!-- --> Most traces", "FIRST_NAME"),
         ("{{{RESEND_UNSUBSCRIBE_URL}}}", "https://example.org", "Unsubscribe"),
         ("989 Market St", "Wrong address", "989 Market St"),
         ("Most traces never get read", "Unexpected edit", "Imported content"),
