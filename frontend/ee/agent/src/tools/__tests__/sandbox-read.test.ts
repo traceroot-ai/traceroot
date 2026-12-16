@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Executor, ExecResult } from "../../executors/interface.js";
+import { createReadTool } from "../sandbox.js";
+import { DEFAULT_MAX_BYTES } from "../truncate.js";
+
+describe("sandbox read output", () => {
+  let directory: string;
+  let file: string;
+  const run = (command: string): ExecResult => {
+    const result = spawnSync("/bin/bash", ["-c", command], {
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    if (result.error) throw result.error;
+    return { stdout: result.stdout, stderr: result.stderr, code: result.status ?? 1 };
+  };
+  let execute: ReturnType<typeof vi.fn>;
+  let executor: Executor;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "sandbox-read-"));
+    file = join(directory, "spans.jsonl");
+    execute = vi.fn(async (command: string) => run(command));
+    executor = { isReady: () => true, exec: execute } as unknown as Executor;
+  });
+
+  afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+  async function read(params: Record<string, unknown> = {}) {
+    const result = await createReadTool(executor).execute("read", {
+      label: "Read spans",
+      path: file,
+      ...params,
+    });
+    return (result.content[0] as { text: string }).text;
+  }
+
+  it("reads the beginning of a large trace while bounding remote output", async () => {
+    writeFileSync(
+      file,
+      Array.from({ length: 3_000 }, (_, i) =>
+        JSON.stringify({ n: i + 1, text: "x".repeat(1_000) }),
+      ).join("\n") + "\n",
+    );
+    const output = await read();
+    expect(output).toMatch(/^\{"n":1,/);
+    expect(output).toMatch(/Showing lines 1-\d+ of 3001/);
+    expect(Buffer.byteLength(output)).toBeLessThan(DEFAULT_MAX_BYTES + 300);
+    expect(Buffer.byteLength(run(execute.mock.calls[1][0]).stdout)).toBeLessThanOrEqual(
+      DEFAULT_MAX_BYTES + 1,
+    );
+  });
+
+  it("keeps offset and user limit aligned with the real file", async () => {
+    writeFileSync(file, Array.from({ length: 3_000 }, (_, i) => `line-${i + 1}`).join("\n"));
+    const output = await read({ offset: 1_900, limit: 3 });
+    expect(output).toMatch(/^line-1900\nline-1901\nline-1902\n/);
+    expect(output).toContain("Use offset=1903 to continue");
+  });
+
+  it("bounds an oversized first line and handles the intentional closed pipe", async () => {
+    writeFileSync(file, "x".repeat(400_000) + "\nsecond line\n");
+    expect(await read()).toMatch(/^\[Line 1 is .* exceeds 50.0KB limit/);
+  });
+
+  it("keeps UTF-8 text at complete line boundaries", async () => {
+    writeFileSync(file, ("界".repeat(200) + "\n").repeat(300));
+    const output = await read();
+    expect(output).toMatch(/^界/);
+    expect(output).not.toContain("\uFFFD");
+    expect(output).toContain("Use offset=");
+  });
+
+  it("treats shell punctuation in filenames literally", async () => {
+    file = join(directory, "quote'$(touch injected);.txt");
+    writeFileSync(file, "literal filename");
+    expect(await read()).toBe("literal filename");
+    expect(existsSync(join(directory, "injected"))).toBe(false);
+  });
+
+  it("reports a read failure after the line count instead of a successful empty read", async () => {
+    writeFileSync(file, "before deletion\n");
+    execute.mockImplementationOnce(async (command: string) => {
+      const result = run(command);
+      rmSync(file);
+      return result;
+    });
+    await expect(read()).rejects.toThrow(/No such file|cannot open/);
+  });
+
+  it("rejects missing provider output rather than inventing line numbers", async () => {
+    execute.mockResolvedValueOnce({ code: 0, stdout: "3000\n", stderr: "" });
+    execute.mockResolvedValueOnce({
+      code: 0,
+      stdout: "middle of file",
+      stderr: "",
+      truncatedHead: true,
+    });
+    await expect(read()).rejects.toThrow(/line offsets cannot be trusted/);
+    expect(execute.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each([0, -1, 1.5, Infinity, NaN])("rejects invalid read ranges: %s", async (value) => {
+    await expect(read({ offset: value })).rejects.toThrow(/offset must be a positive integer/);
+    await expect(read({ limit: value })).rejects.toThrow(/limit must be a positive integer/);
+    expect(execute).not.toHaveBeenCalled();
+  });
+});

@@ -133,16 +133,32 @@ export function createReadTool(executor: Executor): AgentTool<any> {
         offset?: number;
         limit?: number;
       };
+      if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 1)) {
+        throw new Error("offset must be a positive integer");
+      }
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+        throw new Error("limit must be a positive integer");
+      }
       if (!executor.isReady()) {
         await executor.init();
       }
 
+      // Preserve provider log-retention metadata even without caller cancellation.
+      const readSignal = signal ?? new AbortController().signal;
       // Get total line count first
-      const countResult = await executor.exec(`wc -l < ${shellEscape(path)}`, { signal });
+      const countResult = await executor.exec(`wc -l < ${shellEscape(path)}`, {
+        signal: readSignal,
+      });
       if (countResult.code !== 0) {
         throw new Error(countResult.stderr || `Failed to read file: ${path}`);
       }
+      if (countResult.truncatedHead) {
+        throw new Error("The sandbox dropped part of the file's line count. Retry the read.");
+      }
       const totalFileLines = parseInt(countResult.stdout.trim(), 10) + 1; // wc -l counts newlines, not lines
+      if (!Number.isSafeInteger(totalFileLines) || totalFileLines < 1) {
+        throw new Error(`Invalid line count for file: ${path}`);
+      }
 
       const startLine = offset ? Math.max(1, offset) : 1;
 
@@ -150,17 +166,29 @@ export function createReadTool(executor: Executor): AgentTool<any> {
         throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`);
       }
 
-      // Read content with offset
-      let cmd: string;
-      if (startLine === 1) {
-        cmd = `cat ${shellEscape(path)}`;
-      } else {
-        cmd = `tail -n +${startLine} ${shellEscape(path)}`;
-      }
-
-      const result = await executor.exec(cmd, { signal });
+      // Bound output at the sandbox, before provider retention can drop its head.
+      // One extra line/byte lets the normal formatter detect truncation.
+      const endLine = Math.min(
+        totalFileLines,
+        startLine + Math.min(limit ?? DEFAULT_MAX_LINES, DEFAULT_MAX_LINES),
+      );
+      const script =
+        `sed -n '${startLine},${endLine}p;${endLine}q' ${shellEscape(path)} | head -c ${DEFAULT_MAX_BYTES + 1}\n` +
+        // head may close its pipe intentionally; retain genuine read failures.
+        `statuses=("\${PIPESTATUS[@]}")\n` +
+        `for status in "\${statuses[@]}"; do\n` +
+        `  if [ "$status" -ne 0 ] && [ "$status" -ne 141 ]; then exit "$status"; fi\n` +
+        `done`;
+      const result = await executor.exec(`bash -c ${shellEscape(script)}`, {
+        signal: readSignal,
+      });
       if (result.code !== 0) {
         throw new Error(result.stderr || `Failed to read file: ${path}`);
+      }
+      if (result.truncatedHead) {
+        throw new Error(
+          "The sandbox dropped the beginning of the requested file output. Retry with a smaller limit; line offsets cannot be trusted for this result.",
+        );
       }
 
       let selectedContent = result.stdout;

@@ -28,8 +28,10 @@ vi.mock("@daytona/sdk", () => ({
 import { Daytona } from "@daytona/sdk";
 import {
   BadRequestError,
+  DaytonaError,
   FileNotFoundError,
   NotFoundError,
+  SandboxNotRunningError,
   SandboxTerminalStateError,
 } from "@daytona/sdk/v2";
 import { DaytonaV2Executor, closeDaytonaV2Client } from "../daytona-v2.js";
@@ -266,6 +268,13 @@ fi
       await new DaytonaV2Executor().init();
       expect(Daytona).toHaveBeenCalledTimes(1);
     });
+
+    it("keeps the client's telemetry off and the SDK's own idle limit for uploads", async () => {
+      await new DaytonaV2Executor().init();
+      const options = vi.mocked(Daytona).mock.calls[0][0]!;
+      expect(options.otelEnabled).toBe(false);
+      expect(options.requestTimeoutSeconds).toBeUndefined();
+    });
   });
 
   describe("exec()", () => {
@@ -314,6 +323,48 @@ fi
       expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
       deletion.resolve();
       await rejected;
+    });
+
+    it.each([
+      [400, "PROCESS_START_FAILED"],
+      [429, "RATE_LIMITED"],
+    ])("keeps the sandbox when the server refuses a start with %s", async (statusCode, code) => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const refused = new DaytonaError("refused", { source: "DAYTONA_DAEMON", code, statusCode });
+      mockSandbox.process.start.mockRejectedValueOnce(refused);
+      await expect(executor.exec("mutate", { signal: new AbortController().signal })).rejects.toBe(
+        refused,
+      );
+      expect(executor.isReady()).toBe(true);
+      expect(mockV2.delete).not.toHaveBeenCalled();
+    });
+
+    it("quarantines a refusal that may have come after an ordinary command started", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.exec.mockRejectedValueOnce(
+        new DaytonaError("slow down", {
+          source: "DAYTONA_API",
+          code: "RATE_LIMITED",
+          statusCode: 429,
+        }),
+      );
+      await expect(executor.exec("mutate")).rejects.toThrow(/completion was not confirmed/);
+      expect(executor.isReady()).toBe(false);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops waiting for a submission that never answers", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      vi.useFakeTimers();
+      mockSandbox.process.start.mockReturnValueOnce(new Promise(() => {}));
+      const call = executor.exec("mutate", { signal: new AbortController().signal });
+      const rejected = expect(call).rejects.toThrow(/submission was not confirmed/);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejected;
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
     });
 
     it("quarantines an uncertain ordinary-command outcome", async () => {
@@ -545,6 +596,42 @@ fi
       });
     });
 
+    it("does not kill a process the server's own deadline already ended", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockResolvedValue({ reason: "timed_out", rawReason: "timed_out" }),
+        logs: vi.fn().mockResolvedValue({
+          items: [{ channel: "stdout", data: "partial" }],
+          eof: true,
+        }),
+      });
+      const result = await executor.exec("sleep 99", {
+        timeout: 2,
+        signal: new AbortController().signal,
+      });
+      expect(result).toMatchObject({ code: 124, stdout: "partial" });
+      expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("says when the sandbox dropped the start of the output", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
+        logs: vi.fn().mockResolvedValue({
+          items: [{ channel: "stdout", data: "tail" }],
+          eof: true,
+          truncatedHead: true,
+        }),
+      });
+      const result = await executor.exec("cat big", { signal: new AbortController().signal });
+      expect(result.stdout).toBe("tail");
+      expect(result.stderr).toMatch(/dropped the start/);
+      expect(result.truncatedHead).toBe(true);
+    });
+
     it("throws before init", async () => {
       await expect(new DaytonaV2Executor().exec("ls")).rejects.toThrow("Sandbox not initialized");
     });
@@ -575,6 +662,21 @@ fi
       );
 
       await expect(executor.readFile("/workspace/notes/a")).rejects.toThrow(
+        /expired after being idle/,
+      );
+      expect(executor.isReady()).toBe(false);
+    });
+
+    it("covers a stopped sandbox, reported through a file write", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.fs.writeText.mockRejectedValueOnce(
+        new SandboxNotRunningError("sandbox is not running", {
+          statusCode: 409,
+          code: "SANDBOX_NOT_RUNNING",
+        }),
+      );
+      await expect(executor.writeFile("/workspace/traces/a", "x")).rejects.toThrow(
         /expired after being idle/,
       );
       expect(executor.isReady()).toBe(false);

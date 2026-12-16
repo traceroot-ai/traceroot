@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Daytona } from "@daytona/sdk";
-import { NotFoundError, SandboxTerminalStateError } from "@daytona/sdk/v2";
+import {
+  DaytonaError,
+  NotFoundError,
+  SandboxNotRunningError,
+  SandboxTerminalStateError,
+} from "@daytona/sdk/v2";
 import type { SandboxV2 as Sandbox, ProcessResult } from "@daytona/sdk/v2";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
@@ -14,7 +19,12 @@ import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-com
  */
 let client: Daytona | null = null;
 function v2() {
-  client ??= new Daytona({ apiKey: process.env.DAYTONA_API_KEY, requestTimeoutSeconds: 10 });
+  client ??= new Daytona({
+    apiKey: process.env.DAYTONA_API_KEY,
+    // Off even if DAYTONA_OTEL_ENABLED is set: the client's HTTP spans would
+    // land in the agent's own trace, which exportAgentSpan does not filter.
+    otelEnabled: false,
+  });
   return client.v2;
 }
 
@@ -52,7 +62,10 @@ const LIFECYCLE = {
 
 const TOOLS = ["ca-certificates", "bash", "python3", "git", "jq", "curl"];
 const CLEANUP_SECONDS = 5;
-type CommandResult = Pick<ProcessResult, "reason" | "exitCode" | "signal" | "stdout" | "stderr">;
+/** Submission ignores the caller's abort, so this bounds how long a stop can wait for it. */
+const SUBMIT_SECONDS = 10;
+type CommandResult = Pick<ProcessResult, "reason" | "exitCode" | "signal" | "stdout" | "stderr"> &
+  Pick<ExecResult, "truncatedHead">;
 
 async function within<T>(work: Promise<T>, seconds: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,7 +73,10 @@ async function within<T>(work: Promise<T>, seconds: number): Promise<T> {
     return await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Sandbox cleanup timed out")), seconds * 1000);
+        timer = setTimeout(
+          () => reject(new Error(`No response within ${seconds}s`)),
+          seconds * 1000,
+        );
       }),
     ]);
   } finally {
@@ -70,13 +86,29 @@ async function within<T>(work: Promise<T>, seconds: number): Promise<T> {
 
 /**
  * Whether an error means the sandbox itself no longer exists: the lifecycle
- * policy deleted it after the session sat idle, or it ended. A missing file or
+ * policy deleted it after the session sat idle, or it ended. These sandboxes
+ * never restart, so one that is not running counts too. A missing file or
  * process has its own NotFoundError subclass and code, so it does not match.
  */
 function sandboxIsGone(error: unknown): boolean {
   return (
     (error instanceof NotFoundError && error.code === "NOT_FOUND") ||
+    error instanceof SandboxNotRunningError ||
     error instanceof SandboxTerminalStateError
+  );
+}
+
+/**
+ * Whether the server itself refused a start request, so no process exists and
+ * the files are safe to keep. An error the SDK raised (a response it could not
+ * decode, for example) proves nothing. Only for a request that does nothing but
+ * start: sandbox.exec() also waits, and its errors do not say which part failed.
+ */
+function startWasRefused(error: unknown): boolean {
+  return (
+    error instanceof DaytonaError &&
+    error.source !== "SDK" &&
+    [400, 413, 422, 429].includes(error.statusCode ?? 0)
   );
 }
 
@@ -185,7 +217,7 @@ export class DaytonaV2Executor implements Executor {
         `[DaytonaV2Executor] Sandbox ${sandbox.id} is gone; the next call creates a new one`,
       );
       throw new Error(
-        "The sandbox expired after being idle and was deleted with its files. " +
+        "The sandbox expired after being idle, stopped, or was deleted. Its files are no longer available to this session. " +
           "A new, empty sandbox is created on the next call; download any traces or repos again.",
         { cause: error },
       );
@@ -240,6 +272,7 @@ export class DaytonaV2Executor implements Executor {
     }
     if (result.reason === "timed_out") {
       return {
+        ...(result.truncatedHead ? { truncatedHead: true } : {}),
         stdout: result.stdout,
         stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command timed out after ${timeout}s`,
         code: 124,
@@ -249,12 +282,18 @@ export class DaytonaV2Executor implements Executor {
       // Killed by a signal (an out-of-memory kill, for example) or lost.
       const why = result.signal ? `killed by signal ${result.signal}` : `ended (${result.reason})`;
       return {
+        ...(result.truncatedHead ? { truncatedHead: true } : {}),
         stdout: result.stdout,
         stderr: `${result.stderr}${result.stderr ? "\n" : ""}Command ${why}`,
         code: 137,
       };
     }
-    return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
+    return {
+      ...(result.truncatedHead ? { truncatedHead: true } : {}),
+      stdout: result.stdout,
+      stderr: result.stderr,
+      code: result.exitCode,
+    };
   }
 
   private async runCancellable(
@@ -275,31 +314,41 @@ export class DaytonaV2Executor implements Executor {
     try {
       // Do not abort submission: a cancelled HTTP request may still start a
       // process after an early tag kill found nothing. Wait for its handle,
-      // within the client's request bound, then inspect cancellation.
-      const process = await sandbox.process.start(command, {
-        tag,
-        env,
-        shell: "bash",
-        cwd: this.getWorkspacePath(),
-        executionTimeoutSeconds: timeout,
-      });
+      // within SUBMIT_SECONDS, then inspect cancellation.
+      const process = await within(
+        sandbox.process.start(command, {
+          tag,
+          env,
+          shell: "bash",
+          cwd: this.getWorkspacePath(),
+          executionTimeoutSeconds: timeout,
+        }),
+        SUBMIT_SECONDS,
+      );
       submitted = true;
       signal.throwIfAborted();
       const result = await process.wait({
         signal,
         timeoutSeconds: timeout !== undefined && timeout > 0 ? timeout + 5 : undefined,
       });
-      if (result.reason === "timed_out") await stop();
+      // rawReason is the server's own verdict: its deadline already killed the
+      // process. Without it only our wait ran out and the process may be alive.
+      if (result.reason === "timed_out" && result.rawReason === undefined) await stop();
       let stdout = "";
       let stderr = "";
+      let truncatedHead = false;
       let cursor: string | undefined;
       for (;;) {
         const page = await process.logs({ cursor, signal });
+        if (page.truncatedHead && !truncatedHead) {
+          truncatedHead = true;
+          stderr += "[The sandbox dropped the start of this output; only the end is shown.]\n";
+        }
         for (const frame of page.items) {
           if (frame.channel === "stderr") stderr += frame.data;
           else if (frame.channel === "stdout" || frame.channel === "pty") stdout += frame.data;
         }
-        if (page.eof) return { ...result, stdout, stderr };
+        if (page.eof) return { ...result, stdout, stderr, truncatedHead };
         if (!page.nextCursor || page.nextCursor === cursor || page.items.length === 0) {
           throw new Error("Sandbox command output was incomplete");
         }
@@ -307,6 +356,7 @@ export class DaytonaV2Executor implements Executor {
       }
     } catch (error) {
       if (!submitted) {
+        if (sandboxIsGone(error) || startWasRefused(error)) throw error;
         // A failed response decode can hide an accepted process too. Without
         // a handle, quarantine regardless of the SDK's error source marker.
         await this.discardSandbox(sandbox);
@@ -367,7 +417,7 @@ export class DaytonaV2Executor implements Executor {
       () => {},
       () => {
         console.warn(
-          "[DaytonaV2Executor] Startup did not settle during teardown; late creation will be deleted",
+          "[DaytonaV2Executor] Startup did not settle during teardown; late creation cleanup will be attempted, with lifecycle expiry as fallback",
         );
       },
     );
@@ -413,7 +463,7 @@ export class DaytonaV2Executor implements Executor {
     const { command, env } = buildCloneCommand({ url, dest: path, ...options });
     const result = await this.exec(command, { timeout: 180, env });
     if (result.code !== 0) {
-      const output = result.stdout || result.stderr || "";
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
       const password = options?.password;
       const sanitized = password ? output.replaceAll(password, "[REDACTED]") : output;
       throw new Error(`git clone failed (exit ${result.code}): ${sanitized.trim()}`);
