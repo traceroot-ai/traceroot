@@ -93,7 +93,8 @@ export default function LoopDetailPage() {
     planBlocked,
     workspaceId: project?.workspace_id,
     linkedRun,
-    linkedRunNotFound: !!linkedRunId && !!linkedById.error,
+    linkedRunError: linkedRunId && !linkedRun ? linkedById.error : null,
+    retryLinkedRun: () => void linkedById.refetch(),
     errors: [runMutation.error, statusMutation.error],
   });
 
