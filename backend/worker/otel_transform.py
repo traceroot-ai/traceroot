@@ -614,7 +614,7 @@ def extract_attribute_value(attr_value: dict) -> Any:
         # Proto3 JSON may omit unset values and empty keys; also tolerate explicit nulls.
         kvlist_value = attr_value["kvlistValue"] or {}
         return {
-            kv.get("key", ""): extract_attribute_value(kv.get("value") or {})
+            kv.get("key") or "": extract_attribute_value(kv.get("value") or {})
             for kv in (kvlist_value.get("values") or [])
         }
     else:
