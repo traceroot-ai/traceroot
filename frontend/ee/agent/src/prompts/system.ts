@@ -8,7 +8,7 @@ export interface SystemPromptContext {
   traceSessionId?: string;
   /** The range the page's picker is showing, as it rides with each message. */
   window?: QueryWindow;
-  /** This turn replaced a sandbox the provider had deleted, so /workspace is empty. */
+  /** The provider deleted the session's sandbox, and there is no new one yet. */
   workspaceReset?: boolean;
 }
 

@@ -1,21 +1,44 @@
-import { Daytona, DaytonaNotFoundError } from "@daytonaio/sdk";
-import type { Sandbox } from "@daytonaio/sdk";
+import { Daytona } from "@daytonaio/sdk";
+import type { Sandbox, SandboxState } from "@daytonaio/sdk";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+
+const API_URL = "https://app.daytona.io/api";
 
 // An ephemeral sandbox is deleted as soon as it stops, so these states mean it
 // is on its way out or already gone.
-const GONE_STATES: ReadonlySet<string> = new Set([
+const GONE_STATES: ReadonlySet<SandboxState> = new Set<SandboxState>([
   "stopping",
   "stopped",
   "destroying",
   "destroyed",
 ]);
 
-// The SDK's own request timeout is a day; a lookup this slow must not hold up a turn.
+// A lookup this slow must not hold up a turn.
 const LOOKUP_TIMEOUT_MS = 5_000;
 
-// A lookup pending this long is taken to be stuck, so the next turn starts its own.
-const LOOKUP_SHARE_MS = 2 * 60_000;
+/**
+ * Whether Daytona has deleted the sandbox, or is about to. "Not found" is taken
+ * as deleted, though Daytona can also answer that when its own lookup fails. Any
+ * other failure keeps the sandbox, and the tool call reports what is wrong.
+ *
+ * Not the SDK's refreshData(): it can't be cancelled, and it copies whatever
+ * comes back into the sandbox it was called on, so a bad answer loses the id.
+ */
+async function isGone(sandboxId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, {
+      headers: { Authorization: `Bearer ${process.env.DAYTONA_API_KEY}` },
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    if (res.status === 404) return true;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { state } = (await res.json()) as { state?: SandboxState };
+    return state !== undefined && GONE_STATES.has(state);
+  } catch (error) {
+    console.warn(`[DaytonaExecutor] Could not look up sandbox ${sandboxId}, keeping it:`, error);
+    return false;
+  }
+}
 
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
@@ -25,17 +48,13 @@ export class DaytonaExecutor implements Executor {
   // outlives the call that dropped it, since that turn may fail before the
   // model is told.
   private lost = false;
-  // The lookup in flight, which turns that ask within LOOKUP_SHARE_MS share. The
-  // SDK can't cancel it and lets it run for a day, so one per turn would pile up
-  // while Daytona isn't answering.
-  private pendingLookup: { sandbox: Sandbox; done: Promise<void>; startedAt: number } | null = null;
 
   async init(): Promise<void> {
     console.log("[DaytonaExecutor] Creating sandbox...");
 
     this.daytona = new Daytona({
       apiKey: process.env.DAYTONA_API_KEY,
-      apiUrl: "https://app.daytona.io/api",
+      apiUrl: API_URL,
       target: "us",
     });
 
@@ -110,27 +129,13 @@ export class DaytonaExecutor implements Executor {
   /**
    * The sandbox auto-stops after `autoStopInterval` idle minutes, and an
    * ephemeral one is then deleted, so a session that sits idle that long holds a
-   * handle to nothing. Only "not found" or a stopped state proves it is gone:
-   * any other failure keeps the handle, and the tool call reports what is wrong.
+   * handle to nothing.
    */
   async dropIfGone(): Promise<boolean> {
     const sandbox = this.sandbox;
     if (!sandbox) return this.lost;
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        this.refresh(sandbox),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
-        }),
-      ]);
-      if (!GONE_STATES.has(sandbox.state ?? "")) return false;
-    } catch (error) {
-      if (!(error instanceof DaytonaNotFoundError)) return false;
-    } finally {
-      clearTimeout(timer);
-    }
-    // Another turn may have found it gone first and created a new one meanwhile.
+    if (!(await isGone(sandbox.id))) return false;
+    // It may have been destroyed or replaced while the lookup was pending.
     if (this.sandbox !== sandbox) return false;
     console.log(
       `[DaytonaExecutor] Sandbox ${sandbox.id} is gone; the next tool call creates a new one`,
@@ -138,20 +143,6 @@ export class DaytonaExecutor implements Executor {
     this.sandbox = null;
     this.lost = true;
     return true;
-  }
-
-  private refresh(sandbox: Sandbox): Promise<void> {
-    const pending = this.pendingLookup;
-    if (pending?.sandbox === sandbox && Date.now() - pending.startedAt < LOOKUP_SHARE_MS) {
-      return pending.done;
-    }
-    const lookup = { sandbox, done: sandbox.refreshData(), startedAt: Date.now() };
-    this.pendingLookup = lookup;
-    const finish = () => {
-      if (this.pendingLookup === lookup) this.pendingLookup = null;
-    };
-    lookup.done.then(finish, finish);
-    return lookup.done;
   }
 
   async destroy(): Promise<void> {

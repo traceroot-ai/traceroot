@@ -3,17 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 
 // A follow-up turn arriving after the provider deleted the session's sandbox.
-// Real registry, deleted-session fence, Daytona executor and bash tool; only the
-// Daytona SDK, the database and the model are stubbed.
+// Real registry, deleted-session fence, Daytona executor and bash tool; only
+// Daytona (its SDK and its API), the database and the model are stubbed.
 
 let remoteGone = new Set<string>();
 
-class NotFound extends Error {}
+/** Daytona's answer to "is this sandbox still there?". */
+const lookup = vi.fn(async (url: string) =>
+  remoteGone.has(url.split("/").at(-1)!)
+    ? new Response("{}", { status: 404 })
+    : new Response(JSON.stringify({ state: "started" })),
+);
 
 function makeSandbox(id: string) {
   const sandbox = {
     id,
-    state: "started",
     process: {
       executeCommand: vi.fn(async (command: string) => {
         if (remoteGone.has(id)) {
@@ -23,9 +27,6 @@ function makeSandbox(id: string) {
       }),
     },
     fs: { uploadFile: vi.fn(), downloadFile: vi.fn() },
-    refreshData: vi.fn(async () => {
-      if (remoteGone.has(id)) throw new NotFound(`Sandbox with ID ${id} not found`);
-    }),
     delete: vi.fn(async () => {}),
   };
   return sandbox;
@@ -44,7 +45,6 @@ vi.mock("@daytonaio/sdk", () => ({
   Daytona: vi.fn(function Daytona() {
     return mockDaytona;
   }),
-  DaytonaNotFoundError: NotFound,
 }));
 vi.mock("@traceroot/core", () => ({
   prisma: {},
@@ -133,6 +133,7 @@ function post(sessionId: string) {
 
 beforeEach(() => {
   vi.stubEnv("SANDBOX_PROVIDER", "daytona");
+  vi.stubGlobal("fetch", lookup);
   remoteGone = new Set();
   created.length = 0;
   outputs.length = 0;
@@ -141,6 +142,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("POST messages after the provider deleted the session's sandbox", () => {
@@ -168,7 +170,7 @@ describe("POST messages after the provider deleted the session's sandbox", () =>
   it("keeps the sandbox when the provider cannot say whether it is gone", async () => {
     await turn("expired-2");
     // A lookup that fails for any reason but "not found" proves nothing.
-    created[0]!.refreshData.mockRejectedValueOnce(new Error("socket hang up"));
+    lookup.mockRejectedValueOnce(new TypeError("fetch failed"));
 
     await turn("expired-2");
     expect(outputs).toEqual(["ran ls in sbx-1", "ran ls in sbx-1"]);
