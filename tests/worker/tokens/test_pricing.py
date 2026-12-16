@@ -2021,7 +2021,7 @@ class TestClaudeBedrockAndVertexIds:
             (prefix + e["modelName"], e["modelName"])
             for e in _standard_price_entries()
             for prefix in (
-                ["", "anthropic/", "anthropic.", "global.anthropic."]
+                ["", "anthropic/", "anthropic.", "global.anthropic.", "eu.anthropic."]
                 if e["provider"] == "anthropic"
                 else [""]
             )
@@ -2182,6 +2182,7 @@ class TestBedrockRegionalPremium:
             ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
             ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
             ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
+            ("eu.anthropic.claude-fable-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
             ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
             ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
@@ -2285,6 +2286,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     ("us.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("eu.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     # Mythos 5.2 — bare, gateway slug and Bedrock global ids
     ("claude-mythos-5-2", "claude-mythos-5-2"),
     ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
