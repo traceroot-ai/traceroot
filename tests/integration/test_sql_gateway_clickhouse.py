@@ -307,7 +307,7 @@ def test_the_profile_pins_the_query_cache_off(gateway):
 def test_bootstrap_over_an_old_profile_brings_it_up_to_date(gateway):
     """`CREATE ... IF NOT EXISTS` leaves an existing profile as it was, so a server
     provisioned before the query cache setting only gets it from the ALTER. Run twice to
-    show the whole bootstrap, row policies included, is idempotent."""
+    show the whole bootstrap is idempotent."""
     gateway.admin.command(
         "ALTER SETTINGS PROFILE sql_readonly_profile SETTINGS readonly = 1, "
         "max_execution_time = 30 CONST, max_result_rows = 100000 CONST, "
@@ -317,7 +317,7 @@ def test_bootstrap_over_an_old_profile_brings_it_up_to_date(gateway):
     gateway.rerun_bootstrap()
     gateway.rerun_bootstrap()
     assert _profile(gateway) == PROFILE
-    # The accounts kept their passwords and the tenant scope still holds.
+    # The accounts kept their passwords and the views' tenant check still holds.
     assert _direct_count(gateway, "spans", PROJECT_B, tenant_query_id(PROJECT_A)) == 0
     assert _direct_count(gateway, "spans", PROJECT_A, tenant_query_id(PROJECT_A)) == len(
         gateway.seeded.spans[PROJECT_A]
@@ -325,14 +325,14 @@ def test_bootstrap_over_an_old_profile_brings_it_up_to_date(gateway):
 
 
 # ---------------------------------------------------------------------------
-# 3b. The database chooses the tenant, from the query id
+# 3b. The views check the tenant in the query id (migration 020)
 # ---------------------------------------------------------------------------
 
 #: A direct view call naming PROJECT_B, which user SQL can never write (the rewriter
 #: refuses a view name). These go to the database with no rewriter involved, standing in
 #: for a validator or rewriter defect that lets SQL through naming another project: the
-#: service's query id still names the authenticated project, so the policies answer with
-#: nothing. They are no defence against a leaked read-only password, since whoever holds
+#: service's query id still names the authenticated project, so the views answer with
+#: nothing. That is no defence against a leaked read-only password, since whoever holds
 #: it also chooses the query id.
 DIRECT_CALLS = {
     "spans": "SELECT count() FROM spans_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
@@ -354,7 +354,8 @@ def _direct_count(gateway: Gateway, table: str, project: str, query_id: str | No
 @pytest.mark.parametrize("table", sorted(DIRECT_CALLS))
 def test_another_tenant_s_query_id_reads_nothing_through_a_direct_view_call(gateway, table):
     """The backstop under the rewriter: naming project B in the view call is not enough
-    when the query id says project A. Until the row policies, this returned B's rows."""
+    when the query id says project A. Before the views' tenant check, this returned B's
+    rows."""
     assert _seeded_count(gateway.seeded, table, PROJECT_B) > 0
     as_a = gateway.ro_query(PROJECT_A, DIRECT_CALLS[table], parameters={"p": PROJECT_B})
     assert as_a.result_rows == [(0,)]
@@ -364,10 +365,11 @@ def test_another_tenant_s_query_id_reads_nothing_through_a_direct_view_call(gate
     assert own.result_rows == [(_seeded_count(gateway.seeded, table, PROJECT_A),)]
 
 
-#: Query ids that name no tenant. The server generates a bare uuid when none is sent; the
-#: others are the near misses of the shape the policies accept.
+#: Query ids that name no tenant. The server generates a bare uuid when none is sent, or
+#: when the id sent is empty; the others are the near misses of the shape the check accepts.
 NO_TENANT_IDS = {
     "missing": None,
+    "empty, so server-generated": "",
     "garbage": "not-a-tenant-query-id",
     "empty project": f":{uuid.uuid4()}",
     "project plus 37 junk": PROJECT_B + "!" * 37,
@@ -404,9 +406,8 @@ def test_the_service_reads_a_project_whose_id_contains_the_separator(gateway):
 
 
 def test_the_application_account_still_reads_every_project(gateway):
-    """The policies bind the writer. Every other account is named by a USING 1 policy
-    of its own, on the two tables and on the rest of the database, so it reads exactly
-    what it read before, whatever the server's default for accounts no policy names."""
+    """The tenant check is in the views, not on the tables, so the application account
+    reads the physical tables exactly as before."""
     for table in ("spans", "traces"):
         for project in (PROJECT_A, PROJECT_B):
             got = gateway.admin.query(
@@ -418,33 +419,21 @@ def test_the_application_account_still_reads_every_project(gateway):
     assert gateway.admin.query("SELECT count() > 0 FROM usage_log").result_rows == [(1,)]
 
 
-def test_the_policies_are_the_ones_the_bootstrap_declares(gateway):
-    policies = {
-        (name, select_filter == "0", select_filter == "1", apply_to_all, tuple(to), tuple(but))
-        for name, select_filter, apply_to_all, to, but in gateway.admin.query(
-            "SELECT name, select_filter, apply_to_all, apply_to_list, apply_to_except "
-            "FROM system.row_policies WHERE database = {db:String}",
-            parameters={"db": DATABASE},
-        ).result_rows
-    }
-    writer = ("sql_gateway_writer",)
-    assert policies == {
-        (f"sql_gateway_writer_deny ON {DATABASE}.*", True, False, 0, writer, ()),
-        *(
-            (f"sql_gateway_others_unrestricted ON {DATABASE}.{t}", False, True, 1, (), writer)
-            for t in ("*", "spans", "traces")
-        ),
-        *(
-            (f"sql_gateway_tenant_scope ON {DATABASE}.{t}", False, False, 0, writer, ())
-            for t in ("spans", "traces")
-        ),
-    }
+def test_the_database_holds_no_row_policy(gateway):
+    """The views carry the tenant check; a row policy beside it would add a per-row
+    cost and a second answer to which rows a project reads."""
+    policies = gateway.admin.query(
+        "SELECT count() FROM system.row_policies WHERE database = {db:String}",
+        parameters={"db": DATABASE},
+    ).result_rows
+    assert policies == [(0,)]
 
 
-def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
-    """With no read-only account the service runs on the privileged client. The views
-    still run as their DEFINER, so the writer's policies apply to that caller too: the
-    service's query id is what lets it read, and a direct call without one reads nothing.
+def test_the_self_host_fallback_is_scoped_by_the_views(gateway):
+    """With no read-only account the service runs on the privileged client. The tenant
+    check is in the view body, so it applies to that caller too: the service's query id
+    is what lets it read, and a direct call without one, or naming another project,
+    reads nothing.
 
     Only through the views. The privileged account itself is unrestricted, so SQL that
     reached a physical table on this path would read every tenant; the last assertion
@@ -461,6 +450,8 @@ def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
     )
     result = SqlQueryService(fallback).run("SELECT count() FROM spans", PROJECT_A)
     assert result.rows == [[len(gateway.seeded.spans[PROJECT_A])]]
+    traces = SqlQueryService(fallback).run("SELECT count() FROM traces", PROJECT_A)
+    assert traces.rows == [[len(gateway.seeded.traces[PROJECT_A])]]
     direct = fallback.query(DIRECT_CALLS["spans"], parameters={"p": PROJECT_B}).result_rows
     assert direct == [(0,)]
     as_a = fallback.query(
@@ -471,6 +462,59 @@ def test_the_self_host_fallback_is_scoped_by_the_same_policies(gateway):
         "SELECT uniqExact(project_id) >= 2 FROM spans", query_id=tenant_query_id(PROJECT_A)
     ).result_rows
     assert physical == [(1,)], "the privileged account is not scoped outside the views"
+
+
+#: The tenant check as the server renders it in ``system.tables.create_table_query``.
+TENANT_CHECK = (
+    "({project_id:String} = if(match(initialQueryID(), "
+    "'^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'), "
+    "substring(initialQueryID(), 1, length(initialQueryID()) - 37), NULL))"
+)
+#: A project scope as the server renders it (in parentheses only beside other conjuncts).
+PROJECT_SCOPE = "project_id = {project_id:String}"
+
+
+def _gateway_views(gateway: Gateway) -> dict[str, str]:
+    """Every view the gateway could read through, as the migrated server holds it: one
+    granted to the read-only account, one the writer defines (and so reads the physical
+    tables as), or one named like a public view. A new public view is found by any of
+    the three, whether or not the contract maps it yet."""
+    return dict(
+        gateway.admin.query(
+            "SELECT name, create_table_query FROM system.tables "
+            "WHERE database = {db:String} AND engine = 'View' AND ("
+            "  name IN (SELECT table FROM system.grants "
+            "           WHERE user_name = 'sql_gateway_ro' AND database = {db:String})"
+            "  OR create_table_query LIKE '%DEFINER = sql\\_gateway\\_writer %'"
+            "  OR name LIKE '%\\_public\\_%')",
+            parameters={"db": DATABASE},
+        ).result_rows
+    )
+
+
+def test_the_public_views_are_found(gateway):
+    assert set(TABLE_VIEW_MAP.values()) <= set(_gateway_views(gateway))
+
+
+def test_every_gateway_view_checks_the_tenant_on_every_project_scope(gateway):
+    """The backstop lives in the views, so it covers only the scans that carry it. A view
+    added later without the check, or a scope inside one without it, fails here rather
+    than answering for whichever project the SQL names."""
+    for view, ddl in _gateway_views(gateway).items():
+        scopes = ddl.count(PROJECT_SCOPE)
+        checks = ddl.count(TENANT_CHECK)
+        assert scopes >= 1, f"{view} binds no project scope"
+        assert checks == scopes, f"{view}: {scopes} project scopes but {checks} tenant checks"
+        # The argument appears nowhere else: once in each scope and once in each check.
+        assert ddl.count("{project_id:String}") == scopes + checks, view
+
+
+@pytest.mark.parametrize("table", sorted(DIRECT_CALLS))
+def test_the_matching_query_id_reads_the_project_s_rows(gateway, table):
+    for project in (PROJECT_A, PROJECT_B):
+        assert _direct_count(gateway, table, project, tenant_query_id(project)) == (
+            _seeded_count(gateway.seeded, table, project)
+        ), project
 
 
 def test_the_rewriter_still_refuses_a_direct_view_call(gateway):

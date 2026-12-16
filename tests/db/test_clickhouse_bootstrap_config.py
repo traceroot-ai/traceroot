@@ -305,7 +305,6 @@ def test_the_profile_settings_are_written_once_in_the_alter():
     assert "use_query_cache = 0 CONST" in altered
 
 
-
 def test_the_bootstrap_installs_no_row_policy():
     """The tenant check lives in the public views (migration 020), once per query. Row
     policies evaluated it on every row the views read, which multiplied read bytes, and

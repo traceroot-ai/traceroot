@@ -5,8 +5,8 @@ THROWAWAY server. It drops and recreates one database, and it provisions the gat
 accounts from the repository's own bootstrap SQL, which are server-wide ClickHouse access
 entities: ``sql_gateway_writer`` (the DEFINER that migration 012 names, so the name cannot
 change), ``sql_gateway_ro`` and ``sql_readonly_profile`` are dropped and recreated on every
-run, and so are the row policies the bootstrap SQL puts on this suite's database. Never
-aim it at a server whose gateway accounts anything else relies on.
+run, and any row policy left on this suite's database is dropped. Never aim it at a server
+whose gateway accounts anything else relies on.
 
 Environment:
 
@@ -67,7 +67,8 @@ PROJECT_CAP = "proj_cap"
 # pick either one.
 PROJECT_ERR = "proj_sql_gateway_err"
 # A project id containing the query id's separator, and the project id it starts with. The
-# row policies cut the tenant off the query id by length, so each reads only its own rows.
+# views' tenant check cuts the tenant off the query id by length, so each reads only its own
+# rows.
 PROJECT_SEP_PREFIX = "proj_sep"
 PROJECT_SEP = f"{PROJECT_SEP_PREFIX}:inside"
 # Neighbours in one large insert, so the middle project spans granules whose date ranges are
@@ -139,7 +140,7 @@ class Gateway:
 
     def ro_query(self, project: str, sql: str, **kw):
         """A query as the read-only account, carrying *project*'s tenant query id as the
-        service sends it. Without one the row policies admit no row of either table."""
+        service sends it. Without one the views' tenant check (migration 020) reads nothing."""
         return self.ro.query(sql, query_id=tenant_query_id(project), **kw)
 
 
@@ -333,7 +334,9 @@ def _seed(admin: Client) -> Seeded:
 
 def _drop_row_policies(root: Client) -> None:
     """Row policies are server-wide like the accounts: dropping the database leaves them,
-    still bound to its name, for the next database of that name to inherit."""
+    still bound to its name, for the next database of that name to inherit. The bootstrap
+    installs none now, but a server that ran an earlier revision of it may still hold
+    some, and one bound to the writer would decide what the views return in this run."""
     for (name,) in root.query(
         "SELECT name FROM system.row_policies WHERE database = {db:String}",
         parameters={"db": DATABASE},
