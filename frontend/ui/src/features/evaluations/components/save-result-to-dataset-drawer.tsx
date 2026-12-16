@@ -133,16 +133,32 @@ export function SaveResultToDatasetDrawer({
     setError(null);
   }, [open, action, result.id, result.input, result.expectedOutput, sourceDatasetId]);
 
+  // Whether each field was edited, compared the way it is PERSISTED: structured values that
+  // EditableValueBlock pretty-prints on mount don't count as edits, while real value edits
+  // (and string whitespace edits) do.
+  const inputEdited =
+    encodeEditedText(result.input, input) !== encodeEditedText(result.input, result.input);
+  const expectedEdited =
+    encodeEditedText(result.expectedOutput, expected) !==
+    encodeEditedText(result.expectedOutput, result.expectedOutput ?? "");
+  // The expected answer to send: as recorded unless edited, where cleared means none. An
+  // update leaves an unedited one out, so the case keeps its own.
+  const expectedToSend = () => {
+    if (expectedEdited) return expected === "" ? null : expected;
+    return action === "update_existing_case" ? undefined : result.expectedOutput;
+  };
+
   const save = useMutation({
     mutationFn: async () => {
       const body = {
         action,
         dataset_id: meta.picksDataset ? targetDatasetId : undefined,
-        input,
+        // Left out unless edited: an update then keeps the case's input, which may be newer
+        // than this result's, and a new case takes the result's own.
+        input: inputEdited ? input : undefined,
         // The candidate output only lands in `expected` through the explicit flag —
-        // never by copying the field. When the flag is off we send the typed expected
-        // (empty string → no reference answer, not the candidate's text).
-        expected: useCandidateAsExpected ? undefined : expected,
+        // never by copying the field.
+        expected: useCandidateAsExpected ? undefined : expectedToSend(),
         use_candidate_as_expected: useCandidateAsExpected,
         idempotency_key: idempotencyKey,
       };
@@ -176,21 +192,17 @@ export function SaveResultToDatasetDrawer({
   });
 
   // Only "update" republishes an existing case, so only it needs a dirty gate; save/duplicate
-  // always create a case and are savable as they stand. Every field is compared the way it is
-  // PERSISTED — `input` and `expected` compare encoded values against their stored seed so
-  // structured values that EditableValueBlock pretty-prints on mount do not start dirty, while
-  // real value edits (and string whitespace edits) enable Save.
+  // always create a case and are savable as they stand.
   const hasChanges =
     action === "update_existing_case"
-      ? encodeEditedText(result.input, input) !== encodeEditedText(result.input, result.input) ||
+      ? inputEdited ||
         (useCandidateAsExpected
           ? result.candidateOutput === null
             ? result.expectedOutput !== null
             : result.expectedOutput === null ||
               encodeEditedText(result.expectedOutput, result.candidateOutput) !==
                 encodeEditedText(result.expectedOutput, result.expectedOutput)
-          : encodeEditedText(result.expectedOutput, expected) !==
-            encodeEditedText(result.expectedOutput, result.expectedOutput ?? ""))
+          : expectedEdited)
       : true;
 
   const canSave =
