@@ -58,8 +58,8 @@ def test_export_round_trip_allows_formatting_only(tmp_path):
     [
         ('href="https://app.traceroot.ai"', 'href="https://example.org"', "December Update"),
         (
-            'https://discord.gg/TM2m3CtKuC" style="text-decoration:none',
-            'https://example.org" style="text-decoration:none',
+            'https://discord.gg/TM2m3CtKuC" style="color:#0B1015;text-decoration:none',
+            'https://example.org" style="color:#0B1015;text-decoration:none',
             "Discord",
         ),
         (
@@ -73,6 +73,14 @@ def test_export_round_trip_allows_formatting_only(tmp_path):
             "Apply through YC",
         ),
         ('width="560"', 'width="1120"', "December Update"),
+        ("box-sizing:border-box;", "", "Image border exceeds"),
+        ("width:auto;height:28px", "width:28px;height:28px", "fixed bounds"),
+        ("height:auto;font-size:15px", "height:auto;font-size:0", "Missing image fallback"),
+        (
+            "color:#FFFFFF;background-color:#0B1015",
+            "color:#0B1015;background-color:#0B1015",
+            "Missing image fallback",
+        ),
         ("Set up your first loop", "Bad label", "Set up your first loop"),
         ("20px;color:#0B1015;", "20px;color:#FFFBF5;", "Button colors"),
         ("background-color:#14B8B0", "background-color:#555555", "Button colors"),

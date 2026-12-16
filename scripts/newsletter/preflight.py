@@ -73,6 +73,22 @@ class Message(HTMLParser):
                 self.button_colors.append([css.get("color"), self.cell_colors[-1]])
         elif tag == "img":
             require(not attr.get("srcset"), "Unexpected alternate image sources")
+            css = styles(attr)
+            if css.get("width") == "100%" and css.get("border", "0") not in {"0", "none"}:
+                require(css.get("box-sizing") == "border-box", "Image border exceeds the column")
+            if attr.get("alt"):
+                require(
+                    css.get("height") == "auto" or css.get("width") == "auto",
+                    "Image label has fixed bounds",
+                )
+                require(
+                    css.get("color")
+                    and css.get("background-color")
+                    and css["color"] != css["background-color"]
+                    and css.get("font-size") not in (None, "0", "0px")
+                    and css.get("line-height") not in (None, "0", "0px"),
+                    "Missing image fallback style",
+                )
             self.image_link = True
             self.images.append(
                 (
