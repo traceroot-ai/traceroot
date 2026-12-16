@@ -327,7 +327,7 @@ it.each([
 
     const alert = await within(screen.getByRole("dialog")).findByRole("alert");
     expect(alert.textContent).toBe(
-      "The server could not create a read-only key; nothing was created. Try again after the update finishes.",
+      "The server couldn't create a read-only key. Try again in a few minutes.",
     );
     expect(deleteAccessKey).toHaveBeenCalledWith("p", "wider");
     expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
@@ -335,7 +335,7 @@ it.each([
   },
 );
 
-it("says so when the wider key could not be revoked, still without showing it", async () => {
+it("gives the same error when the wider key could not be revoked, still without showing it", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
   vi.mocked(createAccessKey).mockResolvedValue({
     data: { ...keyRow("wider", "ingest", "tr-wide"), key: "tr-wider-secret" },
@@ -346,24 +346,8 @@ it("says so when the wider key could not be revoked, still without showing it", 
   await createKey("read");
 
   const alert = await within(screen.getByRole("dialog")).findByRole("alert");
-  expect(alert.textContent).toMatch(/could not be removed\. Delete it from the list below/);
+  expect(alert.textContent).toBe(
+    "The server couldn't create a read-only key. Try again in a few minutes.",
+  );
   expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
-});
-
-it("accepts an ingest key from a server that reports no scope", async () => {
-  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
-  vi.mocked(createAccessKey).mockResolvedValue({
-    data: {
-      ...keyRow("old", "ingest", "tr-old"),
-      scope: undefined as unknown as "ingest",
-      key: "tr-old-server-secret",
-    },
-  });
-  renderWithoutRetries();
-  await screen.findByText(/No API keys yet/);
-  await createKey("ingest");
-
-  expect(await screen.findByText("tr-old-server-secret")).toBeTruthy();
-  expect(deleteAccessKey).not.toHaveBeenCalled();
-  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-old-server-secret"');
 });

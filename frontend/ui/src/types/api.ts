@@ -93,18 +93,15 @@ export interface Invite {
 }
 
 // Access key types
-/** What a project API key may do, ordered `read < ingest < admin`. */
-export type AccessKeyScope = ApiKeyScope;
-
 /** The scopes the dashboard can mint. `admin` keys come only from a user's own credential. */
-export type MintableAccessKeyScope = Exclude<AccessKeyScope, "admin">;
+export type MintableAccessKeyScope = Exclude<ApiKeyScope, "admin">;
 
 export interface AccessKey {
   id: string;
   project_id?: string;
   key_hint: string;
   name: string | null;
-  scope: AccessKeyScope;
+  scope: ApiKeyScope;
   expire_time: string | null;
   last_use_time: string | null;
   create_time: string;

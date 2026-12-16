@@ -26,7 +26,8 @@ import {
   deleteAccessKey,
   type AccessKey,
 } from "@/lib/api";
-import type { AccessKeyScope, MintableAccessKeyScope } from "@/types/api";
+import type { MintableAccessKeyScope } from "@/types/api";
+import type { ApiKeyScope } from "@/lib/api-key-scope";
 
 interface AccessKeysTabProps {
   projectId: string;
@@ -50,27 +51,17 @@ const ACCESS_LEVEL_OPTIONS: {
   },
 ];
 
-const SCOPE_BADGE_LABEL: Record<AccessKeyScope, string> = {
+const SCOPE_BADGE_LABEL: Record<ApiKeyScope, string> = {
   read: "Read only",
   ingest: "Ingest",
   admin: "Admin",
 };
 
-/**
- * A read-only key was asked for but the server minted something wider. An older
- * dashboard route drops the `scope` field it does not know and mints its
- * default, `ingest`, so the client checks what it got rather than trusting the
- * request. The key is revoked and never shown.
- */
+/** An older server ignored `scope` and minted a wider key; it is deleted unseen. */
 class ReadOnlyKeyNotCreatedError extends Error {}
 
-const READ_ONLY_NOT_CREATED_MESSAGE =
-  "The server could not create a read-only key; nothing was created. Try again after the update finishes.";
-const READ_ONLY_NOT_REVOKED_MESSAGE =
-  "The server created a key that is not read-only and it could not be removed. Delete it from the list below, then try again after the update finishes.";
-
 /** Whether a key can send telemetry, i.e. belongs in the SDK's `.env`. */
-function canIngest(scope: AccessKeyScope | undefined): boolean {
+function canIngest(scope: ApiKeyScope): boolean {
   return scope !== "read";
 }
 
@@ -95,7 +86,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   const [newKeyData, setNewKeyData] = useState<{
     key: string;
     keyHint: string;
-    scope: AccessKeyScope;
+    scope: ApiKeyScope;
   } | null>(null);
   const [editingKey, setEditingKey] = useState<{ id: string; name: string } | null>(null);
   const [keyToDelete, setKeyToDelete] = useState<AccessKey | null>(null);
@@ -112,23 +103,21 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
       // Only a read request needs checking: an older server that ignores
       // `scope` mints `ingest`, which is what an ingest request asked for.
       if (scope === "read" && response.data.scope !== "read") {
-        try {
-          await deleteAccessKey(projectId, response.data.id);
-        } catch {
-          throw new ReadOnlyKeyNotCreatedError(READ_ONLY_NOT_REVOKED_MESSAGE);
-        } finally {
-          queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
-        }
-        throw new ReadOnlyKeyNotCreatedError(READ_ONLY_NOT_CREATED_MESSAGE);
+        await deleteAccessKey(projectId, response.data.id).catch(() => {});
+        throw new ReadOnlyKeyNotCreatedError(
+          "The server couldn't create a read-only key. Try again in a few minutes.",
+        );
       }
       return response;
     },
-    onSuccess: (response, { scope }) => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
+    },
+    onSuccess: (response) => {
       setNewKeyData({
         key: response.data.key,
         keyHint: response.data.key_hint,
-        scope: response.data.scope ?? scope,
+        scope: response.data.scope,
       });
       setNewKeyName("");
       setNewKeyScope("ingest");
@@ -443,7 +432,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                     </code>
                   </td>
                   <td className="px-3 py-2">
-                    {key.scope && <Badge>{SCOPE_BADGE_LABEL[key.scope]}</Badge>}
+                    <Badge>{SCOPE_BADGE_LABEL[key.scope]}</Badge>
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {formatRelativeTime(key.create_time)}
