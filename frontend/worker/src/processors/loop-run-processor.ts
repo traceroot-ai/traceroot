@@ -16,6 +16,7 @@ import { prisma } from "@traceroot/core";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
+  dispatchLoopAttempt,
   loopAgentResultSchema,
   loopRunPolicy,
   type LoopAgentResult,
@@ -29,6 +30,7 @@ import { startLoopRun } from "../loops/start.js";
 import { windowHasTraces } from "../loops/window-traces.js";
 import {
   LOOP_AGENT_ABORT_SLACK_MS,
+  isDurableLoopExecutionEnabled,
   loopRunConcurrency,
   loopRunTimeoutMs,
 } from "../loops/config.js";
@@ -122,7 +124,9 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
   const run = await loadRun(job.data.runId);
   if (!run || run.status !== "pending") return;
   // A skipped run was ended by its gate; a taken one is another worker's.
-  if ((await startLoopRun(run)) !== "started") return;
+  const timeoutMs = loopRunTimeoutMs();
+  const durable = isDurableLoopExecutionEnabled();
+  if ((await startLoopRun(run, durable ? timeoutMs : undefined)) !== "started") return;
 
   const { loop, project } = run;
   const running = {
@@ -132,7 +136,6 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
     fromStatus: "running" as const,
     attempts: run.attempts,
   };
-  const timeoutMs = loopRunTimeoutMs();
   let resolved: ResolvedModel | null = null;
   // What the agent says it ran on; it alone knows its default when we sent none.
   let ranOn: LoopRunModel | null = null;
@@ -162,6 +165,10 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
         finish = { status: "failed", error: model.error };
       } else {
         resolved = model;
+        if (durable) {
+          await dispatchDurableRun({ run, resolved, timeoutMs });
+          return;
+        }
         const result = await callAgent({
           runId: run.id,
           sessionId: run.sessionId,
@@ -178,6 +185,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
       }
     }
   } catch (error) {
+    if (error instanceof DurableDispatchError) throw error;
     if (isAbort(error)) {
       finish = { status: "timed_out", error: timeoutMessage(timeoutMs) };
     } else {
@@ -227,6 +235,53 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
   await publishLoopFindings(run.id).catch((error: unknown) =>
     console.error(`[Loops] run=${run.id} could not publish its findings:`, error),
   );
+}
+
+class DurableDispatchError extends Error {}
+
+async function dispatchDurableRun(params: {
+  run: NonNullable<Awaited<ReturnType<typeof loadRun>>>;
+  resolved: ResolvedModel | null;
+  timeoutMs: number;
+}): Promise<void> {
+  const { run, resolved } = params;
+  const current = await prisma.loopRun.findUniqueOrThrow({
+    where: { id: run.id },
+    select: { startedAt: true },
+  });
+  if (!current.startedAt) throw new Error("Run has no start time");
+  const deadline = new Date(current.startedAt.getTime() + params.timeoutMs);
+  const headers = {
+    "Content-Type": "application/json",
+    ...agentRequestHeaders({ workspaceId: run.project.workspaceId, system: true }),
+  };
+  const sessionId =
+    run.sessionId ??
+    (await createSession(
+      {
+        runId: run.id,
+        projectId: run.projectId,
+        metered: loopRunPolicy(run.trigger).metered,
+        title: `[Loop] ${run.loop.name} #${run.seq}`,
+        attempt: run.attempts,
+      },
+      headers,
+    ));
+  // An ambiguous handoff is left for reconciliation, never retried here.
+  try {
+    await dispatchLoopAttempt(prisma, {
+      runId: run.id,
+      projectId: run.projectId,
+      attempt: run.attempts,
+      sessionId,
+      deadline,
+      model: resolved?.model ?? null,
+      provider: resolved?.providerName ?? null,
+      source: resolved?.source ?? null,
+    });
+  } catch (error) {
+    throw new DurableDispatchError("Durable dispatch needs reconciliation", { cause: error });
+  }
 }
 
 async function callAgent(params: {
@@ -279,7 +334,7 @@ async function callAgent(params: {
 }
 
 async function createSession(
-  params: { runId: string; projectId: string; metered: boolean; title: string },
+  params: { runId: string; projectId: string; metered: boolean; title: string; attempt?: number },
   headers: Record<string, string>,
 ): Promise<string> {
   // Created first, as runRcaSession does, so the run links to its chat even
@@ -302,10 +357,17 @@ async function createSession(
   }
   const session = (await sessionRes.json()) as { id: string };
   // Metered or not before the agent writes to it.
-  await prisma.$transaction([
-    prisma.loopRun.update({ where: { id: params.runId }, data: { sessionId: session.id } }),
-    prisma.aISession.update({ where: { id: session.id }, data: { metered: params.metered } }),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.loopRun.updateMany({
+      where: {
+        id: params.runId,
+        ...(params.attempt !== undefined && { status: "running", attempts: params.attempt }),
+      },
+      data: { sessionId: session.id },
+    });
+    if (updated.count !== 1) throw new Error("Loop attempt is no longer current");
+    await tx.aISession.update({ where: { id: session.id }, data: { metered: params.metered } });
+  });
   return session.id;
 }
 

@@ -21,6 +21,7 @@ import {
   claimDueLoops,
   enqueuePendingRuns,
   reclaimStaleRuns,
+  reconcileDurableRuns,
   runLoopTick,
   WORKER_STOPPED_ERROR,
 } from "../scheduler.js";
@@ -982,5 +983,93 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       await runFirstLookSweep(NOW);
       expect(await firstLookRuns(projectId)).toHaveLength(1);
     });
+  });
+  it("accepts a stored durable result once across concurrent reconcilers", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await prisma.loopRun.update({
+      where: { id: run.id },
+      data: {
+        durableDeadline: new Date(Date.now() - 1000),
+        durableResult: {
+          status: "submitted",
+          summary: "Complete",
+          tracesRead: 2,
+          toolCalls: 3,
+          costUsd: 0.25,
+          error: null,
+          modelUsed: null,
+          findings: [],
+        },
+      },
+    });
+    await Promise.all([reconcileDurableRuns(new Date()), reconcileDurableRuns(new Date())]);
+    const completed = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(completed).toMatchObject({ status: "quiet", summary: "Complete", tracesRead: 2 });
+    expect(Number(completed.costUsd)).toBe(0.25);
+    const updatedLoop = await prisma.loop.findUniqueOrThrow({ where: { id: loop.id } });
+    expect(updatedLoop.failureStreak).toBe(0);
+  });
+  it("reconciles findings with dispatch disabled", async () => {
+    vi.stubEnv("LOOP_DURABLE_EXECUTION_ENABLED", "false");
+    try {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running" });
+      await prisma.loopRun.update({
+        where: { id: run.id },
+        data: {
+          durableDeadline: new Date(Date.now() + 60_000),
+          durableResult: {
+            status: "submitted",
+            summary: "Complete",
+            tracesRead: 2,
+            toolCalls: 3,
+            costUsd: 0.25,
+            error: null,
+            modelUsed: null,
+            findings: [
+              {
+                key: "tool-timeouts",
+                title: "Tool calls time out",
+                covers: "Traces where a tool call times out.",
+                summary: "Two traces hit the tool timeout.",
+                traceIds: ["t1", "t2"],
+              },
+            ],
+          },
+        },
+      });
+      await reconcileDurableRuns(new Date());
+      const completed = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(completed).toMatchObject({ status: "succeeded", findingKeys: ["tool-timeouts"] });
+      expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(2);
+      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+      await reconcileDurableRuns(new Date());
+      expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it("ends an expired owner as lost without enqueueing another execution", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await prisma.loopRun.update({
+      where: { id: run.id },
+      data: {
+        durableDeadline: new Date(Date.now() + 60_000),
+        durableOwner: "test-owner",
+        durableLeaseUntil: new Date(Date.now() - 1),
+      },
+    });
+    const queue = fakeQueue();
+    await reconcileDurableRuns(new Date());
+    await reclaimStaleRuns(new Date(), queue);
+    const ended = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(ended).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "The agent executing this loop stopped.",
+    });
+    expect(queue.added).not.toContain(`loop-run-${run.id}`);
   });
 });

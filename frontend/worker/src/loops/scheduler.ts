@@ -7,9 +7,16 @@
  */
 import type { Queue } from "bullmq";
 import { prisma, Prisma } from "@traceroot/core";
-import { createRun, hasActiveRun, nextRunAt, scheduleFromColumns } from "@traceroot/core/loops";
+import {
+  createRun,
+  hasActiveRun,
+  loopAgentResultSchema,
+  nextRunAt,
+  scheduleFromColumns,
+} from "@traceroot/core/loops";
 import { finishLoopRun } from "./finish.js";
-import { republishPendingFindings } from "./publish.js";
+import { PENDING_FINDINGS_KEY, publishLoopFindings, republishPendingFindings } from "./publish.js";
+import { outcomeOf } from "../processors/loop-run-processor.js";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
 import {
   LOOP_RECLAIM_GRACE_MS,
@@ -151,7 +158,7 @@ export async function reclaimStaleRuns(
 ): Promise<{ retried: number; failed: number }> {
   const cutoff = new Date(now.getTime() - timeoutMs - LOOP_RECLAIM_GRACE_MS);
   const stale = await prisma.loopRun.findMany({
-    where: { status: "running", startedAt: { lt: cutoff } },
+    where: { status: "running", startedAt: { lt: cutoff }, durableDeadline: null },
     select: { id: true, loopId: true, trigger: true, attempts: true, startedAt: true },
     take: TICK_BATCH,
   });
@@ -162,7 +169,7 @@ export async function reclaimStaleRuns(
     try {
       if (run.attempts < LOOP_RUN_MAX_ATTEMPTS) {
         const reset = await prisma.loopRun.updateMany({
-          where: { id: run.id, status: "running", startedAt: run.startedAt },
+          where: { id: run.id, status: "running", startedAt: run.startedAt, durableDeadline: null },
           data: { status: "pending", attempts: run.attempts + 1, startedAt: null },
         });
         if (reset.count === 0) continue;
@@ -187,6 +194,87 @@ export async function reclaimStaleRuns(
   return { retried, failed };
 }
 
+/** Accept completed attempts before considering their deadline. */
+export async function reconcileDurableRuns(now: Date): Promise<void> {
+  const runs = await prisma.loopRun.findMany({
+    where: {
+      status: "running",
+      durableDeadline: { not: null },
+      OR: [
+        { durableResult: { not: Prisma.DbNull } },
+        { durableDeadline: { lte: now } },
+        { durableOwner: { not: null }, durableLeaseUntil: { lte: now } },
+      ],
+    },
+    select: {
+      id: true,
+      loopId: true,
+      trigger: true,
+      attempts: true,
+      metadata: true,
+      durableDeadline: true,
+      durableResult: true,
+      durableModel: true,
+      durableProvider: true,
+      durableSource: true,
+      durableOwner: true,
+      durableLeaseUntil: true,
+      startedAt: true,
+    },
+    take: TICK_BATCH,
+  });
+  for (const run of runs) {
+    try {
+      if (run.durableResult !== null) {
+        const parsed = loopAgentResultSchema.safeParse(run.durableResult);
+        const result = parsed.success ? parsed.data : null;
+        const timeoutMs = Math.max(
+          1,
+          (run.durableDeadline?.getTime() ?? 0) - (run.startedAt?.getTime() ?? 0),
+        );
+        const finish = result
+          ? outcomeOf(result, timeoutMs)
+          : { status: "failed" as const, error: "The agent returned an invalid result." };
+        const findings = finish.status === "quiet" ? (result?.findings ?? []) : [];
+        const model = result?.modelUsed;
+        const accepted = await finishLoopRun(
+          { ...run, fromStatus: "running", durable: "result" },
+          {
+            ...finish,
+            ...(findings.length > 0 && {
+              status: "succeeded" as const,
+              findingKeys: findings.map((f) => f.key),
+            }),
+            metadata: {
+              model: model?.model ?? run.durableModel,
+              provider: model?.provider ?? run.durableProvider,
+              source: model?.source ?? run.durableSource,
+              ...finish.metadata,
+              ...(findings.length > 0 && { [PENDING_FINDINGS_KEY]: { findings } }),
+            },
+          },
+          now,
+        );
+        if (accepted && findings.length > 0) await publishLoopFindings(run.id);
+      } else if (run.durableDeadline && run.durableDeadline <= now) {
+        await finishLoopRun(
+          { ...run, fromStatus: "running", durable: "timeout" },
+          { status: "timed_out", error: "The run exceeded its deadline." },
+          now,
+        );
+      } else if (run.durableOwner && run.durableLeaseUntil && run.durableLeaseUntil <= now) {
+        await finishLoopRun(
+          { ...run, fromStatus: "running", durable: "lost" },
+          { status: "failed", error: "The agent executing this loop stopped." },
+          now,
+        );
+      }
+    } catch (error) {
+      logError(`durable reconciliation failed run=${run.id}`, error);
+    }
+  }
+}
+
 /** One tick. Each step is guarded so a failing one does not stop the others. */
 export async function runLoopTick(now: Date, target: LoopQueue = getLoopRunQueue()): Promise<void> {
   try {
@@ -194,6 +282,11 @@ export async function runLoopTick(now: Date, target: LoopQueue = getLoopRunQueue
     if (created.length > 0) log(`claimed ${created.length} scheduled run(s)`);
   } catch (error) {
     logError("claim read failed", error);
+  }
+  try {
+    await reconcileDurableRuns(now);
+  } catch (error) {
+    logError("durable reconciliation read failed", error);
   }
   try {
     await reclaimStaleRuns(now, target);

@@ -52,3 +52,8 @@ export function loopRunTimeoutMs(): number {
 export function loopRunConcurrency(): number {
   return positiveInt(process.env.LOOP_RUN_CONCURRENCY, DEFAULT_LOOP_RUN_CONCURRENCY);
 }
+
+/** Enable only after all older schedulers have stopped. */
+export function isDurableLoopExecutionEnabled(): boolean {
+  return isTruthyEnvValue(process.env.LOOP_DURABLE_EXECUTION_ENABLED);
+}

@@ -41,6 +41,7 @@ interface FinishTarget {
    */
   attempts: number;
   metadata?: Prisma.JsonValue | null;
+  durable?: "result" | "timeout" | "lost";
 }
 
 /**
@@ -61,6 +62,17 @@ export async function finishLoopRun(
           ...finish.metadata,
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
+    if (run.durable) {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM loop_runs WHERE id = ${run.id} AND status = 'running'
+          AND attempts = ${run.attempts} AND durable_deadline IS NOT NULL
+          AND ((${run.durable} = 'result' AND durable_result IS NOT NULL)
+            OR (${run.durable} = 'timeout' AND durable_result IS NULL AND durable_deadline <= (clock_timestamp() AT TIME ZONE 'UTC'))
+            OR (${run.durable} = 'lost' AND durable_result IS NULL AND durable_deadline > (clock_timestamp() AT TIME ZONE 'UTC')
+              AND durable_owner IS NOT NULL AND durable_lease_until <= (clock_timestamp() AT TIME ZONE 'UTC')))
+        FOR UPDATE`;
+      if (!locked.length) return false;
+    }
     const written = await tx.loopRun.updateMany({
       where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
       data: {
