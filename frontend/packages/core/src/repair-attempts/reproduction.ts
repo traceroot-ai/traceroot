@@ -313,9 +313,10 @@ export function confirmationMatches(
 
 /**
  * Whether a start asks for exactly what a stored attempt holds: the same failure,
- * repository, confirmed pins, case and chat (deleting the chat clears it from the
- * attempt). The recipe follows from the confirmed commit, so a repeated start needs
- * no new check.
+ * repository, confirmed pins, case and chat. An attempt without a chat repeats a start
+ * that names one, because deleting a chat clears it from its attempts and the row can't
+ * tell the two apart; that chat is then not linked. The recipe follows from the
+ * confirmed commit, so a repeated start needs no new check.
  */
 export function startRepeatsAttempt(
   start: StartRepairAttemptRequest,

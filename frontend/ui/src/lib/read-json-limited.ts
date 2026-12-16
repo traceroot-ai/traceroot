@@ -1,7 +1,8 @@
 /**
  * A request's JSON body, read up to `maxBytes`. The body is refused as soon as
  * it is known to be larger: from its declared length when there is one, and
- * while it streams when there is not, so a large body is never buffered whole.
+ * while it streams when there is not, so a large body is never buffered whole. A body
+ * that is not valid UTF-8 is refused too, rather than read with its bytes replaced.
  */
 export type LimitedJson =
   | { ok: true; value: unknown }
@@ -33,7 +34,7 @@ export async function readJsonLimited(request: Request, maxBytes: number): Promi
     offset += chunk.byteLength;
   }
   try {
-    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    return { ok: true, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) };
   } catch {
     return { ok: false, status: 400, error: "Invalid JSON" };
   }

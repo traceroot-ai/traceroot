@@ -27,7 +27,7 @@ export interface FakeAttempt {
   inputVersion: number;
   receipts: Array<{ kind: string; sha256: string; expiredAt: Date | null }>;
   cancelRequestedAt: Date | null;
-  evidenceExpired: boolean;
+  evidenceExpiredAt: Date | null;
 }
 
 export const ORIGINAL: RepairOriginalCase = {
@@ -135,7 +135,7 @@ export class FakeStore {
       inputVersion: 1,
       receipts: [{ kind: "original_case", sha256: sha256(CASE_BYTES), expiredAt: null }],
       cancelRequestedAt: null,
-      evidenceExpired: false,
+      evidenceExpiredAt: null,
       ...overrides,
     };
     this.attempts.set(attempt.id, attempt);
@@ -198,7 +198,7 @@ export class FakeStore {
     if (!canRepairTransition(a.state, p.to))
       return { ok: false as const, reason: "invalid_transition" as const };
     // As in the store: an idle attempt whose evidence has expired can only end.
-    if (a.evidenceExpired) {
+    if (a.evidenceExpiredAt !== null) {
       return { ok: false as const, reason: "not_ready" as const, blockers: ["evidence_expired"] };
     }
     Object.assign(a, {

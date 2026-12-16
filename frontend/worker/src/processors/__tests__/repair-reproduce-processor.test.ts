@@ -266,6 +266,38 @@ describe("a reproduction job", () => {
     expect(store.get()).toMatchObject({ state: "blocked", stateReason: "cancelled" });
   });
 
+  it.each([
+    ["evidence_expired", false],
+    ["cancelled", true],
+  ])("ends as %s when the sweep expires its evidence mid-run", async (reason, cancel) => {
+    agent = async (request) => {
+      // As the sweep does: the mark and a new row version, with the lease left alone.
+      store.get().evidenceExpiredAt = store.now;
+      store.get().rowVersion += 1;
+      if (cancel) store.get().cancelRequestedAt = new Date();
+      return answer(request, "reproduced");
+    };
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({ renewEveryMs: 60_000 }),
+    );
+    expect(run).toEqual({ status: "finished", state: "blocked", reason });
+    expect(store.get()).toMatchObject({ state: "blocked", stateReason: reason });
+  });
+
+  it("applies nothing when the attempt changed under it in any other way", async () => {
+    agent = async (request) => {
+      store.get().rowVersion += 1;
+      return answer(request, "reproduced");
+    };
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({ renewEveryMs: 60_000 }),
+    );
+    expect(run).toEqual({ status: "stale" });
+    expect(store.get().state).toBe("reproducing");
+  });
+
   it("reports the reason stored when the agent blocks an attempt a member cancelled", async () => {
     agent = async (request) => {
       store.get().cancelRequestedAt = new Date();
@@ -480,7 +512,7 @@ describe("before the lease is claimed", () => {
   });
 
   it("blocks an attempt whose evidence has expired, so no later tick enqueues it again", async () => {
-    store.get().evidenceExpired = true;
+    store.get().evidenceExpiredAt = store.now;
     const add = vi.fn(async () => undefined);
     const tick = () =>
       runRepairDispatchTick(store.now, {
