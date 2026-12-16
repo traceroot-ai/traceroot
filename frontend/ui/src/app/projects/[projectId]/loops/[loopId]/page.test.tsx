@@ -18,23 +18,25 @@ const mocks = vi.hoisted(() => ({
   statusError: null as Error | null,
   deleteLoop: vi.fn(),
   push: vi.fn(),
-  goToPage: vi.fn(),
-  updateLimit: vi.fn(),
+  replace: vi.fn(),
   layout: { openAiSession: vi.fn() },
 }));
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "proj-1", loopId: "loop-1" }),
   useSearchParams: () => mocks.search,
-  useRouter: () => ({ push: mocks.push }),
+  usePathname: () => "/projects/proj-1/loops/loop-1",
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
-vi.mock("@/lib/hooks/use-list-page-state", () => ({
-  useListPageState: () => ({
-    state: { page: 0, limit: 50 },
-    goToPage: mocks.goToPage,
-    updateLimit: mocks.updateLimit,
-  }),
-}));
+vi.mock("@/lib/hooks/use-list-page-state", async () => {
+  const { useUrlPagination } = await import("@/lib/hooks/use-url-pagination");
+  return {
+    useListPageState: () => {
+      const pagination = useUrlPagination();
+      return { ...pagination, state: pagination, updateLimit: pagination.setLimit };
+    },
+  };
+});
 vi.mock("@/lib/hooks/use-list-return", () => ({
   useListReturnHref: (_key: string, path: string) => `${path}?page_index=2`,
 }));
@@ -474,6 +476,24 @@ describe("Loop detail", () => {
       expect(mocks.useLoopRun).toHaveBeenLastCalledWith("proj-1", "loop-1", null);
       expect(screen.queryByText(/no transcript yet/)).toBeNull();
     });
+  });
+
+  it("recovers an out-of-range history link and preserves the linked run", () => {
+    mocks.search = new URLSearchParams("page_index=1&run=r1");
+    mocks.runs.data = { data: [], meta: { page: 1, limit: 50, total: 1 } };
+    const { rerender } = render(<LoopDetailPage />);
+    expect(mocks.replace).toHaveBeenCalledWith("/projects/proj-1/loops/loop-1?run=r1", {
+      scroll: false,
+    });
+    expect(screen.queryByText("No runs yet")).toBeNull();
+    expect(mocks.useLoopRuns).toHaveBeenLastCalledWith(
+      "proj-1",
+      "loop-1",
+      expect.objectContaining({ page: 0 }),
+    );
+    withRuns([run()]);
+    rerender(<LoopDetailPage />);
+    expect(screen.getByText("#1")).toBeTruthy();
   });
 
   it("explains a loop with no runs yet, with the time of the first scheduled run", () => {
