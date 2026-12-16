@@ -231,7 +231,18 @@ describe("result → dataset: idempotency", () => {
     const second = await duplicate("second");
     const latest = await duplicate("third");
     expect(second.test_case_id).not.toBe(first.test_case_id);
-    expect(await duplicate("second")).toEqual({ ...second, replayed: true });
+    // The fake returns whole rows even when Prisma would project only selected fields.
+    const lookup = vi.spyOn(fakePrisma.testCase, "findMany");
+    try {
+      expect(await duplicate("second")).toEqual({ ...second, replayed: true });
+      expect(lookup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({ datasetVersionId: true, testCaseId: true }),
+        }),
+      );
+    } finally {
+      lookup.mockRestore();
+    }
     expect(currentVersionId("ds1")).toBe(latest.version_id);
   });
 
