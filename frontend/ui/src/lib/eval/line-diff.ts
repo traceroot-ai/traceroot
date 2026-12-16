@@ -44,22 +44,40 @@ const LONG_NUMBER = /\d[\d.]{15}|\d[eE][+-]?\d{3}/;
 /** A string or a number in JSON text. */
 const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
 
+/** A decoded value, and how the strings that hold its kept numbers' digits start. */
+interface Decoded {
+  value: unknown;
+  mark?: string;
+}
+
 /** Decodes like `decodeJsonValue`, except that inside an object or array a number a double
  *  can't hold is kept as its digits, in a string `writeJson` takes the quotes off again: two
- *  ids that differ only past 2^53 would otherwise decode to one number. */
-function decodeKeepingDigits(text: string): unknown {
+ *  ids that differ only past 2^53 would otherwise decode to one number. That string starts
+ *  with one more `#` than the value has in a row anywhere, so no string of its own is read as
+ *  a number. */
+function decodeKeepingDigits(text: string): Decoded {
   const value = decodeJsonValue(text);
-  if (value === null || typeof value !== "object" || !LONG_NUMBER.test(text)) return value;
-  return JSON.parse(
-    text.replace(JSON_TOKEN, (token) =>
-      !token.startsWith('"') && losesDigits(token) ? `"\\u0000#${token}"` : token,
-    ),
-  );
+  if (value === null || typeof value !== "object" || !LONG_NUMBER.test(text)) return { value };
+  try {
+    // On the value written out, where a `#` stored as an escape is a `#` too.
+    const runs = JSON.stringify(value).match(/#+/g) ?? [];
+    const mark = "#".repeat(runs.reduce((longest, run) => Math.max(longest, run.length), 0) + 1);
+    const kept = text.replace(JSON_TOKEN, (token) =>
+      !token.startsWith('"') && losesDigits(token) ? `"${mark}${token}"` : token,
+    );
+    return { value: JSON.parse(kept), mark };
+  } catch {
+    // Megabytes of escapes in one string overflow the pattern's stack; the value still shows,
+    // its long numbers rounded.
+    return { value };
+  }
 }
 
 /** Two-space JSON, each number `decodeKeepingDigits` kept as digits written as that number. */
-const writeJson = (value: unknown) =>
-  JSON.stringify(value, null, 2).replace(/"\\u0000#(-?\d[\d.eE+-]*)"/g, "$1");
+function writeJson(value: unknown, mark: string | undefined): string {
+  const json = JSON.stringify(value, null, 2);
+  return mark ? json.replace(new RegExp(`"${mark}(-?\\d[\\d.eE+-]*)"`, "g"), "$1") : json;
+}
 
 /**
  * The text a value is shown and diffed as. A stored output is usually JSON-encoded:
@@ -70,7 +88,7 @@ const writeJson = (value: unknown) =>
  * isn't JSON, or nests too deep to indent, is returned unchanged.
  */
 export function normalizeForDiff(text: string): string {
-  let value = decodeKeepingDigits(text);
+  let { value, mark } = decodeKeepingDigits(text);
   if (typeof value === "number") return text.trim();
   // Tool output is often stored as a JSON string that itself holds JSON. Two passes at
   // most, so a pathologically nested string can't loop.
@@ -78,8 +96,8 @@ export function normalizeForDiff(text: string): string {
     const inner = value.trim();
     if (!looksStructured(inner)) break;
     const decoded = decodeKeepingDigits(inner);
-    if (decoded === inner) break;
-    value = decoded;
+    if (decoded.value === inner) break;
+    ({ value, mark } = decoded);
   }
   if (typeof value === "string") return value;
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
@@ -88,7 +106,7 @@ export function normalizeForDiff(text: string): string {
     // except that integer-like keys ("2", "10") come first, in numeric order, as in any
     // object. Every value takes the same steps, so two that differ only in key order
     // still read the same.
-    return writeJson(JSON.parse(canonicalJson(value)));
+    return writeJson(JSON.parse(canonicalJson(value)), mark);
   } catch {
     // Indenting recurses, so a value nested deeper than the call stack allows can't be
     // indented; showing it as stored keeps the page up.

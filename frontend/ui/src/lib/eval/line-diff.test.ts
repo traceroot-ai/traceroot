@@ -154,12 +154,34 @@ describe("normalizeForDiff", () => {
     expect(normalizeForDiff(text)).toBe('{\n  "note": "say \\"1234567890123456789\\" twice"\n}');
   });
 
-  it("normalizes a megabyte of escapes and long numbers without overflowing the stack", () => {
-    const stored = JSON.stringify({ text: '"'.repeat(500_000), id: 0 }).replace(
-      '"id":0',
-      '"id":1234567890123456789',
+  it("keeps a string of a null character, # and digits apart from the number", () => {
+    const withString = (id: string) => `{"big":12345678901234567890,"id":${id}}`;
+    expect(normalizeForDiff(withString('"\\u0000#123"'))).toBe(
+      '{\n  "big": 12345678901234567890,\n  "id": "\\u0000#123"\n}',
     );
-    expect(normalizeForDiff(stored)).toContain('"id": 1234567890123456789');
+    expect(normalizeForDiff('{"id":"\\u0000#123"}')).not.toBe(normalizeForDiff('{"id":123}'));
+  });
+
+  it("never reads a stored string as a kept number, whatever the string", () => {
+    for (const text of ["#123", "##123", "\u0000#123", "\u0000\u0000#123", "i#123", 'a"#123']) {
+      const value = { big: 1, id: text };
+      const stored = JSON.stringify(value).replace("1", "12345678901234567890");
+      expect(normalizeForDiff(stored)).toBe(
+        `{\n  "big": 12345678901234567890,\n  "id": ${JSON.stringify(text)}\n}`,
+      );
+    }
+    // The same string, its # written as an escape.
+    expect(normalizeForDiff('{"big":12345678901234567890,"id":"\\u0023123"}')).toContain(
+      '"id": "#123"',
+    );
+  });
+
+  it("normalizes any length of escapes beside a long number", () => {
+    const stored = (quotes: number) =>
+      `{"id":1234567890123456789,"text":${JSON.stringify('"'.repeat(quotes))}}`;
+    expect(normalizeForDiff(stored(500_000))).toContain('"id": 1234567890123456789');
+    // Far past what the API stores for a value, it may round the number but never throws.
+    expect(normalizeForDiff(stored(6_000_000))).toContain('"id": 1234567890123456');
   });
 
   it("lists integer-like keys first, in numeric order, whatever order they were stored in", () => {
