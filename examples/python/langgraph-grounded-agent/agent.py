@@ -147,7 +147,6 @@ def verify_numbers_against_records(
     return len(ungrounded) == 0, ungrounded
 
 
-
 class GroundedState(TypedDict):
     query: str
     entities: list[str]
@@ -259,5 +258,3 @@ def run_grounded_agent(query: str) -> dict[str, Any]:
         "retries": result["retry_count"],
         "entities": result["entities"],
     }
-
-
