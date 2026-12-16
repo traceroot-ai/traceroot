@@ -99,6 +99,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # GitHub's runners come logged in to Docker Hub as "githubactions". When Docker Hub
+      # rejects that login, every pull fails, so pull anonymously instead.
+      - name: Pull from Docker Hub anonymously
+        run: docker logout
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 

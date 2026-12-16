@@ -81,21 +81,6 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [lint]
 
-    services:
-      clickhouse:
-        image: clickhouse/clickhouse-server:25.2
-        env:
-          CLICKHOUSE_USER: it
-          CLICKHOUSE_PASSWORD: it
-          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-        ports:
-          - 8123:8123
-        options: >-
-          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -103,6 +88,20 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.11"
+
+      # GitHub's runners come logged in to Docker Hub as "githubactions". When Docker Hub
+      # rejects that login, every pull fails, so pull anonymously instead.
+      - name: Pull from Docker Hub anonymously
+        run: docker logout
+
+      - name: Start ClickHouse
+        run: |
+          docker run -d --name clickhouse -p 8123:8123 \
+            -e CLICKHOUSE_USER=it -e CLICKHOUSE_PASSWORD=it -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+            clickhouse/clickhouse-server:25.2
+          for _ in $(seq 1 60); do curl -sf http://localhost:8123/ping && exit 0; sleep 2; done
+          docker logs clickhouse
+          exit 1
 
       - name: Install dependencies
         run: uv sync --dev
@@ -274,6 +273,11 @@ jobs:
       - name: Install frontend dependencies (Prisma)
         run: cd frontend && pnpm install --frozen-lockfile
 
+      # GitHub's runners come logged in to Docker Hub as "githubactions". When Docker Hub
+      # rejects that login, every pull fails, so pull anonymously instead.
+      - name: Pull from Docker Hub anonymously
+        run: docker logout
+
       - name: Start Postgres, ClickHouse and Redis
         run: docker compose up -d --wait postgres clickhouse redis
 
@@ -361,6 +365,11 @@ jobs:
 
       - name: Install frontend dependencies
         run: cd frontend && pnpm install --frozen-lockfile
+
+      # GitHub's runners come logged in to Docker Hub as "githubactions". When Docker Hub
+      # rejects that login, every pull fails, so pull anonymously instead.
+      - name: Pull from Docker Hub anonymously
+        run: docker logout
 
       - name: Start Postgres
         run: docker compose up -d --wait postgres
