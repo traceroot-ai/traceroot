@@ -35,6 +35,7 @@ const DOCKER_IN_TESTS = { SANDBOX_PROVIDER: "docker", [REPAIR_DOCKER_ALLOWED]: "
 const {
   REPAIR_NODE_IMAGE,
   REPAIR_NODE_VERSION,
+  repairDeploymentId,
   RepairUnsupportedError,
   repairAutoStopMinutes,
   validateRepairProfile,
@@ -52,6 +53,7 @@ function profile(overrides: Partial<Profile> = {}): Profile {
     network: "open",
     networkTier: "unknown",
     ownerId: "instance-1",
+    deploymentId: "dep-a",
     ...overrides,
   };
 }
@@ -226,6 +228,16 @@ describe("createRepairExecutor", () => {
     expect(execFileMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an empty", ""],
+    ["a spaced", "prod eu"],
+    ["an overlong", "d".repeat(64)],
+  ])("refuses %s deployment id", (_label, deploymentId) => {
+    expect(() =>
+      createRepairExecutor({ repair: profile({ deploymentId }) }, DOCKER_IN_TESTS),
+    ).toThrow(RepairUnsupportedError);
+  });
+
   it("allows Docker when the test-only setting is `test`", () => {
     expect(createRepairExecutor({ repair: profile() }, DOCKER_IN_TESTS)).toBeInstanceOf(
       DockerExecutor,
@@ -264,6 +276,7 @@ describe("createRepairExecutor", () => {
         "traceroot.repair.attempt=att_123",
         "traceroot.repair.kind=reproduction",
         "traceroot.repair.owner=instance-1",
+        "traceroot.repair.deployment=dep-a",
       ]),
     );
     expect(
@@ -325,6 +338,7 @@ describe("createRepairExecutor", () => {
         "traceroot.repair.attempt": "att_123",
         "traceroot.repair.kind": "reproduction",
         "traceroot.repair.owner": "instance-1",
+        "traceroot.repair.deployment": "dep-a",
       },
     });
     expect((params.autoStopInterval as number) * 60_000).toBeGreaterThan(20 * 60_000);
@@ -619,17 +633,39 @@ describe("Docker exec environment", () => {
   });
 });
 
+describe("this deployment's id", () => {
+  it("is REPAIR_DEPLOYMENT_ID when set", () => {
+    expect(repairDeploymentId({ REPAIR_DEPLOYMENT_ID: " staging-us " })).toBe("staging-us");
+    expect(() => repairDeploymentId({ REPAIR_DEPLOYMENT_ID: "a/b" })).toThrow(
+      RepairUnsupportedError,
+    );
+  });
+
+  it("is refused when unset, and never derived from the database, which can look the same elsewhere", () => {
+    for (const env of [
+      {},
+      { REPAIR_DEPLOYMENT_ID: " " },
+      { DATABASE_URL: "postgresql://postgres:pw@localhost:5432/postgres" },
+    ]) {
+      expect(() => repairDeploymentId(env)).toThrow(RepairUnsupportedError);
+      expect(() => repairDeploymentId(env)).toThrow(/need REPAIR_DEPLOYMENT_ID/);
+    }
+  });
+});
+
 describe("repair sandbox listing", () => {
-  it("Docker: lists by repair label and keeps only exact-prefix names", async () => {
+  it("Docker: lists this deployment's repair containers and keeps only exact-prefix names", async () => {
     stubExecFile(
       [
-        "c1\ttraceroot-repair-att_1-reproduction-1\tatt_1\treproduction",
-        "c2\tsomeone-traceroot-repair-x\tatt_2\tcandidate",
-        "c3\ttraceroot-repair-att_3-verification-2\t\t",
+        "c1\ttraceroot-repair-att_1-reproduction-1\tatt_1\treproduction\tdep-a",
+        "c2\tsomeone-traceroot-repair-x\tatt_2\tcandidate\tdep-a",
+        "c3\ttraceroot-repair-att_3-verification-2\t\t\tdep-a",
+        "c4\ttraceroot-repair-att_4-reproduction-1\tatt_4\treproduction\tdep-b",
+        "c5\ttraceroot-repair-att_5-reproduction-1\tatt_5\treproduction\t",
         "",
       ].join("\n"),
     );
-    const found = await listRepairContainers();
+    const found = await listRepairContainers("dep-a");
     expect(found).toEqual([
       {
         id: "c1",
@@ -640,7 +676,14 @@ describe("repair sandbox listing", () => {
       { id: "c3", name: "traceroot-repair-att_3-verification-2", attemptId: null, kind: null },
     ]);
     const args = execFileMock.mock.calls[0][1] as string[];
-    expect(args.slice(0, 4)).toEqual(["ps", "-a", "--filter", "label=traceroot.repair=1"]);
+    expect(args.slice(0, 6)).toEqual([
+      "ps",
+      "-a",
+      "--filter",
+      "label=traceroot.repair=1",
+      "--filter",
+      "label=traceroot.repair.deployment=dep-a",
+    ]);
   });
 
   it("Docker: removes a repair container by id with a forced remove", async () => {
@@ -656,23 +699,28 @@ describe("repair sandbox listing", () => {
     await expect(removeRepairContainer("c9")).rejects.toThrow(/No such container/);
   });
 
-  it("Daytona: walks every page of the repair label", async () => {
-    const sandbox = (id: string, attempt?: string) => ({
+  it("Daytona: walks every page of this deployment's repair sandboxes", async () => {
+    const sandbox = (id: string, attempt?: string, deployment = "dep-a") => ({
       id,
       labels: {
         "traceroot.repair": "1",
+        "traceroot.repair.deployment": deployment,
         ...(attempt ? { "traceroot.repair.attempt": attempt } : {}),
       },
     });
     mockDaytona.list
       .mockResolvedValueOnce({ items: [sandbox("a", "att_1")], totalPages: 2 })
-      .mockResolvedValueOnce({ items: [sandbox("b")], totalPages: 2 });
-    const found = await listRepairSandboxes(mockDaytona as never);
+      .mockResolvedValueOnce({
+        items: [sandbox("b"), sandbox("c", "att_2", "dep-b")],
+        totalPages: 2,
+      });
+    const found = await listRepairSandboxes(mockDaytona as never, "dep-a");
     expect(found.map((f) => [f.id, f.attemptId])).toEqual([
       ["a", "att_1"],
       ["b", null],
     ]);
-    expect(mockDaytona.list).toHaveBeenCalledWith({ "traceroot.repair": "1" }, 1, 100);
-    expect(mockDaytona.list).toHaveBeenCalledWith({ "traceroot.repair": "1" }, 2, 100);
+    const filter = { "traceroot.repair": "1", "traceroot.repair.deployment": "dep-a" };
+    expect(mockDaytona.list).toHaveBeenCalledWith(filter, 1, 100);
+    expect(mockDaytona.list).toHaveBeenCalledWith(filter, 2, 100);
   });
 });
