@@ -168,6 +168,56 @@ describe("building the sandbox tree from a base archive", () => {
     blocked(() => tree([...fixtureFiles(), through, link]), "unsafe_entry");
   });
 
+  it("allows a path whose name only starts like a link's", () => {
+    const link = { path: `${TOP}/src/up`, type: "symlink" as const, linkpath: "/etc" };
+    const beside = ["src/up-date.mjs", "src/up.mjs", "src/up2/a.mjs"].map((path) => ({
+      path: `${TOP}/${path}`,
+      type: "file" as const,
+      data: Buffer.from("x"),
+    }));
+    expect(tree([...fixtureFiles(), link, ...beside]).entries.map((e) => e.path)).toEqual(
+      expect.arrayContaining(["src/up", "src/up-date.mjs", "src/up.mjs", "src/up2/a.mjs"]),
+    );
+  });
+
+  // One event loop serves every attempt and chat. Comparing each path with each
+  // link, or looking up each of its folders, takes about 20 seconds here.
+  it.each([
+    [
+      "60,000 links",
+      () =>
+        Array.from({ length: 60_000 }, (_, i) => ({
+          path: `${TOP}/links/l${i}`,
+          type: "symlink" as const,
+          linkpath: "x",
+        })),
+    ],
+    [
+      "a link and 20,000 files 500 folders deep",
+      () => [
+        { path: `${TOP}/a-link`, type: "symlink" as const, linkpath: "x" },
+        ...Array.from({ length: 20_000 }, (_, i) => ({
+          path: `${TOP}/${i}/${"a/".repeat(498)}f`,
+          type: "file" as const,
+          data: Buffer.alloc(0),
+        })),
+      ],
+    ],
+  ])(
+    "checks %s for paths through links without stalling",
+    (_label, entries) => {
+      const all: PackEntry[] = [...fixtureFiles(), ...entries()];
+      const parsed = {
+        entries: all.map((e) => ({ ...e, typeflag: "", mode: 0o644 })),
+        globalHeaders: { comment: BASE_SHA },
+      };
+      const started = performance.now();
+      expect(buildSourceTree(parsed, request).manifest.count).toBeGreaterThan(20_000);
+      expect(performance.now() - started).toBeLessThan(10_000);
+    },
+    60_000,
+  );
+
   it("refuses a duplicate path", () => {
     const dup = { path: `${TOP}/src/router.mjs`, type: "file" as const, data: Buffer.from("x") };
     blocked(() => tree([...fixtureFiles(), dup]), "unsafe_entry");
@@ -490,6 +540,9 @@ describe("recipe config", () => {
     ["a source root below the adapter's path", { ...RECIPE, sourceRoots: [`${RECIPE.entry}/x`] }],
     ["package.json as a source root", { ...RECIPE, sourceRoots: ["package.json"] }],
     ["the lockfile as a source root", { ...RECIPE, sourceRoots: ["package-lock.json"] }],
+    ["node_modules as a source root", { ...RECIPE, sourceRoots: ["node_modules"] }],
+    ["node_modules beside the harness", { ...RECIPE, sourceRoots: ["evals/node_modules"] }],
+    ["a package in a node_modules", { ...RECIPE, sourceRoots: ["evals/Node_Modules/@scope"] }],
     ["a traversal entry", { ...RECIPE, entry: "../x.mjs" }],
     ["an absolute dataset", { ...RECIPE, healthyDataset: "/data.jsonl" }],
     ["a workflow outside .github/workflows", { ...RECIPE, workflow: "ci.yml" }],
@@ -512,7 +565,14 @@ describe("recipe config", () => {
   });
 
   it("allows source roots whose names only start like a fixed path", () => {
-    const sourceRoots = ["src", "evals-lib", "repair/lib", ".github-tools", "package.json.d"];
+    const sourceRoots = [
+      "src",
+      "evals-lib",
+      "repair/lib",
+      ".github-tools",
+      "package.json.d",
+      "src/node_modules-lib",
+    ];
     expect(parseRecipeConfig(bytes({ ...RECIPE, sourceRoots })).sourceRoots).toEqual(sourceRoots);
   });
 

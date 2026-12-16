@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import {
   callSystemOne,
   usageFromError,
@@ -235,6 +236,25 @@ describe("callSystemOne (stubbed fetch)", () => {
       const err = await callError();
       expect(err.message).toBe(`TypeSafe systemone returned ${status}: upstream broke`);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+      "shows the static policy reason for a blocked destination with wrapped=%s",
+      async (wrapped) => {
+        const policyError = new InvalidProviderUrlError();
+        fetchMock.mockRejectedValue(
+          wrapped ? new TypeError("fetch failed", { cause: policyError }) : policyError,
+        );
+        expect((await callError()).message).toBe(`TypeSafe request failed: ${policyError.message}`);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("keeps ordinary fetch errors unchanged without exposing their cause", async () => {
+      fetchMock.mockRejectedValue(
+        new TypeError("fetch failed", { cause: new Error(`upstream echoed ${API_KEY}`) }),
+      );
+      expect((await callError()).message).toBe("TypeSafe request failed: fetch failed");
     });
 
     it("a network failure is terminal and has no status", async () => {
