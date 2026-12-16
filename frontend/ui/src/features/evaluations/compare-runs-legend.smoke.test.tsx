@@ -70,7 +70,7 @@ describe("CompareRunsView — run legend", () => {
     ]);
     // The legend replaces the standalone baseline picker; the only picker left sorts cases.
     expect(screen.getAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual([
-      "Sort cases: Dataset order",
+      "Sort cases: Baseline order",
     ]);
   });
 

@@ -9,13 +9,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DATASET_ORDER, hasDirection, type CaseSort } from "./filters";
+import { BASELINE_ORDER, hasDirection, type CaseSort } from "./filters";
 import type { CompareModel, PairComparison } from "./model";
 
-const DATASET = "dataset";
+const BASELINE = "baseline";
 
 /**
- * The toolbar's Sort control: dataset order, or one candidate's largest regression on a
+ * The toolbar's Sort control: the baseline's order, or one candidate's largest regression on a
  * scorer first. A scorer with no direction has no regression, so it's listed but off.
  */
 export function SortSelect({
@@ -46,7 +46,7 @@ export function SortSelect({
       })),
   );
   // Options go by index, so a scorer's name never has to fit in a value. A sort that
-  // names nothing compared reads as dataset order, which is how the table sorts it.
+  // names nothing compared reads as the baseline's order, which is how the table sorts it.
   const current = sorts.findIndex(
     ({ sort: s }) =>
       sort.kind === "regression" && s.scorer === sort.scorer && s.runId === sort.runId,
@@ -57,20 +57,20 @@ export function SortSelect({
   return (
     <Select
       disabled={disabled}
-      value={current < 0 ? DATASET : String(current)}
+      value={current < 0 ? BASELINE : String(current)}
       onValueChange={(value) =>
-        onChange(value === DATASET ? DATASET_ORDER : sorts[Number(value)].sort)
+        onChange(value === BASELINE ? BASELINE_ORDER : sorts[Number(value)].sort)
       }
     >
       <SelectTrigger
-        aria-label={`Sort cases: ${selected?.label ?? "Dataset order"}`}
+        aria-label={`Sort cases: ${selected?.label ?? "Baseline order"}`}
         className="h-8 w-auto max-w-[220px] gap-1.5 text-[12px]"
       >
         <ArrowDownWideNarrow className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <SelectValue>{selected?.short ?? "Dataset order"}</SelectValue>
+        <SelectValue>{selected?.short ?? "Baseline order"}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={DATASET}>Dataset order</SelectItem>
+        <SelectItem value={BASELINE}>Baseline order</SelectItem>
         {sorts.map(({ label }, i) => (
           <SelectItem key={i} value={String(i)}>
             {label}
