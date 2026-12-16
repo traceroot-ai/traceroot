@@ -430,6 +430,28 @@ describe("comparePairs", () => {
     expect(p.comparison.duration.pairedCount).toBe(2);
   });
 
+  it("keeps a pair's own declared direction when another run declares the opposite", () => {
+    const bundle = (id: string, day: number, value: number, direction?: string) => ({
+      run: fixtureRun(id, day, id, `2026-11-0${day}T00:00:00Z`, {
+        scorers: scorerManifest([{ name: QUALITY, version: "1", ...(direction && { direction }) }]),
+      }),
+      results: [fixtureResult(id, "tc-1", "one", [fixtureScore(QUALITY, value)])],
+    });
+    const verdict = (bundles: RunBundle[], candidateId: string) =>
+      comparePairs(buildCompareModel(bundles, "a")).get(candidateId)!.byCase.get("id:tc-1")!
+        .scorerCells[0].classification;
+
+    const a = bundle("a", 1, 0.2, "higher_is_better");
+    const b = bundle("b", 2, 0.9, "higher_is_better");
+    const opposite = bundle("c", 3, 0.9, "lower_is_better");
+    expect(verdict([a, b], "b")).toBe("improved");
+    expect(verdict([a, b, opposite], "b")).toBe("improved");
+    // Where the pair's two runs disagree, the newer one decides, whatever order they came in.
+    expect(verdict([opposite, b, a], "c")).toBe("regressed");
+    // A pair that declares nothing still reads a direction declared by another run.
+    expect(verdict([bundle("a", 1, 0.2), bundle("b", 2, 0.9), opposite], "b")).toBe("regressed");
+  });
+
   it("reads an undeclared scorer type from the pair's own values, not another run's", () => {
     // Bare `{ name, version }` scorers, so each value type comes from what was recorded.
     const bundle = (id: string, day: number, value: number | string) => ({

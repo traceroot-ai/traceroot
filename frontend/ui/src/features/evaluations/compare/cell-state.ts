@@ -35,11 +35,13 @@ export type CellState =
 export type CellFailure = Exclude<CellState["kind"], "value">;
 
 /** The task's error message when the task failed (empty when it failed without one), else
- *  null. An errored case that produced output, even an empty one, failed in a scorer, not
- *  in the task. */
+ *  null. An errored case that produced output, even an empty one, or that a scorer failed
+ *  on, failed in the scorer: a task can return nothing without failing, and scorers only run
+ *  once it has returned. */
 export function taskErrorOf(result: ResultRow): string | null {
   if (result.taskError) return result.taskError;
-  return result.status === "errored" && result.candidateOutput === null ? "" : null;
+  if (result.status !== "errored" || result.candidateOutput !== null) return null;
+  return result.scores.some((s) => s.error) ? null : "";
 }
 
 export function scorerCellState(result: ResultRow | undefined, scorerName: string): CellState {
