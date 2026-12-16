@@ -496,6 +496,11 @@ describe("SpanInfoPanel in diff mode, figures", () => {
     show({ metrics: { ...plan.metrics, cost: { baseline: null, candidate: 0 } } });
     expect(chip("cost")!.textContent).toBe("— → $0");
   });
+
+  it("shows no change between costs a float's noise apart", () => {
+    show({ metrics: { ...plan.metrics, cost: { baseline: 0.3, candidate: 0.1 + 0.2 } } });
+    expect(chip("cost")!.textContent).toBe("$0.3000 → $0.3000");
+  });
 });
 
 describe("SpanInfoPanel in diff mode with external images", () => {

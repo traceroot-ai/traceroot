@@ -154,8 +154,13 @@ export function DiffStateChip({ node }: { node: UnionNode }) {
   );
 }
 
-/** A cost a span recorded; a recorded 0 reads "$0", apart from the "—" of an unknown one. */
-const formatRecordedCost = (cost: number) => (cost === 0 ? "$0" : formatCost(cost));
+/** A cost a span recorded; a recorded 0 reads "$0", apart from the "—" of an unknown one.
+ *  Rounded to a billionth of a dollar first, so the float noise left by subtracting two costs
+ *  reads as no change. */
+const formatRecordedCost = (cost: number) => {
+  const rounded = Math.round(cost * 1e9) / 1e9;
+  return rounded === 0 ? "$0" : formatCost(rounded);
+};
 
 /** "+200ms": the change from baseline to this run, signed. */
 const signed = (delta: number, format: (n: number) => string) =>
@@ -196,7 +201,8 @@ function FigureChip({
       <span className="font-medium">
         {oneSided ? format((pair.candidate ?? pair.baseline)!) : beforeAfter(pair, format)}
       </span>
-      {delta !== null && delta !== 0 && (
+      {/* A change that reads as nothing ("0ms", "$0") isn't worth a sign. */}
+      {delta !== null && format(Math.abs(delta)) !== format(0) && (
         <span className={moveClass(evaluator ? null : metricDirection(metric, pair))}>
           {signed(delta, format)}
         </span>
