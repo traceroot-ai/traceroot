@@ -8,7 +8,7 @@ answer → result mapping and the JWKS-backed JWT decode. They sit below both
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import jwt
@@ -16,6 +16,9 @@ from fastapi import HTTPException, status
 
 from rest.routers.public.jwks_cache import JwksCache, JwksUnavailableError
 from shared.config import settings
+
+if TYPE_CHECKING:
+    from rest.routers.public.key_scope import ApiKeyScope
 
 logger = logging.getLogger(__name__)
 
@@ -25,25 +28,6 @@ logger = logging.getLogger(__name__)
 # pyjwt rejects every token with ImmatureSignatureError. One value for every JWT
 # class; it extends a token's effective life by at most this much.
 CLOCK_SKEW_LEEWAY_SECONDS = 60
-
-# What an access key is allowed to do. Three ordered levels rather than a
-# permission matrix, and the vocabulary is the control plane's: these are the
-# strings stored in ``access_keys.scope`` and reported by ``validate-api-key``, so
-# the two sides cannot drift (frontend/ui/src/lib/public-auth.ts).
-#
-# ``read`` is a key that can read project data but not write it — for exports,
-# BI tools, scripts and CI that only need to look: no telemetry, no labels, no
-# dataset or evaluation writes. ``ingest`` is the
-# credential an instrumented application carries. It travels to wherever that
-# application runs — into CI, containers and images — so it may send telemetry
-# and read, and nothing else. ``admin`` is everything the project allows,
-# including managing the project's keys.
-#
-# Each level includes the one below it (``read < ingest < admin``); compare them
-# with :data:`API_KEY_SCOPE_ORDER`, never by equality.
-ApiKeyScope = Literal["read", "ingest", "admin"]
-
-API_KEY_SCOPE_ORDER: dict[str, int] = {"read": 0, "ingest": 1, "admin": 2}
 
 
 @dataclass
@@ -90,7 +74,7 @@ class AuthResult:
     # credential has no key scope — its authority is its project role — so this
     # stays None rather than being fabricated as the narrow scope, which a scope
     # check would otherwise read as grounds to refuse a signed-in member.
-    scope: ApiKeyScope | None = None
+    scope: "ApiKeyScope | None" = None
     kind: Literal["api_key", "user", "oauth"] = "api_key"
     user_id: str | None = None
     # Reserved for the Epic B guardrails layer (role-based authorization); no

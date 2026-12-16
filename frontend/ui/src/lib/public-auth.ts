@@ -3,7 +3,7 @@ import { prisma } from "@traceroot/core";
 import { hashApiKey } from "@/lib/api-keys";
 import { verifyInternalSecret } from "@/lib/internal-secret";
 import { isCloud } from "@/lib/server/cloud";
-import { parseScope, type ApiKeyScope } from "@/lib/api-key-scope";
+import { parseScope, SCOPE_ORDER, scopeCovers, type ApiKeyScope } from "@/lib/api-key-scope";
 
 /**
  * Bearer-API-key authentication for the public API surface.
@@ -21,13 +21,6 @@ import { parseScope, type ApiKeyScope } from "@/lib/api-key-scope";
  */
 
 export { parseScope, type ApiKeyScope };
-
-const SCOPE_ORDER: Record<ApiKeyScope, number> = { read: 0, ingest: 1, admin: 2 };
-
-/** Whether a key of scope `held` may do what `required` allows. Compares by order. */
-function scopeCovers(held: ApiKeyScope, required: ApiKeyScope): boolean {
-  return SCOPE_ORDER[held] >= SCOPE_ORDER[required];
-}
 
 /**
  * The text for every refusal of a `read` key (a write or an admin route), shared
@@ -201,7 +194,7 @@ export async function resolveApiKeyProject(
 
   const floor = methodFloor(request);
   const required =
-    options.require !== undefined && !scopeCovers(floor, options.require) ? options.require : floor;
+    options.require && SCOPE_ORDER[options.require] > SCOPE_ORDER[floor] ? options.require : floor;
   if (!scopeCovers(scope, required)) {
     // One reason for every refusal of a read key, as in the Python service: the
     // ingestion message would be false for it, even on an admin read.

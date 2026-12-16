@@ -27,5 +27,12 @@ export type ApiKeyScope = "read" | "ingest" | "admin";
  * does not declare it understands the scope, for the same reason.
  */
 export function parseScope(value: unknown): ApiKeyScope {
-  return value === "read" ? "read" : value === "admin" ? "admin" : "ingest";
+  return value === "read" || value === "admin" ? value : "ingest";
+}
+
+export const SCOPE_ORDER: Record<ApiKeyScope, number> = { read: 0, ingest: 1, admin: 2 };
+
+/** Whether a key of scope `held` may do what `required` allows. Compares by order. */
+export function scopeCovers(held: ApiKeyScope, required: ApiKeyScope): boolean {
+  return SCOPE_ORDER[held] >= SCOPE_ORDER[required];
 }

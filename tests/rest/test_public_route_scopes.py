@@ -28,7 +28,7 @@ The levels, and where each comes from:
 * ``ingest`` — every other key-reachable route: trace ingestion, labels, and the
   evaluation SDK's dataset and run reporting writes. A ``read`` key is refused
   (403, read-only message). Nothing opts a route into this: both key-accepting
-  stamp functions derive it from the method (``deps.enforce_key_scope``), so a
+  stamp functions derive it from the method (``key_scope.enforce_key_scope``), so a
   write added later is refused to a ``read`` key without anyone remembering to.
   The evaluation writes stop at ``ingest`` rather than ``admin`` deliberately:
   the SDK performs them with the very key it sends telemetry with, so requiring
@@ -49,11 +49,8 @@ from starlette.requests import Request
 
 from rest.main import app
 from rest.openapi_public import _TOOL_CURATION
-from rest.routers.public.deps import (
-    READ_ONLY_SCOPE_DETAIL,
-    AuthResult,
-    enforce_key_scope,
-)
+from rest.routers.public.deps import AuthResult
+from rest.routers.public.key_scope import READ_ONLY_SCOPE_DETAIL, enforce_key_scope
 
 PUBLIC_PREFIX = "/api/v1/public"
 
