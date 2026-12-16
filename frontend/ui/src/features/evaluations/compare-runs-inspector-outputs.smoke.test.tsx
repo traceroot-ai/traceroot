@@ -111,6 +111,9 @@ const BUNDLES: RunBundle[] = [
       fixtureResult("run-1", "same", "Same?", [], { candidateOutput: '{"a":1,"b":2}' }),
       fixtureResult("run-1", "partial", "Partial?", [], { candidateOutput: "full answer" }),
       fixtureResult("run-1", "long", "Long?", [], { candidateOutput: longOutput("before") }),
+      fixtureResult("run-1", "order", '{"order_id":1234567890123456789}', [], {
+        expectedOutput: "20.0",
+      }),
     ],
   },
   {
@@ -144,6 +147,9 @@ const BUNDLES: RunBundle[] = [
       fixtureResult("run-2", "price", "Price?", [], { candidateOutput: JSON.stringify("1.5") }),
       fixtureResult("run-2", "same", "Same?", [], { candidateOutput: '{"b":2,"a":1}' }),
       fixtureResult("run-2", "long", "Long?", [], { candidateOutput: longOutput("after") }),
+      fixtureResult("run-2", "order", '{"order_id":1234567890123456800}', [], {
+        expectedOutput: "20",
+      }),
       // The task failed after writing part of its output.
       fixtureResult("run-2", "partial", "Partial?", [], {
         status: "errored",
@@ -204,6 +210,17 @@ describe("Comparison case — the case's outputs", () => {
     expect(input.textContent).toContain('"question": "How do I reset SSO?"');
     const expected = within(inspector()).getByRole("region", { name: "Expected" });
     expect(within(expected).getByText("Settings → SSO → Reset")).toBeTruthy();
+  });
+
+  it("shows each run's input when their long ids differ, and one number once", () => {
+    open("order");
+    const input = within(inspector()).getByRole("region", { name: "Input" });
+    expect(input.textContent).toContain("1234567890123456789");
+    expect(input.textContent).toContain("1234567890123456800");
+    // 20.0 from one run and 20 from the other are one expected output.
+    const expected = within(inspector()).getByRole("region", { name: "Expected" });
+    expect(within(expected).queryByText(/Baseline/)).toBeNull();
+    expect(within(expected).getByText("20.0")).toBeTruthy();
   });
 
   it("collapses a section", () => {
