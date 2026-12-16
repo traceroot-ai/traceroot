@@ -361,6 +361,12 @@ def test_a_value_the_declared_type_cannot_hold_is_a_client_error(http, label, sq
 #: Mistakes in the caller's own aggregates or calls. Each one fails while
 #: ClickHouse analyses the query, before any row is read, so the result does not
 #: depend on what the fixture inserted. Run live because the code is the contract.
+MISPLACED_AGGREGATE = (
+    "Query uses an aggregate function where one is not allowed, such as in WHERE "
+    "or inside another aggregate. An alias with the same name as a column does this "
+    "too, because later uses of that name refer to the aggregate."
+)
+
 CALLER_MISTAKES = [
     (
         "a column neither aggregated nor grouped",
@@ -375,14 +381,17 @@ CALLER_MISTAKES = [
     (
         "an aggregate inside an aggregate",
         "SELECT sum(count()) FROM spans",
-        "Query uses an aggregate function where one is not allowed, such as in WHERE "
-        "or inside another aggregate.",
+        MISPLACED_AGGREGATE,
     ),
     (
         "an aggregate in WHERE",
         "SELECT count() FROM spans WHERE count() > 1",
-        "Query uses an aggregate function where one is not allowed, such as in WHERE "
-        "or inside another aggregate.",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "an alias that shadows the column it aggregates",
+        "SELECT sum(cost) AS cost, sum(cost) FROM spans",
+        MISPLACED_AGGREGATE,
     ),
     (
         "a call with too many arguments",
