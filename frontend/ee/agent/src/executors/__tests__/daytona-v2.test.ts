@@ -615,7 +615,7 @@ fi
       expect(executor.isReady()).toBe(true);
     });
 
-    it.each(["timed_out", "exited", "signaled", "unknown"])(
+    it.each(["timed_out", "exited", "signaled"])(
       "preserves the sandbox if logs fail after server-confirmed completion: %s",
       async (reason) => {
         const executor = new DaytonaV2Executor();
@@ -632,6 +632,25 @@ fi
         expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
         expect(mockV2.delete).not.toHaveBeenCalled();
         expect(executor.isReady()).toBe(true);
+      },
+    );
+
+    it.each([undefined, "future_reason"])(
+      "quarantines an unrecognized completion if output and cleanup fail: %s",
+      async (rawReason) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait: vi.fn().mockResolvedValue({ reason: "unknown", rawReason }),
+          logs: vi.fn().mockRejectedValue(new Error("logs unavailable")),
+        });
+        mockSandbox.process.killAll.mockRejectedValue(new Error("kill refused"));
+        await expect(
+          executor.exec("work", { signal: new AbortController().signal }),
+        ).rejects.toThrow(/cleanup was not confirmed/);
+        expect(mockSandbox.process.killAll).toHaveBeenCalledTimes(1);
+        expect(mockV2.delete).toHaveBeenCalledTimes(1);
+        expect(executor.isReady()).toBe(false);
       },
     );
 

@@ -334,8 +334,11 @@ export class DaytonaV2Executor implements Executor {
       });
       // rawReason is the server's own verdict: its deadline already killed the
       // process. Without it only our wait ran out and the process may be alive.
-      terminated = result.reason !== "timed_out" || result.rawReason !== undefined;
-      if (!terminated) {
+      const waitExpired = result.reason === "timed_out" && result.rawReason === undefined;
+      // The SDK also decodes missing or unfamiliar reasons as "unknown".
+      // Those responses do not establish that a process stopped.
+      terminated = result.reason !== "unknown" && !waitExpired;
+      if (waitExpired) {
         await stop();
         terminated = true;
       }
