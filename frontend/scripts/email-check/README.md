@@ -18,9 +18,14 @@ node scripts/email-check/visual.mjs "$out"
 echo "$out"
 ```
 
-- Read `manifest.json` for subjects, transports, header modes and PNG hashes. Omitting `--variants` captures the 23 primary cases. CI includes First look, long digests, invitations with fallback and custom branding, and follow-ups with open signals.
+- Read `manifest.json` for subjects, expected body text, transports, header modes and PNG hashes. Omitting `--variants` captures the 23 primary cases. CI includes First look, long digests, invitations with fallback and custom branding, and follow-ups with open signals.
 - Inspect `raw/*.eml` for Nodemailer MIME or `raw/*.json` for the Resend request body. These preserve the serialized HTML, plain text, inline attachments and product footers. The top-level HTML files are offline browser previews with images resolved from those attachments or the repository.
 - Compare `shots/first-look-390-light-original-images.png` and `shots/first-look-390-dark-quote-images.png`. In `visual.json`, filter by sample ID and inspect `problems`, overflow and contrast ratios. The 48 states per sample combine three widths, two themes, original or stripped head, loaded or blocked images, and default or forced system fonts. Dark mode and quoting are simulations. Received Gmail messages require separate inbox checks.
+
+To check a newsletter built with the newsletter preflight's `--inline` option, run
+`node scripts/email-check/visual.mjs --newsletter /path/to/inline.html "$(mktemp -d)"`.
+Check the 320 and 390 px blocked-image screenshots for clipped footer labels. Repeat
+with the inlined Resend export after import.
 
 To reproduce the old quote overflow, label and footer failures, run the same fixtures on the trusted pre-change revision. The script extracts the revision into a temporary directory and reuses installed dependencies. Baseline mode expects those regressions.
 

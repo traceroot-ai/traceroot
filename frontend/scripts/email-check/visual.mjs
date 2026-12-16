@@ -65,13 +65,15 @@ function measure() {
     if (rect.left < -1 || rect.right > innerWidth + 1) problems.add("off-screen " + el.tagName);
     if (el.clientWidth && el.scrollWidth > el.clientWidth + 1)
       problems.add("clipped " + el.tagName);
-    const text =
-      el.tagName === "IMG" && !el.hasAttribute("src")
-        ? el.alt.trim()
-        : [...el.childNodes]
-            .filter((n) => n.nodeType === Node.TEXT_NODE)
-            .map((n) => n.textContent.trim())
-            .join("");
+    const fallback = el.tagName === "IMG" && !el.hasAttribute("src");
+    if (fallback && el.alt.trim() && el.scrollHeight > el.clientHeight + 1)
+      problems.add("clipped image label: " + el.alt.trim());
+    const text = fallback
+      ? el.alt.trim()
+      : [...el.childNodes]
+          .filter((n) => n.nodeType === Node.TEXT_NODE)
+          .map((n) => n.textContent.trim())
+          .join("");
     if (!text) continue;
     let parent = el;
     while (parent && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)")
@@ -123,7 +125,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 try {
   const page = await browser.newPage({ serviceWorkers: "block", offline: true });
   await page.route("**/*", (route) => route.abort());
-  for (const { id, mode } of manifest) {
+  for (const { id, mode, fact } of manifest) {
     const source = fs.readFileSync(newsletter ?? path.join(out, id + ".html"), "utf8");
     const originalLinks = (source.match(/<a\s[^>]*href=/gi) ?? []).length;
     for (const theme of ["light", "dark"]) {
@@ -138,6 +140,11 @@ try {
           `$&<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`,
         );
         await page.setContent(doc);
+        if (!newsletter) {
+          // Check rendered text so an attribute or comment cannot satisfy the fixture.
+          const body = await page.locator("body").innerText();
+          assert.ok(fact && body.includes(fact), id + " missing HTML text: " + fact);
+        }
         await page.evaluate(async () => {
           await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
         });
@@ -169,7 +176,9 @@ try {
               )
                 result.problems.push("header size");
               const row = { id, width, theme, quote, blocked, systemFont, ...result };
-              if (!systemFont && (!blocked || (width === 390 && quote))) {
+              const captureFallback =
+                quote && (width === 390 || (mode === "newsletter" && width === 320));
+              if (!systemFont && (!blocked || captureFallback)) {
                 row.shot =
                   [
                     id,

@@ -128,6 +128,7 @@ type Mode = "stock" | "custom" | "fallback";
 const manifest: {
   id: string;
   subject: string;
+  fact: string;
   transport: "smtp" | "resend";
   mode: Mode;
   headerHash?: string;
@@ -260,10 +261,7 @@ async function capture(
     }
   }
   assert(subject && text && html);
-  assert(
-    text.includes(fact) && html.replace(/<[^>]*>/g, "").includes(fact),
-    id + " missing " + fact,
-  );
+  assert(text.includes(fact), id + " missing plain text: " + fact);
   if (!baseline) {
     assert.doesNotMatch(html, /header:start|header:end/);
     assert.doesNotMatch(html, /<meta[^>]+(?:supported-)?color-schemes?[^>]+light only/i);
@@ -300,6 +298,7 @@ async function capture(
   manifest.push({
     id,
     subject,
+    fact,
     transport,
     mode,
     headerHash: png && createHash("sha256").update(png).digest("hex"),
