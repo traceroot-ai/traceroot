@@ -81,6 +81,7 @@ Run your code and confirm the trace arrives:
 | Span type | Created for | What it records |
 |---|---|---|
 | Tool | Each `ClientSession.call_tool`, and each `Client.call_tool` on mcp 2.x, in the agent | Tool name (`gen_ai.tool.name`), arguments as input, the tool's full result as output, and an error status when the result is an error |
+| Span | The same call when an agent framework already records a tool span for it (for example pydantic-ai), and each round that only asks for more input | The same tool name, input and output, recorded as a plain span so the call is counted once |
 | Tool | Each tool the MCP server runs (mcp 2.x, server traced) | Recorded by the `mcp` SDK: tool name and an error status when the tool fails |
 | Span | Each MCP request on mcp 2.x, in both processes (`MCP send tools/call get_forecast` in the agent, `tools/list` in the server) | Recorded by the `mcp` SDK: MCP method (`mcp.method.name`) and request ID |
 
@@ -91,6 +92,7 @@ Every span also records its start and end time, so the latency of each step show
 ## Limitations
 
 - Python only. The TypeScript SDK has no MCP integration yet.
+- Servers join the caller's trace with mcp 1.24 or later. On older mcp 1.x releases traceroot logs `older than 1.24.0` and records the tool calls only.
 - With mcp 1.x, `traceroot.initialize()` must run before `mcp` is imported, in the agent and the server, for the server's spans to join the agent's trace. If it runs later, traceroot logs `mcp was imported before traceroot.initialize()`; tool spans are still recorded.
 - With mcp 2.x, each session adds a one-span `notifications/initialized` trace on the server side, because the `mcp` SDK sends notifications without trace context.
 
