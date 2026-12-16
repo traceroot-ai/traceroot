@@ -95,21 +95,64 @@ def extract_numbers(text: str) -> list[float]:
     return [float(m) for m in re.findall(r"-?\d+(?:\.\d+)?", cleaned)]
 
 
+def segment_entities(segment: str, retrieved: dict[str, dict[str, Any]]) -> list[str]:
+    """Identify which retrieved companies or tickers are referenced in a text segment."""
+    seg_lower = segment.lower()
+    matched: list[str] = []
+    for company, record in retrieved.items():
+        ticker = str(record.get("ticker", "")).lower()
+        company_hit = bool(re.search(rf"\b{re.escape(company.lower())}\b", seg_lower))
+        ticker_hit = bool(ticker and re.search(rf"\b{re.escape(ticker)}\b", seg_lower))
+        if company_hit or ticker_hit:
+            matched.append(company)
+    return matched
+
+
 def verify_numbers_against_records(
     draft: str,
     retrieved: dict[str, dict[str, Any]],
     tol: float = 1e-3,
 ) -> tuple[bool, list[float]]:
-    """Verify that every number reported in `draft` appears in `retrieved` source data."""
-    allowed: list[float] = []
-    for record in retrieved.values():
-        for val in record.values():
-            if isinstance(val, (int, float)):
-                allowed.append(float(val))
-
+    """Verify that every number reported in `draft` matches its attributed company's record."""
     reported = extract_numbers(draft)
-    ungrounded = [num for num in reported if not any(abs(num - src) <= tol for src in allowed)]
-    return (len(ungrounded) == 0 and len(reported) > 0), ungrounded
+    if not reported or not retrieved:
+        return False, reported
+
+    allowed_by_company: dict[str, list[float]] = {
+        company: [
+            float(val)
+            for val in record.values()
+            if isinstance(val, (int, float)) and not isinstance(val, bool)
+        ]
+        for company, record in retrieved.items()
+    }
+
+    segments = [
+        s.strip()
+        for s in re.split(r"[.!?\n;]+|\b(?:while|whereas|vs\.?|versus|compared to)\b", draft)
+        if s.strip()
+    ]
+    ungrounded: list[float] = []
+
+    for segment in segments:
+        seg_nums = extract_numbers(segment)
+        if not seg_nums:
+            continue
+
+        entities = segment_entities(segment, retrieved)
+        if not entities and len(retrieved) == 1:
+            entities = list(retrieved.keys())
+
+        if len(entities) != 1:
+            ungrounded.extend(seg_nums)
+            continue
+
+        allowed = allowed_by_company.get(entities[0], [])
+        for num in seg_nums:
+            if not any(abs(num - src) <= tol for src in allowed):
+                ungrounded.append(num)
+
+    return len(ungrounded) == 0, ungrounded
 
 
 class GroundedState(TypedDict):
