@@ -193,16 +193,19 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(save.hasAttribute("disabled")).toBe(false);
   });
 
-  it("omits an untouched expected answer when updating only the input from an older run", async () => {
-    const fetchMock = stubFetch();
-    mount("update_existing_case");
-    fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Updated question" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  it.each([null, "Reference answer"])(
+    "omits an older run's untouched expected answer (%j) when updating only the input",
+    async (expectedOutput) => {
+      const fetchMock = stubFetch();
+      mount("update_existing_case", () => {}, { ...RESULT, expectedOutput });
+      fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Updated question" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    const { body } = await lastPost(fetchMock);
-    expect(body.input).toBe("Updated question");
-    expect(body).not.toHaveProperty("expected");
-  });
+      const { body } = await lastPost(fetchMock);
+      expect(body.input).toBe("Updated question");
+      expect(body).not.toHaveProperty("expected");
+    },
+  );
 
   it("still submits both displayed fields when duplicating a result", async () => {
     const fetchMock = stubFetch();
