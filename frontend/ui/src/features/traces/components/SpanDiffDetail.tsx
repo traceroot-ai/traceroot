@@ -154,12 +154,16 @@ export function DiffStateChip({ node }: { node: UnionNode }) {
   );
 }
 
+/** A cost a span recorded; a recorded 0 reads "$0", apart from the "—" of an unknown one. */
+const formatRecordedCost = (cost: number) => (cost === 0 ? "$0" : formatCost(cost));
+
 /** "+200ms": the change from baseline to this run, signed. */
 const signed = (delta: number, format: (n: number) => string) =>
   `${delta > 0 ? "+" : "−"}${format(Math.abs(delta))}`;
 
 /** A figure chip: before → after with the change coloured by direction, or the one value a
- *  side-only span has. Nothing when neither side has the figure. */
+ *  side-only span has. Nothing when neither side has the figure. An evaluation's own usage
+ *  (a judge's) follows the output it judged, so its change is never coloured, as in the tree. */
 function FigureChip({
   name,
   label,
@@ -168,6 +172,7 @@ function FigureChip({
   pair,
   format,
   oneSided,
+  evaluator,
 }: {
   name: string;
   label?: string;
@@ -177,6 +182,7 @@ function FigureChip({
   format: (n: number) => string;
   /** The span only one run has: its figure alone. */
   oneSided: boolean;
+  evaluator: boolean;
 }) {
   if (pair.baseline === null && pair.candidate === null) return null;
   const delta =
@@ -191,7 +197,9 @@ function FigureChip({
         {oneSided ? format((pair.candidate ?? pair.baseline)!) : beforeAfter(pair, format)}
       </span>
       {delta !== null && delta !== 0 && (
-        <span className={moveClass(metricDirection(metric, pair))}>{signed(delta, format)}</span>
+        <span className={moveClass(evaluator ? null : metricDirection(metric, pair))}>
+          {signed(delta, format)}
+        </span>
       )}
     </div>
   );
@@ -225,13 +233,17 @@ export function SpanDiffChips({
   // A span only one run has, or the root with no baseline trace: that side's figures alone.
   const oneSided = node ? node.state !== "matched" : !diff.baseline;
   const span = node && unionNodeSpan(node);
+  const evaluator = !!node?.evaluator;
+  // A placeholder for a span that never arrived has no status or model of its own to compare.
+  const both =
+    node?.state === "matched" && !node.baseline.pending && !node.candidate.pending ? node : null;
   const statusChange =
-    node?.state === "matched" && node.baseline.status !== node.candidate.status
-      ? `${node.baseline.status} → ${node.candidate.status}`
+    both && both.baseline.status !== both.candidate.status
+      ? `${both.baseline.status} → ${both.candidate.status}`
       : null;
   const model =
-    node?.state === "matched" && node.baseline.model_name !== node.candidate.model_name
-      ? `${node.baseline.model_name ?? "—"} → ${node.candidate.model_name ?? "—"}`
+    both && both.baseline.model_name !== both.candidate.model_name
+      ? `${both.baseline.model_name ?? "—"} → ${both.candidate.model_name ?? "—"}`
       : span?.model_name;
   const redacted = [sides.baseline, sides.candidate].some((s) => s?.redacted);
 
@@ -246,6 +258,7 @@ export function SpanDiffChips({
           pair={figures.durationMs}
           format={formatDuration}
           oneSided={oneSided}
+          evaluator={evaluator}
         />
       )}
       {statusChange ? (
@@ -288,14 +301,16 @@ export function SpanDiffChips({
             pair={figures.totalTokens}
             format={formatTokens}
             oneSided={oneSided}
+            evaluator={evaluator}
           />
           <FigureChip
             name="cost"
             icon={DOMAIN_ICONS.cost}
             metric="cost"
             pair={figures.cost}
-            format={formatCost}
+            format={formatRecordedCost}
             oneSided={oneSided}
+            evaluator={evaluator}
           />
         </>
       )}
@@ -429,6 +444,7 @@ export function SpanDiffIO({
               ? { projectId, traceId: only.traceId, spanId: only.spanId }
               : null
           }
+          externalMedia={!!diff.node && field !== "metadata"}
         />
       ))}
     </>
