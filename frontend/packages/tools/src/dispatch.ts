@@ -28,8 +28,9 @@ export interface DispatchOptions {
  * Call a registry entry through the given client: fill the path template from
  * args, route the entry's body params into the JSON request body (values kept
  * as-is; the client serializes the whole body once), route the remaining
- * schema params to the query string (scalars stringified, objects and arrays
- * JSON-serialized, null and undefined dropped), ignore unknown args.
+ * schema params to the query string (scalars stringified, arrays of scalars as
+ * repeated keys, other objects JSON-serialized, null and undefined dropped),
+ * ignore unknown args.
  *
  * A DELETE entry declares no body params, so its args (the path id and
  * tenancy) take the query route exactly as a GET's do.
@@ -55,7 +56,6 @@ export async function dispatch(
       continue;
     }
     if (Array.isArray(value) && value.every((item) => typeof item !== "object")) {
-      // An array of scalars goes out as a repeated key (trace_id=a&trace_id=b).
       query[name] = value.map(String);
     } else {
       query[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
