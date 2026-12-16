@@ -474,7 +474,9 @@ class RecordingClient:
     def __init__(self) -> None:
         self.calls: list[Any] = []
 
-    def query(self, query, parameters=None, settings=None):  # pragma: no cover - must not run
+    def query(
+        self, query, parameters=None, settings=None, *, query_id=None
+    ):  # pragma: no cover - must not run
         self.calls.append(parameters)
         raise AssertionError("the database must not be reached")
 

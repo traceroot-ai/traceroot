@@ -72,9 +72,16 @@ class SpyClient:
         self.inner = inner
         self.calls: list[str] = []
 
-    def query(self, sql: str, parameters: dict | None = None, settings: dict | None = None):
+    def query(
+        self,
+        sql: str,
+        parameters: dict | None = None,
+        settings: dict | None = None,
+        *,
+        query_id: str | None = None,
+    ):
         self.calls.append(sql)
-        return self.inner.query(sql, parameters=parameters, settings=settings)
+        return self.inner.query(sql, parameters=parameters, settings=settings, query_id=query_id)
 
 
 @pytest.fixture()

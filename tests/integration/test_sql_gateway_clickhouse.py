@@ -753,7 +753,7 @@ def test_describing_an_empty_result_needs_no_privilege_the_gateway_lacks(gateway
     wrapped = f"SELECT * FROM (\n{scoped}\n) LIMIT 101"
     # The service's own helper, so a change to the statement it sends is a change
     # to what this asserts the account may run.
-    described = _described_columns(gateway.ro, wrapped, binds)
+    described = _described_columns(gateway.ro, wrapped, binds, EMPTY_PROJECT)
     assert [(c.name, c.type) for c in described] == [("span_id", "String"), ("name", "String")]
 
 
