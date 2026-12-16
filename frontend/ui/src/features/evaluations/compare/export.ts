@@ -88,10 +88,17 @@ export interface ExportPair {
   baselineRunId: string;
   candidateRunId: string;
   candidateLabel: string;
+  /** Each scorer as this pair compared it. Its type and direction can differ from
+   *  `meta.scorers`, which reads every run's, where two runs declare a scorer differently. */
   scorers: (PairedMeans & {
     name: string;
+    valueType: ScorerValueType;
+    direction: ScorerDirection;
     /** Labels, and scorers with no direction, count changes instead of averaging. */
     transitions?: { changed: number; unchanged: number };
+    /** The kinds of value the pair recorded for the scorer, when more than one: numbers and
+     *  labels have no mean or count of changes in common, so it has neither. */
+    mixedValueTypes?: ScorerValueType[];
   })[];
   latencyMs: PairedMeans;
   cost: PairedMeans;
@@ -230,8 +237,11 @@ export function buildComparisonExport(
     candidateLabel: labelOf(candidateRunId),
     scorers: comparison.scorers.map((s) => ({
       name: s.name,
+      valueType: s.valueType,
+      direction: s.direction,
       ...pairMeans(s.pairedCount, s.baselineMean, s.candidateMean, s.delta),
       ...(s.transitions ? { transitions: s.transitions } : {}),
+      ...(s.mixedValueTypes ? { mixedValueTypes: s.mixedValueTypes } : {}),
     })),
     latencyMs: pairMeans(
       comparison.duration.pairedCount,
