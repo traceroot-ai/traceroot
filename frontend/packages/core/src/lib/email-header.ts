@@ -251,8 +251,7 @@ ${renderEmailHeaderRow(header, logo)}
 }
 
 /**
- * Button colours: teal (EMAIL_COLORS.accent) with the warm-white label marketing
- * chose on 30 November 2026, knowing it is 2.4:1. Written out, not read from
- * email-card.ts, which imports this module.
+ * Use the ink and accent values directly to avoid reading EMAIL_COLORS
+ * while email-card.ts is importing this module.
  */
-export const EMAIL_BUTTON = { background: "#14B8B0", label: "#FFFBF5" } as const;
+export const EMAIL_BUTTON = { background: "#14B8B0", label: "#0B1015" } as const;

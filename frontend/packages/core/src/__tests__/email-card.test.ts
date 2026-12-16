@@ -118,10 +118,9 @@ describe("renderEmailCard", () => {
       expect(html).toContain("/images/email_header_wordmark_white.png");
       expect(html).toContain("/images/email_header_art_teal.png");
     }
-    // The teal button with the warm-white label; its border, in its own color,
-    // turns into an outline on a dark card.
+    // The teal border becomes an outline on a dark card.
     expect(html).toMatch(/background-color: #14B8B0; border: 1px solid #14B8B0;/);
-    expect(html).toContain("color: #FFFBF5;");
+    expect(html).toMatch(/<a [^>]*style="[^"]* color: #0B1015;[^"]*">\s*Do the thing/);
   });
 
   describe("with the logo setting", () => {
