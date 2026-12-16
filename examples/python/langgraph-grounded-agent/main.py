@@ -41,12 +41,14 @@ def grounding_verified(ctx) -> float:
     threshold=1.0,
 )
 def expected_facts_present(ctx) -> float:
-    """Fraction of expected source numbers included in the final answer."""
+    """Fraction of expected source numbers included in the final answer (tolerance-matched)."""
+    from agent import extract_numbers
+
     expected_nums = ctx.expected.get("numbers", [])
-    answer = str(ctx.output.get("answer", "")).replace(",", "")
+    reported_nums = extract_numbers(str(ctx.output.get("answer", "")))
     if not expected_nums:
         return 1.0
-    hits = sum(str(num) in answer for num in expected_nums)
+    hits = sum(any(abs(rep - float(exp)) < 1e-3 for rep in reported_nums) for exp in expected_nums)
     return hits / len(expected_nums)
 
 

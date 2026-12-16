@@ -1,12 +1,14 @@
 # LangGraph Grounded Retrieval & Verification Agent
 
-Retrieval-and-verification agent built with [LangGraph](https://github.io) and instrumented with [traceroot](https://traceroot.ai).
+Retrieval-and-verification agent built with [LangGraph](https://langchain-ai.github.io/langgraph/) and instrumented with [traceroot](https://traceroot.ai).
 
 Demonstrates tracing and offline evaluation for a self-correcting grounding loop:
 
 ```text
 Retrieve -> Draft -> Verify (retry Draft if any numeric claim is ungrounded)
 ```
+
+> **Note:** Any numeric token in the model response that does not appear in the retrieved records (including calendar years like `2025`) triggers a regeneration pass with feedback. If `max_retries` is exhausted, the latest draft is returned with `verified=False`.
 
 ## Setup
 
