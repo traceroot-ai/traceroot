@@ -95,6 +95,26 @@ describe("normalized values, diffed", () => {
       { type: "add", text: "quoted" },
     ]);
   });
+
+  it("keeps numbers apart that differ only past what a double holds", () => {
+    const [a, b] = ["1234567890123456789", "1234567890123456790"];
+    expect(diffValues(a, b)).toEqual([
+      { type: "remove", text: a },
+      { type: "add", text: b },
+    ]);
+    expect(diffValues(`{"order_id":${a},"n":1}`, `{"n":1,"order_id":${b}}`)).toEqual([
+      { type: "context", text: "{" },
+      { type: "context", text: '  "n": 1,' },
+      { type: "remove", text: `  "order_id": ${a}` },
+      { type: "add", text: `  "order_id": ${b}` },
+      { type: "context", text: "}" },
+    ]);
+    // An SDK sends the string "1.50" as 1.50, with nothing to tell it from the number.
+    expect(diffValues("1.50", "1.5")).toEqual([
+      { type: "remove", text: "1.50" },
+      { type: "add", text: "1.5" },
+    ]);
+  });
 });
 
 describe("normalizeForDiff", () => {
@@ -119,6 +139,27 @@ describe("normalizeForDiff", () => {
     expect(normalizeForDiff(JSON.stringify("1.50"))).toBe("1.50");
     expect(normalizeForDiff("42")).toBe("42");
     expect(normalizeForDiff("null")).toBe("null");
+  });
+
+  it("writes a long number in an object or array with every digit", () => {
+    expect(normalizeForDiff("[1234567890123456789,-0.12345678901234567890,1e999]")).toBe(
+      "[\n  1234567890123456789,\n  -0.12345678901234567890,\n  1e999\n]",
+    );
+    // A double-encoded copy reads the same, and numbers a double holds are written as before.
+    const raw = '{"id":1234567890123456789,"price":1.50}';
+    expect(normalizeForDiff(JSON.stringify(raw))).toBe(normalizeForDiff(raw));
+    expect(normalizeForDiff(raw)).toBe('{\n  "id": 1234567890123456789,\n  "price": 1.5\n}');
+    // Digits inside a string, escaped quotes included, are text.
+    const text = '{"note":"say \\"1234567890123456789\\" twice"}';
+    expect(normalizeForDiff(text)).toBe('{\n  "note": "say \\"1234567890123456789\\" twice"\n}');
+  });
+
+  it("normalizes a megabyte of escapes and long numbers without overflowing the stack", () => {
+    const stored = JSON.stringify({ text: '"'.repeat(500_000), id: 0 }).replace(
+      '"id":0',
+      '"id":1234567890123456789',
+    );
+    expect(normalizeForDiff(stored)).toContain('"id": 1234567890123456789');
   });
 
   it("lists integer-like keys first, in numeric order, whatever order they were stored in", () => {
