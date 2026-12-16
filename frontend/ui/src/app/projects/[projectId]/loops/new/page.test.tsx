@@ -4,11 +4,13 @@ import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
+  search: new URLSearchParams(),
   mutate: vi.fn(),
   error: null as Error | null,
 }));
 
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => mocks.search,
   useParams: () => ({ projectId: "proj-1" }),
   useRouter: () => ({ push: mocks.push }),
 }));
@@ -42,6 +44,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   mocks.error = null;
+  mocks.search.delete("from");
 });
 
 describe("New Loop page", () => {
@@ -52,8 +55,18 @@ describe("New Loop page", () => {
       { name: "L" },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
-    mocks.mutate.mock.calls[0][1].onSuccess();
+    mocks.mutate.mock.calls[0][1].onSuccess({ loop: { id: "created" } });
     expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/loops?page=2");
+  });
+
+  it("opens the created Loop from Home without starting a run", () => {
+    mocks.search.set("from", "next-steps");
+    render(<NewLoopPage />);
+    expect(screen.getByText(/Saving schedules future runs/)).toBeTruthy();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("submit"));
+    mocks.mutate.mock.calls[0][1].onSuccess({ loop: { id: "created" } });
+    expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/loops/created");
   });
 
   it("goes back to the list on cancel and passes the failure to the form", () => {
