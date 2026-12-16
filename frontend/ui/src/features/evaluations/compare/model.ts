@@ -38,6 +38,7 @@ import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow, RunDetail } from "../types";
 import { isCompared, scoreRowsOf, scorerCellState, type CellFailure } from "./cell-state";
 import { inferMetricFormat, type MetricFormat } from "./metric-format";
+import { cutAtLimit } from "./coverage";
 import { oldestFirst } from "./run-order";
 
 export type AlignmentMode = "case_id" | "canonical_input";
@@ -413,8 +414,9 @@ export function compareCase(
   return pairs.get(candidateRunId)?.byCase.get(key) ?? null;
 }
 
-/** Why a case either run of a pair has is not in a scorer's paired count. */
-export type ExclusionReason = CellFailure | "version_mismatch" | "type_mismatch";
+/** Why a case either run of a pair has is not in a scorer's paired count. `not_loaded` is a
+ *  missing result of a run the page's result limit cut off, which may still have it. */
+export type ExclusionReason = CellFailure | "not_loaded" | "version_mismatch" | "type_mismatch";
 
 export interface Exclusion {
   reason: ExclusionReason;
@@ -426,6 +428,7 @@ export interface Exclusion {
 
 const EXCLUSION_ORDER: readonly ExclusionReason[] = [
   "no_result",
+  "not_loaded",
   "task_error",
   "scorer_error",
   "not_scored",
@@ -475,6 +478,21 @@ export function exclusionOf(
     : { reason: c, runId: candidateRunId };
 }
 
+/** The reason, told apart when the result is missing from a run the result limit cut off.
+ *  With none from either run of `pair`, a run that wasn't cut surely has none, so it is the
+ *  one named. */
+export function orNotLoaded<T extends Pick<Exclusion, "reason" | "runId">>(
+  why: T | null,
+  runs: readonly RunBundle[],
+  pair: readonly [string, string],
+): T | null {
+  if (why?.reason !== "no_result") return why;
+  const missing = why.runId === null ? pair : [why.runId];
+  const whole = missing.filter((id) => !runs.some((b) => b.run.id === id && cutAtLimit(b)));
+  if (whole.length === missing.length) return why;
+  return whole.length > 0 ? { ...why, runId: whole[0] } : { ...why, reason: "not_loaded" };
+}
+
 /** Per scorer, the pair's cases left out of its paired count, counted by reason and run
  *  (baseline first, then candidate, then both). */
 export function pairExclusions(
@@ -491,7 +509,11 @@ export function pairExclusions(
     const cand = row?.byRun.get(candidateRunId);
     for (const [name, tally] of tallies) {
       const cell = rc.scorerCells.find((c) => c.scorerName === name);
-      const why = exclusionOf(cell, name, base, cand, baselineRunId, candidateRunId);
+      const why = orNotLoaded(
+        exclusionOf(cell, name, base, cand, baselineRunId, candidateRunId),
+        model.runs,
+        [baselineRunId, candidateRunId],
+      );
       if (!why) continue;
       const id = `${why.reason}:${why.runId}`;
       const entry = tally.get(id) ?? { ...why, count: 0 };

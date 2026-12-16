@@ -12,6 +12,7 @@ import { normalizeForDiff } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
 import { ReconstructedTraceTag } from "../../components/reconstructed-trace-tag";
 import { TryTraceAgain } from "../../components/try-trace-again";
+import { cutAtLimit, missingResultText } from "../coverage";
 import type { CaseRow, CompareModel } from "../model";
 import { CaseDetail } from "./case-detail";
 import { useCaseTrace, type CaseTrace } from "./case-traces";
@@ -48,14 +49,19 @@ const traceLoading = (
   trace: { data?: unknown; isError: boolean },
 ) => !!traceId && !trace.data && !trace.isError;
 
+/** "#2 has no result for this case", or none loaded for a run the result limit cut off. */
+const noResultFor = (tag: string, cut: boolean) =>
+  `${tag} has no result${cut ? " loaded" : ""} for this case`;
+
 /** The baseline's trace for the panel's diff mode, or why there is none to compare with. */
 function diffTraceOf(
   side: CaseTrace,
   tag: string,
+  cut: boolean,
 ): Pick<TraceDiffBaseline, "trace" | "reconstructed" | "unavailable"> {
   switch (side.kind) {
     case "no_result":
-      return { trace: null, unavailable: `${tag} has no result for this case` };
+      return { trace: null, unavailable: noResultFor(tag, cut) };
     case "missing":
       return { trace: null, unavailable: `${tag}'s trace has expired or isn't ingested yet` };
     case "reconstructed":
@@ -109,9 +115,11 @@ export function CaseInspector({
   const next = index >= 0 && index < rows.length - 1 ? rows[index + 1] : null;
 
   const [baselineId, candidateId] = pair;
-  const runOf = (runId: string) => model.runs.find((b) => b.run.id === runId)!.run;
-  const baselineRun = runOf(baselineId);
-  const candidateRun = runOf(candidateId);
+  const bundleOf = (runId: string) => model.runs.find((b) => b.run.id === runId)!;
+  const baselineBundle = bundleOf(baselineId);
+  const candidateBundle = bundleOf(candidateId);
+  const baselineRun = baselineBundle.run;
+  const candidateRun = candidateBundle.run;
   const baselineResult = row.byRun.get(baselineId);
   const candidateResult = row.byRun.get(candidateId);
   // The case as the baseline's dataset names it, else as the run that has it does.
@@ -146,6 +154,7 @@ export function CaseInspector({
       heading: `Baseline · ${baselineTag}`,
       dot: dotFor(baselineId),
       result: baselineResult,
+      missing: missingResultText(baselineBundle),
       trace: baselineFetch.data,
       traceLoading: traceLoading(baselineResult?.traceId, baselineFetch),
     },
@@ -153,6 +162,7 @@ export function CaseInspector({
       heading: `Candidate · ${candidateTag}`,
       dot: dotFor(candidateId),
       result: candidateResult,
+      missing: missingResultText(candidateBundle),
       trace: candidateFetch.data,
       traceLoading: traceLoading(candidateResult?.traceId, candidateFetch),
     },
@@ -207,7 +217,7 @@ export function CaseInspector({
     candidateTrace.kind === "no_result" ? (
       <>
         <p className="px-4 pt-4 text-[12px] text-muted-foreground">
-          {`${candidateTag} has no result for this case.`}
+          {`${noResultFor(candidateTag, cutAtLimit(candidateBundle))}.`}
         </p>
         {caseWithoutTrace}
       </>
@@ -240,7 +250,7 @@ export function CaseInspector({
     candidateTrace.kind === "reported" ? candidateTrace.traceId : (override?.trace_id ?? "");
 
   const diffBaseline: TraceDiffBaseline = {
-    ...diffTraceOf(baselineTrace, baselineTag),
+    ...diffTraceOf(baselineTrace, baselineTag, cutAtLimit(baselineBundle)),
     root: { tags: caseTags, body: caseDetail },
     sides: {
       baseline: { label: "Baseline", tag: baselineTag, dot: dotFor(baselineId) },

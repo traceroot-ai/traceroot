@@ -48,6 +48,11 @@ export function cutAtLimit({ run, results }: RunBundle): boolean {
   );
 }
 
+/** What stands in for a run's result on a case it has none for among the loaded ones: a run
+ *  the limit cut off may still have it. */
+export const missingResultText = (bundle: RunBundle) =>
+  cutAtLimit(bundle) ? "No result loaded for this run" : "No result in this run";
+
 /** One note per run whose results fall short of the cases it declared, each led by the
  *  run's tag and saying why: it has no results, the page stopped at its result limit, or
  *  the run itself reported fewer cases. */

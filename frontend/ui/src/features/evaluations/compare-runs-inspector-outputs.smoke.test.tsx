@@ -18,6 +18,7 @@ import {
   fixtureScore,
   scorerManifest,
 } from "./compare/__tests__/paired-fixture";
+import { NO_ANALYSIS } from "./compare/filters";
 import type { RunBundle } from "./compare/model";
 import type { InspectedCase } from "./compare/inspector/use-case-inspector";
 import type { ScoreRow } from "./types";
@@ -421,5 +422,43 @@ describe("Comparison case — scores on a regression", () => {
     cleanup();
     openPaired("case-3");
     expect(scoreRow("route")).toEqual(["route", "billing", "billing", "No change"]);
+  });
+});
+
+describe("Comparison case — a case past a run's result limit", () => {
+  it("says the run has no result loaded for it, in every place it would show one", () => {
+    const base: RunBundle = {
+      run: { ...BASE, caseCount: 1240, resultsTruncated: true },
+      results: [
+        // One case both runs hold, so there is something to compare.
+        BUNDLES[0].results[0],
+        ...Array.from({ length: 999 }, (_, i) =>
+          fixtureResult("run-1", `early-${i}`, `Early ${i}`, []),
+        ),
+      ],
+    };
+    hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+      ids.map((id) => ({
+        data: id === BASE.id ? base : BUNDLES.find((b) => b.run.id === id),
+        isLoading: false,
+        isError: false,
+      })),
+    );
+    withQueries(
+      <CompareRunsView
+        projectId="p1"
+        runIds={[BASE.id, CAND.id]}
+        baselineId={null}
+        onChangeBaseline={vi.fn()}
+        onChangeRuns={vi.fn()}
+        analysis={{ ...NO_ANALYSIS, q: "Say nothing" }}
+        inspected={{ caseToken: "id:empty", pair: null }}
+        onInspect={vi.fn()}
+      />,
+    );
+    const output = within(inspector()).getByRole("region", { name: "Output" });
+    expect(output.textContent).toContain("No result loaded for this run");
+    expect(within(inspector()).getAllByText("Not loaded").length).toBeGreaterThan(0);
+    expect(inspector().textContent).not.toMatch(/No result in this run|has no result for/);
   });
 });

@@ -92,11 +92,12 @@ function MeasureValue({
   );
 }
 
-/** Why the line has nothing to show, said once: "No result in this run", or "Task error ·"
- *  and the task's own message (in full on hover when it is clipped). */
-function LineMessage({ failure }: { failure: LineFailure }) {
+/** Why the line has nothing to show, said once: `missing` with no result (see
+ *  `missingResultText`), or "Task error ·" and the task's own message (in full on hover when
+ *  it is clipped). */
+function LineMessage({ failure, missing }: { failure: LineFailure; missing: string }) {
   if (failure.kind === "no_result") {
-    return <span className="text-muted-foreground">No result in this run</span>;
+    return <span className="text-muted-foreground">{missing}</span>;
   }
   return (
     <span className="flex min-w-0 items-baseline gap-1 text-muted-foreground">
@@ -133,6 +134,7 @@ function LineMessage({ failure }: { failure: LineFailure }) {
 export function CaseLine({
   runId,
   result,
+  missing,
   isBaseline,
   baselineResult,
   pairCase,
@@ -150,6 +152,8 @@ export function CaseLine({
   runId: string;
   /** The run's result for the case; absent when it has none. */
   result: ResultRow | undefined;
+  /** What the line says with no result. */
+  missing: string;
   isBaseline: boolean;
   /** The baseline's result for the case, for the latency and cost changes. */
   baselineResult: ResultRow | undefined;
@@ -178,7 +182,7 @@ export function CaseLine({
     result,
     scorers.map((s) => s.name),
   );
-  const message = failure && <LineMessage failure={failure} />;
+  const message = failure && <LineMessage failure={failure} missing={missing} />;
   // A candidate's output marks the words that changed against the baseline's output or the
   // expected one, as the viewer chose; the baseline's own line is never marked.
   const recorded = result?.candidateOutput;

@@ -8,6 +8,7 @@ import type { ResultRow } from "../../types";
 import { Delta, Dot } from "../cells";
 import {
   CELL_STATE_LABEL,
+  NOT_LOADED,
   cellDelta,
   cellPolicy,
   isCompared,
@@ -18,9 +19,18 @@ import { formatMetricChange } from "../metric-format";
 import type { ScorerColumn } from "../model";
 import { formatScore, MismatchMarker } from "../score-cell";
 
+interface ScoreSide {
+  result: ResultRow | undefined;
+  heading: string;
+  dot: string;
+  /** The page's result limit cut the run off, so a result it has may not be loaded. */
+  notLoaded?: boolean;
+}
+
 /** One run's score for the case: the value the comparison read (or why there is none),
  *  then the scorer's explanation and its error, in full. */
-function SideScore({ result, column }: { result: ResultRow | undefined; column: ScorerColumn }) {
+function SideScore({ side, column }: { side: ScoreSide; column: ScorerColumn }) {
+  const { result, notLoaded } = side;
   const state = scorerCellState(result, column.name);
   // The row the comparison read, so the explanation never belongs to another version.
   const score = result && scoreRowsOf(result).get(column.name);
@@ -31,7 +41,9 @@ function SideScore({ result, column }: { result: ResultRow | undefined; column: 
       {state.kind === "value" ? (
         <p className="tabular-nums">{formatScore(state.value, column)}</p>
       ) : (
-        <p className="text-muted-foreground">{CELL_STATE_LABEL[state.kind]}</p>
+        <p className="text-muted-foreground">
+          {state.kind === "no_result" && notLoaded ? NOT_LOADED : CELL_STATE_LABEL[state.kind]}
+        </p>
       )}
       {score?.explanation && (
         <p className="whitespace-pre-wrap break-words text-muted-foreground">{score.explanation}</p>
@@ -81,8 +93,8 @@ export function ScoresTable({
   comparison,
 }: {
   scorers: readonly ScorerColumn[];
-  baseline: { result: ResultRow | undefined; heading: string; dot: string };
-  candidate: { result: ResultRow | undefined; heading: string; dot: string };
+  baseline: ScoreSide;
+  candidate: ScoreSide;
   /** The pair's comparison of this case. */
   comparison: ResultComparison | null;
 }) {
@@ -110,10 +122,10 @@ export function ScoresTable({
                 {column.name}
               </Td>
               <Td className="whitespace-normal align-top">
-                <SideScore result={baseline.result} column={column} />
+                <SideScore side={baseline} column={column} />
               </Td>
               <Td className="whitespace-normal align-top">
-                <SideScore result={candidate.result} column={column} />
+                <SideScore side={candidate} column={column} />
               </Td>
               <Td className={cn("text-right align-top tabular-nums", LAST)}>
                 <ScoreChange

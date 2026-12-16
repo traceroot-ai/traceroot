@@ -32,6 +32,11 @@ export function RunsNotLoaded({
   );
 }
 
+/** What the comparison says when no case is in two of the runs: of their loaded results only,
+ *  when the result limit cut one of them off. */
+export const noMatchingInputs = (cut: boolean) =>
+  cut ? "No matching inputs in the loaded results" : "These runs have no matching inputs";
+
 /** The runs have no case in common, so there is nothing to compare until they change:
  *  a run goes (from its menu in the Runs menu) or one that shares inputs comes in. */
 export function NoSharedInputs({
@@ -51,7 +56,7 @@ export function NoSharedInputs({
 }) {
   return (
     <EmptyState>
-      <p className="text-[13px] text-foreground">These runs have no matching inputs</p>
+      <p className="text-[13px] text-foreground">{noMatchingInputs(cutNotes.length > 0)}</p>
       <p className="mt-1">{detail}</p>
       {cutNotes.length > 0 && (
         <>

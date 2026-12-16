@@ -17,18 +17,20 @@ import type {
 import type { EvalResultStatus } from "../types";
 import {
   CELL_STATE_LABEL,
+  NOT_LOADED,
   cellDelta,
   cellPolicy,
   isCompared,
   MISMATCH,
   scorerCellState,
 } from "./cell-state";
-import { casesText } from "./coverage";
+import { casesText, cutAtLimit } from "./coverage";
 import { describeFilter, type CaseAnalysis, type CaseFilter, type CaseSort } from "./filters";
 import {
   comparePairs,
   countCellsByScorer,
   exclusionOf,
+  orNotLoaded,
   expectedKeyOf,
   scorerChanges,
   type AlignmentMode,
@@ -59,7 +61,9 @@ export interface ExportRunValues {
   output: string | null;
   /** This run's own expected output for the case; null when it has none. */
   expected: string | null;
-  status: EvalResultStatus | "no_result";
+  /** `not_loaded`: none among the results loaded, for a run the page's result limit cut off
+   *  (listed in `meta.truncatedRuns`), which may still have one. */
+  status: EvalResultStatus | "no_result" | "not_loaded";
   latencyMs: number | null;
   cost: number | null;
   /** One per scorer, in `meta.scorers` order. */
@@ -136,6 +140,7 @@ const difference = (n: number | null) => (n === null ? null : Number(n.toPrecisi
 
 const REASON_LABEL: Record<ExclusionReason, string> = {
   ...CELL_STATE_LABEL,
+  not_loaded: NOT_LOADED,
   version_mismatch: MISMATCH.version_mismatch.label,
   type_mismatch: MISMATCH.type_mismatch.label,
 };
@@ -202,7 +207,11 @@ export function buildComparisonExport(
       ?.byCase.get(row.key)
       ?.scorerCells.find((c) => c.scorerName === column.name);
     const base = row.byRun.get(baselineRunId);
-    const why = exclusionOf(cell, column.name, base, row.byRun.get(runId), baselineRunId, runId);
+    const why = orNotLoaded(
+      exclusionOf(cell, column.name, base, row.byRun.get(runId), baselineRunId, runId),
+      runs,
+      [baselineRunId, runId],
+    );
     return {
       scorer: column.name,
       value,
@@ -219,13 +228,14 @@ export function buildComparisonExport(
       case: row.key,
       input: present[0]?.input ?? "",
       expected: agreed ? (present[0]?.expectedOutput ?? null) : null,
-      runs: runs.map(({ run }) => {
+      runs: runs.map((bundle) => {
+        const { run } = bundle;
         const r = row.byRun.get(run.id);
         return {
           runId: run.id,
           output: r?.candidateOutput ?? null,
           expected: r?.expectedOutput ?? null,
-          status: r?.status ?? "no_result",
+          status: r?.status ?? (cutAtLimit(bundle) ? "not_loaded" : "no_result"),
           latencyMs: r?.durationMs ?? null,
           cost: r?.cost ?? null,
           scores: scorers.map((column) => scoreOf(row, run.id, column)),

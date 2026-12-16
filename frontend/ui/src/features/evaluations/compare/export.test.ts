@@ -21,7 +21,13 @@ import {
   type ExportRow,
 } from "./export";
 import { NO_ANALYSIS, type CaseAnalysis } from "./filters";
-import { buildCompareModel, type CaseRow, type RunBundle } from "./model";
+import {
+  buildCompareModel,
+  comparePairs,
+  pairExclusions,
+  type CaseRow,
+  type RunBundle,
+} from "./model";
 import { runLabeler, runTagger } from "./run-tags";
 
 const GENERATED_AT = new Date(2026, 10, 11, 14, 5);
@@ -501,6 +507,76 @@ describe("buildComparisonExport — meta", () => {
     });
     expect(meta.truncatedRuns).toEqual([
       { runId: "run-2", label: labelOf("run-2"), loadedResults: 11, declaredCases: 2000 },
+    ]);
+  });
+});
+
+describe("buildComparisonExport — a run cut at the result limit", () => {
+  // #1 holds cases 0–999 of its 1,240; #2 ran cases 999 and 1000 only.
+  const bundle = (n: number, from: number, count: number, caseCount: number) => ({
+    run: fixtureRun(`run-${n}`, n, `v${n}`, `2026-11-0${n}T00:00:00Z`, {
+      caseCount,
+      resultsTruncated: caseCount > count,
+    }),
+    results: Array.from({ length: count }, (_, i) =>
+      fixtureResult(`run-${n}`, `case-${from + i}`, `Ticket ${from + i}`, [
+        fixtureScore(QUALITY, 1),
+      ]),
+    ),
+  });
+  const cut = buildCompareModel([bundle(1, 0, 1000, 1240), bundle(2, 999, 2, 2)], "run-1");
+  const exported = buildComparisonExport(cut, {
+    projectId: "p1",
+    rows: cut.cases.filter((c) => c.key === "id:case-0" || c.key === "id:case-1000"),
+    analysis: NO_ANALYSIS,
+    generatedAt: GENERATED_AT,
+  });
+  const statuses = exported.rows.map((r) => [r.case, ...r.runs.map((run) => run.status)]);
+
+  it("says the result wasn't loaded, where the other run has none", () => {
+    expect(statuses).toEqual([
+      ["id:case-0", "passed", "no_result"],
+      ["id:case-1000", "not_loaded", "passed"],
+    ]);
+    expect(scoreOf(exported.rows[0], "run-2", QUALITY).notCompared).toBe("No result");
+    expect(scoreOf(exported.rows[1], "run-2", QUALITY).notCompared).toBe("Not loaded in baseline");
+    expect(toCsv(exported)).toContain("not_loaded");
+  });
+
+  it("says which of two runs has none when neither has the case among its loaded results", () => {
+    // Case 1100 comes from #3 alone: #1 and #2 were cut, #4 ran everything it declared.
+    const all = buildCompareModel(
+      [
+        bundle(1, 0, 1000, 1240),
+        bundle(2, 0, 1000, 1240),
+        bundle(3, 1100, 2, 2),
+        bundle(4, 0, 5, 5),
+      ],
+      "run-1",
+    );
+    const [row] = buildComparisonExport(all, {
+      projectId: "p1",
+      rows: all.cases.filter((c) => c.key === "id:case-1100"),
+      analysis: NO_ANALYSIS,
+      generatedAt: GENERATED_AT,
+    }).rows;
+    expect(row.runs.map((r) => r.status)).toEqual([
+      "not_loaded",
+      "not_loaded",
+      "passed",
+      "no_result",
+    ]);
+    expect(scoreOf(row, "run-2", QUALITY).notCompared).toBe("Not loaded in both runs");
+    expect(scoreOf(row, "run-3", QUALITY).notCompared).toBe("Not loaded in baseline");
+    // #4 wasn't cut, so it surely has none, whatever #1 has past its limit.
+    expect(scoreOf(row, "run-4", QUALITY).notCompared).toBe("No result");
+  });
+
+  it("counts the two apart in what the pair leaves out", () => {
+    const pair = comparePairs(cut).get("run-2")!;
+    expect(pairExclusions(cut, pair).get(QUALITY)).toEqual([
+      { reason: "no_result", runId: "run-2", count: 999 },
+      { reason: "not_loaded", runId: "run-1", count: 1 },
     ]);
   });
 });

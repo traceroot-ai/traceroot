@@ -47,6 +47,22 @@ describe("ScoresTable", () => {
     expect(within(row).getByText("No result")).toBeTruthy();
   });
 
+  it("says a score wasn't loaded when the result limit cut its run off", () => {
+    const result = fixtureResult("run-1", "case-1", "Ticket 1", [fixtureScore(QUALITY, 0.9)]);
+    render(
+      <ScoresTable
+        scorers={[column]}
+        baseline={{ result: undefined, heading: "Baseline · #1", dot: "#000", notLoaded: true }}
+        candidate={{ result, heading: "Candidate · #2", dot: "#000", notLoaded: true }}
+        comparison={null}
+      />,
+    );
+    const row = screen.getByText(QUALITY).closest("tr")!;
+    expect(within(row).getByText("Not loaded")).toBeTruthy();
+    expect(within(row).queryByText("No result")).toBeNull();
+    expect(within(row).getByText("90.0%")).toBeTruthy();
+  });
+
   it("shows a numeric pair's change when another run records text for the scorer", () => {
     // The column reads as labels, since a run outside this pair recorded text; the pair
     // compared numbers, and its cell says so.
