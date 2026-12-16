@@ -1,6 +1,7 @@
 // Renders the self-hosted welcome as text and HTML: a short note of a few
 // paragraphs, one list and links, in the product's email card under the header,
 // signed with the wordmark under the sign-off.
+import { PRODUCT_FOOTER_SLOT } from "@traceroot/core/email";
 import {
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
@@ -86,6 +87,7 @@ export function renderWelcome(input: RenderWelcomeInput): {
     renderEmailHeaderRow(emailHeaderLines.selfHostedWelcome()),
     '<tr><td style="padding:24px 32px 28px">',
     ...htmlParts,
+    `<p style="margin:8px 0 0;font-size:12px;color:${EMAIL_COLORS.muted}">${PRODUCT_FOOTER_SLOT}</p>`,
     "</td></tr></table>",
     "</body></html>",
   ].join("\n");

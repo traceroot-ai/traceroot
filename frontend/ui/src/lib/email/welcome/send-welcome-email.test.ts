@@ -8,6 +8,7 @@ const core = vi.hoisted(() => ({
   resendConfig: vi.fn(),
   signUnsubscribeToken: vi.fn(),
   unsubscribeHeaders: vi.fn(),
+  PRODUCT_FOOTER_SLOT: "<!--traceroot:postal-address-->",
   UNSUBSCRIBE_PATH: "/api/email/unsubscribe",
 }));
 vi.mock("@traceroot/core/email", () => core);
@@ -69,6 +70,7 @@ it("self-hosted: sends the original welcome, signed by the team", async () => {
   expect(core.unsubscribeHeaders).toHaveBeenCalledWith({ url: unsubscribeUrl, mailto: replyTo });
   expect(email.text).toContain("Hi new,");
   expect(email.text).toContain("Best,\nThe traceroot Devs\n");
+  expect(email.html.split(core.PRODUCT_FOOTER_SLOT)).toHaveLength(2);
   expect(email.text).toContain(unsubscribeUrl);
   const other = { emailSend: {} } as never;
   const fetchImpl = vi.fn() as never;

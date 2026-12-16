@@ -122,7 +122,7 @@ function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
       html: email.html.replace(PRODUCT_FOOTER_SLOT, `traceroot, Inc. · ${POSTAL_ADDRESS}`),
     };
   }
-  const footer = `<p style="font-size:12px;color:#777">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
+  const footer = `<p style="font-size:12px;color:#5F646B">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
   const close = email.html.lastIndexOf("</body>");
   const html =
     close === -1

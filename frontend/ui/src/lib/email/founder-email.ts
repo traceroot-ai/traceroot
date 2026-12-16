@@ -9,6 +9,7 @@
  * the opt-out line linking to the unsubscribe page. In a paragraph, `[label](url)` is a link, `backticks`
  * mark code, and a line indented four spaces is a command.
  */
+import { PRODUCT_FOOTER_SLOT } from "@traceroot/core/email";
 import {
   EMAIL_BUTTON,
   EMAIL_COLORS,
@@ -95,6 +96,7 @@ export function renderFounderEmail(
     // The same logo as the welcome email (welcome/render.ts).
     `<p style="margin:20px 0 0">${emailLogoImg(30)}</p>`,
     `<p style="margin-top:32px;font-size:12px;color:${EMAIL_COLORS.muted}"><a href="${escapeHtml(input.unsubscribeUrl)}" ${LINK_STYLE}>${PRODUCT_OPT_OUT_LABEL}</a></p>`,
+    `<p style="margin:8px 0 0;font-size:12px;color:${EMAIL_COLORS.muted}">${PRODUCT_FOOTER_SLOT}</p>`,
     "</td></tr></table>",
     "</body></html>",
   ].join("\n");
