@@ -205,15 +205,30 @@ describe("POST messages after the provider deleted the session's sandbox", () =>
     const running = post("expired-4");
     await vi.waitFor(() => expect(vi.mocked(runAgent)).toHaveBeenCalledTimes(2));
     remoteGone.add("sbx-1");
+    lookup.mockClear();
 
     const refused = await post("expired-4");
     await refused.text();
     expect(refused.status).toBe(409);
+    expect(lookup).not.toHaveBeenCalled();
     resume();
     await (await running).text();
 
     await turn("expired-4");
     expect(outputs.at(-1)).toBe("ran ls in sbx-2");
     expect(promptContexts().at(-1)?.workspaceReset).toBe(true);
+  });
+
+  it("frees the session when a step between the sandbox check and the agent fails", async () => {
+    await turn("expired-5");
+    vi.mocked(getSystemPrompt).mockImplementationOnce(() => {
+      throw new Error("prompt failed");
+    });
+    const failed = await post("expired-5");
+    await failed.text();
+    expect(failed.status).toBe(500);
+
+    await turn("expired-5");
+    expect(outputs).toEqual(["ran ls in sbx-1", "ran ls in sbx-1"]);
   });
 });
