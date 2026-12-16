@@ -23,11 +23,11 @@ function makeFakeDb() {
   const dataset: FakeDataset = { id: "ds1", projectId: "p1", currentVersionId: "v0" };
   const versions: FakeVersion[] = [{ id: "v0", datasetId: "ds1", versionNumber: 1 }];
   const testCases: FakeTestCase[] = [];
-  let nextVersionN = 1;
 
   // Lets a test pause a specific call's `dataset.findFirst` mid-flight, to force
   // a stale-read race deterministically instead of hoping for real timing.
   let findFirstGate: Promise<void> | null = null;
+  let insertGate: Promise<void> | null = null;
 
   const tx = {
     dataset: {
@@ -74,18 +74,32 @@ function makeFakeDb() {
           return null;
         },
       ),
-      // The publish nudges the generated snowflake id until it is free; here every
-      // generated id is unique (never in `versions`), so this always returns null.
-      findUnique: vi.fn(
-        async ({ where }: { where: { id: string } }) =>
-          versions.find((v) => v.id === where.id) ?? null,
-      ),
-      create: vi.fn(async ({ data }: { data: Omit<FakeVersion, "id"> & { id?: string } }) => {
-        nextVersionN += 1;
-        const v: FakeVersion = { ...data, id: data.id ?? `v${nextVersionN}` };
-        versions.push(v);
-        return v;
+      // Pause after allocation so the other transaction can commit the same number.
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const existing = versions.find((v) => v.id === where.id) ?? null;
+        if (insertGate) {
+          const gate = insertGate;
+          insertGate = null;
+          await gate;
+        }
+        return existing;
       }),
+      createMany: vi.fn(
+        async ({
+          data: [version],
+          skipDuplicates,
+        }: {
+          data: FakeVersion[];
+          skipDuplicates?: boolean;
+        }) => {
+          if (versions.some((v) => v.versionNumber === version.versionNumber)) {
+            if (skipDuplicates) return { count: 0 };
+            throw Object.assign(new Error("Duplicate version"), { code: "P2002" });
+          }
+          versions.push(version);
+          return { count: 1 };
+        },
+      ),
     },
     testCase: {
       findMany: vi.fn(async ({ where }: { where: { datasetVersionId: string } }) =>
@@ -107,6 +121,9 @@ function makeFakeDb() {
     prisma,
     dataset,
     versions,
+    pauseBeforeInsert: (gate: Promise<void>) => {
+      insertGate = gate;
+    },
     armFindFirstGate: (gate: Promise<void>) => {
       findFirstGate = gate;
     },
@@ -137,6 +154,37 @@ describe("publishDatasetVersion — pointer compare-and-swap", () => {
     });
     expect(result.versionNumber).toBe(2);
     expect(fakeDb.current!.dataset.currentVersionId).toBe(result.versionId);
+  });
+
+  it.each([true, false])("handles a concurrent version insert (same key: %s)", async (sameKey) => {
+    const db = fakeDb.current!;
+    let resume!: () => void;
+    db.pauseBeforeInsert(
+      new Promise<void>((resolve) => {
+        resume = resolve;
+      }),
+    );
+    const publish = (idempotencyKey: string) =>
+      publishDatasetVersion({
+        datasetId: "ds1",
+        projectId: "p1",
+        idempotencyKey,
+        transform: (cases) => ({ cases, focusTestCaseId: "" }),
+      });
+
+    const pending = publish(sameKey ? "winner" : "other");
+    const winner = await publish("winner");
+    resume();
+    if (sameKey) {
+      await expect(pending).resolves.toEqual({ ...winner, replayed: true });
+    } else {
+      await expect(pending).rejects.toMatchObject({
+        name: "VersionConflict",
+        currentVersionId: winner.versionId,
+      });
+    }
+    expect(db.versions).toHaveLength(2);
+    expect(db.dataset.currentVersionId).toBe(winner.versionId);
   });
 
   it("rejects a publish whose base moved between its read and its write, instead of silently overwriting", async () => {

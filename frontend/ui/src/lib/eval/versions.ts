@@ -170,22 +170,24 @@ export async function publishDatasetVersion(opts: {
 
     // Idempotent replay: a publish already recorded for this key wins over the
     // conflict check below, so a network retry after success returns that version.
-    if (opts.idempotencyKey) {
+    const findReplay = async () => {
+      if (!opts.idempotencyKey) return null;
       const prior = await tx.datasetVersion.findFirst({
         where: { datasetId, idempotencyKey: opts.idempotencyKey },
         select: { id: true, versionNumber: true },
       });
-      if (prior) {
-        return {
-          datasetId,
-          versionId: prior.id,
-          versionNumber: prior.versionNumber,
-          focusTestCaseId: "",
-          caseCount: await tx.testCase.count({ where: { datasetVersionId: prior.id } }),
-          replayed: true,
-        };
-      }
-    }
+      if (!prior) return null;
+      return {
+        datasetId,
+        versionId: prior.id,
+        versionNumber: prior.versionNumber,
+        focusTestCaseId: "",
+        caseCount: await tx.testCase.count({ where: { datasetVersionId: prior.id } }),
+        replayed: true,
+      };
+    };
+    const replay = await findReplay();
+    if (replay) return replay;
 
     // Optimistic concurrency applies only to an EXPLICIT base — a UI edit naming the version
     // it was based on. A `null` base is the SDK's "content-addressed upsert" (handled after
@@ -254,19 +256,33 @@ export async function publishDatasetVersion(opts: {
       id = versionSnowflakeFromMs(createMs, versionNumber);
     }
 
-    const version = await tx.datasetVersion.create({
-      data: {
-        id,
-        datasetId,
-        projectId: opts.projectId,
-        versionNumber,
-        label: opts.label ?? `v${versionNumber}`,
-        note: opts.note ?? null,
-        createdBy: opts.createdBy ?? null,
-        idempotencyKey: opts.idempotencyKey ?? null,
-        createTime: new Date(createMs),
-      },
-    });
+    const versionConflict = async () => {
+      const latest = await tx.dataset.findFirst({
+        where: { id: datasetId, projectId: opts.projectId },
+        select: { currentVersionId: true },
+      });
+      return new VersionConflict(latest?.currentVersionId ?? null);
+    };
+
+    // Two publishers can allocate the same number before the pointer swap.
+    // ON CONFLICT DO NOTHING keeps the transaction usable to read the winner.
+    const version = {
+      id,
+      datasetId,
+      projectId: opts.projectId,
+      versionNumber,
+      label: opts.label ?? `v${versionNumber}`,
+      note: opts.note ?? null,
+      createdBy: opts.createdBy ?? null,
+      idempotencyKey: opts.idempotencyKey ?? null,
+      createTime: new Date(createMs),
+    };
+    const inserted = await tx.datasetVersion.createMany({ data: [version], skipDuplicates: true });
+    if (inserted.count === 0) {
+      const winner = await findReplay();
+      if (winner) return winner;
+      throw await versionConflict();
+    }
 
     if (cases.length > 0) {
       await tx.testCase.createMany({
@@ -299,12 +315,8 @@ export async function publishDatasetVersion(opts: {
       data: { currentVersionId: version.id },
     });
     if (moved.count === 0) {
-      const now = await tx.dataset.findFirst({
-        where: { id: datasetId },
-        select: { currentVersionId: true },
-      });
       // Rolls the whole transaction back, so the losing version is never persisted.
-      throw new VersionConflict(now?.currentVersionId ?? null);
+      throw await versionConflict();
     }
 
     return {
