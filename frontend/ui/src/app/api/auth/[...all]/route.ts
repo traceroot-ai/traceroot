@@ -3,6 +3,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { impersonationContext } from "@/lib/support/session";
 import { NextRequest } from "next/server";
 import { hasSupportRestoreCookie } from "@/lib/support/restoration";
+import { isDatabaseOutageError, tokenDatabaseOutageResponse } from "@/lib/oauth/database-outage";
 
 const handlers = toNextJsHandler(auth);
 
@@ -51,41 +52,6 @@ async function endImpersonation(request: NextRequest, path: string) {
   return response;
 }
 
-const DB_OUTAGE_CODES = new Set([
-  "P1001",
-  "P1002",
-  "P1008",
-  "P1017",
-  "P2024",
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENOTFOUND",
-  "57P01",
-  "57P02",
-  "57P03",
-  "08000",
-  "08001",
-  "08003",
-  "08004",
-  "08006",
-  "08007",
-]);
-
-function isDatabaseOutageError(error: unknown, depth = 0): boolean {
-  if (!error || typeof error !== "object" || depth > 3) return false;
-  const err = error as { code?: unknown; name?: unknown; cause?: unknown };
-  if (typeof err.code === "string" && DB_OUTAGE_CODES.has(err.code)) return true;
-  if (
-    err.name === "PrismaClientInitializationError" &&
-    DB_OUTAGE_CODES.has(String((err as { errorCode?: unknown }).errorCode))
-  ) {
-    return true;
-  }
-  return isDatabaseOutageError(err.cause, depth + 1);
-}
-
 async function handle(request: NextRequest) {
   const path = new URL(request.url).pathname.replace("/api/auth", "");
   // Preserve old clients' exit URL, but use the audited stop/recovery flow.
@@ -114,13 +80,7 @@ async function handle(request: NextRequest) {
   } catch (error) {
     if (path === "/oauth2/token" && isDatabaseOutageError(error)) {
       console.error("[oauth] token endpoint database outage:", error);
-      return Response.json(
-        {
-          error: "temporarily_unavailable",
-          error_description: "Database temporarily unavailable. Please retry.",
-        },
-        { status: 503, headers: { "Cache-Control": "no-store" } },
-      );
+      return tokenDatabaseOutageResponse();
     }
     throw error;
   }
