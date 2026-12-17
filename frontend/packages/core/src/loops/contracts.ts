@@ -45,7 +45,10 @@ export type LoopRunTrigger = (typeof LOOP_RUN_TRIGGERS)[number];
 
 /**
  * Per trigger: whether a paused Loop still runs, whether a user's edit, pause or resume skips
- * a run not yet started, whether the plan counts it, and its new finding key cap.
+ * a run not yet started, whether the plan counts it, and its new finding key cap. A null cap
+ * means no limit: the run records every finding it confirms, past LOOP_LIMITS.findingsPerRun
+ * too (First look, a broad one-time review). A number caps new keys and the run's findings
+ * stay at most LOOP_LIMITS.findingsPerRun.
  */
 export const LOOP_RUN_TRIGGER_POLICY: Record<
   LoopRunTrigger,
@@ -54,7 +57,7 @@ export const LOOP_RUN_TRIGGER_POLICY: Record<
     runsOnPaused: boolean;
     skipsOnUserTouch: boolean;
     metered: boolean;
-    maxNewFindingKeys: number;
+    maxNewFindingKeys: number | null;
   }
 > = {
   schedule: {
@@ -76,7 +79,7 @@ export const LOOP_RUN_TRIGGER_POLICY: Record<
     runsOnPaused: true,
     skipsOnUserTouch: true,
     metered: false,
-    maxNewFindingKeys: 1,
+    maxNewFindingKeys: null,
   },
 };
 
@@ -308,13 +311,33 @@ export const loopAgentResultSchema = z.object({
   error: z.string().nullable(),
   /** Null when the turn never started. */
   modelUsed: loopRunModelSchema.nullable(),
-  /** Empty when the run recorded none, and on a dry run. */
+  /**
+   * Empty when the run recorded none, and on a dry run. An uncapped run records at most its
+   * record-call budget (LOOP_LIMITS.toolCalls); the worker re-checks capped triggers against
+   * LOOP_LIMITS.findingsPerRun.
+   */
   findings: z
     .array(loopFindingSchema)
-    .max(LOOP_LIMITS.findingsPerRun)
+    .max(LOOP_LIMITS.toolCalls)
     .refine((findings) => unique(findings.map((f) => f.key)), "finding keys must be unique"),
 });
 export type LoopAgentResult = z.infer<typeof loopAgentResultSchema>;
+
+/**
+ * The agent's answer, read against the run's trigger. The schema admits an
+ * uncapped run's findings (up to its record-call budget), so a trigger with a
+ * new-key cap is held to LOOP_LIMITS.findingsPerRun here. Both ways a worker
+ * receives an answer (the direct call and a dispatched attempt) read it so.
+ */
+export function parseLoopAgentResult(body: unknown, trigger: string) {
+  const capped = loopRunPolicy(trigger).maxNewFindingKeys !== null;
+  return loopAgentResultSchema
+    .refine((result) => !capped || result.findings.length <= LOOP_LIMITS.findingsPerRun, {
+      message: `a capped run records at most ${LOOP_LIMITS.findingsPerRun} findings`,
+      path: ["findings"],
+    })
+    .safeParse(body);
+}
 
 // ---------------------------------------------------------------------------
 // Responses (dates as ISO strings)
