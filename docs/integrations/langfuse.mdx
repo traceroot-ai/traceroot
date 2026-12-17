@@ -1,0 +1,50 @@
+---
+title: "Sending traces from the Langfuse SDK"
+sidebarTitle: Langfuse
+description: "Dual-export Langfuse SDK v3+ OpenTelemetry spans to traceroot without re-instrumenting: observation type, model, input/output, usage, and cost are mapped on ingest."
+---
+
+If your agents are already instrumented with the [Langfuse](https://langfuse.com) SDK (v3+, OpenTelemetry-based), you can send the same spans to traceroot without re-instrumenting. Point a second OTLP exporter at traceroot and the Langfuse attributes are mapped on ingest:
+
+| Langfuse attribute | traceroot field |
+| --- | --- |
+| `langfuse.observation.type` (`generation`, `embedding`) | LLM span |
+| `langfuse.observation.type` (`tool` / `agent`) | TOOL / AGENT span |
+| `langfuse.observation.model.name` | Model |
+| `langfuse.observation.input` / `.output` | Span input / output |
+| `langfuse.observation.usage_details` | Input/output token counts |
+| `langfuse.observation.cost_details` | Reported cost |
+| `user.id` / `session.id` | Trace user / session |
+
+Langfuse is a fallback convention: if a span also carries traceroot, OpenInference, or GenAI semantic-convention attributes, those keep precedence and Langfuse fills the gaps. `langfuse.observation.metadata.*` and `langfuse.trace.metadata.*` are stored as span metadata.
+
+## Dual export setup
+
+Add a second span processor exporting to traceroot's OTLP endpoint, alongside your existing Langfuse exporter:
+
+```python
+import os
+
+from langfuse import get_client
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+langfuse = get_client()  # your existing Langfuse setup
+
+provider = trace.get_tracer_provider()
+provider.add_span_processor(
+    BatchSpanProcessor(
+        OTLPSpanExporter(
+            endpoint="https://app.traceroot.ai/api/v1/public/traces",
+            headers={"Authorization": f"Bearer {os.environ['TRACEROOT_API_KEY']}"},
+        )
+    )
+)
+```
+
+For a self-hosted traceroot, replace the host with your own origin; the path stays `/api/v1/public/traces`. Use an OTLP/HTTP protobuf exporter, as above.
+
+## Verify
+
+Run one traced request, then open the trace in traceroot. Generations should show their model, input/output, token counts, and cost; tool and agent observations should appear as TOOL and AGENT spans. If spans arrive but model and usage are empty, check that the Langfuse SDK version emits `langfuse.observation.*` attributes (v3+) and that the exporter above is registered on the same tracer provider the Langfuse client uses.

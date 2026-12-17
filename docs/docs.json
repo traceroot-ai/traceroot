@@ -361,6 +361,7 @@
               "integrations/google-adk",
               "integrations/langchain",
               "integrations/langchain-deepagents",
+              "integrations/langfuse",
               "integrations/llamaindex",
               "integrations/mastra",
               "integrations/microsoft-agent-framework",
