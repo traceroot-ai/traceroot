@@ -246,7 +246,7 @@ function mountDetail() {
  */
 async function openCase(text: string | RegExp) {
   fireEvent.click((await screen.findAllByText(text))[0]);
-  return screen.findByTitle("Copy ID");
+  return screen.findByRole("button", { name: "Copy ID" });
 }
 
 describe("Dataset detail view renders server data", () => {
@@ -774,20 +774,20 @@ describe("Dataset detail — the slide-in case panel", () => {
     mountDetail();
     await openCase(/charged twice/);
     // First row: up is disabled, down moves to the second case.
-    expect(screen.getByTitle("Previous row").hasAttribute("disabled")).toBe(true);
-    fireEvent.click(screen.getByTitle("Next row"));
+    expect(screen.getByRole("button", { name: "Previous row" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Next row" }));
     // The panel header shows the real, content-addressed testCaseId verbatim.
     expect(await screen.findByText("tc_2")).toBeDefined();
-    fireEvent.click(screen.getByTitle("Previous row"));
+    fireEvent.click(screen.getByRole("button", { name: "Previous row" }));
     expect(await screen.findByText("tc_1")).toBeDefined();
   });
 
   it("expands to full screen and opens the row in a new tab", async () => {
     mountDetail();
     await openCase(/charged twice/);
-    fireEvent.click(screen.getByTitle("Expand to full screen"));
-    fireEvent.click(await screen.findByTitle("Restore default size"));
-    fireEvent.click(screen.getByTitle("Open in new tab"));
+    fireEvent.click(screen.getByRole("button", { name: "Expand to full screen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore default size" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     expect(window.open).toHaveBeenCalledWith("/projects/p1/datasets/ds1", "_blank");
   });
 
@@ -835,7 +835,7 @@ describe("Dataset detail — the slide-in case panel", () => {
     mountDetail();
     await openCase(/charged twice/);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByTitle("Copy ID")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Copy ID" })).toBeNull());
   });
 });
 
@@ -844,13 +844,13 @@ describe("Dataset detail — deep link", () => {
     searchParams = new URLSearchParams("case=tc_2");
     mountDetail();
     // The panel opens on the matching stable testCaseId, not the per-version row id.
-    expect(await screen.findByTitle("Copy ID")).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Copy ID" })).toBeDefined();
     expect(await screen.findByText("tc_2")).toBeDefined();
   });
   it("ignores a ?case that no row matches", async () => {
     searchParams = new URLSearchParams("case=tc_missing");
     mountDetail();
     await screen.findByText(/charged twice/);
-    expect(screen.queryByTitle("Copy ID")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy ID" })).toBeNull();
   });
 });

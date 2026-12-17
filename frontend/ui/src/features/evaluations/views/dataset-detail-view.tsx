@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
@@ -518,91 +519,134 @@ function CasePanel({
       )}
     >
       {/* Header — same h-11 chrome as the trace/span detail panel. */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="text-[13px] font-medium">Row</span>
-          {/* The real, content-addressed testCaseId — byte-identical to the SDK's
+      <TooltipProvider delayDuration={150}>
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="text-[13px] font-medium">Row</span>
+            {/* The real, content-addressed testCaseId — byte-identical to the SDK's
               stable_case_id and pull_dataset output. CSS truncates for overflow;
               the title carries the full id and the copy button copies it verbatim. */}
-          <span
-            className="truncate font-mono text-xs text-muted-foreground"
-            title={testCase.testCaseId}
-          >
-            {testCase.testCaseId}
-          </span>
-          <CopyButton
-            value={testCase.testCaseId}
-            className="h-6 w-6 text-muted-foreground hover:text-foreground"
-            title="Copy ID"
-          />
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("up")}
-            disabled={!canNavigateUp}
-            className="h-7 w-7 p-0"
-            title="Previous row"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("down")}
-            disabled={!canNavigateDown}
-            className="h-7 w-7 p-0"
-            title="Next row"
-          >
-            <ArrowDown className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setFullscreen((v) => !v)}
-            className="h-7 w-7 p-0"
-            title={fullscreen ? "Restore default size" : "Expand to full screen"}
-          >
-            {fullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => window.open(`/projects/${projectId}/datasets/${datasetId}`, "_blank")}
-            className="h-7 w-7 p-0"
-            title="Open in new tab"
-          >
-            <SquareArrowOutUpRight className="h-4 w-4" />
-          </Button>
-          <div className="w-2" />
-          {/* AI Assistant — mirrors the trace-detail panel. Seeds the case's source
+            <span
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={testCase.testCaseId}
+            >
+              {testCase.testCaseId}
+            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <CopyButton
+                  value={testCase.testCaseId}
+                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                  aria-label="Copy ID"
+                />
+              </TooltipTrigger>
+              <TooltipContent>Copy ID</TooltipContent>
+            </Tooltip>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("up")}
+                  disabled={!canNavigateUp}
+                  className="h-7 w-7 p-0"
+                  aria-label="Previous row"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Previous row</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("down")}
+                  disabled={!canNavigateDown}
+                  className="h-7 w-7 p-0"
+                  aria-label="Next row"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Next row</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFullscreen((v) => !v)}
+                  className="h-7 w-7 p-0"
+                  aria-label={fullscreen ? "Restore default size" : "Expand to full screen"}
+                >
+                  {fullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {fullscreen ? "Restore default size" : "Expand to full screen"}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    window.open(`/projects/${projectId}/datasets/${datasetId}`, "_blank")
+                  }
+                  className="h-7 w-7 p-0"
+                  aria-label="Open in new tab"
+                >
+                  <SquareArrowOutUpRight className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Open in new tab</TooltipContent>
+            </Tooltip>
+            <div className="w-2" />
+            {/* AI Assistant — mirrors the trace-detail panel. Seeds the case's source
                 trace as context when it has one; otherwise a plain project-scoped chat. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setAiContext(testCase.sourceTraceId ? { traceId: testCase.sourceTraceId } : null);
-              setAiInitialSessionId(undefined);
-              setAiPanelOpen(!aiPanelOpen);
-            }}
-            className="h-7 w-7 p-0"
-            title="AI Assistant"
-          >
-            <DOMAIN_ICONS.assistant className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 p-0"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAiContext(
+                      testCase.sourceTraceId ? { traceId: testCase.sourceTraceId } : null,
+                    );
+                    setAiInitialSessionId(undefined);
+                    setAiPanelOpen(!aiPanelOpen);
+                  }}
+                  className="h-7 w-7 p-0"
+                  aria-label="AI Assistant"
+                >
+                  <DOMAIN_ICONS.assistant className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>AI Assistant</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 w-7 p-0"
+                  onClick={onClose}
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
-      </div>
+      </TooltipProvider>
 
       {/* View toggle — Row / Experiments, where a trace shows Tree / Timeline. The
           `details`/`runs` state keys stay internal. */}
