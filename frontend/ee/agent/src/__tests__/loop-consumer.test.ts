@@ -145,4 +145,81 @@ describe("durable Loop consumer", () => {
       await stop();
     },
   );
+
+  /** A turn that ends only when its signal aborts, and then still returns a result. */
+  function turnUntilAborted() {
+    let signal: AbortSignal | undefined;
+    execute.mockImplementation((_job, abortSignal: AbortSignal) => {
+      signal = abortSignal;
+      return new Promise((resolve) =>
+        abortSignal.addEventListener("abort", () => resolve({ status: "submitted" })),
+      );
+    });
+    return () => signal;
+  }
+
+  it("aborts when the heartbeat finds the lease lost, and stores nothing", async () => {
+    vi.useFakeTimers();
+    process.env.LOOP_DURABLE_EXECUTION = "true";
+    claim.mockResolvedValueOnce(job()).mockResolvedValue(null);
+    heartbeat.mockResolvedValue(false);
+    const signal = turnUntilAborted();
+    const stop = startLoopConsumer();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(heartbeat).not.toHaveBeenCalled();
+    expect(signal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(heartbeat).toHaveBeenCalledWith({}, "owner", 30_000);
+    expect(signal()?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store).not.toHaveBeenCalled();
+    await stop();
+  });
+
+  it("aborts when the heartbeat throws, logs it, and stores nothing", async () => {
+    vi.useFakeTimers();
+    process.env.LOOP_DURABLE_EXECUTION = "true";
+    claim.mockResolvedValueOnce(job()).mockResolvedValue(null);
+    const failure = new Error("connection reset");
+    heartbeat.mockRejectedValue(failure);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const signal = turnUntilAborted();
+    const stop = startLoopConsumer();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(signal()?.aborted).toBe(true);
+    expect(logged).toHaveBeenCalledWith("[Agent] Loop run run heartbeat failed:", failure);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store).not.toHaveBeenCalled();
+    await stop();
+    logged.mockRestore();
+  });
+
+  it("aborts when the deadline timer fires, and stores nothing", async () => {
+    vi.useFakeTimers();
+    process.env.LOOP_DURABLE_EXECUTION = "true";
+    claim.mockResolvedValueOnce(job(new Date(Date.now() + 3_000))).mockResolvedValue(null);
+    heartbeat.mockResolvedValue(true);
+    const signal = turnUntilAborted();
+    const stop = startLoopConsumer();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(signal()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal()?.aborted).toBe(true);
+    expect(heartbeat).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store).not.toHaveBeenCalled();
+    await stop();
+  });
+
+  it("aborts at once a claim whose deadline already passed, and stores nothing", async () => {
+    vi.useFakeTimers();
+    process.env.LOOP_DURABLE_EXECUTION = "true";
+    claim.mockResolvedValueOnce(job(new Date(Date.now() - 1_000))).mockResolvedValue(null);
+    const signal = turnUntilAborted();
+    const stop = startLoopConsumer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal()?.aborted).toBe(true);
+    expect(store).not.toHaveBeenCalled();
+    await stop();
+  });
 });

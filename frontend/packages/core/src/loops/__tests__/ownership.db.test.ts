@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import {
   claimNextLoopAttempt,
@@ -145,6 +145,38 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
 
     await db.$executeRaw`UPDATE loop_run_attempts SET deadline = clock_timestamp() - interval '1 second' WHERE run_id = ${runId}`;
     expect(await lock(runId)).toEqual({ result: null, expired: true, lost: true });
+  });
+
+  it("counts an unclaimed attempt's deadline from the run's start, not from its claim", async () => {
+    // The deadline is fixed at dispatch from started_at; waiting for an agent slot spends it.
+    const runId = await startRun();
+    expect(await dispatchLoopAttempt(db, { ...job(runId), timeoutMs: 1_500 })).toBe(true);
+    const [{ deadline }] = await db.$queryRaw<Array<{ deadline: Date }>>`
+      SELECT deadline FROM loop_run_attempts WHERE run_id = ${runId}`;
+    const { startedAt } = await db.loopRun.findUniqueOrThrow({ where: { id: runId } });
+    expect(deadline.getTime()).toBe(startedAt!.getTime() + 1_500);
+
+    // No agent slot frees up until the deadline has passed on the DB clock.
+    await vi.waitFor(
+      async () => {
+        const [{ expired }] = await db.$queryRaw<Array<{ expired: boolean }>>`
+          SELECT deadline <= (clock_timestamp() AT TIME ZONE 'UTC') AS expired
+          FROM loop_run_attempts WHERE run_id = ${runId}`;
+        expect(expired).toBe(true);
+      },
+      { timeout: 5_000, interval: 100 },
+    );
+    expect(await claimNextLoopAttempt(db, 30_000)).toBeNull();
+    expect(await lock(runId)).toEqual({ result: null, expired: true, lost: false });
+    const attempt = await db.loopRunAttempt.findUniqueOrThrow({ where: { runId } });
+    expect(attempt).toMatchObject({ owner: null, leaseUntil: null, result: null });
+  });
+
+  it("dispatches an attempt whose deadline already passed, which no agent can then claim", async () => {
+    const runId = await startRun(new Date(Date.now() - 61_000));
+    expect(await dispatchLoopAttempt(db, job(runId))).toBe(true);
+    expect(await claimNextLoopAttempt(db, 30_000)).toBeNull();
+    expect(await lock(runId)).toEqual({ result: null, expired: true, lost: false });
   });
 
   it("does not dispatch a run that is not running", async () => {

@@ -14,8 +14,10 @@ import {
   FIRST_LOOK,
   FIRST_LOOK_TEMPLATE,
   LOOP_LIMITS,
+  claimNextLoopAttempt,
   createLoopWithDetector,
   createRun,
+  dispatchLoopAttempt,
 } from "@traceroot/core/loops";
 import {
   claimDueLoops,
@@ -329,6 +331,28 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
         "running",
       );
     });
+    it("leaves a stale run that has a durable attempt to reconciliation, and resets one without", async () => {
+      const loop = await loopDueAt(null);
+      const durable = await runOf(loop.id, { status: "running" });
+      await attemptOf(durable, { deadline: new Date(STARTED_LONG_AGO.getTime() + TIMEOUT_MS) });
+      const legacy = await runOf((await loopDueAt(null)).id, { status: "running" });
+      const queue = fakeQueue();
+
+      await reclaimStaleRuns(NOW, queue, TIMEOUT_MS);
+
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: durable.id } })).toMatchObject({
+        status: "running",
+        attempts: 1,
+        startedAt: STARTED_LONG_AGO,
+      });
+      expect(queue.added).not.toContain(`loop-run-${durable.id}`);
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({
+        status: "pending",
+        attempts: 2,
+        startedAt: null,
+      });
+      expect(queue.added).toContain(`loop-run-${legacy.id}`);
+    });
   });
 
   describe("finishLoopRun", () => {
@@ -564,6 +588,21 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
         select: { status: true },
       });
       expect(runs.map((r) => r.status).sort()).toEqual(["running", "skipped_blocked"]);
+    });
+
+    it("refuses as taken when the run's attempt is no longer the caller's", async () => {
+      const loop = await loopDueAt(null);
+      const loaded = await runOf(loop.id, { status: "pending" });
+      // A reclaim moved the run to its next attempt after this worker loaded it.
+      await prisma.loopRun.update({ where: { id: loaded.id }, data: { attempts: 2 } });
+
+      expect(await startLoopRun(loaded)).toBe("taken");
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: loaded.id } })).toMatchObject({
+        status: "pending",
+        attempts: 2,
+        startedAt: null,
+      });
+      expect(await startLoopRun({ ...loaded, attempts: 2 })).toBe("started");
     });
   });
 
@@ -1064,5 +1103,161 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       error: "The agent executing this loop stopped.",
     });
     expect(queue.added).not.toContain(`loop-run-${run.id}`);
+  });
+
+  it("ends a stored result that fails the contract as failed", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: { status: "submitted", summary: 42 },
+    });
+    await reconcileDurableRuns(new Date());
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: "failed",
+      error: "The agent returned an invalid result.",
+      findingKeys: [],
+    });
+    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+  });
+
+  it("accepts and publishes a stored result's findings once over two ticks", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: stored([
+        {
+          key: "tool-timeouts",
+          title: "Tool calls time out",
+          covers: "Traces where a tool call times out.",
+          summary: "Two traces hit the tool timeout.",
+          traceIds: ["t1", "t2"],
+        },
+      ]),
+    });
+
+    await reconcileDurableRuns(new Date());
+    const first = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(first).toMatchObject({ status: "succeeded", findingKeys: ["tool-timeouts"] });
+    expect(await pendingOf(run.id)).toBeUndefined();
+    const writes = mocks.writeDetectorFinding.mock.calls.length;
+    const runWrites = mocks.writeDetectorRun.mock.calls.length;
+    expect(writes).toBeGreaterThan(0);
+    const streak = (await prisma.loop.findUniqueOrThrow({ where: { id: loop.id } })).failureStreak;
+
+    await reconcileDurableRuns(new Date());
+    const second = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(second).toEqual(first);
+    expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(writes);
+    expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(runWrites);
+    expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
+    expect((await prisma.loop.findUniqueOrThrow({ where: { id: loop.id } })).failureStreak).toBe(
+      streak,
+    );
+  });
+
+  describe("a dispatched attempt waiting for an agent slot", () => {
+    /** A running run on a session of its own, started at `startedAt`. */
+    async function startedRun(startedAt: Date) {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running" });
+      const session = await prisma.aISession.create({
+        data: { projectId: ids.project, workspaceId: ids.workspace },
+      });
+      await prisma.loopRun.update({
+        where: { id: run.id },
+        data: { sessionId: session.id, startedAt },
+      });
+      return { ...run, sessionId: session.id, loopId: loop.id };
+    }
+    const dispatch = (run: { id: string; sessionId: string }, timeoutMs: number) =>
+      dispatchLoopAttempt(prisma, {
+        runId: run.id,
+        attempt: 1,
+        sessionId: run.sessionId,
+        timeoutMs,
+        model: null,
+        provider: null,
+        source: null,
+      });
+    /** Until the DB clock, which claims and guards read, and this clock are past `deadline`. */
+    const waitPast = (deadline: Date) =>
+      vi.waitFor(
+        async () => {
+          const [{ past }] = await prisma.$queryRaw<Array<{ past: boolean }>>`
+            SELECT ${deadline}::timestamp < (clock_timestamp() AT TIME ZONE 'UTC') AS past`;
+          expect(past && Date.now() > deadline.getTime()).toBe(true);
+        },
+        { timeout: 10_000, interval: 100 },
+      );
+
+    it("times out an attempt never claimed before its deadline, without the agent running", async () => {
+      const run = await startedRun(new Date());
+      expect(await dispatch(run, 1_500)).toBe(true);
+      const { deadline } = await prisma.loopRunAttempt.findUniqueOrThrow({
+        where: { runId: run.id },
+      });
+      await waitPast(deadline);
+
+      expect(await claimNextLoopAttempt(prisma, 30_000)).toBeNull();
+      await reconcileDurableRuns(new Date());
+
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: "timed_out",
+        error: "The run exceeded its deadline.",
+      });
+      expect(
+        await prisma.loopRunAttempt.findUniqueOrThrow({ where: { runId: run.id } }),
+      ).toMatchObject({ owner: null, leaseUntil: null, result: null });
+    });
+
+    // BUG: the deadline runs from started_at at dispatch, so time spent waiting for an agent slot burns it.
+    it.fails(
+      "gives the third of three runs started together its budget once an agent slot frees",
+      async () => {
+        // The worker starts and dispatches all three at once: its processor returns
+        // right after the dispatch, so its own concurrency never holds a run back.
+        const startedAt = new Date();
+        const runs = [];
+        for (let i = 0; i < 3; i++) runs.push(await startedRun(startedAt));
+        for (const run of runs) expect(await dispatch(run, 2_000)).toBe(true);
+        const attempts = await prisma.loopRunAttempt.findMany({
+          where: { runId: { in: runs.map((r) => r.id) } },
+        });
+        // One deadline for all three, fixed at dispatch from the shared started_at.
+        expect(new Set(attempts.map((a) => a.deadline.getTime()))).toEqual(
+          new Set([startedAt.getTime() + 2_000]),
+        );
+
+        // One agent replica, loopRunConcurrency() = 2: it claims two and is then full.
+        const claimed = [
+          await claimNextLoopAttempt(prisma, 30_000),
+          await claimNextLoopAttempt(prisma, 30_000),
+        ];
+        const claimedIds = claimed.map((c) => c!.runId);
+        expect(runs.map((r) => r.id)).toEqual(expect.arrayContaining(claimedIds));
+        const waiting = runs.find((r) => !claimedIds.includes(r.id))!;
+
+        // Both turns run for their whole budget; their slots free only at the deadline.
+        await waitPast(attempts[0]!.deadline);
+        const next = await claimNextLoopAttempt(prisma, 30_000);
+        await reconcileDurableRuns(new Date());
+        const { status, error } = await prisma.loopRun.findUniqueOrThrow({
+          where: { id: waiting.id },
+        });
+        const { owner } = await prisma.loopRunAttempt.findUniqueOrThrow({
+          where: { runId: waiting.id },
+        });
+
+        // The run that never got a slot should be claimed now and keep running.
+        expect({ claimed: next?.runId ?? null, ran: owner !== null, status, error }).toEqual({
+          claimed: waiting.id,
+          ran: true,
+          status: "running",
+          error: null,
+        });
+      },
+    );
   });
 });
