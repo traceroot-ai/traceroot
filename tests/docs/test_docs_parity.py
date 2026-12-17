@@ -53,7 +53,8 @@ def test_docs_json_mdx_parity() -> None:
 
     disk_pages: set[str] = set()
     for mdx_path in DOCS_DIR.rglob("*.mdx"):
-        rel_str = str(mdx_path.relative_to(DOCS_DIR).with_suffix(""))
+        # docs.json spells pages with forward slashes whatever the host separator is.
+        rel_str = mdx_path.relative_to(DOCS_DIR).with_suffix("").as_posix()
         disk_pages.add(rel_str)
 
     missing_on_disk = declared_pages - disk_pages

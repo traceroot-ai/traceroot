@@ -6,6 +6,7 @@
   once per Postgres page (#20).
 """
 
+import os
 import subprocess
 import sys
 import sysconfig
@@ -15,6 +16,8 @@ from unittest.mock import MagicMock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "backfill_signal_trace_times.py"
+# Windows refuses to initialise sockets without SYSTEMROOT (WinError 10106).
+_HOST_ENV = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 
 from scripts.backfill_signal_trace_times import repair  # noqa: E402
 
@@ -29,7 +32,7 @@ def test_runs_without_pythonpath_set():
     result = subprocess.run(
         [sys.executable, "-S", str(SCRIPT), "--help"],
         cwd=REPO_ROOT,
-        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": site_packages},
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": site_packages, **_HOST_ENV},
         capture_output=True,
         text=True,
     )
