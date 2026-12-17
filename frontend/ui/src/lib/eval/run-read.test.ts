@@ -324,6 +324,58 @@ describe("response shape", () => {
   });
 });
 
+describe("declared version", () => {
+  it("returns the same mean for both manifest orders when one metric has two versions", async () => {
+    // The catalog keeps v9 and v10. The summary must not pick one because it was
+    // listed first: "v9" sorts above "v10", so that pick would change the mean.
+    const scores = [
+      {
+        scorerName: "acc",
+        scorerVersion: "v9",
+        numericValue: 0.2,
+        boolValue: null,
+        stringValue: null,
+        error: null,
+      },
+      {
+        scorerName: "acc",
+        scorerVersion: "v10",
+        numericValue: 0.9,
+        boolValue: null,
+        stringValue: null,
+        error: null,
+      },
+    ];
+    const manifest = (first: string, second: string) => [
+      {
+        name: "judge_a",
+        version: first,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+      {
+        name: "judge_b",
+        version: second,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+    ];
+    const summary = async (first: string, second: string) =>
+      byName(
+        (
+          await readBody([
+            run({
+              scorers: manifest(first, second),
+              results: [{ status: "passed", durationMs: 100, cost: null, scores }],
+            }),
+          ])
+        ).scores,
+      ).acc;
+    const forward = await summary("v10", "v9");
+    const reversed = await summary("v9", "v10");
+    expect(forward).toEqual(reversed);
+    expect(forward).toMatchObject({ value: 0.2, observed_count: 1, value_type: "numeric" });
+  });
+});
+
 describe("query cost", () => {
   it("sums the scores in one query, scoped to the run and its project", async () => {
     const results = Array.from({ length: 1001 }, (_, i) => ({
