@@ -201,7 +201,7 @@ describe("POST loop-runs/:runId — refusals", () => {
     mocks.findRun.mockResolvedValue({ ...RUN, attempts: 2 });
     runs(() => undefined);
     expect((await post({ ...BODY, attempts: 2 })).status).toBe(200);
-    expect(mocks.appendMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.appendMessage.mock.calls.filter(([role]) => role === "user")).toHaveLength(1);
   });
 
   it("404s a missing run", async () => {

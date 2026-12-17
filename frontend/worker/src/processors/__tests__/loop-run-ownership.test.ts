@@ -24,11 +24,12 @@ vi.mock("@traceroot/core", () => ({
       }),
       findFirst: mocks.findFirst,
     },
-    $transaction: (work: (tx: unknown) => Promise<unknown>) =>
-      work({
+    $transaction(work: (tx: unknown) => Promise<unknown>) {
+      return work({
         loopRun: { updateMany: mocks.updateMany },
         aISession: { delete: mocks.deleteSession, update: mocks.meter },
-      }),
+      });
+    },
   },
 }));
 vi.mock("@traceroot/core/agent-service", () => ({ agentRequestHeaders: () => ({}) }));
@@ -44,7 +45,8 @@ const attempt = { id: "run", status: "running", attempts: 2 };
 
 describe("loop run ownership before dispatch", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "fresh" })));
+    const createSession = vi.fn(async () => Response.json({ id: "fresh" }));
+    vi.stubGlobal("fetch", createSession);
     mocks.findFirst.mockResolvedValue({ sessionId: null });
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.post.mockResolvedValue({
@@ -89,7 +91,8 @@ describe("loop run ownership before dispatch", () => {
   });
 
   it("leaves the linked session for the retry if reclaimed after linking", async () => {
-    mocks.findFirst.mockResolvedValueOnce({ sessionId: null }).mockResolvedValueOnce(null);
+    mocks.findFirst.mockResolvedValueOnce({ sessionId: null });
+    mocks.findFirst.mockResolvedValueOnce(null);
     await processLoopRun(job);
     expect(mocks.findFirst).toHaveBeenLastCalledWith({
       where: { ...attempt, sessionId: "fresh" },
@@ -101,7 +104,7 @@ describe("loop run ownership before dispatch", () => {
     expect(mocks.finish).not.toHaveBeenCalled();
   });
 
-  it.each([null, "existing"])("sends the current attempt with session %s", async (sessionId) => {
+  it.each([null, "existing"])("sends the attempt for %s", async (sessionId) => {
     mocks.findFirst.mockResolvedValueOnce({ sessionId });
     await processLoopRun(job);
     expect(fetch).toHaveBeenCalledTimes(sessionId ? 0 : 1);
