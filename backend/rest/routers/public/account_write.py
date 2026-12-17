@@ -222,12 +222,18 @@ async def _send_internal_write(method: str, path: str, payload: dict) -> dict:
     return data
 
 
+_DOT_SEGMENTS = frozenset({".", ".."})
+
+
 def _resource_path(resource: str, resource_id: str, suffix: str = "") -> str:
     """Build an internal write route path for one resource by id.
 
     The id is percent-encoded (including ``/``) before it is spliced into the
     path, so a reserved character in a public path parameter cannot rewrite
-    the internal request's path or query.
+    the internal request's path or query. Dot-segments (``.`` and ``..``) are
+    refused with 404 before any request leaves this process because
+    ``urllib.parse.quote`` leaves ``.`` unencoded and ``httpx`` resolves
+    dot-segments during URL normalization.
 
     Args:
         resource (str): The plural resource segment, e.g. ``"detectors"``.
@@ -236,7 +242,12 @@ def _resource_path(resource: str, resource_id: str, suffix: str = "") -> str:
 
     Returns:
         str: ``"/api/internal/write/{resource}/{id}{suffix}"``.
+
+    Raises:
+        HTTPException: 404 if ``resource_id`` is empty or a dot-segment.
     """
+    if not resource_id or resource_id in _DOT_SEGMENTS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     return f"/api/internal/write/{resource}/{quote(resource_id, safe='')}{suffix}"
 
 
