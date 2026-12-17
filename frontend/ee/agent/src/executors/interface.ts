@@ -68,3 +68,21 @@ export interface Executor {
   /** Whether this executor has native git support. */
   hasNativeGit?(): boolean;
 }
+
+/**
+ * Raw byte transfer for repair sandboxes. Unlike `writeFile`/`readFile`, which
+ * carry text for host tools, these never decode, re-encode or truncate:
+ * `readBytes` fails instead of returning a partial file. Callers check what
+ * arrived against a SHA-256 computed inside the sandbox (repair/verified-transfer.ts).
+ */
+export interface ByteTransfer {
+  /** Write `data` to `path` exactly, replacing any file there. Fails if the write fails. */
+  writeBytes(path: string, data: Buffer): Promise<void>;
+  /** Read `path` exactly. Fails, never truncates, if it holds more than `maxBytes`. */
+  readBytes(path: string, maxBytes: number): Promise<Buffer>;
+}
+
+/** An executor created from a repair profile: owned by one attempt, with byte transfer. */
+export interface RepairExecutor extends Executor, ByteTransfer {
+  readonly repair: import("./repair-profile.js").RepairSandboxProfile;
+}
