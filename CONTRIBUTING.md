@@ -85,7 +85,7 @@ Helpful defaults:
 
 ## Integration Documentation Template
 
-Integration pages under `docs/integrations/` follow a fixed eight-section structure. See [`docs/README.md`](docs/README.md) for the template.
+Integration pages under `docs/integrations/` follow a fixed structure. See [`docs/README.md`](docs/README.md) for the template and the sections it requires.
 
 ## License
 
