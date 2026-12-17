@@ -1,0 +1,5 @@
+{
+  "id": "refund-create",
+  "input": { "intent": "refund", "orderId": "o-77" },
+  "expected": { "tool": "refunds.create", "args": { "orderId": "o-77" } }
+}
