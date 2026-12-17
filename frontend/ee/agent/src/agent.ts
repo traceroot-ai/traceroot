@@ -1,4 +1,3 @@
-import type { LoopAttemptOwner } from "@traceroot/core/loops";
 import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
@@ -15,7 +14,7 @@ import {
   type ProviderModelConfig,
 } from "@traceroot/core/model-resolver";
 import { REGISTRY } from "@traceroot-ai/tools";
-import { SessionManager, type TurnAttribution } from "./session.js";
+import { SessionManager, type Persist, type TurnAttribution } from "./session.js";
 import { automatedRcaMessage, messagesToLlm } from "./automated-rca.js";
 import { createWritePolicyHook } from "./tools/write-policy.js";
 import { captureLlmContent, TRUNCATED_ATTRIBUTE } from "./llm-content.js";
@@ -108,7 +107,7 @@ export interface AgentRunnerConfig {
   projectId: string;
   workspaceId: string;
   userId: string;
-  loopOwner?: LoopAttemptOwner;
+  persist?: Persist;
   systemPrompt: string;
   tools: AgentTool<any>[];
   model?: string;
@@ -131,7 +130,8 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
 }> {
   const requestedModel = config.model || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
-  if (config.loopOwner) removeAgent(config.sessionId);
+  // A durable turn must not reuse an agent whose session writes are unguarded.
+  if (config.persist) removeAgent(config.sessionId);
   const cachedModel = sessionModels.get(config.sessionId);
   const existingAgent = sessionAgents.get(config.sessionId);
   const existingManager = sessionManagers.get(config.sessionId);
@@ -205,7 +205,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   const streamFn = agent.streamFn;
   agent.streamFn = (...args) => withProviderNetworkPolicy(() => streamFn(...args));
 
-  const sessionManager = new SessionManager(config.sessionId, config.loopOwner);
+  const sessionManager = new SessionManager(config.sessionId, config.persist);
 
   // Load existing conversation history
   const agentMessages = await sessionManager.buildContext();

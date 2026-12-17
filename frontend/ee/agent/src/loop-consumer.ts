@@ -1,10 +1,10 @@
 import { prisma } from "@traceroot/core";
 import {
   claimNextLoopAttempt,
-  finalizeLoopUsage,
   heartbeatLoopAttempt,
-  releaseUnstartedLoopAttempt,
+  releaseLoopAttempt,
   storeLoopAttemptResult,
+  type ClaimedLoopAttempt,
 } from "@traceroot/core/loops";
 import { executeDurableLoopTurn } from "./loop-run-route.js";
 
@@ -12,98 +12,83 @@ const LEASE_MS = 30_000;
 const POLL_MS = 1_000;
 const CONCURRENCY = 2;
 
+export function isDurableLoopExecutionEnabled(value = process.env.LOOP_DURABLE_EXECUTION): boolean {
+  return ["true", "1", "yes", "on"].includes((value ?? "").trim().toLowerCase());
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
+}
+
 /** Start only after all legacy schedulers have drained. */
 export function startLoopConsumer(): () => Promise<void> {
-  if (process.env.LOOP_DURABLE_EXECUTION !== "true") return async () => undefined;
+  if (!isDurableLoopExecutionEnabled()) return async () => undefined;
   let stopped = false;
-  const active = new Map<AbortController, Promise<void>>();
-  const timers = new Set<ReturnType<typeof setTimeout>>();
-  const claims = new Set<Promise<unknown>>();
-  async function poll(): Promise<void> {
-    if (stopped) return;
-    try {
-      let releaseGate!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        releaseGate = resolve;
-      });
-      claims.add(gate);
-      let job: Awaited<ReturnType<typeof claimNextLoopAttempt>>;
-      try {
-        job = await claimNextLoopAttempt(prisma, LEASE_MS);
-        if (stopped && job) {
-          await releaseUnstartedLoopAttempt(prisma, job.identity);
-          job = null;
-        }
-      } finally {
-        claims.delete(gate);
-        releaseGate();
-      }
-      if (stopped) return;
-      if (job) {
-        const controller = new AbortController();
-        let finishExecution!: () => void;
-        const execution = new Promise<void>((resolve) => {
-          finishExecution = resolve;
+  const stop = new AbortController();
+
+  async function run(job: ClaimedLoopAttempt): Promise<void> {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    stop.signal.addEventListener("abort", abort);
+    const deadline = setTimeout(abort, Math.max(0, job.deadline.getTime() - Date.now()));
+    let beating = false;
+    const heartbeat = setInterval(() => {
+      if (beating) return;
+      beating = true;
+      heartbeatLoopAttempt(prisma, job.owner, LEASE_MS)
+        .then((owned) => {
+          if (!owned) abort();
+        })
+        .catch((error) => {
+          console.error(`[Agent] Loop run ${job.runId} heartbeat failed:`, error);
+          abort();
+        })
+        .finally(() => {
+          beating = false;
         });
-        active.set(controller, execution);
-        let heartbeatBusy = false;
-        const heartbeat = setInterval(() => {
-          if (heartbeatBusy) return;
-          heartbeatBusy = true;
-          void heartbeatLoopAttempt(prisma, job.identity, LEASE_MS)
-            .then((owned) => {
-              if (!owned) controller.abort();
-            })
-            .catch(() => controller.abort())
-            .finally(() => {
-              heartbeatBusy = false;
-            });
-        }, LEASE_MS / 3);
-        const deadline = setTimeout(
-          () => controller.abort(),
-          Math.max(0, job.deadline.getTime() - Date.now()),
-        );
-        try {
-          let result: Awaited<ReturnType<typeof executeDurableLoopTurn>>;
-          try {
-            result = await executeDurableLoopTurn(
-              job.identity,
-              job.deadline,
-              job.model,
-              job.provider,
-              job.source,
-              controller.signal,
-            );
-          } finally {
-            await finalizeLoopUsage(prisma, job.identity);
-          }
-          if (!controller.signal.aborted) {
-            await storeLoopAttemptResult(prisma, job.identity, result);
-          }
-        } finally {
-          clearInterval(heartbeat);
-          clearTimeout(deadline);
-          active.delete(controller);
-          finishExecution();
-        }
-      }
-    } catch {
-      console.error("[Agent] Loop consumer failed");
+    }, LEASE_MS / 3);
+    try {
+      const result = await executeDurableLoopTurn(job, controller.signal);
+      if (!controller.signal.aborted) await storeLoopAttemptResult(prisma, job.owner, result);
     } finally {
-      if (!stopped) {
-        const timer = setTimeout(() => {
-          timers.delete(timer);
-          void poll();
-        }, POLL_MS);
-        timers.add(timer);
+      clearInterval(heartbeat);
+      clearTimeout(deadline);
+      stop.signal.removeEventListener("abort", abort);
+    }
+  }
+
+  async function worker(): Promise<void> {
+    while (!stopped) {
+      try {
+        const job = await claimNextLoopAttempt(prisma, LEASE_MS);
+        if (!job) {
+          await sleep(POLL_MS, stop.signal);
+          continue;
+        }
+        if (stopped) {
+          await releaseLoopAttempt(prisma, job.owner);
+          return;
+        }
+        await run(job);
+      } catch (error) {
+        console.error("[Agent] Loop consumer failed:", error);
+        await sleep(POLL_MS, stop.signal);
       }
     }
   }
-  for (let i = 0; i < CONCURRENCY; i++) void poll();
+
+  const workers = Array.from({ length: CONCURRENCY }, () => worker());
   return async () => {
     stopped = true;
-    for (const timer of timers) clearTimeout(timer);
-    for (const controller of active.keys()) controller.abort();
-    await Promise.allSettled([...claims, ...active.values()]);
+    stop.abort();
+    await Promise.allSettled(workers);
   };
 }

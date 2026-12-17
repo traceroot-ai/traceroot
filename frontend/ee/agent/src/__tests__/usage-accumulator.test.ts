@@ -49,32 +49,6 @@ describe("UsageAccumulator", () => {
     mocks.calculateCost.mockResolvedValue(0.42);
   });
 
-  it("checkpoints each billable call in order with its own cost and BYOK attribution", async () => {
-    const checkpoint = vi.fn(async () => {});
-    const acc = new UsageAccumulator(checkpoint, true);
-    acc.onEvent(messageEnd({ input: 10, output: 2 }));
-    acc.onEvent(messageEnd({ input: 0, output: 0 }));
-    acc.onEvent(messageEnd({ input: 20, output: 3, cost: { total: 0.05 } }));
-
-    const usage = await acc.toTokenUsage(true);
-    const source = { model: "test-model", provider: "test-provider", isByok: true };
-    expect(checkpoint.mock.calls).toEqual([
-      [0, { ...source, inputTokens: 10, outputTokens: 2, cost: 0.42 }],
-      [1, { ...source, inputTokens: 20, outputTokens: 3, cost: 0.05 }],
-    ]);
-    expect(usage?.cost).toBeCloseTo(0.47);
-  });
-
-  it("reports a failed checkpoint even if the next call is saved", async () => {
-    const checkpoint = vi.fn(async () => {}).mockRejectedValueOnce(new Error("write failed"));
-    const acc = new UsageAccumulator(checkpoint);
-    acc.onEvent(messageEnd({ input: 10 }));
-    acc.onEvent(messageEnd({ input: 20 }));
-
-    await expect(acc.toTokenUsage(false)).rejects.toThrow("write failed");
-    expect(checkpoint).toHaveBeenNthCalledWith(2, 1, expect.objectContaining({ inputTokens: 20 }));
-  });
-
   it("sums usage across message_end events and uses the stream-reported cost", async () => {
     const acc = new UsageAccumulator();
     acc.onEvent(messageEnd({ input: 10, output: 5, cost: { total: 0.01 } }));

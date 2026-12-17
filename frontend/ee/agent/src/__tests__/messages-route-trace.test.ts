@@ -173,7 +173,7 @@ describe("POST .../messages — enabled", () => {
     expect(sse).toContain(`event: trace\ndata: ${JSON.stringify({ status: "pending", traceId })}`);
     expect(observeOpts.metadata).toEqual({ kind: "chat", session_id: "s1" });
     await vi.waitFor(() => expect(stampTraceStatus).toHaveBeenCalledTimes(1));
-    expect(stampTraceStatus).toHaveBeenCalledWith("assistant-row-1", "available", undefined);
+    expect(stampTraceStatus).toHaveBeenCalledWith("assistant-row-1", "available");
   });
 
   it("ends a chat turn with `done` even when the trace upload never settles", async () => {
@@ -191,7 +191,7 @@ describe("POST .../messages — enabled", () => {
     const { sse } = await post({ message: "hi" });
     expect(sse).toContain("event: done");
     await vi.waitFor(() =>
-      expect(stampTraceStatus).toHaveBeenCalledWith("assistant-row-1", "failed", undefined),
+      expect(stampTraceStatus).toHaveBeenCalledWith("assistant-row-1", "failed"),
     );
   });
 

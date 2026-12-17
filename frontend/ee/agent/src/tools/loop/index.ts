@@ -2,7 +2,7 @@ import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ApiClient } from "@traceroot-ai/tools";
 import { prisma, type Prisma } from "@traceroot/core";
-import { withLoopAttempt, type LoopAttemptOwner } from "@traceroot/core/loops";
+import type { Persist } from "../../session.js";
 import { untrusted } from "../../untrusted.js";
 import { LOOP_LIMITS, LOOP_MEMORY, listMemory, upsertMemory } from "@traceroot/core/loops";
 import {
@@ -80,7 +80,8 @@ export interface LoopToolsParams {
   userId: string;
   loopId: string;
   runId: string;
-  loopOwner?: LoopAttemptOwner;
+  /** Guards the memory write for a durable run. */
+  persist?: Persist;
   lookbackHours: number;
   /** The run's start: the window ends here. */
   now: Date;
@@ -201,13 +202,6 @@ const describeTraceFields = (registryText: string) =>
 export const SQL_MAX_ROWS = 100;
 
 export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
-  if (
-    params.loopOwner &&
-    (params.loopOwner.runId !== params.runId ||
-      params.loopOwner.loopId !== params.loopId ||
-      params.loopOwner.projectId !== params.projectId)
-  )
-    throw new Error("Loop attempt identity mismatch");
   const db = params.db ?? prisma;
   const window = loopWindow(params);
   const windowNote =
@@ -326,10 +320,7 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
         content: String(args.content ?? ""),
         expiresAt: days === undefined ? null : new Date(Date.now() + days * 86_400_000),
       };
-      const write = params.loopOwner
-        ? await withLoopAttempt(prisma, params.loopOwner, (tx) => upsertMemory(tx, input))
-        : await upsertMemory(db, input);
-      if (!write) throw new Error("Loop attempt no longer owns this memory write");
+      const write = await (params.persist ?? ((w) => w(db)))((tx) => upsertMemory(tx, input));
       return text(
         write.ok ? `Saved note "${String(args.key).trim()}".` : `Not saved: ${write.error}.`,
       );

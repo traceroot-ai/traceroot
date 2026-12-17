@@ -1,7 +1,6 @@
 import { priceReportedCall, type ReportedCall } from "@traceroot/core";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { TokenUsageData } from "./session.js";
-import type { LoopCallUsage } from "@traceroot/core/loops";
 
 /**
  * Accumulates token usage across a run's message_end events (one per
@@ -11,14 +10,6 @@ import type { LoopCallUsage } from "@traceroot/core/loops";
  * unbilled runs are visible in the logs.
  */
 export class UsageAccumulator {
-  private checkpointChain: Promise<void> = Promise.resolve();
-  private callIndex = 0;
-  private checkpointError: unknown;
-
-  constructor(
-    private checkpoint?: (index: number, usage: LoopCallUsage) => Promise<void>,
-    private isByok = false,
-  ) {}
   private inputTokens = 0;
   private outputTokens = 0;
   private cacheReadTokens = 0;
@@ -70,39 +61,6 @@ export class UsageAccumulator {
           cost: reported,
         });
       }
-      if (
-        this.checkpoint &&
-        msg.model &&
-        (reported > 0 || input || output || cacheRead || cacheWrite)
-      ) {
-        const index = this.callIndex++;
-        const checkpoint = this.checkpoint;
-        const model = msg.model;
-        const provider = msg.provider || "unknown";
-        const call = { input, output, cacheRead, cacheWrite, cacheWrite1h, cost: reported };
-        this.checkpointChain = this.checkpointChain
-          .then(async () => {
-            let cost = reported;
-            if (cost === 0) {
-              try {
-                cost = await priceReportedCall(model, call);
-              } catch {
-                cost = 0;
-              }
-            }
-            await checkpoint(index, {
-              model,
-              provider,
-              isByok: this.isByok,
-              inputTokens: input,
-              outputTokens: output,
-              cost,
-            });
-          })
-          .catch((error: unknown) => {
-            this.checkpointError ??= error;
-          });
-      }
       // Cumulative session total — last message_end wins, mirroring how the
       // live stream updates the usage footer.
       if (usage.totalTokens != null) this.totalTokens = usage.totalTokens;
@@ -112,8 +70,6 @@ export class UsageAccumulator {
   }
 
   async toTokenUsage(isByok: boolean): Promise<TokenUsageData | undefined> {
-    await this.checkpointChain;
-    if (this.checkpointError) throw this.checkpointError;
     if (!this.model) return undefined;
 
     // Price each unpriced call on its own token counts. A failing lookup must

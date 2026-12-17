@@ -10,13 +10,14 @@ import { prisma, Prisma } from "@traceroot/core";
 import {
   createRun,
   hasActiveRun,
+  lockLoopAttempt,
   loopAgentResultSchema,
   nextRunAt,
   scheduleFromColumns,
 } from "@traceroot/core/loops";
-import { finishLoopRun } from "./finish.js";
-import { PENDING_FINDINGS_KEY, publishLoopFindings, republishPendingFindings } from "./publish.js";
-import { outcomeOf } from "../processors/loop-run-processor.js";
+import { finishLoopRun, type FinishGuard } from "./finish.js";
+import { republishPendingFindings } from "./publish.js";
+import { settleLoopResult } from "./settle.js";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
 import {
   LOOP_RECLAIM_GRACE_MS,
@@ -158,7 +159,7 @@ export async function reclaimStaleRuns(
 ): Promise<{ retried: number; failed: number }> {
   const cutoff = new Date(now.getTime() - timeoutMs - LOOP_RECLAIM_GRACE_MS);
   const stale = await prisma.loopRun.findMany({
-    where: { status: "running", startedAt: { lt: cutoff }, durableDeadline: null },
+    where: { status: "running", startedAt: { lt: cutoff }, durableAttempt: { is: null } },
     select: { id: true, loopId: true, trigger: true, attempts: true, startedAt: true },
     take: TICK_BATCH,
   });
@@ -169,7 +170,12 @@ export async function reclaimStaleRuns(
     try {
       if (run.attempts < LOOP_RUN_MAX_ATTEMPTS) {
         const reset = await prisma.loopRun.updateMany({
-          where: { id: run.id, status: "running", startedAt: run.startedAt, durableDeadline: null },
+          where: {
+            id: run.id,
+            status: "running",
+            startedAt: run.startedAt,
+            durableAttempt: { is: null },
+          },
           data: { status: "pending", attempts: run.attempts + 1, startedAt: null },
         });
         if (reset.count === 0) continue;
@@ -194,17 +200,28 @@ export async function reclaimStaleRuns(
   return { retried, failed };
 }
 
-/** Accept completed attempts before considering their deadline. */
+type AttemptState = Awaited<ReturnType<typeof lockLoopAttempt>>;
+const attemptIs =
+  (runId: string, check: (state: NonNullable<AttemptState>) => boolean): FinishGuard =>
+  async (tx) => {
+    const state = await lockLoopAttempt(tx, runId);
+    return state !== null && check(state);
+  };
+
+/** Accept stored results before considering their deadline or lease. */
 export async function reconcileDurableRuns(now: Date): Promise<void> {
   const runs = await prisma.loopRun.findMany({
     where: {
       status: "running",
-      durableDeadline: { not: null },
-      OR: [
-        { durableResult: { not: Prisma.DbNull } },
-        { durableDeadline: { lte: now } },
-        { durableOwner: { not: null }, durableLeaseUntil: { lte: now } },
-      ],
+      durableAttempt: {
+        is: {
+          OR: [
+            { result: { not: Prisma.DbNull } },
+            { deadline: { lte: now } },
+            { owner: { not: null }, leaseUntil: { lte: now } },
+          ],
+        },
+      },
     },
     select: {
       id: true,
@@ -212,61 +229,43 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
       trigger: true,
       attempts: true,
       metadata: true,
-      durableDeadline: true,
-      durableResult: true,
-      durableModel: true,
-      durableProvider: true,
-      durableSource: true,
-      durableOwner: true,
-      durableLeaseUntil: true,
       startedAt: true,
+      durableAttempt: {
+        select: { result: true, deadline: true, model: true, provider: true, source: true },
+      },
     },
     take: TICK_BATCH,
   });
-  for (const run of runs) {
+  for (const { durableAttempt: attempt, ...run } of runs) {
+    if (!attempt) continue;
+    const running = { ...run, fromStatus: "running" as const };
     try {
-      if (run.durableResult !== null) {
-        const parsed = loopAgentResultSchema.safeParse(run.durableResult);
-        const result = parsed.success ? parsed.data : null;
-        const timeoutMs = Math.max(
-          1,
-          (run.durableDeadline?.getTime() ?? 0) - (run.startedAt?.getTime() ?? 0),
-        );
-        const finish = result
-          ? outcomeOf(result, timeoutMs)
-          : { status: "failed" as const, error: "The agent returned an invalid result." };
-        const findings = finish.status === "quiet" ? (result?.findings ?? []) : [];
-        const model = result?.modelUsed;
-        const accepted = await finishLoopRun(
-          { ...run, fromStatus: "running", durable: "result" },
-          {
-            ...finish,
-            ...(findings.length > 0 && {
-              status: "succeeded" as const,
-              findingKeys: findings.map((f) => f.key),
-            }),
-            metadata: {
-              model: model?.model ?? run.durableModel,
-              provider: model?.provider ?? run.durableProvider,
-              source: model?.source ?? run.durableSource,
-              ...finish.metadata,
-              ...(findings.length > 0 && { [PENDING_FINDINGS_KEY]: { findings } }),
-            },
-          },
+      if (attempt.result !== null) {
+        const parsed = loopAgentResultSchema.safeParse(attempt.result);
+        const timeoutMs = Math.max(1, attempt.deadline.getTime() - (run.startedAt?.getTime() ?? 0));
+        await settleLoopResult(
+          running,
+          parsed.success
+            ? { result: parsed.data }
+            : { finish: { status: "failed", error: "The agent returned an invalid result." } },
+          attempt,
+          timeoutMs,
           now,
+          attemptIs(run.id, (s) => s.result !== null),
         );
-        if (accepted && findings.length > 0) await publishLoopFindings(run.id);
-      } else if (run.durableDeadline && run.durableDeadline <= now) {
+      } else if (attempt.deadline <= now) {
         await finishLoopRun(
-          { ...run, fromStatus: "running", durable: "timeout" },
+          running,
           { status: "timed_out", error: "The run exceeded its deadline." },
           now,
+          attemptIs(run.id, (s) => s.result === null && s.expired),
         );
-      } else if (run.durableOwner && run.durableLeaseUntil && run.durableLeaseUntil <= now) {
+      } else {
         await finishLoopRun(
-          { ...run, fromStatus: "running", durable: "lost" },
+          running,
           { status: "failed", error: "The agent executing this loop stopped." },
           now,
+          attemptIs(run.id, (s) => s.result === null && !s.expired && s.lost),
         );
       }
     } catch (error) {

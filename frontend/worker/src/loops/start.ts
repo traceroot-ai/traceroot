@@ -38,15 +38,12 @@ interface Skip {
   error: string;
 }
 
-export async function startLoopRun(
-  run: {
-    id: string;
-    loopId: string;
-    projectId: string;
-    attempts?: number;
-  },
-  durableTimeoutMs?: number,
-): Promise<LoopRunStart> {
+export async function startLoopRun(run: {
+  id: string;
+  loopId: string;
+  projectId: string;
+  attempts: number;
+}): Promise<LoopRunStart> {
   return prisma.$transaction(async (tx) => {
     // `$executeRaw`: pg_advisory_xact_lock returns void, which $queryRaw cannot read.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('loop_runs'), hashtext(${run.projectId}))`;
@@ -66,11 +63,7 @@ export async function startLoopRun(
         },
       },
     });
-    if (
-      current?.status !== "pending" ||
-      (run.attempts !== undefined && current.attempts !== run.attempts)
-    )
-      return "taken";
+    if (current?.status !== "pending" || current.attempts !== run.attempts) return "taken";
 
     const now = new Date();
     const { project } = current;
@@ -103,16 +96,10 @@ export async function startLoopRun(
     }
 
     const moved = await tx.loopRun.updateMany({
-      where: { id: run.id, status: "pending", attempts: current.attempts },
+      where: { id: run.id, status: "pending", attempts: run.attempts },
       data: skip
         ? { status: skip.status, error: skip.error, finishedAt: now }
-        : {
-            status: "running",
-            startedAt: now,
-            ...(durableTimeoutMs !== undefined && {
-              durableDeadline: new Date(now.getTime() + durableTimeoutMs),
-            }),
-          },
+        : { status: "running", startedAt: now },
     });
     if (moved.count === 0) return "taken";
     return skip ? "skipped" : "started";

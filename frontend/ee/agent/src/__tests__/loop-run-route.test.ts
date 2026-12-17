@@ -33,6 +33,7 @@ vi.mock("../session.js", () => ({
   executionBelongsToProject: vi.fn(),
   projectWorkspaceId: vi.fn(),
   stampTraceStatus: vi.fn(async () => {}),
+  attemptPersist: vi.fn(),
 }));
 vi.mock("../agent.js", () => ({
   getOrCreateAgent: mocks.getOrCreateAgent,
@@ -187,20 +188,18 @@ describe("durable turn tracing", () => {
       .mockImplementation(async (_meta, fn) => ({ value: await fn(), trace: "disabled" }));
     mocks.runAgent.mockImplementation(async (_agent, _message, handler) => handler.onDone());
     const { executeDurableLoopTurn } = await import("../loop-run-route.js");
-    const identity = {
-      runId: "run-1",
-      loopId: "loop-1",
-      projectId: "p1",
-      sessionId: "sess-1",
-      attempt: 1,
-      owner: "owner",
-    };
     await executeDurableLoopTurn(
-      identity,
-      new Date(Date.now() + 60_000),
-      null,
-      null,
-      null,
+      {
+        owner: "owner",
+        runId: "run-1",
+        loopId: "loop-1",
+        projectId: "p1",
+        sessionId: "sess-1",
+        deadline: new Date(Date.now() + 60_000),
+        model: null,
+        provider: null,
+        source: null,
+      },
       new AbortController().signal,
     );
     expect(traced).toHaveBeenCalledWith(

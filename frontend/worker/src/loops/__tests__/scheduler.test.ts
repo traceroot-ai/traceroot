@@ -165,33 +165,32 @@ describe("startLoopScheduler", () => {
 
 describe("reconcileDurableRuns", () => {
   it("distinguishes lost ownership from an absolute deadline", async () => {
-    const base = {
-      loopId: "l1",
-      trigger: "manual",
-      attempts: 1,
-      metadata: null,
-      durableResult: null,
-      durableModel: null,
-      durableProvider: null,
-      durableSource: null,
-      durableOwner: "owner",
-      durableLeaseUntil: new Date(NOW.getTime() - 1),
-      startedAt: NOW,
-    };
+    const base = { loopId: "l1", trigger: "manual", attempts: 1, metadata: null, startedAt: NOW };
+    const attempt = { result: null, model: null, provider: null, source: null };
     db.loopRun.findMany.mockResolvedValue([
-      { ...base, id: "lost", durableDeadline: new Date(NOW.getTime() + 1000) },
-      { ...base, id: "timeout", durableDeadline: new Date(NOW.getTime() - 1) },
+      {
+        ...base,
+        id: "lost",
+        durableAttempt: { ...attempt, deadline: new Date(NOW.getTime() + 1) },
+      },
+      {
+        ...base,
+        id: "timeout",
+        durableAttempt: { ...attempt, deadline: new Date(NOW.getTime() - 1) },
+      },
     ]);
     await reconcileDurableRuns(NOW);
     expect(finishLoopRun).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "lost", durable: "lost" }),
+      expect.objectContaining({ id: "lost" }),
       expect.objectContaining({ status: "failed" }),
       NOW,
+      expect.any(Function),
     );
     expect(finishLoopRun).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "timeout", durable: "timeout" }),
+      expect.objectContaining({ id: "timeout" }),
       expect.objectContaining({ status: "timed_out" }),
       NOW,
+      expect.any(Function),
     );
   });
 });

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { prisma, ModelSource } from "@traceroot/core";
-import { existingLoopSignals, type LoopAttemptOwner } from "@traceroot/core/loops";
+import { existingLoopSignals, type ClaimedLoopAttempt } from "@traceroot/core/loops";
 import {
   LOOP_LIMITS,
   LOOP_RUN_TRIGGER_POLICY,
@@ -23,7 +23,7 @@ import {
   type RunStreamResult,
 } from "./run-stream.js";
 import { ROOT_SPAN_NAME, turnTraceId, type AgentTraceMeta } from "./self-trace.js";
-import { getSession, type SessionManager } from "./session.js";
+import { attemptPersist, getSession, type Persist, type SessionManager } from "./session.js";
 import { newLoopRunState, type LoopRunState } from "./tools/loop/budget.js";
 import { describeLoopWindow } from "./tools/query-window.js";
 import { createLoopTools, loopWindow } from "./tools/loop/index.js";
@@ -171,27 +171,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
   const body = parseRequest(raw);
   if (typeof body === "string") return c.json({ error: body }, 400);
 
-  const run = await prisma.loopRun.findUnique({
-    where: { id: runId },
-    select: {
-      id: true,
-      projectId: true,
-      loopId: true,
-      seq: true,
-      trigger: true,
-      status: true,
-      sessionId: true,
-      loop: {
-        select: {
-          name: true,
-          detectorId: true,
-          instructions: true,
-          lookbackHours: true,
-          dryRun: true,
-        },
-      },
-    },
-  });
+  const run = await readLoopRun(runId);
   // A run of another project is as missing as no run at all.
   if (!run || run.projectId !== projectId) return c.json({ error: "loop run not found" }, 404);
   if (run.status !== "running") {
@@ -216,7 +196,6 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       runId,
       requestStart,
       signal: c.req.raw.signal,
-      claimed: true,
     }),
   );
 });
@@ -247,44 +226,36 @@ async function readLoopRun(runId: string) {
   });
 }
 
+/** Run a claimed attempt's turn; every shared write is guarded by its ownership. */
 export async function executeDurableLoopTurn(
-  identity: LoopAttemptOwner,
-  deadline: Date,
-  model: string | null,
-  provider: string | null,
-  source: string | null,
+  job: ClaimedLoopAttempt,
   signal: AbortSignal,
 ): Promise<LoopAgentResult> {
-  signal.throwIfAborted();
-  const run = await readLoopRun(identity.runId);
-  if (
-    !run ||
-    run.projectId !== identity.projectId ||
-    run.loopId !== identity.loopId ||
-    run.sessionId !== identity.sessionId ||
-    run.status !== "running"
-  )
-    return errorResult("Loop attempt identity mismatch");
-  const session = await getSession(identity.sessionId, "", identity.projectId);
+  const run = await readLoopRun(job.runId);
+  if (!run) return errorResult("Loop run not found");
+  const session = await getSession(job.sessionId, "", job.projectId);
   if (!session) return errorResult("Loop session not found");
-  if (source !== null && source !== "system" && source !== "byok")
+  if (job.source !== null && job.source !== "system" && job.source !== "byok")
     return errorResult("Invalid model source");
+  // Stopped while reading: don't start a turn nobody will store.
+  if (signal.aborted) return errorResult("Loop attempt stopped before it started");
+  if (!claimRun(job.sessionId)) return errorResult("a run is already in progress for this session");
   const requestStart = Date.now();
   return executeLoopTurn({
     run,
     session,
     body: {
-      sessionId: identity.sessionId,
-      deadlineMs: Math.max(1, deadline.getTime() - requestStart),
-      model: model ?? undefined,
-      providerName: provider ?? undefined,
-      source: (source ?? undefined) as ModelSource | undefined,
+      sessionId: job.sessionId,
+      deadlineMs: Math.max(1, job.deadline.getTime() - requestStart),
+      model: job.model ?? undefined,
+      providerName: job.provider ?? undefined,
+      source: (job.source ?? undefined) as ModelSource | undefined,
     },
-    projectId: identity.projectId,
-    runId: identity.runId,
+    projectId: job.projectId,
+    runId: job.runId,
     requestStart,
     signal,
-    loopOwner: identity,
+    persist: attemptPersist(job.owner),
   });
 }
 
@@ -296,8 +267,7 @@ async function executeLoopTurn({
   runId,
   requestStart,
   signal,
-  loopOwner,
-  claimed,
+  persist,
 }: {
   run: LoopRun;
   session: NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -306,13 +276,8 @@ async function executeLoopTurn({
   runId: string;
   requestStart: number;
   signal: AbortSignal;
-  loopOwner?: LoopAttemptOwner;
-  claimed?: boolean;
+  persist?: Persist;
 }): Promise<LoopAgentResult> {
-  if (!claimed && !claimRun(body.sessionId)) {
-    return errorResult("a run is already in progress for this session");
-  }
-
   let loopSignals: ExistingLoopSignal[];
   let recordedKeys: string[];
   try {
@@ -353,7 +318,6 @@ async function executeLoopTurn({
   let sessionManager: SessionManager;
   let userRow: Awaited<ReturnType<SessionManager["appendMessage"]>>;
   try {
-    if (loopOwner) signal.throwIfAborted();
     const tools = createLoopTools({
       projectId,
       userId: "",
@@ -368,7 +332,7 @@ async function executeLoopTurn({
       findingKeysBySignal: new Map(loopSignals.map((s) => [s.signalId, s.key])),
       maxNewFindingKeys,
       dryRun: run.loop.dryRun,
-      loopOwner,
+      persist,
     });
     ({ agent, sessionManager } = await getOrCreateAgent({
       sessionId: body.sessionId,
@@ -380,11 +344,9 @@ async function executeLoopTurn({
       model: body.model,
       providerName: body.providerName,
       source: body.source,
-      loopOwner,
+      persist,
     }));
-    if (loopOwner) signal.throwIfAborted();
     userRow = await sessionManager.appendMessage("user", message, attribution);
-    if (loopOwner) signal.throwIfAborted();
   } catch (error) {
     // The turn never started, so nothing else releases the claim.
     releaseRun(body.sessionId);
@@ -445,7 +407,6 @@ async function executeLoopTurn({
       sessionManager,
       attribution,
       trace,
-      loopOwner,
     });
   } finally {
     clearTimeout(deadline);
