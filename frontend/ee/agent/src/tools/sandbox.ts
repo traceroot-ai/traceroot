@@ -1,6 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
+import { MAX_TIMEOUT_SECONDS, normalizeTimeoutSeconds } from "../executors/timeout.js";
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -24,7 +25,11 @@ const bashSchema = Type.Object({
   }),
   command: Type.String({ description: "Bash command to execute" }),
   timeout: Type.Optional(
-    Type.Number({ description: "Timeout in seconds (optional, no default timeout)" }),
+    Type.Number({
+      description:
+        "Timeout in seconds (optional). Omit it, or pass 0, to use the sandbox's default " +
+        `timeout. At most ${Math.floor(MAX_TIMEOUT_SECONDS)}.`,
+    }),
   ),
 });
 
@@ -52,7 +57,12 @@ export function createBashTool(executor: Executor): AgentTool<any> {
         await executor.init();
       }
 
-      const result = await executor.exec(command, { timeout, signal });
+      // 0, negative and non-finite values mean "no timeout given" on every
+      // executor, and one too long for a Node timer is capped.
+      const result = await executor.exec(command, {
+        timeout: normalizeTimeoutSeconds(timeout),
+        signal,
+      });
 
       let output = "";
       if (result.stdout) output += result.stdout;
