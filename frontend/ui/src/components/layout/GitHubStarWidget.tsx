@@ -6,9 +6,6 @@ import { clientEnv } from "@/env.client";
 import { PixelStrip } from "@/components/layout/PixelStrip";
 
 const DISMISSED_KEY = "github-star-widget-dismissed";
-const STAR_CACHE_KEY = "github-star-count-cache";
-const STAR_CACHE_TTL = 60 * 60 * 1000; // 1 hour
-const REPO = "traceroot-ai/traceroot";
 
 function formatStarCount(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
@@ -23,28 +20,11 @@ export function GitHubStarWidget() {
   }, []);
 
   useEffect(() => {
-    const cached = localStorage.getItem(STAR_CACHE_KEY);
-    if (cached) {
-      try {
-        const { count, timestamp } = JSON.parse(cached) as { count: number; timestamp: number };
-        if (Date.now() - timestamp < STAR_CACHE_TTL) {
-          setStarCount(count);
-          return;
-        }
-      } catch {
-        // malformed cache entry — fall through to fetch
-      }
-    }
-    fetch(`https://api.github.com/repos/${REPO}`)
-      .then((r) => r.json())
-      .then((data: { stargazers_count?: number }) => {
-        if (typeof data.stargazers_count === "number") {
-          setStarCount(data.stargazers_count);
-          localStorage.setItem(
-            STAR_CACHE_KEY,
-            JSON.stringify({ count: data.stargazers_count, timestamp: Date.now() }),
-          );
-        }
+    // The server fetches the count from GitHub and caches it (app/api/github/stars).
+    fetch("/api/github/stars")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { stars?: unknown } | null) => {
+        if (typeof data?.stars === "number") setStarCount(data.stars);
       })
       .catch(() => {});
   }, []);
