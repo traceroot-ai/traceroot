@@ -23,11 +23,12 @@ const REPO_FILES = "https://raw.githubusercontent.com/traceroot-ai/traceroot";
 // Pinned to the commit that added the files, so emails already sent never change.
 const HEADER_IMAGES = `${REPO_FILES}/c810e45629c7f974de854bb4017c7e06fb3f3d72/frontend/ui/public/images`;
 
-/** The header images, drawn at 4x with the ink background baked in. */
+/** Stock header artwork. The compact Signals mark has a transparent background. */
 export const EMAIL_HEADER_IMAGES = {
   artTeal: `${HEADER_IMAGES}/email_header_art_teal.png`,
   artRed: `${HEADER_IMAGES}/email_header_art_red.png`,
   wordmarkWhite: `${HEADER_IMAGES}/email_header_wordmark_white.png`,
+  signalMark: `${REPO_FILES}/62ef1805fce04846cc96c820af06f5b1189d7808/frontend/ui/public/images/email_header_signal_mark.png`,
 } as const;
 
 const RED = "#E5484D";
@@ -47,6 +48,7 @@ export interface EmailHeader {
   line1: string;
   line2: string;
   tone?: EmailHeaderTone;
+  compactArtUrl?: string;
 }
 
 /** Monospace cells a line takes. */
@@ -77,6 +79,7 @@ export const emailHeaderLines = {
     return {
       line1: `${n} ${plural(n, "SIGNAL", "SIGNALS")} OPEN`,
       line2: parts.filter(Boolean).join(" · "),
+      compactArtUrl: EMAIL_HEADER_IMAGES.signalMark,
     };
   },
   /** `total`, `entries.length` and the alert window (`windowEnd - windowStart`). */
@@ -164,6 +167,8 @@ export const EMAIL_HEADER_HEAD = `<style>
     .hdr-cur { width: 8px !important; height: 14px !important; }
     .hdr-art { width: 30% !important; }
     .hdr-art img { width: 100% !important; height: auto !important; }
+    .hdr-art-wide { display: none !important; }
+    .hdr-art-compact { display: block !important; max-width: 140px; max-height: none !important; margin-left: auto; }
   }
 </style>
 <!--[if mso]>
@@ -229,6 +234,11 @@ export function renderEmailHeaderRow(header: EmailHeader, logo: EmailLogo = emai
 <!-- header:end -->`;
   }
   const art = header.tone === "red" ? EMAIL_HEADER_IMAGES.artRed : EMAIL_HEADER_IMAGES.artTeal;
+  // Only swap the decorative image in clients that apply the narrow-screen styles.
+  const wideClass = header.compactArtUrl ? ' class="hdr-art-wide"' : "";
+  const compactArt = header.compactArtUrl
+    ? `<!--[if !mso]><!--><img class="hdr-art-compact" src="${escapeHtml(header.compactArtUrl)}" width="0" height="0" alt="" style="display:none;width:0;height:0;max-height:0;overflow:hidden;border:0;"><!--<![endif]-->`
+    : "";
   return `<!-- header:start -->
 <tr><td bgcolor="${ink}" style="padding:0;background:${ink};">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${ink}" style="background:${ink};">
@@ -237,7 +247,7 @@ export function renderEmailHeaderRow(header: EmailHeader, logo: EmailLogo = emai
   <img src="${EMAIL_HEADER_IMAGES.wordmarkWhite}" width="110" height="17" alt="traceroot" style="display:block;border:0;width:110px;height:17px;font-family:${EMAIL_FONT_STACK};font-size:16px;line-height:17px;font-weight:600;color:#FFFFFF;">
   ${lines(l1, l2, accent, "#FFFFFF", GREY_ON_INK, 34)}
 </td>
-<td class="hdr-art" width="260" valign="top" style="width:260px;padding:0;"><img src="${art}" width="260" height="168" alt="" style="display:block;border:0;width:260px;height:168px;"></td>
+<td class="hdr-art" width="260" valign="top" style="width:260px;padding:0;"><img${wideClass} src="${art}" width="260" height="168" alt="" style="display:block;border:0;width:260px;height:168px;">${compactArt}</td>
 </tr></table>
 </td></tr>
 <!-- header:end -->`;
