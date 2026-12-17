@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { X, ArrowUp, ArrowDown, ExternalLink, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
@@ -150,46 +151,74 @@ export function SessionDetailPanel({
           <span className="text-sm font-medium">Session</span>
           <span className="truncate text-xs text-muted-foreground">{sessionId}</span>
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("up")}
-            disabled={!canNavigateUp}
-            className="h-7 w-7 p-0"
-            title="Previous session"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onNavigate("down")}
-            disabled={!canNavigateDown}
-            className="h-7 w-7 p-0"
-            title="Next session"
-          >
-            <ArrowDown className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setAiContext({
-                traceId: data?.traces[0]?.trace_id,
-                traceSessionId: sessionId,
-              });
-              setAiPanelOpen(!aiPanelOpen);
-            }}
-            className="ml-2 h-7 w-7 p-0"
-            title="AI Assistant"
-          >
-            <DOMAIN_ICONS.assistant className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+        <TooltipProvider delayDuration={150}>
+          <div className="flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("up")}
+                  disabled={!canNavigateUp}
+                  className="h-7 w-7 p-0"
+                  aria-label="Previous session"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Previous session</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onNavigate("down")}
+                  disabled={!canNavigateDown}
+                  className="h-7 w-7 p-0"
+                  aria-label="Next session"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Next session</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAiContext({
+                      traceId: data?.traces[0]?.trace_id,
+                      traceSessionId: sessionId,
+                    });
+                    setAiPanelOpen(!aiPanelOpen);
+                  }}
+                  className="ml-2 h-7 w-7 p-0"
+                  aria-label="AI Assistant"
+                >
+                  <DOMAIN_ICONS.assistant className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>AI Assistant</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onClose}
+                  className="h-7 w-7 p-0"
+                  aria-label="Close session"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close session</TooltipContent>
+            </Tooltip>
+          </div>
+        </TooltipProvider>
       </div>
 
       {/* Content: session detail + optional AI ResizablePanel split (#881) */}

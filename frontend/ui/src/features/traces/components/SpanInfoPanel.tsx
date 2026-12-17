@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronRight, EyeOff, GitBranch, GitCommitHorizontal, FileCode } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDuration, formatDate, buildUrlWithFilters } from "@/lib/utils";
 import { TokenChip } from "./TokenChip";
 import { CostChip } from "./CostChip";
@@ -176,11 +177,18 @@ export function SpanInfoPanel({
             <div className="mb-1 flex items-center gap-2">
               <SpanKindIcon kind={kind} size="md" selected />
               <h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{name}</h3>
-              <CopyButton
-                value={isTrace ? trace.trace_id : selection.span.span_id}
-                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                title="Copy ID"
-              />
+              <TooltipProvider delayDuration={150}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <CopyButton
+                      value={isTrace ? trace.trace_id : selection.span.span_id}
+                      className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                      aria-label="Copy ID"
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent>Copy ID</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
             </div>
             <div className="text-xs text-muted-foreground">{formatDate(timestamp)}</div>
           </div>
