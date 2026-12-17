@@ -61,13 +61,14 @@ describe("GitHubStarWidget", () => {
     expect(link?.getAttribute("href")).toContain("github.com");
   });
 
-  it("stays hidden when previously dismissed", () => {
+  it("stays hidden and skips the fetch when previously dismissed", async () => {
     localStorage.setItem("github-star-widget-dismissed", "true");
-    stubStars(614);
+    const fetchMock = stubStars(614);
 
-    render();
+    await renderAndFlush();
 
     expect(container.textContent).not.toContain("Star on GitHub");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("dismisses on close click and persists the choice", async () => {

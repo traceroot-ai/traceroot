@@ -20,6 +20,7 @@ export function GitHubStarWidget() {
   }, []);
 
   useEffect(() => {
+    if (dismissed) return;
     // The server fetches the count from GitHub and caches it (app/api/github/stars).
     fetch("/api/github/stars")
       .then((r) => (r.ok ? r.json() : null))
@@ -27,7 +28,7 @@ export function GitHubStarWidget() {
         if (typeof data?.stars === "number") setStarCount(data.stars);
       })
       .catch(() => {});
-  }, []);
+  }, [dismissed]);
 
   if (dismissed) return null;
 
