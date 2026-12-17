@@ -144,6 +144,17 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       }
       const totalFileLines = parseInt(countResult.stdout.trim(), 10) + 1; // wc -l counts newlines, not lines
 
+      // offset and limit are line numbers. A fractional offset reaches `tail -n +N`
+      // and fails there, and a zero, negative or fractional limit is used as an
+      // Array.slice end, which drops lines from the end or returns none and then
+      // reports a wrong "more lines" count. Reject those values instead.
+      if (offset !== undefined && offset > 1 && !Number.isInteger(offset)) {
+        throw new Error(`offset must be a positive whole number, got ${offset}`);
+      }
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+        throw new Error(`limit must be a positive whole number, got ${limit}`);
+      }
+
       const startLine = offset ? Math.max(1, offset) : 1;
 
       if (startLine > totalFileLines) {
