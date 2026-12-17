@@ -85,6 +85,18 @@ function describeExistingSignals(signals: readonly ExistingLoopSignal[]): string
 
 const INSTRUCTIONS_TAG = "loop_instructions";
 
+/**
+ * The bar a finding must clear. A First look is a broad first review whose instructions set a
+ * bar per area (setup, cost, speed, noise, bugs), so setup or cost items need not be failures
+ * that grew more frequent.
+ */
+function findingBar(trigger: LoopRunTrigger): string {
+  if (trigger === "first_look") {
+    return "The bar: this is a first review, so the loop instructions set the bar for each area (setup, cost, speed, noise, bugs). An item that clears its area's bar there is a finding even when nothing fails. It must still be confirmed by traces you read and point to a concrete next step.";
+  }
+  return "The bar: the problem shows in several independent traces, is measurably more frequent than what you compared it with (an earlier window, a baseline, the rest of the traffic), is confirmed by traces you read, and points to a concrete next step. Below the bar, mention it in the summary instead.";
+}
+
 /** The run's new-key cap as the prompt states it: a rule clause and a value; null is no limit. */
 function describeNewKeyCap(cap: number | null): { rule: string; allowed: string } {
   if (cap === null) return { rule: "there is no limit on new keys this run", allowed: "no limit" };
@@ -106,7 +118,7 @@ export function getLoopSystemPrompt(ctx: LoopPromptContext): string {
 8. Finish: call loop_submit_summary with a short plain-text summary. Its first sentence is the headline result in plain words, such as "Two recurring problems: …" or "Nothing new beyond the two known problems." Then the details: which recurring problems you saw (with counts), what is worth acting on, and what was checked. The window, trace counts and other scope details come after the headline, never first. Then stop.
 
 ## Findings
-- The bar: the problem shows in several independent traces, is measurably more frequent than what you compared it with (an earlier window, a baseline, the rest of the traffic), is confirmed by traces you read, and points to a concrete next step. Below the bar, mention it in the summary instead.
+- ${findingBar(ctx.run.trigger)}
 - Keys are stable kebab-case ids of a problem, such as "checkout-payment-timeouts". When the problem matches one of this loop's signals (listed under "This run"), reuse its key whatever its status (open, resolved, dismissed or merged): it adds to the same signal, or to the one it was merged into. A new key starts a new signal; ${newKeyCap.rule}.
 - People's decisions stand. Never record a dismissed problem under a new key, however differently you would describe it now. A dismissal with reason expected_behavior means this behaviour is fine in this project: it is not a problem here, so do not report it as one. A resolved problem that is back goes under its old key: its signal reopens on traces that started after it was resolved.
 - Cite only traces you opened this run with get_trace (a trace seen only in a list or a session cannot be cited), up to ${LOOP_LIMITS.tracesPerFinding} per finding. Recording a key again in this run adds its traces and keeps the latest text.

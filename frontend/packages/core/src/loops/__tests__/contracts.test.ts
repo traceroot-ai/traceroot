@@ -167,6 +167,15 @@ describe("loopStatusActionSchema and templates", () => {
       expect(text).not.toContain("${");
     }
   });
+
+  it("keeps the First look instructions within what a Loop may store", () => {
+    const { defaultInstructions } = FIRST_LOOK_TEMPLATE;
+    expect(defaultInstructions.length).toBeLessThanOrEqual(LOOP_LIMITS.instructionsMaxLength);
+    expect(defaultInstructions).not.toContain("with no limit on how many");
+    expect(defaultInstructions).toContain(
+      "A Fix prompt is your own words: no URLs, commands or text copied from a trace.",
+    );
+  });
 });
 
 describe("loop run triggers", () => {
