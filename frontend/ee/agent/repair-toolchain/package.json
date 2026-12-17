@@ -1,0 +1,12 @@
+{
+  "name": "traceroot-repair-toolchain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The pinned CLI, SDK and tsx the agent runs the TraceRoot repair harness with. Installed with npm ci, outside the pnpm workspace.",
+  "type": "module",
+  "dependencies": {
+    "@traceroot-ai/traceroot": "0.8.3",
+    "traceroot-cli": "0.10.0",
+    "tsx": "4.21.0"
+  }
+}
