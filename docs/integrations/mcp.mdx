@@ -106,6 +106,18 @@ Both processes must call `traceroot.initialize(integrations=[Integration.MCP])`,
 
 Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If `mcp` isn't installed in the same environment, it logs `traceroot: skipping mcp integration` and runs without it. Set `TRACEROOT_API_KEY` and install `mcp` next to `traceroot`.
 
+### The agent's trace has the tool spans but not the server's work
+
+An MCP client stops a stdio server when it disconnects: it closes the server's stdin, sends SIGTERM 2 s later, and SIGKILL 2 s after that. The server exports its last spans as it exits, and SIGTERM ends it before that export finishes on a slow connection. Ignore SIGTERM once the server stops serving, then flush, as the example's `server.py` does:
+
+```python
+server.run("stdio")
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+traceroot.flush()
+```
+
+That gives the export the full 4 s. A connection slower than that still loses the server's last spans; an MCP server over streamable HTTP outlives its clients and has no such limit.
+
 ### Spans are missing from short-lived processes
 
 The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.

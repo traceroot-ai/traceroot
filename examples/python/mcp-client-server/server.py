@@ -5,6 +5,8 @@ An MCP server with two tools, run over stdio by main.py. It initializes traceroo
 too, so the work its tools do joins the trace of the agent that called them.
 """
 
+import signal
+
 from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv())
@@ -44,3 +46,7 @@ def get_alerts(city: str) -> str:
 
 if __name__ == "__main__":
     server.run("stdio")
+    # The client closed our stdin. It sends SIGTERM 2 s later and SIGKILL 2 s after that,
+    # and SIGTERM would end the process before the last spans are exported.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    traceroot.flush()
