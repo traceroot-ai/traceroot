@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { parseScorers, toComparisonRun, toComparisonResults } from "./comparison-db";
+import {
+  declarationsForSummary,
+  parseScorers,
+  toComparisonRun,
+  toComparisonResults,
+} from "./comparison-db";
 
 describe("parseScorers", () => {
   it("tolerates the legacy {name, version} shape (no metadata)", () => {
@@ -100,10 +105,31 @@ describe("parseScorers", () => {
         emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
       },
     ];
+    const byVersion = (rows: ReturnType<typeof parseScorers>) =>
+      [...rows].sort((a, b) => a.version.localeCompare(b.version));
     const forward = parseScorers(scorers("v10", "v9"));
     const reversed = parseScorers(scorers("v9", "v10"));
-    expect(forward).toEqual(reversed);
-    expect(forward).toEqual([
+    const both = [
+      {
+        name: "acc",
+        version: "v10",
+        valueType: "numeric" as const,
+        direction: "higher_is_better" as const,
+        threshold: null,
+      },
+      {
+        name: "acc",
+        version: "v9",
+        valueType: "numeric" as const,
+        direction: "higher_is_better" as const,
+        threshold: null,
+      },
+    ];
+    expect(byVersion(forward)).toEqual(byVersion(both));
+    expect(byVersion(reversed)).toEqual(byVersion(both));
+    // The catalog keeps both versions. A summary still must not pick one by list order.
+    expect(declarationsForSummary(forward)).toEqual(declarationsForSummary(reversed));
+    expect(declarationsForSummary(forward)).toEqual([
       {
         name: "acc",
         version: "",
