@@ -1,0 +1,163 @@
+---
+title: "Track Tavily Search Tool Spans & API Costs"
+sidebarTitle: Tavily
+description: "Trace Tavily web searches as tool spans in your AI agent traces with traceroot, recording the query, results, latency, and the credit cost you report."
+---
+
+Record what each [Tavily](https://tavily.com) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+<Note>
+  traceroot does not auto-instrument Tavily and does not know your plan's price. You trace the search with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
+</Note>
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot tavily-python
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot @tavily/core
+    ```
+  </Tab>
+</Tabs>
+
+Reporting a cost requires `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## Set up
+
+Initialize traceroot once at startup. No integration flag is needed: the `observe` wrapper in the next step traces the search.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+
+    traceroot.initialize()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize();
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Tavily bills in credits, and a credit's dollar price depends on your plan. It returns the credits a search used when you ask for usage. To record the cost:
+
+1. Wrap the search in a function traced as a tool span (`type="tool"`).
+2. Ask for usage with `include_usage=True` (`includeUsage: true` in TypeScript) and read the credits used.
+3. Multiply by your price per credit and report it with `update_current_span(cost=...)` (`updateCurrentSpan` in TypeScript) while that span is open.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from tavily import TavilyClient
+    from traceroot import observe, update_current_span
+
+    PRICE_PER_CREDIT = 0.008  # your plan's price per credit
+
+    client = TavilyClient()  # reads TAVILY_API_KEY
+
+    @observe(name="tavily_search", type="tool")
+    def web_search(query: str):
+        response = client.search(query, max_results=3, include_usage=True)
+        credits = response.get("usage", {}).get("credits")
+        if credits is not None:
+            update_current_span(cost=credits * PRICE_PER_CREDIT)
+        return response
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { tavily } from '@tavily/core';
+    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
+
+    const PRICE_PER_CREDIT = 0.008; // your plan's price per credit
+
+    const client = tavily({ apiKey: process.env.TAVILY_API_KEY });
+
+    async function webSearch(query: string) {
+      return observe({ name: 'tavily_search', type: 'tool' }, async (q: string) => {
+        const response = await client.search(q, { maxResults: 3, includeUsage: true });
+        const credits = response.usage?.credits;
+        if (credits !== undefined) updateCurrentSpan({ cost: credits * PRICE_PER_CREDIT });
+        return response;
+      }, query);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Call `web_search` from your agent like any other function. Its span nests under the span that called it, and its cost adds to that trace's total.
+
+<Frame caption="One credit at the plan rate on the tool span">
+  <img src="/images/tool_cost_credits_v1.png" alt="Span details for a tavily_search tool span with a cost of 0.008000 and its search query input" />
+</Frame>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a `tavily_search` span, at the root or under your agent's span. Open it to see its cost; the trace's total cost includes it.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `web_search`, named `tavily_search` | The query (`input.value`), the search response (`output.value`) and the cost you report: credits used × your price per credit, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
+
+## Limitations
+
+- Tavily returns credits only when the search asks for usage; without it the span records no cost.
+- Set `PRICE_PER_CREDIT` to your own plan's rate.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+### Credits are missing from the response
+
+Tavily returns the credits a search used only when the request asks for usage. Pass `include_usage=True` in Python or `includeUsage: true` in TypeScript; without it the example reports no cost.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate Tavily costs by itself?">
+    No. traceroot does not instrument Tavily and does not know your plan's price per credit. The example reads the credits each search used from Tavily's response, multiplies them by the rate you set in `PRICE_PER_CREDIT`, and reports the result on the search's tool span. traceroot stores that number as the span's cost.
+  </Accordion>
+  <Accordion title="How does the Tavily cost count toward the trace total?">
+    The cost you report is stored on the Tavily tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record Tavily costs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Credits or quota" icon="chart-line" href="/tracing/cost-tracking#credits-or-quota">
+    Report credits used at your plan's price per credit
+  </Card>
+</CardGroup>

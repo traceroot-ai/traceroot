@@ -1,5 +1,4 @@
-import cron from "node-cron";
-import type { AlertPendingClose, AlertWindow } from "@traceroot/core";
+import { hasOutstandingAlertPage, type AlertPendingClose, type AlertWindow } from "@traceroot/core";
 import { enqueueAlertClose, enqueueAlertNotification } from "../notifications/alert-slack.js";
 import {
   claimDueAlerts,
@@ -13,7 +12,7 @@ import {
   type ClaimedAlert,
 } from "./claim.js";
 import { mapWithConcurrency } from "./concurrency.js";
-import { isAwaitingRedelivery } from "./delivery.js";
+import { redeliveryTargets } from "./delivery.js";
 import { revertAlertEmission } from "./emission.js";
 import {
   evaluateAlerts,
@@ -26,6 +25,8 @@ import {
 import { logError, logInfo } from "./log.js";
 import { applyAlertStateMachine, deriveAlertSeverity } from "./severity-state-machine.js";
 import { alertWindowStart, computeAlertTick, ALERT_TICK_CRON, type AlertTick } from "./tick.js";
+import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
+import { TRUTHY_ENV_VALUES } from "../scheduling/env-flag.js";
 
 /** One request carries one window pair, so the window token joins the key. */
 interface AlertGroup {
@@ -35,7 +36,6 @@ interface AlertGroup {
 }
 
 const ALERTS_ENABLED_BY_DEFAULT = true;
-const ALERTS_ENABLED_TRUTHY = ["true", "1", "yes", "on"];
 const ALERTS_ENABLED_FALSY = ["false", "0", "no", "off"];
 
 /**
@@ -60,7 +60,7 @@ export function isAlertsSchedulerEnabled(
 ): boolean {
   const normalized = (value ?? "").trim().toLowerCase();
   if (normalized === "") return ALERTS_ENABLED_BY_DEFAULT;
-  if (ALERTS_ENABLED_TRUTHY.includes(normalized)) return true;
+  if (TRUTHY_ENV_VALUES.includes(normalized)) return true;
   if (ALERTS_ENABLED_FALSY.includes(normalized)) return false;
 
   logError(
@@ -161,9 +161,13 @@ const closeTargetOf = (claim: ClaimedAlert): AlertCloseTarget => ({
   name: claim.rule.name,
 });
 
-async function restoreClose(target: AlertCloseTarget, close: AlertPendingClose): Promise<void> {
+async function restoreClose(
+  target: AlertCloseTarget,
+  close: AlertPendingClose,
+  unlessDeliveredAt?: Date,
+): Promise<void> {
   try {
-    await restoreAlertPendingClose(target.alertId, close);
+    await restoreAlertPendingClose(target.alertId, close, unlessDeliveredAt);
   } catch (error) {
     logError(`close restore failed alert=${target.alertId} project=${target.projectId}`, error);
   }
@@ -234,10 +238,8 @@ async function settleClaim(
     rule.noDataMode,
     rule.window,
   );
-  // The standing page never reached anyone and can now: send it, as the emission it
-  // always should have been, so it is stamped and compensated like one.
-  const isRedelivery = !decided.emit && isAwaitingRedelivery(rule, severity);
-  const transition = isRedelivery
+  const redelivery = decided.emit ? undefined : redeliveryTargets(rule, severity);
+  const transition = redelivery
     ? { emit: true, nextState: { ...decided.nextState, alertedAt: tick.boundary } }
     : decided;
 
@@ -260,6 +262,7 @@ async function settleClaim(
       // before the emission, and that rollback outranks this result.
       previousAlertedAt: rule.state.alertedAt,
       state: transition.nextState,
+      startsPage: transition.emit && severity !== "OK" && !hasOutstandingAlertPage(rule.state),
       evaluatedAt: tick.boundary,
     });
   } catch (error) {
@@ -277,7 +280,7 @@ async function settleClaim(
   }
 
   if (!transition.emit) return;
-  if (isRedelivery) {
+  if (redelivery) {
     logInfo(
       `re-paging an undelivered page alert=${rule.id} project=${rule.projectId} ` +
         `reason=${rule.lastDelivery.error}`,
@@ -312,6 +315,8 @@ async function settleClaim(
         priorSeverityChangedAt: rule.state.severityChangedAt?.getTime() ?? null,
         priorAlertedAt: rule.state.alertedAt?.getTime() ?? null,
       },
+      targets: redelivery ?? rule.targets,
+      ...(redelivery && rule.lastDelivery.status === "DELIVERED" && { delivered: true }),
       closeFirst: carried ?? undefined,
     });
   } catch (error) {
@@ -329,8 +334,8 @@ async function settleClaim(
       rule.projectId,
       "enqueue-failed",
     );
-    // The close went down with the page it rode on, so it goes back with it.
-    if (carried !== null) await restoreClose(target, carried);
+    // A consumer may already have posted the carried close and accepted the page.
+    if (carried !== null) await restoreClose(target, carried, tick.boundary);
   }
 }
 
@@ -471,74 +476,18 @@ export async function runAlertTick(now: Date): Promise<void> {
   await mapWithConcurrency(owed, ALERT_CLOSE_CONCURRENCY, sendCloseAlone);
 }
 
-export interface AlertSchedulerHandle {
-  readonly stop: () => void;
-  /** Resolves true once no tick is in flight, false if the bound expired first. */
-  readonly waitForIdle: (timeoutMs: number) => Promise<boolean>;
-}
-
-export function startAlertScheduler(): AlertSchedulerHandle | undefined {
+export function startAlertScheduler(): CronTickHandle | undefined {
   if (!isAlertsSchedulerEnabled()) {
     logInfo('scheduler disabled (set ALERTS_SCHEDULER_ENABLED="true" to run it)');
     return undefined;
   }
-
-  let isTicking = false;
-  let isStopped = false;
-  let inFlightTick = Promise.resolve();
-  let wasEnabled = true;
-  const task = cron.schedule(ALERT_TICK_CRON, async () => {
-    // node-cron's stop() only clears the timer; a callback already dispatched still runs.
-    if (isStopped) return;
-
-    // Read per tick, not held from boot: an operator reaches for this to stop
-    // the paging during an incident, and restarting the worker to apply it
-    // takes the three detector consumers down with it.
-    const isEnabled = isAlertsSchedulerEnabled();
-    if (isEnabled !== wasEnabled) {
-      logInfo(
-        isEnabled ? "scheduler switched back on" : "scheduler switched off, ticks are paused",
-      );
-      wasEnabled = isEnabled;
-    }
-    if (!isEnabled) return;
-
-    if (isTicking) {
-      logInfo("previous tick still running, skipping this minute");
-      return;
-    }
-    isTicking = true;
-    inFlightTick = (async () => {
-      try {
-        await runAlertTick(new Date());
-      } catch (error) {
-        logError("tick failed", error);
-      } finally {
-        isTicking = false;
-      }
-    })();
-    await inFlightTick;
+  // The switch is read per tick, not held from boot: an operator reaches for it
+  // to stop the paging during an incident, and restarting the worker to apply
+  // it takes the three detector consumers down with it.
+  return startCronTick({
+    label: "Alerts",
+    expression: ALERT_TICK_CRON,
+    tick: runAlertTick,
+    isEnabled: () => isAlertsSchedulerEnabled(),
   });
-
-  logInfo(`scheduler started (${ALERT_TICK_CRON})`);
-  return {
-    stop: () => {
-      isStopped = true;
-      task.stop();
-    },
-    waitForIdle: async (timeoutMs: number): Promise<boolean> => {
-      if (!isTicking) return true;
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        return await Promise.race([
-          inFlightTick.then(() => true),
-          new Promise<boolean>((resolve) => {
-            timer = setTimeout(() => resolve(false), timeoutMs);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-  };
 }

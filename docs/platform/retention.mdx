@@ -18,11 +18,11 @@ Every TraceRoot subscription plan includes a default retention period:
 
 ## Configuring per-project retention (`trace_ttl_days`)
 
-A project carries a `trace_ttl_days` field intended to override the plan baseline per project.
+A project carries an optional `trace_ttl_days` field that controls **automatic trace deletion** for that project. Once traces are older than `trace_ttl_days`, the scheduled TTL sweep deletes them from ClickHouse along with derived Postgres rows (RCA records, signal hits, and labels). Projects without `trace_ttl_days` set are never deleted by the TTL sweep.
 
-<Warning>
-  `trace_ttl_days` is stored but not yet enforced. The query window is gated on the billing plan alone — `clamp_retention_window` reads the plan's retention days, and no read, clamp or delete path consults `trace_ttl_days`. Setting it does not move the window described under [Query window clamping](#query-window-clamping).
-</Warning>
+<Note>
+  `trace_ttl_days` controls data deletion, not query access: the query window is still gated on the billing plan (`clamp_retention_window`), so setting `trace_ttl_days` higher than your plan's window does not extend [Query window clamping](#query-window-clamping). When billing is enabled, Free-plan workspaces are not swept, and paid-plan deletion never starts before 30 days (values below 30 delete at 30).
+</Note>
 
 The field accepts an integer between **1 and 365 days**, and passing `null` resets the project's retention back to the workspace plan default. Changing project retention requires the **ADMIN** role in the project's workspace. `PATCH /api/v1/public/projects/{id}` is user-only: a project API key (`tr-` prefix) is rejected with `403`, so these calls need a user session token or a CLI access JWT.
 

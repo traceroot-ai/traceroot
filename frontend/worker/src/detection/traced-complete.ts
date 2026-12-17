@@ -3,9 +3,8 @@
  * scope it records the call as a real LLM span — actual (redacted,
  * truncated) transcript in, actual (redacted, truncated) response content
  * out, true model/token usage — parented to whatever span is active (the
- * detector-run root). Outside a
- * scope it is a pure passthrough, so unit tests and any non-traced caller
- * see pi-ai behavior byte-identical.
+ * detector-run root). Calls always use the provider network policy;
+ * outside a self-trace scope they do not create tracing spans.
  *
  * The LLM span is captured at the client boundary, so every attempt
  * (including the retry-on-plain-text loop) gets its own span, and any future
@@ -16,6 +15,7 @@
  */
 
 import { complete } from "@earendil-works/pi-ai/compat";
+import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import { SpanStatusCode, context as otelContext, trace, type Span } from "@opentelemetry/api";
 import { CREDENTIAL_KEY, REDACTED, redactSecrets } from "@traceroot/core/capture-policy";
 import { currentSelfTraceScope } from "./self-trace-emitter.js";
@@ -76,7 +76,7 @@ export async function tracedComplete(
   ...args: Parameters<typeof complete>
 ): Promise<Awaited<ReturnType<typeof complete>>> {
   const scope = currentSelfTraceScope();
-  if (!scope) return complete(...args);
+  if (!scope) return withProviderNetworkPolicy(() => complete(...args));
 
   // Span setup is best-effort: a serialization failure here degrades to an
   // untraced call rather than failing the eval.
@@ -109,8 +109,10 @@ export async function tracedComplete(
 
   try {
     const response = span
-      ? await otelContext.with(trace.setSpan(otelContext.active(), span), () => complete(...args))
-      : await complete(...args);
+      ? await otelContext.with(trace.setSpan(otelContext.active(), span), () =>
+          withProviderNetworkPolicy(() => complete(...args)),
+        )
+      : await withProviderNetworkPolicy(() => complete(...args));
 
     try {
       if (span) {
