@@ -21,6 +21,13 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+// The backfill dialog reads the client to refresh the runs list; the page test
+// renders without the app's provider, so the hook is stubbed like the others.
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  return { ...actual, useQueryClient: () => ({ invalidateQueries: vi.fn() }) };
+});
+
 // Controlled list state so the test asserts the exact range carried back to the
 // list and the URL filters the page reads.
 vi.mock("@/lib/hooks/use-list-page-state", () => ({

@@ -23,6 +23,7 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/usage/log"),
     ("GET", "/api/v1/internal/usage/log/repeats"),
     ("POST", "/api/v1/internal/detector-runs"),
+    ("POST", "/api/v1/internal/detector-runs/backfill"),
     ("POST", "/api/v1/internal/detector-findings"),
     ("GET", "/api/v1/internal/detector-runs"),
     ("GET", "/api/v1/internal/traces/{trace_id}/spans-jsonl"),
