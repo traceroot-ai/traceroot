@@ -11,7 +11,7 @@ traceroot traces tool calls an agent makes over the Model Context Protocol with 
 <Tabs>
   <Tab title="Python">
     ```bash
-    pip install traceroot mcp
+    pip install "traceroot>=0.5.3" mcp
     ```
   </Tab>
 </Tabs>
@@ -88,6 +88,8 @@ Run your code and confirm the trace arrives:
 Spans your server records inside a tool, such as `@observe` functions, nest under the tool span of the call that ran them.
 
 Every span also records its start and end time, so the latency of each step shows in the trace.
+
+Tool arguments and results are exported as the tool sees them. To mask personal data in them, pass a `redact` function to `traceroot.initialize()`; see [Redact personal data before export](/tracing/data-capture#redact-personal-data-before-export).
 
 ## Limitations
 
