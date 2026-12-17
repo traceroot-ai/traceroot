@@ -774,7 +774,9 @@ describe("Dataset detail — the slide-in case panel", () => {
     mountDetail();
     await openCase(/charged twice/);
     // First row: up is disabled, down moves to the second case.
-    expect(screen.getByRole("button", { name: "Previous row" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Previous row" }).hasAttribute("disabled")).toBe(
+      true,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Next row" }));
     // The panel header shows the real, content-addressed testCaseId verbatim.
     expect(await screen.findByText("tc_2")).toBeDefined();
