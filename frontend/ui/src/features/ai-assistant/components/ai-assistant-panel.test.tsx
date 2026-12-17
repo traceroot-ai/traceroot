@@ -164,9 +164,10 @@ describe("AiAssistantPanel", () => {
   it("renders the Close button in the default rail variant", () => {
     const { container } = render(<AiAssistantPanel projectId="proj-1" onClose={mocks.onClose} />);
 
-    // The Close button is the only header control rendering an X icon.
-    const closeButton = container.querySelector("svg.lucide-x")?.closest("button");
-    expect(closeButton).not.toBeNull();
+    // The Close button is the only header control rendering an X icon, and it
+    // carries an accessible name for screen readers and its tooltip.
+    const closeButton = screen.getByRole("button", { name: "Close AI Assistant" });
+    expect(closeButton).toBe(container.querySelector("svg.lucide-x")?.closest("button"));
     fireEvent.click(closeButton!);
     expect(mocks.onClose).toHaveBeenCalledTimes(1);
   });
