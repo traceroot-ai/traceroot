@@ -451,11 +451,25 @@ describe("AlertsPage", () => {
     mocks.useAlertList.mockReturnValue({
       data: { data: [], meta: { page: 1, limit: 50, total: 50 } },
       isLoading: false,
+      isFetching: false,
       isPlaceholderData: false,
       error: null,
     });
     render(<AlertsPage />);
     expect(mocks.clampToTotal).toHaveBeenCalledWith(50);
+  });
+
+  it("does not clamp against this page's cached total while it refetches", () => {
+    // Cached before an alert was added: the refetch may make this page valid again.
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [], meta: { page: 1, limit: 50, total: 50 } },
+      isLoading: false,
+      isFetching: true,
+      isPlaceholderData: false,
+      error: null,
+    });
+    render(<AlertsPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
   });
 
   it("does not clamp against a placeholder total from the previous query", () => {

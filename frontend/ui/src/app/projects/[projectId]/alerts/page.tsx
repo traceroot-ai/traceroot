@@ -45,7 +45,7 @@ export default function AlertsPage() {
   const searchParams = useSearchParams();
   useRememberListQuery(`alerts:${projectId}`, searchParams.toString());
 
-  const { data, isLoading, isPlaceholderData, error } = useAlertList(projectId, {
+  const { data, isLoading, isFetching, isPlaceholderData, error } = useAlertList(projectId, {
     page: queryOptions.page,
     limit: queryOptions.limit,
     search_query: queryOptions.search_query,
@@ -75,10 +75,12 @@ export default function AlertsPage() {
   // A delete (or a deep link) can leave the page past the end of the list; pull it back
   // to the last page with rows. Skipped while the previous query's rows are shown as
   // placeholder: their total belongs to a different query and would clamp a valid page.
+  // Skipped while a fetch is in flight too: this page's own cached total can predate an
+  // alert added since, until the refetch lands.
   useEffect(() => {
-    if (isLoading || isPlaceholderData) return;
+    if (isFetching || isPlaceholderData) return;
     clampToTotal(meta?.total ?? 0);
-  }, [clampToTotal, meta?.total, isLoading, isPlaceholderData]);
+  }, [clampToTotal, meta?.total, isFetching, isPlaceholderData]);
 
   const isEmptyProject = !isLoading && !error && (meta?.total ?? 0) === 0 && !state.keyword;
   const isEmptySearch = !isLoading && !error && alerts.length === 0 && !!state.keyword;
