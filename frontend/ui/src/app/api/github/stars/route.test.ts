@@ -6,7 +6,12 @@ vi.mock("@/lib/support/route-guard", () => ({
   withImpersonationPolicy: (handler: unknown) => handler,
 }));
 
-import { GET } from "./route";
+// The route keeps its shared request and failure backoff in module state, so
+// each test loads a fresh copy.
+async function loadGET() {
+  vi.resetModules();
+  return (await import("./route")).GET;
+}
 
 function stubFetch(impl: () => Promise<unknown>) {
   const fetchMock = vi.fn(impl);
@@ -14,7 +19,15 @@ function stubFetch(impl: () => Promise<unknown>) {
   return fetchMock;
 }
 
-async function stars(): Promise<unknown> {
+const ok = (stars: unknown) =>
+  Promise.resolve(new Response(JSON.stringify({ stargazers_count: stars }), { status: 200 }));
+const rateLimited = () =>
+  Promise.resolve(
+    new Response(JSON.stringify({ message: "API rate limit exceeded" }), { status: 403 }),
+  );
+
+async function stars(GET?: Awaited<ReturnType<typeof loadGET>>): Promise<unknown> {
+  GET ??= await loadGET();
   const res = await GET(new NextRequest("http://localhost/api/github/stars"));
   expect(res.status).toBe(200);
   return ((await res.json()) as { stars: unknown }).stars;
@@ -23,6 +36,7 @@ async function stars(): Promise<unknown> {
 describe("GET /api/github/stars", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("asks Next.js to cache the count for an hour", async () => {
@@ -73,5 +87,50 @@ describe("GET /api/github/stars", () => {
     stubFetch(impl);
 
     expect(await stars()).toBeNull();
+  });
+
+  it("shares one GitHub request between concurrent callers", async () => {
+    let release!: () => void;
+    const fetchMock = stubFetch(() =>
+      new Promise<void>((resolve) => (release = resolve)).then(() => ok(1712)),
+    );
+    const GET = await loadGET();
+
+    const pending = Promise.all([stars(GET), stars(GET), stars(GET)]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    release();
+
+    expect(await pending).toEqual([1712, 1712, 1712]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops asking GitHub for five minutes after a failure", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchMock = stubFetch(rateLimited);
+    const GET = await loadGET();
+
+    expect(await stars(GET)).toBeNull();
+    expect(await stars(GET)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(5 * 60 * 1000 - 1);
+    expect(await stars(GET)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementation(() => ok(1712));
+    vi.advanceTimersByTime(1);
+    expect(await stars(GET)).toBe(1712);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks GitHub again on the next request after a success", async () => {
+    const fetchMock = stubFetch(() => ok(1712));
+    const GET = await loadGET();
+
+    await stars(GET);
+    await stars(GET);
+
+    // Each call goes to fetch; Next.js's data cache (revalidate: 3600) answers repeats.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
