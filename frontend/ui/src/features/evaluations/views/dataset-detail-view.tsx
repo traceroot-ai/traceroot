@@ -539,6 +539,7 @@ function CasePanel({
                   value={testCase.testCaseId}
                   className="h-6 w-6 text-muted-foreground hover:text-foreground"
                   aria-label="Copy ID"
+                  title={null}
                 />
               </TooltipTrigger>
               <TooltipContent>Copy ID</TooltipContent>
