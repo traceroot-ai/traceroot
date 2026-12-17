@@ -22,12 +22,13 @@ from rest.rate_limit import (
 )
 from rest.retention import clamp_retention_window
 from rest.routers.public.deps import DualStampedAuth
+from rest.routers.session_route import SessionRoute
 from rest.schemas.sessions import SessionDetailResponse, SessionListResponse
 from rest.services.trace_reader import get_trace_reader_service
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/public/sessions", tags=["Sessions"])
+router = APIRouter(prefix="/public/sessions", tags=["Sessions"], route_class=SessionRoute)
 
 
 @router.get("", response_model=SessionListResponse, operation_id="list_sessions")
@@ -84,7 +85,7 @@ async def list_sessions(
         ) from e
 
 
-@router.get("/{session_id}", response_model=SessionDetailResponse, operation_id="get_session")
+@router.get("/{session_id:path}", response_model=SessionDetailResponse, operation_id="get_session")
 @limiter.shared_limit(
     resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
 )

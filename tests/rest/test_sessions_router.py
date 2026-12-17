@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -189,6 +190,38 @@ class TestListSessions:
 
 
 class TestGetSession:
+    @pytest.mark.parametrize("session_id", ["room/42", "room A", "chat-42", "room/"])
+    def test_passes_full_session_id_to_reader(self, client, mock_trace_reader, session_id):
+        mock_trace_reader.get_session.return_value = {
+            "session_id": session_id,
+            "traces": [],
+            "user_ids": [],
+            "trace_count": 1,
+            "first_trace_time": None,
+            "last_trace_time": None,
+            "duration_ms": None,
+            "total_input_tokens": None,
+            "total_output_tokens": None,
+        }
+
+        encoded_id = quote(session_id, safe="")
+        response = client.get(f"/api/v1/projects/test-project/sessions/{encoded_id}")
+
+        assert response.status_code == 200
+        assert response.json()["session_id"] == session_id
+        assert mock_trace_reader.get_session.call_args.kwargs["session_id"] == session_id
+
+    @pytest.mark.parametrize("suffix", ["", "/chat-42", "/room%20A"])
+    def test_trailing_slash_redirects_before_auth(self, suffix):
+        response = TestClient(app).get(
+            f"/api/v1/projects/test-project/sessions{suffix}/?limit=5",
+            follow_redirects=False,
+        )
+        assert response.status_code == 307
+        assert response.headers["location"].endswith(
+            f"/api/v1/projects/test-project/sessions{suffix}?limit=5"
+        )
+
     def test_200(self, client, mock_trace_reader):
         mock_trace_reader.get_session.return_value = {
             "session_id": "sess-1",
