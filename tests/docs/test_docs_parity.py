@@ -115,8 +115,12 @@ def test_integrations_overview_parity() -> None:
         "tavily",
         "tinyfish",
     }
-    # typesafe is documented in docs before in-app picker card onboarding:
-    extra_in_docs = (docs_integrations - picker_integrations) - {"typesafe"} - no_picker_card_docs
+    # bedrock, groq, and typesafe are documented in docs before in-app picker card onboarding:
+    extra_in_docs = (
+        (docs_integrations - picker_integrations)
+        - {"bedrock", "groq", "typesafe"}
+        - no_picker_card_docs
+    )
 
     assert not missing_in_docs, (
         f"Integrations in in-app picker missing from docs/integrations/overview.mdx: {sorted(missing_in_docs)}"
@@ -139,8 +143,8 @@ def test_integrations_overview_parity() -> None:
     }
     py_mapped = {py_slug_aliases.get(s, s) for s in py_integrations}
 
-    # Bidirectional: Python enum entries missing from docs (groq and bedrock use provider configs without dedicated cards yet)
-    missing_py_in_docs = (py_mapped - docs_integrations) - {"bedrock", "groq"}
+    # Bidirectional: Python enum entries missing from docs
+    missing_py_in_docs = py_mapped - docs_integrations
     assert not missing_py_in_docs, (
         f"Python Integration enum entries missing from docs/integrations/overview.mdx: {sorted(missing_py_in_docs)}"
     )
@@ -170,7 +174,7 @@ def test_integrations_overview_parity() -> None:
             py_slug_aliases.get(i.replace("_", "-"), i.replace("_", "-")) for i in sdk_integrations
         }
         all_sdk_slugs |= sdk_slugs
-        missing_sdk = (sdk_slugs - docs_integrations) - {"bedrock", "groq"}
+        missing_sdk = sdk_slugs - docs_integrations
         assert not missing_sdk, (
             f"SDK README ({lang}) integrations missing from docs/integrations/overview.mdx: {sorted(missing_sdk)}"
         )
