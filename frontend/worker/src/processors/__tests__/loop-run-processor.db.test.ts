@@ -663,6 +663,7 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(runUrl).toMatch(new RegExp(`/api/v1/projects/${ids.projectId}/loop-runs/${run.id}$`));
       expect(JSON.parse(runInit.body)).toEqual({
         sessionId: lastSessionId,
+        attempts: run.attempts,
         model: "claude-sonnet",
         providerName: "anthropic",
         source: "system",
@@ -706,6 +707,55 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(await metered(firstSession)).toBe(false);
       expect(await metered(manualSession)).toBe(true);
     });
+
+    it.each(["trace check", "session creation"])(
+      "preserves the retry's transcript when the first worker resumes after %s",
+      async (stage) => {
+        const ids = await setup();
+        const run = await addRun(ids);
+        let markWaiting!: () => void;
+        let resume!: () => void;
+        const waiting = new Promise<void>((resolve) => {
+          markWaiting = resolve;
+        });
+        const released = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        if (stage === "trace check") {
+          mocks.windowHasTraces.mockImplementationOnce(async () => {
+            markWaiting();
+            await released;
+            return true;
+          });
+        } else {
+          fetchMock.mockImplementationOnce(async (target: string) => {
+            const session = await createSession(target);
+            markWaiting();
+            await released;
+            return session;
+          });
+        }
+        const first = runJob(run.id);
+        await waiting;
+        let completed;
+        try {
+          // The scheduler reclaims this running attempt while its worker is waiting.
+          await prisma.loopRun.update({
+            where: { id: run.id },
+            data: { status: "pending", attempts: { increment: 1 }, startedAt: null },
+          });
+          await runJob(run.id);
+          completed = await runRow(run.id);
+          expect(completed.status).toBe("quiet");
+        } finally {
+          resume();
+          await first;
+        }
+        expect((await runRow(run.id)).sessionId).toBe(completed.sessionId);
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/" + run.id))).toHaveLength(1);
+        expect(await prisma.aISession.count({ where: { projectId: ids.projectId } })).toBe(1);
+      },
+    );
 
     it("retries a reclaimed run in its first try's session, so the run counts once", async () => {
       vi.stubEnv("ENABLE_BILLING", "true");

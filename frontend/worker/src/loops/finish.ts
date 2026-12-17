@@ -40,6 +40,8 @@ interface FinishTarget {
    * outlives its reclaim cannot finish the retry's run.
    */
   attempts: number;
+  /** A scheduler finishing a stale run must still own the timestamp it observed. */
+  startedAt?: Date | null;
   metadata?: Prisma.JsonValue | null;
 }
 
@@ -62,7 +64,12 @@ export async function finishLoopRun(
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
     const written = await tx.loopRun.updateMany({
-      where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
+      where: {
+        id: run.id,
+        status: run.fromStatus,
+        attempts: run.attempts,
+        ...(run.startedAt !== undefined && { startedAt: run.startedAt }),
+      },
       data: {
         status: finish.status,
         finishedAt: now,

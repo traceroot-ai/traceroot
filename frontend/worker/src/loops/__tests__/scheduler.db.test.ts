@@ -331,6 +331,22 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
   });
 
   describe("finishLoopRun", () => {
+    it("does not fail a last attempt that claimed its turn after the stale scan", async () => {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running", attempts: 2 });
+      await prisma.loopRun.update({ where: { id: run.id }, data: { startedAt: NOW } });
+      const failed = await finishLoopRun(
+        { ...run, fromStatus: "running" },
+        { status: "failed", error: WORKER_STOPPED_ERROR },
+        NOW,
+      );
+      expect(failed).toBe(false);
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: "running",
+        startedAt: NOW,
+      });
+    });
+
     it("lands once when a reclaim and a late worker finish the same run", async () => {
       const loop = await loopDueAt(null);
       const run = await runOf(loop.id, { status: "running" });
