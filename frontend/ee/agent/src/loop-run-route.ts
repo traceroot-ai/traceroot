@@ -286,13 +286,14 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       providerName: body.providerName,
       source: body.source,
     }));
-    // Session lookup and agent setup may have straddled a reclaim. Check while
-    // holding the session claim, just before writing the kickoff to the transcript.
-    const current = await prisma.loopRun.findUnique({
+    // Claim the turn atomically against reclaim. A scheduler that already saw
+    // this run as stale must still match the old startedAt to take it back.
+    // If reclaim won first, never write the kickoff to the shared transcript.
+    const claimed = await prisma.loopRun.updateMany({
       where: { id: runId, status: "running", attempts: body.attempts, sessionId: body.sessionId },
-      select: { id: true },
+      data: { startedAt: new Date() },
     });
-    if (!current) {
+    if (claimed.count === 0) {
       releaseRun(body.sessionId);
       removeAgent(body.sessionId);
       return c.json({ error: "loop run attempt was reclaimed" }, 409);

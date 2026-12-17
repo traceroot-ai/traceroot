@@ -4,6 +4,7 @@ import { AUTH } from "./internal-auth-support.js";
 
 const mocks = vi.hoisted(() => ({
   findRun: vi.fn(),
+  claimTurn: vi.fn(),
   findRuns: vi.fn(),
   findSignals: vi.fn(),
   getSession: vi.fn(),
@@ -16,7 +17,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
-    loopRun: { findUnique: mocks.findRun, findMany: mocks.findRuns },
+    loopRun: {
+      findUnique: mocks.findRun,
+      findMany: mocks.findRuns,
+      updateMany: mocks.claimTurn,
+    },
     signal: { findMany: mocks.findSignals },
   },
   syncStandardPrices: vi.fn(async () => {}),
@@ -126,6 +131,7 @@ beforeEach(() => {
   agent = { abort: vi.fn(), state: { model: { id: "m1", provider: "openai" } } };
   config = undefined;
   mocks.findRun.mockResolvedValue(RUN);
+  mocks.claimTurn.mockResolvedValue({ count: 1 });
   mocks.findRuns.mockResolvedValue([]);
   mocks.findSignals.mockResolvedValue([
     {
@@ -189,11 +195,11 @@ describe("POST loop-runs/:runId — refusals", () => {
   });
 
   it("releases the session without a kickoff if reclaimed during setup", async () => {
-    mocks.findRun.mockResolvedValueOnce(RUN).mockResolvedValueOnce(null);
+    mocks.claimTurn.mockResolvedValueOnce({ count: 0 });
     expect((await post(BODY)).status).toBe(409);
-    expect(mocks.findRun).toHaveBeenLastCalledWith({
+    expect(mocks.claimTurn).toHaveBeenCalledWith({
       where: { id: RUN.id, status: "running", attempts: 1, sessionId: RUN.sessionId },
-      select: { id: true },
+      data: { startedAt: expect.any(Date) },
     });
     expect(mocks.appendMessage).not.toHaveBeenCalled();
     expect(mocks.runAgent).not.toHaveBeenCalled();
@@ -772,9 +778,7 @@ describe("POST loop-runs/:runId — the turn", () => {
   it("never writes the run's status", async () => {
     runs(() => undefined);
     await post(BODY);
-    expect(Object.keys((await import("@traceroot/core")).prisma.loopRun)).toEqual([
-      "findUnique",
-      "findMany",
-    ]);
+    expect(mocks.claimTurn).toHaveBeenCalledOnce();
+    expect(mocks.claimTurn.mock.calls[0]![0].data).toEqual({ startedAt: expect.any(Date) });
   });
 });
