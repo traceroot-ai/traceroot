@@ -84,9 +84,23 @@ describe("createReadTool offset and limit validation", () => {
   });
 
   it("keeps reading normally with whole-number offset and limit", async () => {
-    expect(await read({ offset: 2, limit: 2 })).toMatch(/^l2\nl3\n/);
-    expect(await read({ limit: 2 })).toMatch(/^l1\nl2\n/);
+    for (const [params, kept, dropped] of [
+      [{ offset: 2, limit: 2 }, ["l2", "l3"], ["l1", "l4", "l5"]],
+      [{ limit: 2 }, ["l1", "l2"], ["l3", "l4", "l5"]],
+    ] as const) {
+      const text = await read(params);
+      const shown = text.split("\n\n[")[0].split("\n");
+      expect(shown).toEqual(kept);
+      for (const line of dropped) expect(shown).not.toContain(line);
+    }
     expect(await read({ offset: -3 })).toContain("l1\nl2");
     expect(await read({})).toContain("l1\nl2\nl3\nl4\nl5");
+  });
+
+  it("reports the invalid range even when the file does not exist", async () => {
+    const tool = createReadTool(shellExecutor());
+    await expect(
+      tool.execute("call_2", { label: "read", path: join(dir, "missing.txt"), limit: -1 }),
+    ).rejects.toThrow("limit must be a positive whole number, got -1");
   });
 });
