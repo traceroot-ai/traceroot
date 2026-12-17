@@ -27,6 +27,7 @@ import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
   draftFromSchedule,
+  draftKeepsSchedule,
   draftToSchedule,
   scheduleProblem,
   type ScheduleDraft,
@@ -140,6 +141,12 @@ export function LoopForm({
   };
 
   const scheduleError = scheduleProblem(schedule);
+  // The saved next run holds while the schedule is left as it is; a save only
+  // counts a changed schedule from the save.
+  const scheduledNextRun =
+    editing && loop.status === "active" && draftKeepsSchedule(schedule, loop.schedule)
+      ? loop.nextRunAt
+      : null;
   const lookbackError = lookbackProblem(lookbackDraft);
   const needsInstructions = instructions.trim().length === 0;
   // A 409 is also the loop limit; only the name collision belongs under the field.
@@ -232,6 +239,7 @@ export function LoopForm({
       <ScheduleSection
         value={schedule}
         paused={editing && loop.status !== "active"}
+        nextRunAt={scheduledNextRun}
         onChange={(draft) => {
           setSchedule(draft);
           setScheduleEdited(true);

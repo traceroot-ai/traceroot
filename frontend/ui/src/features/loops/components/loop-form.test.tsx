@@ -58,9 +58,18 @@ vi.mock("./schedule-section", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./schedule-section")>();
   return {
     ...actual,
-    ScheduleSection: ({ value, onChange }: { value: unknown; onChange: (v: unknown) => void }) => (
+    ScheduleSection: ({
+      value,
+      onChange,
+      nextRunAt,
+    }: {
+      value: unknown;
+      onChange: (v: unknown) => void;
+      nextRunAt?: string | null;
+    }) => (
       <>
         <span data-testid="draft">{JSON.stringify(value)}</span>
+        <span data-testid="scheduled">{nextRunAt ?? ""}</span>
         <button
           type="button"
           onClick={() => onChange({ ...(value as object), timezone: "Mars/Olympus" })}
@@ -405,6 +414,30 @@ describe("edit", () => {
     expect(values).toMatchObject({ name: "Release regressions", template: null, dryRun: true });
     expect(values).not.toHaveProperty("model");
     expect(values).not.toHaveProperty("source");
+  });
+
+  it("hands the section the scheduled run while an active Loop's schedule is left alone", () => {
+    const active = loop({
+      status: "active",
+      schedule: { kind: "interval", intervalHours: 6 },
+      nextRunAt: "2026-11-11T14:00:00.000Z",
+    });
+    setup({ loop: active });
+    expect(screen.getByTestId("scheduled").textContent).toBe("2026-11-11T14:00:00.000Z");
+    // A changed schedule is counted from the save, so the stored run no longer applies.
+    fireEvent.click(screen.getByRole("button", { name: "every 4 hours" }));
+    expect(screen.getByTestId("scheduled").textContent).toBe("");
+  });
+
+  it("counts a paused Loop's next run from its resume, not the stored one", () => {
+    setup({
+      loop: loop({
+        status: "paused",
+        schedule: { kind: "interval", intervalHours: 6 },
+        nextRunAt: "2026-11-11T14:00:00.000Z",
+      }),
+    });
+    expect(screen.getByTestId("scheduled").textContent).toBe("");
   });
 
   it("starts a templated Loop saved with no instructions from its template's prompt", () => {
