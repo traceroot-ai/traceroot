@@ -61,6 +61,7 @@ const RUN = {
   seq: 7,
   trigger: "manual",
   status: "running",
+  attempts: 1,
   sessionId: "sess-1",
   loop: {
     name: "Errors",
@@ -81,7 +82,7 @@ function post(body: Record<string, unknown>, headers: Record<string, string> = S
   return app.request(URL_, { method: "POST", headers, body: JSON.stringify(body) });
 }
 
-const BODY = { sessionId: "sess-1", deadlineMs: 60_000, model: "m1", source: "byok" };
+const BODY = { sessionId: "sess-1", attempts: 1, deadlineMs: 60_000, model: "m1", source: "byok" };
 
 function tool(name: string): AgentTool<any> {
   return config!.tools.find((t) => t.name === name)!;
@@ -180,6 +181,29 @@ afterEach(() => {
 });
 
 describe("POST loop-runs/:runId — refusals", () => {
+  it("rejects a delayed request for an earlier attempt on the same session", async () => {
+    mocks.findRun.mockResolvedValue({ ...RUN, attempts: 2 });
+    expect((await post(BODY)).status).toBe(409);
+    expect((await post({ sessionId: "sess-1", deadlineMs: 1000 })).status).toBe(409);
+    expect(mocks.getOrCreateAgent).not.toHaveBeenCalled();
+  });
+
+  it("releases the session without a kickoff if reclaimed during setup", async () => {
+    mocks.findRun.mockResolvedValueOnce(RUN).mockResolvedValueOnce(null);
+    expect((await post(BODY)).status).toBe(409);
+    expect(mocks.findRun).toHaveBeenLastCalledWith({
+      where: { id: RUN.id, status: "running", attempts: 1, sessionId: RUN.sessionId },
+      select: { id: true },
+    });
+    expect(mocks.appendMessage).not.toHaveBeenCalled();
+    expect(mocks.runAgent).not.toHaveBeenCalled();
+
+    mocks.findRun.mockResolvedValue({ ...RUN, attempts: 2 });
+    runs(() => undefined);
+    expect((await post({ ...BODY, attempts: 2 })).status).toBe(200);
+    expect(mocks.appendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("404s a missing run", async () => {
     mocks.findRun.mockResolvedValue(null);
     const res = await post(BODY);
@@ -206,6 +230,9 @@ describe("POST loop-runs/:runId — refusals", () => {
   });
 
   it.each([
+    [{ ...BODY, attempts: 0 }],
+    [{ ...BODY, attempts: 1.5 }],
+    [{ ...BODY, attempts: "1" }],
     [{ deadlineMs: 1000 }],
     [{ sessionId: "", deadlineMs: 1000 }],
     [{ sessionId: "sess-1" }],

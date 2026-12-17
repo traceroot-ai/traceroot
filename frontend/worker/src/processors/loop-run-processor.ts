@@ -12,6 +12,7 @@
  * nothing. A dry run's answer has none (the agent route drops them).
  */
 import { Worker, type Job } from "bullmq";
+import { postLoopRun } from "./loop-run-transport.js";
 import { prisma } from "@traceroot/core";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { publicErrorMessage } from "@traceroot/core/public-error";
@@ -247,37 +248,47 @@ async function callAgent(params: {
   };
   // A reclaimed run's retry goes on in its first try's session: the plan and
   // the daily cap count a run by its session, so one run must keep one.
+  const attempt = { id: params.runId, status: "running", attempts: params.attempts };
   const owned = await prisma.loopRun.findFirst({
-    where: { id: params.runId, status: "running", attempts: params.attempts },
+    where: attempt,
     select: { sessionId: true },
   });
   if (!owned) return null;
   const sessionId = owned.sessionId ?? (await createSession(params, headers));
   if (sessionId === null) return null;
 
-  const res = await fetch(
+  // Session creation can outlive this attempt. The agent also checks the token
+  // under its session claim in case the scheduler reclaims during transport.
+  if (owned.sessionId === null) {
+    const current = await prisma.loopRun.findFirst({
+      where: { ...attempt, sessionId },
+      select: { id: true },
+    });
+    if (!current) return null;
+  }
+
+  const res = await postLoopRun(
     `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/loop-runs/${params.runId}`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        sessionId,
-        ...(params.resolved && {
-          model: params.resolved.model,
-          providerName: params.resolved.providerName,
-          source: params.resolved.source,
-        }),
-        deadlineMs: params.timeoutMs,
+    headers,
+    JSON.stringify({
+      sessionId,
+      attempts: params.attempts,
+      ...(params.resolved && {
+        model: params.resolved.model,
+        providerName: params.resolved.providerName,
+        source: params.resolved.source,
       }),
-      signal: AbortSignal.timeout(params.timeoutMs + LOOP_AGENT_ABORT_SLACK_MS),
-    },
+      deadlineMs: params.timeoutMs,
+    }),
+    params.timeoutMs + LOOP_AGENT_ABORT_SLACK_MS,
   );
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error(`[Loops] run=${params.runId} agent HTTP ${res.status}: ${body.slice(0, 500)}`);
+  if (res.status < 200 || res.status >= 300) {
+    console.error(
+      `[Loops] run=${params.runId} agent HTTP ${res.status}: ${res.body.slice(0, 500)}`,
+    );
     throw new Error(`The agent service failed to run this loop (HTTP ${res.status}).`);
   }
-  const parsed = loopAgentResultSchema.safeParse(await res.json());
+  const parsed = loopAgentResultSchema.safeParse(JSON.parse(res.body));
   if (!parsed.success) {
     console.error(`[Loops] run=${params.runId} unreadable agent answer:`, parsed.error.issues);
     throw new Error("The agent service answered with a result this worker cannot read.");

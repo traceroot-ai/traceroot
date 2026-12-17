@@ -44,6 +44,7 @@ import { createLoopTools, loopWindow } from "./tools/loop/index.js";
 export const loopRunRoute = new Hono();
 
 interface LoopRunRequest {
+  attempts: number;
   sessionId: string;
   model?: string;
   providerName?: string;
@@ -59,6 +60,11 @@ export const TIMED_OUT_ERROR = "The run's deadline passed before the agent finis
 function parseRequest(body: unknown): LoopRunRequest | string {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "invalid JSON body";
   const { sessionId, model, providerName, source, deadlineMs } = body as Record<string, unknown>;
+  // Workers deployed before the token can only start the original attempt.
+  const { attempts = 1 } = body as Record<string, unknown>;
+  if (typeof attempts !== "number" || !Number.isSafeInteger(attempts) || attempts < 1) {
+    return "attempts must be a positive integer";
+  }
   if (typeof sessionId !== "string" || sessionId.trim() === "") {
     return "sessionId must be a non-empty string";
   }
@@ -77,6 +83,7 @@ function parseRequest(body: unknown): LoopRunRequest | string {
     return 'source must be "system" or "byok"';
   }
   return {
+    attempts,
     sessionId,
     deadlineMs,
     model: typeof model === "string" && model ? model : undefined,
@@ -180,6 +187,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       seq: true,
       trigger: true,
       status: true,
+      attempts: true,
       sessionId: true,
       loop: {
         select: {
@@ -197,7 +205,10 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
   if (run.status !== "running") {
     return c.json({ error: `loop run is ${run.status}, not running` }, 409);
   }
-  if (run.sessionId !== null && run.sessionId !== body.sessionId) {
+  if (run.attempts !== body.attempts) {
+    return c.json({ error: "loop run attempt was reclaimed" }, 409);
+  }
+  if (run.sessionId !== body.sessionId) {
     return c.json({ error: "sessionId is not this run's session" }, 400);
   }
   // The worker's system session in this project (getSession scopes a
@@ -275,6 +286,17 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       providerName: body.providerName,
       source: body.source,
     }));
+    // Session lookup and agent setup may have straddled a reclaim. Check while
+    // holding the session claim, just before writing the kickoff to the transcript.
+    const current = await prisma.loopRun.findUnique({
+      where: { id: runId, status: "running", attempts: body.attempts, sessionId: body.sessionId },
+      select: { id: true },
+    });
+    if (!current) {
+      releaseRun(body.sessionId);
+      removeAgent(body.sessionId);
+      return c.json({ error: "loop run attempt was reclaimed" }, 409);
+    }
     userRow = await sessionManager.appendMessage("user", message, attribution);
   } catch (error) {
     // The turn never started, so nothing else releases the claim.

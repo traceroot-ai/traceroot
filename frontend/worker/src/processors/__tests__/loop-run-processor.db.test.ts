@@ -10,6 +10,23 @@
  * Every test gets a workspace and project of its own, so no other run counts
  * toward its daily cap, and its Loops have no nextRunAt, so no tick claims them.
  */
+vi.mock("../loop-run-transport.js", () => ({
+  postLoopRun: async (
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    timeoutMs: number,
+  ) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { status: response.status, body: await response.text() };
+  },
+}));
+
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@traceroot/core";
 import {
@@ -646,6 +663,7 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(runUrl).toMatch(new RegExp(`/api/v1/projects/${ids.projectId}/loop-runs/${run.id}$`));
       expect(JSON.parse(runInit.body)).toEqual({
         sessionId: lastSessionId,
+        attempts: run.attempts,
         model: "claude-sonnet",
         providerName: "anthropic",
         source: "system",
