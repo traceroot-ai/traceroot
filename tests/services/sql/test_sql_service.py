@@ -8,7 +8,7 @@ caller.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
@@ -669,3 +669,35 @@ class TestRetentionFloor:
         ) as render:
             _service(client).run("SELECT span_id FROM spans", PID)
         assert render.call_args.kwargs == {"retention_floor": None}
+
+
+class TestCountEvaluationTraces:
+    def test_returns_none_without_retention_floor(self) -> None:
+        client = FakeClient(rows=[[7]])
+        service = SqlQueryService(client, eval_client=client)
+        assert service.count_evaluation_traces(PID, retention_floor=None) is None
+        assert not client.calls
+
+    def test_intersects_windowed_customer_rows_with_unbounded_eval_ids_and_utc_floor(self) -> None:
+        floor = datetime(2026, 12, 1, 0, 0, 0)
+        client = FakeClient(rows=[[3]])
+        service = SqlQueryService(client, eval_client=client)
+        count = service.count_evaluation_traces(PID, retention_floor=floor)
+        assert count == 3
+        sql = client.last["query"]
+        params = client.last["parameters"]
+        assert "WHERE trace_id IN (" in sql
+        assert "source = 'user'" in sql
+        assert "trace_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
+        assert "span_start_time >= {start_after:DateTime64(3, 'UTC')}" in sql
+        assert params == {"project_id": PID, "start_after": floor.replace(tzinfo=UTC)}
+        assert client.last["settings"] == {
+            "max_execution_time": settings.clickhouse.sql_max_execution_time,
+            "max_memory_usage": settings.clickhouse.sql_max_memory_usage,
+        }
+
+    def test_clickhouse_error_raises_sql_execution_error(self) -> None:
+        client = FakeClient(raises=ClickHouseError("Code: 159. Timeout"))
+        service = SqlQueryService(client, eval_client=client)
+        with pytest.raises(SqlExecutionError):
+            service.count_evaluation_traces(PID, retention_floor=datetime(2026, 12, 1))

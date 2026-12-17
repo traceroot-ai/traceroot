@@ -8,12 +8,16 @@ error that reveals nothing about the query's rewritten form.
 
 Two constraints here are not obvious and were both learned the expensive way.
 
-**The service sends no per-query settings.** Under ``readonly = 1`` the
-read-only account returns ``Code: 164`` for *any* settings override, including
-one stricter than the profile it already has. Execution-time, result-row,
-result-byte and memory caps therefore live on the account's settings profile in
-a hardened deployment, and on the client handle in the self-host fallback where
-no read-only account exists. Sending them from here breaks every query.
+**``run()`` sends no per-query settings.** Under ``readonly = 1`` the
+read-only account (``_resolve_client``) returns ``Code: 164`` for *any* settings
+override, including one stricter than the profile it already has. Execution-time,
+result-row, result-byte and memory caps for public queries therefore live on the
+account's settings profile in a hardened deployment, and on the client handle in
+the self-host fallback where no read-only account exists. Sending them from ``run()``
+breaks every query. By contrast, ``count_evaluation_traces()`` uses the standard
+(non-readonly) client (``_resolve_eval_client``), which accepts explicit
+``max_execution_time`` and ``max_memory_usage`` settings because the read-only
+account has no ``SELECT`` grants on the physical ``traces``/``spans`` tables.
 
 **The row cap is a wrapper, not a clause the caller can influence.** The cap is
 applied as ``SELECT * FROM (<rewritten>) LIMIT n+1`` around the whole rewritten
@@ -37,7 +41,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
@@ -325,8 +329,10 @@ class SqlQueryService:
         client: ClickHouseClient | None = None,
         *,
         max_rows_ceiling: int | None = None,
+        eval_client: ClickHouseClient | None = None,
     ) -> None:
         self._client = client
+        self._eval_client = eval_client
         # One below the server's row cap, because the sentinel row is fetched on
         # top of the ceiling. At the cap itself the sentinel trips Code 396 and a
         # large query fails instead of coming back truncated.
@@ -431,3 +437,73 @@ class SqlQueryService:
             truncated=truncated,
             elapsed_ms=elapsed_ms,
         )
+
+    def _resolve_eval_client(self) -> ClickHouseClient:
+        if self._eval_client is not None:
+            return self._eval_client
+        # The SQL gateway's readonly account only has SELECT on public_* views,
+        # not on the physical traces/spans tables; evaluation-trace counting uses
+        # the standard read client.
+        from db.clickhouse.client import get_clickhouse_client
+
+        self._eval_client = get_clickhouse_client()
+        return self._eval_client
+
+    def count_evaluation_traces(
+        self,
+        project_id: str,
+        *,
+        retention_floor: datetime | None = None,
+    ) -> int | None:
+        """Count distinct customer offline-evaluation traces active from ``retention_floor`` on.
+
+        Returns ``None`` when ``retention_floor`` is ``None`` so an unbounded
+        enterprise call never scans full project history. Otherwise intersects
+        traces that have customer rows at or after ``retention_floor`` (bound
+        as UTC) with the unbounded evaluation-ID set matching
+        ``VIEW_EVALUATION_EXCLUSION``.
+        """
+        if retention_floor is None:
+            return None
+
+        from rest.services.trace_reader import customer_traffic_only
+
+        source_guard = customer_traffic_only()
+        utc_floor = (
+            retention_floor.replace(tzinfo=UTC)
+            if retention_floor.tzinfo is None
+            else retention_floor.astimezone(UTC)
+        )
+        params: dict[str, Any] = {"project_id": project_id, "start_after": utc_floor}
+        query = (
+            "SELECT uniqExact(trace_id) FROM ("
+            "SELECT trace_id FROM traces "
+            f"WHERE project_id = {{project_id:String}} AND {source_guard}"
+            " AND trace_start_time >= {start_after:DateTime64(3, 'UTC')}"
+            " UNION DISTINCT "
+            "SELECT trace_id FROM spans "
+            f"WHERE project_id = {{project_id:String}} AND {source_guard}"
+            " AND span_start_time >= {start_after:DateTime64(3, 'UTC')}"
+            ") WHERE trace_id IN ("
+            "SELECT trace_id FROM traces WHERE project_id = {project_id:String} AND is_evaluation = 1"
+            " UNION DISTINCT "
+            "SELECT trace_id FROM spans WHERE project_id = {project_id:String} AND is_evaluation = 1"
+            ")"
+        )
+        client = self._resolve_eval_client()
+        try:
+            result = client.query(
+                query,
+                parameters=params,
+                settings={
+                    "max_execution_time": settings.clickhouse.sql_max_execution_time,
+                    "max_memory_usage": settings.clickhouse.sql_max_memory_usage,
+                },
+            )
+        except ClickHouseError as exc:
+            message, is_client_error = classify_ch_error(str(exc))
+            logger.warning("evaluation trace count failed", exc_info=exc)
+            raise SqlExecutionError(message, is_client_error=is_client_error) from exc
+        if not result.result_rows:
+            return 0
+        return int(result.result_rows[0][0])

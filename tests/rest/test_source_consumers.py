@@ -55,6 +55,10 @@ ALLOW_UNFILTERED_METHODS = {
     ("rest/services/trace_reader.py", "_evaluation_trace_ids"): (
         "NOT IN subquery: it can only remove rows from the guarded scan it is ANDed into"
     ),
+    ("rest/services/sql/service.py", "count_evaluation_traces"): (
+        "outer union applies customer_traffic_only(); the inner is_evaluation IN subquery "
+        "mirrors VIEW_EVALUATION_EXCLUSION and can only narrow that guarded scan"
+    ),
     ("rest/services/trace_reader.py", "get_trace_start_time"): (
         "retention gate keyed by trace_id; reached through a trace get_trace already scoped"
     ),

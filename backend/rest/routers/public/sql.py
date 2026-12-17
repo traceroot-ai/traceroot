@@ -18,7 +18,6 @@ import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, MutableMapping
 from datetime import datetime
-from functools import partial
 from typing import Any
 
 import anyio
@@ -235,14 +234,14 @@ def _read_floor(billing_plan: str, start_after: datetime | None) -> datetime | N
     return min(max(*bounds, _FLOOR_MIN), _FLOOR_MAX)
 
 
-async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> SqlResponse:
-    """Run one query for a project through the shared gate; the public and internal routes' body.
-
-    Raises:
-        HTTPException: 400 when the query breaks the read-only contract or asks
-            for more than the server allows, 429 when no query slot is free,
-            500 when execution fails for a reason the caller cannot act on.
-    """
+async def _execute_sql_with_service(
+    project_id: str,
+    billing_plan: str,
+    body: SqlRequest,
+    *,
+    include_evaluation_count: bool = False,
+) -> tuple[SqlResponse, int | None]:
+    """Execute one SQL query through the shared gate, optionally counting eval traces."""
     if not _gate.try_claim(project_id):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -256,23 +255,35 @@ async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> S
         # the later of that cutoff and the caller's start_after, so a query
         # reaching before it simply sees no older rows.
         retention_floor = _read_floor(billing_plan, body.start_after)
+
+        def _run() -> tuple[Any, int | None]:
+            res = service.run(
+                body.query,
+                project_id,
+                parameters=body.parameters,
+                max_rows=body.max_rows,
+                retention_floor=retention_floor,
+            )
+            eval_count: int | None = None
+            if include_evaluation_count and retention_floor is not None:
+                try:
+                    eval_count = service.count_evaluation_traces(
+                        project_id, retention_floor=retention_floor
+                    )
+                except Exception:
+                    logger.warning(
+                        "evaluation trace count failed; returning SQL result without count",
+                        exc_info=True,
+                    )
+            return res, eval_count
+
         # Offloaded to a worker thread. The ClickHouse driver is synchronous, and a
         # blocking call made directly inside an async handler runs on the event loop
         # itself: one query held for the full execution cap would stall every other
         # request this worker is serving, including requests that have nothing to do
         # with SQL. The thread comes from the gate's own lane rather than the pool
         # shared with other handlers, for the reason given on _QueryGate.
-        result = await anyio.to_thread.run_sync(
-            partial(
-                service.run,
-                body.query,
-                project_id,
-                parameters=body.parameters,
-                max_rows=body.max_rows,
-                retention_floor=retention_floor,
-            ),
-            limiter=_gate.limiter,
-        )
+        result, eval_count = await anyio.to_thread.run_sync(_run, limiter=_gate.limiter)
     except SqlValidationError as exc:
         # Validation messages are written to be safe to return: they never echo
         # the SQL, the project, or an internal view name.
@@ -293,13 +304,28 @@ async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> S
     finally:
         _gate.release(project_id)
 
-    return SqlResponse(
-        columns=[SqlColumn(name=c.name, type=c.type) for c in result.columns],
-        rows=result.rows,
-        row_count=result.row_count,
-        truncated=result.truncated,
-        elapsed_ms=result.elapsed_ms,
+    return (
+        SqlResponse(
+            columns=[SqlColumn(name=c.name, type=c.type) for c in result.columns],
+            rows=result.rows,
+            row_count=result.row_count,
+            truncated=result.truncated,
+            elapsed_ms=result.elapsed_ms,
+        ),
+        eval_count,
     )
+
+
+async def execute_sql(project_id: str, billing_plan: str, body: SqlRequest) -> SqlResponse:
+    """Run one query for a project through the shared gate; the public and internal routes' body.
+
+    Raises:
+        HTTPException: 400 when the query breaks the read-only contract or asks
+            for more than the server allows, 429 when no query slot is free,
+            500 when execution fails for a reason the caller cannot act on.
+    """
+    response, _ = await _execute_sql_with_service(project_id, billing_plan, body)
+    return response
 
 
 def sql_schema() -> SqlSchemaResponse:
