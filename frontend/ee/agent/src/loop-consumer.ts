@@ -2,6 +2,8 @@ import { prisma } from "@traceroot/core";
 import {
   claimNextLoopAttempt,
   heartbeatLoopAttempt,
+  isDurableLoopExecutionEnabled,
+  loopRunConcurrency,
   releaseLoopAttempt,
   storeLoopAttemptResult,
   type ClaimedLoopAttempt,
@@ -10,11 +12,6 @@ import { executeDurableLoopTurn } from "./loop-run-route.js";
 
 const LEASE_MS = 30_000;
 const POLL_MS = 1_000;
-const CONCURRENCY = 2;
-
-export function isDurableLoopExecutionEnabled(value = process.env.LOOP_DURABLE_EXECUTION): boolean {
-  return ["true", "1", "yes", "on"].includes((value ?? "").trim().toLowerCase());
-}
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -85,7 +82,7 @@ export function startLoopConsumer(): () => Promise<void> {
     }
   }
 
-  const workers = Array.from({ length: CONCURRENCY }, () => worker());
+  const workers = Array.from({ length: loopRunConcurrency() }, () => worker());
   return async () => {
     stopped = true;
     stop.abort();

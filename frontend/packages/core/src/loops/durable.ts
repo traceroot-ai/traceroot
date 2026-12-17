@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { ModelSource } from "../llm-providers.ts";
 
 const NOW = Prisma.raw("(clock_timestamp() AT TIME ZONE 'UTC')");
 
@@ -19,7 +20,13 @@ export interface ClaimedLoopAttempt {
   deadline: Date;
   model: string | null;
   provider: string | null;
-  source: string | null;
+  source: ModelSource | null;
+}
+
+/** Only dispatchLoopAttempt writes the column, from a resolved model. */
+function modelSource(value: string | null): ModelSource | null {
+  if (value === null || value === ModelSource.SYSTEM || value === ModelSource.BYOK) return value;
+  throw new Error(`loop_run_attempts.source is not a model source: ${value}`);
 }
 
 /** Make the current attempt of a running run claimable. False if the run moved on. */
@@ -32,7 +39,7 @@ export async function dispatchLoopAttempt(
     timeoutMs: number;
     model: string | null;
     provider: string | null;
-    source: string | null;
+    source: ModelSource | null;
   },
 ): Promise<boolean> {
   const count = await db.$executeRaw`
@@ -81,7 +88,7 @@ export async function claimNextLoopAttempt(
     deadline: row.deadline,
     model: row.model,
     provider: row.provider,
-    source: row.source,
+    source: modelSource(row.source),
   };
 }
 

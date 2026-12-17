@@ -133,9 +133,10 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
           title: `[Loop] ${loop.name} #${run.seq}`,
           resolved,
           timeoutMs,
+          attempt: run.attempts,
         };
         if (isDurableLoopExecutionEnabled()) {
-          await dispatchRun({ ...params, attempt: run.attempts });
+          await dispatchRun(params);
           return;
         }
         answer = { result: await callAgent(params) };
@@ -166,6 +167,8 @@ interface AgentCallParams {
   title: string;
   resolved: ResolvedModel | null;
   timeoutMs: number;
+  /** The try this call belongs to: a session is linked only while the run is still on it. */
+  attempt: number;
 }
 
 function agentHeaders(workspaceId: string): Record<string, string> {
@@ -177,7 +180,7 @@ function agentHeaders(workspaceId: string): Record<string, string> {
 }
 
 /** Hand the attempt to the agent's claim loop; the tick settles what it stores. */
-async function dispatchRun(params: AgentCallParams & { attempt: number }): Promise<void> {
+async function dispatchRun(params: AgentCallParams): Promise<void> {
   const sessionId =
     params.sessionId ?? (await createSession(params, agentHeaders(params.workspaceId)));
   // Not inserted: the run is no longer this try's.
@@ -227,7 +230,7 @@ async function callAgent(params: AgentCallParams): Promise<LoopAgentResult> {
 }
 
 async function createSession(
-  params: { runId: string; projectId: string; metered: boolean; title: string; attempt?: number },
+  params: { runId: string; projectId: string; metered: boolean; title: string; attempt: number },
   headers: Record<string, string>,
 ): Promise<string> {
   // Created first, as runRcaSession does, so the run links to its chat even
@@ -252,10 +255,7 @@ async function createSession(
   // Metered or not before the agent writes to it.
   await prisma.$transaction(async (tx) => {
     const updated = await tx.loopRun.updateMany({
-      where: {
-        id: params.runId,
-        ...(params.attempt !== undefined && { status: "running", attempts: params.attempt }),
-      },
+      where: { id: params.runId, status: "running", attempts: params.attempt },
       data: { sessionId: session.id },
     });
     if (updated.count !== 1) throw new Error("Loop attempt is no longer current");

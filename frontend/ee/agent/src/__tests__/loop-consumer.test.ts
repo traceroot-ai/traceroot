@@ -13,9 +13,12 @@ vi.mock("@traceroot/core/loops", () => ({
   heartbeatLoopAttempt: heartbeat,
   releaseLoopAttempt: release,
   storeLoopAttemptResult: store,
+  // The real parsers are tested in core (settings.test.ts).
+  isDurableLoopExecutionEnabled: () => process.env.LOOP_DURABLE_EXECUTION === "true",
+  loopRunConcurrency: () => 2,
 }));
 vi.mock("../loop-run-route.js", () => ({ executeDurableLoopTurn: execute }));
-import { isDurableLoopExecutionEnabled, startLoopConsumer } from "../loop-consumer.js";
+import { startLoopConsumer } from "../loop-consumer.js";
 
 const job = (deadline = new Date(Date.now() + 60_000)) => ({
   owner: "owner",
@@ -39,18 +42,6 @@ describe("durable Loop consumer", () => {
   it("does not claim work by default", () => {
     startLoopConsumer()();
     expect(claim).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["true", true],
-    [" ON ", true],
-    ["1", true],
-    ["Yes", true],
-    ["false", false],
-    ["", false],
-    [undefined, false],
-  ])("reads LOOP_DURABLE_EXECUTION=%j as %s", (value, enabled) => {
-    expect(isDurableLoopExecutionEnabled(value)).toBe(enabled);
   });
 
   it("executes and stores the claimed attempt", async () => {

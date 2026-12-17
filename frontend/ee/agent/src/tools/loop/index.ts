@@ -80,8 +80,8 @@ export interface LoopToolsParams {
   userId: string;
   loopId: string;
   runId: string;
-  /** Guards the memory write for a durable run. */
-  persist?: Persist;
+  /** Where the memory write goes; a durable run guards it with its attempt. */
+  persist: Persist;
   lookbackHours: number;
   /** The run's start: the window ends here. */
   now: Date;
@@ -320,7 +320,7 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
         content: String(args.content ?? ""),
         expiresAt: days === undefined ? null : new Date(Date.now() + days * 86_400_000),
       };
-      const write = await (params.persist ?? ((w) => w(db)))((tx) => upsertMemory(tx, input));
+      const write = await params.persist((tx) => upsertMemory(tx, input));
       return text(
         write.ok ? `Saved note "${String(args.key).trim()}".` : `Not saved: ${write.error}.`,
       );

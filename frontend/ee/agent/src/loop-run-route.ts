@@ -23,7 +23,13 @@ import {
   type RunStreamResult,
 } from "./run-stream.js";
 import { ROOT_SPAN_NAME, turnTraceId, type AgentTraceMeta } from "./self-trace.js";
-import { attemptPersist, getSession, type Persist, type SessionManager } from "./session.js";
+import {
+  attemptPersist,
+  directPersist,
+  getSession,
+  type Persist,
+  type SessionManager,
+} from "./session.js";
 import { newLoopRunState, type LoopRunState } from "./tools/loop/budget.js";
 import { describeLoopWindow } from "./tools/query-window.js";
 import { createLoopTools, loopWindow } from "./tools/loop/index.js";
@@ -196,6 +202,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       runId,
       requestStart,
       signal: c.req.raw.signal,
+      persist: directPersist,
     }),
   );
 });
@@ -235,8 +242,6 @@ export async function executeDurableLoopTurn(
   if (!run) return errorResult("Loop run not found");
   const session = await getSession(job.sessionId, "", job.projectId);
   if (!session) return errorResult("Loop session not found");
-  if (job.source !== null && job.source !== "system" && job.source !== "byok")
-    return errorResult("Invalid model source");
   // Stopped while reading: don't start a turn nobody will store.
   if (signal.aborted) return errorResult("Loop attempt stopped before it started");
   if (!claimRun(job.sessionId)) return errorResult("a run is already in progress for this session");
@@ -249,7 +254,7 @@ export async function executeDurableLoopTurn(
       deadlineMs: Math.max(1, job.deadline.getTime() - requestStart),
       model: job.model ?? undefined,
       providerName: job.provider ?? undefined,
-      source: (job.source ?? undefined) as ModelSource | undefined,
+      source: job.source ?? undefined,
     },
     projectId: job.projectId,
     runId: job.runId,
@@ -276,7 +281,7 @@ async function executeLoopTurn({
   runId: string;
   requestStart: number;
   signal: AbortSignal;
-  persist?: Persist;
+  persist: Persist;
 }): Promise<LoopAgentResult> {
   let loopSignals: ExistingLoopSignal[];
   let recordedKeys: string[];
@@ -334,6 +339,9 @@ async function executeLoopTurn({
       dryRun: run.loop.dryRun,
       persist,
     });
+    // A cached agent (from a member's chat in this session, say) writes through
+    // its own session manager: build this turn's agent with this turn's writes.
+    removeAgent(body.sessionId);
     ({ agent, sessionManager } = await getOrCreateAgent({
       sessionId: body.sessionId,
       projectId,

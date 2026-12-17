@@ -34,6 +34,7 @@ vi.mock("../session.js", () => ({
   projectWorkspaceId: vi.fn(),
   stampTraceStatus: vi.fn(async () => {}),
   attemptPersist: vi.fn(),
+  directPersist: vi.fn(),
 }));
 vi.mock("../agent.js", () => ({
   getOrCreateAgent: mocks.getOrCreateAgent,

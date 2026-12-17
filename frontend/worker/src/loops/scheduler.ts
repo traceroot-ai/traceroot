@@ -229,7 +229,6 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
       trigger: true,
       attempts: true,
       metadata: true,
-      startedAt: true,
       durableAttempt: {
         select: { result: true, deadline: true, model: true, provider: true, source: true },
       },
@@ -242,14 +241,13 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
     try {
       if (attempt.result !== null) {
         const parsed = loopAgentResultSchema.safeParse(attempt.result);
-        const timeoutMs = Math.max(1, attempt.deadline.getTime() - (run.startedAt?.getTime() ?? 0));
         await settleLoopResult(
           running,
           parsed.success
             ? { result: parsed.data }
             : { finish: { status: "failed", error: "The agent returned an invalid result." } },
           attempt,
-          timeoutMs,
+          loopRunTimeoutMs(),
           now,
           attemptIs(run.id, (s) => s.result !== null),
         );

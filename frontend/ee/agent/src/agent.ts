@@ -130,8 +130,6 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
 }> {
   const requestedModel = config.model || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
-  // A durable turn must not reuse an agent whose session writes are unguarded.
-  if (config.persist) removeAgent(config.sessionId);
   const cachedModel = sessionModels.get(config.sessionId);
   const existingAgent = sessionAgents.get(config.sessionId);
   const existingManager = sessionManagers.get(config.sessionId);
