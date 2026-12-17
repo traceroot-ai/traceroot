@@ -49,10 +49,12 @@ Claude Code Turn             # AGENT span — one per request
 └── Agent                    # TOOL span — a sub-agent's model and tool calls
 ```
 
+To give a run's traces a different name than `Claude Code Turn`, set the `TRACEROOT_TRACE_NAME` environment variable when you start Claude Code, as in [Trace a test suite](#trace-a-test-suite).
+
 ## Verify
 
 Send one request in Claude Code and confirm the trace arrives:
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `Claude Code Turn`.
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `Claude Code Turn`, or the name you set in `TRACEROOT_TRACE_NAME`.
 2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
 
 ## What gets captured
@@ -70,9 +72,73 @@ Prompts, tool inputs and tool outputs are sent as they are, including file conte
 
 Every span also records its start and end time, so the latency of each step shows in the trace.
 
+## Trace a test suite
+
+When a test harness runs Claude Code once per test case, you can name each run's trace, record which suite and case it belongs to, and mark it `passed` or `failed` once you have graded it.
+
+Two environment variables set this per run. They are read from the environment of the `claude` process, not from the plugin settings, so set them in the command that starts Claude Code:
+
+| Variable | Effect |
+|---|---|
+| `TRACEROOT_TRACE_NAME` | Replaces `Claude Code Turn` as the root span name, which is the trace name. Trimmed and cut to 200 characters. |
+| `TRACEROOT_TRACE_METADATA` | A JSON object added to the trace's metadata. Invalid JSON, a value that isn't an object, `NaN` or `Infinity`, or more than 20000 characters is ignored, and the trace is still sent. |
+
+Both apply to the root span of every trace in the session. Child spans keep their own names and metadata.
+
+Put a label such as the suite name in metadata rather than tags, because traceroot [doesn't store tags](/tracing/tags). You can then pick **Metadata** in the Traces list filter, enter the key `suite`, and match the value. From a script, `GET /api/v1/public/traces` takes the same filter as URL-encoded JSON: `filters=[{"field": "metadata", "key": "suite", "op": "eq", "value": "smoke"}]`.
+
+To mark runs, first create a `passed` and a `failed` label in **Settings → Labels**, as a workspace member or above. [Calibrating the judge against human labels](/evals/llm-as-a-judge#calibrating-the-judge-against-human-labels) covers labels and the labels API; applying a label that doesn't exist returns 404 `Project label not found`.
+
+The script below starts Claude Code with a session ID it generates, so it knows which session to look up. After grading, it reads the session's traces with `GET /api/v1/public/sessions/{session_id}`, retrying on 404 until they have been ingested and printing the response on any other error, and applies the verdict to each trace with `POST /api/v1/public/labels`. It uses `jq` and an API key in `TRACEROOT_API_KEY`.
+
+```bash
+HOST="${TRACEROOT_HOST_URL:-https://app.traceroot.ai}"   # self-hosted: set TRACEROOT_HOST_URL to your deployment
+SESSION_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+
+# 1. Run one test case and name its trace
+TRACEROOT_TRACE_NAME="checkout-flow" \
+TRACEROOT_TRACE_METADATA='{"suite": "smoke", "case": "checkout-flow"}' \
+  claude -p "Reply with the single word ok." --session-id "$SESSION_ID" < /dev/null
+
+# 2. Grade the run with your own check
+VERDICT=failed   # or passed
+
+# 3. Find the session's traces, retrying while it returns 404 (not ingested yet)
+BODY=$(mktemp)
+for attempt in $(seq 30); do
+  STATUS=$(curl -sS -o "$BODY" -w '%{http_code}' "$HOST/api/v1/public/sessions/$SESSION_ID" \
+    -H "Authorization: Bearer $TRACEROOT_API_KEY")
+  [ "$STATUS" = 404 ] || break
+  sleep 10
+done
+
+# 4. Label each trace, or show why the lookup failed
+if [ "$STATUS" = 200 ]; then
+  for TRACE_ID in $(jq -r '.traces[].trace_id' "$BODY"); do
+    curl -sS --fail-with-body "$HOST/api/v1/public/labels" \
+      -H "Authorization: Bearer $TRACEROOT_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d "{\"trace_id\": \"$TRACE_ID\", \"author_id\": \"ci-harness\", \"value\": \"$VERDICT\", \"idempotency_key\": \"$TRACE_ID-$VERDICT\"}"
+  done
+else
+  echo "Session lookup failed with HTTP $STATUS: $(cat "$BODY")" >&2
+  false
+fi
+```
+
+- `--session-id` must be a UUID. The session endpoint returns 404 until the first trace is ingested, which usually takes a few seconds after Claude Code exits.
+- `author_id` is any name for whoever applied the label, up to 128 characters.
+- The `idempotency_key` must be unique in the project. Building it from the trace ID and the verdict makes a retried request return the original label instead of an error. Reusing a key for a different trace or value returns 409.
+- There is no API to remove a label, so apply it after grading is final.
+- Start a fresh session for each test. The name and metadata come from the environment of the `claude` process that sends the trace, so traces from a resumed session take the values of the run that resumed it.
+- Keep metadata values flat strings. Keys starting with `traceroot.` are reserved and can't be filtered on. Quote large IDs and nanosecond timestamps as strings: a single number outside the 64-bit range makes the whole object unfilterable.
+
+To see the failures, add a **Label** filter to the Traces list and choose `failed`.
+
 ## Limitations
 
 - No user ID is recorded, so traces don't appear on the **Users** page.
+- Sessions started with `--no-session-persistence` or `--bare` aren't traced. See [A scripted run sends no trace](#a-scripted-run-sends-no-trace).
 - If no trace arrives, turn on **Debug logging** in the plugin settings and check `~/.claude/state/traceroot/debug.log`. Without an API key the plugin does nothing.
 
 ## Troubleshooting
@@ -84,6 +150,18 @@ An environment variable is used only when the plugin setting with the same name 
 ### Traces go to traceroot Cloud instead of your deployment
 
 Set `TRACEROOT_HOST_URL` in the plugin settings to your self-hosted URL, as shown in [Set up](#set-up). An `export` in your shell won't override it, because the setting defaults to `https://app.traceroot.ai`.
+
+### A scripted run sends no trace
+
+- **`--no-session-persistence` turns tracing off.** The plugin builds each trace from the session transcript, and Claude Code started with this flag doesn't write one. The plugin then shows this message:
+
+  ```
+  traceroot: no session transcript found, so this session was not traced. Claude Code started with --no-session-persistence doesn't write one; run without that flag to send traces.
+  ```
+
+  The flag only works with `-p`, so the message shows only with `claude -p --output-format stream-json --verbose`, as a `system` line with `"subtype": "informational"` whose `content` starts with `Stop says:`. Plain text and `--output-format json` output don't include it.
+- **`--bare` skips all plugin hooks**, so the plugin never runs and shows no message.
+- **No API key on the machine.** Without one the plugin does nothing. On a CI runner, configure the key there too: in the plugin settings, or as a `TRACEROOT_API_KEY` environment variable, which is used when the setting is empty.
 
 ### Long inputs and outputs are shortened
 
