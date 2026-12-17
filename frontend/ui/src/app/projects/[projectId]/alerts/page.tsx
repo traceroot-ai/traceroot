@@ -1,7 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/layout/page-header";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { hasOutstandingAlertPage } from "@traceroot/core";
 import { Button } from "@/components/ui/button";
@@ -38,13 +38,14 @@ export default function AlertsPage() {
     hasOpenPage: boolean;
   } | null>(null);
 
-  const { state, queryOptions, updateKeyword, updateLimit, goToPage } = useListPageState();
+  const { state, queryOptions, updateKeyword, updateLimit, goToPage, clampToTotal } =
+    useListPageState();
   // The page lives in the URL; recorded so an alert's Back, Cancel and Save
   // return to this page instead of the first one.
   const searchParams = useSearchParams();
   useRememberListQuery(`alerts:${projectId}`, searchParams.toString());
 
-  const { data, isLoading, error } = useAlertList(projectId, {
+  const { data, isLoading, isPlaceholderData, error } = useAlertList(projectId, {
     page: queryOptions.page,
     limit: queryOptions.limit,
     search_query: queryOptions.search_query,
@@ -70,6 +71,14 @@ export default function AlertsPage() {
 
   const alerts = data?.data ?? [];
   const meta = data?.meta;
+
+  // A delete (or a deep link) can leave the page past the end of the list; pull it back
+  // to the last page with rows. Skipped while the previous query's rows are shown as
+  // placeholder: their total belongs to a different query and would clamp a valid page.
+  useEffect(() => {
+    if (isLoading || isPlaceholderData) return;
+    clampToTotal(meta?.total ?? 0);
+  }, [clampToTotal, meta?.total, isLoading, isPlaceholderData]);
 
   const isEmptyProject = !isLoading && !error && (meta?.total ?? 0) === 0 && !state.keyword;
   const isEmptySearch = !isLoading && !error && alerts.length === 0 && !!state.keyword;
