@@ -80,10 +80,12 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
         queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       }
     },
-    onSuccess: (_result, emails) => {
-      // A save that only drops blank rows leaves the stored list unchanged, so the
-      // refetch would not clear them; show the list as it was saved.
-      setEmailAddresses(normalizeRecipients(emails));
+    onSuccess: (saved, emails) => {
+      // Show the list as the server saved it (blank rows dropped, the creator's
+      // automatic copy first), unless the user kept editing while the save ran.
+      setEmailAddresses((current) =>
+        current === emails ? (saved.alert_emails ?? normalizeRecipients(emails)) : current,
+      );
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
     },
   });

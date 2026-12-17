@@ -258,6 +258,59 @@ describe("NotificationsTab drafts", () => {
       expected_alert_emails: ["existing@example.com"],
     });
   });
+
+  it("shows the recipients as the server saved them", async () => {
+    // The creator's automatic copy is listed first however the form ordered it.
+    mocks.project.alert_emails = ["creator@example.com", "a@example.com"];
+    mocks.updateProject.mockImplementationOnce(async () => {
+      mocks.project = { ...mocks.project, update_time: "2026-12-17T00:00:00Z" };
+      return { alert_emails: ["creator@example.com", "a@example.com"] };
+    });
+    renderTab();
+
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    fireEvent.click(within(emailSection).getAllByRole("button", { name: /remove recipient/i })[0]);
+    fireEvent.click(within(emailSection).getByRole("button", { name: /add recipient/i }));
+    fireEvent.change(within(emailSection).getAllByRole("textbox")[1], {
+      target: { value: "creator@example.com" },
+    });
+    const saveEmails = within(emailSection).getByRole("button", {
+      name: /^save$/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(saveEmails);
+    await waitUntilSaved(saveEmails);
+
+    const inputs = within(emailSection).getAllByRole("textbox") as HTMLInputElement[];
+    expect(inputs.map((input) => input.value)).toEqual(["creator@example.com", "a@example.com"]);
+    expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
+      alert_emails: ["a@example.com", "creator@example.com"],
+      expected_alert_emails: ["creator@example.com", "a@example.com"],
+    });
+  });
+
+  it("keeps a recipient edit typed while the save was in flight", async () => {
+    mocks.project.alert_emails = ["existing@example.com"];
+    let finishSave: (value: Record<string, unknown>) => void = () => {};
+    mocks.updateProject.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>((resolve) => (finishSave = resolve)),
+    );
+    renderTab();
+
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    const input = within(emailSection).getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "first@example.com" } });
+    const saveEmails = within(emailSection).getByRole("button", {
+      name: /^save$/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(saveEmails);
+    await waitFor(() => expect(saveEmails.textContent).toBe("Saving..."));
+    fireEvent.change(input, { target: { value: "second@example.com" } });
+    finishSave({ alert_emails: ["first@example.com"] });
+    await waitFor(() => expect(saveEmails.textContent).toBe("Save"));
+
+    expect(input.value).toBe("second@example.com");
+    expect(saveEmails.disabled).toBe(false);
+  });
 });
 
 describe("NotificationsTab alert window permissions", () => {
