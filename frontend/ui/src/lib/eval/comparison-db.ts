@@ -70,7 +70,10 @@ function metaOf(name: string, version: string, o: Record<string, unknown>): Comp
  *    named after the definition) — surface the definition's top-level policy.
  * Two scorers emitting the SAME metric name with a CONFLICTING policy can't be disambiguated from
  * a Score alone, so that metric drops to non-directional (null policy) rather than letting array
- * order silently pick a direction (which would flip improved↔regressed). */
+ * order silently pick a direction (which would flip improved↔regressed). Disagreeing versions
+ * are the same kind of ambiguity: the run summary counts the declared version, and string order
+ * is not a version order, so a conflict declares no version instead of keeping whichever scorer
+ * was listed first. */
 export function parseScorers(json: unknown): ComparisonScorerMeta[] {
   if (!Array.isArray(json)) return [];
   const byName = new Map<string, ComparisonScorerMeta>();
@@ -78,20 +81,22 @@ export function parseScorers(json: unknown): ComparisonScorerMeta[] {
     const prev = byName.get(meta.name);
     if (!prev) {
       byName.set(meta.name, meta);
-    } else if (
-      prev.valueType !== meta.valueType ||
-      prev.direction !== meta.direction ||
-      prev.threshold !== meta.threshold
-    ) {
-      // Conflicting policy for one metric name → ambiguous; compare it non-directionally.
-      byName.set(meta.name, {
-        name: meta.name,
-        version: prev.version,
-        valueType: null,
-        direction: null,
-        threshold: null,
-      });
+      return;
     }
+    const samePolicy =
+      prev.valueType === meta.valueType &&
+      prev.direction === meta.direction &&
+      prev.threshold === meta.threshold;
+    const sameVersion = prev.version === meta.version;
+    if (samePolicy && sameVersion) return;
+    // A conflict must not depend on which scorer was listed first.
+    byName.set(meta.name, {
+      name: meta.name,
+      version: sameVersion ? prev.version : "",
+      valueType: samePolicy ? prev.valueType : null,
+      direction: samePolicy ? prev.direction : null,
+      threshold: samePolicy ? prev.threshold : null,
+    });
   };
   for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;

@@ -84,6 +84,36 @@ describe("parseScorers", () => {
     ]);
   });
 
+  it("does not let manifest order choose a version when two scorers emit one metric", () => {
+    // The policy agrees, so this is not the direction conflict above. The versions
+    // do not. The run summary counts the declared version, and "v9" sorts above
+    // "v10", so the listed order must not be what chooses the version.
+    const scorers = (first: string, second: string) => [
+      {
+        name: "judge_a",
+        version: first,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+      {
+        name: "judge_b",
+        version: second,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+    ];
+    const forward = parseScorers(scorers("v10", "v9"));
+    const reversed = parseScorers(scorers("v9", "v10"));
+    expect(forward).toEqual(reversed);
+    expect(forward).toEqual([
+      {
+        name: "acc",
+        version: "",
+        valueType: "numeric",
+        direction: "higher_is_better",
+        threshold: null,
+      },
+    ]);
+  });
+
   it("returns [] for null / non-array / malformed entries", () => {
     expect(parseScorers(null)).toEqual([]);
     expect(parseScorers("nope")).toEqual([]);
