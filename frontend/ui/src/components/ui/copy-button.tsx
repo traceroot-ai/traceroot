@@ -59,7 +59,9 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             onClick={handleCopy}
             {...props}
             aria-label={props["aria-label"] ?? props.title ?? "Copy"}
-            title={props.title ?? props["aria-label"] ?? "Copy"}
+            // Only an explicit title becomes a native hover label; deriving
+            // one from aria-label would double up with a Tooltip wrapper.
+            title={props.title}
             aria-describedby={
               copyError
                 ? [props["aria-describedby"], errorId].filter(Boolean).join(" ")

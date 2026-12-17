@@ -105,3 +105,12 @@ it("ignores a pending copy after the button unmounts", async () => {
   await act(async () => resolveCopy());
   expect(onCopy).not.toHaveBeenCalled();
 });
+
+it("does not derive a native title from aria-label, but keeps an explicit title", () => {
+  const { rerender } = render(<CopyButton aria-label="Copy ID" value="example" />);
+  const button = screen.getByRole("button", { name: "Copy ID" });
+  expect(button.getAttribute("title")).toBeNull();
+
+  rerender(<CopyButton title="Copy ID" value="example" />);
+  expect(screen.getByRole("button", { name: "Copy ID" }).getAttribute("title")).toBe("Copy ID");
+});
