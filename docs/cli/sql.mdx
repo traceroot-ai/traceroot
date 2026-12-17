@@ -1,6 +1,7 @@
 ---
-title: Read-only SQL
-description: Query your project's spans and traces from the CLI or public API
+title: Query AI Agent Traces with Read-Only SQL (CLI/API)
+sidebarTitle: Read-only SQL
+description: "Run read-only ClickHouse SQL over your project's traces and spans, including latency, token cost and error status, from the traceroot CLI or REST API."
 ---
 
 traceroot's SQL gateway runs analytical queries against your project's trace data. It is read-only and project-scoped: the project is resolved during authentication, and SQL text and parameters cannot override it.
@@ -92,7 +93,7 @@ curl --request POST "$TRACEROOT_HOST_URL/api/v1/public/sql" \
 
 A [session token or CLI access token](/api-reference/authentication#session-token-and-cli-access-token) works too, with the `project_id` query parameter.
 
-A successful response contains column names and types, row values in the same order, the returned row count, truncation state, elapsed time, and any read statistics supplied by ClickHouse:
+A successful response contains column names and types, row values in the same order, the returned row count, truncation state, and elapsed time:
 
 ```json
 {
@@ -103,12 +104,13 @@ A successful response contains column names and types, row values in the same or
   "rows": [["gpt-5", "0.013500000"]],
   "row_count": 1,
   "truncated": false,
-  "elapsed_ms": 12,
-  "statistics": {"rows_read": 842, "bytes_read": 91736}
+  "elapsed_ms": 12
 }
 ```
 
-`statistics` is best-effort and may be empty. When more rows match than the gateway returns, `truncated` is `true`. A request's `max_rows` can lower the server cap, but cannot raise it.
+When more rows match than the gateway returns, `truncated` is `true`. A request's `max_rows` can lower the server cap, but cannot raise it.
+
+Set `start_after` to an ISO 8601 timestamp to leave out traces and spans that started before it, in every table the query reads. It can only narrow the window: your plan's retention window still applies.
 
 Fetch the same schema used by the validator and query rewriter with `GET /api/v1/public/sql/schema`:
 
@@ -185,4 +187,4 @@ traceroot Cloud also applies a per-project SQL request rate:
 | Pro | 120 |
 | Enterprise | 120 |
 
-SQL rate limiting is disabled on self-hosted deployments where billing is disabled.
+On self-hosted deployments, turning off billing disables the per-minute SQL request limit. The concurrent query limits still apply.
