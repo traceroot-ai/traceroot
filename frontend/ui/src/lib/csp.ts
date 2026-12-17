@@ -48,8 +48,6 @@ export function buildContentSecurityPolicy({
   const connectSrc = new Set([
     "'self'",
     ...absoluteOrigin(appUrl),
-    // The sidebar's star count (components/layout/GitHubStarWidget.tsx).
-    "https://api.github.com",
     ...(posthogKey && posthogHost ? posthogOrigins(posthogHost) : []),
     ...absoluteOrigin(apiUrl),
     ...(isDev ? ["ws:"] : []),
