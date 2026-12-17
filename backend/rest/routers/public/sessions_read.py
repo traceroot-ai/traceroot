@@ -84,7 +84,7 @@ async def list_sessions(
         ) from e
 
 
-@router.get("/{session_id}", response_model=SessionDetailResponse, operation_id="get_session")
+@router.get("/{session_id:path}", response_model=SessionDetailResponse, operation_id="get_session")
 @limiter.shared_limit(
     resolve_limit, scope=BUCKET_READ, key_func=key_read, exempt_when=is_request_rate_limit_exempt
 )

@@ -233,6 +233,23 @@ class TestGetSession:
         assert data["trace_count"] == 2
         assert data["total_cost"] == 0.02
 
+    def test_session_id_with_slash(self, client, mock_trace_reader):
+        mock_trace_reader.get_session.return_value = {
+            "session_id": "room/42",
+            "traces": [],
+            "user_ids": [],
+            "trace_count": 0,
+            "first_trace_time": None,
+            "last_trace_time": None,
+            "duration_ms": None,
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "total_cost": 0,
+        }
+        response = client.get("/api/v1/projects/test-project/sessions/room%2F42")
+        assert response.status_code == 200
+        assert mock_trace_reader.get_session.call_args.kwargs["session_id"] == "room/42"
+
     def test_not_found(self, client, mock_trace_reader):
         mock_trace_reader.get_session.return_value = None
         response = client.get("/api/v1/projects/test-project/sessions/nonexistent")
