@@ -7,6 +7,7 @@ import {
   LOOP_LIMITS,
   countFreeLoopRunsUsed,
   countProjectLoopRunsSince,
+  isFirstLookLoop,
 } from "@traceroot/core/loops";
 import {
   prisma,
@@ -94,6 +95,8 @@ async function loopProgress(
     select: {
       id: true,
       status: true,
+      createdBy: true,
+      userTouchTime: true,
       runs: {
         where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
         select: { id: true },
@@ -110,8 +113,12 @@ async function loopProgress(
     active: loops.some((loop) => loop.runs.length > 0),
     target: null,
   };
-  const available = loops.filter((loop) => loop.status === "active" && !loop.runs.length);
-  if (success || (loops.length && !available.length)) return progress;
+  // Ignore an untouched, paused First look Loop so a new project still sees Create.
+  const memberLoops = loops.filter(
+    (loop) => !(isFirstLookLoop(loop.createdBy) && loop.status === "paused" && !loop.userTouchTime),
+  );
+  const available = memberLoops.filter((loop) => loop.status === "active" && !loop.runs.length);
+  if (success || (memberLoops.length && !available.length)) return progress;
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   if (
@@ -131,6 +138,6 @@ async function loopProgress(
   }
   return {
     ...progress,
-    target: !loops.length ? "new" : available.length === 1 ? { id: available[0].id } : "list",
+    target: !memberLoops.length ? "new" : available.length === 1 ? { id: available[0].id } : "list",
   };
 }
