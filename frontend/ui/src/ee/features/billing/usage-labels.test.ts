@@ -49,6 +49,6 @@ describe("formatRunsLabel", () => {
   });
 
   it("renders a bare count for an unlimited plan", () => {
-    expect(formatRunsLabel(1234, Infinity)).toBe("1,234");
+    expect(formatRunsLabel(1234, Infinity)).toBe((1234).toLocaleString());
   });
 });

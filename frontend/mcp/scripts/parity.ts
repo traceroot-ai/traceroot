@@ -75,9 +75,9 @@ function sources(client: Client, { key, host }: ParityOptions) {
           PATH: process.env.PATH,
           HOME: home,
           // Windows reads the home directory from USERPROFILE, and Node will not
-          // start without SYSTEMROOT.
+          // start without SYSTEMROOT; an undefined value is left out of the env.
           USERPROFILE: home,
-          ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+          SYSTEMROOT: process.env.SYSTEMROOT,
           NO_COLOR: "1",
           TRACEROOT_API_KEY: key,
           TRACEROOT_HOST_URL: host,

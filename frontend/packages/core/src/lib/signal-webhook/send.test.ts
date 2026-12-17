@@ -15,8 +15,9 @@ import { verifyWebhookSignature } from "./test-helpers.ts";
 // here, in the transport tests. The guard itself is covered in url-guard.test.ts
 // and in the "default policy" block below.
 //
-// Without openssl on the PATH there is no certificate to serve, so the file's
-// tests are skipped rather than failed; a Windows checkout rarely has it.
+// Without openssl on the PATH there is no certificate to serve, so the transport
+// tests are skipped rather than failed; a Windows checkout rarely has it. The
+// default-policy tests never connect, so they run as `test` regardless.
 const hasOpenssl = (() => {
   try {
     execFileSync("openssl", ["version"], { stdio: "ignore" });
@@ -205,9 +206,9 @@ describe("signed delivery over real TLS", () => {
 });
 
 describe("default policy (no relaxation)", () => {
-  it("refuses a hostname that resolves to loopback and sends nothing", async () => {
+  test("refuses a hostname that resolves to loopback and sends nothing", async () => {
     const r = await createSignalWebhookSender({ resolve: toLocal, ca: cert })({
-      url: url(),
+      url: "https://hooks.test/in",
       secret: SECRET,
       body: "{}",
     });
@@ -215,7 +216,7 @@ describe("default policy (no relaxation)", () => {
     expect(hits).toHaveLength(0);
   });
 
-  it.each([
+  test.each([
     ["http scheme", "http://hooks.test/in", "invalid-url"],
     ["loopback literal", `https://127.0.0.1:${0}/in`, "blocked-address"],
     ["metadata literal", "https://169.254.169.254/latest", "blocked-address"],
