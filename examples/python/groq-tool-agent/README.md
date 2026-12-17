@@ -19,5 +19,7 @@ python main.py
 
 Runs three demo queries that exercise tool use:
 1. Weather comparison (San Francisco vs Tokyo)
+2. NVDA stock price and 10% increase calculation
+3. Tokyo and New York current time and weather comparison
 
 Tools: `get_weather`, `get_stock_price`, `calculate`, `get_current_time`
