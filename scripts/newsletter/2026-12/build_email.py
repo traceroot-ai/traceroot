@@ -1,8 +1,7 @@
 """Build the newsletter email (HTML + plain text) from newsletter.md.
 
-Layout follows the product emails in the traceroot repo (email-header.ts,
-founder-email.ts): ink header with two live lines, white card 560px wide,
-teal buttons, founder sign-off, opt-out line.
+The Broadcast uses one linked header image, a white 560px card, teal buttons,
+a founder sign-off and an opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
   mode "cid"   -> images as cid:<file name without .png> (test send with inline attachments)
@@ -69,6 +68,7 @@ SOCIAL = [  # same set and links as the website header
     ("X", "x", "https://x.com/TracerootAI"),
 ]
 FOOT_LINK = f"color:{MUTED};text-decoration:none"
+ALT_STYLE = f"font-size:13px;line-height:1.4;color:{INK};background-color:#FFFFFF"
 IMAGE_URL = {  # uploaded through the Resend broadcast editor on 2026-12-09
     "loop-signals-list": f"{R}/81cba044-c202-4189-9280-c0812ee985d2",
     "loop-signal-panel": f"{R}/312a172c-da76-4dc6-b3f0-470c8db05c9e",
@@ -125,9 +125,13 @@ def asset(key, mode):
 
 
 def footer(mode, unsub):
+    # Some clients show only a broken image instead of its alt text. Keep each
+    # destination in the link itself and leave the decorative icon unnamed.
     icons = "".join(
-        f'<td style="padding:0 0 0 {8 if i else 0}px"><a href="{u}" style="text-decoration:none">'
-        f'<img src="{asset(key, mode)}" width="28" height="28" alt="{t}" style="display:block;border:0;width:28px;height:28px"></a></td>'
+        f'<td align="center" style="padding:0 0 0 {14 if i else 0}px;font-size:12px;line-height:18px">'
+        f'<a href="{u}" style="color:{INK};text-decoration:none">'
+        f'<img src="{asset(key, mode)}" width="28" height="28" alt="" style="vertical-align:middle;border:0;width:28px;height:28px">'
+        f"<br>{t}</a></td>"
         for i, (t, key, u) in enumerate(SOCIAL)
     )
     maps = (
@@ -136,11 +140,11 @@ def footer(mode, unsub):
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0"><tr>'
         f'<td style="border-top:1px solid {BORDER};padding:20px 0 0">\n'
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td align="left" valign="middle"><a href="https://traceroot.ai" style="text-decoration:none">'
-        f'<img src="{FOOTER_LOGO}" width="111" height="28" alt="traceroot" style="display:block;border:0;width:111px;height:28px"></a></td>'
-        f'<td align="right" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr>{icons}</tr></table></td>'
-        f"</tr></table>\n"
+        f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left"><tr>'
+        f'<td style="padding:0 0 10px"><a href="https://traceroot.ai" style="color:{INK};text-decoration:none">'
+        f'<img src="{FOOTER_LOGO}" width="111" height="28" alt="traceroot" style="display:inline;vertical-align:middle;border:0;width:111px;height:auto;max-height:28px;{ALT_STYLE}"></a></td>'
+        f'</tr></table><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr>{icons}</tr></table>'
+        f"</td></tr><tr><td>\n"
         f'<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:{MUTED}">'
         f'<a href="https://traceroot.ai/docs" style="{FOOT_LINK}">Docs</a> &nbsp;·&nbsp; '
         f'<a href="https://traceroot.ai/blog" style="{FOOT_LINK}">Blog</a><br>'
@@ -155,7 +159,7 @@ def image(name, alt, mode):
     h = IMAGE_SIZE[name]
     return (
         f'<p style="margin:0 0 16px"><img src="{src}" width="496" height="{h}" alt="{html.escape(alt)}" '
-        f'style="display:block;border:1px solid {BORDER};border-radius:6px;width:100%;max-width:496px;height:auto"></p>'
+        f'style="display:block;box-sizing:border-box;border:1px solid {BORDER};border-radius:6px;width:100%;max-width:496px;height:auto;{ALT_STYLE}"></p>'
     )
 
 
@@ -163,9 +167,9 @@ def header(mode):
     # One image for the whole header: mail apps in dark mode recolour live text
     # and backgrounds but leave images alone, so the header looks the same everywhere.
     return (
-        f'<!-- header:start -->\n<tr><td bgcolor="{INK}" style="padding:0;background:{INK};font-size:0;line-height:0">'
-        f'<a href="{HEADER_LINK}" style="display:block;text-decoration:none"><img src="{asset("header", mode)}" width="560" height="168" '
-        f'alt="traceroot: {LINE1.title()}. Log in" style="display:block;border:0;width:100%;max-width:560px;height:auto"></a></td></tr>\n<!-- header:end -->'
+        f'<!-- header:start -->\n<tr><td bgcolor="{INK}" style="padding:0;background:{INK}">'
+        f'<a href="{HEADER_LINK}" style="display:block;color:#FFFFFF;text-decoration:none"><img src="{asset("header", mode)}" width="560" height="168" '
+        f'alt="traceroot: {LINE1.title()}. Log in" style="display:block;border:0;width:100%;max-width:560px;max-height:168px;height:auto;font-size:15px;line-height:1.6;color:#FFFFFF;background-color:{INK}"></a></td></tr>\n<!-- header:end -->'
     )
 
 
