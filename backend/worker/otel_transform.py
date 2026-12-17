@@ -165,6 +165,15 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
     "llm.model_name",
     "llm.input_messages",
     "llm.output_messages",
+    # Langfuse SDK attributes extracted into dedicated fields below.
+    # langfuse.observation.metadata.* / langfuse.trace.metadata.* are NOT
+    # listed: they have no dedicated column and belong in metadata.
+    "langfuse.observation.type",
+    "langfuse.observation.input",
+    "langfuse.observation.output",
+    "langfuse.observation.model.name",
+    "langfuse.observation.usage_details",
+    "langfuse.observation.cost_details",
 }
 
 
@@ -695,6 +704,18 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     elif openinference_type == "CHAIN":
         return SpanKind.SPAN
 
+    # Langfuse observation types (SDK v3+). Fallback convention: explicit
+    # traceroot/OpenInference types above keep precedence. Langfuse's
+    # retriever/evaluator/guardrail/chain-like types have no traceroot kind
+    # and fall through to the inference below, ending at SPAN.
+    langfuse_type = str_attr(attrs.get("langfuse.observation.type")).lower()
+    if langfuse_type in ("generation", "embedding"):
+        return SpanKind.LLM
+    elif langfuse_type == "tool":
+        return SpanKind.TOOL
+    elif langfuse_type == "agent":
+        return SpanKind.AGENT
+
     # OTel MCP semantic conventions: tools/call spans (client or server) represent tool executions.
     if str_attr(attrs.get("mcp.method.name")).lower() == "tools/call":
         return SpanKind.TOOL
@@ -945,6 +966,7 @@ def transform_otel_to_clickhouse(
                         "gen_ai.input.messages",  # 3. GenAI semconv LLM input messages
                         "gen_ai.tool.call.arguments",  # 3. GenAI semconv tool-call arguments
                         "tool_arguments",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
+                        "langfuse.observation.input",  # 5. Langfuse SDK observation input
                     ],
                 )
                 span_output = first_present(
@@ -955,6 +977,7 @@ def transform_otel_to_clickhouse(
                         "gen_ai.output.messages",  # 3. GenAI semconv LLM output messages
                         "gen_ai.tool.call.result",  # 3. GenAI semconv tool-call result
                         "tool_response",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
+                        "langfuse.observation.output",  # 5. Langfuse SDK observation output
                     ],
                 )
 
@@ -989,6 +1012,7 @@ def transform_otel_to_clickhouse(
                     or span_attrs.get("llm.model_name")
                     or span_attrs.get("decision.model_name")
                     or span_attrs.get("embedding.model_name")
+                    or span_attrs.get("langfuse.observation.model.name")
                     or (
                         span_attrs.get("ai.model.id")
                         if _is_vercel_embedding_call(span_attrs)
