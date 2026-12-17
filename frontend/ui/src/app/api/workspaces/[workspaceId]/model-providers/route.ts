@@ -1,3 +1,4 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
+import { auditProviderEndpoint } from "./audit";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const ADAPTER_VALUES = [
@@ -143,6 +145,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
+  if (baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
+
   // Determine the credential to encrypt
   let credentialToEncrypt: string;
   let credentialPreview: string;
@@ -214,6 +225,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       },
     });
 
+    if (baseUrl) {
+      await auditProviderEndpoint({
+        actorUserId: user.id,
+        workspaceId,
+        providerId: modelProvider.id,
+        previousBaseUrl: null,
+        baseUrl,
+      });
+    }
     return successResponse(modelProvider, 201);
   } catch (error) {
     if (isPrismaKnownError(error, "P2002")) {

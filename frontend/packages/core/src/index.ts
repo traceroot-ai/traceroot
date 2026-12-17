@@ -24,7 +24,6 @@ export type { EmailLogo } from "./lib/email-card.ts";
 export {
   EMAIL_BUTTON,
   EMAIL_HEADER_HEAD,
-  EMAIL_HEADER_IMAGES,
   emailHeaderLines,
   emailHeaderWidth,
   fitEmailHeaderLine,

@@ -178,7 +178,9 @@ export function reclaimOnStartFromEnv(env: NodeJS.ProcessEnv = process.env): boo
  * fails with EADDRINUSE before it gets here, so it never reclaims the running
  * instance's sandboxes.
  *
- * Only docker sandboxes are ours to expire. Daytona sandboxes are created with
+ * Docker and BoxLite sandboxes are ours to expire. A local BoxLite box runs
+ * until the agent exits and a cloud box only stops, so the idle sweep removes
+ * them; reclaim matches docker labels only. Daytona sandboxes are created with
  * an autoStopInterval and stop themselves, so the idle sweep must not destroy
  * them, and they carry none of the labels reclaim matches on.
  */
@@ -188,6 +190,10 @@ export async function startSandboxHousekeeping(options: {
   reclaimOnStart: boolean;
   reclaim: () => Promise<unknown>;
 }): Promise<void> {
+  if (options.provider === "boxlite") {
+    options.registry.startSweeping();
+    return;
+  }
   if (options.provider !== "docker") return;
   options.registry.startSweeping();
   if (options.reclaimOnStart) await options.reclaim();

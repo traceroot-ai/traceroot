@@ -12,6 +12,18 @@ vi.mock("@/lib/oauth/token-log", () => ({
   logTokenResult: (...args: unknown[]) => resultLogMock(...args),
 }));
 
+const cimdOptionsMock = vi.fn();
+vi.mock("@/lib/oauth/client-metadata-documents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/oauth/client-metadata-documents")>();
+  return {
+    ...actual,
+    mcpCimdOptions: (...args: Parameters<typeof actual.mcpCimdOptions>) => {
+      cimdOptionsMock(...args);
+      return actual.mcpCimdOptions(...args);
+    },
+  };
+});
+
 import { mcpOAuthPlugins, oauthTokenRequest } from "./plugins";
 
 const RESOURCE = "https://mcp.example.com/mcp";
@@ -25,6 +37,18 @@ describe("mcpOAuthPlugins", () => {
       "oauth-provider",
       "cimd",
     ]);
+  });
+
+  it("keeps unsigned clients off unless asked", () => {
+    cimdOptionsMock.mockClear();
+    mcpOAuthPlugins(RESOURCE);
+    expect(cimdOptionsMock).toHaveBeenLastCalledWith(undefined, {});
+  });
+
+  it("passes the unsigned-clients switch on to cimd", () => {
+    cimdOptionsMock.mockClear();
+    mcpOAuthPlugins(RESOURCE, { unsignedClients: true });
+    expect(cimdOptionsMock).toHaveBeenLastCalledWith(undefined, { unsignedClients: true });
   });
 });
 

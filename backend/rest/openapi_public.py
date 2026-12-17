@@ -72,8 +72,8 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
     # Public ingestion accepts an OTLP protobuf body (read from the raw request)
     # and documents its runtime error contract: 400 (empty body, invalid gzip, or a
     # Content-Encoding other than gzip), 402 (plan limit), 413 (body over the size
-    # limits), 415 (wrong Content-Type), 500 (S3 storage failure), and 503 also
-    # when the batch cannot be queued.
+    # limits), 415 (wrong Content-Type), and 503 also when the batch cannot be
+    # stored or queued.
     ingest = schema["paths"].get("/api/v1/public/traces", {}).get("post")
     if ingest is not None:
         ingest["requestBody"] = {
@@ -87,14 +87,13 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
         ingest_responses.setdefault("402", _error_response("Free plan limit exceeded"))
         ingest_responses.setdefault("413", _error_response("Request body too large"))
         ingest_responses.setdefault("415", _error_response("Unsupported media type"))
-        ingest_responses.setdefault("500", _error_response("Storage error"))
         ingest_responses["503"] = _error_response(
-            "Authentication service unavailable, or the batch could not be queued"
+            "Authentication service unavailable, or the batch could not be stored or queued"
         )
         ingest_responses["503"]["headers"] = {
             "Retry-After": {
                 "description": "Seconds to wait before sending the batch again. "
-                "Sent only when the batch could not be queued.",
+                "Sent only when the batch could not be stored or queued.",
                 "schema": {"type": "integer"},
             }
         }
@@ -881,6 +880,19 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     },
+    "create_loop": {
+        "name": "create_loop",
+        "description": (
+            "Create a Loop in a project: a scheduled agent that reads recent "
+            "traces with the given instructions and raises signals for what it "
+            "finds. schedule is {kind: interval, interval_hours} or {kind: daily, "
+            "hour, timezone} or {kind: weekly, weekday, hour, timezone}. Loop "
+            "names are unique in a project and a project holds a limited number "
+            "of Loops; both are conflicts."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
     # Edits are PATCH: a field left out is untouched, an explicit null clears a
     # nullable field. Updates take the creates' confirm class; deletes take
     # approval, which parks on a destructive card attended and is blocked
@@ -982,6 +994,44 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     },
+    "update_loop": {
+        "name": "update_loop",
+        "description": (
+            "Edit a Loop: name, instructions, schedule, dry_run, lookback_hours, "
+            "or the model settings. Fields left out are untouched; a null model/"
+            "provider/source clears it. A sent schedule replaces the whole "
+            "schedule. Read the Loop first so the proposal names its current "
+            "values; the response lists the fields that actually changed. To "
+            "pause or resume, use set_loop_status instead."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "set_loop_status": {
+        "name": "set_loop_status",
+        "description": (
+            "Pause (paused) or resume (active) a Loop without touching its "
+            "settings — prefer this over update_loop for pause and resume. "
+            "paused_by_system is the scheduler's verdict after repeated failed "
+            "runs and cannot be requested; resuming such a Loop works. Setting "
+            "the status the Loop already has changes nothing. Pausing does not "
+            "stop a run already in progress."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "run_loop": {
+        "name": "run_loop",
+        "description": (
+            "Queue a run of a Loop now, outside its schedule. The run spends "
+            "model budget. Refused (a conflict) while a run is in progress, "
+            "while the Loop is paused, or when a Free plan's Loop runs are used "
+            "up. A project runs at most 24 times in 24 hours: past that, the run "
+            "is queued and then skipped. Read the result later with get_loop_run."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    },
     "set_signal_status": {
         "name": "set_signal_status",
         "description": (
@@ -1066,6 +1116,19 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "(3-500 characters) stating why — the user's actual instruction, "
             "recorded on the audit row. Resolve the id by listing the project's "
             "alerts and matching the name; never delete more than the user named."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "approval", "minRole": "MEMBER", "tenancy": "project"},
+    },
+    "delete_loop": {
+        "name": "delete_loop",
+        "description": (
+            "Permanently delete a Loop together with its runs; its hidden "
+            "detector and the signals it raised stay readable. A run already in "
+            "progress is not stopped. Requires a reason "
+            "(3-500 characters) stating why — the user's actual instruction, "
+            "recorded on the audit row. Resolve the id by listing the project's "
+            "Loops and matching the name; never delete more than the user named."
         ),
         "enabled": True,
         "policy": {"approvalClass": "approval", "minRole": "MEMBER", "tenancy": "project"},
@@ -1518,6 +1581,26 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "Fetch one traceroot Loop by id with its instructions, schedule, status, model "
         "settings, last run, and the hidden detector its signals carry."
     ),
+    "create_loop": (
+        "Create a Loop in a traceroot project: a scheduled agent that reads recent "
+        "traces with your instructions and raises signals for what it finds."
+    ),
+    "update_loop": (
+        "Edit a traceroot Loop's name, instructions, schedule, lookback, or model "
+        "settings. Fields you leave out stay unchanged; status has its own route."
+    ),
+    "set_loop_status": (
+        "Pause or resume a traceroot Loop without changing its settings. A Loop the "
+        "scheduler paused after repeated failures can be resumed here too."
+    ),
+    "delete_loop": (
+        "Permanently delete a traceroot Loop and its runs. Its hidden detector and "
+        "the signals it raised stay, and the request needs a reason."
+    ),
+    "run_loop": (
+        "Queue a run of a traceroot Loop now, outside its schedule. The run spends "
+        "model budget and is refused while another run is in progress."
+    ),
     "list_loop_runs": (
         "List the runs of a traceroot Loop, newest first, optionally filtered by "
         "status or by a signal the run recorded, with each run's summary and cost."
@@ -1617,6 +1700,16 @@ _DOCS_USAGE_NOTES = {
     ),
     "set_alert_status": "Setting the current status again returns 200 without changing the alert.",
     "list_loops": "Loops are ordered oldest first.",
+    "update_loop": "To pause or resume a Loop, use the status endpoint.",
+    "set_loop_status": (
+        "You cannot request `paused_by_system`. Setting the current status again returns "
+        "200 without changing the Loop. Pausing does not stop a run already in progress."
+    ),
+    "run_loop": (
+        "Returns 409 while a run is in progress, while the Loop is paused, or when a Free "
+        "plan's Loop runs are used up. A project runs at most 24 times in 24 hours: past that, "
+        "the run is queued and then skipped."
+    ),
     "set_signal_status": (
         "Resolving requires a reason. For `other`, include a `note`. To guard against a "
         "concurrent change, send `expected_status`. You cannot dismiss a signal here."
@@ -1671,15 +1764,21 @@ _INGEST_NOTE = (
     "optionally gzip-compressed with `Content-Encoding: gzip`."
 )
 
+# Reference pages for account administration and identity are kept out of search
+# engines: Mintlify renders `noindex: true` page metadata as a robots meta tag and
+# drops the page from sitemap.xml, llms.txt, the docs search and the assistant.
+# The pages stay in the navigation and open by URL.
+_DOCS_NOINDEX_TAGS = frozenset({"Account", "Whoami"})
+
 
 def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Return the copy of the public document that the Mintlify API reference reads.
 
     Mintlify only reads files inside ``docs/``, so the reference needs its own
     copy. It is the public document plus what only the docs need: ``servers``
-    for the playground, search descriptions, and notes on the SDKs' ingest and
-    evaluation-run writes. ``public.json`` itself stays unchanged, so the tool
-    registry is unaffected.
+    for the playground, search descriptions, notes on the SDKs' ingest and
+    evaluation-run writes, and ``noindex`` on the account administration pages.
+    ``public.json`` itself stays unchanged, so the tool registry is unaffected.
 
     Args:
         schema (dict[str, Any]): The public-only OpenAPI document; not mutated.
@@ -1711,6 +1810,8 @@ def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
             page = {}
             if summary := _DOCS_DESCRIPTIONS.get(op_id):
                 page["metadata"] = {"description": summary}
+            if _DOCS_NOINDEX_TAGS.intersection(op.get("tags", ())):
+                page.setdefault("metadata", {})["noindex"] = True
             if parts:
                 page["content"] = "\n\n".join(parts)
             if page:
