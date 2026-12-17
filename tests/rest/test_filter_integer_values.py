@@ -14,25 +14,30 @@ import pytest
 from rest.schemas.dashboards import WidgetFilter, WidgetSpec
 from rest.schemas.public import AlertFilterItem
 from rest.schemas.public_write import AlertFilterItemRequest
-from rest.services.widget_query import compile_widget_query
+from rest.services.widget_query import WidgetSpecError, compile_widget_query
 
 SNOWFLAKE_ID = 1234567890123456789
 START = datetime(2026, 1, 1, tzinfo=UTC)
 END = datetime(2026, 1, 2, tzinfo=UTC)
 
 
-def _bound_value(value) -> str:
-    spec = WidgetSpec.model_validate_json(
+def _spec(field: str, value) -> WidgetSpec:
+    return WidgetSpec.model_validate_json(
         json.dumps(
             {
                 "view": "traces",
-                "filters": [{"field": "user_id", "op": "=", "value": value}],
+                "filters": [{"field": field, "op": "=", "value": value}],
                 "metric": {"measure": "cost", "agg": "sum"},
                 "display": {"type": "number"},
             }
         )
     )
-    sql, params = compile_widget_query(spec, project_id="proj-1", start_time=START, end_time=END)
+
+
+def _bound_value(value) -> str:
+    sql, params = compile_widget_query(
+        _spec("user_id", value), project_id="proj-1", start_time=START, end_time=END
+    )
     assert "user_id = {f0:String}" in sql
     return params["f0"]
 
@@ -50,6 +55,15 @@ def test_adjacent_ids_past_the_float_limit_bind_as_different_values():
 @pytest.mark.parametrize(("value", "spelled"), [(5, "5"), (5.0, "5"), (5.5, "5.5"), ("5", "5")])
 def test_small_numbers_keep_their_spelling(value, spelled):
     assert _bound_value(value) == spelled
+
+
+def test_an_integer_no_float_can_hold_is_a_filter_error_on_a_number_field():
+    # The integer arm admits any size; the Float64 path must report it, not overflow.
+    with pytest.raises(WidgetSpecError) as e:
+        compile_widget_query(
+            _spec("cost", 10**400), project_id="proj-1", start_time=START, end_time=END
+        )
+    assert e.value.step == "filters"
 
 
 def test_a_json_integer_stays_an_int_on_every_filter_schema():

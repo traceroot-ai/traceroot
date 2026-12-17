@@ -284,7 +284,7 @@ def compile_widget_query(
             ch_type = "Float64"
             try:
                 param_value = float(flt.value)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 raise WidgetSpecError(
                     "filters", f"Value for '{flt.field}' must be numeric"
                 ) from None
