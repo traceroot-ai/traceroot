@@ -1,7 +1,7 @@
 # December 2026 newsletter email
 
 Source and build script for the December newsletter (Loops, traceroot mcp, Personal Agents
-Hackathon). The email is sent by hand as a Resend broadcast; nothing here runs in the product.
+Hackathon). This issue was sent manually through Resend. Running these scripts does not send email.
 
 ## Files
 
@@ -22,9 +22,12 @@ python3 build_email.py url
 
 Writes the broadcast version, with Resend merge tags for the first name and the unsubscribe link.
 `python3 build_email.py url Sam` writes a test version with a fixed first name. `url` stops with a
-message while an image in `NEW_ASSETS` has no URL yet. `python3 build_email.py local` uses the
-files next to the script, for previews, and `cid` refers to every image as `cid:<file name>` for a
-test send with inline attachments.
+message while an image in `NEW_ASSETS` has no URL yet. Use absolute HTTPS URLs for links and buttons.
+
+`python3 build_email.py local` loads the header and four social icons from this directory.
+The screenshots still load from Resend. In `cid` mode the header, social icons and screenshots
+use inline attachments with IDs matching the filenames without `.png`. The footer wordmark
+loads from GitHub in all three modes.
 
 ## Preflight and preview
 

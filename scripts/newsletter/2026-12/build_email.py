@@ -4,10 +4,11 @@ The Broadcast uses one linked header image, a white 560px card, teal buttons,
 a founder sign-off and an opt-out line.
 
 Usage: python3 build_email.py <mode> [first_name]
-  mode "cid"   -> images as cid:<file name without .png> (test send with inline attachments)
+  mode "cid"   -> header, social icons and screenshots as cid:<file name without .png>
   mode "url"   -> images at the Resend URLs in IMAGE_URL and NEW_ASSETS (broadcast)
   mode "local" -> new images from the files in NEW_FILES, next to this script (previews only)
-Writes newsletter.html and newsletter.txt next to this file.
+The footer wordmark always loads over HTTPS. Writes newsletter.html and newsletter.txt
+next to this file.
 """
 
 import html
@@ -15,6 +16,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "newsletter.md")
@@ -79,14 +81,18 @@ LINK_STYLE = f'style="color:{INK};text-decoration:underline"'
 P = f'style="margin:0 0 16px;font-size:15px;line-height:1.6;color:{INK}"'
 
 
-def inline(s):
+def link_href(url):
+    target = urlsplit(url)
+    if target.scheme != "https" or not target.hostname or any(c.isspace() for c in url):
+        raise ValueError("Expected an absolute HTTPS link")
+    return html.escape(url, quote=True)
+
+
+def inline_text(s, *, plain):
+    if plain:
+        return s.replace("**", "").replace("`", "")
     s = html.escape(s, quote=False)
     s = s.replace(" →", "&nbsp;→")  # keep the arrow on the same line as the last word
-    s = re.sub(
-        r"\[([^\]]+)\]\(([^\s)]+)\)",
-        lambda m: f'<a href="{m.group(2)}" {LINK_STYLE}>{m.group(1)}</a>',
-        s,
-    )
     s = re.sub(r"\*\*([^*]+)\*\*", r'<strong style="font-weight:600">\1</strong>', s)
     s = re.sub(
         r"`([^`]+)`",
@@ -96,9 +102,21 @@ def inline(s):
     return s
 
 
-def plain(s):
-    s = re.sub(r"\[([^\]]+)\]\(([^\s)]+)\)", r"\1 (\2)", s)
-    return s.replace("**", "").replace("`", "")
+def inline(s, *, plain=False):
+    # Format only the surrounding text and labels. URLs may contain Markdown characters.
+    parts = []
+    start = 0
+    for match in re.finditer(r"\[([^\]]+)\]\(([^\s)]+)\)", s):
+        parts.append(inline_text(s[start : match.start()], plain=plain))
+        label = inline_text(match.group(1), plain=plain)
+        url = match.group(2)
+        if plain:
+            parts.append(f"{label} ({url})")
+        else:
+            parts.append(f'<a href="{link_href(url)}" {LINK_STYLE}>{label}</a>')
+        start = match.end()
+    parts.append(inline_text(s[start:], plain=plain))
+    return "".join(parts)
 
 
 def button(label, url):
@@ -107,7 +125,7 @@ def button(label, url):
     return (
         f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px"><tr>'
         f'<td bgcolor="{TEAL}" style="background-color:{TEAL};border:1px solid {TEAL};border-radius:6px">'
-        f'<a href="{url}" style="display:inline-block;padding:11px 20px;color:{INK};text-decoration:none;'
+        f'<a href="{link_href(url)}" style="display:inline-block;padding:11px 20px;color:{INK};text-decoration:none;'
         f'font-weight:600;font-size:14px;border-radius:6px">{html.escape(label)}</a></td></tr></table>'
     )
 
@@ -207,7 +225,7 @@ def build(mode, first_name):
         if block.startswith("- "):
             for line in block.split("\n"):
                 bullets.append(line[2:])
-                txt.append("- " + plain(line[2:]))
+                txt.append("- " + inline(line[2:], plain=True))
             txt.append("")
             flush()
             continue
@@ -238,7 +256,7 @@ def build(mode, first_name):
             txt += [block[2:-2], ""]
         else:
             out.append(f"<p {P}>{inline(block)}</p>")
-            txt += [plain(block), ""]
+            txt += [inline(block, plain=True), ""]
 
     inner = "\n".join(out)
     doc = f"""<!doctype html>
