@@ -147,6 +147,19 @@ export const emailHeaderLines = {
       first_eval: { line1: "TRY AN EVAL", line2: "BEFORE AND AFTER A CHANGE" },
     }[campaign];
   },
+  /** The one-time First look review: its count of things to fix, or how the review ended. */
+  firstLook(variant: "findings" | "healthy" | "neutral", count: number): EmailHeader {
+    if (variant === "findings") {
+      return {
+        line1: "YOUR FIRST REVIEW",
+        line2: `${count} ${plural(count, "WAY", "WAYS")} TO IMPROVE YOUR AGENT`,
+      };
+    }
+    return {
+      line1: "YOUR FIRST REVIEW",
+      line2: variant === "healthy" ? "YOUR SETUP LOOKS GOOD" : "HERE IS WHAT WE FOUND",
+    };
+  },
   selfHostedWelcome(): EmailHeader {
     return { line1: "SELF-HOSTED", line2: "CLI · DOCS · WEB APP" };
   },

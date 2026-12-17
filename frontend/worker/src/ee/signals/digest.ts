@@ -1,4 +1,5 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
+import { loopSignalGroupKey } from "@traceroot/core/loops";
 import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
@@ -10,6 +11,7 @@ import {
   digestHeadline,
 } from "./digest-render.js";
 import { signalsAvailable } from "./config.js";
+import { FIRST_LOOK_EMAIL_KEY, type FirstLookEmailState } from "../../loops/first-look-email.js";
 import { deliverSignalWebhook } from "./webhook.js";
 
 /** The project's notification window in ms (its alert window setting). */
@@ -57,6 +59,8 @@ export interface PendingSignal {
   notifiedReopenSeq: number | null;
   notifiedHitCount: number;
   mergedIntoId: string | null;
+  /** A Loop signal's key (loop:<finding key>); null for model-assigned signals. */
+  groupKey: string | null;
   /** Exact unreported hits visible in the same snapshot as the counts. */
   runIds: string[];
 }
@@ -75,6 +79,11 @@ export interface DigestItem {
 export interface DigestPlan {
   /** What to send now; empty means send nothing. */
   items: DigestItem[];
+  /**
+   * Items First look's own email already covers (see loops/first-look-email.ts):
+   * left out of the digest email only. Slack and the webhook still get them.
+   */
+  emailOmitted: string[];
   /** Signals whose state is recorded as reported: the sent ones and the silently counted ones. */
   consumed: { id: string; reopenSeq: number; hitCount: number; sent: boolean; runIds: string[] }[];
 }
@@ -90,6 +99,8 @@ export function planSignalDigest(input: {
   signals: readonly PendingSignal[];
   /** Detectors in signals mode (switch on and signals available), by id → name. */
   groupingDetectors: ReadonlyMap<string, string>;
+  /** Signals First look's email announces (firstLookSignalKey); their first opening skips the digest email. */
+  firstLookEmailed?: ReadonlySet<string>;
 }): DigestPlan {
   const items: DigestItem[] = [];
   const silent: PendingSignal[] = [];
@@ -132,7 +143,55 @@ export function planSignalDigest(input: {
       runIds: s.runIds,
     })),
   ];
-  return { items, consumed };
+  // Only a first opening: a reopened signal is news First look's email never carried.
+  const emailOmitted = items
+    .filter((i) => {
+      const s = byId.get(i.signalId)!;
+      return (
+        i.kind === "new" &&
+        s.groupKey !== null &&
+        input.firstLookEmailed?.has(firstLookSignalKey(s)) === true
+      );
+    })
+    .map((i) => i.signalId);
+  return { items, emailOmitted, consumed };
+}
+
+/** A Loop signal's identity: its detector and group key. */
+export function firstLookSignalKey(s: { detectorId: string; groupKey: string | null }): string {
+  return `${s.detectorId}\u0000${s.groupKey}`;
+}
+
+/**
+ * The Loop signals First look's own email covers: the finding keys of the
+ * project's First look runs whose email is pending, sent or skipped (a project
+ * that a skipped email could not reach has no digest email either). A run
+ * whose email gave up covers nothing, so the digest announces its signals;
+ * runs finished before the mark existed carry none and exclude nothing.
+ */
+/** The email states whose run's signals the digest email leaves out. */
+const FIRST_LOOK_EMAIL_COVERS: FirstLookEmailState[] = ["pending", "sent", "skipped"];
+
+async function loadFirstLookEmailed(
+  db: Pick<PrismaClient, "$queryRaw">,
+  projectId: string,
+  detectorIds: string[],
+): Promise<Set<string>> {
+  if (detectorIds.length === 0) return new Set();
+  const runs = await db.$queryRaw<{ detectorId: string; findingKeys: string[] }[]>`
+    SELECT l.detector_id AS "detectorId", r.finding_keys AS "findingKeys"
+    FROM loop_runs r JOIN loops l ON l.id = r.loop_id
+    WHERE r.project_id = ${projectId}
+      AND r.trigger = 'first_look'
+      AND r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text = ANY(${FIRST_LOOK_EMAIL_COVERS})
+      AND l.detector_id = ANY(${detectorIds})`;
+  return new Set(
+    runs.flatMap((r) =>
+      r.findingKeys.map((key) =>
+        firstLookSignalKey({ detectorId: r.detectorId, groupKey: loopSignalGroupKey(key) }),
+      ),
+    ),
+  );
 }
 
 type DigestDb = Pick<
@@ -154,6 +213,7 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
            status, hit_count AS "hitCount",
            reopen_seq AS "reopenSeq", notified_reopen_seq AS "notifiedReopenSeq",
            notified_hit_count AS "notifiedHitCount", merged_into_id AS "mergedIntoId",
+           group_key AS "groupKey",
            ARRAY(SELECT h.run_id FROM signal_hits h
                  WHERE h.signal_id = signals.id AND h.reported_at IS NULL) AS "runIds"
     FROM signals
@@ -162,12 +222,13 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     ORDER BY create_time
     LIMIT 1000`;
   const detectorIds = [...new Set(signals.map((s) => s.detectorId))];
-  const [detectors, sources] = await Promise.all([
+  const [detectors, sources, firstLookEmailed] = await Promise.all([
     db.detector.findMany({
       where: { id: { in: detectorIds } },
       select: { id: true, name: true, enableSignals: true },
     }),
     Promise.all(detectorIds.map((id) => readSignalSource(db, id))),
+    loadFirstLookEmailed(db, projectId, detectorIds),
   ]);
   const sourceById = new Map(detectorIds.map((id, i) => [id, sources[i].source]));
   // Named as the signal page names the source: a Loop's signals by their Loop.
@@ -182,7 +243,7 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
       .filter((d) => d.enableSignals && grouping)
       .map((d) => [d.id, sourceName(d.id, d.name)]),
   );
-  return { signals, groupingDetectors };
+  return { signals, groupingDetectors, firstLookEmailed };
 }
 
 /**
@@ -273,6 +334,8 @@ export async function flushSignalDigest(
       console.log(`[Digest] skip signals project=${projectId} reason=no-channels`);
     } else {
       const content = { projectId, projectName: recipients.projectName, items: plan.items };
+      const omitted = new Set(plan.emailOmitted);
+      const emailItems = plan.items.filter((i) => !omitted.has(i.signalId));
       const sends: { channel: string; send: Promise<boolean> }[] = [];
       if (recipients.slackChannelId && recipients.encryptedBotToken) {
         sends.push({
@@ -286,10 +349,14 @@ export async function flushSignalDigest(
           }),
         });
       }
-      if (recipients.emailAddresses.length > 0) {
+      // First look's own email already announced its signals; nothing left, no email.
+      if (recipients.emailAddresses.length > 0 && emailItems.length > 0) {
         sends.push({
           channel: "email",
-          send: sendEmail({ to: recipients.emailAddresses, ...buildSignalDigestEmail(content) }),
+          send: sendEmail({
+            to: recipients.emailAddresses,
+            ...buildSignalDigestEmail({ ...content, items: emailItems }),
+          }),
         });
       }
       const results = await Promise.allSettled(sends.map((s) => s.send));

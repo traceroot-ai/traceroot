@@ -20,12 +20,14 @@ import {
   LOOP_LIMITS,
   loopAgentResultSchema,
   loopRunPolicy,
+  parseLoopRunTrigger,
   type LoopAgentResult,
   type LoopFinding,
   type LoopRunModel,
 } from "@traceroot/core/loops";
 import { resolveProjectModel, type ResolvedModel } from "../agent/resolve-model.js";
 import { finishLoopRun, type LoopRunFinish } from "../loops/finish.js";
+import { firstLookEmailMark } from "../loops/first-look-email.js";
 import { PENDING_FINDINGS_KEY, publishLoopFindings } from "../loops/publish.js";
 import { startLoopRun } from "../loops/start.js";
 import { windowHasTraces } from "../loops/window-traces.js";
@@ -202,6 +204,8 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
       provider: model?.provider ?? null,
       source: model?.source ?? null,
       ...outcome.metadata,
+      // Queues First look's one-time email in the same write (see loops/first-look-email.ts).
+      ...firstLookEmailMark(parseLoopRunTrigger(run.trigger), outcome.status),
     },
   });
   if (findings.length === 0) {
