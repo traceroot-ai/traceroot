@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { impersonationDenial } from "./policy";
 
 const mocks = vi.hoisted(() => ({
@@ -212,7 +212,8 @@ describe("support policy", () => {
         const path = join(directory, item.name);
         if (item.isDirectory()) walk(path);
         else if (item.name === "route.ts") {
-          const relative = path.slice(root.length + 1);
+          // Spelled with "/" whatever the host's separator, as the exemptions are.
+          const relative = path.slice(root.length + 1).replaceAll(sep, "/");
           if (
             /^(auth|internal|public|cli|support)\//.test(relative) ||
             relative === "billing/webhook/route.ts" ||

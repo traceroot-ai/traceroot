@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it as test } from "vitest";
 import { createSignalWebhookSender, sendSignalWebhook } from "./send.ts";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER } from "./sign.ts";
 import { verifyWebhookSignature } from "./test-helpers.ts";
@@ -14,6 +14,19 @@ import { verifyWebhookSignature } from "./test-helpers.ts";
 // with an injected resolver and address policy; the policy is only relaxed
 // here, in the transport tests. The guard itself is covered in url-guard.test.ts
 // and in the "default policy" block below.
+//
+// Without openssl on the PATH there is no certificate to serve, so the file's
+// tests are skipped rather than failed; a Windows checkout rarely has it.
+const hasOpenssl = (() => {
+  try {
+    execFileSync("openssl", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const it = test.skipIf(!hasOpenssl);
+
 let dir: string;
 let cert: string;
 let server: Server;
@@ -26,6 +39,7 @@ const allowAll = () => false;
 const toLocal = async () => [{ address: "127.0.0.1", family: 4 }];
 
 beforeAll(async () => {
+  if (!hasOpenssl) return;
   dir = mkdtempSync(join(tmpdir(), "wh-test-"));
   execFileSync(
     "openssl",
@@ -61,6 +75,7 @@ beforeAll(async () => {
   port = (server.address() as AddressInfo).port;
 });
 afterAll(() => {
+  if (!hasOpenssl) return;
   server.closeAllConnections();
   server.close();
   rmSync(dir, { recursive: true, force: true });

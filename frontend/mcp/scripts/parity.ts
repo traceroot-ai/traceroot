@@ -31,7 +31,11 @@ import {
 } from "./parity-cases.js";
 
 const run = promisify(execFile);
-const cliBin = fileURLToPath(new URL("../node_modules/.bin/traceroot", import.meta.url));
+// The CLI's entry point rather than its .bin shim: the shim is a shell script on
+// one platform and a .cmd on another, and neither is something execFile can start.
+const cliEntry = fileURLToPath(
+  new URL("../node_modules/traceroot-cli/bin/traceroot.mjs", import.meta.url),
+);
 
 export interface ParityOptions {
   /** The MCP endpoint, e.g. http://localhost:8200/mcp. */
@@ -66,10 +70,14 @@ function sources(client: Client, { key, host }: ParityOptions) {
     },
 
     async cli(argv: string[]): Promise<unknown> {
-      const { stdout } = await run(cliBin, [...argv, "--json"], {
+      const { stdout } = await run(process.execPath, [cliEntry, ...argv, "--json"], {
         env: {
           PATH: process.env.PATH,
           HOME: home,
+          // Windows reads the home directory from USERPROFILE, and Node will not
+          // start without SYSTEMROOT.
+          USERPROFILE: home,
+          ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
           NO_COLOR: "1",
           TRACEROOT_API_KEY: key,
           TRACEROOT_HOST_URL: host,

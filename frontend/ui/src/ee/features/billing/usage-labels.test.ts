@@ -35,10 +35,11 @@ describe("formatQuotaLabel", () => {
 });
 
 describe("formatDetectorScanLabel", () => {
-  it("formats with locale-string commas", () => {
+  it("formats with the host locale's digit grouping", () => {
     expect(formatDetectorScanLabel(0)).toBe("0");
-    expect(formatDetectorScanLabel(1234)).toBe("1,234");
-    expect(formatDetectorScanLabel(1_234_567)).toBe("1,234,567");
+    // The host decides the separator and the grouping: en-US 1,234,567, en-IN 12,34,567.
+    expect(formatDetectorScanLabel(1234)).toBe((1234).toLocaleString());
+    expect(formatDetectorScanLabel(1_234_567)).toBe((1_234_567).toLocaleString());
   });
 });
 
