@@ -1,0 +1,152 @@
+---
+title: "Track Exa Search Tool Spans & API Costs"
+sidebarTitle: Exa
+description: "Trace Exa searches as tool spans in your AI agent traces, recording the query, results, latency, and the dollar cost Exa returns, next to your LLM costs."
+---
+
+Record what each [Exa](https://exa.ai) search costs next to your LLM spend. Every search becomes a tool span with its query, results, latency and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+<Note>
+  traceroot does not auto-instrument Exa. You trace the search with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
+</Note>
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot exa-py
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot exa-js
+    ```
+  </Tab>
+</Tabs>
+
+Reporting a cost requires `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## Set up
+
+Initialize traceroot once at startup. No integration flag is needed: the `observe` wrapper in the next step traces the search.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+
+    traceroot.initialize()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize();
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Exa returns the dollar cost of each request in `costDollars`. To record it:
+
+1. Wrap the search in a function traced as a tool span (`type="tool"`).
+2. Read `costDollars.total` from the response.
+3. Report it with `update_current_span(cost=...)` (`updateCurrentSpan` in TypeScript) while that span is open.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from exa_py import Exa
+    from traceroot import observe, update_current_span
+
+    exa = Exa()  # reads EXA_API_KEY
+
+    @observe(name="exa_search", type="tool")
+    def web_search(query: str):
+        response = exa.search(query, num_results=3)
+        if response.cost_dollars:
+            update_current_span(cost=response.cost_dollars.total)
+        return response
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import Exa from 'exa-js';
+    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
+
+    const exa = new Exa(process.env.EXA_API_KEY);
+
+    async function webSearch(query: string) {
+      return observe({ name: 'exa_search', type: 'tool' }, async (q: string) => {
+        const response = await exa.search(q, { numResults: 3 });
+        if (response.costDollars) updateCurrentSpan({ cost: response.costDollars.total });
+        return response;
+      }, query);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Call `web_search` from your agent like any other function. Its span nests under the span that called it, and its cost adds to that trace's total.
+
+<Frame caption="The tool span carries the price the search API returned">
+  <img src="/images/tool_cost_price_in_response_v1.png" alt="Span details for an exa_search tool span with a cost of 0.007000, its search query input and the search results output" />
+</Frame>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see an `exa_search` span, at the root or under your agent's span. Open it to see its cost; the trace's total cost includes it.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `web_search`, named `exa_search` | The query (`input.value`), the search response (`output.value`) and the cost you report: `costDollars.total` from the response, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
+
+## Limitations
+
+- A response without `costDollars` records no cost on the span.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate Exa costs by itself?">
+    No. traceroot does not instrument Exa. Exa returns the dollar cost of each request in `costDollars`, and the example reads `costDollars.total` and reports it on the search's tool span with `update_current_span(cost=...)`. traceroot stores that number as the span's cost, so it matches what Exa says the request cost.
+  </Accordion>
+  <Accordion title="How does the Exa cost count toward the trace total?">
+    The cost you report is stored on the Exa tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record Exa costs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Price in the response" icon="chart-line" href="/tracing/cost-tracking#price-in-the-response">
+    Report the price a provider returns with each request
+  </Card>
+</CardGroup>

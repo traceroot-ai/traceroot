@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
     | undefined,
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: false,
     setAiPanelOpen: vi.fn(),
@@ -96,6 +96,18 @@ describe("SessionDetailPanel metadata badges", () => {
       traces: [],
     };
     renderPanel();
+
+    const sessionHeader = screen.getByText("Session").parentElement;
+    expect(sessionHeader?.querySelector("svg")).toBeTruthy();
+
+    const tracesBadge = screen.getByText("Traces:").parentElement;
+    expect(tracesBadge?.querySelector("svg")).toBeTruthy();
+
+    const latencyBadge = screen.getByText("Total latency:").parentElement;
+    expect(latencyBadge?.querySelector("svg")).toBeTruthy();
+
+    const userBadge = screen.getByText("User:").parentElement;
+    expect(userBadge?.querySelectorAll("svg")).toHaveLength(2); // user icon + chevron
 
     expect(screen.getByText("Traces:")).toBeDefined();
     expect(screen.getByText("3")).toBeDefined();

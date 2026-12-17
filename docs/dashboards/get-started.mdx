@@ -1,6 +1,7 @@
 ---
-title: Get started with dashboards
-description: Organize project metrics, analytic charts, and trace feeds into reusable dashboards
+title: "AI Agent Observability Dashboards & Metrics"
+sidebarTitle: Get started with dashboards
+description: "Build traceroot dashboards for AI agent latency (p50/p95), cost and tokens by model, errors, and trace feeds, filtered by environment or model."
 ---
 
 TraceRoot provides real-time analytical dashboards composed of modular **widgets**. Dashboards aggregate span and trace telemetry into time-series charts, categorical breakdowns, summary counters, and filtered trace feeds.
@@ -60,6 +61,8 @@ traceroot dashboards create \
   --name "Production Agent Metrics" \
   --description "Real-time cost, token, and latency metrics for customer support agents"
 ```
+
+You can edit saved widgets as your monitoring needs change. Dashboards belong to the current project, so switch projects to view another application's dashboards. To read or change them from a script or coding agent, use [the CLI](/cli/dashboards-and-widgets).
 
 ## Dashboard rules and constraints
 
