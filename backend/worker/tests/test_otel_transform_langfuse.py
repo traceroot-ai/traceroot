@@ -96,3 +96,35 @@ def test_gen_ai_model_keeps_precedence_over_langfuse_model():
         ]
     )
     assert span["model_name"] == "genai-model"
+
+
+def test_langfuse_usage_and_cost_details_populate_tokens_and_cost():
+    span = _transform(
+        [
+            _str_attr("langfuse.observation.type", "generation"),
+            _str_attr("langfuse.observation.model.name", "some-model"),
+            _str_attr(
+                "langfuse.observation.usage_details", '{"input": 18, "output": 4, "total": 22}'
+            ),
+            _str_attr(
+                "langfuse.observation.cost_details",
+                '{"input": 0.001, "output": 0.002, "total": 0.003}',
+            ),
+        ]
+    )
+    assert span["input_tokens"] == 18
+    assert span["output_tokens"] == 4
+    assert span["cost"] == 0.003
+
+
+def test_malformed_langfuse_usage_details_is_ignored_not_fatal():
+    span = _transform(
+        [
+            _str_attr("langfuse.observation.type", "generation"),
+            _str_attr("langfuse.observation.model.name", "some-model"),
+            _str_attr("langfuse.observation.usage_details", "not json"),
+            _str_attr("langfuse.observation.cost_details", '{"total": "free"}'),
+        ]
+    )
+    assert span["span_kind"] == "LLM"
+    assert span.get("cost") is None

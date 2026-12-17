@@ -505,6 +505,53 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
+def _parse_langfuse_details(raw: Any) -> dict[str, Any]:
+    """Decode a Langfuse usage/cost details attribute to a dict, or {}.
+
+    The SDK writes these as a JSON string (``{"input": 18, "output": 4}``);
+    untrusted wire input, so malformed payloads degrade to no reported
+    usage instead of failing ingestion, as in parse_manual_usage.
+    """
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            logger.warning("Langfuse details attribute is not valid JSON; ignoring it")
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def parse_langfuse_usage(raw: Any) -> ReportedUsage:
+    """Map langfuse.observation.usage_details onto reported token counts."""
+    details = _parse_langfuse_details(raw)
+    return ReportedUsage(
+        input_tokens=_count_or_none(details.get("input"))
+        if _usable_token_value(details.get("input"))
+        else None,
+        output_tokens=_count_or_none(details.get("output"))
+        if _usable_token_value(details.get("output"))
+        else None,
+        cache_read_tokens=_count_or_none(details.get("cache_read_input_tokens"))
+        if _usable_token_value(details.get("cache_read_input_tokens"))
+        else None,
+        cache_write_tokens=_count_or_none(details.get("cache_creation_input_tokens"))
+        if _usable_token_value(details.get("cache_creation_input_tokens"))
+        else None,
+    )
+
+
+def parse_langfuse_cost(raw: Any) -> float | None:
+    """Total cost from langfuse.observation.cost_details, when usable."""
+    details = _parse_langfuse_details(raw)
+    total = _usable_cost(details.get("total"))
+    if total is not None:
+        return total
+    parts = [_usable_cost(details.get(key)) for key in ("input", "output")]
+    if all(part is not None for part in parts):
+        return _usable_cost(sum(parts))
+    return None
+
+
 def parse_input_is_net(
     attrs: dict[str, Any], *, trace_id: str | None, span_id: str | None
 ) -> bool | None:
@@ -1172,6 +1219,12 @@ def transform_otel_to_clickhouse(
                                 ),
                             )
                         )
+                    if not aggregate_wrapper and not manual_counts.has_totals:
+                        # Langfuse usage_details is the last reported-usage
+                        # fallback: instrumentor counts and manual usage win.
+                        manual_counts = parse_langfuse_usage(
+                            span_attrs.get("langfuse.observation.usage_details")
+                        )
                     counts, ignored_usage = resolve_usage(attr_counts, manual_counts, input_is_net)
                     if ignored_usage:
                         logger.warning(
@@ -1313,6 +1366,10 @@ def transform_otel_to_clickhouse(
                 # without a model, so tool and API calls are costed too.
                 if not aggregate_wrapper:
                     reported_cost = _usable_cost(span_attrs.get("llm.cost.total"))
+                    if reported_cost is None:
+                        reported_cost = parse_langfuse_cost(
+                            span_attrs.get("langfuse.observation.cost_details")
+                        )
                     if reported_cost is not None:
                         span_record["cost"] = reported_cost
 
