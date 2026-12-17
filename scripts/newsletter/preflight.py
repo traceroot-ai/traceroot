@@ -34,7 +34,7 @@ def styles(attrs):
 
 
 class Message(HTMLParser):
-    """Keep image links distinct from similarly named text links, e.g. Discord."""
+    """Check text links separately from links named only by an image."""
 
     def __init__(self, doc):
         super().__init__()
@@ -68,6 +68,14 @@ class Message(HTMLParser):
             self.label = []
             self.image_link = False
             css = styles(attr)
+            if self.href == UNSUBSCRIBE:
+                require(
+                    "hidden" not in attr
+                    and css.get("display") != "none"
+                    and css.get("visibility") != "hidden"
+                    and css.get("opacity") != "0",
+                    "Unsubscribe link is hidden",
+                )
             self.button = css.get("display") == "inline-block"
             if self.button:
                 require(self.cell_colors, "Missing button background")
@@ -78,16 +86,15 @@ class Message(HTMLParser):
             if css.get("width") == "100%" and css.get("border", "0") not in {"0", "none"}:
                 require(css.get("box-sizing") == "border-box", "Image border exceeds the column")
             if attr.get("alt"):
+                # A fixed-height image can clip a wrapped fallback label, even at auto width.
                 require(
-                    css.get("height") == "auto" or css.get("width") == "auto",
-                    "Image label has fixed bounds",
+                    css.get("height") == "auto",
+                    f"Fixed-height image can clip the label for {attr['alt']}",
                 )
-                # A block image can wrap its missing-image symbol above the label.
-                # A fixed-height box then clips the second line even at auto width.
-                if css.get("height") != "auto":
+                if self.href:
                     require(
-                        css.get("display") == "inline",
-                        f"Fixed-height image can clip the label for {attr['alt']}",
+                        css.get("max-height") == f"{attr.get('height')}px",
+                        f"Missing height limit for {attr['alt']}",
                     )
                 require(
                     css.get("color")
@@ -97,7 +104,15 @@ class Message(HTMLParser):
                     and css.get("line-height") not in (None, "0", "0px"),
                     "Missing image fallback style",
                 )
-            self.image_link = True
+                self.image_link = True
+            else:
+                # Decorative icons still need a visible text link. Check it with
+                # the other text links, and check CSS as well as HTML dimensions.
+                require(
+                    self.href
+                    and all(css.get(k) == f"{attr.get(k)}px" for k in ("width", "height")),
+                    "Check social icon link and CSS dimensions",
+                )
             self.images.append(
                 (
                     attr.get("alt"),
@@ -137,7 +152,9 @@ def check_html(doc, expected):
     require(len(msg.images) == len(expected["images"]), "Image count changed")
     for actual, asset in zip(msg.images, expected["images"]):
         target = (asset["alt"], asset["src"], asset.get("href"), list(map(str, asset["display"])))
-        require(actual == target, f"Check image, link and dimensions for {asset['alt']}")
+        require(
+            actual == target, f"Check image, link and dimensions for {asset['alt'] or asset['src']}"
+        )
         url = urlsplit(asset["src"])
         require(url.scheme == "https" and url.netloc in IMAGE_HOSTS, "Unapproved image host")
     require(expected["preview"] in msg.text, "Missing preview")

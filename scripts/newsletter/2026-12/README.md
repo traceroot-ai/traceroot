@@ -11,7 +11,7 @@ Hackathon). The email is sent by hand as a Resend broadcast; nothing here runs i
 | `build_email.py` | Turns `newsletter.md` into `newsletter.html` and `newsletter.txt`. All layout and colours live here. |
 | `preflight.json` | Expected subject, preview, links, button colours, image sizes and merge tags for this issue. |
 | `preview_check.py` | Renders the HTML at desktop and phone width, in light and simulated dark mode, into `preview/`. |
-| `newsletter.html`, `newsletter.txt` | Last build, as uploaded to the Resend draft. |
+| `newsletter.html`, `newsletter.txt` | Last local build. Check the imported draft separately. |
 | `header-december.png`, `icon-*.png` | Source files for the header and the four footer icons. The email loads the copies uploaded to Resend (`NEW_ASSETS` in `build_email.py`). The footer logo is the product emails' wordmark, loaded from GitHub (`FOOTER_LOGO`). |
 
 ## Build
@@ -50,6 +50,15 @@ markup for the preview and rejects changes to the contact field or fallback.
 Investigate changes to link targets, image references, content or the footer. An absent
 export leaves that check pending. Check actual originals and quoted replies separately.
 
+Preflight checks inline styles. To check the rendered sizes and visible links as well,
+use the email checks in `frontend/scripts/email-check` on the main branch. From `frontend/`,
+run both commands against the inlined copy of the build and again for the imported draft.
+
+```bash
+node scripts/email-check/visual.mjs --newsletter /path/to/inlined.html "$(mktemp -d)"
+node scripts/email-check/visual.mjs --webkit --newsletter /path/to/inlined.html "$(mktemp -d)"
+```
+
 For a new issue, keep the same file layout and update the manifest with the intended
 destinations and asset sizes in reading order. The existing Python test job runs the
 offline checks on every issue. To repeat them locally, run `python3 ../preflight.py . --offline`.
@@ -65,9 +74,11 @@ offline checks on every issue. To repeat them locally, run `python3 ../preflight
 - The footer row is the logo on the left and GitHub, Discord, LinkedIn and X on the right. The
   logo is the wordmark on a white plate, as in the product emails; on a darkened card the plate
   shows. The icons are white marks on ink circles so they read on a light and a darkened card.
-  Keep the four images inline. A block image can wrap the missing-image symbol above
-  the link name and cut off the second line. With images blocked, check all four names
-  at 320 and 390 px after import. With images loaded, each icon should be 28 × 28 px.
+  Each link has a live text label under its 28 × 28 px icon. The icon's alt text is
+  empty so screen readers announce the link name once. After import, test both missing
+  image sources and failed image loads in Chromium and WebKit at 320 and 390 px.
+  Check that all four names and the unsubscribe link remain visible, the footer logo
+  stays within 28 px in height, and loaded icons still measure 28 × 28 px.
   The GitHub mark is the current Invertocat from brand.github.com. Discord, LinkedIn and X are the
   marks on the traceroot.ai header (`client/public/redesign/*.svg` in traceroot-website).
 - Button labels use the dark ink colour. On an iPhone in dark mode, Gmail darkened the teal button

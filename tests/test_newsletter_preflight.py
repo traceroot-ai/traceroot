@@ -88,12 +88,17 @@ def test_resend_contact_field_is_accepted_only_in_an_export(tmp_path):
         ),
         ('width="560"', 'width="1120"', "December Update"),
         ("box-sizing:border-box;", "", "Image border exceeds"),
-        ("width:auto;height:28px", "width:28px;height:28px", "fixed bounds"),
+        ("width:111px;height:auto", "width:111px;height:28px", "clip the label for traceroot"),
         (
-            "display:inline;vertical-align:middle",
-            "display:block;vertical-align:middle",
+            'alt="" style="vertical-align:middle;border:0;width:28px;height:28px"',
+            'alt="GitHub" style="display:block;width:auto;height:28px"',
             "clip the label for GitHub",
         ),
+        ("max-height:28px;", "", "Missing height limit for traceroot"),
+        ("max-height:168px;", "", "Missing height limit for traceroot: December"),
+        ("<br>GitHub</a>", "<br></a>", "GitHub"),
+        ("width:28px;height:28px", "width:48px;height:48px", "social icon"),
+        ("width:28px;height:28px", "width:auto;height:48px", "social icon"),
         ("height:auto;font-size:15px", "height:auto;font-size:0", "Missing image fallback"),
         (
             "color:#FFFFFF;background-color:#0B1015",
@@ -117,8 +122,20 @@ def test_resend_contact_field_is_accepted_only_in_an_export(tmp_path):
 def test_rejects_imported_draft_drift(tmp_path, old, new, problem):
     doc = (DECEMBER / "newsletter.html").read_text()
     export = tmp_path / "export.html"
+    assert old in doc
     export.write_text(doc.replace(old, new, 1))
     with pytest.raises(ValueError, match=problem):
+        preflight.check_issue(DECEMBER, export)
+
+
+@pytest.mark.parametrize("style", ["display:none", "visibility:hidden", "opacity:0"])
+def test_rejects_hidden_unsubscribe_even_when_links_match(tmp_path, style):
+    doc = (DECEMBER / "newsletter.html").read_text()
+    anchor = f'href="{preflight.UNSUBSCRIBE}" style="'
+    assert doc.count(anchor) == 1
+    export = tmp_path / "export.html"
+    export.write_text(doc.replace(anchor, f"{anchor}{style};"))
+    with pytest.raises(ValueError, match="Unsubscribe link is hidden"):
         preflight.check_issue(DECEMBER, export)
 
 

@@ -125,11 +125,13 @@ def asset(key, mode):
 
 
 def footer(mode, unsub):
-    # Inline icons stay square when loaded. With images blocked, the missing-image
-    # symbol and label can share a line instead of wrapping inside a 28px block.
+    # Some clients show only a broken image instead of its alt text. Keep each
+    # destination in the link itself and leave the decorative icon unnamed.
     icons = "".join(
-        f'<td style="padding:0 0 0 {8 if i else 0}px"><a href="{u}" style="color:{INK};text-decoration:none">'
-        f'<img src="{asset(key, mode)}" width="28" height="28" alt="{t}" style="display:inline;vertical-align:middle;border:0;width:auto;height:28px;{ALT_STYLE}"></a></td>'
+        f'<td align="center" style="padding:0 0 0 {14 if i else 0}px;font-size:12px;line-height:18px">'
+        f'<a href="{u}" style="color:{INK};text-decoration:none">'
+        f'<img src="{asset(key, mode)}" width="28" height="28" alt="" style="vertical-align:middle;border:0;width:28px;height:28px">'
+        f"<br>{t}</a></td>"
         for i, (t, key, u) in enumerate(SOCIAL)
     )
     maps = (
@@ -139,8 +141,8 @@ def footer(mode, unsub):
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0"><tr>'
         f'<td style="border-top:1px solid {BORDER};padding:20px 0 0">\n'
         f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left"><tr>'
-        f'<td><a href="https://traceroot.ai" style="color:{INK};text-decoration:none">'
-        f'<img src="{FOOTER_LOGO}" width="111" height="28" alt="traceroot" style="display:block;border:0;width:111px;height:auto;{ALT_STYLE}"></a></td>'
+        f'<td style="padding:0 0 10px"><a href="https://traceroot.ai" style="color:{INK};text-decoration:none">'
+        f'<img src="{FOOTER_LOGO}" width="111" height="28" alt="traceroot" style="display:inline;vertical-align:middle;border:0;width:111px;height:auto;max-height:28px;{ALT_STYLE}"></a></td>'
         f'</tr></table><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr>{icons}</tr></table>'
         f"</td></tr><tr><td>\n"
         f'<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:{MUTED}">'
@@ -167,7 +169,7 @@ def header(mode):
     return (
         f'<!-- header:start -->\n<tr><td bgcolor="{INK}" style="padding:0;background:{INK}">'
         f'<a href="{HEADER_LINK}" style="display:block;color:#FFFFFF;text-decoration:none"><img src="{asset("header", mode)}" width="560" height="168" '
-        f'alt="traceroot: {LINE1.title()}. Log in" style="display:block;border:0;width:100%;max-width:560px;height:auto;font-size:15px;line-height:1.6;color:#FFFFFF;background-color:{INK}"></a></td></tr>\n<!-- header:end -->'
+        f'alt="traceroot: {LINE1.title()}. Log in" style="display:block;border:0;width:100%;max-width:560px;max-height:168px;height:auto;font-size:15px;line-height:1.6;color:#FFFFFF;background-color:{INK}"></a></td></tr>\n<!-- header:end -->'
     )
 
 
