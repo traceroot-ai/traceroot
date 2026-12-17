@@ -102,12 +102,25 @@ export function createGitCloneTool(
         },
       );
 
+      // Only a 404 means no installation covers the repo owner; any other status
+      // is a failure to mint the token, not a missing app.
+      if (tokenRes.status === 404) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `No GitHub App installed for ${params.repo.split("/")[0]}. Cannot clone private repositories.`,
+            },
+          ],
+          details: undefined,
+        };
+      }
       if (!tokenRes.ok) {
         return {
           content: [
             {
               type: "text",
-              text: "No GitHub App installed. Cannot clone private repositories.",
+              text: `Could not get a GitHub token to clone ${params.repo} (HTTP ${tokenRes.status}). The GitHub App installation could not issue a token; try again later.`,
             },
           ],
           details: undefined,

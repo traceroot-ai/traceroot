@@ -205,6 +205,32 @@ describe("git_clone tool", () => {
     expect(clones).toHaveLength(0);
   });
 
+  it("names the repo owner when no installation covers it", async () => {
+    const { executor } = stubExecutor();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 404 })),
+    );
+    const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+    const result = await tool.execute({} as never, { label: "x", repo: "acme/api" } as never);
+    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+    expect(text).toContain("No GitHub App installed for acme");
+  });
+
+  it("does not blame a missing installation when the token route fails", async () => {
+    const { executor, clones } = stubExecutor();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Failed to get installation token", { status: 500 })),
+    );
+    const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+    const result = await tool.execute({} as never, { label: "x", repo: "acme/api" } as never);
+    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+    expect(text).toContain("Could not get a GitHub token to clone acme/api (HTTP 500)");
+    expect(text).not.toContain("No GitHub App installed");
+    expect(clones).toHaveLength(0);
+  });
+
   it("never puts the token in a shell command", async () => {
     const { commands } = await run({ label: "x", repo: "traceroot-ai/traceroot", ref: "main" });
     for (const command of commands) {

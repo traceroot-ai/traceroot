@@ -28,12 +28,27 @@ export function createCheckGitHubAccessTool(
         },
       );
 
+      // Only a 404 means no installation covers the repo owner. Any other
+      // status is a failure to mint the token (GitHub refused, misconfiguration),
+      // and asking the user to install an app they already have would mislead.
+      if (tokenRes.status === 404) {
+        const owner = params.repo.split("/")[0];
+        return {
+          content: [
+            {
+              type: "text",
+              text: `No GitHub App installed for ${owner}.\n\nPlease ask the user to install the GitHub App on ${owner} at /settings/github`,
+            },
+          ],
+          details: undefined,
+        };
+      }
       if (!tokenRes.ok) {
         return {
           content: [
             {
               type: "text",
-              text: `No GitHub App installed.\n\nPlease ask the user to install the GitHub App at /settings/github`,
+              text: `Could not get a GitHub token for ${params.repo} (HTTP ${tokenRes.status}). The GitHub App installation could not issue a token; try again later.`,
             },
           ],
           details: undefined,
