@@ -39,10 +39,8 @@ describe("GET /api/github/stars", () => {
     vi.useRealTimers();
   });
 
-  it("asks Next.js to cache the count for an hour", async () => {
-    const fetchMock = stubFetch(() =>
-      Promise.resolve(new Response(JSON.stringify({ stargazers_count: 1712 }), { status: 200 })),
-    );
+  it("asks GitHub with a timeout and keeps Next.js's fetch cache out of it", async () => {
+    const fetchMock = stubFetch(() => ok(1712));
 
     expect(await stars()).toBe(1712);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -50,7 +48,7 @@ describe("GET /api/github/stars", () => {
       expect.objectContaining({
         headers: { Accept: "application/vnd.github+json" },
         signal: expect.any(AbortSignal),
-        next: { revalidate: 3600 },
+        cache: "no-store",
       }),
     );
   });
@@ -123,14 +121,63 @@ describe("GET /api/github/stars", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("asks GitHub again on the next request after a success", async () => {
+  it("keeps a good count for an hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const fetchMock = stubFetch(() => ok(1712));
     const GET = await loadGET();
 
-    await stars(GET);
-    await stars(GET);
+    expect(await stars(GET)).toBe(1712);
+    vi.advanceTimersByTime(60 * 60 * 1000 - 1);
+    expect(await stars(GET)).toBe(1712);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Each call goes to fetch; Next.js's data cache (revalidate: 3600) answers repeats.
+    fetchMock.mockImplementation(() => ok(1800));
+    vi.advanceTimersByTime(1);
+    expect(await stars(GET)).toBe(1800);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off a failed hourly refresh and keeps the last good count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchMock = stubFetch(() => ok(1712));
+    const GET = await loadGET();
+    expect(await stars(GET)).toBe(1712);
+
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    fetchMock
+      .mockImplementationOnce(rateLimited)
+      .mockImplementationOnce(rateLimited)
+      .mockImplementationOnce(() => Promise.resolve(new Response("server error", { status: 500 })));
+
+    expect([await stars(GET), await stars(GET), await stars(GET)]).toEqual([1712, 1712, 1712]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The refresh went through the same timeout as the first call.
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.any(String),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    expect(await stars(GET)).toBe(1712);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the last good count when a refresh has no count, then recovers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fetchMock = stubFetch(() => ok(1712));
+    const GET = await loadGET();
+    expect(await stars(GET)).toBe(1712);
+
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({}), { status: 200 })),
+    );
+    expect(await stars(GET)).toBe(1712);
+
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    fetchMock.mockImplementation(() => ok(1800));
+    expect(await stars(GET)).toBe(1800);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

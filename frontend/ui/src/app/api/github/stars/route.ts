@@ -1,27 +1,17 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextResponse } from "next/server";
 
-// GET /api/github/stars
-//
-// The repo's star count for the sidebar widget (components/layout/GitHubStarWidget.tsx).
-// Browsers used to ask GitHub directly, which allows 60 unauthenticated calls an
-// hour per IP, so everyone behind a shared office or VPN address lost the count
-// once that ran out. Fetching it here lets Next.js cache the answer for an hour
-// per server instance, whoever asks. Next.js stores only 200 responses, so a
-// rate-limited or failed call is never cached; after the hour it keeps serving
-// the last good count while it refreshes in the background.
-//
-// The count is public, so the route does no auth check of its own beyond the
-// session cookie proxy.ts already requires for /api/github/*, and proxy.ts only
-// checks that the cookie is there. Traffic on this route therefore must not turn
-// into GitHub calls. Concurrent requests share one GitHub request, and after a
-// failure the route answers null for FAILURE_BACKOFF_MS without asking again.
+// GET /api/github/stars: the sidebar's star count, fetched server-side so shared
+// IPs don't exhaust GitHub's per-IP limit. Kept in memory, not Next.js's fetch
+// cache, so every GitHub call gets the timeout, backoff and validation below.
 
 const REPO_API_URL = "https://api.github.com/repos/traceroot-ai/traceroot";
+const FRESH_MS = 60 * 60 * 1000;
 const FAILURE_BACKOFF_MS = 5 * 60 * 1000;
 
-let inFlight: Promise<number | null> | null = null;
+let lastGood: { stars: number; fetchedAt: number } | null = null;
 let retryAfter = 0;
+let inFlight: Promise<void> | null = null;
 
 async function handleGET() {
   return NextResponse.json({ stars: await starCount() });
@@ -29,27 +19,30 @@ async function handleGET() {
 
 export const GET = withImpersonationPolicy(handleGET);
 
-function starCount(): Promise<number | null> {
-  if (Date.now() < retryAfter) return Promise.resolve(null);
-  inFlight ??= fetchStarCount()
-    .then((stars) => {
-      if (stars === null) retryAfter = Date.now() + FAILURE_BACKOFF_MS;
-      return stars;
-    })
-    .finally(() => {
-      inFlight = null;
-    });
-  return inFlight;
+async function starCount(): Promise<number | null> {
+  const now = Date.now();
+  const fresh = lastGood !== null && now - lastGood.fetchedAt < FRESH_MS;
+  if (!fresh && now >= retryAfter) {
+    inFlight ??= fetchStarCount()
+      .then((stars) => {
+        if (stars === null) retryAfter = Date.now() + FAILURE_BACKOFF_MS;
+        else lastGood = { stars, fetchedAt: Date.now() };
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+    await inFlight;
+  }
+  return lastGood?.stars ?? null;
 }
 
-// The star count, or null when GitHub is unreachable, slow or rate-limited.
-// A self-hosted server without outbound internet ends up here every time.
+// null when GitHub fails, times out or returns no valid count.
 async function fetchStarCount(): Promise<number | null> {
   try {
     const res = await fetch(REPO_API_URL, {
       headers: { Accept: "application/vnd.github+json" },
       signal: AbortSignal.timeout(3000),
-      next: { revalidate: 3600 },
+      cache: "no-store",
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { stargazers_count?: unknown };
