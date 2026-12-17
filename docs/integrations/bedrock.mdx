@@ -4,7 +4,7 @@ sidebarTitle: AWS Bedrock
 description: "Auto-instrument Amazon Bedrock Converse and InvokeModel calls in Python and TypeScript with traceroot to capture messages, tool calls, tokens, latency, and cost."
 ---
 
-traceroot traces Amazon Bedrock calls in Python (`boto3`) and TypeScript (`@aws-sdk/client-bedrock-runtime`). Each call records the model ID, input messages, output messages with tool calls, token counts, and request latency. Cost is calculated when the routed model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) — including supported Claude, GPT, and Grok models, while Amazon Nova and Titan have no entries. Built on OpenTelemetry; use traceroot Cloud (50k free events) or [self-host](/developer/self-hosting).
+traceroot traces Amazon Bedrock calls in Python (`boto3`) and TypeScript (`@aws-sdk/client-bedrock-runtime`). Each call records the model ID, provider-specific request and response payloads (with structured messages and tool calls for `Converse` or chat-format `InvokeModel` bodies), token counts, and latency. Cost is calculated when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) — including supported Claude, GPT, and Grok models, not Nova or Titan. Built on OpenTelemetry; use traceroot Cloud (50k free events) or [self-host](/developer/self-hosting).
 
 ## Install
 
@@ -109,7 +109,7 @@ Run your code and confirm the trace arrives:
 | Span type | Created for | What it records |
 |---|---|---|
 | LLM | Each `converse` / `converse_stream` call (`ConverseCommand` / `ConverseStreamCommand` in TypeScript), producing `bedrock.converse` | Model ID (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason (`llm.finish_reason`), token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`), and prompt cache reads/writes when reported (`llm.token_count.prompt_details.cache_read`, `llm.token_count.prompt_details.cache_write`) |
-| LLM | Each `invoke_model` / `invoke_model_with_response_stream` call (`InvokeModelCommand` / `InvokeModelWithResponseStreamCommand` in TypeScript), producing `bedrock.invoke_model` | Model ID (`llm.model_name`), prompt/input payload, completion/output text, invocation parameters, finish reason, and token counts where returned by the model |
+| LLM | Each `invoke_model` / `invoke_model_with_response_stream` call (`InvokeModelCommand` / `InvokeModelWithResponseStreamCommand` in TypeScript), producing `bedrock.invoke_model` | Model ID (`llm.model_name`), provider-specific request and response bodies (`input.value`, `output.value`), invocation parameters, finish reason, and token counts where returned; extracted input/output messages or text are populated only for chat-format payloads |
 
 In Python, `Integration.BEDROCK` also instruments `bedrock-agent-runtime` calls (`invoke_agent`, `retrieve`, `retrieve_and_generate`, and `retrieve_and_generate_stream`).
 
