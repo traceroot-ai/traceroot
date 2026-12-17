@@ -91,8 +91,11 @@ export interface RecordFindingParams {
   state: LoopRunState;
   /** The finding keys this Loop already has a signal for: reusing one is not a new key. */
   existingFindingKeys: ReadonlySet<string>;
-  /** How many keys this run may add beyond the existing ones. */
-  newKeysPerRun: number;
+  /**
+   * How many keys this run may add beyond the existing ones. Null means no limit: the run
+   * records every finding it confirms, past LOOP_LIMITS.findingsPerRun too.
+   */
+  newKeysPerRun: number | null;
   dryRun: boolean;
 }
 
@@ -127,13 +130,17 @@ export function createRecordFindingTool(
   params: RecordFindingParams,
 ): AgentTool<typeof recordFindingSchema> {
   const { state, existingFindingKeys, newKeysPerRun, dryRun } = params;
+  const limit =
+    newKeysPerRun === null
+      ? "Record each problem you confirm, with no limit on how many. "
+      : `At most ${LOOP_LIMITS.findingsPerRun} findings per run, of them at most ` +
+        `${newKeysPerRun} new keys; the others reuse existing keys of this loop. `;
   return {
     name: RECORD_FINDING_TOOL,
     label: "Record finding",
     description:
       "Record a recurring problem this run confirmed, so it becomes (or adds to) this loop's " +
-      `signal. At most ${LOOP_LIMITS.findingsPerRun} findings per run, of them at most ` +
-      `${newKeysPerRun} new keys; the others reuse existing keys of this loop. ` +
+      `signal. ${limit}` +
       "Recording a key again in this run merges its traces and keeps the " +
       `latest text. Call it before ${SUBMIT_SUMMARY_TOOL}.`,
     parameters: recordFindingSchema,
@@ -179,13 +186,15 @@ export function createRecordFindingTool(
       }
 
       const previous = state.findings.get(key);
-      if (!previous && state.findings.size >= LOOP_LIMITS.findingsPerRun) {
+      // A run with no key cap (null) skips both caps: it records every finding it confirms.
+      const capped = newKeysPerRun !== null;
+      if (capped && !previous && state.findings.size >= LOOP_LIMITS.findingsPerRun) {
         return notRecorded(
           `this run already recorded ${state.findings.size} findings, the most allowed. ` +
             "Add traces to one of those, or mention the problem in the summary.",
         );
       }
-      if (!previous && !existingFindingKeys.has(key)) {
+      if (capped && !previous && !existingFindingKeys.has(key)) {
         const newKeys = [...state.findings.keys()].filter((k) => !existingFindingKeys.has(k));
         if (newKeys.length >= newKeysPerRun) {
           return notRecorded(

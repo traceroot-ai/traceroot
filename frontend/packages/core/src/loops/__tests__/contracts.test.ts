@@ -158,11 +158,11 @@ describe("loopStatusActionSchema and templates", () => {
 });
 
 describe("loop run triggers", () => {
-  it("caps a First look run at one new finding key, runs it when paused, and does not meter it", () => {
+  it("gives a First look run no new finding key cap, runs it when paused, and does not meter it", () => {
     expect(LOOP_RUN_TRIGGER_POLICY.first_look).toMatchObject({
       runsOnPaused: true,
       metered: false,
-      maxNewFindingKeys: 1,
+      maxNewFindingKeys: null,
     });
     for (const trigger of ["schedule", "manual"] as const) {
       expect(LOOP_RUN_TRIGGER_POLICY[trigger]).toMatchObject({
@@ -277,7 +277,7 @@ describe("loopAgentResultSchema", () => {
     expect(loopAgentResultSchema.safeParse({ ...result, status: "done" }).success).toBe(false);
   });
 
-  it("rejects more findings than a run may record", () => {
+  it("rejects more findings than an uncapped run's record budget allows", () => {
     const finding = (i: number) => ({
       key: `problem-${i}`,
       title: "t",
@@ -286,7 +286,8 @@ describe("loopAgentResultSchema", () => {
       traceIds: ["t1"],
     });
     const findings = (n: number) => Array.from({ length: n }, (_, i) => finding(i));
-    const max = LOOP_LIMITS.findingsPerRun;
+    // The worker holds capped triggers to LOOP_LIMITS.findingsPerRun on top of this.
+    const max = LOOP_LIMITS.toolCalls;
     expect(loopAgentResultSchema.safeParse({ ...result, findings: findings(max) }).success).toBe(
       true,
     );

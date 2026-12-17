@@ -19,9 +19,12 @@ export const RECORD_CALLS_PER_KEY = 3;
 /**
  * The record cap for a run that may add `newKeys` keys to the Loop's
  * `existingKeys`: a run records at most LOOP_LIMITS.findingsPerRun keys,
- * however many the Loop has.
+ * however many the Loop has. With no key cap (null) it is LOOP_LIMITS.toolCalls:
+ * record calls count toward the tool-call cap but are never refused by it, so
+ * this is the guard that still stops a model that keeps recording.
  */
-export function findingRecordCap(newKeys: number, existingKeys: number): number {
+export function findingRecordCap(newKeys: number | null, existingKeys: number): number {
+  if (newKeys === null) return LOOP_LIMITS.toolCalls;
   return RECORD_CALLS_PER_KEY * Math.min(newKeys + existingKeys, LOOP_LIMITS.findingsPerRun);
 }
 

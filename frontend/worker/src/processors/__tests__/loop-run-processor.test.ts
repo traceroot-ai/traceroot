@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import type { LoopAgentResult } from "@traceroot/core/loops";
+import { LOOP_LIMITS, type LoopAgentResult } from "@traceroot/core/loops";
 
 const { WorkerMock } = vi.hoisted(() => ({
   WorkerMock: vi.fn(function (this: { on: ReturnType<typeof vi.fn> }) {
@@ -15,6 +15,7 @@ vi.mock("../../queues/loop-run-queue.js", async (importOriginal) => ({
 import {
   LOOP_NO_SUMMARY,
   outcomeOf,
+  parseLoopAgentResult,
   processLoopRun,
   startLoopRunWorker,
 } from "../loop-run-processor.js";
@@ -102,6 +103,40 @@ describe("outcomeOf: an answer missing its counts", () => {
     expect(
       outcomeOf(answer({ status: "error", summary: null, error: null }), TIMEOUT_MS),
     ).toMatchObject({ status: "failed", error: "The agent failed to run this loop." });
+  });
+});
+
+describe("parseLoopAgentResult: the findings a trigger may return", () => {
+  const findingsOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      key: `problem-${i + 1}`,
+      title: `Problem ${i + 1}`,
+      covers: "Traces that show the problem.",
+      summary: "Seen in two traces.",
+      traceIds: ["t1"],
+    }));
+
+  it("rejects more than findingsPerRun findings from a scheduled or manual run", () => {
+    const over = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun + 1) });
+    for (const trigger of ["schedule", "manual"]) {
+      const parsed = parseLoopAgentResult(over, trigger);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.path).toEqual(["findings"]);
+    }
+  });
+
+  it("accepts findingsPerRun findings from a scheduled or manual run", () => {
+    const at = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun) });
+    for (const trigger of ["schedule", "manual"]) {
+      expect(parseLoopAgentResult(at, trigger).success).toBe(true);
+    }
+  });
+
+  it("accepts more than findingsPerRun findings from a First look run, up to its record budget", () => {
+    const many = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun + 2) });
+    expect(parseLoopAgentResult(many, "first_look").success).toBe(true);
+    const over = answer({ findings: findingsOf(LOOP_LIMITS.toolCalls + 1) });
+    expect(parseLoopAgentResult(over, "first_look").success).toBe(false);
   });
 });
 

@@ -17,6 +17,7 @@ import { prisma } from "@traceroot/core";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
+  LOOP_LIMITS,
   loopAgentResultSchema,
   loopRunPolicy,
   type LoopAgentResult,
@@ -165,6 +166,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
         resolved = model;
         const result = await callAgent({
           runId: run.id,
+          trigger: run.trigger,
           sessionId: run.sessionId,
           projectId: project.id,
           workspaceId: project.workspaceId,
@@ -230,8 +232,24 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
   );
 }
 
+/**
+ * The agent's answer, read against the run's trigger. The schema admits an
+ * uncapped run's findings (up to its record-call budget), so a trigger with a
+ * new-key cap is held to LOOP_LIMITS.findingsPerRun here, as before.
+ */
+export function parseLoopAgentResult(body: unknown, trigger: string) {
+  const capped = loopRunPolicy(trigger).maxNewFindingKeys !== null;
+  return loopAgentResultSchema
+    .refine((result) => !capped || result.findings.length <= LOOP_LIMITS.findingsPerRun, {
+      message: `a capped run records at most ${LOOP_LIMITS.findingsPerRun} findings`,
+      path: ["findings"],
+    })
+    .safeParse(body);
+}
+
 async function callAgent(params: {
   runId: string;
+  trigger: string;
   sessionId: string | null;
   projectId: string;
   workspaceId: string;
@@ -269,7 +287,7 @@ async function callAgent(params: {
     );
     throw new Error(`The agent service failed to run this loop (HTTP ${res.status}).`);
   }
-  const parsed = loopAgentResultSchema.safeParse(JSON.parse(res.body));
+  const parsed = parseLoopAgentResult(JSON.parse(res.body), params.trigger);
   if (!parsed.success) {
     console.error(`[Loops] run=${params.runId} unreadable agent answer:`, parsed.error.issues);
     throw new Error("The agent service answered with a result this worker cannot read.");

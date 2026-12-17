@@ -604,6 +604,26 @@ describe("loop_record_finding", () => {
     expect(state.findings.size).toBe(1);
   });
 
+  it("records every new key, past findingsPerRun, when maxNewFindingKeys is null", async () => {
+    const { record, state, tool } = await readRun({ maxNewFindingKeys: null });
+    const keys = Array.from({ length: 7 }, (_, i) => `new-problem-${i + 1}`);
+    for (const key of keys) {
+      expect(textOf(await record({ key }))).toContain("recorded (new key)");
+    }
+    expect([...state.findings.keys()]).toEqual(keys);
+    const { description } = tool("loop_record_finding");
+    expect(description).toContain("Record each problem you confirm, with no limit on how many.");
+    expect(description).not.toContain("null");
+    expect(description).not.toContain("At most");
+  });
+
+  it("states both caps in the record tool's description when keys are capped", async () => {
+    const { tool } = await readRun();
+    expect(tool("loop_record_finding").description).toContain(
+      "At most 5 findings per run, of them at most 2 new keys",
+    );
+  });
+
   it("merges a key recorded twice: its traces add up and the latest text wins", async () => {
     const { record, state } = await readRun();
     await record({ traceIds: ["t1", "t2"] });
