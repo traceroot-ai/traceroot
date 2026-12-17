@@ -202,6 +202,8 @@ def _eval_membership(values, op, value) -> bool:
     if op == "!=":
         return value not in values
     if op == "contains":
+        if value is None:
+            return False
         needle = str(value).lower()
         return any(isinstance(v, str) and needle in v.lower() for v in values)
     return False
@@ -242,9 +244,11 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     if op == "!=":
         return not _scalar_equals(actual, value)
     if op == "contains":
-        return isinstance(actual, str) and str(value).lower() in actual.lower()
+        return (
+            value is not None and isinstance(actual, str) and str(value).lower() in actual.lower()
+        )
     comparator = _ORDERING_COMPARATORS.get(op)
-    if comparator is None:
+    if comparator is None or isinstance(actual, bool) or isinstance(value, bool):
         return False
     try:
         return comparator(float(actual), float(value))
