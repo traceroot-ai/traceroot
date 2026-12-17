@@ -50,7 +50,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
-from sqlglot.optimizer.scope import build_scope
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import TABLE_VIEW_MAP
@@ -534,6 +534,44 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _is_scalar_with(cte: exp.CTE) -> bool:
+    """True when *cte* names an expression, not a table.
+
+    ``WITH '2026-09-01' AS span_start_time`` is a column alias. ``WITH name AS
+    (SELECT ...)`` is a table, and a bare column of that name is still the column.
+    """
+    return not isinstance(cte.this, exp.Query)
+
+
+def _shadowing_aliases(scope: Scope) -> set[str]:
+    """Names a bare reference in *scope* resolves to before a column.
+
+    Inside one SELECT, ClickHouse prefers an alias to a column of the same name.
+    Those aliases are the ones this SELECT defines — a projection, an ARRAY JOIN
+    alias, an alias anywhere else in this scope — plus a scalar ``WITH`` on this
+    query. A ``WITH`` written on a ``UNION`` belongs to each arm; sqlglot hangs
+    that clause on the compound query, so an arm inherits it from there.
+
+    An alias from a nested subquery or CTE body is a different scope. A scalar
+    ``WITH`` on an enclosing query is visible for a name this scope does not
+    have, but a column here is the closer definition and wins. Counting either
+    hides the column: the view loses the window the filter describes, and a
+    filter the view cannot be told about is no longer refused. A qualified
+    reference still names the column. See ``_is_time_column``.
+    """
+    names = {node.alias.lower() for node in scope.find_all(exp.Alias) if node.alias}
+    current: Scope | None = scope
+    while current is not None:
+        names.update(
+            cte.alias.lower() for cte in current.ctes if cte.alias and _is_scalar_with(cte)
+        )
+        parent = current.parent
+        if parent is None or not isinstance(parent.expression, exp.SetOperation):
+            break
+        current = parent
+    return names
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -555,9 +593,6 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     # query returns. Such a query hoists no trace IDs at all, which costs it only
     # the pruning.
     aliased = {node.alias.lower() for node in tree.walk() if isinstance(node, (exp.Alias, exp.CTE))}
-    # The bare alias predicate stays in WHERE and cannot bound the view's dedup
-    # input safely: it constrains an expression, not raw time. Qualified
-    # references still name the real column and keep their existing bounds.
 
     for scope in root.traverse():
         select = scope.expression
@@ -584,6 +619,11 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             and source.name.lower() in TABLE_VIEW_MAP
         ]
         qualified = len(public) > 1
+        # ``aliased`` is every alias in the tree, which is what the trace-id hoist
+        # wants: missing one only skips pruning. A time column cannot use it. An
+        # alias in a nested query would hide this scope's column, drop its window,
+        # and skip the refusal in ``_extract_time_bounds``.
+        shadowing = _shadowing_aliases(scope)
 
         for name, source in public:
             column = _TIME_COLUMN[source.name.lower()]
@@ -591,7 +631,7 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             if source.alias:
                 aliases.add(source.alias.lower())
             start, end = _extract_time_bounds(
-                where, column, aliases, qualified, shadowed=column in aliased
+                where, column, aliases, qualified, shadowed=column in shadowing
             )
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
