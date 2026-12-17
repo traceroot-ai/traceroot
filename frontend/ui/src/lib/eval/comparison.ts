@@ -455,7 +455,16 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
         // can't be observed from the data.
         const observedValueType = candV.valueType;
         let comparable = true;
-        if (observedValueType === "categorical" || direction === "none") {
+        if (
+          observedValueType === "numeric" &&
+          (!Number.isFinite(candV.value as number) || !Number.isFinite(baseV.value as number))
+        ) {
+          // A non-finite stored value can never yield a verdict, transition, or
+          // poison a mean — even when direction is "none".
+          comparable = false;
+          cell.classification = "not_comparable";
+          cell.reason = "not_scored";
+        } else if (observedValueType === "categorical" || direction === "none") {
           const c = String(candV.value);
           const b = String(baseV.value);
           cell.transition = { from: b, to: c };
@@ -468,16 +477,8 @@ export function compareRuns(input: CompareRunsInput): CompareRunsOutput {
         } else {
           const c = candV.value as number;
           const b = baseV.value as number;
-          if (Number.isFinite(c) && Number.isFinite(b)) {
-            cell.delta = c - b;
-            cell.classification = directionalVerdict(c, b, direction);
-          } else {
-            // A non-finite stored value can never yield a directional verdict or
-            // poison a mean.
-            comparable = false;
-            cell.classification = "not_comparable";
-            cell.reason = "not_scored";
-          }
+          cell.delta = c - b;
+          cell.classification = directionalVerdict(c, b, direction);
         }
 
         if (comparable) {
