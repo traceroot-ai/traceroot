@@ -256,10 +256,7 @@ describe("TraceViewerPanel header actions", () => {
   it("closes the panel from the X button", () => {
     const onClose = vi.fn();
     renderPanel({ onClose });
-    // The close button is the only header button without a title.
-    const buttons = Array.from(document.querySelectorAll("button"));
-    const close = buttons.find((b) => !b.getAttribute("title") && b.className.includes("h-7 w-7"));
-    fireEvent.click(close!);
+    fireEvent.click(screen.getByRole("button", { name: "Close trace" }));
     expect(onClose).toHaveBeenCalled();
   });
 });

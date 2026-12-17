@@ -445,6 +445,7 @@ export function TraceViewerPanel({
                       value={headerIdentity.value}
                       className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
                       aria-label={`Copy ${headerIdentity.label.toLowerCase()} id`}
+                      title={null}
                     />
                   </TooltipTrigger>
                   <TooltipContent>{`Copy ${headerIdentity.label.toLowerCase()} id`}</TooltipContent>

@@ -6,8 +6,11 @@ import { Button, type ButtonProps } from "./button";
 import { Popover, PopoverAnchor, PopoverContent } from "./popover";
 import { cn } from "@/lib/utils";
 
-export interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
+export interface CopyButtonProps extends Omit<ButtonProps, "onClick" | "title"> {
   value: string;
+  // Pass null when a Tooltip wrapper already labels the button, so no
+  // native title doubles up with it. Omit for the derived hover label.
+  title?: string | null;
   onCopy?: () => void;
   iconClassName?: string;
 }
@@ -59,9 +62,9 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             onClick={handleCopy}
             {...props}
             aria-label={props["aria-label"] ?? props.title ?? "Copy"}
-            // Only an explicit title becomes a native hover label; deriving
-            // one from aria-label would double up with a Tooltip wrapper.
-            title={props.title}
+            title={
+              props.title === null ? undefined : (props.title ?? props["aria-label"] ?? "Copy")
+            }
             aria-describedby={
               copyError
                 ? [props["aria-describedby"], errorId].filter(Boolean).join(" ")

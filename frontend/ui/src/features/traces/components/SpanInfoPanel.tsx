@@ -184,6 +184,7 @@ export function SpanInfoPanel({
                       value={isTrace ? trace.trace_id : selection.span.span_id}
                       className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
                       aria-label="Copy ID"
+                      title={null}
                     />
                   </TooltipTrigger>
                   <TooltipContent>Copy ID</TooltipContent>
