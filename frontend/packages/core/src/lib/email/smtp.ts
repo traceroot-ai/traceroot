@@ -1,24 +1,39 @@
 import nodemailer from "nodemailer";
+import type { EmailHeader } from "../email-header.ts";
+import { prepareEmailHeader } from "./prepare-header.ts";
+
+export { prepareEmailHeader };
 
 export const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 
-/**
- * Send one email through the configured SMTP transport. Returns false when no
- * transport is configured (self-hosted without SMTP), so the caller can log it.
- */
-export async function sendEmail(
-  params: {
-    to: string[];
-    subject: string;
-    text: string;
-    html: string;
-  },
+interface SmtpEmail {
+  to: string[];
+  subject: string;
+  text: string;
+  html: string;
+  header?: EmailHeader;
+}
+
+/** Alert delivery rechecks its live recipient between preparation and dispatch. */
+export async function prepareSmtpEmail(
+  params: SmtpEmail,
   timeoutMs?: number,
-): Promise<boolean> {
+): Promise<() => Promise<boolean>> {
   const transport = createTransport(timeoutMs);
-  if (!transport || params.to.length === 0) return false;
-  await transport.sendMail({ from: SMTP_FROM, ...params, to: params.to.join(", ") });
-  return true;
+  if (!transport || params.to.length === 0) return async () => false;
+  const { subject, text } = params;
+  const to = params.to.join(", ");
+  const prepared = await prepareEmailHeader(params, undefined, timeoutMs);
+  return async () => {
+    await transport.sendMail({ from: SMTP_FROM, to, subject, text, ...prepared });
+    return true;
+  };
+}
+
+/** Returns false if self-hosted without SMTP or there are no recipients. */
+export async function sendEmail(params: SmtpEmail, timeoutMs?: number): Promise<boolean> {
+  const dispatch = await prepareSmtpEmail(params, timeoutMs);
+  return dispatch();
 }
 
 export function createTransport(timeoutMs?: number) {
