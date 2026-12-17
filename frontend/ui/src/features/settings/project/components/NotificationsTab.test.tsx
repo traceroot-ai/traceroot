@@ -171,6 +171,95 @@ describe("NotificationsTab alert window", () => {
   });
 });
 
+describe("NotificationsTab drafts", () => {
+  // Like the refetch that follows a save: the next render gets a new project object.
+  function saveAndRefetch(changes: (body: Record<string, unknown>) => Record<string, unknown>) {
+    mocks.updateProject.mockImplementationOnce(
+      async (_workspaceId: string, _projectId: string, body: Record<string, unknown>) => {
+        mocks.project = { ...mocks.project, ...changes(body) };
+        return {};
+      },
+    );
+  }
+
+  async function waitUntilSaved(save: HTMLButtonElement) {
+    await waitFor(() => {
+      expect(mocks.updateProject).toHaveBeenCalledTimes(1);
+      expect(save.textContent).toBe("Save");
+      expect(save.disabled).toBe(true);
+    });
+  }
+
+  it("keeps an unsaved recipient edit when the alert window is saved", async () => {
+    mocks.project.alert_emails = ["existing@example.com"];
+    saveAndRefetch((body) => ({ alert_window: body.alert_window }));
+    renderTab();
+
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    const input = within(emailSection).getByRole("textbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "draft@example.com" } });
+    fireEvent.change(screen.getByRole("combobox", { name: /window/i }), {
+      target: { value: "2h" },
+    });
+    const saveWindow = screen.getByRole("button", {
+      name: /save alert window/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(saveWindow);
+    await waitUntilSaved(saveWindow);
+
+    expect(input.value).toBe("draft@example.com");
+    const saveEmails = within(emailSection).getByRole("button", {
+      name: /^save$/i,
+    }) as HTMLButtonElement;
+    expect(saveEmails.disabled).toBe(false);
+  });
+
+  it("keeps an unsaved alert window when the recipients are saved", async () => {
+    mocks.project.alert_emails = ["existing@example.com"];
+    saveAndRefetch((body) => ({ alert_emails: body.alert_emails }));
+    renderTab();
+
+    const windowSelect = screen.getByRole("combobox", { name: /window/i }) as HTMLSelectElement;
+    fireEvent.change(windowSelect, { target: { value: "2h" } });
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    fireEvent.change(within(emailSection).getByRole("textbox"), {
+      target: { value: "new@example.com" },
+    });
+    const saveEmails = within(emailSection).getByRole("button", {
+      name: /^save$/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(saveEmails);
+    await waitUntilSaved(saveEmails);
+
+    expect(windowSelect.value).toBe("2h");
+    const saveWindow = screen.getByRole("button", {
+      name: /save alert window/i,
+    }) as HTMLButtonElement;
+    expect(saveWindow.disabled).toBe(false);
+  });
+
+  it("drops blank recipient rows once the recipients are saved", async () => {
+    mocks.project.alert_emails = ["existing@example.com"];
+    saveAndRefetch(() => ({ update_time: "2026-12-17T00:00:00Z" }));
+    renderTab();
+
+    const emailSection = screen.getByText("Email").parentElement!.parentElement!;
+    fireEvent.click(within(emailSection).getByRole("button", { name: /add recipient/i }));
+    expect(within(emailSection).getAllByRole("textbox")).toHaveLength(2);
+    const saveEmails = within(emailSection).getByRole("button", {
+      name: /^save$/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(saveEmails);
+    await waitUntilSaved(saveEmails);
+
+    expect(within(emailSection).getAllByRole("textbox")).toHaveLength(1);
+    expect(mocks.updateProject).toHaveBeenCalledWith("w1", "p1", {
+      alert_emails: ["existing@example.com"],
+      expected_alert_emails: ["existing@example.com"],
+    });
+  });
+});
+
 describe("NotificationsTab alert window permissions", () => {
   it("lets members view the saved selection but disables editing", () => {
     mocks.workspace.role = "MEMBER";
