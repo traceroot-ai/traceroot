@@ -48,7 +48,8 @@ SQL_URL = "/api/v1/public/sql"
 AUTH_HEADER = {"Authorization": "Bearer tr_integration"}
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1970-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3)"
+    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 #: Nothing a caller receives may contain these. The raw ClickHouse errors do, which is
@@ -190,6 +191,26 @@ def test_the_route_answers_only_for_the_credential_s_project(http, gateway, proj
     assert traces.status_code == 200 and count.status_code == 200
     assert {row[0] for row in traces.json()["rows"]} == seeded.traces[project]
     assert count.json()["rows"] == [[len(seeded.spans[project])]]
+
+
+@pytest.mark.parametrize(
+    "table,time_column", [("spans", "span_start_time"), ("traces", "trace_start_time")]
+)
+@pytest.mark.parametrize(
+    "predicate",
+    ["", " WHERE {time_column} >= now() - INTERVAL 1 DAY", " WHERE name = 'zzz-nonexistent-zzz'"],
+)
+def test_an_empty_project_cannot_read_shared_scan_statistics(
+    http, gateway, table, time_column, predicate
+):
+    assert gateway.seeded.spans[PROJECT_B]
+    query = f"SELECT count() FROM {table}" + predicate.format(time_column=time_column)
+    response = http("proj_empty_sql").post(SQL_URL, json={"query": query}, headers=AUTH_HEADER)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rows"] == [[0]]
+    assert body["row_count"] == 1
+    assert "statistics" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +356,59 @@ def test_a_value_the_declared_type_cannot_hold_is_a_client_error(http, label, sq
     )
     _assert_no_leak(resp.text)
     assert value not in resp.text, f"{label}: the refused value came back"
+
+
+#: Mistakes in the caller's own aggregates or calls. Each one fails while
+#: ClickHouse analyses the query, before any row is read, so the result does not
+#: depend on what the fixture inserted. Run live because the code is the contract.
+MISPLACED_AGGREGATE = (
+    "Query uses an aggregate function where one is not allowed, such as in WHERE "
+    "or inside another aggregate. An alias with the same name as a column does this "
+    "too, because later uses of that name refer to the aggregate."
+)
+
+CALLER_MISTAKES = [
+    (
+        "a column neither aggregated nor grouped",
+        "SELECT name, count() FROM spans",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an ungrouped column in ORDER BY",
+        "SELECT count() FROM spans ORDER BY name",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an aggregate inside an aggregate",
+        "SELECT sum(count()) FROM spans",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "an aggregate in WHERE",
+        "SELECT count() FROM spans WHERE count() > 1",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "an alias that shadows the column it aggregates",
+        "SELECT sum(cost) AS cost, sum(cost) FROM spans",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "a call with too many arguments",
+        "SELECT round(duration_ms, 1, 2) FROM spans",
+        "Query calls a function with the wrong number of arguments.",
+    ),
+]
+
+
+@pytest.mark.parametrize("label,sql,detail", CALLER_MISTAKES, ids=[m[0] for m in CALLER_MISTAKES])
+def test_a_mistake_in_the_caller_s_aggregates_or_calls_is_a_client_error(http, label, sql, detail):
+    # These used to answer 500 with a generic message, so the caller could not tell
+    # a typo in their GROUP BY from an outage, and every one paged the gateway.
+    resp = http(PROJECT_A).post(SQL_URL, json={"query": sql}, headers=AUTH_HEADER)
+    assert resp.status_code == 400, f"{label}: {resp.status_code} {resp.text}"
+    assert resp.json()["detail"] == detail
+    _assert_no_leak(resp.text)
 
 
 # ---------------------------------------------------------------------------

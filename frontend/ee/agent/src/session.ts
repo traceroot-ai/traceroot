@@ -1,5 +1,6 @@
 import { prisma, type TurnKind } from "@traceroot/core";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { automatedRcaMessage } from "./automated-rca.js";
 import type {
   AssistantMessage,
   Message,
@@ -44,6 +45,7 @@ const LEGACY_KIND: Record<TurnKind, string> = {
   chat: "chat",
   detector: "detector",
   digest: "digest-summary",
+  loop_execution: "loop",
 };
 
 /** Upper bound on one restored tool record's serialized text — a record is a summary, never a payload dump. */
@@ -257,7 +259,9 @@ export class SessionManager {
    * Like Mom's sessionManager.buildSessionContext() — loads persisted
    * messages from DB and converts them to AgentMessage format.
    *
-   * User turns are restored verbatim. Assistant turns are restored as plain
+   * Restore turns by their recorded attribution. Legacy RCA rows were backfilled as
+   * executions even when the original speaker could no longer be determined.
+   * Assistant turns are restored as plain
    * text messages with synthesized LLM metadata (zero usage, "stop") — enough
    * for the model to see what it previously said, which it cannot infer.
    *
@@ -347,15 +351,17 @@ export class SessionManager {
             m.role === "tool_step" ||
             (m.role === "assistant" && m.content !== ""),
         )
-        .flatMap((m): Message[] =>
+        .flatMap((m): AgentMessage[] =>
           m.role === "user"
-            ? [
-                {
-                  role: "user",
-                  content: [{ type: "text", text: m.content }],
-                  timestamp: m.createTime.getTime(),
-                } satisfies UserMessage,
-              ]
+            ? m.turnKind === "rca_execution"
+              ? [automatedRcaMessage(m.content, m.createTime.getTime())]
+              : [
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: m.content }],
+                    timestamp: m.createTime.getTime(),
+                  } satisfies UserMessage,
+                ]
             : m.role === "tool_step"
               ? restoredToolStep(m)
               : [restoredAssistant([{ type: "text", text: m.content }], m)],
@@ -417,6 +423,15 @@ export class SessionManager {
 // ============================================================
 // Low-level CRUD — used by HTTP routes
 // ============================================================
+
+/** The workspace a project belongs to, or null when there is no such project. */
+export async function projectWorkspaceId(projectId: string): Promise<string | null> {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { workspaceId: true },
+  });
+  return project?.workspaceId ?? null;
+}
 
 export async function createSession(params: {
   projectId: string;
