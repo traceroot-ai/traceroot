@@ -1,4 +1,5 @@
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { fixedHeaders } from "../lib/email/fixed-headers.ts";
 import * as renderer from "../lib/email/header-png.ts";
 import { sendEmail as smtp } from "../lib/email/smtp.ts";
 import { afterEach, expect, it, vi } from "vitest";
@@ -12,15 +13,15 @@ const env = {
   TRACEROOT_UPDATES_EMAIL_REPLY_TO: "reply@example.invalid",
   RESEND_PRODUCT_TOPIC_ID: "updates",
 };
-const header = emailHeaderLines.signals(3, 2);
+const header = emailHeaderLines.welcome("generic");
 const html = renderEmailHeaderTable(header, EMAIL_STOCK_LOGOS.mark);
 const message = {
-  subject: "Signals",
+  subject: "Welcome",
   html,
   header,
   kind: "product",
   to: "test@example.invalid",
-  text: "5 open",
+  text: "Welcome",
   idempotencyKey: "fixture/u1",
 } as const;
 afterEach(() => {
@@ -45,42 +46,72 @@ it("serializes exactly one private inline PNG, even on an idempotent retry", asy
   const image = body.attachments[0];
   expect(image.content_id).not.toMatch(/test|u1|fixture/);
   expect(body.html).toContain('src="cid:' + image.content_id + '"');
-  expect(body.html).toContain("5 SIGNALS OPEN");
-  expect(body.html).toContain("3 NEW · 2 REOPENED");
+  expect(body.html).toContain("HELLO");
+  expect(body.html).toContain("SEND YOUR FIRST TRACE");
+  expect(body.html).toContain("max-height:168px");
   expect(body.html).not.toMatch(/header:start|email_header_/);
   expect(Buffer.from(image.content, "base64").readUInt32BE(0)).toBe(0x89504e47);
   expect(body.topic_id).toBe("updates");
   expect(body.html.match(/989 Market St/g)).toHaveLength(1);
 });
 
-it("keeps the fallback on retry after a late render and an ambiguous transport failure", async () => {
+it.each(Object.entries(fixedHeaders))(
+  "sends the bundled %s header without a runtime renderer",
+  async (id, header) => {
+    const draw = vi.spyOn(renderer, "renderHeaderPng").mockRejectedValue(new Error("offline"));
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ id }));
+    await sendEmail(
+      {
+        ...message,
+        header,
+        html: renderEmailHeaderTable(header, EMAIL_STOCK_LOGOS.mark),
+        idempotencyKey: id + "/u1",
+      },
+      { env, fetchImpl },
+    );
+    const post = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    const image = await loadImage(Buffer.from(post.attachments[0].content, "base64"));
+    expect([image.width, image.height]).toEqual([1120, 336]);
+    expect(post.html).toContain(header.line2);
+    expect(draw).not.toHaveBeenCalled();
+  },
+);
+
+it("uses stable text for unregistered keyed headers even when the renderer recovers", async () => {
+  const label = emailHeaderLines.signals(3, 2);
+  const mail = {
+    ...message,
+    header: label,
+    html: renderEmailHeaderTable(label, EMAIL_STOCK_LOGOS.mark),
+  };
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ id: "retry" }));
+  const draw = vi.spyOn(renderer, "renderHeaderPng").mockRejectedValue(new Error("offline"));
+  await sendEmail(mail, { env, fetchImpl });
+  draw.mockRestore();
+  await sendEmail(mail, { env, fetchImpl });
+  const [first, second] = fetchImpl.mock.calls;
+  expect(first[1]?.body).toEqual(second[1]?.body);
+  expect(first[1]?.body).toContain("5 SIGNALS OPEN");
+  expect(first[1]?.body).not.toMatch(/cid:|attachments|header:start|header:end/);
+});
+
+it("sends the unkeyed text fallback once when rendering finishes late", async () => {
   const bytes = await renderer.renderHeaderPng(header);
   let finish!: (png: Buffer) => void;
-  const delayed = new Promise<Buffer>((resolve) => {
-    finish = resolve;
-  });
-  const draw = vi.spyOn(renderer, "renderHeaderPng").mockReturnValueOnce(delayed);
+  vi.spyOn(renderer, "renderHeaderPng").mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
   vi.useFakeTimers();
-  const attempts: string[] = [];
-  const fetchImpl: typeof fetch = async (_url, opts) => {
-    attempts.push(String(opts?.body));
-    if (attempts.length === 1) throw new Error("response lost");
-    return Response.json({ id: "retry" });
-  };
-  const mail = { ...message, idempotencyKey: "fixture/late" };
-  const first = expect(sendEmail(mail, { env, fetchImpl })).rejects.toThrow("response lost");
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ id: "fallback" }));
+  const result = sendEmail({ ...message, idempotencyKey: undefined }, { env, fetchImpl });
   await vi.advanceTimersByTimeAsync(1501);
-  await first;
+  await result;
   finish(bytes);
   await vi.advanceTimersByTimeAsync(100);
-  expect(attempts).toHaveLength(1);
-  expect(JSON.parse(attempts[0]).html).toContain("5 SIGNALS OPEN");
-  expect(attempts[0]).not.toMatch(/cid:|attachments|header:start|header:end/);
-  await sendEmail(mail, { env, fetchImpl });
-  expect(draw).toHaveBeenCalledTimes(1);
-  expect(attempts).toEqual([attempts[0], attempts[0]]);
-  await sendEmail({ ...mail, idempotencyKey: "fixture/next" }, { env, fetchImpl });
-  expect(JSON.parse(attempts[2]).attachments).toHaveLength(1);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchImpl.mock.calls[0][1]?.body).not.toMatch(/cid:|attachments|header:start|header:end/);
 });
 
 it.each(["font", "art", "encoding", "invalid", "oversize", "corrupt", "wrong size"])(

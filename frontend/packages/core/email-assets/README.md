@@ -11,3 +11,15 @@ fonttools varLib.instancer 'NotoSansSC[wght].ttf' wght=500 --output NotoSansSC-M
 pyftsubset NotoSansSC-Medium.ttf --unicodes=U+4E00-9FEF,U+3000-303F,U+FF01-FF5E \
   --layout-features='' --flavor=woff2 --no-hinting --output-file=NotoSansSC-Medium.woff2
 ```
+
+## Retried emails
+
+Welcome and follow-up emails reuse the same PNG bytes across workers. Run
+`pnpm exec tsx scripts/email-check/build-fixed-headers.mts` from `frontend/` after
+changing their copy or artwork. Commit the matching PNGs and remove superseded
+files. Their filenames include a digest of the two header lines. Keep existing
+artifacts for unchanged messages when the local font rasterizer differs.
+
+A keyed template without a registered image keeps its text header. A missing
+registered file stops the attempt before dispatch. SMTP and other unkeyed
+messages still render their dynamic headers at send time and fall back to text.

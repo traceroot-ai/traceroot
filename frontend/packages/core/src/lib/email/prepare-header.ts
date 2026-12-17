@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { fixedHeaderPath } from "./fixed-headers.ts";
 import { escapeHtml } from "../email-card.ts";
 import { HEADER_END, STOCK_HEADER_START, type EmailHeader } from "../email-header.ts";
 
@@ -53,24 +55,12 @@ async function renderOrFallback(header: EmailHeader, timeoutMs: number) {
   }
 }
 
-// Preserve the exact PNG or the fallback decision on an in-process Resend retry.
-// Never cache recipients, HTML, signed links, or raw idempotency keys. A new
-// process has no retry state and still uses the original provider key.
-const retryHeaders = new Map<string, { expires: number; image: Promise<Buffer | null> }>();
-function imageForSend(header: EmailHeader, timeoutMs: number, key?: string) {
-  if (!key) return renderOrFallback(header, timeoutMs);
-  const hash = createHash("sha256")
-    .update(JSON.stringify([key, header]))
-    .digest("hex");
-  const now = Date.now();
-  const existing = retryHeaders.get(hash);
-  if (existing && existing.expires > now) return existing.image;
-  retryHeaders.delete(hash);
-  // A small bounded window covers immediate retries without retaining mail history.
-  if (retryHeaders.size >= 128) retryHeaders.delete(retryHeaders.keys().next().value!);
-  const image = renderOrFallback(header, timeoutMs);
-  retryHeaders.set(hash, { image, expires: now + 24 * 60 * 60_000 });
-  return image;
+// A timeout or a cold worker must never change the body under a Resend key.
+// Unregistered keyed templates consistently use their text row. Missing bundled
+// files fail before dispatch so a retry cannot switch between PNG and text.
+async function fixedImage(header: EmailHeader) {
+  const file = fixedHeaderPath(header);
+  return file ? readFile(file) : null;
 }
 
 /** Only presentation is allowed to fail over. Dispatch always happens outside this function. */
@@ -85,7 +75,9 @@ export async function prepareEmailHeader(
   if (end < 0) return { html };
   const before = html.slice(0, start);
   const after = html.slice(end + HEADER_END.length);
-  const content = await imageForSend(header, timeoutMs, idempotencyKey);
+  const content = idempotencyKey
+    ? await fixedImage(header)
+    : await renderOrFallback(header, timeoutMs);
   if (!content) {
     return { html: before + html.slice(start + STOCK_HEADER_START.length, end) + after };
   }
@@ -94,7 +86,7 @@ export async function prepareEmailHeader(
     : randomUUID();
   const cid = `${id}@mail.traceroot.ai`;
   const alt = escapeHtml(`traceroot · ${header.line1} · ${header.line2}`);
-  const row = `<tr><td style="padding:0"><img src="cid:${cid}" width="560" alt="${alt}" style="display:block;border:0;width:100%;max-width:560px;height:auto"></td></tr>`;
+  const row = `<tr><td style="padding:0"><img src="cid:${cid}" width="560" alt="${alt}" style="display:block;border:0;width:100%;max-width:560px;height:auto;max-height:168px"></td></tr>`;
   return {
     html: before + row + after,
     attachments: [

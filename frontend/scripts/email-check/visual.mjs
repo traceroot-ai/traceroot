@@ -6,7 +6,8 @@ import console from "node:console";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
+import { checkNewsletterFooter } from "./newsletter-footer.mjs";
 
 const colors = {
   // source: [background, foreground]
@@ -99,12 +100,15 @@ function measure() {
     decoded: images.filter((i) => i.naturalWidth > 0).length,
     imageCount: images.length,
     headerWidth: images[0]?.getBoundingClientRect().width,
+    headerHeight: images[0]?.getBoundingClientRect().height,
     headerPixels: images[0]?.naturalWidth,
     linkCount: document.links.length,
   };
 }
 
 const args = process.argv.slice(2);
+const useWebKit = args[0] === "--webkit";
+if (useWebKit) args.shift();
 const baseline = args[0] === "--baseline";
 if (baseline) args.shift();
 const newsletter = args[0] === "--newsletter" ? args[1] : null;
@@ -112,16 +116,23 @@ if (newsletter) args.splice(0, 2);
 const [out] = args;
 assert.ok(
   out && args.length === 1,
-  "visual.mjs [--baseline | --newsletter inlined.html] <directory>",
+  "visual.mjs [--webkit] [--baseline | --newsletter inlined.html] <directory>",
 );
 const manifest = newsletter
   ? [{ id: "newsletter", mode: "newsletter" }]
   : JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
-assert.ok(manifest.length);
+assert.ok(Array.isArray(manifest) && manifest.length);
+// Only the operator chooses input/output directories. A manifest entry is a file stem.
+for (const { id } of manifest) {
+  assert.ok(typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id), "invalid fixture id");
+}
 const shots = path.join(out, "shots");
 fs.mkdirSync(shots, { recursive: true });
 const rows = [];
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const browser = useWebKit
+  ? await webkit.launch({ executablePath: process.env.WEBKIT_PATH })
+  : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const imageStates = ["images", "no-images", "failed-images"];
 try {
   const page = await browser.newPage({ serviceWorkers: "block", offline: true });
   await page.route("**/*", (route) => route.abort());
@@ -137,7 +148,7 @@ try {
         // Never load third-party resources or execute content in an imported draft.
         doc = doc.replace(
           /<head[^>]*>/i,
-          `$&<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`,
+          `$&<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid: https://blocked.invalid; style-src 'unsafe-inline'">`,
         );
         await page.setContent(doc);
         if (!newsletter) {
@@ -145,14 +156,24 @@ try {
           const body = await page.locator("body").innerText();
           assert.ok(fact && body.includes(fact), id + " missing HTML text: " + fact);
         }
-        await page.evaluate(async () => {
-          await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
-        });
-        for (const blocked of [false, true]) {
-          if (blocked)
-            await page.evaluate(() => {
-              for (const img of document.images) img.removeAttribute("src");
-            });
+        for (const imageState of imageStates) {
+          const blocked = imageState !== "images";
+          // A missing src and a failed resource use different layout paths in WebKit.
+          await page.evaluate(
+            async ({ imageState, stock }) => {
+              const images = [...document.images];
+              for (const [index, img] of images.entries()) {
+                if (imageState === "no-images") img.removeAttribute("src");
+                if (imageState === "failed-images")
+                  img.src =
+                    stock && index === 0
+                      ? "cid:unresolved@mail.traceroot.ai"
+                      : "https://blocked.invalid/" + index;
+              }
+              await Promise.all(images.map((i) => i.decode().catch(() => {})));
+            },
+            { imageState, stock: mode === "stock" },
+          );
           for (const width of [320, 390, 680]) {
             await page.setViewportSize({ width, height: 900 });
             for (const systemFont of [false, true]) {
@@ -166,27 +187,25 @@ try {
                 result.problems.push("links missing");
               if (result.decoded !== (blocked ? 0 : result.imageCount))
                 result.problems.push("image failed to load");
-              if (
-                !blocked &&
-                (mode === "stock" || mode === "newsletter") &&
-                !baseline &&
-                (result.headerPixels !== 1120 ||
-                  result.headerWidth < 280 ||
-                  result.headerWidth > 560)
-              )
-                result.problems.push("header size");
-              const row = { id, width, theme, quote, blocked, systemFont, ...result };
+              if (!baseline && (mode === "stock" || mode === "newsletter")) {
+                if (result.headerHeight > 168) result.problems.push("header exceeds 168px");
+                if (
+                  !blocked &&
+                  (result.headerPixels !== 1120 ||
+                    result.headerWidth < 280 ||
+                    result.headerWidth > 560 ||
+                    Math.abs(result.headerHeight - result.headerWidth * 0.3) > 1)
+                )
+                  result.problems.push("header size");
+              }
+              if (newsletter) result.problems.push(...(await page.evaluate(checkNewsletterFooter)));
+              const row = { id, width, theme, quote, blocked, imageState, systemFont, ...result };
               const captureFallback =
                 quote && (width === 390 || (mode === "newsletter" && width === 320));
               if (!systemFont && (!blocked || captureFallback)) {
                 row.shot =
-                  [
-                    id,
-                    width,
-                    theme,
-                    quote ? "quote" : "original",
-                    blocked ? "no-images" : "images",
-                  ].join("-") + ".png";
+                  [id, width, theme, quote ? "quote" : "original", imageState].join("-") +
+                  (useWebKit ? "-webkit.png" : ".png");
                 await page.screenshot({ path: path.join(shots, row.shot), fullPage: true });
               }
               rows.push(row);
@@ -200,10 +219,13 @@ try {
 } finally {
   await browser.close();
 }
-fs.writeFileSync(path.join(out, "visual.json"), JSON.stringify(rows, null, 2));
+fs.writeFileSync(
+  path.join(out, useWebKit ? "visual-webkit.json" : "visual.json"),
+  JSON.stringify(rows, null, 2),
+);
 const bad = rows.filter((r) => r.problems.length);
 console.log(manifest.length, "samples,", rows.length, "states,", bad.length, "with findings");
-assert.equal(rows.length, manifest.length * 48);
+assert.equal(rows.length, manifest.length * 24 * imageStates.length);
 if (baseline) {
   assert.ok(
     bad.some((r) => r.quote && r.width === 390 && r.overflow > 0),

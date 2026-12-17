@@ -1,15 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { emailAssets as assets } from "./fixed-headers.ts";
 import { createCanvas, GlobalFonts, loadImage, type Image } from "@napi-rs/canvas";
 import { EMAIL_COLORS } from "../email-card.ts";
 import type { EmailHeader } from "../email-header.ts";
 
-// Both src/lib/email and dist/lib/email resolve the same assets. The standalone
-// web image sets an explicit directory because Next bundles the server code.
-const assets =
-  process.env.TRACEROOT_EMAIL_ASSETS ??
-  join(dirname(fileURLToPath(import.meta.url)), "../../../email-assets");
 const images = new Map<string, Promise<Image>>();
 
 function image(name: string): Promise<Image> {

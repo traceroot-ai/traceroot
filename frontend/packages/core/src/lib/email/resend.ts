@@ -97,7 +97,7 @@ export interface OutboundEmail {
   header?: EmailHeader;
   kind: EmailKind;
   replyTo?: string;
-  /** Resend returns the original id for a repeat within 24h, so a retry cannot double-deliver. */
+  /** Resend replays the original response for an identical request within 24 hours. */
   idempotencyKey?: string;
   tags?: Record<string, string>;
   headers?: Record<string, string>;

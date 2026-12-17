@@ -1417,6 +1417,20 @@ describe("per-rule destinations", () => {
     );
   });
 
+  it("drops the rebuilt close if the audited email route no longer matches at dispatch", async () => {
+    alertFindUnique.mockResolvedValue(null);
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    const audit = (target: string) => ({
+      actorUserId: "user_2",
+      summary: { emailRoute: deletedAlertEmailFingerprint(closeJob.alertId, target) },
+    });
+    findDeleteAudit.mockResolvedValueOnce(audit(email)).mockResolvedValue(audit("new@example.com"));
+    const { sendAlertClose } = await importModule();
+    await sendAlertClose({ ...closeJob, targets: { email } });
+    expect(findDeleteAudit).toHaveBeenCalledTimes(2);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   it("drops the rebuilt deletion email if the project is gone by dispatch", async () => {
     alertFindUnique.mockResolvedValue(null);
     const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
