@@ -3,6 +3,7 @@ import type { Sandbox } from "@daytonaio/sdk";
 import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
 import {
   REPAIR_ATTEMPT_LABEL,
+  REPAIR_DEPLOYMENT_LABEL,
   REPAIR_KIND_LABEL,
   REPAIR_LABEL,
   repairAutoStopMinutes,
@@ -46,6 +47,8 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   private workDir = "";
   readonly repair: RepairSandboxProfile | undefined;
   private readonly heartbeatMs: number | undefined;
+  /** Ends a repair sandbox's requests, in flight or still to come, once it is destroyed. */
+  private readonly requests = new AbortController();
 
   constructor(options: DaytonaExecutorOptions = {}) {
     this.repair = options.repair;
@@ -113,7 +116,10 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
     // Repository code runs as root next to the toolbox and can replace the
     // commands it runs, and neither the toolbox nor the SDK limits an answer.
     // The sandbox's own HTTP client stops reading one past the limit.
-    this.sandbox["axiosInstance"].defaults.maxContentLength = MAX_REPAIR_ANSWER_BYTES;
+    const requestDefaults = this.sandbox["axiosInstance"].defaults;
+    requestDefaults.maxContentLength = MAX_REPAIR_ANSWER_BYTES;
+    // The SDK would otherwise wait up to a day for a deleted sandbox to answer.
+    requestDefaults.signal = this.requests.signal;
     this.workDir = "/workspace";
     const result = await this.sandbox.process.executeCommand("mkdir -p /workspace");
     if (result.exitCode !== 0) {
@@ -225,6 +231,9 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   }
 
   async destroy(): Promise<void> {
+    // Also while the sandbox is still being created, which cannot be cancelled:
+    // its setup then fails at once, and the caller destroys it.
+    this.requests.abort();
     if (!this.sandbox) return;
     console.log("[DaytonaExecutor] Destroying sandbox...");
     try {
@@ -329,14 +338,26 @@ export interface RepairSandboxRef {
   sandbox: Sandbox;
 }
 
-/** Every repair sandbox, found by the repair label (all pages). */
-export async function listRepairSandboxes(daytona: Daytona): Promise<RepairSandboxRef[]> {
+/**
+ * This deployment's repair sandboxes in the organisation, found by the repair
+ * and deployment labels (all pages) and re-checked, so another deployment's
+ * sandboxes in a shared organisation are never listed.
+ */
+export async function listRepairSandboxes(
+  daytona: Daytona,
+  deploymentId: string,
+): Promise<RepairSandboxRef[]> {
   const found: RepairSandboxRef[] = [];
   for (let page = 1; ; page += 1) {
-    const result = await daytona.list({ [REPAIR_LABEL]: "1" }, page, 100);
+    const result = await daytona.list(
+      { [REPAIR_LABEL]: "1", [REPAIR_DEPLOYMENT_LABEL]: deploymentId },
+      page,
+      100,
+    );
     for (const sandbox of result.items) {
       const labels = sandbox.labels ?? {};
-      if (labels[REPAIR_LABEL] !== "1") continue;
+      if (labels[REPAIR_LABEL] !== "1" || labels[REPAIR_DEPLOYMENT_LABEL] !== deploymentId)
+        continue;
       found.push({
         id: sandbox.id,
         attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,

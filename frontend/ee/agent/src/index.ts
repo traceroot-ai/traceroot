@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { repairAttemptsSwitchedOn } from "@traceroot/core/repair-attempts";
 import {
   createSession,
   getSession,
@@ -39,6 +40,8 @@ import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { attemptLeaseView } from "./repair/attempt-leases.js";
+import { startRepairReclaimer } from "./repair/reclaimer.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -56,6 +59,7 @@ import {
   registerSignalHandlers,
   rememberExecutors,
   rememberListener,
+  rememberRepairReclaimer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -476,6 +480,16 @@ async function main(): Promise<void> {
         reclaimOnStart: reclaimOnStartFromEnv(),
         reclaim: () => reclaimOrphanedSandboxes(INSTANCE_ID),
       });
+      // Repair sandboxes follow their attempt's lease, not this process: any
+      // instance of this deployment destroys those whose lease expired, and none
+      // touches a live one or another deployment's.
+      rememberRepairReclaimer(
+        startRepairReclaimer({
+          provider: sandboxProvider(),
+          enabled: repairAttemptsSwitchedOn(),
+          leases: attemptLeaseView(),
+        }),
+      );
     }),
   );
 }
