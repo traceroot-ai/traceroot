@@ -147,13 +147,13 @@ it("resets the access choice to ingest when the dialog is reopened", () => {
   expect((reopened.getByRole("radio", { name: /^Ingest/ }) as HTMLInputElement).checked).toBe(true);
 });
 
-it("renders each key's scope badge and falls back to Ingest when scope is omitted", async () => {
+it("labels a missing scope as unknown and skips that key in the SDK snippet", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({
     access_keys: [
+      keyRow("OldServer", undefined, "tr-uuuu0000uuuu"),
       keyRow("Exports", "read", "tr-1234"),
-      keyRow("Production", "ingest", "tr-1234"),
+      keyRow("Production", "ingest", "tr-iiii1111iiii"),
       keyRow("Legacy", "admin", "tr-1234"),
-      keyRow("OldServer", undefined, "tr-1234"),
     ],
   });
   renderTab();
@@ -161,11 +161,12 @@ it("renders each key's scope badge and falls back to Ingest when scope is omitte
   expect(screen.getByRole("columnheader", { name: "Access" })).toBeTruthy();
   const rows = screen.getAllByRole("row").slice(1);
   expect(rows.map((row) => within(row).getAllByRole("cell")[2].textContent)).toEqual([
+    "Unknown",
     "Read only",
     "Ingest",
     "Admin",
-    "Ingest",
   ]);
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
 });
 
 it("never puts a read-only key in .env, from the list or on creation", async () => {

@@ -90,6 +90,7 @@ describe("support policy", () => {
       ["/api/auth/token", "GET"],
       ["/api/cli/token", "POST"],
       ["/api/projects/p/api-keys", "POST"],
+      ["/api/projects/p/api-keys/read-only", "POST"],
       ["/api/github/callback", "GET"],
       ["/api/workspaces/w/slack", "DELETE"],
       ["/api/workspaces/w/slack/channels", "GET"],
