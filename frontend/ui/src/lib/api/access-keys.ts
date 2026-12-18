@@ -13,10 +13,15 @@ export async function createAccessKey(
   name?: string,
   scope: MintableAccessKeyScope = "ingest",
 ): Promise<{ data: AccessKeyCreatedResponse }> {
-  const response = await fetchNextApi<AccessKeyCreatedResponse>(`/projects/${projectId}/api-keys`, {
+  // Older dashboard handlers ignore an unfamiliar scope on the collection route.
+  const path = `/projects/${projectId}/api-keys${scope === "read" ? "/read-only" : ""}`;
+  const response = await fetchNextApi<AccessKeyCreatedResponse>(path, {
     method: "POST",
     body: JSON.stringify({ name: name || null, scope }),
   });
+  if (scope === "read" && response.scope !== "read") {
+    throw new Error("The server did not confirm read-only access for this key.");
+  }
   return { data: response };
 }
 

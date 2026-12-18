@@ -138,7 +138,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const accessKeys = data?.access_keys || [];
 
-  const newestIngestKey = accessKeys.find((k) => scopeCovers(parseScope(k.scope), "ingest"));
+  const newestIngestKey = accessKeys.find((key) => key.scope === "ingest" || key.scope === "admin");
   const envBlockContent =
     newKeyData && scopeCovers(parseScope(newKeyData.scope), "ingest")
       ? `TRACEROOT_API_KEY="${newKeyData.key}"`
@@ -405,7 +405,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                     </code>
                   </td>
                   <td className="px-3 py-2">
-                    <Badge>{SCOPE_BADGE_LABEL[parseScope(key.scope)]}</Badge>
+                    <Badge>{SCOPE_BADGE_LABEL[key.scope] ?? "Unknown"}</Badge>
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {formatRelativeTime(key.create_time)}

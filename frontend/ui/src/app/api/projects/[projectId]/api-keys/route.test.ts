@@ -45,14 +45,15 @@ vi.mock("@traceroot/core", () => {
 });
 
 import { GET, POST } from "./route";
+import { POST as createReadOnlyKey } from "./read-only/route";
 
 type MockResponse = { status: number; json: () => Promise<Record<string, unknown>> };
 
 const params = { params: Promise.resolve({ projectId: "proj-1" }) };
 
-async function create(body: unknown) {
+async function create(body: unknown, handler = POST) {
   const request = { json: async () => body } as unknown as Parameters<typeof POST>[0];
-  return (await POST(request, params)) as unknown as MockResponse;
+  return (await handler(request, params)) as unknown as MockResponse;
 }
 
 async function list() {
@@ -113,6 +114,31 @@ describe("POST /api/projects/[projectId]/api-keys", () => {
 
     const res = await create({ name: "x", scope: "read" });
 
+    expect(res.status).toBe(403);
+    expect(keyCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/projects/[projectId]/api-keys/read-only", () => {
+  it.each([{}, { scope: "read" }])("creates only read keys for members", async (body) => {
+    const res = await create(body, createReadOnlyKey);
+    expect(res.status).toBe(201);
+    expect(keyCreateMock.mock.calls[0][0].data.scope).toBe("read");
+    expect((await res.json()).scope).toBe("read");
+  });
+
+  it.each(["ingest", "admin"])(
+    "rejects an explicit %s scope before saving a key",
+    async (scope) => {
+      const res = await create({ scope }, createReadOnlyKey);
+      expect(res.status).toBe(400);
+      expect(keyCreateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requires project member access", async () => {
+    memberFindUniqueMock.mockResolvedValue({ workspaceId: "ws-1", userId: "u1", role: "VIEWER" });
+    const res = await create({}, createReadOnlyKey);
     expect(res.status).toBe(403);
     expect(keyCreateMock).not.toHaveBeenCalled();
   });
