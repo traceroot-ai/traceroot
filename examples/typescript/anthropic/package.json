@@ -7,8 +7,8 @@
     "demo": "tsx agent.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.40.0",
-    "@traceroot-ai/traceroot": "^0.1.6",
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@traceroot-ai/traceroot": "^0.8.3",
     "dotenv": "^16.4.5"
   },
   "devDependencies": {
