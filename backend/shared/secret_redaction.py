@@ -48,7 +48,12 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from shared.span_attributes import CAPTURE_MARKER_ATTRIBUTES, SPAN_TREE_ATTRIBUTES
+from shared.span_attributes import (
+    CAPTURE_MARKER_ATTRIBUTES,
+    SPAN_IDS_PATH,
+    SPAN_PATH,
+    SPAN_STARTS_PATH,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +63,8 @@ REDACTED = "[REDACTED]"
 METADATA_WITHHELD_KEY = "traceroot.ingest_redaction_failed"
 """The key a fail-closed ``metadata`` value holds ``[REDACTED]`` under.
 
-Set only when redaction itself raised on a span's metadata: everything but the
-span-tree paths and capture markers is dropped, and this key says why. It is not
+Set only when redaction itself raised on metadata. The fallback retains validated
+span IDs, timestamps and boolean capture markers, and withholds names. It is not
 ``traceroot.redacted``, which records SDK-side redaction and drives a UI badge.
 """
 
@@ -237,16 +242,24 @@ _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*\[?\s*[\\\"']*"
 _AUTH_HEADER_OR_ENCODED = (
     r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*\[?\s*[\\\"']*"
 )
-# A URL user name: no separator (`/`, `?` or `#` ends the userinfo), quote, escape,
-# brace, bracket or angle bracket.
-# `"` is what keeps a match inside one JSON string; `'` is excluded for Python
-# reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
+# Literal slashes, whitespace and serialized-string boundaries terminate a URL
+# candidate. Inside a password an apostrophe is valid userinfo punctuation.
 _USERINFO = r"[^\s/?#:@\"'\\{}\[\]<>]"
-# A URL password: the same, but `:` and `@` are allowed (both are legal in a
-# password, and an unencoded `@` is common), so the password runs to the LAST `@`
-# before a `/`, `?`, `#`, quote, escape or space and no tail of it is left as the
-# "host".
-_URL_PASSWORD = r"[^\s/?#\"'\\{}\[\]<>]"
+_URL_CHAR = r"""(?:[^\s/?#"'\\{}\[\]<>]|'(?![,:]'))"""
+_URL_SUFFIX_CHAR = r"""(?:[^\s/"'\\{}\[\]<>]|'(?![,:]'))"""
+_HTTP_SCHEME = re.compile(r"(?<![a-z0-9.+-])https?\Z", re.ASCII | re.IGNORECASE)
+_PORT_SUFFIX = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
+
+
+def _url_password(m: re.Match[str]) -> str:
+    # An HTTP port followed by a query or fragment may have an email later
+    # in that component. In a database DSN prefer withholding ambiguous text.
+    if _PORT_SUFFIX.match(m.string, m.end(1)) and _HTTP_SCHEME.search(
+        m.string, max(0, m.start() - 5), m.start()
+    ):
+        return m.group(0)
+    return f"{redact_text(m.group(1))[0]}{REDACTED}@"
+
 
 # Order is the tie-break for matches starting at the same index: the more specific
 # shape first.
@@ -315,14 +328,17 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ("eyJ",),
         boundary=_left_boundary_or_slash_ok,
     ),
-    # The password of `scheme://[user]:password@host` (also with JSON `\/` escapes).
-    # Empty user allowed (`redis://:pw@host`); the scheme is not checked. A try
-    # stops at the next `/` (every candidate starts with one), so between them the
-    # tries read the text about once.
+    # Prefer the authority's last @ before a query/fragment. When there is
+    # none, accept raw ?/#, then ambiguous single-quoted punctuation in the
+    # password. Each attempt stops at the next /
+    # (or serialized-string boundary), so passwords do not need a length cap.
     _Pattern(
         "url_password",
-        re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_URL_PASSWORD}{{1,1024}}@"),
-        lambda m: f"{redact_text(m.group(1))[0]}{REDACTED}@",
+        re.compile(
+            rf"(:(?:\\?/){{2}}{_USERINFO}*+:)"
+            rf"""(?:{_URL_CHAR}+@|{_URL_SUFFIX_CHAR}+@|[^\s/"\\{{}}\[\]<>]+@)"""
+        ),
+        _url_password,
         ("://", ":\\/\\/"),
         boundary=None,
         skip_base64=False,
@@ -563,20 +579,36 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
 def _withhold(field: str, value: str) -> str:
     """The fail-closed value of a field whose redaction raised.
 
-    ``metadata`` keeps the span-tree paths and capture markers (the live tree and
-    the "content was cut" badges depend on them) when it is a JSON object, and
-    holds ``[REDACTED]`` under ``METADATA_WITHHELD_KEY``; it stays a JSON object
-    either way. Every other field becomes ``[REDACTED]``.
+    Rebuild metadata from the structural values needed for the live tree and
+    capture badges. Free text cannot be copied once its scan has failed.
     """
     if field != "metadata":
         return REDACTED
+    kept: dict[str, object] = {METADATA_WITHHELD_KEY: REDACTED}
     try:
         parsed = json.loads(value)
-        kept_keys = SPAN_TREE_ATTRIBUTES + CAPTURE_MARKER_ATTRIBUTES
-        kept = {k: parsed[k] for k in kept_keys if k in parsed} if isinstance(parsed, dict) else {}
-    except Exception:
-        kept = {}
-    kept[METADATA_WITHHELD_KEY] = REDACTED
+    except (ValueError, RecursionError):
+        parsed = None
+    if isinstance(parsed, dict):
+        kept.update(
+            {k: parsed[k] for k in CAPTURE_MARKER_ATTRIBUTES if isinstance(parsed.get(k), bool)}
+        )
+        ids = parsed.get(SPAN_IDS_PATH)
+        if isinstance(ids, list) and all(
+            isinstance(i, str) and re.fullmatch(r"[0-9a-fA-F]{16}", i) for i in ids
+        ):
+            kept[SPAN_IDS_PATH] = ids
+            # The SDK includes the current span in the names and only ancestors in the IDs.
+            names = parsed.get(SPAN_PATH)
+            if isinstance(names, list) and len(names) == len(ids) + 1:
+                kept[SPAN_PATH] = [REDACTED] * len(names)
+            starts = parsed.get(SPAN_STARTS_PATH)
+            if (
+                isinstance(starts, list)
+                and len(starts) == len(ids)
+                and all(isinstance(t, str) and re.fullmatch(r"[0-9]{1,20}", t) for t in starts)
+            ):
+                kept[SPAN_STARTS_PATH] = starts
     return json.dumps(kept)
 
 

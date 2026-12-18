@@ -60,6 +60,17 @@ const JSON_READ_SIDE_BREAKS: ReadonlySet<string> = new Set([
 ]);
 
 describe("redactSecrets against the shared credential corpus", () => {
+  it("masks the whole password in a connection URL over one KiB", () => {
+    const url = `postgres://app:${"example".repeat(250)}@db.local/app`;
+    expect(redactSecrets(url)).toBe("postgres://app:[REDACTED]@db.local/app");
+  });
+
+  it.each(
+    positives.filter((c) => c.id.startsWith("url_password/keep_")).map((c) => [c.id, c] as const),
+  )("%s: preserves the surrounding fields", (_id, c) => {
+    expect(redactSecrets(c.input)).toBe(c.expected_ingest);
+  });
+
   it("loads a non-trivial corpus", () => {
     expect(positives.length).toBeGreaterThan(50);
     expect(negatives.length).toBeGreaterThan(20);

@@ -120,7 +120,7 @@ Run one job and confirm it arrives:
 | Cost | From the trial's recorded cost |
 | Environment | Environment type and MCP server names |
 
-Prompts, tool inputs and outputs, and verifier output are uploaded as Harbor recorded them. Nothing is redacted beyond metadata fields whose names look like credentials. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+Harbor uploads prompts, tool inputs and outputs, and verifier output as recorded. The importer masks metadata fields whose names look like credentials. The trace worker also masks recognized credentials in selected trace fields after upload. Dataset test cases and evaluation results are stored separately. See [Credential redaction at ingest](/tracing/data-capture#credential-redaction-at-ingest).
 
 ## Limitations
 
