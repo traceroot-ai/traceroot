@@ -10,7 +10,11 @@ import { runDetectionForTrace, SAFETY_TRUNCATE_CHARS } from "../detection/sandbo
 import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
-import { downloadSpansJsonl } from "../detection/spans-download.js";
+import {
+  downloadSpansJsonl,
+  INTERNAL_FETCH_TIMEOUT_MS,
+  isAbortError,
+} from "../detection/spans-download.js";
 import { withSelfTrace } from "../detection/self-trace-emitter.js";
 import { boundedJson } from "../detection/traced-complete.js";
 import { enqueueSignalHits } from "../ee/signals/queue.js";
@@ -24,12 +28,30 @@ const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
  * epoch timestamp. The worker evaluates once this age reaches EVALUATOR_DELAY
  * (a simple quiescence debounce). The age is computed inside ClickHouse
  * (now64() vs max(ch_create_time)) to avoid cross-service clock skew.
+ *
+ * Uses the same total AbortSignal deadline as spans-jsonl. On abort this throws
+ * so BullMQ retries — it never returns 0/Infinity that would skip debounce or
+ * fire the judge on a live/unknown quiet age.
  */
-async function fetchTimeSinceLastSpanMs(projectId: string, traceId: string): Promise<number> {
-  const response = await fetch(
-    `${BACKEND_URL}/api/v1/internal/traces/${traceId}/time-since-last-span?project_id=${projectId}`,
-    { headers: { "X-Internal-Secret": INTERNAL_API_SECRET } },
-  );
+export async function fetchTimeSinceLastSpanMs(
+  projectId: string,
+  traceId: string,
+): Promise<number> {
+  const signal = AbortSignal.timeout(INTERNAL_FETCH_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(
+      `${BACKEND_URL}/api/v1/internal/traces/${traceId}/time-since-last-span?project_id=${projectId}`,
+      { headers: { "X-Internal-Secret": INTERNAL_API_SECRET }, signal },
+    );
+  } catch (err) {
+    if (isAbortError(err) || signal.aborted) {
+      throw new Error(
+        `time-since-last-span timed out after ${INTERNAL_FETCH_TIMEOUT_MS}ms for trace ${traceId}`,
+      );
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw new Error(
       `Failed to fetch time-since-last-span for trace ${traceId}: HTTP ${response.status}`,
