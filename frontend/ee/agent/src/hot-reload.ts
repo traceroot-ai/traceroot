@@ -29,6 +29,7 @@ interface HotState {
   listener?: ReloadableListener;
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
+  stopLoopConsumer?: () => Promise<void>;
 }
 
 const SLOT = "__traceRootAgentHotState";
@@ -51,6 +52,10 @@ export function rememberExecutors(executors: ExecutorPool): void {
   hotState().executors = executors;
 }
 
+export function rememberLoopConsumer(stop: () => Promise<void>): void {
+  hotState().stopLoopConsumer = stop;
+}
+
 /**
  * Tear down what the previous execution left running: its sandbox executors,
  * then the listener holding the port, if any.
@@ -60,6 +65,8 @@ export function rememberExecutors(executors: ExecutorPool): void {
  * port while the new code believes it is serving.
  */
 export async function closePreviousListener(): Promise<void> {
+  await hotState().stopLoopConsumer?.();
+  hotState().stopLoopConsumer = undefined;
   const executors = hotState().executors;
   hotState().executors = undefined;
   // destroyAll also stops the previous registry's idle sweep, whose timer would
