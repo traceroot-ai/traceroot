@@ -47,4 +47,4 @@ For a self-hosted traceroot, replace the host with your own origin; the path sta
 
 ## Verify
 
-Run one traced request, then open the trace in traceroot. Generations should show their model, input/output, token counts, and cost; tool and agent observations should appear as TOOL and AGENT spans. If spans arrive but model and usage are empty, check that the Langfuse SDK version emits `langfuse.observation.*` attributes (v3+) and that the exporter above is registered on the same tracer provider the Langfuse client uses.
+Run one traced request, then open the trace in traceroot. Generations should show their model, token counts, and cost, and usually their input/output too — those may be absent when content capture is disabled in the Langfuse SDK. Tool and agent observations should appear as TOOL and AGENT spans. If spans arrive but model and usage are empty, check that the Langfuse SDK version emits `langfuse.observation.*` attributes (v3+) and that the exporter above is registered on the same tracer provider the Langfuse client uses.

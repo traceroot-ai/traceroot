@@ -541,15 +541,29 @@ def parse_langfuse_usage(raw: Any) -> ReportedUsage:
 
 
 def parse_langfuse_cost(raw: Any) -> float | None:
-    """Total cost from langfuse.observation.cost_details, when usable."""
+    """Total cost from langfuse.observation.cost_details, when usable.
+
+    Without a usable ``total``, sum the disjoint buckets: input and output
+    are required, and the cache buckets are added when present. A present
+    but unusable bucket makes the sum unknowable, so it degrades to no
+    reported cost rather than a silently undercounted one.
+    """
     details = _parse_langfuse_details(raw)
     total = _usable_cost(details.get("total"))
     if total is not None:
         return total
-    parts = [_usable_cost(details.get(key)) for key in ("input", "output")]
-    if all(part is not None for part in parts):
-        return _usable_cost(sum(parts))
-    return None
+    keys = ("input", "output", "cache_read_input_tokens", "cache_creation_input_tokens")
+    parts: list[float] = []
+    for key in keys:
+        if key not in details:
+            if key in ("input", "output"):
+                return None
+            continue
+        part = _usable_cost(details.get(key))
+        if part is None:
+            return None
+        parts.append(part)
+    return _usable_cost(sum(parts))
 
 
 def parse_input_is_net(
@@ -751,18 +765,6 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     elif openinference_type == "CHAIN":
         return SpanKind.SPAN
 
-    # Langfuse observation types (SDK v3+). Fallback convention: explicit
-    # traceroot/OpenInference types above keep precedence. Langfuse's
-    # retriever/evaluator/guardrail/chain-like types have no traceroot kind
-    # and fall through to the inference below, ending at SPAN.
-    langfuse_type = str_attr(attrs.get("langfuse.observation.type")).lower()
-    if langfuse_type in ("generation", "embedding"):
-        return SpanKind.LLM
-    elif langfuse_type == "tool":
-        return SpanKind.TOOL
-    elif langfuse_type == "agent":
-        return SpanKind.AGENT
-
     # OTel MCP semantic conventions: tools/call spans (client or server) represent tool executions.
     if str_attr(attrs.get("mcp.method.name")).lower() == "tools/call":
         return SpanKind.TOOL
@@ -779,6 +781,19 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # Agent-invocation roots carry gen_ai.request.model too; decide AGENT here
     # so the model fallback below cannot flip them to LLM.
     if operation_name == "invoke_agent":
+        return SpanKind.AGENT
+
+    # Langfuse observation types (SDK v3+). Fallback convention: explicit
+    # traceroot/OpenInference types and the MCP/GenAI operation checks above
+    # keep precedence. Langfuse's retriever/evaluator/guardrail/chain-like
+    # types have no traceroot kind and fall through to the inference below,
+    # ending at SPAN.
+    langfuse_type = str_attr(attrs.get("langfuse.observation.type")).lower()
+    if langfuse_type in ("generation", "embedding"):
+        return SpanKind.LLM
+    elif langfuse_type == "tool":
+        return SpanKind.TOOL
+    elif langfuse_type == "agent":
         return SpanKind.AGENT
 
     # Infer from LLM-related attributes
@@ -1219,12 +1234,24 @@ def transform_otel_to_clickhouse(
                                 ),
                             )
                         )
-                    if not aggregate_wrapper and not manual_counts.has_totals:
+                    if not aggregate_wrapper and not manual_counts.reported():
                         # Langfuse usage_details is the last reported-usage
                         # fallback: instrumentor counts and manual usage win.
-                        manual_counts = parse_langfuse_usage(
+                        # Guard on the manual payload being entirely empty, not
+                        # just total-less: a cache-only manual report must not
+                        # be overwritten (and silently dropped) here.
+                        langfuse_counts = parse_langfuse_usage(
                             span_attrs.get("langfuse.observation.usage_details")
                         )
+                        if langfuse_counts.reported():
+                            manual_counts = langfuse_counts
+                            if not attr_counts.has_totals and input_is_net is None:
+                                # Langfuse buckets are disjoint: input excludes
+                                # the cache buckets, so it is net by definition.
+                                # Only declare that when the Langfuse counts are
+                                # the ones being priced; next to instrumentor
+                                # totals their convention governs instead.
+                                input_is_net = True
                     counts, ignored_usage = resolve_usage(attr_counts, manual_counts, input_is_net)
                     if ignored_usage:
                         logger.warning(
