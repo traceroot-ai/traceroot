@@ -30,7 +30,8 @@ from rest.rate_limit import (
     resolve_limit,
 )
 from rest.routers.public.auth_core import post_internal_auth
-from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
+from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth
+from rest.routers.public.key_scope import parse_scope
 from rest.schemas.public import WhoamiResponse
 from rest.url_utils import build_project_url, build_workspace_integrations_url
 from shared.config import settings

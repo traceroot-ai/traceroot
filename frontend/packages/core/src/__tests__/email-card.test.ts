@@ -99,39 +99,33 @@ describe("renderEmailCard", () => {
     expect(html).toContain("Do the thing");
     expect(html).toContain("Why you got this.");
     // The header, with its logo and both lines, heads the card.
-    expect(html).toContain('alt="traceroot"');
+    expect(html).toContain("<!-- header:start -->");
     expect(html).toContain("RESET PASSWORD");
     expect(html).toContain("LINK EXPIRES IN 1 HOUR");
     expect(html.indexOf("RESET PASSWORD")).toBeLessThan(html.indexOf("Card title"));
-    // The phone rules and the Outlook font switch are in the head.
-    expect(html.indexOf(".hdr-txt")).toBeLessThan(html.indexOf("</head>"));
+    expect(html).toMatch(/<head>[\s\S]*?if mso[\s\S]*?<\/head>/);
   });
 
   it("stays readable when a mail client darkens it", () => {
     const html = renderEmailCard(params);
 
-    // Clients that honor it keep the card light.
-    expect(html).toContain('<meta name="color-scheme" content="light only">');
-    // Clients that darken anyway leave images alone: the header images carry
-    // their own ink background.
-    if (!process.env.NEXT_PUBLIC_LOGO_URL) {
-      expect(html).toContain("/images/email_header_wordmark_white.png");
-      expect(html).toContain("/images/email_header_art_teal.png");
-    }
-    // The teal button with the warm-white label; its border, in its own color,
-    // turns into an outline on a dark card.
+    // Gmail on iPhone respects light-only metadata on the original but strips it in quotes.
+    expect(html).not.toMatch(/<meta[^>]+(?:supported-)?color-schemes?[^>]+light only/i);
+    // No separate image or fixed-width graphic to split off in a quote.
+    expect(html).not.toContain("email_header_art");
+    // The teal border becomes an outline on a dark card.
     expect(html).toMatch(/background-color: #14B8B0; border: 1px solid #14B8B0;/);
-    expect(html).toContain("color: #FFFBF5;");
+    expect(html).toMatch(/<a [^>]*style="[^"]* color: #0B1015;[^"]*">\s*Do the thing/);
   });
 
   describe("with the logo setting", () => {
     const logoOf = (html: string) => html.match(/<img [^>]*alt="traceroot"[^>]*>/)?.[0] ?? "";
 
-    it("treats the released chart's square icon as TraceRoot's own logo: the ink header", () => {
+    it("treats the released chart’s square icon as a stock header", () => {
       vi.stubEnv("NEXT_PUBLIC_LOGO_URL", `${MAIN_IMAGES}/traceroot_icon.png`);
       const html = renderEmailCard(params);
 
-      expect(logoOf(html)).toContain("/images/email_header_wordmark_white.png");
+      expect(html).toContain("<!-- header:start -->");
       expect(html).not.toContain(EMAIL_STOCK_LOGOS.mark.url);
     });
 

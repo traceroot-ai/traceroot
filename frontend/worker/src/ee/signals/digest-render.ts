@@ -1,4 +1,10 @@
-import { EMAIL_COLORS as C, emailHeaderLines, escapeHtml, renderEmailCard } from "@traceroot/core";
+import {
+  type EmailHeader,
+  EMAIL_COLORS as C,
+  emailHeaderLines,
+  escapeHtml,
+  renderEmailCard,
+} from "@traceroot/core";
 import { signalDeepLinkPath } from "@traceroot/core/signals";
 import { escapeMrkdwn, truncate, truncateEscaped } from "@traceroot/slack";
 import type { DigestItem } from "./digest.js";
@@ -96,7 +102,7 @@ export function buildSignalDigestEmail(params: {
   projectId: string;
   projectName: string;
   items: readonly DigestItem[];
-}): { subject: string; text: string; html: string } {
+}): { subject: string; text: string; html: string; header: EmailHeader } {
   const headline = digestHeadline(params.items, params.projectName);
   const text: string[] = [headline, ""];
   const htmlSections: string[] = [];
@@ -139,12 +145,13 @@ export function buildSignalDigestEmail(params: {
   const footerSentence = `You are receiving this because signal notifications are on for the ${params.projectName} project on traceroot.`;
   const manageUrl = `${APP_BASE_URL}/projects/${encodeURIComponent(params.projectId)}/settings/notifications`;
   text.push(footerSentence, `Manage notifications: ${manageUrl}`);
+  // Every item counts, including those past the rows the email lists.
+  const header = emailHeaderLines.signals(
+    params.items.filter((i) => i.kind === "new").length,
+    params.items.filter((i) => i.kind === "reopened").length,
+  );
   const html = renderEmailCard({
-    // Every item counts, including those past the rows the email lists.
-    header: emailHeaderLines.signals(
-      params.items.filter((i) => i.kind === "new").length,
-      params.items.filter((i) => i.kind === "reopened").length,
-    ),
+    header,
     title: "Signals update",
     bodyHtml: `
       <tr>
@@ -165,5 +172,5 @@ ${htmlSections.join("\n")}
     buttonUrl: `${APP_BASE_URL}/projects/${encodeURIComponent(params.projectId)}/signals`,
     footerText: `${escapeHtml(footerSentence)} <a href="${escapeHtml(manageUrl)}" style="color: ${C.muted}; text-decoration: underline;">Manage notifications</a>`,
   });
-  return { subject: `[traceroot] ${headline}`, text: text.join("\n"), html };
+  return { subject: `[traceroot] ${headline}`, text: text.join("\n"), html, header };
 }
