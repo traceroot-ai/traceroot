@@ -22,6 +22,20 @@ afterEach(async () => {
 });
 
 describe("downloadSpansJsonl", () => {
+  it("propagates a stalled download without a stale-socket retry", async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const { downloadSpansJsonl } = await serve((_req, res) => {
+      if (++requests === 1) controller.abort(new DOMException("Timed out", "TimeoutError"));
+      else res.end("unexpected retry");
+    });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+
+    await expect(downloadSpansJsonl("p1", "t1")).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledWith(300_000);
+    expect(requests).toBe(1);
+  });
+
   it("retries once on a new connection when the server closes the socket", async () => {
     let requests = 0;
     const { downloadSpansJsonl } = await serve((req, res) => {
