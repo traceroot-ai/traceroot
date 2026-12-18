@@ -1,3 +1,4 @@
+import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -56,6 +57,7 @@ import {
   registerSignalHandlers,
   rememberExecutors,
   rememberListener,
+  rememberLoopConsumer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -416,12 +418,14 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
 // Graceful shutdown
 let isShuttingDown = false;
+let stopLoopConsumer: () => Promise<void> = async () => undefined;
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
+    await stopLoopConsumer();
     // Destroy all active executors (sandbox containers) concurrently — N
     // sequential `docker rm -f` calls can outlast compose's stop grace period,
     // and everything still alive when SIGKILL lands is leaked.
@@ -465,6 +469,8 @@ async function main(): Promise<void> {
   rememberListener(
     serve({ fetch: app.fetch, port: PORT }, (info) => {
       console.log(`[Agent] Listening on http://localhost:${info.port}`);
+      stopLoopConsumer = startLoopConsumer();
+      rememberLoopConsumer(stopLoopConsumer);
       // Reclaim sandboxes left behind by an earlier instance, then expire the
       // ones this instance stops using. Between them these replace `make reset`
       // as the only sweeper in the repo. This waits for the port: a duplicate

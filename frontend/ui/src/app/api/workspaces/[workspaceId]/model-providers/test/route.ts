@@ -60,9 +60,11 @@ function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
     }
     url.searchParams.set("api-version", "v1");
   }
-  const suffix =
-    adapter === "anthropic" ? "/v1/messages" : adapter === "mistral" ? "/v1/models" : "/models";
-  url.pathname = path + suffix;
+  const CHECK_PATH: Partial<Record<LLMAdapter, string>> = {
+    anthropic: "/v1/messages",
+    mistral: "/v1/models",
+  };
+  url.pathname = path + (CHECK_PATH[adapter] ?? "/models");
   return url.href;
 }
 

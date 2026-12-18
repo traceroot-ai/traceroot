@@ -22,10 +22,13 @@ export function metricAlertEmail(params: {
   const { name, severity, heading, context, description, url, deleted } = params;
   const subject = `[${severity}] ${name}`;
   const buttonLabel = deleted ? "View alerts" : "View alert";
+  const header = { line1: heading, line2: (params.detail ?? context).toUpperCase() };
+  const summary = params.detail ? `${heading} · ${params.detail}` : heading;
   const html = renderEmailCard({
-    header: { line1: heading, line2: params.detail ?? context },
+    header,
     title: escapeHtml(name),
-    bodyHtml: `<tr><td style="padding:0 40px 12px;color:${EMAIL_COLORS.muted};font-size:14px">${escapeHtml(context)}</td></tr>
+    bodyHtml: `<tr><td style="padding:0 40px 8px;color:${EMAIL_COLORS.ink};font-size:14px">${escapeHtml(summary)}</td></tr>
+      <tr><td style="padding:0 40px 12px;color:${EMAIL_COLORS.muted};font-size:14px">${escapeHtml(context)}</td></tr>
       <tr><td style="padding:0 40px 20px;color:${EMAIL_COLORS.ink};font-size:16px;line-height:1.55">${escapeHtml(description)}</td></tr>`,
     buttonLabel,
     buttonUrl: escapeHtml(url),
@@ -34,7 +37,8 @@ export function metricAlertEmail(params: {
   return {
     subject,
     html,
-    text: `${subject}\n${context}\n\n${description}\n\n${buttonLabel}: ${url}`,
+    header,
+    text: `${subject}\n${summary}\n${context}\n\n${description}\n\n${buttonLabel}: ${url}`,
   };
 }
 

@@ -259,8 +259,9 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
       // Use stored key from DB
       testData.providerId = editProvider.id;
     }
-    if (adapterConfig?.credentialType !== "aws") {
-      Object.assign(testData, getBaseUrlPayload(baseUrl, !!editProvider));
+    const trimmedBaseUrl = baseUrl.trim();
+    if (adapterConfig?.credentialType !== "aws" && trimmedBaseUrl) {
+      testData.baseUrl = trimmedBaseUrl;
     }
     testMutation.mutate(testData as any);
   }

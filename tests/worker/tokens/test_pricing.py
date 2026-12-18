@@ -1843,8 +1843,11 @@ class TestMistralModelIds:
         [
             ("mistral-large-latest", "mistral-large-latest"),
             ("mistral/mistral-large-latest", "mistral-large-latest"),
-            ("mistral-large-2512", "mistral-large-latest"),
-            ("mistral/mistral-large-2512", "mistral-large-latest"),
+            ("mistral-large-4", "mistral-large-latest"),
+            ("mistral/mistral-large-4", "mistral-large-latest"),
+            ("mistral-large-4-0", "mistral-large-latest"),
+            ("mistral-large-2512", "mistral-large-2512"),
+            ("mistral/mistral-large-2512", "mistral-large-2512"),
             ("mistral-small-latest", "mistral-small-latest"),
             ("mistral/mistral-small-latest", "mistral-small-latest"),
             ("mistral-small-2603", "mistral-small-latest"),
@@ -1861,7 +1864,6 @@ class TestMistralModelIds:
             ("mistral/ministral-3b-latest", "ministral-3b-latest"),
             ("ministral-3b-2512", "ministral-3b-latest"),
             ("mistral/ministral-3b-2512", "ministral-3b-latest"),
-            ("pixtral-large-latest", "pixtral-large-latest"),
         ],
     )
     def test_matches_expected_model(self, model_id, expected_name, real_cache):
@@ -1881,12 +1883,12 @@ class TestMistralModelIds:
     @pytest.mark.parametrize(
         "model_name, input_rate, output_rate, cache_read_rate",
         [
-            ("mistral-large-latest", 0.0000005, 0.0000015, 0.00000005),
+            ("mistral-large-latest", 0.0000007, 0.0000021, 0.00000007),
+            ("mistral-large-2512", 0.0000005, 0.0000015, 0.00000005),
             ("mistral-small-latest", 0.00000015, 0.0000006, 0.000000015),
             ("codestral-latest", 0.0000003, 0.0000009, 0.00000003),
             ("ministral-8b-latest", 0.00000015, 0.00000015, 0.000000015),
             ("ministral-3b-latest", 0.0000001, 0.0000001, 0.00000001),
-            ("pixtral-large-latest", 0.000002, 0.000006, 0.0000002),
         ],
     )
     def test_mistral_absolute_rates(self, model_name, input_rate, output_rate, cache_read_rate):
@@ -2105,7 +2107,15 @@ class TestClaudeBedrockAndVertexIds:
             (prefix + e["modelName"], e["modelName"])
             for e in _standard_price_entries()
             for prefix in (
-                ["", "anthropic/", "anthropic.", "global.anthropic."]
+                [
+                    "",
+                    "anthropic/",
+                    "anthropic.",
+                    "global.anthropic.",
+                    "apac.anthropic.",
+                    "eu.anthropic.",
+                    "us.anthropic.",
+                ]
                 if e["provider"] == "anthropic"
                 else [""]
             )
@@ -2153,12 +2163,11 @@ class TestClaudeBedrockAndVertexIds:
             assert get_model_price("totally-not-a-real-model-2099") is None
 
 
-# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock regional forms stay unmatched.
+# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock mantle form stay unmatched.
 CLAUDE_MYTHOS_5_NON_MATCHES = [
     ("claude-mythos-5", "claude-mythos-5-1"),
     ("claude-mythos-5", "claude-mythos-5-2"),
     ("claude-mythos-5", "claude-mythos-preview"),
-    ("claude-mythos-5", "us.anthropic.claude-mythos-5"),
     ("claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"),
 ]
 
@@ -2171,10 +2180,8 @@ class TestClaudeMythos5Ids:
             f"the {owner} pattern must not absorb {model_id}"
         )
 
-    @pytest.mark.parametrize(
-        "model_id", ["us.anthropic.claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"]
-    )
-    def test_bedrock_regional_ids_stay_unpriced(self, real_cache, model_id):
+    @pytest.mark.parametrize("model_id", ["bedrock_mantle/anthropic.claude-mythos-5"])
+    def test_bedrock_mantle_ids_stay_unpriced(self, real_cache, model_id):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
 
@@ -2264,10 +2271,15 @@ class TestBedrockRegionalPremium:
         "model_id,input_rate,output_rate,cache_read_rate",
         [
             ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("apac.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
             ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
+            ("apac.anthropic.claude-sonnet-5-5", 2.2e-6, 1.1e-5, 1.1e-7),
             ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
+            ("eu.anthropic.claude-fable-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
+            ("eu.anthropic.claude-mythos-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.anthropic.claude-mythos-5", 1.1e-5, 5.5e-5, 1.1e-6),
             ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
         ],
     )
@@ -2327,6 +2339,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-mythos-5", "claude-mythos-5"),
     ("claude-mythos-5[1m]", "claude-mythos-5"),
     ("anthropic/claude-mythos-5", "claude-mythos-5"),
+    ("us.anthropic.claude-mythos-5", "claude-mythos-5"),
     # Fast mode — gateway slug, bare dot form, dashed canonical form
     ("anthropic/claude-opus-5-fast", "claude-opus-5-fast"),
     ("claude-opus-5-fast", "claude-opus-5-fast"),
@@ -2363,18 +2376,22 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # OpenRouter 5.5 ids use a dotted version; these must hit only the 5.5 row
     ("claude-opus-5.5", "claude-opus-5-5"),
     ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
+    ("apac.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     ("claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
+    ("apac.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     ("us.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("eu.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     # Mythos 5.2 — bare, gateway slug and Bedrock global ids
     ("claude-mythos-5-2", "claude-mythos-5-2"),
     ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
     ("anthropic/claude-mythos-5-2", "claude-mythos-5-2"),
     ("global.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     ("us.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
+    ("eu.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     # Fast mode on Opus 4.7 — separately priced at 6x standard (not 4.8's 2x)
     ("anthropic/claude-opus-4.7-fast", "claude-opus-4-7-fast"),
     ("claude-opus-4-7-fast", "claude-opus-4-7-fast"),

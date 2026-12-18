@@ -318,7 +318,6 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   mistral: [
     { id: "mistral-large-latest", label: "mistral-large-latest" },
     { id: "mistral-small-latest", label: "mistral-small-latest" },
-    { id: "codestral-latest", label: "codestral-latest" },
     { id: "ministral-8b-latest", label: "ministral-8b-latest" },
     { id: "ministral-3b-latest", label: "ministral-3b-latest" },
   ],

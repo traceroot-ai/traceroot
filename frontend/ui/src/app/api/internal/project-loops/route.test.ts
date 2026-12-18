@@ -51,6 +51,7 @@ const loopRow = {
   createdBy: "user-1",
   createTime: AT,
   updateTime: AT,
+  detector: { enableRca: true },
 };
 const loopExpected = {
   id: "loop-1",

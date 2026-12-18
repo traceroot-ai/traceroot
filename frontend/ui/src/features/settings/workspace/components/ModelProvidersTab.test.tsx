@@ -353,6 +353,84 @@ describe("ModelProvidersTab", () => {
       expect.objectContaining({ config: { modelProtocols: { o3: "openai-responses" } } }),
     );
   });
+
+  it("drops a stale in-flight probe result if Base URL is edited before it settles", async () => {
+    mocks.getModelProviders.mockResolvedValue({
+      byokEnabled: true,
+      providers: [
+        {
+          id: "provider-1",
+          adapter: "google",
+          provider: "Google Gemini",
+          keyPreview: "sk-...",
+          baseUrl: "https://example.com/v1testing",
+          customModels: [],
+          withDefaultModels: true,
+          config: null,
+          enabled: true,
+          createdBy: "user-1",
+          createTime: "2026-06-17T00:00:00.000Z",
+          updateTime: "2026-06-17T00:00:00.000Z",
+        },
+      ],
+    });
+
+    let resolveProbe!: (res: { success: boolean }) => void;
+    mocks.testModelProvider.mockReturnValue(
+      new Promise<{ success: boolean }>((resolve) => {
+        resolveProbe = resolve;
+      }),
+    );
+
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(mocks.testModelProvider).toHaveBeenCalledTimes(1));
+
+    const baseUrlInput = screen.getByDisplayValue("https://example.com/v1testing");
+    fireEvent.change(baseUrlInput, { target: { value: "https://unreachable.example" } });
+
+    await act(async () => {
+      resolveProbe({ success: true });
+    });
+
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("omits baseUrl when testing a provider edited with a blank Base URL", async () => {
+    mocks.getModelProviders.mockResolvedValue({
+      byokEnabled: true,
+      providers: [
+        {
+          id: "provider-1",
+          adapter: "mistral",
+          provider: "Mistral",
+          keyPreview: "sk-...",
+          baseUrl: null,
+          customModels: [],
+          withDefaultModels: true,
+          config: null,
+          enabled: true,
+          createdBy: "user-1",
+          createTime: "2026-06-17T00:00:00.000Z",
+          updateTime: "2026-06-17T00:00:00.000Z",
+        },
+      ],
+    });
+    mocks.testModelProvider.mockResolvedValue({ success: true });
+
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(mocks.testModelProvider).toHaveBeenCalledTimes(1));
+
+    const [, payload] = mocks.testModelProvider.mock.calls[0];
+    expect(payload).toEqual({
+      adapter: "mistral",
+      providerId: "provider-1",
+    });
+    expect("baseUrl" in payload).toBe(false);
+  });
 });
 
 it("associates provider credentials with their visible labels", async () => {
