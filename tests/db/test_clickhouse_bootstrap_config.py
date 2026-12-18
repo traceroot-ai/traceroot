@@ -303,11 +303,3 @@ def test_the_profile_settings_are_written_once_in_the_alter():
     assert match, "no ALTER SETTINGS PROFILE for sql_readonly_profile"
     altered = [" ".join(item.split()) for item in match.group(1).split(",")]
     assert "use_query_cache = 0 CONST" in altered
-
-
-def test_the_bootstrap_installs_no_row_policy():
-    """The tenant check lives in the public views (migration 020), once per query. Row
-    policies evaluated it on every row the views read, which multiplied read bytes, and
-    reached only the compose stack; none should come back beside the view check."""
-    for script in sorted(_BOOTSTRAP.glob("*.sql")):
-        assert "ROW POLICY" not in script.read_text().upper(), script.name

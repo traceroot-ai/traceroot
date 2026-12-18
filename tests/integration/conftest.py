@@ -5,8 +5,7 @@ THROWAWAY server. It drops and recreates one database, and it provisions the gat
 accounts from the repository's own bootstrap SQL, which are server-wide ClickHouse access
 entities: ``sql_gateway_writer`` (the DEFINER that migration 012 names, so the name cannot
 change), ``sql_gateway_ro`` and ``sql_readonly_profile`` are dropped and recreated on every
-run, and any row policy left on this suite's database is dropped. Never aim it at a server
-whose gateway accounts anything else relies on.
+run. Never aim it at a server whose gateway accounts anything else relies on.
 
 Environment:
 
@@ -332,19 +331,6 @@ def _seed(admin: Client) -> Seeded:
     return Seeded(spans=spans, traces=traces)
 
 
-def _drop_row_policies(root: Client) -> None:
-    """Row policies are server-wide like the accounts: dropping the database leaves them,
-    still bound to its name, for the next database of that name to inherit. The bootstrap
-    installs none now, but a server that ran an earlier revision of it may still hold
-    some, and one bound to the writer would decide what the views return in this run."""
-    for (name,) in root.query(
-        "SELECT name FROM system.row_policies WHERE database = {db:String}",
-        parameters={"db": DATABASE},
-    ).result_rows:
-        # `name` is the full `<policy> ON <db>.<table>` form DROP takes.
-        root.command(f"DROP ROW POLICY IF EXISTS {name}")
-
-
 def _drop_everything(root: Client) -> None:
     """Remove the test database and the two server-wide accounts.
 
@@ -354,10 +340,6 @@ def _drop_everything(root: Client) -> None:
     failed partway through has only some of these to remove, and one that is already
     gone must not stop the rest.
     """
-    try:
-        _drop_row_policies(root)
-    except Exception:
-        pass
     for statement in (
         f"DROP DATABASE IF EXISTS {DATABASE}",
         "DROP USER IF EXISTS sql_gateway_ro, sql_gateway_writer",
@@ -381,7 +363,6 @@ def gateway() -> Iterator[Gateway]:
     # the objects they name, so a grant left by an earlier run would silently hand this run
     # a read-only account with more access than the bootstrap script gives it.
     # The database goes first, since its views name the writer as their DEFINER.
-    _drop_row_policies(root)
     root.command(f"DROP DATABASE IF EXISTS {DATABASE}")
     root.command("DROP USER IF EXISTS sql_gateway_ro, sql_gateway_writer")
     root.command("DROP SETTINGS PROFILE IF EXISTS sql_readonly_profile")

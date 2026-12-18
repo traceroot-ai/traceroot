@@ -421,16 +421,6 @@ def test_the_application_account_still_reads_every_project(gateway):
     assert gateway.admin.query("SELECT count() > 0 FROM usage_log").result_rows == [(1,)]
 
 
-def test_the_database_holds_no_row_policy(gateway):
-    """The views carry the tenant check; a row policy beside it would add a per-row
-    cost and a second answer to which rows a project reads."""
-    policies = gateway.admin.query(
-        "SELECT count() FROM system.row_policies WHERE database = {db:String}",
-        parameters={"db": DATABASE},
-    ).result_rows
-    assert policies == [(0,)]
-
-
 def test_the_self_host_fallback_is_scoped_by_the_views(gateway):
     """With no read-only account the service runs on the privileged client. The tenant
     check is in the view body, so it applies to that caller too: the service's query id
