@@ -74,6 +74,10 @@
       "types": "./src/lib/email/index.ts",
       "default": "./src/lib/email/index.ts"
     },
+    "./email/founder": {
+      "types": "./src/lib/email/founder-email.ts",
+      "default": "./src/lib/email/founder-email.ts"
+    },
     "./provider-url": {
       "types": "./src/provider-url.ts",
       "default": "./src/provider-url.ts"

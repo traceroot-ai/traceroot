@@ -21,16 +21,11 @@ import {
   LINK_STYLE,
 } from "./copy";
 
-const FIRST_NAME = /^\p{Script=Latin}[\p{Script=Latin}'’-]{0,39}$/u;
 const LINK = /\[([^\]]+)\]\(([^\s]+)\)/g;
 const toText = (paragraph: string) => paragraph.replace(LINK, "$1 ($2)");
 
-// First token, exactly as the user typed it, when it looks like a Latin-script given name; otherwise null and the greeting is "Hi,".
-export function displayFirstName(name: string | null | undefined): string | null {
-  const token = name?.trim().split(/\s+/)[0] ?? "";
-  if (!token || !FIRST_NAME.test(token)) return null;
-  return token;
-}
+// Shared with the worker's First look email.
+export { displayFirstName } from "@traceroot/core/email/founder";
 
 export interface RenderWelcomeInput {
   firstName: string | null;

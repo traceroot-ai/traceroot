@@ -18,8 +18,16 @@ interface Row {
   metadata: Record<string, unknown>;
 }
 
-const { rows, mockRecipients, mockSendEmail, db } = vi.hoisted(() => {
+interface FakeUser {
+  id: string;
+  email: string;
+  name: string | null;
+  onboarding: { unsubscribedAt: Date | null } | null;
+}
+
+const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.hoisted(() => {
   const rows = new Map<string, Row>();
+  const users: FakeUser[] = [];
   const sql = (strings: TemplateStringsArray) => strings.join("?");
   const before = (iso: unknown) => new Date(String(iso));
   const attemptsOf = (r: Row) => (r.metadata.firstLookEmailAttempts as number | undefined) ?? 0;
@@ -29,6 +37,16 @@ const { rows, mockRecipients, mockSendEmail, db } = vi.hoisted(() => {
     if (!values.includes("firstLookEmail")) throw new Error(`key not bound: ${text}`);
   };
   const db = {
+    // readersFor: users whose address equals a recipient's, case-insensitively.
+    user: {
+      findMany: vi.fn(async (args: { where: { OR: { email: { equals: string } }[] } }) =>
+        users
+          .filter((u) =>
+            args.where.OR.some((c) => c.email.equals.toLowerCase() === u.email.toLowerCase()),
+          )
+          .sort((a, b) => a.id.localeCompare(b.id)),
+      ),
+    },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = sql(strings);
       boundKeys(text, values);
@@ -94,7 +112,14 @@ const { rows, mockRecipients, mockSendEmail, db } = vi.hoisted(() => {
       return 1;
     }),
   };
-  return { rows, mockRecipients: vi.fn(), mockSendEmail: vi.fn(), db };
+  return {
+    rows,
+    users,
+    mockRecipients: vi.fn(),
+    mockSendEmail: vi.fn(),
+    mockProductSend: vi.fn(),
+    db,
+  };
 });
 
 vi.mock("@traceroot/core", async (importOriginal) => ({
@@ -103,6 +128,12 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
 }));
 vi.mock("../../notifications/digest-recipients.js", () => ({ resolveRecipients: mockRecipients }));
 vi.mock("../../notifications/email.js", () => ({ sendEmail: mockSendEmail }));
+vi.mock("@traceroot/core/email", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core/email")>()),
+  sendEmail: mockProductSend,
+}));
+
+import { verifyUnsubscribeToken } from "@traceroot/core/email";
 
 import {
   FIRST_LOOK_EMAIL_GIVE_UP_MS,
@@ -143,15 +174,37 @@ const recipients = {
   webhook: null,
 };
 
+const SECRET = "test-unsubscribe-secret";
+const owner = (over: Partial<FakeUser> = {}): FakeUser => ({
+  id: "u_owner",
+  email: "Owner@Example.com",
+  name: "Ada Lovelace",
+  onboarding: null,
+  ...over,
+});
+/** The unsubscribe link in a sent email's text, and the address it opts out. */
+function unsubscribedBy(text: string): string | null {
+  const token = /unsubscribe\?t=(\S+)/.exec(text)?.[1];
+  const check = token ? verifyUnsubscribeToken(token, [SECRET]) : { valid: false as const };
+  return check.valid ? check.email : null;
+}
+
 beforeEach(() => {
   rows.clear();
+  users.splice(0, users.length, owner());
   vi.clearAllMocks();
+  vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", SECRET);
+  // Product mail is not configured unless a test sets it up: the SMTP transport sends.
+  vi.stubEnv("RESEND_API_KEY", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockRecipients.mockResolvedValue(recipients);
   mockSendEmail.mockResolvedValue(true);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe("firstLookEmailMark", () => {
   it("queues the email for a First look run that ended quiet or succeeded", () => {
@@ -177,9 +230,16 @@ describe("sendFirstLookEmail", () => {
     expect(mockRecipients).toHaveBeenCalledWith("proj_1");
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
     const email = mockSendEmail.mock.calls[0][0];
-    expect(email.to).toEqual(["owner@example.com"]);
+    // The user's own address, as their account holds it.
+    expect(email.to).toEqual(["Owner@Example.com"]);
     expect(email.subject).toBe("Your first TraceRoot review: 2 ways to improve your agent");
-    expect(email.html).toContain(">Setup</span>");
+    expect(email.html).toContain("<p>Hi Ada,</p>");
+    expect(email.html).toContain("<p>1. Setup: A.</p>");
+    expect(email.text).toContain(
+      "Unsubscribe from product emails: http://localhost:3000/api/email/unsubscribe?t=",
+    );
+    expect(unsubscribedBy(email.text)).toBe("owner@example.com");
+    expect(mockProductSend).not.toHaveBeenCalled();
     expect(mockSendEmail.mock.calls[0][1]).toBe(FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS);
     expect(mark("r1")).toBe("sent");
   });
@@ -190,8 +250,120 @@ describe("sendFirstLookEmail", () => {
     const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
     expect(lines).toEqual([
       "[First look] run=r1 email claimed",
-      "[First look] run=r1 email sent (findings)",
+      "[First look] run=r1 email sent (findings) to 1 of 1 recipients (0 unsubscribed)",
     ]);
+  });
+
+  it("sends each user their own copy, and nothing to an address with no account", async () => {
+    addRun("r1");
+    users.push(owner({ id: "u_two", email: "two@example.com", name: null }));
+    mockRecipients.mockResolvedValueOnce({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "two@example.com", "list@example.com"],
+    });
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    const sent = mockSendEmail.mock.calls.map((c) => c[0]);
+    expect(sent.map((e) => e.to)).toEqual([["Owner@Example.com"], ["two@example.com"]]);
+    expect(sent.map((e) => unsubscribedBy(e.text))).toEqual([
+      "owner@example.com",
+      "two@example.com",
+    ]);
+    expect(sent[1].text.startsWith("Hi,\n")).toBe(true);
+  });
+
+  it("sends the others their copy when the server rejects one address, and gives up only when nobody got it", async () => {
+    addRun("r1");
+    users.push(owner({ id: "u_two", email: "two@example.com" }));
+    mockRecipients.mockResolvedValue({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "two@example.com"],
+    });
+    mockSendEmail.mockRejectedValueOnce(Object.assign(new Error("550"), { responseCode: 550 }));
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail.mock.calls.map((c) => c[0].to)).toEqual([
+      ["Owner@Example.com"],
+      ["two@example.com"],
+    ]);
+    const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
+    expect(lines).toContain(
+      "[First look] run=r1 email sent (findings) to 1 of 2 recipients (0 unsubscribed); 1 failed (code=550)",
+    );
+
+    addRun("r2");
+    mockSendEmail
+      .mockReset()
+      .mockRejectedValue(Object.assign(new Error("550"), { responseCode: 550 }));
+    expect(await sendFirstLookEmail("r2")).toBe("gave_up");
+  });
+
+  it("never sends a reader a second copy after a partial failure", async () => {
+    addRun("r1");
+    users.push(owner({ id: "u_two", email: "two@example.com" }));
+    mockRecipients.mockResolvedValue({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "two@example.com"],
+    });
+    mockSendEmail.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("timeout"));
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mark("r1")).toBe("sent");
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing to a user who unsubscribed from product email, as the follow-ups do", async () => {
+    addRun("r1");
+    users.splice(0, users.length, owner({ onboarding: { unsubscribedAt: new Date() } }));
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mockProductSend).not.toHaveBeenCalled();
+    expect(mark("r1")).toBe("skipped");
+    const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
+    expect(lines).toContain(
+      "[First look] run=r1 email skipped: no recipient takes product email (1 unsubscribed, 0 without an account)",
+    );
+  });
+
+  it("still sends to the recipients who did not unsubscribe", async () => {
+    addRun("r1");
+    users.push(
+      owner({ id: "u_out", email: "out@example.com", onboarding: { unsubscribedAt: new Date() } }),
+    );
+    mockRecipients.mockResolvedValueOnce({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "out@example.com"],
+    });
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail.mock.calls.map((c) => c[0].to)).toEqual([["Owner@Example.com"]]);
+  });
+
+  it("skips when no unsubscribe link can be signed", async () => {
+    addRun("r1");
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "");
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mark("r1")).toBe("skipped");
+  });
+
+  it("sends as product mail where product mail is configured", async () => {
+    addRun("r1");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_FROM", "updates@example.test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_REPLY_TO", "reply@example.test");
+    vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "topic_1");
+    mockProductSend.mockResolvedValueOnce({ sent: true, id: "em_1" });
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    const email = mockProductSend.mock.calls[0][0];
+    expect(email).toMatchObject({
+      to: "Owner@Example.com",
+      kind: "product",
+      replyTo: "reply@example.test",
+      idempotencyKey: "first_look/r1/u_owner",
+      tags: { category: "product", template: "first_look", variant: "findings" },
+    });
+    expect(email.headers["List-Unsubscribe"]).toMatch(
+      /^<mailto:reply@example\.test\?subject=unsubscribe>, <http:\/\/localhost:3000\/api\/email\/unsubscribe\?t=/,
+    );
   });
 
   it("sends once when two senders race for the same run", async () => {

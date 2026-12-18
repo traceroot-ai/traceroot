@@ -19,6 +19,7 @@ export {
   signUnsubscribeToken,
   verifyUnsubscribeToken,
   unsubscribeHeaders,
+  unsubscribeSecrets,
   UNSUBSCRIBE_PATH,
   type UnsubscribeTokenCheck,
 } from "./unsubscribe.ts";

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { PRODUCT_OPT_OUT_LABEL } from "@traceroot/core/email/founder";
 import {
-  buildFirstLookEmail,
+  buildFirstLookEmail as build,
   firstLookDetailsUrl,
+  firstLookLoopsUrl,
+  fixPromptEnding,
   parseReport,
   plainReportText,
   type FirstLookEmailInput,
+  type FirstLookReader,
 } from "../first-look-email-render.js";
 
 const REPORT = [
@@ -37,7 +41,14 @@ const input = (over: Partial<FirstLookEmailInput> = {}): FirstLookEmailInput => 
   ...over,
 });
 
-/** The words the email must never show the reader. */
+const UNSUBSCRIBE = "http://localhost:3000/api/email/unsubscribe?t=tok";
+const READER = { firstName: "Ada", unsubscribeUrl: UNSUBSCRIBE };
+const buildFirstLookEmail = (over: FirstLookEmailInput, reader: FirstLookReader = READER) =>
+  build(over, reader);
+const LOOPS = "http://localhost:3000/projects/proj_1/loops";
+const ENDING = fixPromptEnding(LOOPS);
+
+/** The words the email must never show the reader, outside the fixed ending of a fix prompt. */
 const FORBIDDEN = /\b(signals?|hits?|loops?|detectors?)\b/i;
 
 /** What a reader sees: tags, attribute values and comments removed. */
@@ -58,22 +69,76 @@ describe("buildFirstLookEmail", () => {
     );
   });
 
-  it("lays out the report: numbered items with their area, and each fix prompt apart", () => {
+  it("uses the founder email format: header, greeting, paragraphs, one button, sign-off, opt-out", () => {
+    const { html, text } = buildFirstLookEmail(input());
+    expect(html).toContain("YOUR FIRST REVIEW");
+    expect(html).toContain("4 WAYS TO IMPROVE YOUR AGENT");
+    expect(html).toContain("<p>Hi Ada,</p>");
+    expect(text.startsWith("Hi Ada,\n\n")).toBe(true);
+    expect(html).toContain("Xinwei He");
+    expect(text).toContain("Best,\nXinwei He\ntraceroot | CEO");
+    // One teal button.
+    expect(
+      html.match(/<table cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px">/g),
+    ).toHaveLength(1);
+    expect(html).toContain(">See the details</a>");
+    expect(text).toContain("See the details: http://localhost:3000/projects/proj_1/signals");
+    // The product-email opt-out line, linked to the reader's unsubscribe page.
+    expect(html).toContain(`<a href="${UNSUBSCRIBE}"`);
+    expect(html).toContain(`>${PRODUCT_OPT_OUT_LABEL}</a>`);
+    expect(text.trimEnd().endsWith(`${PRODUCT_OPT_OUT_LABEL}: ${UNSUBSCRIBE}`)).toBe(true);
+    // No custom layout from before: no item table, no area chips, no notification footer.
+    expect(html).not.toMatch(
+      /Manage notifications|<span style="display: inline-block|border-left: 3px/,
+    );
+  });
+
+  it("greets with Hi, when there is no name to use", () => {
+    const { html, text } = buildFirstLookEmail(input(), { ...READER, firstName: null });
+    expect(html).toContain("<p>Hi,</p>");
+    expect(text.startsWith("Hi,\n")).toBe(true);
+  });
+
+  it("lays out the report as paragraphs, each fix prompt as a command block", () => {
     const { html, text, variant } = buildFirstLookEmail(input());
     expect(variant).toBe("findings");
     expect(html).toContain("We looked at the first traces your app sent to the Shop project.");
-    for (const n of ["1.", "2.", "3.", "4."]) expect(html).toContain(`>${n}</td>`);
-    expect(html).toContain(">Setup</span>");
-    expect(html).toContain("Fix prompt (paste it into your coding assistant)");
-    // The prompt sits in its own monospace block, without its "Fix prompt:" label.
-    expect(html).toMatch(
-      /font-family: 'Geist Mono'[^>]*>In agent\.py, wrap run_job with @observe and pass session_id with using_attributes\.<\/td>/,
+    expect(html).toContain("<p>What to fix first:</p>");
+    expect(html).toContain("<p>1. Setup: 410 of 520 runs in the last 7 days");
+    expect(html).toContain("<p>4. Noise: The fetch_config step appears 4,100 times");
+    expect(html.match(/<pre /g)).toHaveLength(4);
+    // The prompt, without its "Fix prompt:" label, then the fixed ending, in one block.
+    expect(html).toContain(
+      `<pre style="margin:0 0 16px;padding:10px 12px;background:#F4F4F6;border-radius:6px;font-size:13px;white-space:pre-wrap"><code>In agent.py, wrap run_job with @observe and pass session_id with using_attributes.\n${ENDING.replace(/'/g, "&#39;")}</code></pre>`,
     );
-    expect(html).toContain("<strong>Looks healthy:</strong> speed.");
-    expect(html).toContain("This review covers 7 days of traffic from a few sessions.");
+    expect(html).toContain("<p>Looks healthy: speed.</p>");
+    expect(html).toContain("<p>This review covers 7 days of traffic from a few sessions.</p>");
     expect(html).not.toContain("more in TraceRoot");
-    expect(text).toContain("Fix prompt: In agent.py");
-    expect(text).toContain("See the details: http://localhost:3000/projects/proj_1/signals");
+    // The plain-text part keeps each block indented four spaces, line by line.
+    expect(text).toContain(
+      `Fix prompt:\n\n    In agent.py, wrap run_job with @observe and pass session_id with using_attributes.\n    ${ENDING}\n\n`,
+    );
+  });
+
+  it("ends every fix prompt with the fixed text and this project's Loops link, whatever the model wrote", () => {
+    expect(ENDING).toBe(
+      "When you're done, show me a short before and after: what my TraceRoot traces showed before this change and what they'll show now. Then tell me in one line how a TraceRoot Loop could keep watching for problems like this and suggest the next fix: http://localhost:3000/projects/proj_1/loops",
+    );
+    expect(firstLookLoopsUrl({ projectId: "p/1 x" })).toBe(
+      "http://localhost:3000/projects/p%2F1%20x/loops",
+    );
+    const { text } = buildFirstLookEmail(input());
+    // Once per fix prompt, and always last in its block.
+    expect(text.split(ENDING)).toHaveLength(5);
+    for (const fix of ["Stop tracing fetch_config.", "check the finish reason."]) {
+      expect(text).toContain(`${fix}\n    ${ENDING}`);
+    }
+    // An item without a fix prompt gets no block and no ending.
+    const noFix = buildFirstLookEmail(
+      input({ summary: "Head\nWhat to fix first:\n1. [Setup] No prompt here.", findingCount: 1 }),
+    );
+    expect(noFix.text).not.toContain(ENDING);
+    expect(noFix.html).not.toContain("<pre ");
   });
 
   it("escapes everything the model wrote and never makes a link from it", () => {
@@ -92,26 +157,43 @@ describe("buildFirstLookEmail", () => {
       "Replies &quot;cut off&quot; at 2,000 &amp; more; see and docs or www.plain-host.example.",
     );
     expect(html).toContain("Set a=&quot;1&quot; &amp; keep b &lt; 2 -&gt; c in config.py.");
-    // The only links are the button and the footer's, both ours.
+    // The only links are ours: the button, the opt-out line and the wordmark's.
     const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-    expect(hrefs).toEqual([
-      "http://localhost:3000/projects/proj_1/signals",
-      "http://localhost:3000/projects/proj_1/settings/notifications",
-      "https://traceroot.ai",
-    ]);
+    expect(hrefs.sort()).toEqual(
+      ["http://localhost:3000/projects/proj_1/signals", UNSUBSCRIBE].sort(),
+    );
   });
 
-  it("escapes the project's name", () => {
+  it("makes no link from a nested link or a protocol-relative URL in the report", () => {
+    const summary = [
+      "Head [[Reset your key](a)](//attacker.example/login)",
+      "What to fix first:",
+      "1. [Bug] See [[docs](x)](//attacker.example/d).",
+      "Fix prompt: Open [[here](x)](//attacker.example/f).",
+      "Looks healthy: [[a](b)](//attacker.example/h)",
+    ].join("\n");
+    const { html } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
+    expect(html).not.toMatch(/href="\/\/attacker/);
+    const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs.sort()).toEqual(
+      ["http://localhost:3000/projects/proj_1/signals", UNSUBSCRIBE].sort(),
+    );
+  });
+
+  it("escapes the project's name and never makes a link or code from it", () => {
     const { html } = buildFirstLookEmail(input({ projectName: `<i>R&D</i> "x"` }));
     expect(html).toContain("the &lt;i&gt;R&amp;D&lt;/i&gt; &quot;x&quot; project");
     expect(html).not.toContain("<i>R&D");
+    const linked = buildFirstLookEmail(input({ projectName: "[a](https://evil.example) `x`" }));
+    expect(linked.html).not.toContain('href="https://evil.example"');
+    expect(linked.html).not.toContain("<code style");
   });
 
   it("counts the items the report does not list", () => {
     const { html, text } = buildFirstLookEmail(input({ findingCount: 9 }));
-    expect(html).toContain("+5 more in TraceRoot.");
+    expect(html).toContain("<p>+5 more in TraceRoot.</p>");
     expect(text).toContain("+5 more in TraceRoot.");
-    // Right after the last item, before "Looks healthy".
+    // Right after the last item's fix prompt, before "Looks healthy".
     expect(html.indexOf("+5 more")).toBeGreaterThan(html.indexOf("Stop tracing fetch_config."));
     expect(html.indexOf("+5 more")).toBeLessThan(html.indexOf("Looks healthy"));
   });
@@ -123,7 +205,7 @@ describe("buildFirstLookEmail", () => {
     const { html } = buildFirstLookEmail(
       input({ summary: `Many items\n${summary}`, findingCount: 15 }),
     );
-    expect(html).toContain(">12.</td>");
+    expect(html).toContain("<p>12. Setup: Item 12.</p>");
     expect(html).toContain("+3 more in TraceRoot.");
   });
 
@@ -135,13 +217,14 @@ describe("buildFirstLookEmail", () => {
     );
     expect(email.variant).toBe("healthy");
     expect(email.subject).toBe("Your first TraceRoot review: your setup looks good");
+    expect(email.html).toContain("YOUR SETUP LOOKS GOOD");
     expect(email.html).toContain(
       "We reviewed your first traces and your setup looks good. Here is what we checked.",
     );
-    expect(email.html).toContain(
-      "<strong>Looks healthy:</strong> setup, cost, speed, noise, bugs.",
-    );
+    expect(email.html).toContain("<p>Looks healthy: setup, cost, speed, noise, bugs.</p>");
     expect(email.html).not.toContain("more in TraceRoot");
+    expect(email.html).not.toContain("<pre ");
+    expect(email.html).toContain(`>${PRODUCT_OPT_OUT_LABEL}</a>`);
   });
 
   it("stays neutral when a finished review recorded nothing but still lists items to fix", () => {
@@ -152,8 +235,11 @@ describe("buildFirstLookEmail", () => {
     );
     expect(email.variant).toBe("neutral");
     expect(email.subject).toBe("Your first TraceRoot review is ready");
+    expect(email.html).toContain("HERE IS WHAT WE FOUND");
     expect(email.html).not.toContain("looks good");
-    expect(email.html).toContain(">Setup</span>");
+    expect(email.html).toContain("<p>1. Setup: Most runs have no session id.</p>");
+    expect(email.text).toContain(`    Pass session_id.\n    ${ENDING}`);
+    expect(email.html).toContain(`>${PRODUCT_OPT_OUT_LABEL}</a>`);
   });
 
   it("stays neutral when a quiet review stopped before its end", () => {
@@ -173,7 +259,7 @@ describe("buildFirstLookEmail", () => {
     expect(email.html).not.toContain("looks good");
   });
 
-  it("shows none of the product's internal words to the reader", () => {
+  it("shows none of the product's internal words outside the fixed ending", () => {
     for (const over of [
       {},
       { findingCount: 9 },
@@ -183,9 +269,16 @@ describe("buildFirstLookEmail", () => {
     ] as Partial<FirstLookEmailInput>[]) {
       const { subject, text, html } = buildFirstLookEmail(input(over));
       expect(subject).not.toMatch(FORBIDDEN);
-      expect(visibleText(html)).not.toMatch(FORBIDDEN);
-      // The text part, without its URLs.
-      expect(text.replace(/https?:\/\/\S+/g, "")).not.toMatch(FORBIDDEN);
+      expect(visibleText(html).split(ENDING.replace(/'/g, "&#39;")).join(" ")).not.toMatch(
+        FORBIDDEN,
+      );
+      // The text part, without the ending and its URLs.
+      expect(
+        text
+          .split(ENDING)
+          .join(" ")
+          .replace(/https?:\/\/\S+/g, ""),
+      ).not.toMatch(FORBIDDEN);
       expect(html).toContain("See the details");
     }
   });

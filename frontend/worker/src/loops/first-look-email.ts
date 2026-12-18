@@ -16,16 +16,42 @@
  * project with no email recipients, or a deployment with no email transport,
  * ends at "skipped".
  *
+ * It is a product email, so it honours the product-email opt-out as the
+ * follow-ups do: each recipient address that belongs to a TraceRoot user gets
+ * their own copy, with their own unsubscribe link, unless they have
+ * unsubscribed (user_onboarding.unsubscribed_at, the column the follow-ups
+ * read). An address with no user behind it has no opt-out to record, so it gets
+ * none. Where product mail is configured (cloud) it is sent as product mail, so
+ * the provider's topic also enforces an opt-out made there; elsewhere it goes
+ * through the SMTP transport. Without an unsubscribe signing secret there is no
+ * opt-out link to give, and the email is skipped.
+ *
  * Because the mark is on the run, the signal digest knows which signals this
  * email covers and leaves them out of its own email (see loadDigestInput).
  */
 import { prisma } from "@traceroot/core";
+import { displayFirstName } from "@traceroot/core/email/founder";
+import {
+  isProductMailConfigured,
+  resendConfig,
+  sendEmail as sendProductEmail,
+  signUnsubscribeToken,
+  unsubscribeHeaders,
+  unsubscribeSecrets,
+  UNSUBSCRIBE_PATH,
+} from "@traceroot/core/email";
 import type { LoopRunStatus, LoopRunTrigger } from "@traceroot/core/loops";
 import { resolveRecipients } from "../notifications/digest-recipients.js";
 import { sendEmail } from "../notifications/email.js";
 import { isPermanentEmailError } from "../notifications/email-errors.js";
 import { signalsAvailable } from "../ee/signals/config.js";
-import { buildFirstLookEmail } from "./first-look-email-render.js";
+import {
+  buildFirstLookEmail,
+  firstLookEmailCopy,
+  type FirstLookEmailInput,
+} from "./first-look-email-render.js";
+
+const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 /** The metadata entry that holds a First look run's email state. */
 export const FIRST_LOOK_EMAIL_KEY = "firstLookEmail";
@@ -87,6 +113,66 @@ async function settle(run: ClaimedRun, to: FirstLookEmailState, attempts = run.a
   return moved > 0;
 }
 
+/** A recipient address's TraceRoot user, and whether they opted out of product email. */
+interface Reader {
+  id: string;
+  email: string;
+  name: string | null;
+  unsubscribed: boolean;
+}
+
+/** The users behind the recipient addresses, matched as the unsubscribe page matches them. */
+async function readersFor(addresses: string[]): Promise<Reader[]> {
+  const users = await prisma.user.findMany({
+    where: {
+      OR: addresses.map((address) => ({
+        email: { equals: address.trim(), mode: "insensitive" as const },
+      })),
+    },
+    select: { id: true, email: true, name: true, onboarding: { select: { unsubscribedAt: true } } },
+    orderBy: { id: "asc" },
+  });
+  return users.map((user) => ({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    unsubscribed: !!user.onboarding?.unsubscribedAt,
+  }));
+}
+
+/** Send one reader's copy; false when there is no transport to send it with. */
+async function deliver(
+  runId: string,
+  reader: Reader,
+  input: FirstLookEmailInput,
+): Promise<boolean> {
+  const unsubscribeUrl = `${APP_BASE_URL}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(reader.email)}`;
+  const email = buildFirstLookEmail(input, {
+    firstName: displayFirstName(reader.name),
+    unsubscribeUrl,
+  });
+  if (isProductMailConfigured()) {
+    const { replyTo } = resendConfig();
+    const result = await sendProductEmail({
+      to: reader.email,
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      kind: "product",
+      replyTo,
+      // A retried run repeats the key, so the provider does not deliver it twice.
+      idempotencyKey: `first_look/${runId}/${reader.id}`,
+      tags: { category: "product", template: "first_look", variant: email.variant },
+      headers: unsubscribeHeaders({ url: unsubscribeUrl, mailto: replyTo ?? "" }),
+    });
+    return result.sent;
+  }
+  return sendEmail(
+    { to: [reader.email], subject: email.subject, text: email.text, html: email.html },
+    FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
+  );
+}
+
 /** A failure's code for the log: never its message, which can name a recipient. */
 function failureCode(error: unknown): string {
   if (typeof error === "object" && error !== null) {
@@ -115,7 +201,24 @@ export async function sendFirstLookEmail(runId: string): Promise<Outcome> {
       log(`run=${run.id} email skipped: no email recipients`);
       return "skipped";
     }
-    const email = buildFirstLookEmail({
+    if (unsubscribeSecrets().length === 0) {
+      // A product email must carry its opt-out link, and none can be signed.
+      await settle(run, "skipped");
+      log(`run=${run.id} email skipped: product email is not configured`);
+      return "skipped";
+    }
+    const readers = await readersFor(recipients.emailAddresses);
+    const optedOut = readers.filter((reader) => reader.unsubscribed).length;
+    const to = readers.filter((reader) => !reader.unsubscribed);
+    if (to.length === 0) {
+      await settle(run, "skipped");
+      log(
+        `run=${run.id} email skipped: no recipient takes product email ` +
+          `(${optedOut} unsubscribed, ${recipients.emailAddresses.length - readers.length} without an account)`,
+      );
+      return "skipped";
+    }
+    const input: FirstLookEmailInput = {
       projectId: run.projectId,
       projectName: recipients.projectName,
       loopId: run.loopId,
@@ -124,23 +227,38 @@ export async function sendFirstLookEmail(runId: string): Promise<Outcome> {
       summary: run.summary,
       findingCount: run.findingKeys.length,
       signalsAvailable: signalsAvailable(),
-    });
-    const delivered = await sendEmail(
-      {
-        to: recipients.emailAddresses,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-      },
-      FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
-    );
-    if (!delivered) {
-      // sendEmail returns false only when no SMTP transport is configured.
+    };
+    // Each reader's send stands alone: one address the server rejects does not
+    // hold back the rest, and once any copy has gone out the run is not sent
+    // again, so nobody gets it twice.
+    let sent = 0;
+    let noTransport = 0;
+    const failures: unknown[] = [];
+    for (const reader of to) {
+      try {
+        if (await deliver(run.id, reader, input)) sent += 1;
+        else noTransport += 1;
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (sent === 0 && failures.length > 0) {
+      // Nobody got it: the first failure decides between a retry and giving up.
+      throw failures.find((error) => !isPermanentEmailError(error)) ?? failures[0];
+    }
+    if (sent === 0) {
+      // Neither product mail nor an SMTP transport is configured.
       await settle(run, "skipped");
       log(`run=${run.id} email skipped: email is not configured`);
       return "skipped";
     }
-    log(`run=${run.id} email sent (${email.variant})`);
+    const failed = failures.length
+      ? `; ${failures.length} failed (code=${failures.map(failureCode).join(",")})`
+      : "";
+    log(
+      `run=${run.id} email sent (${firstLookEmailCopy(input).variant}) to ${sent} of ${recipients.emailAddresses.length} recipients ` +
+        `(${optedOut} unsubscribed${noTransport ? `, ${noTransport} with no transport` : ""})${failed}`,
+    );
     return "sent";
   } catch (error) {
     const attempts = run.attempts + 1;

@@ -1,8 +1,9 @@
+import { LINK_STYLE } from "@traceroot/core/email/founder";
+
 export const WELCOME_SUBJECT = "Making the most of traceroot";
 
-export function greeting(firstName: string | null): string {
-  return firstName ? `Hi ${firstName},` : "Hi,";
-}
+// Shared with the founder-signed product emails (@traceroot/core/email/founder).
+export { greeting, LINK_STYLE } from "@traceroot/core/email/founder";
 
 export interface WelcomeLinks {
   appUrl: string;
@@ -29,9 +30,6 @@ export const WELCOME_SIGNOFF = ["Best,", "The traceroot Devs"];
 export function optOutLine(url: string): string {
   return `If you don't want to hear from us again, let us know: ${url}`;
 }
-
-/** Inline link style; mail clients keep inline styles but drop stylesheets. */
-export const LINK_STYLE = 'style="color:#0B1015;text-decoration:underline"';
 
 /** Same sentence with "let us know" as the link; `url` must already be safe for an attribute. */
 export function optOutLineHtml(url: string): string {

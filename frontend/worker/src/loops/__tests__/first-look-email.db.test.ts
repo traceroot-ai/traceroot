@@ -2,7 +2,8 @@
  * First look's one-time email against a real Postgres with the migrations
  * applied: the claim's conditional jsonb write races the way two replicas
  * would, and the digest reads the mark to leave First look's signals out of
- * its email. The recipients and the SMTP send are faked. Skipped unless
+ * its email, and the opt-out is read from the users' onboarding rows. The
+ * recipients and the SMTP send are faked. Skipped unless
  * TEST_DATABASE_URL is set:
  *   TEST_DATABASE_URL=postgresql://... pnpm --filter traceroot-worker test db.test
  *
@@ -35,7 +36,14 @@ vi.mock("../../notifications/email.js", () => ({ sendEmail: mocks.sendEmail }));
 
 const url = process.env.TEST_DATABASE_URL;
 const suffix = Math.random().toString(36).slice(2, 8);
-const ids = { workspace: `w_fle_${suffix}`, project: `p_fle_${suffix}` };
+const ids = {
+  workspace: `w_fle_${suffix}`,
+  project: `p_fle_${suffix}`,
+  owner: `u_fle_${suffix}`,
+  out: `u_fle_out_${suffix}`,
+};
+const OWNER = `owner-${suffix}@example.test`;
+const OUT = `out-${suffix}@example.test`;
 
 const NOW = new Date("2000-06-15T12:00:00Z");
 const MIN = 60_000;
@@ -88,6 +96,15 @@ async function markOf(runId: string) {
 
 describe.skipIf(!url)("First look email on Postgres", () => {
   beforeAll(async () => {
+    await prisma.user.createMany({
+      data: [
+        { id: ids.owner, email: OWNER, name: "Ada" },
+        { id: ids.out, email: OUT, name: "Out" },
+      ],
+    });
+    await prisma.userOnboarding.create({
+      data: { userId: ids.out, unsubscribedAt: new Date("2000-06-01T00:00:00Z") },
+    });
     await prisma.workspace.create({ data: { id: ids.workspace, name: `fle ${suffix}` } });
     await prisma.project.create({
       data: { id: ids.project, workspaceId: ids.workspace, name: "p" },
@@ -96,14 +113,19 @@ describe.skipIf(!url)("First look email on Postgres", () => {
   afterAll(async () => {
     await prisma.signal.deleteMany({ where: { projectId: ids.project } });
     await prisma.workspace.delete({ where: { id: ids.workspace } });
+    await prisma.userOnboarding.deleteMany({ where: { userId: { in: [ids.owner, ids.out] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [ids.owner, ids.out] } } });
     await prisma.$disconnect();
   });
   beforeEach(() => {
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "db-test-secret");
+    vi.stubEnv("RESEND_API_KEY", "");
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.resolveRecipients.mockReset().mockResolvedValue({
       projectName: "p",
-      emailAddresses: ["owner@example.com"],
+      // Upper case: the address is matched to its user as the unsubscribe page matches it.
+      emailAddresses: [OWNER.toUpperCase(), OUT],
     });
     mocks.sendEmail.mockReset().mockResolvedValue(true);
   });
@@ -116,6 +138,17 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
     expect(metadata).toEqual({ agentStatus: "submitted", firstLookEmail: "sent" });
+    // Only the user who did not unsubscribe gets it.
+    expect(mocks.sendEmail.mock.calls[0][0].to).toEqual([OWNER]);
+  });
+
+  it("skips the run when every recipient unsubscribed from product email", async () => {
+    const loop = await newLoop();
+    const run = await finishedRun(loop.id);
+    mocks.resolveRecipients.mockResolvedValueOnce({ projectName: "p", emailAddresses: [OUT] });
+    expect(await sendFirstLookEmail(run.id)).toBe("skipped");
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(await markOf(run.id)).toBe("skipped");
   });
 
   it("returns a run whose send threw to pending, then skips one with no recipients", async () => {

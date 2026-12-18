@@ -6,15 +6,20 @@
  * "Fix prompt: ..." line), "Looks healthy: ...", and a closing limit sentence.
  * Every piece of it is cleaned like finding text and HTML-escaped; no link is
  * ever made from it.
+ *
+ * It is a founder-signed product email, laid out by the same renderer as the
+ * welcome email (renderFounderEmail in @traceroot/core/email/founder): the card
+ * header, "Hi <name>,", plain paragraphs, each fix prompt as a command block,
+ * one button, the sign-off, the wordmark and the product-email opt-out line.
  */
-import { EMAIL_COLORS as C, emailHeaderLines, escapeHtml, renderEmailCard } from "@traceroot/core";
+import { emailHeaderLines } from "@traceroot/core";
+import { renderFounderEmail, type FounderEmailCopy } from "@traceroot/core/email/founder";
 import type { LoopRunStatus } from "@traceroot/core/loops";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 /** The report is asked to stay under 3,000 characters; bound what an email shows. */
 const SUMMARY_CAP = 6_000;
-const MONO = "'Geist Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
 
 /** Which email the run gets: its items, an all-clear, or a plain "here is the review". */
 export type FirstLookEmailVariant = "findings" | "healthy" | "neutral";
@@ -32,6 +37,14 @@ export interface FirstLookEmailInput {
   findingCount: number;
   /** Whether the project's Signals page has something to show; else the button opens the run's page. */
   signalsAvailable: boolean;
+}
+
+/** The one reader this copy of the email goes to. */
+export interface FirstLookReader {
+  /** For "Hi <name>,"; null greets with "Hi,". */
+  firstName: string | null;
+  /** The product-email unsubscribe link for this reader's address. */
+  unsubscribeUrl: string;
 }
 
 export function firstLookEmailVariant(
@@ -170,65 +183,6 @@ export function parseReport(summary: string): ReportBlock[] {
   return blocks;
 }
 
-const lines = (parts: readonly string[]) => parts.map(escapeHtml).join("<br/>");
-
-function itemHtml(item: ReportItem): string {
-  const area = item.area
-    ? `<span style="display: inline-block; padding: 0 6px; margin-right: 6px; border: 1px solid ${C.border}; border-radius: 4px; color: ${C.muted}; font-size: 12px; font-weight: 600; letter-spacing: 0.2px;">${escapeHtml(item.area)}</span>`
-    : "";
-  const fix =
-    item.fix.length === 0
-      ? ""
-      : `
-            <p style="margin: 10px 0 4px 0; color: ${C.muted}; font-size: 12px; font-weight: 600;">Fix prompt (paste it into your coding assistant)</p>
-            <table cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: ${C.surface}; border-left: 3px solid ${C.accent};">
-              <tr><td class="mono" style="padding: 10px 12px; font-family: ${MONO}; font-size: 13px; line-height: 1.55; color: ${C.ink};">${lines(item.fix)}</td></tr>
-            </table>`;
-  return `
-      <tr>
-        <td style="padding: 0 40px 20px 40px;">
-          <table cellpadding="0" cellspacing="0" border="0" width="100%">
-            <tr>
-              <td valign="top" width="28" style="width: 28px; padding: 0; color: ${C.ink}; font-size: 15px; font-weight: 600; line-height: 1.6;">${escapeHtml(item.number)}.</td>
-              <td valign="top" style="padding: 0;">
-            <p style="margin: 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;">${area}${lines(item.lines)}</p>${fix}
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>`;
-}
-
-function blockHtml(block: ReportBlock): string {
-  const row = (inner: string, bottom = 16) =>
-    `
-      <tr>
-        <td style="padding: 0 40px ${bottom}px 40px;">${inner}</td>
-      </tr>`;
-  switch (block.kind) {
-    case "headline":
-      return row(
-        `<p style="margin: 0; color: ${C.ink}; font-size: 15px; font-weight: 600; line-height: 1.6;">${escapeHtml(block.text)}</p>`,
-        20,
-      );
-    case "heading":
-      return row(
-        `<p style="margin: 4px 0 0 0; color: ${C.ink}; font-size: 13px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase;">${escapeHtml(block.text)}</p>`,
-        12,
-      );
-    case "item":
-      return itemHtml(block.item);
-    case "labelled":
-      return row(
-        `<p style="margin: 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;"><strong>${escapeHtml(block.label)}:</strong> ${escapeHtml(block.text)}</p>`,
-      );
-    case "paragraph":
-      return row(
-        `<p style="margin: 0; color: ${C.muted}; font-size: 14px; line-height: 1.6;">${lines(block.lines)}</p>`,
-      );
-  }
-}
-
 /** Where "See the details" leads: the project's Signals page, or the run's page when signals are off. */
 export function firstLookDetailsUrl(
   input: Pick<FirstLookEmailInput, "projectId" | "loopId" | "signalsAvailable">,
@@ -239,40 +193,60 @@ export function firstLookDetailsUrl(
     : `${project}/loops/${encodeURIComponent(input.loopId)}`;
 }
 
+/** The project's Loops page, where a Loop can keep watching for the same problems. */
+export function firstLookLoopsUrl(input: Pick<FirstLookEmailInput, "projectId">): string {
+  return `${APP_BASE_URL}/projects/${encodeURIComponent(input.projectId)}/loops`;
+}
+
+/**
+ * The fixed ending of every fix prompt, added here and not by the model, so it
+ * is the same in every email and the link is always ours. Loops are on every
+ * plan (Free has a monthly run cap), so it names no plan.
+ */
+export function fixPromptEnding(loopsUrl: string): string {
+  return (
+    "When you're done, show me a short before and after: what my TraceRoot traces showed " +
+    "before this change and what they'll show now. Then tell me in one line how a TraceRoot " +
+    `Loop could keep watching for problems like this and suggest the next fix: ${loopsUrl}`
+  );
+}
+
+/**
+ * Text the founder format must show as written: it reads `[label](url)` as a
+ * link and backticks as code, so the project's name and everything taken from
+ * the report stay plain, whatever plainReportText left (a nested link leaves
+ * an outer one behind).
+ */
+const literal = (text: string) => text.replace(/\]\(/g, "] (").replace(/`/g, "'");
+
+/** A command block of the founder email format: every line indented four spaces. */
+const commandBlock = (lines: readonly string[]) => lines.map((line) => `    ${line}`).join("\n");
+
 const COPY: Record<
   FirstLookEmailVariant,
-  {
-    subject: (n: number) => string;
-    title: (n: number) => string;
-    intro: (project: string) => string;
-  }
+  { subject: (n: number) => string; intro: (project: string) => string }
 > = {
   findings: {
     subject: (n) =>
       `Your first TraceRoot review: ${n} ${n === 1 ? "way" : "ways"} to improve your agent`,
-    title: (n) => `${n} ${n === 1 ? "way" : "ways"} to improve your agent`,
     intro: (project) =>
       `We looked at the first traces your app sent to the ${project} project. Here is what to fix first; each fix comes with a prompt you can paste into your coding assistant.`,
   },
   healthy: {
     subject: () => "Your first TraceRoot review: your setup looks good",
-    title: () => "Your setup looks good",
     intro: () =>
       "We reviewed your first traces and your setup looks good. Here is what we checked.",
   },
   neutral: {
     subject: () => "Your first TraceRoot review is ready",
-    title: () => "Your first review is ready",
     intro: (project) =>
       `We reviewed the first traces your app sent to the ${project} project. Here is what we found.`,
   },
 };
 
-/** Subject, text and HTML of a First look run's email. */
-export function buildFirstLookEmail(input: FirstLookEmailInput): {
-  subject: string;
-  text: string;
-  html: string;
+/** The run's email as founder email copy, before it is addressed to anyone. */
+export function firstLookEmailCopy(input: FirstLookEmailInput): {
+  copy: FounderEmailCopy;
   variant: FirstLookEmailVariant;
 } {
   let summary = plainReportText(input.summary);
@@ -281,49 +255,62 @@ export function buildFirstLookEmail(input: FirstLookEmailInput): {
   const listed = blocks.filter((b) => b.kind === "item").length;
   const variant = firstLookEmailVariant(input, listed);
   const n = input.findingCount;
-  const copy = COPY[variant];
   const more = variant === "findings" && n > listed ? `+${n - listed} more in TraceRoot.` : null;
-  const detailsUrl = firstLookDetailsUrl(input);
-  const intro = copy.intro(input.projectName);
-  const footerSentence = `You are receiving this one-time review because email notifications are on for the ${input.projectName} project on TraceRoot.`;
-  const manageUrl = `${APP_BASE_URL}/projects/${encodeURIComponent(input.projectId)}/settings/notifications`;
+  const ending = fixPromptEnding(firstLookLoopsUrl(input));
 
-  // "+K more" goes right after the last numbered item, or after the report.
+  const report: string[] = [];
   const lastItem = blocks.map((b) => b.kind).lastIndexOf("item");
-  const moreHtml = more
-    ? `
-      <tr>
-        <td style="padding: 0 40px 16px 68px;">
-          <p style="margin: 0; color: ${C.muted}; font-size: 14px;">${escapeHtml(more)}</p>
-        </td>
-      </tr>`
-    : "";
-  const body = blocks.map(blockHtml);
-  body.splice(lastItem === -1 ? body.length : lastItem + 1, 0, moreHtml);
+  let afterLastItem: number | null = null;
+  for (const [index, block] of blocks.entries()) {
+    switch (block.kind) {
+      case "headline":
+        report.push(block.text);
+        break;
+      case "heading":
+        report.push(`${block.text}:`);
+        break;
+      case "item": {
+        const { item } = block;
+        const area = item.area ? `${item.area}: ` : "";
+        report.push(`${item.number}. ${area}${item.lines.join(" ")}`.trimEnd());
+        if (item.fix.length > 0) {
+          report.push("Fix prompt:");
+          report.push(commandBlock([...item.fix, ending]));
+        }
+        if (index === lastItem) afterLastItem = report.length;
+        break;
+      }
+      case "labelled":
+        report.push(`${block.label}: ${block.text}`);
+        break;
+      case "paragraph":
+        report.push(block.lines.join(" "));
+        break;
+    }
+  }
+  // "+K more" goes right after the last numbered item, or after the report.
+  if (more) report.splice(afterLastItem ?? report.length, 0, more);
 
-  const text = [
-    intro,
-    "",
-    summary,
-    ...(more ? ["", more] : []),
-    "",
-    `See the details: ${detailsUrl}`,
-  ];
-  text.push("", footerSentence, `Manage notifications: ${manageUrl}`);
+  return {
+    variant,
+    copy: {
+      subject: COPY[variant].subject(n),
+      paragraphs: [COPY[variant].intro(literal(input.projectName)), ...report.map(literal)],
+      button: { label: "See the details", url: firstLookDetailsUrl(input) },
+    },
+  };
+}
 
-  const html = renderEmailCard({
-    header: emailHeaderLines.firstLook(variant, n),
-    title: escapeHtml(copy.title(n)),
-    bodyHtml: `
-      <tr>
-        <td style="padding: 0 40px 20px 40px;">
-          <p style="margin: 0; color: ${C.ink}; font-size: 15px; line-height: 1.6;">${escapeHtml(intro)}</p>
-        </td>
-      </tr>${body.join("")}
-      <tr><td style="padding: 0 0 12px 0;"></td></tr>`,
-    buttonLabel: "See the details",
-    buttonUrl: escapeHtml(detailsUrl),
-    footerText: `${escapeHtml(footerSentence)} <a href="${escapeHtml(manageUrl)}" style="color: ${C.muted}; text-decoration: underline;">Manage notifications</a>`,
+/** Subject, text and HTML of a First look run's email, addressed to one reader. */
+export function buildFirstLookEmail(
+  input: FirstLookEmailInput,
+  reader: FirstLookReader,
+): { subject: string; text: string; html: string; variant: FirstLookEmailVariant } {
+  const { copy, variant } = firstLookEmailCopy(input);
+  const email = renderFounderEmail(copy, {
+    firstName: reader.firstName,
+    unsubscribeUrl: reader.unsubscribeUrl,
+    header: emailHeaderLines.firstLook(variant, input.findingCount),
   });
-  return { subject: copy.subject(n), text: text.join("\n"), html, variant };
+  return { ...email, variant };
 }
