@@ -26,7 +26,7 @@ Create a key in your project's settings in [traceroot Cloud](https://app.tracero
 
 A key belongs to one project, so requests made with it need no `project_id`. If you send one anyway, it must match the key's project, or the request fails with `400`.
 
-When you create a key, choose its access. **Ingest**, the default, sends telemetry, writes labels, datasets and evaluation runs, and reads. **Read only** reads project data, including `POST /sql` and `POST /widgets/query`, but can't send telemetry or change anything: a write fails with `403`. Use a read-only key for exports, BI tools, scripts, CI, and any integration that only needs to read. The key list in your project's settings shows each key's access. Older keys, and keys created with a signed-in user's credential, can show **Admin**, which can also manage the project's keys.
+When you create a key, choose its access. **Ingest**, the default, sends telemetry, writes labels, datasets and evaluation runs, and reads. **Read only** reads project data, including `POST /sql` and `POST /widgets/query`, but can't send telemetry or change anything: a write fails with `403`. Use a read-only key for exports, BI tools, scripts, CI, and any integration that only needs to read. The key list in your project's settings shows each key's access. Older keys, and keys created with a signed-in user's credential, can show **Admin**, which can also delete traces and manage the project's keys.
 
 ### Session token and CLI access token
 
@@ -52,8 +52,8 @@ The response holds `accessToken`, valid for 10 minutes. Mint a new one when it e
 | Routes | API key | Session token or CLI access token |
 | --- | --- | --- |
 | Reads: traces, sessions, detectors and findings, dashboards, widgets (including `POST /widgets/query`), alerts, SQL (including `POST /sql`), datasets, evaluations and evaluation runs | Yes | Yes, with `project_id` |
-| Trace ingest (`POST /traces`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes | No |
-| Dataset authoring (`POST /datasets`, `PATCH /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`), used by the SDKs and not listed in this reference | Yes | No |
+| Trace ingest (`POST /traces`) and evaluation-run writes (`POST /evaluation-runs`, `.../results`, `.../complete`) | Yes (Ingest or Admin) | No |
+| Dataset authoring (`POST /datasets`, `PATCH /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`), used by the SDKs and not listed in this reference | Yes (Ingest or Admin) | No |
 | `GET /whoami` | Yes | No |
 | Account reads: `GET /projects`, `GET /workspaces` | No (`403`) | Yes |
 | Creating, editing and deleting projects, workspaces, alerts, dashboards, detectors and widgets, and pausing or resuming alerts | No (`403`) | Yes |
@@ -85,7 +85,7 @@ The SDKs send traces and evaluation results with a project API key. These routes
 | --- | --- |
 | `400` | `project_id` is missing on a read with a user credential, or does not match the API key's project. |
 | `401` | The `Authorization` header is missing or malformed, the credential is invalid, expired or revoked, or a user credential was sent to a route that accepts only a project API key. |
-| `403` | An API key was sent to a route that needs a user login, or you have no access to the project. |
+| `403` | An API key was sent to a route that needs a user login, the API key's scope is insufficient for the request (for example, a read-only key attempting a write), or you have no access to the project. |
 | `429` | The request went over a [rate limit](#rate-limits). Wait for the number of seconds in the `Retry-After` header, then retry. |
 | `503` | traceroot could not verify the credential. Retry the request. |
 

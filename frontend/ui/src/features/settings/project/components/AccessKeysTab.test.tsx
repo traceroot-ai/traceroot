@@ -17,17 +17,45 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it("shows the restriction instead of an empty key list", async () => {
-  vi.mocked(getAccessKeys).mockRejectedValue(
-    new ImpersonationError("API keys cannot be viewed while impersonating."),
-  );
+const keyRow = (id: string, scope: "read" | "ingest" | "admin" | undefined, keyHint: string) =>
+  ({
+    id,
+    name: id,
+    scope,
+    key_hint: keyHint,
+    create_time: "2026-01-01T00:00:00Z",
+    last_use_time: null,
+    expire_time: null,
+  }) as Awaited<ReturnType<typeof getAccessKeys>>["access_keys"][number];
+
+function renderTab() {
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        })
+      }
     >
       <AccessKeysTab projectId="p" />
     </QueryClientProvider>,
   );
+}
+
+function envBlock() {
+  return screen.getByText(/^TRACEROOT_API_KEY=/).textContent;
+}
+
+function openCreateDialog() {
+  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
+  return within(screen.getByRole("dialog"));
+}
+
+it("shows the restriction instead of an empty key list", async () => {
+  vi.mocked(getAccessKeys).mockRejectedValue(
+    new ImpersonationError("API keys cannot be viewed while impersonating."),
+  );
+  renderTab();
   expect((await screen.findByRole("alert")).textContent).toContain("while impersonating");
   expect(screen.queryByText(/No API keys yet/)).toBeNull();
   expect(screen.queryByText("Create new API key")).toBeNull();
@@ -35,11 +63,7 @@ it("shows the restriction instead of an empty key list", async () => {
 
 it("keeps the ordinary empty-state copy", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AccessKeysTab projectId="p" />
-    </QueryClientProvider>,
-  );
+  renderTab();
   expect(
     await screen.findByText("No API keys yet. Create one to start using the SDK."),
   ).toBeTruthy();
@@ -50,21 +74,9 @@ it.each([
   [null, "Delete API key tr-1234...9012"],
 ])("names the delete action for API key %s", async (name, expectedLabel) => {
   vi.mocked(getAccessKeys).mockResolvedValue({
-    access_keys: [
-      {
-        id: "key-1",
-        name,
-        key_hint: "tr-123456789012",
-        create_time: "2026-01-01T00:00:00Z",
-        last_use_time: null,
-      },
-    ],
-  } as Awaited<ReturnType<typeof getAccessKeys>>);
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AccessKeysTab projectId="p" />
-    </QueryClientProvider>,
-  );
+    access_keys: [{ ...keyRow("key-1", "ingest", "tr-123456789012"), name }],
+  });
+  renderTab();
   const button = await screen.findByRole("button", { name: expectedLabel });
   expect(button.title).toBe(expectedLabel);
   fireEvent.click(button);
@@ -76,33 +88,15 @@ it.each(["create", "update", "delete"] as const)(
   "shows a %s denial and clears it when reopening",
   async (action) => {
     vi.mocked(getAccessKeys).mockResolvedValue({
-      access_keys: [
-        {
-          id: "key-1",
-          name: "Test key",
-          key_hint: "tr-1234",
-          create_time: new Date().toISOString(),
-          last_use_time: null,
-        },
-      ],
-    } as Awaited<ReturnType<typeof getAccessKeys>>);
+      access_keys: [{ ...keyRow("key-1", "ingest", "tr-1234"), name: "Test key" }],
+    });
     const api = { create: createAccessKey, update: updateAccessKey, delete: deleteAccessKey }[
       action
     ];
     vi.mocked(api).mockRejectedValue(
       new ImpersonationError("API keys cannot be managed while impersonating."),
     );
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-          })
-        }
-      >
-        <AccessKeysTab projectId="p" />
-      </QueryClientProvider>,
-    );
+    renderTab();
     await screen.findByText("Test key");
     const open = () => {
       if (action === "create") fireEvent.click(screen.getByText("Create new API key"));
@@ -125,60 +119,18 @@ it.each(["create", "update", "delete"] as const)(
   },
 );
 
-it("associates the API key name field with its visible label", () => {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AccessKeysTab projectId="p" />
-    </QueryClientProvider>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  expect(within(screen.getByRole("dialog")).getByLabelText("Name (optional)")).toBeTruthy();
-});
-
-function renderTab() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AccessKeysTab projectId="p" />
-    </QueryClientProvider>,
-  );
-}
-
-it("offers ingest and read-only access, with ingest chosen by default", () => {
-  renderTab();
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  const dialog = within(screen.getByRole("dialog"));
-  const group = within(dialog.getByRole("group", { name: "Access" }));
-  const ingest = group.getByRole("radio", { name: /^Ingest/ }) as HTMLInputElement;
-  const read = group.getByRole("radio", { name: /^Read only/ }) as HTMLInputElement;
-  expect(ingest.checked).toBe(true);
-  expect(read.checked).toBe(false);
-  expect(
-    dialog.getByText("Send telemetry, write labels, datasets and evaluation runs, and read"),
-  ).toBeTruthy();
-  expect(
-    dialog.getByText("Can read project data but not send telemetry or change anything"),
-  ).toBeTruthy();
-});
-
 it.each([
   ["the default", null, "ingest"],
   ["Read only", /^Read only/, "read"],
-] as const)("sends the chosen scope when creating with %s", async (_label, choice, scope) => {
+] as const)("creates a key with %s scope", async (_label, choice, scope) => {
+  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
   vi.mocked(createAccessKey).mockResolvedValue({
-    data: {
-      id: "key-new",
-      key: "tr-new",
-      key_hint: "tr-new",
-      name: "Exports",
-      scope,
-      expire_time: null,
-      last_use_time: null,
-      create_time: "2026-12-15T00:00:00Z",
-    },
+    data: { ...keyRow("key-new", scope, "tr-new"), name: "Exports", key: "tr-new-secret" },
   });
   renderTab();
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  const dialog = within(screen.getByRole("dialog"));
+  const dialog = openCreateDialog();
+  const ingestRadio = dialog.getByRole("radio", { name: /^Ingest/ }) as HTMLInputElement;
+  expect(ingestRadio.checked).toBe(true);
   fireEvent.change(dialog.getByLabelText("Name (optional)"), { target: { value: "Exports" } });
   if (choice) fireEvent.click(dialog.getByRole("radio", { name: choice }));
   fireEvent.click(dialog.getByRole("button", { name: "Create" }));
@@ -188,25 +140,22 @@ it.each([
 
 it("resets the access choice to ingest when the dialog is reopened", () => {
   renderTab();
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("radio", { name: /^Read only/ }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  const ingest = within(screen.getByRole("dialog")).getByRole("radio", {
-    name: /^Ingest/,
-  }) as HTMLInputElement;
-  expect(ingest.checked).toBe(true);
+  const dialog = openCreateDialog();
+  fireEvent.click(dialog.getByRole("radio", { name: /^Read only/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  const reopened = openCreateDialog();
+  expect((reopened.getByRole("radio", { name: /^Ingest/ }) as HTMLInputElement).checked).toBe(true);
 });
 
-it("shows each key's access level as a badge", async () => {
-  const base = { key_hint: "tr-1234", create_time: "2026-01-01T00:00:00Z", last_use_time: null };
+it("renders each key's scope badge and falls back to Ingest when scope is omitted", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({
     access_keys: [
-      { ...base, id: "k1", name: "Exports", scope: "read" },
-      { ...base, id: "k2", name: "Production", scope: "ingest" },
-      { ...base, id: "k3", name: "Legacy", scope: "admin" },
+      keyRow("Exports", "read", "tr-1234"),
+      keyRow("Production", "ingest", "tr-1234"),
+      keyRow("Legacy", "admin", "tr-1234"),
+      keyRow("OldServer", undefined, "tr-1234"),
     ],
-  } as Awaited<ReturnType<typeof getAccessKeys>>);
+  });
   renderTab();
   await screen.findByText("Exports");
   expect(screen.getByRole("columnheader", { name: "Access" })).toBeTruthy();
@@ -215,75 +164,27 @@ it("shows each key's access level as a badge", async () => {
     "Read only",
     "Ingest",
     "Admin",
+    "Ingest",
   ]);
 });
 
-const keyRow = (id: string, scope: "read" | "ingest" | "admin", keyHint: string) => ({
-  id,
-  name: id,
-  scope,
-  key_hint: keyHint,
-  create_time: "2026-01-01T00:00:00Z",
-  last_use_time: null,
-  expire_time: null,
-});
-
-function envBlock() {
-  return screen.getByText(/^TRACEROOT_API_KEY=/).textContent;
-}
-
-async function createKey(scope: "read" | "ingest") {
-  fireEvent.click(screen.getByRole("button", { name: "Create new API key" }));
-  const dialog = within(screen.getByRole("dialog"));
-  if (scope === "read") fireEvent.click(dialog.getByRole("radio", { name: /^Read only/ }));
-  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
-}
-
-function renderWithoutRetries() {
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-        })
-      }
-    >
-      <AccessKeysTab projectId="p" />
-    </QueryClientProvider>,
-  );
-}
-
-it("puts the newest key that can send telemetry in .env, never a read-only one", async () => {
+it("never puts a read-only key in .env, from the list or on creation", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({
     access_keys: [
       keyRow("newest-read", "read", "tr-rrrr0000rrrr"),
       keyRow("older-ingest", "ingest", "tr-iiii1111iiii"),
     ],
   });
-  renderTab();
-  await screen.findByText("newest-read");
-  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
-});
-
-it("falls back to the placeholder when every key is read-only", async () => {
-  vi.mocked(getAccessKeys).mockResolvedValue({
-    access_keys: [keyRow("only-read", "read", "tr-rrrr0000rrrr")],
-  });
-  renderTab();
-  await screen.findByText("only-read");
-  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-..."');
-});
-
-it("shows a fresh read-only key outside the .env block, labelled read-only", async () => {
-  vi.mocked(getAccessKeys).mockResolvedValue({
-    access_keys: [keyRow("older-ingest", "ingest", "tr-iiii1111iiii")],
-  });
   vi.mocked(createAccessKey).mockResolvedValue({
     data: { ...keyRow("fresh", "read", "tr-fres"), key: "tr-fresh-read-secret" },
   });
-  renderWithoutRetries();
-  await screen.findByText("older-ingest");
-  await createKey("read");
+  renderTab();
+  await screen.findByText("newest-read");
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
+
+  const dialog = openCreateDialog();
+  fireEvent.click(dialog.getByRole("radio", { name: /^Read only/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
 
   expect(await screen.findByText("tr-fresh-read-secret")).toBeTruthy();
   expect(
@@ -292,14 +193,24 @@ it("shows a fresh read-only key outside the .env block, labelled read-only", asy
   expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-iiii...iiii"');
 });
 
+it("falls back to the placeholder in .env when every key is read-only", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({
+    access_keys: [keyRow("only-read", "read", "tr-rrrr0000rrrr")],
+  });
+  renderTab();
+  await screen.findByText("only-read");
+  expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-..."');
+});
+
 it("puts a fresh ingest key in .env without the read-only note", async () => {
   vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
   vi.mocked(createAccessKey).mockResolvedValue({
     data: { ...keyRow("fresh", "ingest", "tr-fres"), key: "tr-fresh-ingest-secret" },
   });
-  renderWithoutRetries();
+  renderTab();
   await screen.findByText(/No API keys yet/);
-  await createKey("ingest");
+  const dialog = openCreateDialog();
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
 
   expect(await screen.findByText("tr-fresh-ingest-secret")).toBeTruthy();
   expect(envBlock()).toBe('TRACEROOT_API_KEY="tr-fresh-ingest-secret"');
@@ -307,47 +218,35 @@ it("puts a fresh ingest key in .env without the read-only note", async () => {
 });
 
 it.each([
-  ["reports ingest", "ingest"],
-  ["reports no scope", undefined],
-])(
-  "revokes and hides the key when a read-only request comes back wider (server %s)",
-  async (_label, returnedScope) => {
-    vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
-    vi.mocked(createAccessKey).mockResolvedValue({
-      data: {
-        ...keyRow("wider", "ingest", "tr-wide"),
-        scope: returnedScope as "ingest",
-        key: "tr-wider-secret",
-      },
-    });
-    vi.mocked(deleteAccessKey).mockResolvedValue(undefined);
-    renderWithoutRetries();
-    await screen.findByText(/No API keys yet/);
-    await createKey("read");
-
-    const alert = await within(screen.getByRole("dialog")).findByRole("alert");
-    expect(alert.textContent).toBe(
-      "The server couldn't create a read-only key. Try again in a few minutes.",
-    );
-    expect(deleteAccessKey).toHaveBeenCalledWith("p", "wider");
-    expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
-    expect(screen.queryByText(/New API key created/)).toBeNull();
-  },
-);
-
-it("gives the same error when the wider key could not be revoked, still without showing it", async () => {
+  ["400", "Invalid scope"],
+  ["403", "Requires MEMBER role or higher"],
+  ["500", "Internal server error"],
+])("surfaces %s server errors in the dialog without showing a key", async (_status, message) => {
   vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
-  vi.mocked(createAccessKey).mockResolvedValue({
-    data: { ...keyRow("wider", "ingest", "tr-wide"), key: "tr-wider-secret" },
-  });
-  vi.mocked(deleteAccessKey).mockRejectedValue(new Error("network"));
-  renderWithoutRetries();
+  vi.mocked(createAccessKey).mockRejectedValue(new Error(message));
+  renderTab();
   await screen.findByText(/No API keys yet/);
-  await createKey("read");
 
-  const alert = await within(screen.getByRole("dialog")).findByRole("alert");
-  expect(alert.textContent).toBe(
-    "The server couldn't create a read-only key. Try again in a few minutes.",
-  );
-  expect(screen.queryByText(/tr-wider-secret/)).toBeNull();
+  const dialog = openCreateDialog();
+  fireEvent.click(dialog.getByRole("radio", { name: /^Read only/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
+
+  expect((await dialog.findByRole("alert")).textContent).toBe(message);
+  expect(screen.queryByText(/New API key created/)).toBeNull();
+  expect(deleteAccessKey).not.toHaveBeenCalled();
+});
+
+it("ignores Enter while a key creation is already pending", async () => {
+  vi.mocked(getAccessKeys).mockResolvedValue({ access_keys: [] });
+  vi.mocked(createAccessKey).mockImplementation(() => new Promise(() => {}));
+  renderTab();
+  await screen.findByText(/No API keys yet/);
+
+  const dialog = openCreateDialog();
+  const input = dialog.getByLabelText("Name (optional)");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByRole("button", { name: "Creating..." });
+  fireEvent.keyDown(input, { key: "Enter" });
+
+  expect(createAccessKey).toHaveBeenCalledTimes(1);
 });

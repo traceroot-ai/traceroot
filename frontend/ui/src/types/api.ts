@@ -4,7 +4,7 @@
 
 import type { Role, SpanKind, SpanStatus } from "@traceroot/core";
 import type { FilterValue } from "@/features/filters/registry";
-import type { ApiKeyScope } from "@/lib/api-key-scope";
+import type { ApiKeyScope, MINTABLE_API_KEY_SCOPES } from "@/lib/api-key-scope";
 
 export type { Role };
 
@@ -93,8 +93,7 @@ export interface Invite {
 }
 
 // Access key types
-/** The scopes the dashboard can mint. `admin` keys come only from a user's own credential. */
-export type MintableAccessKeyScope = Exclude<ApiKeyScope, "admin">;
+export type MintableAccessKeyScope = (typeof MINTABLE_API_KEY_SCOPES)[number];
 
 export interface AccessKey {
   id: string;

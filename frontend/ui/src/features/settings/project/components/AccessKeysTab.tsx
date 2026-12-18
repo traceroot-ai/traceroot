@@ -27,13 +27,12 @@ import {
   type AccessKey,
 } from "@/lib/api";
 import type { MintableAccessKeyScope } from "@/types/api";
-import type { ApiKeyScope } from "@/lib/api-key-scope";
+import { parseScope, scopeCovers, type ApiKeyScope } from "@/lib/api-key-scope";
 
 interface AccessKeysTabProps {
   projectId: string;
 }
 
-/** The access levels the create dialog offers, default first. */
 const ACCESS_LEVEL_OPTIONS: {
   value: MintableAccessKeyScope;
   label: string;
@@ -56,14 +55,6 @@ const SCOPE_BADGE_LABEL: Record<ApiKeyScope, string> = {
   ingest: "Ingest",
   admin: "Admin",
 };
-
-/** An older server ignored `scope` and minted a wider key; it is deleted unseen. */
-class ReadOnlyKeyNotCreatedError extends Error {}
-
-/** Whether a key can send telemetry, i.e. belongs in the SDK's `.env`. */
-function canIngest(scope: ApiKeyScope): boolean {
-  return scope !== "read";
-}
 
 function formatKeyHint(keyHint: string): string {
   if (keyHint.startsWith("tr-")) {
@@ -98,26 +89,14 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const createMutation = useMutation({
-    mutationFn: async ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) => {
-      const response = await createAccessKey(projectId, name || undefined, scope);
-      // Only a read request needs checking: an older server that ignores
-      // `scope` mints `ingest`, which is what an ingest request asked for.
-      if (scope === "read" && response.data.scope !== "read") {
-        await deleteAccessKey(projectId, response.data.id).catch(() => {});
-        throw new ReadOnlyKeyNotCreatedError(
-          "The server couldn't create a read-only key. Try again in a few minutes.",
-        );
-      }
-      return response;
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
-    },
+    mutationFn: ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) =>
+      createAccessKey(projectId, name || undefined, scope),
     onSuccess: (response) => {
+      queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
       setNewKeyData({
         key: response.data.key,
         keyHint: response.data.key_hint,
-        scope: response.data.scope,
+        scope: parseScope(response.data.scope),
       });
       setNewKeyName("");
       setNewKeyScope("ingest");
@@ -159,12 +138,10 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const accessKeys = data?.access_keys || [];
 
-  // The `.env` block configures the SDK, which sends telemetry, so it only ever
-  // shows a key that can: a fresh ingest key, else the newest one in the list.
-  // The list is newest first. A read-only key is never offered here.
-  const newestIngestKey = accessKeys.find((k) => canIngest(k.scope));
+  // `.env` configures the SDK, so only show a key that can ingest (never read-only).
+  const newestIngestKey = accessKeys.find((k) => scopeCovers(parseScope(k.scope), "ingest"));
   const envBlockContent =
-    newKeyData && canIngest(newKeyData.scope)
+    newKeyData && scopeCovers(parseScope(newKeyData.scope), "ingest")
       ? `TRACEROOT_API_KEY="${newKeyData.key}"`
       : newestIngestKey
         ? `TRACEROOT_API_KEY="${formatKeyHint(newestIngestKey.key_hint)}"`
@@ -216,7 +193,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
             <p className="mb-2 text-xs font-medium text-success">
               New API key created! Copy it now - you won&apos;t see it again.
             </p>
-            {!canIngest(newKeyData.scope) && (
+            {!scopeCovers(parseScope(newKeyData.scope), "ingest") && (
               <p className="mb-2 text-xs text-muted-foreground">
                 Read-only key: use it for reading project data; it can&apos;t send telemetry.
               </p>
@@ -238,9 +215,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Create API Key</DialogTitle>
-            <DialogDescription>
-              Create a new API key to authenticate with the traceroot SDK.
-            </DialogDescription>
+            <DialogDescription>Create a new API key for this project.</DialogDescription>
           </DialogHeader>
           <div>
             <label htmlFor={`${formId}-key-name`} className="mb-2 block text-sm font-medium">
@@ -251,7 +226,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               id={`${formId}-key-name`}
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              onKeyDown={(e) => e.key === "Enter" && !createMutation.isPending && handleCreate()}
             />
           </div>
           <fieldset className="min-w-0">
@@ -280,8 +255,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               ))}
             </div>
           </fieldset>
-          {(createMutation.error instanceof ImpersonationError ||
-            createMutation.error instanceof ReadOnlyKeyNotCreatedError) && (
+          {createMutation.error && (
             <p role="alert" className="text-sm text-destructive">
               {createMutation.error.message}
             </p>
@@ -432,7 +406,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                     </code>
                   </td>
                   <td className="px-3 py-2">
-                    <Badge>{SCOPE_BADGE_LABEL[key.scope]}</Badge>
+                    <Badge>{SCOPE_BADGE_LABEL[parseScope(key.scope)]}</Badge>
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {formatRelativeTime(key.create_time)}
