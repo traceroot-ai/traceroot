@@ -910,3 +910,27 @@ class PublicSignalListResponse(BaseModel):
 
     data: list[SignalSummary]
     meta: PaginationMeta
+
+
+# ── labels ──────────────────────────────────────────────────────────────
+
+
+class PublicLabel(BaseModel):
+    """One label assignment. ``span_id`` is null for a trace label."""
+
+    id: str
+    trace_id: str
+    span_id: str | None
+    value: str
+    source: Literal["human", "sdk"] = Field(
+        description="`human` for a label a project member applied in TraceRoot, `sdk` for "
+        "one sent with a project API key."
+    )
+    create_time: datetime
+
+
+class PublicLabelListResponse(BaseModel):
+    """A keyset page of label assignments ordered by ``(create_time, id)``."""
+
+    data: list[PublicLabel]
+    next_cursor: str | None
