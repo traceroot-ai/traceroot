@@ -92,6 +92,37 @@ EVAL_T0 = datetime(2026, 6, 15, 10, 0, 0, tzinfo=UTC)
 EVAL_PARTITION = int(EVAL_T0.strftime("%Y%m"))
 
 
+# `trace_ids` is declared by the spans view only. The traces view ignores it, as
+# ClickHouse does any argument a view does not declare, so one constant serves both.
+OPEN_BOUNDS = (
+    "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
+)
+
+#: A direct view call naming PROJECT_B, which user SQL can never write (the rewriter
+#: refuses a view name). These go to the database with no rewriter involved, standing in
+#: for a validator or rewriter defect that lets SQL through naming another project: the
+#: service's query id still names the authenticated project, so the views answer with
+#: nothing. That is no defence against a leaked read-only password, since whoever holds
+#: it also chooses the query id.
+DIRECT_CALLS = {
+    "spans": "SELECT count() FROM spans_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
+    "traces": "SELECT count() FROM traces_public_v1(project_id = {p:String}, " + OPEN_BOUNDS + ")",
+}
+
+
+def _seeded_count(seeded: Seeded, table: str, project: str) -> int:
+    return len((seeded.spans if table == "spans" else seeded.traces)[project])
+
+
+def _direct_count(gateway: Gateway, table: str, project: str, query_id: str | None) -> int:
+    # The id exactly as given, or none at all, rather than one the helper builds.
+    return gateway.ro.query(
+        DIRECT_CALLS[table], parameters={"p": project}, query_id=query_id
+    ).result_rows[0][0]
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "integration: needs explicitly configured live database services"
