@@ -172,6 +172,15 @@ def test_url_password_holding_a_key_is_redacted_once():
     assert redact(text) == f"postgres://u:{REDACTED}@db.example.com/app"
 
 
+@pytest.mark.parametrize(
+    "reference",
+    ["${DB_PASSWORD}", "{token}", "{{db.password}}", "<db_password>", "[YOUR-PASSWORD]"],
+)
+def test_ingest_preserves_a_password_template_reference(reference):
+    url = f"postgres://app:{reference}@db.example/app"
+    assert redact_text(url) == (url, {})
+
+
 def test_url_password_over_one_kibibyte():
     text = "postgres://app:" + "example" * 250 + "@db.local/app"
     assert redact(text) == f"postgres://app:{REDACTED}@db.local/app"

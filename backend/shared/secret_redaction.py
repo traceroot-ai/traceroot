@@ -248,11 +248,25 @@ _AUTH_HEADER_OR_ENCODED = (
 # The first colon separates username and password, even for email-style usernames.
 # One flat run up to the last @ bounds the scan to this URL (including JSON \/).
 # A bracketed IPv6 host cannot match the username.
-_URL_USERINFO = re.compile(r""":(?:\\?/){2}([^\s/?#:"'\\{}\[\]<>]*+):([^\s/"\\]+@)""")
+_URL_USERINFO = re.compile(r""":(?:\\?/){2}((?!\[[0-9A-Fa-f]*:)[^\s/?#:"'\\]*+):([^\s/"\\]+@)""")
 _URL_PORT = re.compile(r"[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')")
 _NETWORK_PORT = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
-_QUOTED_FIELD_END = re.compile(r"'[,:]'")
+_FIELD_END = re.compile(r"'[,:]'")
 _WEB_FIELD_END = re.compile(r"'[,:]'|[?#]")
+_QUOTE_END = re.compile(r"'[,:;)\]}>]")
+# Interpret a closing delimiter after a port in the context that opened the URL.
+_WRAPPED_PORTS = {
+    "'": re.compile(rf"[0-9]{{1,5}}{_QUOTE_END.pattern}"),
+    "(": re.compile(r"[0-9]{1,5}\)\["),
+    "[": re.compile(r"[0-9]{1,5}\]@"),
+    "<": re.compile(r"[0-9]{1,5}\|"),
+}
+_SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-")
+_REFERENCE_NAME = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+_URL_PASSWORD_REFERENCE = re.compile(
+    rf"\$?\{{{_REFERENCE_NAME}\}}|\{{\{{{_REFERENCE_NAME}\}}\}}|<{_REFERENCE_NAME}>|\[[A-Z][A-Z0-9_-]*\]",
+    re.ASCII,
+)
 _NETWORK_SCHEME = re.compile(r"(?:https?|wss?|ftps?|grpcs?|smtps?)\Z", re.ASCII | re.IGNORECASE)
 
 
@@ -270,16 +284,33 @@ def _url_password_spans(text: str) -> Iterator[tuple[int, int]]:
         start, end = match.span(2)
         scheme = _network_scheme(text, match.start())
         port = _NETWORK_PORT if scheme else _URL_PORT
-        if match[1] and port.match(text, start):
+        scheme_start = match.start()
+        while scheme_start and text[scheme_start - 1] in _SCHEME_CHARS:
+            scheme_start -= 1
+        opener = text[scheme_start - 1] if scheme_start else ""
+        wrapped_port = _WRAPPED_PORTS.get(opener)
+        if match[1] and (
+            port.match(text, start) or (wrapped_port and wrapped_port.match(text, start))
+        ):
             # The @ can belong to an email in a query, fragment or adjacent field.
             continue
         first_at = text.index("@", start, end)
         # In a DSN, raw @, ? and # can all be password characters. Take the last
         # @, stopping at the next quoted field. HTTP URLs with a complete
         # authority can also be followed by a query or fragment containing email.
-        field_end = _WEB_FIELD_END if scheme in ("http", "https") else _QUOTED_FIELD_END
+        if opener == "'" and (closing_quote := _QUOTE_END.search(text, first_at + 1, end)):
+            end = closing_quote.start()
+        field_end = (
+            _WEB_FIELD_END
+            if scheme in ("http", "https", "ws", "wss", "ftp", "ftps")
+            else _FIELD_END
+        )
         boundary = field_end.search(text, first_at + 1, end)
-        last_at = text.rindex("@", start, boundary.start()) if boundary else end - 1
+        last_at = text.rindex("@", start, boundary.start() if boundary else end)
+        # A reference can be useful in stored configuration. An expression with a
+        # default or literal suffix can carry a password and must still be masked.
+        if _URL_PASSWORD_REFERENCE.fullmatch(text, start, last_at):
+            continue
         if last_at > start and not (
             last_at - start == len(REDACTED) and text.startswith(REDACTED, start)
         ):

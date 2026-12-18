@@ -47,7 +47,7 @@ const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === 
 const SECRET_QUERY_PARAM =
   "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
 
-type Replacer = (match: string, ...groups: string[]) => string;
+type Replacer = Parameters<string["replace"]>[1];
 
 // Left boundary for a prefixed token: what `\b` gives, plus right after an
 // escape that ends a word in serialized text — a JSON escape (`\n`, `\t`,
@@ -56,6 +56,13 @@ type Replacer = (match: string, ...groups: string[]) => string;
 const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})`;
 const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
 const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
+
+const WRAPPED_PORTS = new Map([
+  ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
+  ["(", /^[0-9]{1,5}\)\[/],
+  ["[", /^[0-9]{1,5}\]@/],
+  ["<", /^[0-9]{1,5}\|/],
+]);
 
 const PATTERNS: Array<[RegExp, Replacer]> = [
   // A PEM private key, header to footer (or to the end of the text if the
@@ -70,20 +77,36 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // character classes bound the match to one URL without a password length cap.
   [
     new RegExp(
-      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}([^\s/?#:"'\\{}\[\]<>]*):)([^\s/"\\]+@)`,
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)[^\s/?#:"'\\]*):)([^\s/"\\]+@)`,
       "gi",
     ),
-    (match, head, scheme, username, tail) => {
+    (
+      match,
+      head: string,
+      scheme: string | undefined,
+      username: string,
+      tail: string,
+      offset: number,
+      text: string,
+    ) => {
       const port = scheme
         ? /^[0-9]{1,5}(?:[?#]|'[,:]')/
         : /^[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')/;
-      if (username && port.test(tail)) return match;
+      let schemeStart = offset + (scheme?.length ?? 0);
+      while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1])) schemeStart--;
+      const opener = text[schemeStart - 1];
+      const wrappedPort = WRAPPED_PORTS.get(opener);
+      if (username && (port.test(tail) || wrappedPort?.test(tail))) return match;
       // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
       // have email in their query or fragment. Both can precede a quoted field.
       const firstAt = tail.indexOf("@");
       const afterAt = tail.slice(firstAt + 1);
-      const boundary = afterAt.search(/^https?$/i.test(scheme) ? /'[,:]'|[?#]/ : /'[,:]'/);
-      const lastAt = boundary < 0 ? tail.length - 1 : tail.lastIndexOf("@", firstAt + boundary);
+      const closingQuote = opener === "'" ? afterAt.search(/'[,:;)\]}>]/) : -1;
+      const host = closingQuote < 0 ? afterAt : afterAt.slice(0, closingQuote);
+      const boundary = host.search(
+        /^(?:https?|wss?|ftps?)$/i.test(scheme ?? "") ? /'[,:]'|[?#]/ : /'[,:]'/,
+      );
+      const lastAt = tail.lastIndexOf("@", firstAt + (boundary < 0 ? host.length : boundary));
       return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
     },
   ],
@@ -183,8 +206,8 @@ export interface RedactOptions {
 export function redactSecrets(text: string, tally?: RedactionTally): string {
   let out = text;
   for (const [re, replace] of PATTERNS) {
-    out = out.replace(re, (match: string, ...groups: string[]) => {
-      const replaced = replace(match, ...groups);
+    out = out.replace(re, (match, ...args) => {
+      const replaced = replace(match, ...args);
       if (tally && replaced !== match) tally.redactions++;
       return replaced;
     });
