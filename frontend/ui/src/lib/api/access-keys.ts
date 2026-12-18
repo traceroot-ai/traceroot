@@ -2,7 +2,7 @@
  * Access Key API functions
  */
 import { fetchNextApi } from "./client";
-import type { AccessKey, AccessKeyCreatedResponse } from "@/types/api";
+import type { AccessKey, AccessKeyCreatedResponse, MintableAccessKeyScope } from "@/types/api";
 
 export async function getAccessKeys(projectId: string): Promise<{ access_keys: AccessKey[] }> {
   return fetchNextApi<{ access_keys: AccessKey[] }>(`/projects/${projectId}/api-keys`);
@@ -11,10 +11,11 @@ export async function getAccessKeys(projectId: string): Promise<{ access_keys: A
 export async function createAccessKey(
   projectId: string,
   name?: string,
+  scope: MintableAccessKeyScope = "ingest",
 ): Promise<{ data: AccessKeyCreatedResponse }> {
   const response = await fetchNextApi<AccessKeyCreatedResponse>(`/projects/${projectId}/api-keys`, {
     method: "POST",
-    body: JSON.stringify({ name: name || null }),
+    body: JSON.stringify({ name: name || null, scope }),
   });
   return { data: response };
 }

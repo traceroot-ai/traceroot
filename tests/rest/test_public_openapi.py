@@ -65,7 +65,7 @@ def test_whoami_publishes_the_key_scope_field():
     model = schema["components"]["schemas"]["WhoamiResponse"]
     scope = model["properties"]["key_scope"]
     assert scope["type"] == "string"
-    assert scope["enum"] == ["ingest", "admin"]
+    assert scope["enum"] == ["read", "ingest", "admin"]
     assert "key_scope" in model["required"]
     # Alongside the identity fields it belongs with, not in place of them.
     for field in ("key_name", "key_hint"):
