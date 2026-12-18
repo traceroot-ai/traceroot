@@ -4,7 +4,7 @@ sidebarTitle: AWS Bedrock
 description: "Auto-instrument Amazon Bedrock Converse and InvokeModel calls in Python and TypeScript with traceroot to capture messages, tool calls, tokens, latency, and cost."
 ---
 
-traceroot traces Amazon Bedrock calls in Python (`boto3`) and TypeScript (`@aws-sdk/client-bedrock-runtime`). Each call records the model ID, provider-specific request and response payloads (with structured messages and tool calls for `Converse` or chat-format `InvokeModel` bodies), token counts, and latency. Cost is calculated when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) — including supported Claude, GPT, and Grok models, not Nova or Titan. Built on OpenTelemetry; use traceroot Cloud (50k free events) or [self-host](/developer/self-hosting).
+traceroot traces Amazon Bedrock calls in Python (`boto3`) and TypeScript (`@aws-sdk/client-bedrock-runtime`). Each call records the model ID and usually records provider-specific request and response payloads (unless content capture is disabled or redacted; structured messages and tool calls are captured for `Converse` or chat-format `InvokeModel` bodies), token counts, and latency. Cost is calculated when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) — including supported Claude, GPT, and Grok models, not Nova or Titan. Built on OpenTelemetry; use traceroot Cloud (50k free events) or [self-host](/developer/self-hosting).
 
 ## Install
 
