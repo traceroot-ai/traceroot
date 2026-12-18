@@ -37,3 +37,12 @@ class TestWriteVarint:
     def test_it_round_trips(self, value):
         encoded = write_varint(value)
         assert read_varint(encoded, 0, len(encoded)) == (value, len(encoded))
+
+    def test_a_negative_value_is_refused(self):
+        """A varint is unsigned.
+
+        Shifting a negative value right would leave it negative forever, so the
+        loop below would never end and would eat all the memory.
+        """
+        with pytest.raises(ValueError):
+            write_varint(-1)

@@ -44,11 +44,17 @@ def write_varint(value: int) -> bytes:
     """Encode one protobuf varint.
 
     Args:
-        value (int): The value to encode.
+        value (int): The value to encode. A varint is unsigned, so a negative
+            value has no encoding.
 
     Returns:
         bytes: The encoded varint.
+
+    Raises:
+        ValueError: If ``value`` is negative.
     """
+    if value < 0:
+        raise ValueError(f"A varint cannot encode a negative value: {value}")
     out = bytearray()
     while True:
         byte = value & 0x7F

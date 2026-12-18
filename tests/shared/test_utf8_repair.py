@@ -37,6 +37,15 @@ class TestRepairBytes:
         assert repaired == f"Hi {REPLACEMENT} ok".encode()
         assert repaired.count(REPLACEMENT.encode()) == 1
 
+    def test_a_surrogate_beside_another_invalid_byte_stays_one_each(self):
+        """One broken character is one U+FFFD, whatever else is wrong with the
+        field. The general decoder would turn the surrogate's three bytes into
+        three replacement characters, and two broken strings would then
+        collide.
+        """
+        repaired = repair_bytes(LONE_SURROGATE + b"\xff")
+        assert repaired.decode("utf-8").count(REPLACEMENT) == 2
+
     def test_other_invalid_utf8_is_repaired(self):
         """Bytes that are not a surrogate's encoding are still repaired."""
         for raw in (b"\xe2\x82", b"\x80", b"\xc0\xaf"):

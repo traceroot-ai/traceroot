@@ -30,6 +30,61 @@ logger = logging.getLogger(__name__)
 # protobuf's own recursion limit; a deeper message would not parse anyway.
 _MAX_DEPTH = 100
 
+# The wire types a protobuf field can use. A group (3) opens a nested block
+# that its matching end-group (4) closes; both are deprecated in proto3 but
+# still legal on the wire, and protobuf keeps them as unknown fields.
+_WIRE_VARINT = 0
+_WIRE_64BIT = 1
+_WIRE_LENGTH_DELIMITED = 2
+_WIRE_START_GROUP = 3
+_WIRE_END_GROUP = 4
+_WIRE_32BIT = 5
+
+
+def _copy_group(buf: bytes, pos: int, end: int, depth: int) -> int:
+    """Return the position after a group, copying it over untouched.
+
+    A group is a nested block of fields that ends with a matching end-group
+    marker. Groups are deprecated in proto3 but still legal on the wire, and
+    protobuf keeps them as unknown fields, so the repair must carry them
+    through rather than reject the payload.
+
+    Args:
+        buf (bytes): The buffer holding the group.
+        pos (int): Where the group starts, just after its start marker.
+        end (int): Where the enclosing message ends, exclusive.
+        depth (int): How many groups deep this one is.
+
+    Returns:
+        int: The position after the group's end marker.
+
+    Raises:
+        DecodeError: If the group is not closed, or is nested past the limit.
+    """
+    if depth > _MAX_DEPTH:
+        raise DecodeError(f"Group nested deeper than {_MAX_DEPTH}")
+    while pos < end:
+        tag, pos = read_varint(buf, pos, end)
+        wire_type = tag & 7
+        if wire_type == _WIRE_END_GROUP:
+            return pos
+        if wire_type == _WIRE_START_GROUP:
+            pos = _copy_group(buf, pos, end, depth + 1)
+        elif wire_type == _WIRE_LENGTH_DELIMITED:
+            length, pos = read_varint(buf, pos, end)
+            pos += length
+        elif wire_type == _WIRE_VARINT:
+            _, pos = read_varint(buf, pos, end)
+        elif wire_type == _WIRE_64BIT:
+            pos += 8
+        elif wire_type == _WIRE_32BIT:
+            pos += 4
+        else:
+            raise DecodeError(f"Unsupported wire type {wire_type}")
+        if pos > end:
+            raise DecodeError("Truncated group")
+    raise DecodeError("Group is not closed")
+
 
 def _repair_message(
     buf: bytes, pos: int, end: int, descriptor: Descriptor, depth: int
@@ -63,9 +118,9 @@ def _repair_message(
         field_start = pos
         tag, pos = read_varint(buf, pos, end)
         wire_type = tag & 7
-        if wire_type == 2:
-            # A length-delimited field: a string, a bytes value, a nested
-            # message, or a packed repeated field.
+        if wire_type == _WIRE_LENGTH_DELIMITED:
+            # A string, a bytes value, a nested message, or a packed repeated
+            # field.
             length, value_start = read_varint(buf, pos, end)
             stop = value_start + length
             if stop > end:
@@ -89,11 +144,18 @@ def _repair_message(
             out += value
             pos = stop
             continue
-        if wire_type == 0:
+        if wire_type == _WIRE_START_GROUP:
+            # An unknown group: carried through as it came in, because
+            # protobuf keeps it too.
+            stop = _copy_group(buf, pos, end, depth + 1)
+            out += buf[field_start:stop]
+            pos = stop
+            continue
+        if wire_type == _WIRE_VARINT:
             _, pos = read_varint(buf, pos, end)
-        elif wire_type == 1:
+        elif wire_type == _WIRE_64BIT:
             pos += 8
-        elif wire_type == 5:
+        elif wire_type == _WIRE_32BIT:
             pos += 4
         else:
             raise DecodeError(f"Unsupported wire type {wire_type}")

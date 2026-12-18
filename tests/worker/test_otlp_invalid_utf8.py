@@ -41,6 +41,11 @@ LONE_SURROGATE = b"\xed\xa0\xbd"
 #: What U+FFFD, the replacement character, is encoded as.
 REPLACEMENT = "�".encode()
 
+#: An unknown group on the wire: a start-group marker, a field, and the
+#: matching end-group marker. Groups are deprecated in proto3 but still legal,
+#: and protobuf keeps them as unknown fields.
+UNKNOWN_GROUP = bytes([(15 << 3) | 3]) + bytes([(1 << 3) | 0, 0x2A]) + bytes([(15 << 3) | 4])
+
 
 class _FakeS3:
     """The slice of the S3 service the staged-batch loader uses."""
@@ -169,6 +174,17 @@ class TestProtobufInvalidUtf8:
         first = decoded["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
         assert base64.b64decode(first["traceId"]) == (LONE_SURROGATE + bytes.fromhex(TRACE_HEX)[3:])
         assert base64.b64decode(first["spanId"]).hex() == SPAN_HEX
+
+    def test_an_unknown_group_is_carried_through(self):
+        """A group is deprecated in proto3 but still legal on the wire, and
+        protobuf keeps it as an unknown field. A payload that has one must not
+        be refused because of it.
+        """
+        body = _two_span_request(b"Hi " + LONE_SURROGATE + b" ok") + UNKNOWN_GROUP
+
+        decoded = decode_otlp_protobuf(body)
+
+        assert _span_names(decoded)[0] == "healthy-span"
 
     def test_a_structurally_broken_batch_is_still_rejected(self):
         """Repairing strings must not let a truncated payload through."""

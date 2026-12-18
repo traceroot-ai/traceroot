@@ -23,10 +23,19 @@ Two details matter:
   collide.
 """
 
+import re
 from typing import Any
 
 #: The replacement character, U+FFFD. Every invalid sequence becomes one of these.
 REPLACEMENT = "�"
+
+#: The UTF-8 encoding of a surrogate, as a JavaScript exporter writes it: a
+#: lead byte of ``ED`` followed by two continuation bytes. ``ED A0`` to ``ED BF``
+#: is the whole surrogate range, so the pattern cannot match valid UTF-8.
+_SURROGATE_ENCODING = re.compile(b"\xed[\xa0-\xbf][\x80-\xbf]")
+
+#: What a surrogate's encoding is replaced with: the UTF-8 of U+FFFD.
+_REPLACEMENT_BYTES = REPLACEMENT.encode("utf-8")
 
 
 def repair_text(value: str) -> str:
@@ -51,6 +60,11 @@ def repair_text(value: str) -> str:
 def repair_bytes(value: bytes) -> bytes:
     """Replace the invalid UTF-8 in ``value`` with U+FFFD, one per bad sequence.
 
+    A surrogate's encoding is replaced first, and on its own, so that one broken
+    character always becomes exactly one U+FFFD. The general decoder is left for
+    the bytes that are not a surrogate's encoding, and it would otherwise turn
+    the three bytes of a surrogate into three replacement characters.
+
     Args:
         value (bytes): The bytes to repair.
 
@@ -62,14 +76,12 @@ def repair_bytes(value: bytes) -> bytes:
     try:
         text = value.decode("utf-8")
     except UnicodeDecodeError:
-        # ``surrogatepass`` keeps a lone surrogate as the code point it is, so
-        # one broken character becomes one replacement character. It still
-        # refuses bytes that are not a surrogate's encoding, so those fall
-        # through to the general decoder below.
-        try:
-            text = value.decode("utf-8", errors="surrogatepass")
-        except UnicodeDecodeError:
-            text = value.decode("utf-8", errors="replace")
+        # Replace each surrogate's encoding with U+FFFD, then decode what is
+        # left. ``errors="replace"`` handles the bytes that are not a
+        # surrogate's encoding; a lone surrogate cannot reach it, because every
+        # one of them was replaced above.
+        value = _SURROGATE_ENCODING.sub(_REPLACEMENT_BYTES, value)
+        text = value.decode("utf-8", errors="replace")
     return repair_text(text).encode("utf-8")
 
 
