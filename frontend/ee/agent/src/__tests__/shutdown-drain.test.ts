@@ -69,6 +69,18 @@ describe("drainActiveRuns", () => {
     expect(decisions.pendingCount("drain-one")).toBe(0);
   });
 
+  it("tears down the run's confirmation channel so a later confirm cannot park", async () => {
+    vi.useFakeTimers();
+    const decisions = new PendingDecisions();
+    claim("drain-channel");
+    const channel = { userId: "u1", emit: () => {}, keepalive: () => {} };
+    decisions.registerChannel("drain-channel", channel);
+
+    await expect(drainActiveRuns((id) => releaseRun(id), 1_000, decisions)).resolves.toBe(true);
+
+    expect(decisions.channelFor("drain-channel")).toBeUndefined();
+  });
+
   it("resolves false at the deadline when a run never releases", async () => {
     vi.useFakeTimers();
     claim("drain-stuck");

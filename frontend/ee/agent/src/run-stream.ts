@@ -70,6 +70,17 @@ const activeRuns = new Set<string>();
  */
 const drainedRuns = new Set<string>();
 
+/** False once shutdown begins: no new turn may start from then on. */
+let acceptingRuns = true;
+
+export function setAcceptingRuns(accepting: boolean): void {
+  acceptingRuns = accepting;
+}
+
+export function isAcceptingRuns(): boolean {
+  return acceptingRuns;
+}
+
 /**
  * Claim a session for a run; false when one is already in flight. The route
  * claims BEFORE persisting the user row or touching the cached agent, and
@@ -160,6 +171,10 @@ export async function drainActiveRuns(
     }
     try {
       decisions.releaseSession(sessionId, AGENT_SHUTDOWN_SKIP_REASON);
+      // Without a channel, a confirm-class call proposed after this release
+      // fails closed at once instead of parking past the drain's deadline.
+      const channel = decisions.channelFor(sessionId);
+      if (channel) decisions.unregisterChannel(sessionId, channel);
     } catch (error) {
       console.error(`[Agent] Failed to release decisions for session ${sessionId}:`, error);
     }

@@ -1,7 +1,7 @@
 import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
 import { publicErrorMessage } from "@traceroot/core/public-error";
@@ -31,8 +31,10 @@ import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisio
 import {
   claimRun,
   drainActiveRuns,
+  isAcceptingRuns,
   releaseRun,
   runAgentStream,
+  setAcceptingRuns,
   waitForRunToSettle,
 } from "./run-stream.js";
 import {
@@ -71,11 +73,20 @@ import type { SessionManager } from "./session.js";
 
 const app = new Hono();
 
-// Set by shutdown(); the message route refuses new turns once it is.
-let isShuttingDown = false;
-
 // Every route but the health check requires the internal credential.
 app.use("*", requireInternalSecret());
+
+// Once shutdown begins, refuse every route that starts a turn, before it
+// touches the session or its executor: a turn claimed after the drain's
+// snapshot would be cut off by exit and never write its usage row.
+const refuseTurnsWhileShuttingDown: MiddlewareHandler = async (c, next) => {
+  if (c.req.method === "POST" && !isAcceptingRuns()) {
+    return c.json({ error: "agent service is shutting down" }, 503);
+  }
+  await next();
+};
+app.use("/api/v1/projects/:projectId/sessions/:sessionId/messages", refuseTurnsWhileShuttingDown);
+app.use("/api/v1/projects/:projectId/loop-runs/:runId", refuseTurnsWhileShuttingDown);
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 const PORT = parseInt(new URL(AGENT_SERVICE_URL).port || "8100", 10);
@@ -317,11 +328,6 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // One run per session at a time. Claimed before the user row lands and
   // before the cached agent's tools/prompt are refreshed under a live run;
   // runAgentStream releases the claim when the run settles.
-  // Refused before claiming: a turn claimed after shutdown's drain snapshot
-  // would be cut off by exit and never write its usage row.
-  if (isShuttingDown) {
-    return c.json({ error: "agent service is shutting down" }, 503);
-  }
   if (!claimRun(sessionId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
@@ -431,12 +437,14 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 });
 
 // Graceful shutdown
+let isShuttingDown = false;
 let stopLoopConsumer: () => Promise<void> = async () => undefined;
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
+  setAcceptingRuns(false);
   try {
     await stopLoopConsumer();
     // Let in-flight turns settle so their usage rows are written before exit.
