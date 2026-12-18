@@ -108,6 +108,8 @@ const FIX_PROMPT = /\bfix prompt:\s*/i;
 const AREA = /^\[([A-Za-z][A-Za-z /&-]{0,23})\]\s*/;
 const HEADING = /^what to fix first:?$/i;
 const LABELLED = /^(looks healthy):\s*(.*)$/i;
+/** A line led by a short label ("Also recorded: ...", "Main limit: ..."): it ends a fix prompt. */
+const LABEL_LINE = /^[A-Z][A-Za-z]*(?: [A-Za-z]+){0,2}:\s/;
 
 /** Split the cleaned report into the blocks the email lays out. */
 export function parseReport(summary: string): ReportBlock[] {
@@ -172,6 +174,7 @@ export function parseReport(summary: string): ReportBlock[] {
       item = next;
       continue;
     }
+    if (item && item.fix.length > 0 && LABEL_LINE.test(line)) close();
     if (item) {
       addToItem(item, line);
       continue;

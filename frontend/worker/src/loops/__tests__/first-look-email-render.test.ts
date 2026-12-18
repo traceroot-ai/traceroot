@@ -323,6 +323,21 @@ describe("plainReportText and parseReport", () => {
     );
   });
 
+  it("ends a fix prompt at a labelled line, which keeps its own paragraph", () => {
+    const summary =
+      "Head\n1. [Bug] Empty search.\nFix prompt: Log the query.\nretry once.\nAlso recorded: [Noise] load_config runs 3 times.";
+    const [, item, after] = parseReport(summary);
+    expect(item).toMatchObject({ item: { fix: ["Log the query.", "retry once."] } });
+    expect(after).toEqual({
+      kind: "paragraph",
+      lines: ["Also recorded: [Noise] load_config runs 3 times."],
+    });
+    const { text } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
+    expect(text).toContain(
+      `    retry once.\n    ${ENDING}\n\nAlso recorded: [Noise] load_config runs 3 times.`,
+    );
+  });
+
   it("splits an inline fix prompt from its item", () => {
     const [, item] = parseReport(
       "Head\n1. [Speed] Slow step. Fix prompt: Run the calls in parallel.",
