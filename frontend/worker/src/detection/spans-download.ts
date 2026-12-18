@@ -15,11 +15,12 @@ const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
 /**
- * How long the download may take, response body included. Longer than a single-row
- * request gets, because a large trace can take a while to query and transfer; a
- * timeout throws like any other transient failure, so the queue retries the job.
+ * How long the whole download may take, response body and stale-socket retry included.
+ * Longer than a single-row request gets, because a large trace can take a while to query
+ * and transfer; a timeout throws like any other transient failure, so the queue retries
+ * the job.
  */
-export const SPANS_DOWNLOAD_TIMEOUT_MS = 120_000;
+export const SPANS_DOWNLOAD_TIMEOUT_MS = 300_000;
 
 const STALE_SOCKET_CODES = new Set(["UND_ERR_SOCKET", "UND_ERR_CLOSED", "ECONNRESET", "EPIPE"]);
 
@@ -32,12 +33,11 @@ function staleSocketCode(err: unknown): string | undefined {
 export async function downloadSpansJsonl(projectId: string, traceId: string): Promise<string> {
   const url = `${BACKEND_URL}/api/v1/internal/traces/${traceId}/spans-jsonl?project_id=${projectId}`;
   const headers = { "X-Internal-Secret": INTERNAL_API_SECRET };
+  // One deadline for both attempts, so a retry can't restart the clock.
+  const signal = AbortSignal.timeout(SPANS_DOWNLOAD_TIMEOUT_MS);
   let status: number;
   try {
-    const response = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(SPANS_DOWNLOAD_TIMEOUT_MS),
-    });
+    const response = await fetch(url, { headers, signal });
     if (response.ok) return await response.text();
     status = response.status;
   } catch (err) {
@@ -46,7 +46,11 @@ export async function downloadSpansJsonl(projectId: string, traceId: string): Pr
     console.warn(
       `[Detector] GET ${new URL(url).pathname} failed (${code}); retrying once on a new connection`,
     );
-    const retried = await getOnNewConnection(url, { ...headers, "Accept-Encoding": "identity" });
+    const retried = await getOnNewConnection(
+      url,
+      { ...headers, "Accept-Encoding": "identity" },
+      signal,
+    );
     if (retried.status >= 200 && retried.status < 300) return retried.body;
     status = retried.status;
   }
@@ -61,19 +65,21 @@ export async function downloadSpansJsonl(projectId: string, traceId: string): Pr
 function getOnNewConnection(
   url: string,
   headers: Record<string, string>,
+  signal: AbortSignal,
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const send = url.startsWith("https:") ? httpsRequest : httpRequest;
-    // node:http has no default timeout; match fetch's 300 s idle limit so a stalled retry can't hang the job.
-    const req = send(url, { headers, agent: false, timeout: 300_000 }, (res) => {
+    // On an abort node:http reports its own error; reject with the signal's reason, as fetch does.
+    const fail = (err: Error) => reject(signal.aborted ? signal.reason : err);
+    // node:http has no default timeout, so the signal is what stops a stalled retry.
+    const req = send(url, { headers, agent: false, signal }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => (body += chunk));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-      res.on("error", reject);
+      res.on("error", fail);
     });
-    req.on("timeout", () => req.destroy(new Error(`No data from ${url} for 300 s`)));
-    req.on("error", reject);
+    req.on("error", fail);
     req.end();
   });
 }

@@ -106,4 +106,26 @@ describe("downloadSpansJsonl", () => {
     expect(timeout).toHaveBeenCalledExactlyOnceWith(SPANS_DOWNLOAD_TIMEOUT_MS);
     expect(requests).toBe(1);
   });
+
+  it.each([
+    ["never responds", () => {}],
+    ["stalls mid-body", (res: http.ServerResponse) => void res.write('{"span":1}\n')],
+  ])("holds the stale-socket retry to the same deadline when it %s", async (_case, respond) => {
+    let requests = 0;
+    const { downloadSpansJsonl, SPANS_DOWNLOAD_TIMEOUT_MS } = await serve((req, res) => {
+      if (++requests === 1) return req.socket.destroy();
+      respond(res);
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(200));
+
+    const attempt = downloadSpansJsonl("p1", "t1");
+
+    await expect(attempt).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(attempt).rejects.not.toBeInstanceOf(UnrecoverableError);
+    // One signal for both attempts: the retry does not get a fresh deadline.
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(SPANS_DOWNLOAD_TIMEOUT_MS);
+    expect(requests).toBe(2);
+  });
 });
