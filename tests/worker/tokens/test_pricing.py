@@ -2923,6 +2923,8 @@ class TestLongContextTiers:
 
         monkeypatch.setattr("worker.tokens.pricing.psycopg2.connect", lambda _url: _Conn())
         monkeypatch.setattr("worker.tokens.pricing._cache", None)
+        # An earlier test's failed load would otherwise hold this one off for the window.
+        monkeypatch.setattr("worker.tokens.pricing._load_failed_at", None)
         from worker.tokens import pricing
 
         try:
