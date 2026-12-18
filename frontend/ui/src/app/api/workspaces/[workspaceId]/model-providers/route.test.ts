@@ -244,6 +244,17 @@ describe("POST model-providers - local address protection", () => {
     expect(res.status).toBe(201);
     expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe(baseUrl);
   });
+
+  it("rejects a Base URL longer than 2048 characters without saving it", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Long", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
 });
 
 it("audits a new custom provider origin without recording credentials or URL parameters", async () => {
