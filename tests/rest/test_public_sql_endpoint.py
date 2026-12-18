@@ -8,6 +8,7 @@ anything the caller sent.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -819,3 +820,83 @@ class TestStartAfterFloor:
         )
         assert resp.status_code == 403
         assert not floor_recorder.calls
+
+
+# ---------------------------------------------------------------------------
+# The internal route's tenant query id comes from its path
+# ---------------------------------------------------------------------------
+OTHER_PROJECT = "proj-B"
+
+
+class QueryIdRecordingClient:
+    """A fake database that answers one row and records each statement's query id."""
+
+    def __init__(self) -> None:
+        self.query_ids: list[str | None] = []
+
+    def query(self, query, parameters=None, settings=None, *, query_id=None):
+        self.query_ids.append(query_id)
+        return SimpleNamespace(
+            result_rows=[["s1"]],
+            column_names=["span_id"],
+            column_types=[SimpleNamespace(name="String")],
+        )
+
+
+@pytest.fixture()
+def internal_real_service(monkeypatch: pytest.MonkeyPatch):
+    """The internal route over the real SqlQueryService and a fake database client."""
+    from rest.services.sql.service import SqlQueryService as RealService
+
+    fake_db = QueryIdRecordingClient()
+    monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+    monkeypatch.setattr(
+        sql_router,
+        "SqlQueryService",
+        lambda *a, **kw: RealService(fake_db, max_rows_ceiling=100),
+    )
+    # A public credential, were the internal route ever to consult one, would name
+    # a third project, so neither it nor the body can pass for the path.
+    app.dependency_overrides[authenticate_public_caller] = lambda: make_auth("proj-credential")
+    yield TestClient(app), fake_db
+    app.dependency_overrides.clear()
+
+
+class TestInternalRouteQueryId:
+    @pytest.mark.parametrize(
+        ("path_project", "body_project"),
+        [(CALLER_PROJECT, OTHER_PROJECT), (OTHER_PROJECT, CALLER_PROJECT)],
+    )
+    def test_the_query_id_names_the_path_s_project(
+        self, internal_real_service, path_project: str, body_project: str
+    ) -> None:
+        # The body names the other project in every place the schema lets it: as a
+        # parameter value, and in the query text.
+        client, fake_db = internal_real_service
+        resp = client.post(
+            f"/api/v1/internal/projects/{path_project}/sql",
+            json={
+                "query": f"SELECT span_id FROM spans WHERE trace_id = {{t:String}} "
+                f"AND name != '{body_project}'",
+                "parameters": {"t": body_project},
+            },
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 200, resp.text
+        assert fake_db.query_ids
+        for query_id in fake_db.query_ids:
+            assert query_id is not None
+            assert re.fullmatch(rf"{re.escape(path_project)}:[0-9a-f-]{{36}}", query_id), query_id
+
+    @pytest.mark.parametrize("key", ["project_id", "scope_project_id"])
+    def test_a_body_naming_another_project_is_refused_before_the_database(
+        self, internal_real_service, key: str
+    ) -> None:
+        client, fake_db = internal_real_service
+        resp = client.post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", key: OTHER_PROJECT},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 422
+        assert not fake_db.query_ids

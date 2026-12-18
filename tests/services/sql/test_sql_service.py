@@ -8,7 +8,9 @@ caller.
 
 from __future__ import annotations
 
+import logging
 import re
+import uuid
 from datetime import datetime
 from typing import Any
 from unittest.mock import patch
@@ -178,6 +180,34 @@ class TestTenantQueryId:
         executed, described = client.calls
         assert described["query_id"][:-37] == PID
         assert described["query_id"] != executed["query_id"]
+
+    def test_an_id_already_running_is_an_opaque_server_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Code 216 quotes the id back, and the id carries the project. A fresh uuid per
+        # statement keeps it from happening; if it does, the caller learns nothing from it.
+        suffix = uuid.uuid4()
+        query_id = f"{PID}:{suffix}"
+        raw = (
+            f"Code: 216. DB::Exception: Query with id = {query_id} is already running. "
+            "(QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING)"
+        )
+        client = FakeClient(raises=ClickHouseError(raw))
+        with (
+            patch("rest.services.sql.service.uuid.uuid4", return_value=suffix),
+            caplog.at_level(logging.WARNING, logger="rest.services.sql.service"),
+            pytest.raises(SqlExecutionError) as exc_info,
+        ):
+            _service(client).run("SELECT span_id FROM spans", PID)
+        # The error quotes the id the statement was actually sent with.
+        assert client.last["query_id"] == query_id
+        assert exc_info.value.is_client_error is False
+        assert str(exc_info.value) == "Query execution failed."
+        messages = [r.getMessage() for r in caplog.records if r.name == "rest.services.sql.service"]
+        assert messages == ["public sql execution failed"]
+        for text in (str(exc_info.value), *messages):
+            assert PID not in text
+            assert str(suffix) not in text
 
     @pytest.mark.parametrize("project", ["", None])
     def test_a_missing_project_is_refused_before_execution(self, project: Any) -> None:

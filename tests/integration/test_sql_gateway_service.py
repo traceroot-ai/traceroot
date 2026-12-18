@@ -8,7 +8,10 @@ to pick which project the credential resolves to; the service, the rewriter, the
 views and the account are all real.
 
 Every client the service uses is wrapped in a spy, so a test that expects a request to
-be refused can also prove it never reached ClickHouse.
+be refused can also prove it never reached ClickHouse. The spy also records the query id
+each statement was sent with, and every test here ends by checking that each one names
+the project it ran for: the public views admit rows by that id, so a statement sent
+without it would answer nothing rather than fail.
 
 What this does not exercise: the execution-time and memory caps. They are CONST on the
 read-only profile at 30 s and 4 GiB, which is checked here against the application's
@@ -18,6 +21,7 @@ cap is exercised, through the service, and so is the way every cap error is repo
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -66,11 +70,20 @@ LEAK_MARKERS = (
 
 
 class SpyClient:
-    """Delegates to the read-only client and records every statement sent."""
+    """Delegates to the read-only client and records every statement sent.
+
+    ``calls`` and ``query_ids`` line up one to one. ``tenants`` records, for each
+    statement, the project the service was running for when it sent it, and
+    ``authenticated`` the project the route's credential resolved to, if a route sent it.
+    """
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.calls: list[str] = []
+        self.query_ids: list[str | None] = []
+        self.tenants: list[str | None] = []
+        self.running_for: str | None = None
+        self.authenticated: str | None = None
 
     def query(
         self,
@@ -81,12 +94,57 @@ class SpyClient:
         query_id: str | None = None,
     ):
         self.calls.append(sql)
+        self.query_ids.append(query_id)
+        self.tenants.append(self.running_for)
         return self.inner.query(sql, parameters=parameters, settings=settings, query_id=query_id)
 
 
 @pytest.fixture()
 def spy(gateway: Gateway) -> SpyClient:
     return SpyClient(gateway.ro)
+
+
+def _tenant_query_id(project: str) -> re.Pattern[str]:
+    """The id ``tenant_query_id`` builds for *project*, and nothing looser."""
+    return re.compile(rf"^{re.escape(project)}:[0-9a-f-]{{36}}$")
+
+
+def _assert_every_statement_names_its_tenant(spy: SpyClient) -> None:
+    for sql, query_id, tenant in zip(spy.calls, spy.query_ids, spy.tenants, strict=True):
+        statement = sql.lstrip().split(None, 1)[0]
+        assert tenant is not None, f"a {statement} was sent outside SqlQueryService.run"
+        if spy.authenticated is not None:
+            assert tenant == spy.authenticated, (
+                f"a {statement} ran for {tenant!r}, not the credential's {spy.authenticated!r}"
+            )
+        assert query_id is not None and _tenant_query_id(tenant).fullmatch(query_id), (
+            f"a {statement} for {tenant!r} was sent with query id {query_id!r}"
+        )
+    # ClickHouse refuses a second running query with an id already in use.
+    assert len(set(spy.query_ids)) == len(spy.query_ids), "a query id was reused"
+
+
+@pytest.fixture(autouse=True)
+def every_statement_carries_the_tenant_query_id(spy: SpyClient, monkeypatch):
+    """After every test, every statement the spy saw must carry its project's query id.
+
+    Checked here rather than in chosen tests so that a statement path added later is
+    covered without anyone remembering to cover it. The project each statement ran for
+    is read off ``SqlQueryService.run`` itself, which covers services the tests build
+    directly as well as the one the route builds.
+    """
+    run = SqlQueryService.run
+
+    def tracked(self, query, project_id, **kwargs):
+        spy.running_for = project_id
+        try:
+            return run(self, query, project_id, **kwargs)
+        finally:
+            spy.running_for = None
+
+    monkeypatch.setattr(SqlQueryService, "run", tracked)
+    yield
+    _assert_every_statement_names_its_tenant(spy)
 
 
 @pytest.fixture()
@@ -101,6 +159,7 @@ def http(spy: SpyClient, monkeypatch):
     monkeypatch.setattr(sql_router, "SqlQueryService", lambda: SqlQueryService(client=spy))
 
     def as_project(project: str) -> TestClient:
+        spy.authenticated = project
         app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
             project_id=project,
             workspace_id="ws-integration",
@@ -218,6 +277,31 @@ def test_an_empty_project_cannot_read_shared_scan_statistics(
     assert body["rows"] == [[0]]
     assert body["row_count"] == 1
     assert "statistics" not in body
+
+
+def test_an_empty_result_is_described_under_the_credential_s_query_id(http, spy):
+    """Both statements an empty answer costs carry the credential's project in their id.
+
+    The query comes back with no rows, so the service asks the server to describe it: a
+    second statement, which needs the same tenant id as the first. The autouse check
+    asserts this for every test; this one makes sure the describe path is among them.
+    """
+    resp = http(PROJECT_B).post(
+        SQL_URL,
+        json={"query": "SELECT span_id, name FROM spans WHERE name = 'zzz-nonexistent-zzz'"},
+        headers=AUTH_HEADER,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["rows"] == []
+    assert body["columns"] == [
+        {"name": "span_id", "type": "String"},
+        {"name": "name", "type": "String"},
+    ], "the describe failed, so its answer was dropped"
+    assert [sql.lstrip().split(None, 1)[0] for sql in spy.calls] == ["SELECT", "DESCRIBE"]
+    for query_id in spy.query_ids:
+        assert query_id is not None and _tenant_query_id(PROJECT_B).fullmatch(query_id), query_id
+    assert len(set(spy.query_ids)) == 2
 
 
 # ---------------------------------------------------------------------------
