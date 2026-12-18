@@ -54,12 +54,15 @@ CONTEXT_LIMIT = 2000
 MAX_TABLE_MODELS = 15
 # Providers named in the bullet on models not priced; the rest are counted.
 TOP_PROVIDERS = 3
-# Models named in the line on models open PRs price.
+# Models named in the line on models open PRs price, and per rate in the reviewed line;
+# also the most rates the reviewed line names.
 MAX_NAMED_MODELS = 5
+# PRs linked in one list; the rest are counted, and the full report links them all.
+MAX_LINKED_PRS = 5
 # Characters of a failure's reason in the message; the notification text has all of it.
 FAILURE_REASON_LIMIT = 1000
-# A PR link GitHub gave for an open PR; anything else links by number to GITHUB_REPO.
-PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+# The link GitHub gives an open PR, with the PR's number last.
+PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*/pull/(\d+)")
 
 
 def _code(text: str) -> str:
@@ -76,18 +79,24 @@ def _pr_urls(report: dict) -> dict[int, str]:
 
 
 def _pr_link(number: int, urls: dict[int, str]) -> str:
-    """A PR as a Slack link labelled "#12". A PR the run didn't check, such as the merged
-    one a reviewed rate names, links to GITHUB_REPO, as does any link that isn't a GitHub
-    PR's, so no text from GitHub can end the link early."""
-    url = urls.get(number, "")
-    if not PR_URL.fullmatch(url):
+    """A PR as a Slack link labelled "#12": GitHub's link for it when that is a PR link
+    with the same number, otherwise one built from the number on GITHUB_REPO, as for the
+    merged PR a reviewed rate names. No text from GitHub can end the link early or point
+    it at a PR with another number."""
+    url = urls.get(number)
+    found = PR_URL.fullmatch(url) if isinstance(url, str) else None
+    if not found or found[1] != str(number):
         url = f"https://github.com/{GITHUB_REPO}/pull/{number}"
     return f"<{url}|#{number}>"
 
 
 def _pr_links(numbers: list[int], urls: dict[int, str]) -> str:
-    """PRs as Slack links, e.g. "#12, #34"."""
-    return ", ".join(_pr_link(number, urls) for number in numbers)
+    """PRs as Slack links, e.g. "#12, #34 and #56": the first MAX_LINKED_PRS of them,
+    then how many more, so a long list can't outgrow its block."""
+    links = [_pr_link(number, urls) for number in numbers[:MAX_LINKED_PRS]]
+    if len(numbers) > MAX_LINKED_PRS:
+        links.append(f"{len(numbers) - MAX_LINKED_PRS} more")
+    return _join(links)
 
 
 def _rate(per_token: float | None) -> str:
@@ -293,13 +302,13 @@ def _progress_lines(found: list[Section], urls: dict[int, str]) -> list[str]:
 
 
 def _pr_warning(report: dict, urls: dict[int, str], more_in: str | None) -> str:
-    """Open PRs that would add problems, or couldn't be checked, by number alone; the
-    full report says what."""
+    """Open PRs that would add problems, or couldn't be checked, as links; the full
+    report says what."""
     prs = report.get("pull_requests", [])
-    adds = [_pr_link(pr["number"], urls) for pr in prs if pr.get("adds") and not pr.get("error")]
-    errors = [_pr_link(pr["number"], urls) for pr in prs if pr.get("error")]
-    parts = [f"{_join(adds)} would also add problems"] if adds else []
-    parts += [f"{_join(errors)} could not be checked"] if errors else []
+    adds = [pr["number"] for pr in prs if pr.get("adds") and not pr.get("error")]
+    errors = [pr["number"] for pr in prs if pr.get("error")]
+    parts = [f"{_pr_links(adds, urls)} would also add problems"] if adds else []
+    parts += [f"{_pr_links(errors, urls)} could not be checked"] if errors else []
     if not parts:
         return ""
     see = f" See {more_in}." if more_in else ""
@@ -308,20 +317,30 @@ def _pr_warning(report: dict, urls: dict[int, str], more_in: str | None) -> str:
 
 def _reviewed_line(reviewed: list[dict], urls: dict[int, str], more_in: str | None) -> str:
     """The rates a maintainer kept on purpose, by rate and PR, e.g. "Kept on purpose:
-    `gemini-live` and `gemini-live-thinking` output · #2686". The PR says why."""
-    by_rate: dict[tuple[str, int | None], list[str]] = {}
+    `gemini-live` and `gemini-live-thinking` output · #2686". The PR says why. Whole rates
+    are named while they fit one context block, up to MAX_NAMED_MODELS of them, and the
+    rest are counted."""
+    by_rate: dict[tuple[str, int | None], dict[str, None]] = {}
     for item in reviewed:
-        by_rate.setdefault((item["field"], item["pr"]), []).append(item["model"])
-    parts = []
-    for (field, pr), models in list(by_rate.items())[:MAX_NAMED_MODELS]:
-        names = [_code(model) for model in dict.fromkeys(models)]
-        if len(names) > MAX_NAMED_MODELS:
-            names = [*names[:MAX_NAMED_MODELS], f"{len(names) - MAX_NAMED_MODELS} more"]
+        by_rate.setdefault((item["field"], item["pr"]), {})[item["model"]] = None
+    hidden = sum(len(models) for models in by_rate.values())
+    room = CONTEXT_LIMIT - len(f"; {_plural(hidden, 'other rate')}{_in(more_in)}")
+    text = "Kept on purpose:"
+    for count, ((field, pr), models) in enumerate(by_rate.items()):
+        names = [_code(model) for model in list(models)[:MAX_NAMED_MODELS]]
+        if len(models) > MAX_NAMED_MODELS:
+            names.append(f"{len(models) - MAX_NAMED_MODELS} more")
         rate = f"{_join(names)} {FIELD_LABELS[field]}"
-        parts.append(f"{rate} · {_pr_link(pr, urls)}" if pr else rate)
-    rest = len(by_rate) - MAX_NAMED_MODELS
-    more = f"; {_plural(rest, 'other rate')}{_in(more_in)}" if rest > 0 else ""
-    return f"Kept on purpose: {'; '.join(parts)}{more}"
+        rate += f" · {_pr_link(pr, urls)}" if pr else ""
+        if count == MAX_NAMED_MODELS or len(text) + 2 + len(rate) > room:
+            break
+        text += f"{'; ' if count else ' '}{rate}"
+        hidden -= len(models)
+    if not hidden:
+        return text
+    if text.endswith(":"):
+        return f"{text} {_plural(hidden, 'rate')}{_in(more_in)}"
+    return f"{text}; {_plural(hidden, 'other rate')}{_in(more_in)}"
 
 
 def build_payload(report: dict, report_url: str | None = None, more_in: str | None = None) -> dict:

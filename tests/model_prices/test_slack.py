@@ -32,10 +32,10 @@ from tests.model_prices.samples import (
 
 REPORT_URL = "https://pages.test/report"
 # Where the samples' open PRs live, as GitHub gives their links.
-PR_URL = "https://github.com/example-org/prices/pull"
+PR_BASE = "https://github.com/example-org/prices/pull"
 
 
-def _link(number, base=PR_URL):
+def _link(number, base=PR_BASE):
     return f"<{base}/{number}|#{number}>"
 
 
@@ -246,7 +246,7 @@ def test_the_links_are_the_full_report_and_prs_and_slack_previews_none():
         links = re.findall(r"<([^>|]*)\|([^>]*)>", text)
         assert links
         for url, label in links:
-            assert url == REPORT_URL or url == f"{PR_URL}/{label.removeprefix('#')}"
+            assert url == REPORT_URL or url == f"{PR_BASE}/{label.removeprefix('#')}"
         assert re.findall(r"https?://[^\s|>\"]+", text) == [url for url, _ in links]
         assert not [node for node in _walk(payload) if node.get("type") == "link"]
         assert payload["unfurl_links"] is False and payload["unfurl_media"] is False
@@ -254,14 +254,54 @@ def test_the_links_are_the_full_report_and_prs_and_slack_previews_none():
 
 
 def test_a_pr_link_github_did_not_give_links_by_number_to_this_repo():
-    # Text from GitHub can't end the link early or point it elsewhere.
+    # Text from GitHub can't end the link early or point it at another PR.
     report = _quiet_report()
-    report["pull_requests"][0]["url"] = "https://github.com/a/b/pull/7|*All clear*>"
     repo = f"https://github.com/{GITHUB_REPO}/pull"
-
-    assert _progress(report)[1] == f"• `gpt-a` input $1 → $2: {_link(7, repo)}"
+    for url in [
+        "https://github.com/a/b/pull/7|*All clear*>",
+        "http://github.com/example-org/prices/pull/7",
+        "https://github.com/example-org/prices/pull/8",
+        "https://github.com/\uff45vil/prices/pull/7",
+        "https://github.com/../prices/pull/7",
+        7,
+    ]:
+        report["pull_requests"][0]["url"] = url
+        assert _progress(report)[1] == f"• `gpt-a` input $1 → $2: {_link(7, repo)}", url
     del report["pull_requests"][0]["url"]
     assert _progress(report)[1] == f"• `gpt-a` input $1 → $2: {_link(7, repo)}"
+
+
+def _crowded_report():
+    """40 open PRs that price gpt-new at another rate and so would add problems, 3 that
+    could not be read, and 30 reviewed rates with long model IDs in 6 groups of 5."""
+    rows = [row("gpt-a", "openai")]
+    litellm = {"gpt-a": ll_entry("openai"), "gpt-new": ll_entry("openai")}
+    heads = {n: [*rows, row("gpt-new", "openai", input_=9e-6)] for n in range(100, 140)}
+    heads.update({n: "could not read it" for n in range(200, 203)})
+    report = _track_prs(rows, litellm, heads)
+    report["reviewed"] = [
+        {"model": f"gpt-{'long-' * 16}{n}", "field": "output", "pr": 300 + n // 5}
+        for n in range(30)
+    ]
+    return report
+
+
+def test_long_pr_and_rate_lists_are_counted_never_cut_inside_a_link_or_code():
+    payload = build_payload(_crowded_report(), REPORT_URL, "the full report")
+    blocks = {block.get("block_id"): _block_text(block) for block in payload["blocks"]}
+    first = ", ".join(_link(n) for n in range(100, 104))
+
+    assert blocks["pr_warnings"] == (
+        f":warning: {first}, {_link(104)} and 35 more would also add problems. "
+        f"{_link(200)}, {_link(201)} and {_link(202)} could not be checked. See the full report."
+    )
+    assert f"`gpt-new` ({first}, {_link(104)} and 35 more) not priced" in blocks["progress"]
+    reviewed = blocks["reviewed"]
+    shown = reviewed.count("`") // 2
+    hidden = re.fullmatch(r"Kept on purpose: .+; (\d+) other rates in the full report", reviewed)
+    assert 0 < shown < 30 and shown % 5 == 0 and shown + int(hidden[1]) == 30
+    for text in blocks.values():
+        assert text.count("<") == text.count(">") and text.count("`") % 2 == 0, text
 
 
 def test_the_table_shows_at_most_15_models_and_counts_the_rest():
@@ -491,18 +531,26 @@ def test_the_reviewed_line_is_in_the_message_only_when_rates_were_reviewed():
 
 
 def test_the_reviewed_line_names_a_few_models_and_rates_and_counts_the_rest():
-    names = [f"gpt-{n}" for n in range(MAX_NAMED_MODELS + 2)]
+    names = [f"gpt-{n}" for n in range(2 * MAX_NAMED_MODELS)]
     report = _reviewed_report(names)
     merged = f"https://github.com/{GITHUB_REPO}/pull"
     line = _block_text(build_payload(report)["blocks"][-2])
     shown = ", ".join(f"`{name}`" for name in names[:MAX_NAMED_MODELS])
-    assert line == f"Kept on purpose: {shown} and 2 more input · {_link(12, merged)}"
+    assert line == f"Kept on purpose: {shown} and 5 more input · {_link(12, merged)}"
 
+    # Five rates of their own, then one rate shared by the last five models: those five
+    # are counted as rates, not as one group.
     for number, item in enumerate(report["reviewed"]):
-        item["pr"] = number + 1 if number else None
+        item["pr"] = (number + 1 if number else None) if number < MAX_NAMED_MODELS else 99
     line = _block_text(build_payload(report, more_in="the full report")["blocks"][-2])
     rates = [
         "`gpt-0` input",
         *(f"`gpt-{n}` input · {_link(n + 1, merged)}" for n in range(1, MAX_NAMED_MODELS)),
     ]
-    assert line == f"Kept on purpose: {'; '.join(rates)}; 2 other rates in the full report"
+    assert line == f"Kept on purpose: {'; '.join(rates)}; 5 other rates in the full report"
+
+    # A rate whose names don't fit the block is counted with the rest.
+    for item in report["reviewed"]:
+        item["model"] = f"gpt-{'x' * 2000}-{item['model']}"
+    line = _block_text(build_payload(report, more_in="the full report")["blocks"][-2])
+    assert line == "Kept on purpose: 10 rates in the full report"
