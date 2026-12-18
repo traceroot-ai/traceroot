@@ -128,9 +128,13 @@ describe("GET", () => {
     expect(data[0].caseCount).toBe(0);
   });
 
-  it("pages with the requested limit/page", async () => {
+  it("breaks update-time ties by unique ID before applying the page offset", async () => {
     await GET(getReq("limit=10&page=2"), params);
-    expect(listArgs()).toMatchObject({ take: 10, skip: 20 });
+    expect(listArgs()).toMatchObject({
+      orderBy: [{ updateTime: "desc" }, { id: "desc" }],
+      take: 10,
+      skip: 20,
+    });
   });
 
   it("clamps a limit above the cap and a negative page", async () => {
