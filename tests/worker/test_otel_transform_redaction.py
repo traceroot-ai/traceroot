@@ -273,6 +273,35 @@ def test_ids_names_and_counts_are_untouched(monkeypatch):
     assert trace["git_ref"] == "main"
 
 
+@pytest.mark.parametrize(
+    ("header", "secret"),
+    [
+        ("Basic RkFLRTpGQUtF", "RkFLRTpGQUtF"),  # base64 of FAKE:FAKE
+        # Under the 16 characters a headerless `Bearer` token needs.
+        ("Bearer FAKE5678fake", "FAKE5678fake"),
+    ],
+)
+def test_authorization_header_array_attribute_is_redacted(header, secret):
+    # OpenTelemetry HTTP semconv records each request header as a string array.
+    payload = make_otel_payload(
+        [
+            make_span(
+                TRACE,
+                ROOT,
+                attributes=[_array_attr("http.request.header.authorization", [header])],
+            )
+        ]
+    )
+
+    _, (span,) = transform_otel_to_clickhouse(payload, PROJECT)
+
+    assert secret not in span["metadata"]
+    scheme = header.split()[0]
+    assert json.loads(span["metadata"])["http.request.header.authorization"] == [
+        f"{scheme} {REDACTED}"
+    ]
+
+
 def test_inline_image_passes_byte_identical():
     traces, spans = transform_otel_to_clickhouse(_payload(), PROJECT)
 

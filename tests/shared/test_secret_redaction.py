@@ -40,6 +40,13 @@ _POSITIVE = [c for c in _CORPUS if c["secret"] is not None]
 
 ANTHROPIC = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0000"
 
+# PEM armor lines are built at runtime, as in capture-policy.test.ts: a literal header
+# in this file reads as a real private key to secret scanners.
+PEM_BEGIN = "-----" + "BEGIN PRIVATE KEY-----"
+PEM_END = "-----" + "END PRIVATE KEY-----"
+RSA_BEGIN = "-----" + "BEGIN RSA PRIVATE KEY-----"
+RSA_END = "-----" + "END RSA PRIVATE KEY-----"
+
 
 def _try_json(text):
     try:
@@ -160,7 +167,8 @@ def test_url_password_holding_a_key_is_redacted_once():
 
 
 def test_bearer_carrying_a_jwt_keeps_the_scheme_word():
-    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.FAKEsigFAKEsig00"
+    # Joined at runtime so secret scanners do not read the fixture as a real JWT.
+    jwt = ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJGQUtFIn0", "FAKEsigFAKEsig00"))
     assert redact(f"bearer {jwt}") == f"bearer {REDACTED}"
 
 
@@ -174,9 +182,7 @@ def test_case_folding_that_changes_length_still_finds_case_insensitive_formats()
 
 
 def test_unterminated_pem_inside_double_encoded_json_keeps_both_levels_parseable():
-    inner = json.dumps(
-        {"key": "-----BEGIN RSA PRIVATE KEY-----\nMIIEFAKEFAKE\nFAKEFAKE", "after": [1, "x"]}
-    )
+    inner = json.dumps({"key": RSA_BEGIN + "\nMIIEFAKEFAKE\nFAKEFAKE", "after": [1, "x"]})
     outer = json.dumps({"raw": inner, "n": 2})
     out = redact(outer)
     parsed = json.loads(out)
@@ -184,17 +190,14 @@ def test_unterminated_pem_inside_double_encoded_json_keeps_both_levels_parseable
     inner_parsed = json.loads(parsed["raw"])
     assert inner_parsed["after"] == [1, "x"]
     assert "MIIEFAKEFAKE" not in out
-    assert inner_parsed["key"].startswith("-----BEGIN RSA PRIVATE KEY-----" + REDACTED)
+    assert inner_parsed["key"].startswith(RSA_BEGIN + REDACTED)
 
 
 def test_pem_before_an_escaped_quote_keeps_both_json_levels_parseable():
-    value = '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\\"def'  # ends: backslash, quote, def
+    value = RSA_BEGIN + '\nMIIabc\\"def'  # ends: backslash, quote, def
     outer = json.dumps({"k": json.dumps({"p": value})})
     inner = json.loads(json.loads(redact(outer))["k"])
-    assert (
-        inner["p"]
-        == f'-----BEGIN RSA PRIVATE KEY-----{REDACTED}-----END RSA PRIVATE KEY-----\\"def'
-    )
+    assert inner["p"] == f'{RSA_BEGIN}{REDACTED}{RSA_END}\\"def'
 
 
 def test_long_run_ends_at_padding():
@@ -205,9 +208,7 @@ def test_long_run_ends_at_padding():
 
 
 def test_unterminated_pem_in_plain_text_runs_to_the_end():
-    assert redact("x -----BEGIN PRIVATE KEY-----\nMIIEFAKE\nmore") == (
-        f"x -----BEGIN PRIVATE KEY-----{REDACTED}-----END PRIVATE KEY-----"
-    )
+    assert redact(f"x {PEM_BEGIN}\nMIIEFAKE\nmore") == f"x {PEM_BEGIN}{REDACTED}{PEM_END}"
 
 
 @pytest.mark.parametrize(
@@ -470,7 +471,7 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
 # Near-misses for every pattern: repeated literals, tokens that run on without
 # completing a shape, unterminated structures.
 _ADVERSARIAL = {  # name -> size -> text
-    "private_key/escaped_quotes": lambda n: "-----BEGIN PRIVATE KEY-----" + '\\\\\\"x' * (n // 5),
+    "private_key/escaped_quotes": lambda n: PEM_BEGIN + '\\\\\\"x' * (n // 5),
     "bearer/digitless_then_glued": lambda n: ("Bearer " + "a" * 20 + "bearer ") * (n // 34),
     "bearer/digitless_plus_dot_chain": lambda n: "bearer+abcdefghijklmnopq." * (n // 25),
     "bearer/header_glued": lambda n: "X-Authorization" * (n // 15),
@@ -481,12 +482,10 @@ _ADVERSARIAL = {  # name -> size -> text
     "base64/wrapped_key_shaped_lines": lambda n: ("\n" + "sk-" + "a" * 73) * (n // 77),
     "base64/wrapped_escaped_key_lines": lambda n: ("\\n" + "ghp_" + "a" * 72) * (n // 78),
     "base64/padded_runs": lambda n: ("A" * 1100 + "=sk-ant-" + "a" * 20 + " ") * (n // 1130),
-    "private_key/no_end": lambda n: "-----BEGIN PRIVATE KEY-----" + "A" * n,
-    "private_key/fake_ends": lambda n: (
-        "-----BEGIN PRIVATE KEY-----" + "-----END A A A A B " * (n // 19)
-    ),
-    "private_key/repeated_begin": lambda n: "-----BEGIN PRIVATE KEY-----" * (n // 27),
-    "private_key/escapes": lambda n: "-----BEGIN PRIVATE KEY-----" + "\\\\" * (n // 2),
+    "private_key/no_end": lambda n: PEM_BEGIN + "A" * n,
+    "private_key/fake_ends": lambda n: PEM_BEGIN + "-----END A A A A B " * (n // 19),
+    "private_key/repeated_begin": lambda n: PEM_BEGIN * (n // 27),
+    "private_key/escapes": lambda n: PEM_BEGIN + "\\\\" * (n // 2),
     "bearer/spaces": lambda n: "bearer" + " " * n,
     "bearer/no_digit": lambda n: "Bearer " + "a" * n,
     "bearer/repeated": lambda n: "Bearer x" * (n // 8),

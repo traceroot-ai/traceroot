@@ -230,18 +230,23 @@ _RB = r"(?![A-Za-z0-9_-])"
 # `~`). Other escapes end the token: `%20`, `%26` or `%22` is the text around it.
 _TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/|%(?:2[BbFf]|3[Dd]|7[Ee]))"
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
-# `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form.
-_AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*[\\\"']*"
+# `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form,
+# also as the first item of an OpenTelemetry header array (`"…authorization": ["…`).
+_AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*\[?\s*[\\\"']*"
 # The same, also percent-encoded (`Authorization%3A%20Bearer%20…` in a URL or form).
-_AUTH_HEADER_OR_ENCODED = r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*[\\\"']*"
-# A URL user name: no separator, quote, escape, brace, bracket or angle bracket.
+_AUTH_HEADER_OR_ENCODED = (
+    r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*\[?\s*[\\\"']*"
+)
+# A URL user name: no separator (`/`, `?` or `#` ends the userinfo), quote, escape,
+# brace, bracket or angle bracket.
 # `"` is what keeps a match inside one JSON string; `'` is excluded for Python
 # reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
-_USERINFO = r"[^\s/:@\"'\\{}\[\]<>]"
+_USERINFO = r"[^\s/?#:@\"'\\{}\[\]<>]"
 # A URL password: the same, but `:` and `@` are allowed (both are legal in a
 # password, and an unencoded `@` is common), so the password runs to the LAST `@`
-# before a `/`, quote, escape or space and no tail of it is left as the "host".
-_URL_PASSWORD = r"[^\s/\"'\\{}\[\]<>]"
+# before a `/`, `?`, `#`, quote, escape or space and no tail of it is left as the
+# "host".
+_URL_PASSWORD = r"[^\s/?#\"'\\{}\[\]<>]"
 
 # Order is the tie-break for matches starting at the same index: the more specific
 # shape first.
