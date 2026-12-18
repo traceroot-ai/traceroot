@@ -22,54 +22,13 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 
+from shared.protobuf_wire import read_varint, write_varint
 from shared.utf8_repair import repair_bytes
 
 logger = logging.getLogger(__name__)
 
 # protobuf's own recursion limit; a deeper message would not parse anyway.
 _MAX_DEPTH = 100
-
-
-def _read_varint(buf: bytes, pos: int, end: int) -> tuple[int, int]:
-    """Read one protobuf varint.
-
-    Args:
-        buf (bytes): The buffer to read from.
-        pos (int): Where to start.
-        end (int): The last readable byte, exclusive.
-
-    Returns:
-        tuple[int, int]: The value, and the position after it.
-
-    Raises:
-        DecodeError: If the varint runs past ``end`` or is too long to be one.
-    """
-    result = 0
-    shift = 0
-    while True:
-        if pos >= end:
-            raise DecodeError("Truncated varint")
-        byte = buf[pos]
-        pos += 1
-        result |= (byte & 0x7F) << shift
-        if byte < 0x80:
-            return result, pos
-        shift += 7
-        if shift > 63:
-            raise DecodeError("Varint is too long")
-
-
-def _write_varint(value: int) -> bytes:
-    """Encode one protobuf varint."""
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
 
 
 def _repair_message(
@@ -102,12 +61,12 @@ def _repair_message(
     repaired = 0
     while pos < end:
         field_start = pos
-        tag, pos = _read_varint(buf, pos, end)
+        tag, pos = read_varint(buf, pos, end)
         wire_type = tag & 7
         if wire_type == 2:
             # A length-delimited field: a string, a bytes value, a nested
             # message, or a packed repeated field.
-            length, value_start = _read_varint(buf, pos, end)
+            length, value_start = read_varint(buf, pos, end)
             stop = value_start + length
             if stop > end:
                 raise DecodeError("Truncated length-delimited field")
@@ -124,12 +83,14 @@ def _repair_message(
                 )
                 repaired += nested
             out += buf[field_start:pos]  # the tag, as it was sent
-            out += _write_varint(len(value))
+            # The length is rewritten because a repaired string can be a
+            # different length from the one that was sent.
+            out += write_varint(len(value))
             out += value
             pos = stop
             continue
         if wire_type == 0:
-            _, pos = _read_varint(buf, pos, end)
+            _, pos = read_varint(buf, pos, end)
         elif wire_type == 1:
             pos += 8
         elif wire_type == 5:
