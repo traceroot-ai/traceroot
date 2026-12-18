@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { prisma, ModelSource } from "@traceroot/core";
-import { existingLoopSignals } from "@traceroot/core/loops";
+import { existingLoopSignals, type ClaimedLoopAttempt } from "@traceroot/core/loops";
 import {
   LOOP_LIMITS,
   LOOP_RUN_TRIGGER_POLICY,
@@ -23,7 +23,13 @@ import {
   type RunStreamResult,
 } from "./run-stream.js";
 import { ROOT_SPAN_NAME, turnTraceId, type AgentTraceMeta } from "./self-trace.js";
-import { getSession, type SessionManager } from "./session.js";
+import {
+  attemptPersist,
+  directPersist,
+  getSession,
+  type Persist,
+  type SessionManager,
+} from "./session.js";
 import { newLoopRunState, type LoopRunState } from "./tools/loop/budget.js";
 import { describeLoopWindow } from "./tools/query-window.js";
 import { createLoopTools, loopWindow } from "./tools/loop/index.js";
@@ -171,7 +177,40 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
   const body = parseRequest(raw);
   if (typeof body === "string") return c.json({ error: body }, 400);
 
-  const run = await prisma.loopRun.findUnique({
+  const run = await readLoopRun(runId);
+  // A run of another project is as missing as no run at all.
+  if (!run || run.projectId !== projectId) return c.json({ error: "loop run not found" }, 404);
+  if (run.status !== "running") {
+    return c.json({ error: `loop run is ${run.status}, not running` }, 409);
+  }
+  if (run.sessionId !== null && run.sessionId !== body.sessionId) {
+    return c.json({ error: "sessionId is not this run's session" }, 400);
+  }
+  // The worker's system session in this project (getSession scopes a
+  // user-less caller to system sessions of the named project).
+  const session = await getSession(body.sessionId, "", projectId);
+  if (!session) return c.json({ error: "session not found" }, 404);
+
+  if (!claimRun(body.sessionId))
+    return c.json({ error: "a run is already in progress for this session" }, 409);
+  return c.json(
+    await executeLoopTurn({
+      run,
+      session,
+      body,
+      projectId,
+      runId,
+      requestStart,
+      signal: c.req.raw.signal,
+      persist: directPersist,
+    }),
+  );
+});
+
+type LoopRun = NonNullable<Awaited<ReturnType<typeof readLoopRun>>>;
+
+async function readLoopRun(runId: string) {
+  return prisma.loopRun.findUnique({
     where: { id: runId },
     select: {
       id: true,
@@ -192,23 +231,58 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       },
     },
   });
-  // A run of another project is as missing as no run at all.
-  if (!run || run.projectId !== projectId) return c.json({ error: "loop run not found" }, 404);
-  if (run.status !== "running") {
-    return c.json({ error: `loop run is ${run.status}, not running` }, 409);
-  }
-  if (run.sessionId !== null && run.sessionId !== body.sessionId) {
-    return c.json({ error: "sessionId is not this run's session" }, 400);
-  }
-  // The worker's system session in this project (getSession scopes a
-  // user-less caller to system sessions of the named project).
-  const session = await getSession(body.sessionId, "", projectId);
-  if (!session) return c.json({ error: "session not found" }, 404);
+}
 
-  if (!claimRun(body.sessionId)) {
-    return c.json({ error: "a run is already in progress for this session" }, 409);
-  }
+/** Run a claimed attempt's turn; every shared write is guarded by its ownership. */
+export async function executeDurableLoopTurn(
+  job: ClaimedLoopAttempt,
+  signal: AbortSignal,
+): Promise<LoopAgentResult> {
+  const run = await readLoopRun(job.runId);
+  if (!run) return errorResult("Loop run not found");
+  const session = await getSession(job.sessionId, "", job.projectId);
+  if (!session) return errorResult("Loop session not found");
+  // Stopped while reading: don't start a turn nobody will store.
+  if (signal.aborted) return errorResult("Loop attempt stopped before it started");
+  if (!claimRun(job.sessionId)) return errorResult("a run is already in progress for this session");
+  const requestStart = Date.now();
+  return executeLoopTurn({
+    run,
+    session,
+    body: {
+      sessionId: job.sessionId,
+      deadlineMs: Math.max(1, job.deadline.getTime() - requestStart),
+      model: job.model ?? undefined,
+      providerName: job.provider ?? undefined,
+      source: job.source ?? undefined,
+    },
+    projectId: job.projectId,
+    runId: job.runId,
+    requestStart,
+    signal,
+    persist: attemptPersist(job.owner),
+  });
+}
 
+async function executeLoopTurn({
+  run,
+  session,
+  body,
+  projectId,
+  runId,
+  requestStart,
+  signal,
+  persist,
+}: {
+  run: LoopRun;
+  session: NonNullable<Awaited<ReturnType<typeof getSession>>>;
+  body: LoopRunRequest;
+  projectId: string;
+  runId: string;
+  requestStart: number;
+  signal: AbortSignal;
+  persist: Persist;
+}): Promise<LoopAgentResult> {
   let loopSignals: ExistingLoopSignal[];
   let recordedKeys: string[];
   try {
@@ -219,7 +293,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
   } catch (error) {
     releaseRun(body.sessionId);
     console.error(`[Agent] Loop run ${runId} could not read its signals:`, error);
-    return c.json(errorResult(error));
+    return errorResult(error);
   }
   const findingKeys = [...new Set([...loopSignals.map((s) => s.key), ...recordedKeys])];
 
@@ -263,7 +337,11 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       findingKeysBySignal: new Map(loopSignals.map((s) => [s.signalId, s.key])),
       maxNewFindingKeys,
       dryRun: run.loop.dryRun,
+      persist,
     });
+    // A cached agent (from a member's chat in this session, say) writes through
+    // its own session manager: build this turn's agent with this turn's writes.
+    removeAgent(body.sessionId);
     ({ agent, sessionManager } = await getOrCreateAgent({
       sessionId: body.sessionId,
       projectId,
@@ -274,6 +352,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
       model: body.model,
       providerName: body.providerName,
       source: body.source,
+      persist,
     }));
     userRow = await sessionManager.appendMessage("user", message, attribution);
   } catch (error) {
@@ -281,7 +360,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
     releaseRun(body.sessionId);
     removeAgent(body.sessionId);
     console.error(`[Agent] Loop run ${runId} could not start:`, error);
-    return c.json(errorResult(error));
+    return errorResult(error);
   }
 
   const trace: AgentTraceMeta = {
@@ -296,7 +375,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
 
   // The worker is the only client. When its request goes away (it timed out or
   // died), the turn stops: a reclaimed run must not overlap a turn still going.
-  const request = c.req.raw.signal;
+  const request = signal;
   const stopForCaller = () => agent?.abort();
   request.addEventListener("abort", stopForCaller, { once: true });
 
@@ -347,7 +426,7 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
 
   const runError = result.error;
   const status = loopRunOutcome({ timedOut, state, runError });
-  return c.json({
+  return {
     status,
     summary: state.summary,
     tracesRead: state.tracesRead,
@@ -357,5 +436,5 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
     modelUsed: modelUsed(agent, body),
     // The one dry-run gate: a dry run's findings are checked but never handed to the worker.
     findings: run.loop.dryRun ? [] : [...state.findings.values()],
-  } satisfies LoopAgentResult);
-});
+  } satisfies LoopAgentResult;
+}

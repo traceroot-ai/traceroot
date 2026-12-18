@@ -810,6 +810,56 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       });
     });
 
+    it.each([
+      ["direct", "false"],
+      ["durable", "true"],
+    ])(
+      "does not link a session once the run moved to another attempt (%s)",
+      async (_mode, durable) => {
+        vi.stubEnv("LOOP_DURABLE_EXECUTION", durable);
+        const ids = await setup();
+        // First look: a session it links is marked unmetered, so an unguarded link would show.
+        const run = await addRun(ids, { trigger: "first_look" });
+        const answer = fetchMock.getMockImplementation()!;
+        // A reclaim moves the run to its next attempt while the session is created.
+        fetchMock.mockImplementation(async (target: string, init: RequestInit) => {
+          const res = await answer(target, init);
+          if (target.endsWith("/sessions")) {
+            await prisma.loopRun.update({
+              where: { id: run.id },
+              data: { attempts: { increment: 1 } },
+            });
+          }
+          return res;
+        });
+        const errors = vi.mocked(console.error);
+
+        try {
+          await runJob(run.id);
+        } finally {
+          vi.stubEnv("LOOP_DURABLE_EXECUTION", undefined);
+        }
+
+        expect(errors).toHaveBeenCalledWith(
+          `[Loops] run=${run.id} failed:`,
+          expect.objectContaining({ message: "Loop attempt is no longer current" }),
+        );
+        expect(await runRow(run.id)).toMatchObject({
+          status: "running",
+          attempts: 2,
+          sessionId: null,
+          finishedAt: null,
+          error: null,
+        });
+        const session = await prisma.aISession.findUniqueOrThrow({ where: { id: lastSessionId! } });
+        expect(session.metered).toBe(true);
+        expect(await prisma.loopRunAttempt.findUnique({ where: { runId: run.id } })).toBeNull();
+        expect(fetchMock.mock.calls.map(([target]) => String(target))).not.toContainEqual(
+          expect.stringContaining("/loop-runs/"),
+        );
+      },
+    );
+
     it("records the agent's outcome: a failed answer fails the run", async () => {
       const ids = await setup();
       const run = await addRun(ids);

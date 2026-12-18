@@ -55,6 +55,9 @@ export type {
   Score,
 } from "@prisma/client";
 
+// Environment switches shared by the services
+export * from "./env-flag.ts";
+
 // Constants & Zod schemas
 export * from "./constants.ts";
 export * from "./schemas.ts";
