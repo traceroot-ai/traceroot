@@ -103,7 +103,6 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       secretHash,
       keyHint,
       name: name ?? null,
-      // Defaults to ingest; admin keys are never minted from this route.
       scope,
       expireTime: expire_time ? new Date(expire_time) : null,
     },
@@ -118,7 +117,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   return NextResponse.json(
     {
       id: savedKey.id,
-      key: accessKey, // Returned once on creation.
+      key: accessKey,
       key_hint: savedKey.keyHint,
       name: savedKey.name,
       scope: parseScope(savedKey.scope),

@@ -11,7 +11,6 @@ const MAX_BODY_BYTES = 64 * 1024;
 const createKeySchema = z.object({
   name: z.string().min(1, "Name is required").max(100, "Name too long"),
   expires_in_days: z.number().int().positive().max(3650).nullable().optional(),
-  // `admin` parses here so the handler below can refuse it with 403 by name.
   scope: z.enum(API_KEY_SCOPES).optional(),
 });
 
@@ -62,7 +61,6 @@ export async function POST(request: NextRequest) {
     return result.response;
   }
 
-  // Bound raw bytes before JSON parsing (direct calls bypass gateway limits).
   const read = await readLimitedJson(request, MAX_BODY_BYTES);
   if (!read.ok) {
     return publicError(read.status === 413 ? "Request body too large" : read.error, read.status);
@@ -74,7 +72,6 @@ export async function POST(request: NextRequest) {
   }
   const { name, expires_in_days } = parsed.data;
 
-  // Keys cannot mint admin keys, preventing a leaked admin key from minting successors.
   if (parsed.data.scope === "admin") {
     return publicError(
       "An API key can only create read- or ingest-scoped keys. Create an admin key with a signed-in user's credential.",
@@ -110,6 +107,5 @@ export async function POST(request: NextRequest) {
     select: keyMetadataSelect,
   });
 
-  // `key` is returned once; only its hash is stored.
   return NextResponse.json({ ...serializeKey(created), key: secret }, { status: 201 });
 }

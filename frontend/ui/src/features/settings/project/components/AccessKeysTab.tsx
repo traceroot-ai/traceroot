@@ -138,7 +138,6 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const accessKeys = data?.access_keys || [];
 
-  // `.env` configures the SDK, so only show a key that can ingest (never read-only).
   const newestIngestKey = accessKeys.find((k) => scopeCovers(parseScope(k.scope), "ingest"));
   const envBlockContent =
     newKeyData && scopeCovers(parseScope(newKeyData.scope), "ingest")

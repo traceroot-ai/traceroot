@@ -9,12 +9,10 @@ const createKeySchema = z.object({
   userId: z.string().min(1, "userId is required"),
   projectId: z.string().min(1, "projectId is required"),
   name: z.string().min(1, "Name is required").max(100, "Name too long"),
-  // Defaults to `ingest`; `admin` requires workspace ADMIN role below.
   scope: z.enum(API_KEY_SCOPES).optional(),
   expiresInDays: z.number().int().positive().max(3650).nullable().optional(),
 });
 
-// POST /api/internal/user-create-project-key — mints a project key for an authenticated userId.
 export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -51,7 +49,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Insufficient project permissions" }, { status: 403 });
   }
 
-  // Only workspace ADMINs may mint admin keys, matching the dashboard revoke threshold.
   if (scope === "admin" && membership.role !== Role.ADMIN) {
     return NextResponse.json(
       { error: "Minting an admin-scoped key requires the workspace admin role" },
@@ -97,7 +94,6 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  // `key` is returned once; only its hash is stored.
   return NextResponse.json(
     {
       valid: true,
