@@ -1,14 +1,19 @@
 """
 Detector trigger evaluation and BullMQ enqueue.
 
-Called from process_s3_traces after ClickHouse insert.
-Non-blocking: exceptions are caught and logged, never re-raised.
+Called from process_s3_traces after ClickHouse insert, via
+schedule_detector_enqueue: the enqueue runs as its own Celery task
+(enqueue_detector_runs_task) so a brief Postgres, Redis or ClickHouse outage
+at root-span arrival is retried with backoff instead of silently dropping
+detection for that trace. Scheduling never raises into ingestion.
 
 Exactly-once triggering: the ingest batch carrying a trace's root span claims
 the trace via a Redis lock, evaluates trigger conditions plus deterministic
 sampling, and enqueues a single delayed BullMQ job. The worker waits until the
 trace has been quiet for EVALUATOR_DELAY (no new span) before evaluating, so
-later batches need no extra enqueue work.
+later batches need no extra enqueue work. Retrying the enqueue task is safe
+for the same reason: the NX claim and the deterministic BullMQ jobId dedup
+any trace an earlier attempt already handled.
 """
 
 import asyncio
@@ -18,6 +23,8 @@ import logging
 import operator
 import uuid
 from decimal import Decimal
+
+from worker.celery_app import app
 
 logger = logging.getLogger(__name__)
 
@@ -533,16 +540,19 @@ def _claim_and_enqueue(
         raise
 
 
-def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
+def _enqueue_detector_runs_or_raise(project_id: str, traces_with_root: set[str]) -> None:
     """Claim and (conditions + sampling permitting) enqueue detection for traces
-    whose root span arrived in this ingest batch.
+    whose root span arrived in this ingest batch, raising on failure.
 
-    Called after trace ingestion. Only the root-bearing traces are passed in;
-    batches without a trace's root span enqueue nothing for it (the worker waits
-    out the quiescence window before evaluating, so late spans need no enqueue).
+    Only the root-bearing traces are passed in; batches without a trace's root
+    span enqueue nothing for it (the worker waits out the quiescence window
+    before evaluating, so late spans need no enqueue).
 
-    This function is intentionally non-raising — detector failures must not
-    break trace ingestion.
+    A per-trace failure does not stop the rest of the batch: every trace is
+    attempted, then the first failure is re-raised so the caller can retry.
+    Replaying the whole batch is safe — traces already handled lose the NX
+    claim (or dedup on the BullMQ jobId), and a failed trace released its
+    claim, so the retry re-claims exactly the traces that still need it.
 
     Args:
         project_id (str): Project that owns the traces.
@@ -552,48 +562,118 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
     if not traces_with_root:
         return
 
-    try:
-        root_traces = list(traces_with_root)
-        redis_client = _get_redis()
-        detectors = _get_active_detectors(project_id)
-        summaries = (
-            _get_trace_summaries(
-                project_id,
-                root_traces,
-                include_trace_metadata=_has_metadata_condition(detectors),
-            )
-            if detectors
-            else {}
+    root_traces = list(traces_with_root)
+    redis_client = _get_redis()
+    detectors = _get_active_detectors(project_id)
+    summaries = (
+        _get_trace_summaries(
+            project_id,
+            root_traces,
+            include_trace_metadata=_has_metadata_condition(detectors),
         )
-        for trace_id in root_traces:
-            # The summary query is scoped to source = 'user', and the root span was
-            # inserted before this call, so a customer trace always has a summary
-            # here. One without is internal telemetry: skip it before the claim,
-            # rather than let a detector with no conditions evaluate it.
-            if detectors and trace_id not in summaries:
-                logger.debug(f"Trace {trace_id} has no customer spans; not a detector target")
-                continue
-            # Per-trace try/except so an unexpected per-trace failure (Redis,
-            # BullMQ) only drops the offending trace — remaining traces in the
-            # batch still get enqueued. Malformed conditions no longer raise:
-            # _eval_condition evaluates them False.
-            try:
-                _claim_and_enqueue(
-                    redis_client,
-                    project_id,
-                    trace_id,
-                    detectors,
-                    summaries.get(trace_id, {}),
-                )
-            except Exception as trace_err:
-                logger.error(
-                    f"Failed to enqueue detector run for trace {trace_id}: {trace_err}",
-                    exc_info=True,
-                )
+        if detectors
+        else {}
+    )
+    first_error: Exception | None = None
+    for trace_id in root_traces:
+        # The summary query is scoped to source = 'user', and the root span was
+        # inserted before this call, so a customer trace always has a summary
+        # here. One without is internal telemetry: skip it before the claim,
+        # rather than let a detector with no conditions evaluate it.
+        if detectors and trace_id not in summaries:
+            logger.debug(f"Trace {trace_id} has no customer spans; not a detector target")
+            continue
+        # Per-trace try/except so an unexpected per-trace failure (Redis,
+        # BullMQ) does not block the remaining traces in the batch; the
+        # failure is re-raised after the loop so the task retries. Malformed
+        # conditions no longer raise: _eval_condition evaluates them False.
+        try:
+            _claim_and_enqueue(
+                redis_client,
+                project_id,
+                trace_id,
+                detectors,
+                summaries.get(trace_id, {}),
+            )
+        except Exception as trace_err:
+            logger.error(
+                f"Failed to enqueue detector run for trace {trace_id}: {trace_err}",
+                exc_info=True,
+            )
+            if first_error is None:
+                first_error = trace_err
 
+    if first_error is not None:
+        raise first_error
+
+
+def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
+    """Enqueue detection inline, never raising.
+
+    The synchronous, best-effort form of _enqueue_detector_runs_or_raise:
+    detector failures are logged, not propagated, so they cannot break trace
+    ingestion. Ingest normally goes through schedule_detector_enqueue, which
+    retries; this stays as its fallback when the task cannot be queued.
+
+    Args:
+        project_id (str): Project that owns the traces.
+        traces_with_root (set[str]): Trace IDs whose root span arrived in this
+            batch; each is claimed once and enqueued if it triggers.
+    """
+    try:
+        _enqueue_detector_runs_or_raise(project_id, traces_with_root)
     except Exception as e:
         # Non-blocking: log and return, never raise
         logger.error(
             f"Failed to enqueue detector runs for project {project_id}: {e}",
             exc_info=True,
         )
+
+
+@app.task(
+    name="worker.detector_tasks.enqueue_detector_runs",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,  # Max 10 minutes between retries, as for ingest
+    max_retries=5,
+)
+def enqueue_detector_runs_task(project_id: str, trace_ids: list[str]) -> None:
+    """Retryable detector enqueue for one root-bearing ingest batch.
+
+    Detection is triggered only by the batch carrying a trace's root span, so
+    if Postgres, Redis or ClickHouse is briefly unavailable at that moment
+    there is no later batch to re-trigger it. Running the enqueue as its own
+    task (instead of inline in process_s3_traces, whose success would end
+    the matter) lets Celery retry it with backoff until the dependency
+    recovers; the NX claim and deterministic BullMQ jobId make replays safe.
+
+    Args:
+        project_id (str): Project that owns the traces.
+        trace_ids (list[str]): Root-bearing trace IDs from the ingest batch.
+    """
+    _enqueue_detector_runs_or_raise(project_id, set(trace_ids))
+
+
+def schedule_detector_enqueue(project_id: str, traces_with_root: set[str]) -> None:
+    """Queue the retryable detector enqueue for a root-bearing batch. Never raises.
+
+    If the task cannot be queued (broker unavailable), fall back to the
+    inline best-effort enqueue rather than drop detection outright; if the
+    task was in fact queued despite the error, the NX claim and BullMQ jobId
+    dedup the overlap.
+
+    Args:
+        project_id (str): Project that owns the traces.
+        traces_with_root (set[str]): Trace IDs whose root span arrived in this
+            batch; each is claimed once and enqueued if it triggers.
+    """
+    if not traces_with_root:
+        return
+    try:
+        enqueue_detector_runs_task.delay(project_id, sorted(traces_with_root))
+    except Exception as e:
+        logger.warning(
+            f"Detector enqueue for project {project_id} not queued ({e}); "
+            "falling back to inline enqueue"
+        )
+        enqueue_detector_runs(project_id, traces_with_root)

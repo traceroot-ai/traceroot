@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from rest.sql_utils import to_utc_naive
 from shared.enums import SpanKind
 from worker.celery_app import app
+from worker.detector_tasks import schedule_detector_enqueue
 from worker.staged_batch import UndecodableBatchError, load_staged_batch
 from worker.trace_activity import schedule_trace_activity_report
 
@@ -502,19 +503,18 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
                     except Exception as e:
                         logger.error(f"eval cost derivation errored: {e}", exc_info=True)
 
-        # Trigger detector runs (fire-and-forget, non-blocking). The batch that
-        # carries a trace's root span triggers detection exactly once — a Redis
-        # lock keyed on (project, trace) dedups against ingest-task retries and
-        # duplicate root delivery. Batches without the root span are ignored
-        # here; the worker waits out the quiescence window before evaluating,
-        # so late spans need no enqueue.
+        # Trigger detector runs. The batch that carries a trace's root span
+        # triggers detection exactly once — a Redis lock keyed on (project,
+        # trace) dedups against ingest-task retries and duplicate root
+        # delivery. Batches without the root span are ignored here; the worker
+        # waits out the quiescence window before evaluating, so late spans
+        # need no enqueue. The enqueue is queued as its own retrying task:
+        # inline, a brief Postgres/Redis/ClickHouse outage here would be
+        # logged and lost, since this task succeeding means nothing retries
+        # detection and no later batch carries the root. Scheduling never
+        # raises into ingestion.
         if root_bearing_trace_ids:
-            try:
-                from worker.detector_tasks import enqueue_detector_runs
-
-                enqueue_detector_runs(project_id, root_bearing_trace_ids)
-            except Exception as e:
-                logger.error(f"Failed to call detector tasks: {e}", exc_info=True)
+            schedule_detector_enqueue(project_id, root_bearing_trace_ids)
 
         # 4. Publish to Redis for live trace streaming
         if spans:

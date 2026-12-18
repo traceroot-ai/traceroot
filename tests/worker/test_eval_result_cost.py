@@ -156,7 +156,7 @@ class TestOrdinaryIngestDoesNotTouchPostgres:
 
     @pytest.fixture(autouse=True)
     def _no_detectors(self, monkeypatch):
-        monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+        monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
 
     def _process(self, monkeypatch, payload):
         s3, ch = MagicMock(), MagicMock()
