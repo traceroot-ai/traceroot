@@ -255,6 +255,26 @@ describe("POST model-providers - local address protection", () => {
     expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
     expect(modelProviderCreateMock).not.toHaveBeenCalled();
   });
+
+  it("reports the length limit, not the URL format, without parsing an over-length value", async () => {
+    const canParse = vi.spyOn(URL, "canParse");
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Long",
+        apiKey: "test-key",
+        baseUrl: "h".repeat(2049),
+      }),
+      makeParams(),
+    );
+    const urlChecks = canParse.mock.calls.length;
+    canParse.mockRestore();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    // The length check stops validation, so the URL format check never runs.
+    expect(urlChecks).toBe(0);
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
 });
 
 it("audits a new custom provider origin without recording credentials or URL parameters", async () => {
