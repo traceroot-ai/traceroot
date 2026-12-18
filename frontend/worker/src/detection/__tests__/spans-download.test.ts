@@ -84,4 +84,26 @@ describe("downloadSpansJsonl", () => {
     }
     expect(requests).toBe(2);
   });
+
+  it.each([
+    ["never responds", () => {}],
+    ["stalls mid-body", (res: http.ServerResponse) => void res.write('{"span":1}\n')],
+  ])("times out, without its own retry, when the backend %s", async (_case, respond) => {
+    let requests = 0;
+    const { downloadSpansJsonl, SPANS_DOWNLOAD_TIMEOUT_MS } = await serve((_req, res) => {
+      requests++;
+      respond(res);
+    });
+    // A real but short deadline, so the request is actually aborted.
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(200));
+
+    const attempt = downloadSpansJsonl("p1", "t1");
+
+    await expect(attempt).rejects.toMatchObject({ name: "TimeoutError" });
+    // Not unrecoverable, so the queue retries the job.
+    await expect(attempt).rejects.not.toBeInstanceOf(UnrecoverableError);
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(SPANS_DOWNLOAD_TIMEOUT_MS);
+    expect(requests).toBe(1);
+  });
 });

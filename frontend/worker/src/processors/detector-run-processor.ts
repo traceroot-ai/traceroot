@@ -19,6 +19,12 @@ const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
 /**
+ * How long the time-since-last-span check may take, response included. It returns
+ * one number, so this only cuts off a request that hung.
+ */
+export const QUIESCENCE_CHECK_TIMEOUT_MS = 30_000;
+
+/**
  * Returns the AGE of the trace's most recent span arrival in milliseconds —
  * i.e. how long the trace has been quiet (now − last span), NOT an absolute
  * epoch timestamp. The worker evaluates once this age reaches EVALUATOR_DELAY
@@ -28,7 +34,10 @@ const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 async function fetchTimeSinceLastSpanMs(projectId: string, traceId: string): Promise<number> {
   const response = await fetch(
     `${BACKEND_URL}/api/v1/internal/traces/${traceId}/time-since-last-span?project_id=${projectId}`,
-    { headers: { "X-Internal-Secret": INTERNAL_API_SECRET } },
+    {
+      headers: { "X-Internal-Secret": INTERNAL_API_SECRET },
+      signal: AbortSignal.timeout(QUIESCENCE_CHECK_TIMEOUT_MS),
+    },
   );
   if (!response.ok) {
     throw new Error(

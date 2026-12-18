@@ -14,6 +14,13 @@ import { request as httpsRequest } from "node:https";
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
+/**
+ * How long the download may take, response body included. Longer than a single-row
+ * request gets, because a large trace can take a while to query and transfer; a
+ * timeout throws like any other transient failure, so the queue retries the job.
+ */
+export const SPANS_DOWNLOAD_TIMEOUT_MS = 120_000;
+
 const STALE_SOCKET_CODES = new Set(["UND_ERR_SOCKET", "UND_ERR_CLOSED", "ECONNRESET", "EPIPE"]);
 
 /** The code of a fetch error caused by the server closing the socket (before or mid-body), else undefined. */
@@ -27,7 +34,10 @@ export async function downloadSpansJsonl(projectId: string, traceId: string): Pr
   const headers = { "X-Internal-Secret": INTERNAL_API_SECRET };
   let status: number;
   try {
-    const response = await fetch(url, { headers });
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(SPANS_DOWNLOAD_TIMEOUT_MS),
+    });
     if (response.ok) return await response.text();
     status = response.status;
   } catch (err) {
