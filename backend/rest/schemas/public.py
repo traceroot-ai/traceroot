@@ -35,9 +35,12 @@ class WhoamiResponse(BaseModel):
     # module reaches into a router, and a response schema should not be what
     # makes it start. The two are asserted identical by
     # tests/rest/test_whoami.py::test_reported_scopes_are_the_auth_layers_scopes.
-    key_scope: Literal["ingest", "admin"]
+    key_scope: Literal["read", "ingest", "admin"]
     host: str
     ui_base_url: str
+    integrations_url: str = Field(
+        description="Public UI link to the authenticated key's workspace Integrations page."
+    )
 
 
 class PublicTraceListItem(TraceListItem):
@@ -497,6 +500,11 @@ class SqlRequest(BaseModel):
         strict=True,
         description="Rows to return, clamped down to the server ceiling",
     )
+    start_after: datetime | None = Field(
+        default=None,
+        description="Earliest start time the query may read, applied to every table it "
+        "references. A start bound only; the plan's retention cutoff still applies",
+    )
 
 
 class SqlColumn(BaseModel):
@@ -659,6 +667,150 @@ class PublicAlertListResponse(BaseModel):
     meta: AlertListMeta
 
 
+# ── loops ───────────────────────────────────────────────────────────────
+
+# Mirrors LOOP_RUN_STATUSES in frontend/packages/core/src/loops/contracts.ts (parity-tested).
+LoopRunStatus = Literal[
+    "pending",
+    "running",
+    "succeeded",
+    "quiet",
+    "failed",
+    "timed_out",
+    "skipped_blocked",
+    "skipped_paused",
+    "skipped_no_traces",
+]
+
+
+class LoopSchedule(BaseModel):
+    """When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+
+    A field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.
+    """
+
+    kind: Literal["interval", "daily", "weekly"]
+    interval_hours: int | None = None
+    hour: int | None = None
+    weekday: int | None = None
+    timezone: str | None = None
+
+
+class LoopRunModel(BaseModel):
+    """The model a Loop run ran on."""
+
+    model: str | None
+    provider: str | None
+    source: str | None
+
+
+class LoopRun(BaseModel):
+    """One run of a Loop.
+
+    A ``quiet`` run finished without recording any findings. ``slot_at`` is the
+    scheduled time the run was for, null for a manual run. ``trace_reads`` counts
+    each time the run read a trace or a session, repeats and failed reads included.
+    """
+
+    id: str
+    loop_id: str
+    seq: int
+    trigger: str
+    slot_at: datetime | None
+    status: LoopRunStatus
+    started_at: datetime | None
+    finished_at: datetime | None
+    summary: str | None
+    finding_keys: list[str]
+    trace_reads: int
+    tool_calls: int | None
+    model_used: LoopRunModel | None
+    cost_usd: float | None
+    error: str | None
+    create_time: datetime
+
+
+class LoopSummary(BaseModel):
+    """A Loop with its roll-ups: last run, run count, mean run cost and signal count.
+
+    ``detector_id`` is the Loop's hidden detector; the signals it raises carry it.
+    """
+
+    id: str
+    name: str
+    template: str | None
+    schedule: LoopSchedule
+    status: str
+    dry_run: bool
+    model: str | None
+    provider: str | None
+    source: str | None
+    lookback_hours: int
+    detector_id: str
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    failure_streak: int
+    create_time: datetime
+    update_time: datetime
+    last_run: LoopRun | None
+    run_count: int
+    avg_cost_usd: float | None
+    signal_count: int
+
+
+class LoopDetail(LoopSummary):
+    """One Loop with its instructions."""
+
+    instructions: str
+
+
+class LoopCapacity(BaseModel):
+    """How many Loops the project holds against its per-project cap."""
+
+    used: int
+    max: int
+
+
+class LoopListMeta(PaginationMeta):
+    """Pagination plus the project's Loop capacity."""
+
+    capacity: LoopCapacity
+
+
+class PublicLoopListResponse(BaseModel):
+    """Paginated list of the project's Loops (oldest first)."""
+
+    data: list[LoopSummary]
+    meta: LoopListMeta
+
+
+class PublicLoopRunListResponse(BaseModel):
+    """Paginated list of a Loop's runs (newest first)."""
+
+    data: list[LoopRun]
+    meta: PaginationMeta
+
+
+class LoopMemoryNote(BaseModel):
+    """A memory note the project's Loops share. ``loop_id`` is the Loop that last wrote it."""
+
+    id: str
+    key: str
+    content: str
+    loop_id: str | None
+    loop_name: str | None
+    expires_at: datetime | None
+    expired: bool
+    updated_by_run_id: str | None
+    update_time: datetime
+
+
+class PublicLoopMemoryResponse(BaseModel):
+    """The project's Loop memory notes, newest first."""
+
+    data: list[LoopMemoryNote]
+
+
 # ── signals ─────────────────────────────────────────────────────────────
 
 # Mirrors SIGNAL_STATUSES in frontend/packages/core/src/ee/signals/constants.ts
@@ -758,3 +910,27 @@ class PublicSignalListResponse(BaseModel):
 
     data: list[SignalSummary]
     meta: PaginationMeta
+
+
+# ── labels ──────────────────────────────────────────────────────────────
+
+
+class PublicLabel(BaseModel):
+    """One label assignment. ``span_id`` is null for a trace label."""
+
+    id: str
+    trace_id: str
+    span_id: str | None
+    value: str
+    source: Literal["human", "sdk"] = Field(
+        description="`human` for a label a project member applied in TraceRoot, `sdk` for "
+        "one sent with a project API key."
+    )
+    create_time: datetime
+
+
+class PublicLabelListResponse(BaseModel):
+    """A keyset page of label assignments ordered by ``(create_time, id)``."""
+
+    data: list[PublicLabel]
+    next_cursor: str | None

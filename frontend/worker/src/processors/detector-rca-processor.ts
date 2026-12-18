@@ -1,3 +1,4 @@
+import { formatAutomaticRcaRequest } from "@traceroot/core/automatic-rca";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { DelayedError, Worker, type Job } from "bullmq";
 import { prisma, PlanType, ModelSource, type TraceStatus } from "@traceroot/core";
@@ -29,49 +30,6 @@ import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 
-/**
- * The prompt for an RCA started by signals: each listed hit started or reopened
- * a tracked signal, and hits on one trace can have unrelated causes, so the
- * answer has one section per hit, may say a hit shares another's cause, and may
- * say the trace does not explain a hit. Sections are read back by position
- * (rootCausesByOpening), so their order, the order of `findings`, is part of
- * the contract.
- */
-export function signalRcaPrompt(
-  findings: DetectorRcaJob["findings"],
-  traceId: string,
-  githubNote: string,
-): string {
-  const n = findings.length;
-  const list = findings
-    .map(
-      (f, i) =>
-        `${i + 1}. Detector "${f.detectorName}" fired` +
-        (f.signalTitle ? ` (recurring problem: "${f.signalTitle}")` : "") +
-        `:\n   ${f.summary}`,
-    )
-    .join("\n\n");
-  const intro =
-    n === 1
-      ? "A detector fired on this trace, and it is the first occurrence (or a return after a fix) of a recurring problem."
-      : `${n} detectors fired on this trace, and each is the first occurrence (or a return after a fix) of a recurring problem.`;
-  return `${intro}
-
-${list}
-
-Trace ID: ${traceId}
-
-Download and analyze this trace. Analyze each hit separately: hits on one trace can have unrelated causes. If two hits share one root cause, say so in both sections. If the trace does not show enough to explain a hit, write "Insufficient evidence" as its root cause instead of guessing.
-${githubNote}
-
-Output one section per hit, in the order above:
-### <number>. <detector name>
-- Root cause: [one sentence, or "Insufficient evidence"]
-- Code location: [file:line if found, else "not identified"]
-- Recent changes: [relevant commits/PRs if found, else "not checked"]
-- Recommendation: [one actionable sentence]`;
-}
-
 export async function runRcaSession(params: {
   findingId: string;
   projectId: string;
@@ -86,7 +44,7 @@ export async function runRcaSession(params: {
   executionId: string;
   attempt: number;
   executionTraceId: string;
-  /** Signal RCAs ask for one section per hit (see signalRcaPrompt). */
+  /** Signal RCAs ask for one section per hit. */
   sectioned?: boolean;
 }): Promise<{ result: string; sessionId: string; traceStatus: TraceStatus }> {
   const sessionRes = await fetch(
@@ -134,30 +92,16 @@ export async function runRcaSession(params: {
     data: { sessionId: session.id },
   });
 
-  const findingsList = params.findings
-    .map((f, i) => `${i + 1}. Detector "${f.detectorName}" fired:\n   ${f.summary}`)
-    .join("\n\n");
-
-  const githubNote = params.hasGitHub
-    ? "If any spans contain git_source_file and git_source_line, read that source code and check recent commits/PRs touching that file."
-    : "";
-
-  const prompt = params.sectioned
-    ? signalRcaPrompt(params.findings, params.traceId, githubNote)
-    : `${params.findings.length === 1 ? "A detector fired" : `${params.findings.length} detectors fired`} on this trace.
-
-${findingsList}
-
-Trace ID: ${params.traceId}
-
-Download and analyze this trace. Identify the root cause${params.findings.length > 1 ? " shared across these findings" : ""}.
-${githubNote}
-
-Output your findings in this format:
-- Root cause: [one sentence]
-- Code location: [file:line if found, else "not identified"]
-- Recent changes: [relevant commits/PRs if found, else "not checked"]
-- Recommendation: [one actionable sentence]`;
+  const prompt = formatAutomaticRcaRequest(params.sectioned ? "signal" : "detector", {
+    traceId: params.traceId,
+    hasGitHub: params.hasGitHub,
+    findings: params.findings.map((finding, index) => ({
+      number: index + 1,
+      detectorName: finding.detectorName,
+      signalTitle: finding.signalTitle ?? null,
+      summary: finding.summary,
+    })),
+  });
 
   const msgHeaders: Record<string, string> = {
     "Content-Type": "application/json",

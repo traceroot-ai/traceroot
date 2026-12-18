@@ -200,6 +200,40 @@ model WorkspaceUsageNotification {
   @@map("workspace_usage_notifications")
 }
 
+// Frozen hourly usage, read from the ClickHouse usage log (019_create_usage_log.sql) by
+// the billing worker (worker/src/ee/billing/usageLedger.ts). One row per project, meter,
+// source and closed hour, written once and never recounted, so deleting trace data
+// cannot lower it. No foreign keys on purpose: deleting a project or a workspace must
+// not take its billed history with it.
+model UsageHour {
+  workspaceId String   @map("workspace_id") @db.VarChar
+  projectId   String   @map("project_id") @db.VarChar
+  meter       String   @db.VarChar // "traces" | "spans"
+  source      String   @db.VarChar // the writer, as on ClickHouse rows: "user" | "agent" | "detector"
+  hourStart   DateTime @map("hour_start") @db.Timestamp(6) // UTC, on the hour
+  quantity    Int
+  createTime  DateTime @default(now()) @map("create_time") @db.Timestamp(6)
+
+  @@id([projectId, meter, source, hourStart])
+  @@index([workspaceId, hourStart], map: "ix_usage_hours_workspace_hour")
+  @@index([hourStart], map: "ix_usage_hours_hour") // the daily comparison reads every project's day
+  @@map("usage_hours")
+}
+
+// The usage ledger's progress, a single row (id 1). Every hour before frozenThrough is in
+// usage_hours; every UTC day before comparedThrough has been compared with metering (null
+// until the first). Both only move forward, by compare-and-set, so two runs never freeze
+// an hour or compare a day twice.
+model UsageHoursCursor {
+  id              Int       @id @default(1)
+  startedAt       DateTime  @map("started_at") @db.Timestamp(6) // the first hour frozen
+  frozenThrough   DateTime  @map("frozen_through") @db.Timestamp(6)
+  comparedThrough DateTime? @map("compared_through") @db.Timestamp(6)
+  updateTime      DateTime  @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+
+  @@map("usage_hours_cursor")
+}
+
 // One row per (user, campaign) for app email that must not repeat; see src/lib/email/send-record.ts.
 model EmailSend {
   id         String    @id @default(cuid()) @db.VarChar
@@ -273,6 +307,8 @@ model Project {
   // When the project first received a trace; see ui/src/lib/trace-activity.ts.
   // Not first_trace_time: that name is already a session field in the API.
   firstTraceReceiveTime DateTime?            @map("first_trace_receive_time") @db.Timestamp(6)
+  // When the First look Loop was claimed.
+  firstLookTime         DateTime?            @map("first_look_time") @db.Timestamp(6)
 
   // A partial unique index uq_project_workspace_live_name on
   // (workspace_id, name) WHERE delete_time IS NULL backs the idempotent
@@ -473,6 +509,14 @@ model FirstTraceTracking {
   @@map("first_trace_tracking")
 }
 
+// When this deployment started offering First look; one row (a CHECK in the migration keeps id at 1).
+model FirstLookTracking {
+  id        Int      @id @default(1) @db.SmallInt
+  startedAt DateTime @default(now()) @map("started_at") @db.Timestamp(6)
+
+  @@map("first_look_tracking")
+}
+
 // Accounts - OAuth provider accounts (better-auth)
 model Account {
   id                    String    @id @default(cuid()) @db.VarChar
@@ -616,25 +660,28 @@ model SlackIntegration {
 
 // AI Sessions - Conversation sessions for the AI debugging assistant
 model AISession {
-  id            String                 @id @default(cuid()) @db.VarChar
-  projectId     String                 @map("project_id") @db.VarChar
-  workspaceId   String                 @map("workspace_id") @db.VarChar
-  userId        String?                @map("user_id") @db.VarChar // null for system/RCA sessions
-  title         String?                @db.VarChar
-  status        String                 @default("active") @db.VarChar // active, completed, failed
-  metadata      Json?                  @db.JsonB
+  id              String                 @id @default(cuid()) @db.VarChar
+  projectId       String                 @map("project_id") @db.VarChar
+  workspaceId     String                 @map("workspace_id") @db.VarChar
+  userId          String?                @map("user_id") @db.VarChar // null for system/RCA sessions
+  title           String?                @db.VarChar
+  status          String                 @default("active") @db.VarChar // active, completed, failed
+  metadata        Json?                  @db.JsonB
+  // False for a session the plan does not count as a Loop run (a project's First look).
+  metered         Boolean                @default(true) @map("metered")
   // The execution that opened this system session (null for user sessions and
   // for system sessions predating executions — no backfill by design).
-  executionId   String?                @map("execution_id") @db.VarChar
-  createTime    DateTime               @default(now()) @map("create_time") @db.Timestamp(6)
-  updateTime    DateTime               @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
-  messages      AIMessage[]
-  project       Project                @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  execution     DetectorRcaExecution?  @relation("sessionExecution", fields: [executionId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  executionId     String?                @map("execution_id") @db.VarChar
+  createTime      DateTime               @default(now()) @map("create_time") @db.Timestamp(6)
+  updateTime      DateTime               @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+  messages        AIMessage[]
+  project         Project                @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  execution       DetectorRcaExecution?  @relation("sessionExecution", fields: [executionId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   // Executions that recorded this session as theirs once they completed (see
   // DetectorRcaExecution.sessionId) — the reverse of `execution` above.
-  rcaExecutions DetectorRcaExecution[] @relation("executionSession")
-  loopRuns      LoopRun[]
+  rcaExecutions   DetectorRcaExecution[] @relation("executionSession")
+  loopRuns        LoopRun[]
+  loopRunAttempts LoopRunAttempt[]
 
   @@index([projectId], map: "ix_ai_session_project_id")
   @@index([workspaceId], map: "ix_ai_session_workspace_id")
@@ -681,13 +728,17 @@ model AIMessage {
 
 // Standard Model Pricing - Single source of truth for model costs
 model StandardModel {
-  id           String               @id @db.VarChar
-  modelName    String               @map("model_name") @db.VarChar
-  matchPattern String               @map("match_pattern") @db.VarChar
-  provider     String               @db.VarChar
-  createTime   DateTime             @default(now()) @map("create_time") @db.Timestamp(6)
-  updateTime   DateTime             @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
-  prices       StandardModelPrice[]
+  id                   String               @id @db.VarChar
+  modelName            String               @map("model_name") @db.VarChar
+  matchPattern         String               @map("match_pattern") @db.VarChar
+  provider             String               @db.VarChar
+  // 1.1 for Claude 4.5+ Bedrock regional profiles. Null keeps the card's rates.
+  regionalPremium      Decimal?             @map("regional_premium") @db.Decimal(4, 3)
+  // Prompt tokens (uncached + cache read + cache write) above this use the *_long rates.
+  longContextThreshold Int?                 @map("long_context_threshold")
+  createTime           DateTime             @default(now()) @map("create_time") @db.Timestamp(6)
+  updateTime           DateTime             @default(now()) @updatedAt @map("update_time") @db.Timestamp(6)
+  prices               StandardModelPrice[]
 
   @@unique([modelName])
   @@map("standard_models")
@@ -785,6 +836,8 @@ model Loop {
   nextRunAt         DateTime? @map("next_run_at") @db.Timestamp(6)
   lastRunAt         DateTime? @map("last_run_at") @db.Timestamp(6)
   failureStreak     Int       @default(0) @map("failure_streak")
+  // Set only by user edits, pauses and resumes.
+  userTouchTime     DateTime? @map("user_touch_time") @db.Timestamp(6)
   createdBy         String    @map("created_by") @db.VarChar
   createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime        DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
@@ -808,7 +861,7 @@ model LoopRun {
   loopId      String    @map("loop_id") @db.VarChar
   projectId   String    @map("project_id") @db.VarChar
   seq         Int // per-Loop, from 1
-  trigger     String    @db.VarChar // "schedule" | "manual"
+  trigger     String    @db.VarChar // "schedule" | "manual" | "first_look"
   slotAt      DateTime? @map("slot_at") @db.Timestamp(6) // the claimed slot; null for manual
   // "pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces"
   status      String    @default("pending") @db.VarChar
@@ -824,15 +877,34 @@ model LoopRun {
   costUsd     Decimal?  @map("cost_usd") @db.Decimal(10, 6)
   createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
 
-  loop    Loop       @relation(fields: [loopId], references: [id], onDelete: Cascade)
-  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  session AISession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  loop           Loop            @relation(fields: [loopId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  session        AISession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  durableAttempt LoopRunAttempt?
 
   @@unique([loopId, seq], map: "uq_loop_run_loop_seq")
   // One run per claimed slot: a second tick or replica cannot insert the same slot twice.
   @@unique([loopId, slotAt], map: "uq_loop_run_loop_slot")
   @@index([projectId, createTime], map: "ix_loop_run_project_time")
   @@map("loop_runs")
+}
+
+model LoopRunAttempt {
+  runId      String    @id @map("run_id") @db.VarChar
+  attempt    Int
+  sessionId  String    @map("session_id") @db.VarChar
+  deadline   DateTime  @db.Timestamp(6)
+  model      String?   @db.VarChar
+  provider   String?   @db.VarChar
+  source     String?   @db.VarChar
+  owner      String?   @unique @db.Text
+  leaseUntil DateTime? @map("lease_until") @db.Timestamp(6)
+  result     Json?     @db.JsonB
+  createTime DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("create_time") @db.Timestamp(6)
+  run        LoopRun   @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  session    AISession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("loop_run_attempts")
 }
 
 // Short notes Loops keep between runs, keyed by topic. Every note is shared by
