@@ -16,6 +16,7 @@ import type { ApiKeyScope } from "@/lib/public-auth";
 const createAccessKeySchema = z.object({
   name: z.string().max(100, "Name too long").nullable().optional(),
   expire_time: z.string().datetime().nullable().optional(),
+  scope: z.literal("ingest").optional(),
 });
 
 type RouteParams = { params: Promise<{ projectId: string }> };
@@ -101,12 +102,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       secretHash,
       keyHint,
       name: name ?? null,
-      // This is the key the dashboard tells people to paste into `.env`, so it
-      // travels wherever their application runs and gets the narrow scope.
-      // Stated here rather than left to the column default: the scope a key is
-      // minted with is a decision, and it should be readable at the call site
-      // that makes it. An admin-scoped key comes only from a signed-in user's own
-      // credential, never from this route or from another key.
+      // Dashboard-minted keys always get `ingest` scope.
       scope: "ingest" satisfies ApiKeyScope,
       expireTime: expire_time ? new Date(expire_time) : null,
     },

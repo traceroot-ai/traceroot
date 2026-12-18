@@ -1,18 +1,3 @@
-/**
- * Both API-key surfaces resolve their caller through one function
- * (`resolveApiKeyProject`) and then map the outcome onto their own wire
- * contract. These tests pin the three things that matter:
- *
- * 1. Acceptance: which keys are refused, and for which reason.
- * 2. That the Bearer public API keeps answering `{detail}` — flat 401s that
- *    never say *why*, and 403 for a scope refusal.
- * 3. That the SDK reporting surface keeps answering the `{error}` bodies its
- *    shipped clients already parse, including the "API key expired" wording the
- *    Bearer surface deliberately collapses away.
- *
- * (3) is the regression guard: unifying the lookup must not change the
- * reporting routes' responses.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "@/env";
 import { hashApiKey } from "@/lib/api-keys";
@@ -264,10 +249,6 @@ describe("requireApiKeyProject (Bearer public API)", () => {
     for (const row of [
       null,
       keyRow({ expireTime: new Date("2020-01-01") }),
-      // The deleted project belongs in this loop, not in a test of its own: it
-      // is the reason the surface has a `default:` branch rather than a case
-      // per reason, and "Project has been deleted" is exactly the kind of body
-      // that reads as helpful and leaks whose project a key belongs to.
       keyRow({ project: { ...keyRow().project, deleteTime: new Date("2020-01-01") } }),
     ]) {
       prismaMock.accessKey.findUnique.mockResolvedValue(row);

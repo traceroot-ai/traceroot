@@ -1,16 +1,4 @@
-"""A ``read``-scoped API key, end to end through the real public routes.
-
-``test_public_route_scopes.py`` pins which level every route admits and checks
-the central enforcement against that table. These tests drive the actual app
-with the real key validator (the control plane mocked with ``respx``), so they
-prove the wiring: both stamp functions run the check, a read key reads, every
-key-reachable write refuses it with the read-only message before anything is
-forwarded, and ``ingest`` and ``admin`` keys get through exactly as before.
-
-Any request the gateway forwarded that the test did not expect would hit an
-unmocked URL and fail under ``respx``, so a 403 here also proves nothing left the
-process.
-"""
+"""End-to-end tests for ``read``-scoped API keys through public routes."""
 
 from unittest.mock import MagicMock
 
@@ -41,7 +29,6 @@ def _control_plane(monkeypatch):
 
 
 def _mock_key(scope: str):
-    """Mock validate-api-key answering a valid key with ``scope``."""
     return respx.post(VALIDATE_URL).mock(
         return_value=Response(
             200,
@@ -65,9 +52,6 @@ def _client() -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-# ── reads a read key may make ───────────────────────────────────────────
-
-
 @respx.mock
 def test_a_read_key_lists_traces(monkeypatch):
     _mock_key("read")
@@ -83,7 +67,6 @@ def test_a_read_key_lists_traces(monkeypatch):
 
 @respx.mock
 def test_a_read_key_runs_a_sql_query(monkeypatch):
-    """``POST /sql`` is a read whose input travels in a body; a read key may call it."""
     _mock_key("read")
     service = MagicMock()
     service.run.return_value = SqlResult(
@@ -111,11 +94,6 @@ def test_a_read_key_reports_itself_as_read():
     assert resp.json()["key_scope"] == "read"
 
 
-# ── writes a read key may not make ──────────────────────────────────────
-
-# Every key-reachable write on the public surface (test_public_route_scopes.py
-# lists the same set as its ``ingest`` rows), with a concrete path for each
-# templated one.
 KEY_WRITES = [
     ("POST", "/traces"),
     ("POST", "/labels"),
@@ -149,17 +127,12 @@ def test_a_read_key_is_refused_every_write(method, path):
     ],
 )
 def test_a_read_key_on_an_admin_route_gets_the_read_only_message(method, path):
-    """Admin reads and admin writes alike: one message, true for a read key."""
     _mock_key("read")
     resp = _client().request(method, f"{PREFIX}{path}", headers=KEY_HEADER, json={})
     assert resp.status_code == 403, resp.text
     assert resp.json() == {"detail": READ_ONLY_SCOPE_DETAIL}
 
 
-# ── ingest and admin keys, unchanged ────────────────────────────────────
-
-# The eval writes are forwarded to the control plane over HTTP, so a mocked
-# upstream shows the request got past authorization and was sent on.
 _FORWARDED_WRITES = [
     ("POST", "/datasets", "/api/public/datasets"),
     ("PATCH", "/datasets/ds_1", "/api/public/datasets/ds_1"),
@@ -203,11 +176,7 @@ def test_an_ingest_key_is_still_refused_admin_routes_as_before():
     assert resp.json() == {"detail": INSUFFICIENT_SCOPE_DETAIL}
 
 
-# ── both stamp functions enforce ────────────────────────────────────────
-
-
 def _probe_app() -> TestClient:
-    """Throwaway write routes on each stamped annotation, with no scope opt-in."""
     probe = FastAPI()
 
     @probe.post("/key-write")
@@ -238,7 +207,6 @@ def _probe_app() -> TestClient:
     ],
 )
 def test_a_new_write_route_refuses_a_read_key_without_opting_in(scope, method, path, status_code):
-    """A write added later needs no scope dependency to be closed to a read key."""
     _mock_key(scope)
     resp = _probe_app().request(method, path, headers=KEY_HEADER)
     assert resp.status_code == status_code, resp.text
