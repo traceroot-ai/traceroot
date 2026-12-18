@@ -99,7 +99,8 @@ async def list_traces(
     start_after, end_before = clamp_retention_window(auth.billing_plan, start_after, end_before)
     try:
         service = get_trace_reader_service()
-        result = service.list_traces(
+        result = await asyncio.to_thread(
+            service.list_traces,
             project_id=auth.project_id,
             limit=limit,
             start_after=start_after,
@@ -187,7 +188,8 @@ async def list_trace_filter_values(
         )
     try:
         service = get_trace_reader_service()
-        values = service.get_distinct_span_values(
+        values = await asyncio.to_thread(
+            service.get_distinct_span_values,
             project_id=auth.project_id,
             column=column.name,
             start_after=start_after,
@@ -342,14 +344,6 @@ def _require_trace(
     """
     try:
         trace = service.get_trace(project_id=project_id, trace_id=trace_id)
-        if trace:
-            # The skeleton's span-path metadata subset exists for the dashboard's
-            # live-tree repair; API clients build trees from parent_span_id and
-            # their contract is `metadata: null` unless they ask for it. Clear it
-            # first, then let the hydration below refill `metadata` with the real
-            # blob for the projections that do request it.
-            drop_span_tree_metadata(trace)
-            hydrate_span_io(service, trace, project_id=project_id, trace_id=trace_id, groups=groups)
     except Exception as e:
         logger.exception(f"Error getting trace: {e}")
         raise HTTPException(
@@ -362,4 +356,18 @@ def _require_trace(
             detail="Trace not found",
         )
     enforce_retention_by_time(billing_plan, trace.get("trace_start_time"))
+    try:
+        # The skeleton's span-path metadata subset exists for the dashboard's
+        # live-tree repair; API clients build trees from parent_span_id and
+        # their contract is `metadata: null` unless they ask for it. Clear it
+        # first, then let the hydration below refill `metadata` with the real
+        # blob for the projections that do request it.
+        drop_span_tree_metadata(trace)
+        hydrate_span_io(service, trace, project_id=project_id, trace_id=trace_id, groups=groups)
+    except Exception as e:
+        logger.exception(f"Error getting trace: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get trace",
+        ) from e
     return trace
