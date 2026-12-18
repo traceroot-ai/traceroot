@@ -33,6 +33,14 @@ from rest.services.sql.schema import (
     VIEW_EVALUATION_EXCLUSION,
     VIEW_ROW_FILTERS,
 )
+from tests.sql_view_guards import (
+    PROJECT_SCOPE,
+    TENANT_CHECK,
+    assert_scans_guarded,
+    parse_predicate,
+    table_scans,
+    where_conjuncts,
+)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "backend/db/clickhouse/migrations"
 
@@ -52,18 +60,6 @@ TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_i
 
 # The migration that replaced both views to check the tenant in the query id.
 TENANT_CHECK_MIGRATION = MIGRATIONS_DIR / "020_check_tenant_in_public_sql_views.sql"
-
-# The scope every project-bound scan in a public view starts with.
-PROJECT_SCOPE = "project_id = {project_id:String}"
-
-# The conjunct 020 appends to every project scope: the view argument must be the tenant
-# in the query id that tenant_query_id() in rest/services/sql/service.py builds.
-TENANT_CHECK = (
-    "{project_id:String} = if("
-    "match(initialQueryID(), '^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),"
-    " substring(initialQueryID(), 1, length(initialQueryID()) - 37),"
-    " NULL)"
-)
 
 # Every contract table paired with the view it rewrites to, for per-view parametrizing.
 VIEWS = sorted(TABLE_VIEW_MAP.items())
@@ -176,22 +172,13 @@ def _view_select(text: str, view: str) -> exp.Select:
     return tree
 
 
-def _conjuncts(select: exp.Select) -> list[exp.Expression]:
-    where = select.args.get("where")
-    if where is None:
-        return []
-    return list(where.this.flatten()) if isinstance(where.this, exp.And) else [where.this]
-
-
-def _predicate(text: str) -> exp.Expression:
-    return sqlglot.parse_one(f"SELECT 1 WHERE {text}", read="clickhouse").args["where"].this
-
-
 def _and_onto(select: exp.Select, predicate: str) -> None:
     """AND *predicate* onto *select*'s WHERE as its last conjunct, in place."""
     select.set(
         "where",
-        exp.Where(this=exp.And(this=select.args["where"].this, expression=_predicate(predicate))),
+        exp.Where(
+            this=exp.And(this=select.args["where"].this, expression=parse_predicate(predicate))
+        ),
     )
 
 
@@ -203,13 +190,6 @@ def _narrow_to_trace_ids(select: exp.Select) -> None:
 def _add_tenant_check(select: exp.Select) -> None:
     """AND 020's tenant check onto *select*'s WHERE, in place."""
     _and_onto(select, TENANT_CHECK)
-
-
-def _project_scoped_selects(select: exp.Select) -> list[exp.Select]:
-    """Every SELECT in a view body whose WHERE binds the project argument: the dedup
-    scan and the evaluation sub-selects, today."""
-    scope = _predicate(PROJECT_SCOPE)
-    return [node for node in select.find_all(exp.Select) if scope in _conjuncts(node)]
 
 
 def test_migration_exists(text):
@@ -618,7 +598,7 @@ def test_tenant_check_migration_adds_the_check_to_every_scope_and_down_restores_
         assert _view_select(restored, view) == original, f"020 Down does not restore {view}"
 
         expected = original.copy()
-        scopes = _project_scoped_selects(expected)
+        scopes = table_scans(view, expected)
         assert len(scopes) == 3, f"{view} has a dedup scan and two evaluation sub-selects"
         for scope in scopes:
             _add_tenant_check(scope)
@@ -642,7 +622,7 @@ def test_public_views_include_the_contract_views():
 
 
 @pytest.mark.parametrize("view", _public_views())
-def test_every_project_scope_in_a_public_view_carries_the_tenant_check(view):
+def test_every_table_read_in_a_public_view_carries_the_tenant_check(view):
     """The backstop against a validator defect lives in the views, so it covers only
     the scans that carry it: a public view, or one scope inside it, written without
     the check would answer for any project the SQL names. The scope stays the first
@@ -655,18 +635,26 @@ def test_every_project_scope_in_a_public_view_carries_the_tenant_check(view):
         for path in sorted(MIGRATIONS_DIR.glob("[0-9]*.sql"))
         if (statement := _create_statement(_sections(path)[0], view))
     ]
-    select = _view_select(defined[-1], view)
-    scopes = _project_scoped_selects(select)
-    assert scopes, f"{view} binds no project scope"
-    check = _predicate(TENANT_CHECK)
-    for scope in scopes:
-        conjuncts = _conjuncts(scope)
-        assert conjuncts[0] == _predicate(PROJECT_SCOPE), (
-            f"{view} has a scan whose first conjunct is not the bare project scope"
-        )
-        assert conjuncts[-1] == check, f"{view} has a project scope without the tenant check"
-    # Only the scopes name the argument, each once for the scope and once in the check.
-    assert defined[-1].count("{project_id:String}") == 2 * len(scopes)
+    assert_scans_guarded(view, _view_select(defined[-1], view))
+
+
+def test_scoped_ctes_and_derived_tables_can_be_joined():
+    guarded = f"SELECT 1 AS id FROM example WHERE {PROJECT_SCOPE} AND {TENANT_CHECK}"
+    query = sqlglot.parse_one(
+        f"WITH cached AS ({guarded}) SELECT id FROM cached JOIN ({guarded}) AS other USING (id)",
+        read="clickhouse",
+    )
+    assert_scans_guarded("example_view", query)
+
+
+def test_table_scan_discovery_is_independent_of_its_filter():
+    # Exercise the assertion on a synthetic AST, without executing a SQL query.
+    guarded = f"SELECT 1 FROM first_example WHERE {PROJECT_SCOPE} AND {TENANT_CHECK}"
+    query = sqlglot.parse_one(
+        f"{guarded} UNION ALL SELECT 1 FROM second_example", read="clickhouse"
+    )
+    with pytest.raises(AssertionError, match="missing project filter on second_example"):
+        assert_scans_guarded("example_view", query)
 
 
 @pytest.mark.parametrize("table,view", VIEWS)
@@ -748,9 +736,11 @@ def test_view_applies_the_contract_row_filters_to_the_deduped_row(text, table, v
     inner = select.args["from"].this
     assert isinstance(inner, exp.Subquery), f"{view} no longer deduplicates in a subquery"
     for rule in VIEW_ROW_FILTERS:
-        predicate = _predicate(rule)
-        assert predicate in _conjuncts(select), f"{view} does not apply {rule!r}"
-        assert predicate not in _conjuncts(inner.this), f"{view} applies {rule!r} before the dedup"
+        predicate = parse_predicate(rule)
+        assert predicate in where_conjuncts(select), f"{view} does not apply {rule!r}"
+        assert predicate not in where_conjuncts(inner.this), (
+            f"{view} applies {rule!r} before the dedup"
+        )
 
 
 @pytest.mark.parametrize("table,view", VIEWS)
@@ -758,12 +748,12 @@ def test_view_applies_the_contract_evaluation_exclusion(text, table, view):
     """The exclusion is compared as a whole expression, so both halves of the union, the
     project scope inside each, and the membership shape all have to match the contract.
     The spans view also narrows both halves to the trace IDs a query names (018)."""
-    exclusion = _predicate(VIEW_EVALUATION_EXCLUSION)
+    exclusion = parse_predicate(VIEW_EVALUATION_EXCLUSION)
     for half in exclusion.find_all(exp.Select):
         if view == TABLE_VIEW_MAP["spans"]:
             _narrow_to_trace_ids(half)
         # The contract states the scope; 020 adds the tenant check after it in the view.
         _add_tenant_check(half)
-    assert exclusion in _conjuncts(_view_select(text, view)), (
+    assert exclusion in where_conjuncts(_view_select(text, view)), (
         f"{view} does not apply the contract's evaluation exclusion"
     )

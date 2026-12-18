@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Callable
 
 import pytest
+import sqlglot
 from clickhouse_connect.driver.exceptions import DatabaseError
 
 from db.clickhouse.client import ClickHouseClient
@@ -32,6 +33,7 @@ from rest.services.sql.service import (
     tenant_query_id,
 )
 from shared.config import settings
+from tests.sql_view_guards import assert_scans_guarded
 
 from .conftest import (
     DATABASE,
@@ -464,16 +466,6 @@ def test_the_self_host_fallback_is_scoped_by_the_views(gateway):
     assert physical == [(1,)], "the privileged account is not scoped outside the views"
 
 
-#: The tenant check as the server renders it in ``system.tables.create_table_query``.
-TENANT_CHECK = (
-    "({project_id:String} = if(match(initialQueryID(), "
-    "'^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'), "
-    "substring(initialQueryID(), 1, length(initialQueryID()) - 37), NULL))"
-)
-#: A project scope as the server renders it (in parentheses only beside other conjuncts).
-PROJECT_SCOPE = "project_id = {project_id:String}"
-
-
 def _gateway_views(gateway: Gateway) -> dict[str, str]:
     """Every view the gateway could read through, as the migrated server holds it: one
     granted to the read-only account, one the writer defines (and so reads the physical
@@ -481,7 +473,7 @@ def _gateway_views(gateway: Gateway) -> dict[str, str]:
     the three, whether or not the contract maps it yet."""
     return dict(
         gateway.admin.query(
-            "SELECT name, create_table_query FROM system.tables "
+            "SELECT name, as_select FROM system.tables "
             "WHERE database = {db:String} AND engine = 'View' AND ("
             "  name IN (SELECT table FROM system.grants "
             "           WHERE user_name = 'sql_gateway_ro' AND database = {db:String})"
@@ -496,17 +488,12 @@ def test_the_public_views_are_found(gateway):
     assert set(TABLE_VIEW_MAP.values()) <= set(_gateway_views(gateway))
 
 
-def test_every_gateway_view_checks_the_tenant_on_every_project_scope(gateway):
+def test_every_gateway_view_checks_the_tenant_on_every_table_read(gateway):
     """The backstop lives in the views, so it covers only the scans that carry it. A view
     added later without the check, or a scope inside one without it, fails here rather
     than answering for whichever project the SQL names."""
-    for view, ddl in _gateway_views(gateway).items():
-        scopes = ddl.count(PROJECT_SCOPE)
-        checks = ddl.count(TENANT_CHECK)
-        assert scopes >= 1, f"{view} binds no project scope"
-        assert checks == scopes, f"{view}: {scopes} project scopes but {checks} tenant checks"
-        # The argument appears nowhere else: once in each scope and once in each check.
-        assert ddl.count("{project_id:String}") == scopes + checks, view
+    for view, body in _gateway_views(gateway).items():
+        assert_scans_guarded(view, sqlglot.parse_one(body, read="clickhouse"))
 
 
 @pytest.mark.parametrize("table", sorted(DIRECT_CALLS))
