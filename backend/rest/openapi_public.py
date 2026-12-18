@@ -1443,8 +1443,9 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "for confirming that a credential is valid and correctly scoped."
     ),
     "ingest_traces": (
-        "Send OTLP trace data to traceroot as protobuf, optionally gzip-compressed. "
-        "A 200 response means the batch was stored and queued for decoding."
+        "Send OTLP trace data to traceroot as protobuf or JSON, optionally "
+        "gzip-compressed. A 200 response means the batch was stored and queued for "
+        "decoding."
     ),
     "list_traces": (
         "List recent traces in a traceroot project, newest first. Offline evaluation "

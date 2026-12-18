@@ -17446,7 +17446,7 @@
         "x-mint": {
           "content": "<Note>The traceroot SDKs call this endpoint for you; call it directly only where no SDK fits. It accepts a project API key only.</Note>\n\nSend the body as OTLP protobuf with `Content-Type: application/x-protobuf`, or as OTLP/JSON with `Content-Type: application/json` (at most a quarter of the unzipped size limit), optionally gzip-compressed with `Content-Encoding: gzip`.\n\nThe default limits are 16 MiB as sent and 32 MiB after decompression. Larger requests return 413.",
           "metadata": {
-            "description": "Send OTLP trace data to traceroot as protobuf, optionally gzip-compressed. A 200 response means the batch was stored and queued for decoding."
+            "description": "Send OTLP trace data to traceroot as protobuf or JSON, optionally gzip-compressed. A 200 response means the batch was stored and queued for decoding."
           }
         },
         "x-tool": {
