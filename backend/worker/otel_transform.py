@@ -722,6 +722,7 @@ def _is_embedding_span(attrs: dict[str, Any]) -> bool:
     return (
         str_attr(attrs.get("openinference.span.kind")).upper() == "EMBEDDING"
         or str_attr(attrs.get("gen_ai.operation.name")).lower() == "embeddings"
+        or str_attr(attrs.get("langfuse.observation.type")).lower() == "embedding"
         or _is_vercel_embedding_call(attrs)
     )
 

@@ -248,3 +248,19 @@ def test_parse_langfuse_usage_accepts_dict_and_rejects_non_dict():
     assert (usage.input_tokens, usage.output_tokens) == (3, 1)
     assert parse_langfuse_usage("[1, 2]").reported() == {}
     assert parse_langfuse_usage(None).reported() == {}
+
+
+def test_langfuse_embedding_without_usage_does_not_estimate_tokens():
+    # Embedding spans use reported usage only: their output is a vector, not
+    # generated text, so the text-estimation fallback must not invent counts.
+    span = _transform(
+        [
+            _str_attr("langfuse.observation.type", "embedding"),
+            _str_attr("langfuse.observation.model.name", "text-embedding-3-small"),
+            _str_attr("langfuse.observation.input", "some text to embed " * 20),
+            _str_attr("langfuse.observation.output", "[0.1, 0.2, 0.3]"),
+        ]
+    )
+    assert span["span_kind"] == "LLM"
+    assert not span.get("input_tokens")
+    assert not span.get("output_tokens")
