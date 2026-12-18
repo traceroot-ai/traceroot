@@ -125,6 +125,21 @@ _CLIENT_ERRORS: dict[int, str] = {
     6: _BAD_LITERAL,
     38: _BAD_LITERAL,
     41: _BAD_LITERAL,
+    # Mistakes in the caller's own grouping, aggregates and calls, which Layer 1
+    # cannot catch: it parses and allowlists, it does not type or arity-check. The
+    # rewriter adds no aggregate or grouping, and the calls it does add are fixed
+    # and exercised on every query in the integration suite, so a defect there
+    # fails every query rather than hiding behind these. 34 and 35, the too many
+    # and too few variants some functions raise instead of 42, are left out until
+    # measured.
+    215: "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    # ClickHouse substitutes an alias wherever its name appears, so an alias that
+    # shares a column's name turns a later use of that column into the aggregate:
+    # SELECT sum(cost) AS cost, sum(cost) reads as sum(sum(cost)) and raises 184.
+    184: "Query uses an aggregate function where one is not allowed, such as in WHERE "
+    "or inside another aggregate. An alias with the same name as a column does this "
+    "too, because later uses of that name refer to the aggregate.",
+    42: "Query calls a function with the wrong number of arguments.",
 }
 
 # Deliberately absent, so they surface as server errors and alert:

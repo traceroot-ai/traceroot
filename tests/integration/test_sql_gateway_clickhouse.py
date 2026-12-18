@@ -1051,3 +1051,52 @@ def test_describing_an_empty_result_reads_none_of_its_rows(gateway):
     )
     assert costs[describe_id] == 0
     assert costs[select_id] > 0, "the reference query read no parts, so the comparison is empty"
+
+
+# ---------------------------------------------------------------------------
+# 9. The server records the tenant query id the service sent
+# ---------------------------------------------------------------------------
+
+
+def test_the_server_records_the_tenant_query_id_the_service_sent(gateway, monkeypatch):
+    """Each statement reaches ClickHouse under the id the service built, unchanged.
+
+    The public views read the tenant from that id, so what matters is the id the server
+    holds, not the argument the service passed. Run as the read-only account over a
+    project with no rows, which sends both statements an answer can cost: the query and
+    the describe of its empty result. The query log is then read as the admin for every
+    statement that account ran with this test's marker in it, so a statement sent
+    without an id shows up as one the server named itself.
+    """
+    import rest.services.sql.service as service_module
+
+    sent: list[str] = []
+    build = service_module.tenant_query_id
+
+    def recording(project_id: str) -> str:
+        query_id = build(project_id)
+        sent.append(query_id)
+        return query_id
+
+    monkeypatch.setattr(service_module, "tenant_query_id", recording)
+    marker = f"qid_{uuid.uuid4().hex}"
+
+    result = _run(gateway, f"SELECT span_id AS {marker} FROM spans", EMPTY_PROJECT)
+    assert result.rows == []
+    assert [c.name for c in result.columns] == [marker], "the describe did not run or failed"
+
+    gateway.admin.command("SYSTEM FLUSH LOGS")
+    logged = gateway.admin.query(
+        "SELECT query_id, initial_query_id, query FROM system.query_log "
+        "WHERE type = 'QueryFinish' AND user = 'sql_gateway_ro' "
+        "AND position(query, {m:String}) > 0",
+        parameters={"m": marker},
+    ).result_rows
+
+    assert sorted(row[2].lstrip().split(None, 1)[0] for row in logged) == ["DESCRIBE", "SELECT"]
+    assert len(sent) == 2
+    assert sorted(row[0] for row in logged) == sorted(sent)
+    shape = re.compile(rf"^{re.escape(EMPTY_PROJECT)}:[0-9a-f-]{{36}}$")
+    for query_id, initial_query_id, _ in logged:
+        assert shape.fullmatch(query_id), query_id
+        assert initial_query_id == query_id

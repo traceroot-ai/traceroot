@@ -3,6 +3,7 @@ import {
   EMAIL_COLORS,
   EMAIL_FONT_STACK,
   EMAIL_HEADER_HEAD,
+  type EmailHeader,
   emailHeaderLines,
   escapeHtml,
   renderEmailHeaderRow,
@@ -71,6 +72,7 @@ export function renderFollowUp(input: RenderFollowUpInput): {
   subject: string;
   text: string;
   html: string;
+  header: EmailHeader;
 } {
   const copy = followUpCopy(input.campaign, input.links);
   const after = copy.after ?? [];
@@ -93,12 +95,13 @@ export function renderFollowUp(input: RenderFollowUpInput): {
       toHtml(p, copy.button && i === 0 ? LAYOUT.afterButton : LAYOUT.betweenParagraphs),
     ),
   ];
+  const header = emailHeaderLines.followUp(input.campaign);
   const html = [
     "<!doctype html>",
     `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
-    `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface}">`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
-    renderEmailHeaderRow(emailHeaderLines.followUp(input.campaign)),
+    `<body style="margin:0;padding:24px 16px;background-color:${EMAIL_COLORS.surface};color:${EMAIL_COLORS.ink}">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${EMAIL_COLORS.border};border-radius:8px;border-collapse:separate;overflow:hidden;word-break:break-word;overflow-wrap:anywhere">`,
+    renderEmailHeaderRow(header),
     `<tr><td style="padding:${LAYOUT.afterHeader}px ${LAYOUT.side}px ${LAYOUT.bottom}px;font-family:${EMAIL_FONT_STACK};${TEXT};color:${EMAIL_COLORS.ink}">`,
     `<p style="margin:0 0 ${LAYOUT.afterGreeting}px;${TEXT}">${escapeHtml(greeting(input.firstName))}</p>`,
     ...body,
@@ -111,5 +114,5 @@ export function renderFollowUp(input: RenderFollowUpInput): {
     "</body></html>",
   ].join("\n");
 
-  return { subject: copy.subject, text, html };
+  return { subject: copy.subject, text, html, header };
 }

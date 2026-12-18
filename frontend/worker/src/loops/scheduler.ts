@@ -7,9 +7,17 @@
  */
 import type { Queue } from "bullmq";
 import { prisma, Prisma } from "@traceroot/core";
-import { createRun, hasActiveRun, nextRunAt, scheduleFromColumns } from "@traceroot/core/loops";
-import { finishLoopRun } from "./finish.js";
+import {
+  createRun,
+  hasActiveRun,
+  lockLoopAttempt,
+  loopAgentResultSchema,
+  nextRunAt,
+  scheduleFromColumns,
+} from "@traceroot/core/loops";
+import { finishLoopRun, type FinishGuard } from "./finish.js";
 import { republishPendingFindings } from "./publish.js";
+import { settleLoopResult } from "./settle.js";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
 import {
   LOOP_RECLAIM_GRACE_MS,
@@ -151,7 +159,7 @@ export async function reclaimStaleRuns(
 ): Promise<{ retried: number; failed: number }> {
   const cutoff = new Date(now.getTime() - timeoutMs - LOOP_RECLAIM_GRACE_MS);
   const stale = await prisma.loopRun.findMany({
-    where: { status: "running", startedAt: { lt: cutoff } },
+    where: { status: "running", startedAt: { lt: cutoff }, durableAttempt: { is: null } },
     select: { id: true, loopId: true, trigger: true, attempts: true, startedAt: true },
     take: TICK_BATCH,
   });
@@ -162,7 +170,12 @@ export async function reclaimStaleRuns(
     try {
       if (run.attempts < LOOP_RUN_MAX_ATTEMPTS) {
         const reset = await prisma.loopRun.updateMany({
-          where: { id: run.id, status: "running", startedAt: run.startedAt },
+          where: {
+            id: run.id,
+            status: "running",
+            startedAt: run.startedAt,
+            durableAttempt: { is: null },
+          },
           data: { status: "pending", attempts: run.attempts + 1, startedAt: null },
         });
         if (reset.count === 0) continue;
@@ -187,6 +200,78 @@ export async function reclaimStaleRuns(
   return { retried, failed };
 }
 
+type AttemptState = Awaited<ReturnType<typeof lockLoopAttempt>>;
+const attemptIs =
+  (runId: string, check: (state: NonNullable<AttemptState>) => boolean): FinishGuard =>
+  async (tx) => {
+    const state = await lockLoopAttempt(tx, runId);
+    return state !== null && check(state);
+  };
+
+/** Accept stored results before considering their deadline or lease. */
+export async function reconcileDurableRuns(now: Date): Promise<void> {
+  const runs = await prisma.loopRun.findMany({
+    where: {
+      status: "running",
+      durableAttempt: {
+        is: {
+          OR: [
+            { result: { not: Prisma.DbNull } },
+            { deadline: { lte: now } },
+            { owner: { not: null }, leaseUntil: { lte: now } },
+          ],
+        },
+      },
+    },
+    select: {
+      id: true,
+      loopId: true,
+      trigger: true,
+      attempts: true,
+      metadata: true,
+      durableAttempt: {
+        select: { result: true, deadline: true, model: true, provider: true, source: true },
+      },
+    },
+    take: TICK_BATCH,
+  });
+  for (const { durableAttempt: attempt, ...run } of runs) {
+    if (!attempt) continue;
+    const running = { ...run, fromStatus: "running" as const };
+    try {
+      if (attempt.result !== null) {
+        const parsed = loopAgentResultSchema.safeParse(attempt.result);
+        await settleLoopResult(
+          running,
+          parsed.success
+            ? { result: parsed.data }
+            : { finish: { status: "failed", error: "The agent returned an invalid result." } },
+          attempt,
+          loopRunTimeoutMs(),
+          now,
+          attemptIs(run.id, (s) => s.result !== null),
+        );
+      } else if (attempt.deadline <= now) {
+        await finishLoopRun(
+          running,
+          { status: "timed_out", error: "The run exceeded its deadline." },
+          now,
+          attemptIs(run.id, (s) => s.result === null && s.expired),
+        );
+      } else {
+        await finishLoopRun(
+          running,
+          { status: "failed", error: "The agent executing this loop stopped." },
+          now,
+          attemptIs(run.id, (s) => s.result === null && !s.expired && s.lost),
+        );
+      }
+    } catch (error) {
+      logError(`durable reconciliation failed run=${run.id}`, error);
+    }
+  }
+}
+
 /** One tick. Each step is guarded so a failing one does not stop the others. */
 export async function runLoopTick(now: Date, target: LoopQueue = getLoopRunQueue()): Promise<void> {
   try {
@@ -194,6 +279,11 @@ export async function runLoopTick(now: Date, target: LoopQueue = getLoopRunQueue
     if (created.length > 0) log(`claimed ${created.length} scheduled run(s)`);
   } catch (error) {
     logError("claim read failed", error);
+  }
+  try {
+    await reconcileDurableRuns(now);
+  } catch (error) {
+    logError("durable reconciliation read failed", error);
   }
   try {
     await reclaimStaleRuns(now, target);
