@@ -126,6 +126,11 @@ describe("support policy", () => {
       );
     }
   });
+  it.each(["support", "admin"])("lets %s staff read the public star count", (role) => {
+    expect(impersonationDenial("/api/github/stars", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/extra", "GET", role)).toBeTruthy();
+  });
   it("leaves other project routes readable while impersonating", () => {
     expect(impersonationDenial("/api/workspaces/w/projects/p", "GET", "support")).toBeNull();
     expect(
