@@ -10,7 +10,7 @@
  * slide-in case panel (details / runs / edit + save), the review drawer, the
  * pull-code drawer, and the Evaluation history tab.
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -40,6 +40,8 @@ vi.mock("@/features/ai-assistant/components/ai-assistant-panel", () => ({
 }));
 
 import { DatasetDetailView } from "./views/dataset-detail-view";
+import { LayoutContext } from "@/components/layout/layout-context";
+import type { AiTraceContext } from "@/features/ai-assistant/types";
 
 // ---------------------------------------------------------------------------
 // Server-shaped fixtures
@@ -790,7 +792,55 @@ describe("Dataset detail — the slide-in case panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand to full screen" }));
     fireEvent.click(await screen.findByRole("button", { name: "Restore default size" }));
     fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
-    expect(window.open).toHaveBeenCalledWith("/projects/p1/datasets/ds1", "_blank");
+    expect(window.open).toHaveBeenCalledWith(
+      "/projects/p1/datasets/ds1",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("opens the AI assistant from the case panel header", async () => {
+    // A stateful layout context, as AppLayout provides in the real shell, so
+    // the toggle's effect is observable: the assistant panel mounts.
+    function LayoutHarness({ children }: { children: ReactNode }) {
+      const [aiPanelOpen, setAiPanelOpen] = useState(false);
+      const [aiContext, setAiContext] = useState<AiTraceContext | null>(null);
+      const [aiInitialSessionId, setAiInitialSessionId] = useState<string | undefined>(undefined);
+      return (
+        <LayoutContext.Provider
+          value={{
+            sidebarCollapsed: false,
+            setSidebarCollapsed: () => {},
+            headerContent: null,
+            setHeaderContent: () => {},
+            aiPanelOpen,
+            setAiPanelOpen,
+            aiContext,
+            setAiContext,
+            aiInitialSessionId,
+            setAiInitialSessionId,
+            openAiSession: () => {},
+            hideAiButton: false,
+            setHideAiButton: () => {},
+            viewerOwnsAiSlot: false,
+            registerAiHost: () => () => {},
+            loopsEnabled: false,
+          }}
+        >
+          {children}
+        </LayoutContext.Provider>
+      );
+    }
+    mount(
+      <LayoutHarness>
+        <DatasetDetailView projectId="p1" datasetId="ds1" />
+      </LayoutHarness>,
+    );
+    // Row 2 carries a source trace, so the assistant is seeded with it.
+    await openCase("Reset my password please");
+    expect(screen.queryByTestId("ai-assistant")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
+    expect(await screen.findByTestId("ai-assistant")).toBeDefined();
   });
 
   it("the Evaluations view lists every evaluation run that measured the case", async () => {

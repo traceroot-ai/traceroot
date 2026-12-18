@@ -598,7 +598,11 @@ function CasePanel({
                   variant="ghost"
                   size="sm"
                   onClick={() =>
-                    window.open(`/projects/${projectId}/datasets/${datasetId}`, "_blank")
+                    window.open(
+                      `/projects/${projectId}/datasets/${datasetId}`,
+                      "_blank",
+                      "noopener,noreferrer",
+                    )
                   }
                   className="h-7 w-7 p-0"
                   aria-label="Open in new tab"
