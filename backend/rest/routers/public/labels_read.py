@@ -1,27 +1,4 @@
-"""Public read feed of the project's label assignments.
-
-Labels live in Postgres and carry no trace time, so Postgres alone cannot say
-whether a label's trace is still readable. Each page is read from the label
-service as a keyset page ordered by ``(create_time, id)``, then its trace ids are
-checked against ClickHouse with the trace list's own scope: customer traffic,
-no evaluation traces, inside the plan's retention. A label whose trace fails
-that check (an evaluation trace, one past retention, or one already deleted) is
-left out.
-
-The feed is ordered by when a label was applied, not when its trace ran, so a
-caller keeping a local copy in sync by polling with ``created_after`` also picks
-up labels added late to old traces. ``next_cursor`` moves past every row scanned,
-served or not, so a page can be short or empty while the feed goes on; it is null
-only once the scan reaches the end. Labels from the last 30 seconds are held back
-until a later read, so the cursor is exact for rows older than that: a label is
-stamped when its write starts, not when it commits. Pollers should still overlap
-and dedupe on ``id``. Deleted labels simply stop appearing: Postgres removes the
-row, and there is no tombstone feed.
-
-``author_id`` is not served. For a label applied in the UI it is a TraceRoot user
-id, and for an SDK label it is the customer's own end-user id; neither is needed
-to read labels back, and the second can be personal data.
-"""
+"""Public keyset feed of project label assignments, filtered by ClickHouse trace eligibility."""
 
 import asyncio
 import base64
@@ -29,11 +6,9 @@ import binascii
 import logging
 import re
 from datetime import UTC, datetime
-from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import StringConstraints
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -46,7 +21,9 @@ from rest.retention import get_retention_cutoff
 from rest.routers.labels_common import (
     LABEL_TIME_PATTERN,
     MAX_LABEL_LENGTH,
+    MAX_LABEL_TARGET_ID_LENGTH,
     LabelFeedRow,
+    LabelTargetId,
     fetch_label_feed_page,
 )
 from rest.routers.public.deps import DualStampedAuth
@@ -60,10 +37,7 @@ router = APIRouter(prefix="/public", tags=["Labels"])
 
 MAX_LABEL_PAGE_SIZE = 500
 MAX_LABEL_TRACE_IDS = 100
-_MAX_ID_LENGTH = 128
 _LABEL_TIME = re.compile(LABEL_TIME_PATTERN)
-
-_TraceIdParam = Annotated[str, StringConstraints(min_length=1, max_length=_MAX_ID_LENGTH)]
 
 
 def _encode_cursor(row: LabelFeedRow) -> str:
@@ -85,13 +59,19 @@ def _invalid_cursor(cursor: str) -> RequestValidationError:
 
 
 def _decode_cursor(cursor: str) -> tuple[str, str]:
-    """Return the ``(create_time, id)`` of the last row a previous page scanned."""
+    """Return the ``(create_time, id)`` of the last scanned row."""
     try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        raw = base64.b64decode(
+            cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True
+        ).decode()
     except (binascii.Error, UnicodeDecodeError, ValueError) as e:
         raise _invalid_cursor(cursor) from e
     create_time, sep, label_id = raw.partition("|")
-    if not sep or not _LABEL_TIME.match(create_time) or not 0 < len(label_id) <= _MAX_ID_LENGTH:
+    if (
+        not sep
+        or not _LABEL_TIME.match(create_time)
+        or not 0 < len(label_id) <= MAX_LABEL_TARGET_ID_LENGTH
+    ):
         raise _invalid_cursor(cursor)
     try:
         datetime.fromisoformat(create_time)
@@ -101,13 +81,12 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
 
 
 def _label_time(value: datetime | None, param: str) -> str | None:
-    """Format a caller's bound as the label service's UTC microsecond text."""
+    """Format a caller bound as UTC microsecond text."""
     if value is None:
         return None
     try:
         return to_utc_naive(value).isoformat(timespec="microseconds")
     except OverflowError as e:
-        # An offset that moves a time past year 1 or 9999 has no UTC equivalent.
         raise RequestValidationError(
             [
                 {
@@ -123,9 +102,9 @@ def _label_time(value: datetime | None, param: str) -> str | None:
 async def _eligible_rows(
     rows: list[LabelFeedRow], project_id: str, billing_plan: str
 ) -> list[LabelFeedRow]:
-    """Keep the rows whose trace is customer traffic, not an evaluation, and in retention."""
+    """Keep rows whose trace is non-evaluation customer traffic within retention."""
     trace_ids = sorted({row.trace_id for row in rows})
-    # An empty list would lift the trace filter, never narrow it.
+    # Empty list would drop the trace filter instead of matching nothing.
     if not trace_ids:
         return []
     try:
@@ -177,7 +156,7 @@ async def list_labels(
     request: Request,
     response: Response,
     auth: DualStampedAuth,
-    trace_id: list[_TraceIdParam] | None = Query(
+    trace_id: list[LabelTargetId] | None = Query(
         None,
         max_length=MAX_LABEL_TRACE_IDS,
         description=f"Only labels on these traces (repeatable, at most {MAX_LABEL_TRACE_IDS}).",
@@ -196,7 +175,7 @@ async def list_labels(
         None,
         min_length=1,
         max_length=MAX_LABEL_LENGTH,
-        # Label names are stored trimmed, so a blank or padded name can never match.
+        # Label names are stored trimmed, so padded values can never match.
         pattern=r"^\S(?:.*\S)?$",
         description="Only labels with exactly this name.",
     ),
@@ -211,14 +190,11 @@ async def list_labels(
 ) -> PublicLabelListResponse:
     """List the project's label assignments, oldest applied first.
 
-    Keep reading until `next_cursor` is null. A page can hold fewer than `limit`
-    labels, or none, while `next_cursor` is still set: labels whose trace is an
-    evaluation trace, outside retention, or deleted are skipped. Labels applied in
-    the last 30 seconds wait for a later read, so the cursor is exact for older
-    labels. To follow new labels, poll again later with `created_after` a little
-    before the newest `create_time` you have seen, and drop labels whose `id` you
-    already have. Removed labels do not
-    appear in the feed.
+    Keep reading until `next_cursor` is null. Pages may contain fewer than `limit`
+    items while `next_cursor` is set when traces are skipped (evaluations, out of
+    retention, or deleted). Labels from the last 30 seconds are held back; poll with
+    an overlapping `created_after` and dedupe on `id`.
+    Removed labels do not appear in the feed.
     """
     after = _decode_cursor(cursor) if cursor is not None else None
     scope = {
@@ -231,8 +207,7 @@ async def list_labels(
     page = await fetch_label_feed_page(auth.project_id, limit=limit, after=after, **scope)
     kept = await _eligible_rows(page.labels, auth.project_id, auth.billing_plan)
     last = page.labels[-1] if page.labels else None
-    # One top-up read when skipped rows left the page short, so a page scans at
-    # most twice `limit` rows.
+    # One top-up read caps total rows scanned per request at 2 * limit.
     if page.has_more and last is not None and len(kept) < limit:
         page = await fetch_label_feed_page(
             auth.project_id,

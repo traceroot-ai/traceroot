@@ -129,7 +129,7 @@ describe("internal label feed", () => {
   it.each([
     ["no project", { limit: "10" }],
     ["no limit", { projectId: "project-a" }],
-    ["a limit over twice the public page", { projectId: "project-a", limit: "1001" }],
+    ["a limit over the page cap", { projectId: "project-a", limit: "501" }],
     [
       "too many traces",
       {
@@ -147,8 +147,20 @@ describe("internal label feed", () => {
       { projectId: "project-a", limit: "10", afterTime: "2026-12-01T10:00:00.123456" },
     ],
     [
-      "an impossible date",
+      "an impossible month",
       { projectId: "project-a", limit: "10", createdAfter: "2026-13-01T00:00:00.000000" },
+    ],
+    [
+      "a calendar rollover date",
+      { projectId: "project-a", limit: "10", createdAfter: "2026-02-31T00:00:00.000000" },
+    ],
+    [
+      "year 0000",
+      { projectId: "project-a", limit: "10", createdAfter: "0000-01-01T00:00:00.000000" },
+    ],
+    [
+      "hour 24",
+      { projectId: "project-a", limit: "10", createdAfter: "2026-01-01T24:00:00.000000" },
     ],
     ["an empty value", { projectId: "project-a", limit: "10", value: "" }],
     [

@@ -1,22 +1,19 @@
 import { Prisma, prisma } from "@traceroot/core";
 import { z } from "zod";
 import { errorResponse, successResponse, verifyInternalSecret } from "@/lib/auth-helpers";
-import { labelTargetIdSchema } from "@/lib/labels";
+import {
+  MAX_LABEL_LENGTH,
+  MAX_LABEL_TARGET_ID_LENGTH,
+  MAX_LABEL_TRACE_IDS,
+  labelTargetIdSchema,
+} from "@/lib/labels";
 
-// The public gateway asks for at most twice its own 500-row page cap.
-const MAX_PAGE_SIZE = 1000;
-const MAX_REQUESTED_TRACE_IDS = 100;
-const MAX_ID_LENGTH = 128;
-const MAX_VALUE_LENGTH = 100;
-// create_time is stamped when the write's transaction starts, before it commits, and an
-// interactive Prisma transaction may run for 5 s by default; a wider margin keeps a cursor
-// from passing a row that has not committed yet.
+const MAX_PAGE_SIZE = 500;
+// Hold back recent rows so keyset cursors do not skip uncommitted transactions.
 const HOLDBACK_SECONDS = 30;
-// A constant, so it is spliced in as SQL text rather than bound as a parameter.
 const HOLDBACK_INTERVAL = Prisma.raw(`interval '${HOLDBACK_SECONDS} seconds'`);
 
-// Lengths count code points, as the public gateway's own checks do, so both sides refuse
-// the same input. No trimming: label names are stored trimmed and matched exactly.
+// Count Unicode code points to match the Python gateway; no trimming.
 function exactText(max: number) {
   return z
     .string()
@@ -24,22 +21,25 @@ function exactText(max: number) {
     .refine((text) => [...text].length <= max);
 }
 
-// Postgres `timestamp(6)` text in UTC, e.g. 2026-12-15T10:00:00.123456. Keeping the
-// microseconds as text is what makes the keyset exact: a JS Date stops at milliseconds.
+// UTC timestamp(6) text preserves microsecond precision for exact keyset paging.
 const timestampSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/)
-  .refine((value) => !Number.isNaN(Date.parse(`${value}Z`)));
+  .refine((value) => {
+    if (value.startsWith("0000-")) return false;
+    const ms = Date.parse(`${value}Z`);
+    return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(value.slice(0, 23));
+  });
 
 const feedSchema = z
   .strictObject({
     projectId: labelTargetIdSchema,
-    traceIds: z.array(exactText(MAX_ID_LENGTH)).max(MAX_REQUESTED_TRACE_IDS),
-    value: exactText(MAX_VALUE_LENGTH).optional(),
+    traceIds: z.array(exactText(MAX_LABEL_TARGET_ID_LENGTH)).max(MAX_LABEL_TRACE_IDS),
+    value: exactText(MAX_LABEL_LENGTH).optional(),
     createdAfter: timestampSchema.optional(),
     createdBefore: timestampSchema.optional(),
     afterTime: timestampSchema.optional(),
-    afterId: exactText(MAX_ID_LENGTH).optional(),
+    afterId: exactText(MAX_LABEL_TARGET_ID_LENGTH).optional(),
     limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE),
   })
   .refine((query) => (query.afterTime === undefined) === (query.afterId === undefined));
@@ -53,11 +53,7 @@ type FeedRow = {
   createTime: string;
 };
 
-/**
- * A keyset page of the project's label assignments, oldest first by (create_time, id).
- *
- * The public gateway checks each row's trace against ClickHouse before it is served.
- */
+/** Return a keyset page of project label assignments ordered by (create_time, id). */
 export async function GET(request: Request) {
   if (!verifyInternalSecret(request)) return errorResponse("Unauthorized", 401);
 

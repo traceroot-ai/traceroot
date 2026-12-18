@@ -1,11 +1,4 @@
-"""The public label feed: keyset paging over the label service, trace eligibility in ClickHouse.
-
-The label service is a respx fake that keeps rows in memory and pages them the way
-the internal route does (``(create_time, id)`` ascending, one extra row for
-``hasMore``). The trace reader is a fake ``matching_trace_ids`` that knows each
-trace's project, start time and whether it is an evaluation trace, so a test can
-see that the router passes the retention cutoff and leaves evaluations out.
-"""
+"""Tests for GET /api/v1/public/labels keyset paging and ClickHouse trace eligibility."""
 
 import base64
 from datetime import UTC, datetime, timedelta
@@ -354,6 +347,12 @@ def test_next_cursor_is_null_only_when_the_scan_is_exhausted(client, labels, tra
         {"trace_id": ["x" * 129]},
         {"value": "v" * 101},
         {"cursor": "not base64!"},
+        {
+            "cursor": (
+                base64.urlsafe_b64encode(b"2026-01-01T00:00:00.000000|id").decode().rstrip("=")
+                + "!!!"
+            )
+        },
         {"cursor": base64.urlsafe_b64encode(b"2026-01-01|id").decode()},
         {"cursor": base64.urlsafe_b64encode(b"2026-13-01T00:00:00.000000|id").decode()},
         {"cursor": base64.urlsafe_b64encode(b"2026-01-01T00:00:00.000000|").decode()},

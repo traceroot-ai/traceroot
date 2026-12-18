@@ -4555,7 +4555,7 @@
         "type": "object"
       },
       "PublicLabel": {
-        "description": "One label assignment on a production trace or span.\n\n``span_id`` is null for a label on the whole trace. ``create_time`` is when the\nlabel was applied (UTC, microsecond precision), not when the trace ran, so a\nlabel added late to an old trace appears at the end of the feed.",
+        "description": "One label assignment on a production trace or span (``span_id`` is null for trace labels).",
         "properties": {
           "create_time": {
             "format": "date-time",
@@ -4607,7 +4607,7 @@
         "type": "object"
       },
       "PublicLabelListResponse": {
-        "description": "A page of the label feed, oldest first by ``create_time`` then ``id``.\n\n``next_cursor`` is null only once the feed is read to its end; a page can hold\nfewer than ``limit`` items, or none, while it is still set. Labels from the last\n30 seconds are left for a later read.",
+        "description": "A keyset page of label assignments ordered by ``(create_time, id)``.",
         "properties": {
           "data": {
             "items": {
@@ -13381,7 +13381,7 @@
     },
     "/api/v1/public/labels": {
       "get": {
-        "description": "List the project's label assignments, oldest applied first.\n\nKeep reading until `next_cursor` is null. A page can hold fewer than `limit`\nlabels, or none, while `next_cursor` is still set: labels whose trace is an\nevaluation trace, outside retention, or deleted are skipped. Labels applied in\nthe last 30 seconds wait for a later read, so the cursor is exact for older\nlabels. To follow new labels, poll again later with `created_after` a little\nbefore the newest `create_time` you have seen, and drop labels whose `id` you\nalready have. Removed labels do not\nappear in the feed.",
+        "description": "List the project's label assignments, oldest applied first.\n\nKeep reading until `next_cursor` is null. Pages may contain fewer than `limit`\nitems while `next_cursor` is set when traces are skipped (evaluations, out of\nretention, or deleted). Labels from the last 30 seconds are held back; poll with\nan overlapping `created_after` and dedupe on `id`.\nRemoved labels do not appear in the feed.",
         "operationId": "list_labels",
         "parameters": [
           {

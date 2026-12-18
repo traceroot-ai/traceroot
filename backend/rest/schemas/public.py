@@ -916,12 +916,7 @@ class PublicSignalListResponse(BaseModel):
 
 
 class PublicLabel(BaseModel):
-    """One label assignment on a production trace or span.
-
-    ``span_id`` is null for a label on the whole trace. ``create_time`` is when the
-    label was applied (UTC, microsecond precision), not when the trace ran, so a
-    label added late to an old trace appears at the end of the feed.
-    """
+    """One label assignment on a production trace or span (``span_id`` is null for trace labels)."""
 
     id: str
     trace_id: str
@@ -935,12 +930,7 @@ class PublicLabel(BaseModel):
 
 
 class PublicLabelListResponse(BaseModel):
-    """A page of the label feed, oldest first by ``create_time`` then ``id``.
-
-    ``next_cursor`` is null only once the feed is read to its end; a page can hold
-    fewer than ``limit`` items, or none, while it is still set. Labels from the last
-    30 seconds are left for a later read.
-    """
+    """A keyset page of label assignments ordered by ``(create_time, id)``."""
 
     data: list[PublicLabel]
     next_cursor: str | None
