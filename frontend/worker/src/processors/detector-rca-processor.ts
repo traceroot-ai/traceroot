@@ -158,7 +158,8 @@ export async function runRcaSession(params: {
 
   // Consume SSE stream, accumulate assistant text. The agent service reports
   // mid-stream failures on the SSE `event:` field (an `error` frame, or a
-  // `message_end` whose message.stopReason is "error") — both arrive over an
+  // `message_end` whose message.stopReason is "error", or "aborted" when the
+  // agent cut the turn short, e.g. on shutdown) — all arrive over an
   // HTTP 200 stream, so they must be read from the frames, not the response
   // status. Track the current `event:` name to recognize an `error` frame,
   // since its data payload (just `{ message }`) carries no `type` of its own.
@@ -222,6 +223,9 @@ export async function runRcaSession(params: {
               rcaResult += event.assistantMessageEvent.delta;
             } else if (event.type === "message_end" && event.message?.stopReason === "error") {
               agentErrorMessage = event.message?.errorMessage || "unknown agent error";
+            } else if (event.type === "message_end" && event.message?.stopReason === "aborted") {
+              // A cut-off investigation is not a finding: fail so BullMQ retries it.
+              agentErrorMessage = "agent run was aborted";
             }
           } catch {
             // skip malformed SSE lines

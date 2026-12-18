@@ -28,7 +28,13 @@ import {
   requireInternalSecret,
 } from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
-import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
+import {
+  claimRun,
+  drainActiveRuns,
+  releaseRun,
+  runAgentStream,
+  waitForRunToSettle,
+} from "./run-stream.js";
 import {
   isAgentTraceEnabled,
   turnTraceId,
@@ -64,6 +70,9 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import type { SessionManager } from "./session.js";
 
 const app = new Hono();
+
+// Set by shutdown(); the message route refuses new turns once it is.
+let isShuttingDown = false;
 
 // Every route but the health check requires the internal credential.
 app.use("*", requireInternalSecret());
@@ -308,6 +317,11 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // One run per session at a time. Claimed before the user row lands and
   // before the cached agent's tools/prompt are refreshed under a live run;
   // runAgentStream releases the claim when the run settles.
+  // Refused before claiming: a turn claimed after shutdown's drain snapshot
+  // would be cut off by exit and never write its usage row.
+  if (isShuttingDown) {
+    return c.json({ error: "agent service is shutting down" }, 503);
+  }
   if (!claimRun(sessionId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
@@ -417,7 +431,6 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 });
 
 // Graceful shutdown
-let isShuttingDown = false;
 let stopLoopConsumer: () => Promise<void> = async () => undefined;
 
 async function shutdown(signal: string): Promise<void> {
@@ -426,6 +439,12 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
     await stopLoopConsumer();
+    // Let in-flight turns settle so their usage rows are written before exit.
+    // RUN_SETTLE_TIMEOUT_MS (10s) fits inside prod's 60s stop_grace_period
+    // with room left for destroyAll below.
+    if (!(await drainActiveRuns(abortSessionRun))) {
+      console.warn("[Agent] Some runs did not settle before shutdown; their usage may be lost");
+    }
     // Destroy all active executors (sandbox containers) concurrently — N
     // sequential `docker rm -f` calls can outlast compose's stop grace period,
     // and everything still alive when SIGKILL lands is leaked.
