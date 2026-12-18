@@ -109,7 +109,7 @@ Run your code and confirm the trace arrives:
 | Span type | Created for | What it records |
 |---|---|---|
 | LLM | Each `converse` / `converse_stream` call (`ConverseCommand` / `ConverseStreamCommand` in TypeScript), producing `bedrock.converse` | Model ID (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason (`llm.finish_reason`), token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`), and prompt cache reads/writes when reported (`llm.token_count.prompt_details.cache_read`, `llm.token_count.prompt_details.cache_write`) |
-| LLM | Each `invoke_model` / `invoke_model_with_response_stream` call (`InvokeModelCommand` / `InvokeModelWithResponseStreamCommand` in TypeScript), producing `bedrock.invoke_model` | Model ID (`llm.model_name`), provider-specific request and response bodies (`input.value`, `output.value`), invocation parameters, finish reason, and token counts where returned; extracted input/output messages or text are populated only for chat-format payloads |
+| LLM | Each `invoke_model` / `invoke_model_with_response_stream` call (`InvokeModelCommand` / `InvokeModelWithResponseStreamCommand` in TypeScript), producing `bedrock.invoke_model` | Model ID (`llm.model_name`), provider-specific request and response bodies (`input.value`, `output.value`; omitted when input or output capture is off), invocation parameters, finish reason, and token counts where returned; extracted input/output messages or text are populated only for chat-format payloads |
 
 In Python, `Integration.BEDROCK` also instruments `bedrock-agent-runtime` calls (`invoke_agent`, `retrieve`, `retrieve_and_generate`, and `retrieve_and_generate_stream`).
 
