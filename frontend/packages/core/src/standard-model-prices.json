@@ -16,7 +16,7 @@
   {
     "id": "tr-claude-mythos-5-2",
     "modelName": "claude-mythos-5-2",
-    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
