@@ -552,3 +552,22 @@ class TestTraceSummaryEvaluationFlag:
         # ingest flag does not — the trace is NOT an evaluation trace.
         assert summaries[TRACE]["is_evaluation"] is False
         assert summaries[TRACE]["environment"] == ["evaluation"]
+
+
+def test_eval_condition_contains_none_value_returns_false():
+    cond = {"field": "name", "op": "contains", "value": None}
+    assert dt._eval_condition({"name": "none-matching"}, cond) is False
+    meta_cond = {"field": "metadata", "key": "note", "op": "contains", "value": None}
+    assert dt._eval_condition({"metadata": {"note": ["contains none"]}}, meta_cond) is False
+
+
+def test_enqueue_detector_runs_closes_redis_client_on_error(monkeypatch):
+    fake = MagicMock()
+    monkeypatch.setattr(dt, "_get_redis", lambda: fake)
+    monkeypatch.setattr(
+        dt, "_get_active_detectors", MagicMock(side_effect=RuntimeError("db down"))
+    )
+
+    dt.enqueue_detector_runs(PROJECT, {TRACE})
+
+    fake.close.assert_called_once()
