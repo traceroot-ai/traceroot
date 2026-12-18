@@ -184,7 +184,12 @@ class TestProtobufInvalidUtf8:
 
         decoded = decode_otlp_protobuf(body)
 
-        assert _span_names(decoded)[0] == "healthy-span"
+        # Both spans must be there: the group is carried through, and the
+        # string beside it is still repaired.
+        names = _span_names(decoded)
+        assert len(names) == 2, "the group must not cost a span"
+        assert names[0] == "healthy-span"
+        assert names[1] == "Hi " + REPLACEMENT.decode() + " ok"
 
     def test_a_structurally_broken_batch_is_still_rejected(self):
         """Repairing strings must not let a truncated payload through."""
@@ -205,7 +210,10 @@ class TestProtobufInvalidUtf8:
 
         decoded = _decode_body(body, gzipped=False)
 
-        assert _span_names(decoded)[0] == "healthy-span"
+        names = _span_names(decoded)
+        assert len(names) == 2, "the worker must not drop a span"
+        assert names[0] == "healthy-span"
+        assert names[1] == "Hi " + REPLACEMENT.decode() + " ok"
 
 
 class TestOtlpJsonInvalidUtf8:
@@ -250,8 +258,10 @@ class TestOtlpJsonInvalidUtf8:
         that is where the lone surrogate is repaired."""
         loaded = load_staged_batch(_FakeS3(body=self._batch()), "events/ingest/x/batch.json")
 
-        name = loaded["resourceSpans"][0]["scopeSpans"][0]["spans"][1]["name"]
-        assert name == f"Hi {REPLACEMENT.decode()} ok"
+        spans = loaded["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        assert len(spans) == 2, "the loader must not drop a span"
+        assert spans[0]["name"] == "healthy-span"
+        assert spans[1]["name"] == f"Hi {REPLACEMENT.decode()} ok"
 
     def test_one_invalid_string_keeps_the_whole_batch(self):
         """The healthy span survives and every stored string can be encoded."""
