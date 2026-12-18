@@ -24,7 +24,6 @@ export type { EmailLogo } from "./lib/email-card.ts";
 export {
   EMAIL_BUTTON,
   EMAIL_HEADER_HEAD,
-  EMAIL_HEADER_IMAGES,
   emailHeaderLines,
   emailHeaderWidth,
   fitEmailHeaderLine,
@@ -55,6 +54,9 @@ export type {
   EvaluationResult,
   Score,
 } from "@prisma/client";
+
+// Environment switches shared by the services
+export * from "./env-flag.ts";
 
 // Constants & Zod schemas
 export * from "./constants.ts";
