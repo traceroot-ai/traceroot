@@ -207,7 +207,7 @@
   {
     "id": "tr-claude-sonnet-5-5",
     "modelName": "claude-sonnet-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
