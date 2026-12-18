@@ -130,10 +130,12 @@ describe("GET", () => {
 
   it("breaks update-time ties by unique ID before applying the page offset", async () => {
     await GET(getReq("limit=10&page=2"), params);
-    expect(listArgs()).toMatchObject({
+    expect(listArgs()).toEqual({
+      where: { projectId: "p1" },
       orderBy: [{ updateTime: "desc" }, { id: "desc" }],
       take: 10,
       skip: 20,
+      include: { _count: { select: { versions: true } } },
     });
   });
 
