@@ -12,9 +12,10 @@ What this module redacts, and what it deliberately does not:
   rules (``password=…``, ``?key=…``, ``x-api-key:``): ingest redaction is
   destructive and irreversible, and a name rule would permanently blank ordinary
   customer fields called ``key`` or ``token``. Unprefixed provider keys, AWS
-  secret access keys and name-only headers are known recall gaps, as is a URL
-  password holding a raw ``/`` (``scheme://u:pa/ss@host`` reads the same as
-  ``http://host:8080/path@x``, a port then a path).
+  secret access keys and name-only headers are known recall gaps. Raw
+  slashes, whitespace, double quotes and backslashes delimit connection URLs in
+  serialized text. Percent-encode these and ambiguous userinfo delimiters in a
+  password so a part of it cannot be read as a host, query or fragment.
 - The marker is the same ``[REDACTED]`` the read side uses
   (``frontend/packages/core/src/lib/capture-policy.ts``), and a recognizable
   prefix is kept where the read side keeps one (``sk-ant-[REDACTED]``,
@@ -45,21 +46,28 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from shared.span_attributes import CAPTURE_MARKER_ATTRIBUTES, SPAN_TREE_ATTRIBUTES
+from shared.span_attributes import (
+    CAPTURE_MARKER_ATTRIBUTES,
+    SPAN_IDS_PATH,
+    SPAN_PATH,
+    SPAN_STARTS_PATH,
+)
 
 logger = logging.getLogger(__name__)
 
 REDACTED = "[REDACTED]"
 """The marker every redaction writes. Must match ``REDACTED`` in capture-policy.ts."""
 
+_MAX_FALLBACK_ANCESTORS = 256
+
 METADATA_WITHHELD_KEY = "traceroot.ingest_redaction_failed"
 """The key a fail-closed ``metadata`` value holds ``[REDACTED]`` under.
 
-Set only when redaction itself raised on a span's metadata: everything but the
-span-tree paths and capture markers is dropped, and this key says why. It is not
+Set only when redaction itself raised on metadata. The fallback retains validated
+span IDs, timestamps and boolean capture markers, and withholds names. It is not
 ``traceroot.redacted``, which records SDK-side redaction and drives a UI badge.
 """
 
@@ -239,16 +247,83 @@ _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*(?:\[\s*)?[\\\"']*"
 _AUTH_HEADER_OR_ENCODED = (
     r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*(?:\[\s*)?[\\\"']*"
 )
-# A URL user name: no separator (`/`, `?` or `#` ends the userinfo), quote, escape,
-# brace, bracket or angle bracket.
-# `"` is what keeps a match inside one JSON string; `'` is excluded for Python
-# reprs, so a password containing `'` is not found (a known gap). `,` is allowed.
-_USERINFO = r"[^\s/?#:@\"'\\{}\[\]<>]"
-# A URL password: the same, but `:` and `@` are allowed (both are legal in a
-# password, and an unencoded `@` is common), so the password runs to the LAST `@`
-# before a `/`, `?`, `#`, quote, escape or space and no tail of it is left as the
-# "host".
-_URL_PASSWORD = r"[^\s/?#\"'\\{}\[\]<>]"
+# A colon inside a Compose username expression is part of the username.
+# One flat run up to the last @ bounds the scan to this URL (including JSON \/).
+# A bracketed IPv6 host cannot match the username.
+_URL_USERINFO = re.compile(
+    r""":(?:\\?/){2}((?!\[[0-9A-Fa-f]*:)(?:\$\{[^\s{}/"'\\]*+\}|[^\s/?#:"'\\])*+):"""
+    r"""([^\s/"\\]+@)"""
+)
+_URL_PORT = re.compile(r"[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')")
+_NETWORK_PORT = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
+_FIELD_END = re.compile(r"'[,:]'")
+_WEB_FIELD_END = re.compile(r"'[,:]'|[?#]")
+_QUOTE_END = re.compile(r"'[,:;)\]}>]")
+# Interpret a closing delimiter after a port in the context that opened the URL.
+_WRAPPED_PORTS = {
+    "'": re.compile(rf"[0-9]{{1,5}}{_QUOTE_END.pattern}"),
+    "(": re.compile(r"[0-9]{1,5}\)\["),
+    "[": re.compile(r"[0-9]{1,5}\]@"),
+    "<": re.compile(r"[0-9]{1,5}\|"),
+}
+_SCHEME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-")
+_REFERENCE_NAME = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+_URL_PASSWORD_REFERENCE = re.compile(
+    rf"\$?\{{{_REFERENCE_NAME}\}}|\{{\{{{_REFERENCE_NAME}\}}\}}|<{_REFERENCE_NAME}>|\[[A-Z][A-Z0-9_-]*\]",
+    re.ASCII,
+)
+_NETWORK_SCHEME = re.compile(r"(?:https?|wss?|ftps?|grpcs?|smtps?)\Z", re.ASCII | re.IGNORECASE)
+
+
+def _network_scheme(text: str, colon: int) -> str:
+    # These schemes are at most five characters. Match the read-side word or
+    # serialized-escape boundary, including transports such as git+https.
+    match = _NETWORK_SCHEME.search(text, max(0, colon - 5), colon)
+    if match and (_left_boundary_ok(text, match.start()) or text[match.start() - 1] in "+/-"):
+        return match[0].lower()
+    return ""
+
+
+def _url_password_spans(text: str) -> Iterator[tuple[int, int]]:
+    for match in _URL_USERINFO.finditer(text):
+        start, end = match.span(2)
+        scheme = _network_scheme(text, match.start())
+        port = _NETWORK_PORT if scheme else _URL_PORT
+        scheme_start = match.start()
+        while scheme_start and text[scheme_start - 1] in _SCHEME_CHARS:
+            scheme_start -= 1
+        opener = text[scheme_start - 1] if scheme_start else ""
+        wrapped_port = _WRAPPED_PORTS.get(opener)
+        if opener == "<" and scheme not in ("http", "https"):
+            wrapped_port = None
+        if match[1] and (
+            port.match(text, start) or (wrapped_port and wrapped_port.match(text, start))
+        ):
+            # The @ can belong to an email in a query, fragment or adjacent field.
+            continue
+        first_at = text.index("@", start, end)
+        # In a DSN, raw @, ? and # can all be password characters. Take the last
+        # @, stopping at the next quoted field. HTTP URLs with a complete
+        # authority can also be followed by a query or fragment containing email.
+        if opener == "'" and (closing_quote := _QUOTE_END.search(text, first_at + 1, end)):
+            end = closing_quote.start()
+        field_end = (
+            _WEB_FIELD_END
+            if scheme in ("http", "https", "ws", "wss", "ftp", "ftps")
+            else _FIELD_END
+        )
+        boundary = field_end.search(text, first_at + 1, end)
+        last_at = text.rindex("@", start, boundary.start() if boundary else end)
+        # A reference can be useful in stored configuration. An expression with a
+        # default or literal suffix can carry a password and must still be masked.
+        if _URL_PASSWORD_REFERENCE.fullmatch(text, start, last_at):
+            continue
+        if last_at > start and not (
+            last_at - start == len(REDACTED) and text.startswith(REDACTED, start)
+        ):
+            # Include the colon to take priority over a token inside the password.
+            yield start - 1, last_at
+
 
 # Order is the tie-break for matches starting at the same index: the more specific
 # shape first.
@@ -316,18 +391,6 @@ _PATTERNS: tuple[_Pattern, ...] = (
         _whole,
         ("eyJ",),
         boundary=_left_boundary_or_slash_ok,
-    ),
-    # The password of `scheme://[user]:password@host` (also with JSON `\/` escapes).
-    # Empty user allowed (`redis://:pw@host`); the scheme is not checked. A try
-    # stops at the next `/` (every candidate starts with one), so between them the
-    # tries read the text about once.
-    _Pattern(
-        "url_password",
-        re.compile(rf"(:(?:\\?/){{2}}{_USERINFO}{{0,256}}:){_URL_PASSWORD}{{1,1024}}@"),
-        lambda m: f"{redact_text(m.group(1))[0]}{REDACTED}@",
-        ("://", ":\\/\\/"),
-        boundary=None,
-        skip_base64=False,
     ),
     # Anthropic: `sk-ant-api03-…` / `sk-ant-admin01-…` / `sk-ant-oat01-…`, ~108 chars
     # of base64url after the prefix.
@@ -491,7 +554,9 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
     lower: str | None = None
     protected: tuple[list[int], list[int]] | None = None
     # (start, end, priority, replacement, name) for every accepted match.
-    found: list[tuple[int, int, int, str, str]] = []
+    found: list[tuple[int, int, int, str, str]] = [
+        (start, end, -1, ":" + REDACTED, "url_password") for start, end in _url_password_spans(text)
+    ]
     for priority, pattern in enumerate(_PATTERNS):
         if pattern.ci:
             if lower is None:
@@ -565,20 +630,38 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
 def _withhold(field: str, value: str) -> str:
     """The fail-closed value of a field whose redaction raised.
 
-    ``metadata`` keeps the span-tree paths and capture markers (the live tree and
-    the "content was cut" badges depend on them) when it is a JSON object, and
-    holds ``[REDACTED]`` under ``METADATA_WITHHELD_KEY``; it stays a JSON object
-    either way. Every other field becomes ``[REDACTED]``.
+    Rebuild metadata from the structural values needed for the live tree and
+    capture badges. Free text cannot be copied once its scan has failed.
     """
     if field != "metadata":
         return REDACTED
+    kept: dict[str, object] = {METADATA_WITHHELD_KEY: REDACTED}
     try:
         parsed = json.loads(value)
-        kept_keys = SPAN_TREE_ATTRIBUTES + CAPTURE_MARKER_ATTRIBUTES
-        kept = {k: parsed[k] for k in kept_keys if k in parsed} if isinstance(parsed, dict) else {}
-    except Exception:
-        kept = {}
-    kept[METADATA_WITHHELD_KEY] = REDACTED
+    except (ValueError, RecursionError):
+        parsed = None
+    if isinstance(parsed, dict):
+        kept.update(
+            {k: parsed[k] for k in CAPTURE_MARKER_ATTRIBUTES if isinstance(parsed.get(k), bool)}
+        )
+        ids = parsed.get(SPAN_IDS_PATH)
+        if (
+            isinstance(ids, list)
+            and len(ids) <= _MAX_FALLBACK_ANCESTORS
+            and all(isinstance(i, str) and re.fullmatch(r"[0-9a-fA-F]{16}", i) for i in ids)
+        ):
+            kept[SPAN_IDS_PATH] = ids
+            # The SDK includes the current span in the names and only ancestors in the IDs.
+            names = parsed.get(SPAN_PATH)
+            if isinstance(names, list) and len(names) == len(ids) + 1:
+                kept[SPAN_PATH] = [REDACTED] * len(names)
+            starts = parsed.get(SPAN_STARTS_PATH)
+            if (
+                isinstance(starts, list)
+                and len(starts) == len(ids)
+                and all(isinstance(t, str) and re.fullmatch(r"[0-9]{1,20}", t) for t in starts)
+            ):
+                kept[SPAN_STARTS_PATH] = starts
     return json.dumps(kept)
 
 

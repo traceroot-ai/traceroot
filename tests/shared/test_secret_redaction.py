@@ -22,9 +22,15 @@ from shared.secret_redaction import (
     redact_records,
     redact_text,
 )
-from shared.span_attributes import SPAN_IDS_PATH, SPAN_PATH, TRUNCATED
+from shared.span_attributes import (
+    CAPTURE_BUDGET_EXCEEDED,
+    SPAN_IDS_PATH,
+    SPAN_PATH,
+    SPAN_STARTS_PATH,
+    TRUNCATED,
+)
 
-PATTERN_NAMES = {p.name for p in secret_redaction._PATTERNS}
+PATTERN_NAMES = {"url_password", *(p.name for p in secret_redaction._PATTERNS)}
 """Every name ``redact_text`` may count a redaction under."""
 
 
@@ -164,6 +170,20 @@ def test_overlong_fixed_shape_is_left_whole(longer):
 def test_url_password_holding_a_key_is_redacted_once():
     text = f"postgres://u:{ANTHROPIC}@db.example.com/app"
     assert redact(text) == f"postgres://u:{REDACTED}@db.example.com/app"
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["${DB_PASSWORD}", "{token}", "{{db.password}}", "<db_password>", "[YOUR-PASSWORD]"],
+)
+def test_ingest_preserves_a_password_template_reference(reference):
+    url = f"postgres://app:{reference}@db.example/app"
+    assert redact_text(url) == (url, {})
+
+
+def test_url_password_over_one_kibibyte():
+    text = "postgres://app:" + "example" * 250 + "@db.local/app"
+    assert redact(text) == f"postgres://app:{REDACTED}@db.local/app"
 
 
 def test_bearer_carrying_a_jwt_keeps_the_scheme_word():
@@ -420,9 +440,11 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
     monkeypatch.setattr(secret_redaction, "_PATTERNS", (broken,))
     metadata = json.dumps(
         {
-            SPAN_PATH: ["root", "child"],
-            SPAN_IDS_PATH: ["a1"],
+            SPAN_PATH: [ANTHROPIC, "child"],
+            SPAN_IDS_PATH: ["0123456789abcdef"],
+            SPAN_STARTS_PATH: ["1705320000000000000"],
             TRUNCATED: True,
+            CAPTURE_BUDGET_EXCEEDED: {"unexpected": ANTHROPIC},
             "user_key": ANTHROPIC,
         }
     )
@@ -435,6 +457,12 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
         },
         {"metadata": f"not json {ANTHROPIC}"},
         {"metadata": json.dumps([ANTHROPIC])},
+        {"metadata": json.dumps({SPAN_IDS_PATH: [ANTHROPIC], SPAN_PATH: ["unverified"]})},
+        {
+            "metadata": json.dumps(
+                {SPAN_IDS_PATH: ["0123456789abcdef"], SPAN_STARTS_PATH: [ANTHROPIC]}
+            )
+        },
     ]
     with caplog.at_level(logging.WARNING, logger="shared.secret_redaction"):
         redact_records(
@@ -448,13 +476,19 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
     assert records[0]["status_message"] == REDACTED
     assert records[0]["output"] == "no prefix here"  # nothing to match: never raised
     assert json.loads(records[0]["metadata"]) == {
-        SPAN_PATH: ["root", "child"],
-        SPAN_IDS_PATH: ["a1"],
+        SPAN_PATH: [REDACTED, REDACTED],
+        SPAN_IDS_PATH: ["0123456789abcdef"],
+        SPAN_STARTS_PATH: ["1705320000000000000"],
         TRUNCATED: True,
         METADATA_WITHHELD_KEY: REDACTED,
     }
     assert json.loads(records[1]["metadata"]) == {METADATA_WITHHELD_KEY: REDACTED}
     assert json.loads(records[2]["metadata"]) == {METADATA_WITHHELD_KEY: REDACTED}
+    assert json.loads(records[3]["metadata"]) == {METADATA_WITHHELD_KEY: REDACTED}
+    assert json.loads(records[4]["metadata"]) == {
+        METADATA_WITHHELD_KEY: REDACTED,
+        SPAN_IDS_PATH: ["0123456789abcdef"],
+    }
 
     logged = [r for r in caplog.records if r.name == "shared.secret_redaction"]
     assert len(logged) == 1
@@ -463,6 +497,26 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
     assert all(field in message for field in ("input", "metadata", "status_message"))
     assert "FAKE" not in message and "boom" not in message
     assert logged[0].exc_info is None
+
+
+@pytest.mark.parametrize(("depth", "keep_paths"), [(256, True), (257, False)])
+def test_withheld_metadata_bounds_ancestor_paths(depth, keep_paths):
+    ids = [f"{i:016x}" for i in range(depth)]
+    starts = ["1705320000000000000"] * depth
+    metadata = {
+        SPAN_IDS_PATH: ids,
+        SPAN_PATH: ["span"] * (depth + 1),
+        SPAN_STARTS_PATH: starts,
+        TRUNCATED: True,
+        CAPTURE_BUDGET_EXCEEDED: False,
+    }
+    expected = {METADATA_WITHHELD_KEY: REDACTED, TRUNCATED: True, CAPTURE_BUDGET_EXCEEDED: False}
+    if keep_paths:
+        expected.update(
+            {SPAN_IDS_PATH: ids, SPAN_PATH: [REDACTED] * (depth + 1), SPAN_STARTS_PATH: starts}
+        )
+
+    assert json.loads(secret_redaction._withhold("metadata", json.dumps(metadata))) == expected
 
 
 # --- linear time ----------------------------------------------------------------------

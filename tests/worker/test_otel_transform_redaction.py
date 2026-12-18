@@ -109,7 +109,7 @@ def _payload() -> dict:
             make_attr("traceroot.environment", "staging"),
             make_attr("traceroot.trace.session_id", "session-1"),
             make_attr("traceroot.trace.user_id", "user-1"),
-            *_tree_attrs(["agent-run"], [ROOT]),
+            *_tree_attrs(["agent-run"], []),
         ],
     )
     child = make_span(
@@ -122,7 +122,7 @@ def _payload() -> dict:
             make_attr("traceroot.span.input", json.dumps({"api_key": ANTHROPIC_KEY})),
             make_attr("app.request_headers", f"Authorization: Bearer {BEARER_TOKEN}"),
             make_attr("app.retry", 3),
-            *_tree_attrs(["agent-run", "call-tool"], [ROOT, CHILD]),
+            *_tree_attrs(["agent-run", "call-tool"], [ROOT]),
         ],
     )
     child["status"]["message"] = f"401 from provider: invalid x-api-key {ANTHROPIC_KEY}"
@@ -378,6 +378,10 @@ def test_fails_closed_when_redaction_raises(monkeypatch, caplog):
         metadata = json.loads(span["metadata"])
         assert metadata[METADATA_WITHHELD_KEY] == REDACTED
         assert set(metadata) == {SPAN_PATH, SPAN_IDS_PATH, SPAN_STARTS_PATH, METADATA_WITHHELD_KEY}
+        expected_ids = [] if span["span_id"] == ROOT else [ROOT]
+        assert metadata[SPAN_IDS_PATH] == expected_ids
+        assert metadata[SPAN_PATH] == [REDACTED] * (len(expected_ids) + 1)
+        assert metadata[SPAN_STARTS_PATH] == ["1705320000000000000"] * len(expected_ids)
     (trace,) = traces
     for field in ("input", "output", "git_repo"):
         assert trace[field] == REDACTED, field

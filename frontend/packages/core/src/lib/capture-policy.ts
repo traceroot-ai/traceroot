@@ -47,7 +47,7 @@ const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === 
 const SECRET_QUERY_PARAM =
   "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
 
-type Replacer = (match: string, ...groups: string[]) => string;
+type Replacer = Parameters<string["replace"]>[1];
 
 // Left boundary for a prefixed token: what `\b` gives, plus right after an
 // escape that ends a word in serialized text — a JSON escape (`\n`, `\t`,
@@ -57,6 +57,16 @@ const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-
 const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
 const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
 
+// Consume a complete Compose username expression before treating a colon as the password separator.
+const COMPOSE_USER_EXPRESSION = String.raw`\$\{[^\s{}/"'\\]*\}`;
+
+const WRAPPED_PORTS = new Map([
+  ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
+  ["(", /^[0-9]{1,5}\)\[/],
+  ["[", /^[0-9]{1,5}\]@/],
+  ["<", /^[0-9]{1,5}\|/],
+]);
+
 const PATTERNS: Array<[RegExp, Replacer]> = [
   // A PEM private key, header to footer (or to the end of the text if the
   // footer is missing — the block is never worth keeping partially). First, so
@@ -65,6 +75,44 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+  ],
+  // Keep this in sync with _url_password_spans in the ingest worker. Flat
+  // character classes bound the match to one URL without a password length cap.
+  [
+    new RegExp(
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)(?:${COMPOSE_USER_EXPRESSION}|(?!${COMPOSE_USER_EXPRESSION})[^\s/?#:"'\\])*):)([^\s/"\\]+@)`,
+      "gi",
+    ),
+    (
+      match,
+      head: string,
+      scheme: string | undefined,
+      username: string,
+      tail: string,
+      offset: number,
+      text: string,
+    ) => {
+      const port = scheme
+        ? /^[0-9]{1,5}(?:[?#]|'[,:]')/
+        : /^[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')/;
+      let schemeStart = offset + (scheme?.length ?? 0);
+      while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1])) schemeStart--;
+      const opener = text[schemeStart - 1];
+      const wrappedPort =
+        opener === "<" && !/^https?$/i.test(scheme ?? "") ? undefined : WRAPPED_PORTS.get(opener);
+      if (username && (port.test(tail) || wrappedPort?.test(tail))) return match;
+      // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
+      // have email in their query or fragment. Both can precede a quoted field.
+      const firstAt = tail.indexOf("@");
+      const afterAt = tail.slice(firstAt + 1);
+      const closingQuote = opener === "'" ? afterAt.search(/'[,:;)\]}>]/) : -1;
+      const host = closingQuote < 0 ? afterAt : afterAt.slice(0, closingQuote);
+      const boundary = host.search(
+        /^(?:https?|wss?|ftps?)$/i.test(scheme ?? "") ? /'[,:]'|[?#]/ : /'[,:]'/,
+      );
+      const lastAt = tail.lastIndexOf("@", firstAt + (boundary < 0 ? host.length : boundary));
+      return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
+    },
   ],
   [token(String.raw`(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}`), keepPrefix],
   // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`, and Stripe's
@@ -131,18 +179,6 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     (match, prefix, word, quote, sep, value) =>
       isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
   ],
-  // `scheme://[user]:pass@host` — the password segment of a connection URL,
-  // also with an empty user (`redis://:pass@…`) or JSON-escaped `:\/\/`.
-  // User and password exclude quotes, `\`, whitespace and `/`, `?`, `#` (which
-  // end a URL's userinfo, so `host:3000?email=a@b` is left alone), and are bounded,
-  // so a match cannot run out of one JSON string into the next
-  // (`{"url":"http://host:8080","contact":"a@b.c"}` stays as it is). The user
-  // also excludes `:` and `@`; the password may hold both and runs to the last
-  // `@`, so `p@ss@host` leaves no `ss` behind.
-  [
-    /(:(?:\\?\/){2}[^\s/?#:@"'\\]{0,256}:)[^\s/?#"'\\]{1,1024}@/g,
-    (_m, head) => `${head}${REDACTED}@`,
-  ],
 ];
 
 // Credential-shaped object KEYS, checked independently of the text patterns
@@ -176,8 +212,8 @@ export interface RedactOptions {
 export function redactSecrets(text: string, tally?: RedactionTally): string {
   let out = text;
   for (const [re, replace] of PATTERNS) {
-    out = out.replace(re, (match: string, ...groups: string[]) => {
-      const replaced = replace(match, ...groups);
+    out = out.replace(re, (match, ...args) => {
+      const replaced = replace(match, ...args);
       if (tally && replaced !== match) tally.redactions++;
       return replaced;
     });
