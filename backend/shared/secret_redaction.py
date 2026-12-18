@@ -12,9 +12,10 @@ What this module redacts, and what it deliberately does not:
   rules (``password=…``, ``?key=…``, ``x-api-key:``): ingest redaction is
   destructive and irreversible, and a name rule would permanently blank ordinary
   customer fields called ``key`` or ``token``. Unprefixed provider keys, AWS
-  secret access keys and name-only headers are known recall gaps, as is a URL
-  password holding a raw ``/`` (``scheme://u:pa/ss@host`` reads the same as
-  ``http://host:8080/path@x``, a port then a path).
+  secret access keys and name-only headers are known recall gaps. Raw
+  slashes, whitespace, double quotes and backslashes delimit connection URLs in
+  serialized text. Percent-encode these and ambiguous userinfo delimiters in a
+  password so a part of it cannot be read as a host, query or fragment.
 - The marker is the same ``[REDACTED]`` the read side uses
   (``frontend/packages/core/src/lib/capture-policy.ts``), and a recognizable
   prefix is kept where the read side keeps one (``sk-ant-[REDACTED]``,
@@ -45,7 +46,7 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from shared.span_attributes import (
@@ -242,23 +243,46 @@ _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*\[?\s*[\\\"']*"
 _AUTH_HEADER_OR_ENCODED = (
     r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*\[?\s*[\\\"']*"
 )
-# Literal slashes, whitespace and serialized-string boundaries terminate a URL
-# candidate. Inside a password an apostrophe is valid userinfo punctuation.
-_USERINFO = r"[^\s/?#:@\"'\\{}\[\]<>]"
-_URL_CHAR = r"""(?:[^\s/?#"'\\{}\[\]<>]|'(?![,:]'))"""
-_URL_SUFFIX_CHAR = r"""(?:[^\s/"'\\{}\[\]<>]|'(?![,:]'))"""
-_HTTP_SCHEME = re.compile(r"(?<![a-z0-9.+-])https?\Z", re.ASCII | re.IGNORECASE)
-_PORT_SUFFIX = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
+# The first colon separates username and password, even for email-style usernames.
+# One flat run up to the last @ bounds the scan to this URL (including JSON \/).
+# A bracketed IPv6 host cannot match the username.
+_URL_USERINFO = re.compile(r""":(?:\\?/){2}([^\s/?#:"'\\{}\[\]<>]*+):([^\s/"\\]+@)""")
+_URL_PORT = re.compile(r"[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')")
+_NETWORK_PORT = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
+_QUOTED_FIELD_END = re.compile(r"'[,:]'")
+_WEB_FIELD_END = re.compile(r"'[,:]'|[?#]")
+_NETWORK_SCHEME = re.compile(r"(?:https?|wss?|ftps?|grpcs?|smtps?)\Z", re.ASCII | re.IGNORECASE)
 
 
-def _url_password(m: re.Match[str]) -> str:
-    # An HTTP port followed by a query or fragment may have an email later
-    # in that component. In a database DSN prefer withholding ambiguous text.
-    if _PORT_SUFFIX.match(m.string, m.end(1)) and _HTTP_SCHEME.search(
-        m.string, max(0, m.start() - 5), m.start()
-    ):
-        return m.group(0)
-    return f"{redact_text(m.group(1))[0]}{REDACTED}@"
+def _network_scheme(text: str, colon: int) -> str:
+    # These schemes are at most five characters. Match the read-side word or
+    # serialized-escape boundary, including transports such as git+https.
+    match = _NETWORK_SCHEME.search(text, max(0, colon - 5), colon)
+    if match and (_left_boundary_ok(text, match.start()) or text[match.start() - 1] in "+/-"):
+        return match[0].lower()
+    return ""
+
+
+def _url_password_spans(text: str) -> Iterator[tuple[int, int]]:
+    for match in _URL_USERINFO.finditer(text):
+        start, end = match.span(2)
+        scheme = _network_scheme(text, match.start())
+        port = _NETWORK_PORT if scheme else _URL_PORT
+        if match[1] and port.match(text, start):
+            # The @ can belong to an email in a query, fragment or adjacent field.
+            continue
+        first_at = text.index("@", start, end)
+        # In a DSN, raw @, ? and # can all be password characters. Take the last
+        # @, stopping at the next quoted field. HTTP URLs with a complete
+        # authority can also be followed by a query or fragment containing email.
+        field_end = _WEB_FIELD_END if scheme in ("http", "https") else _QUOTED_FIELD_END
+        boundary = field_end.search(text, first_at + 1, end)
+        last_at = text.rindex("@", start, boundary.start()) if boundary else end - 1
+        if last_at > start and not (
+            last_at - start == len(REDACTED) and text.startswith(REDACTED, start)
+        ):
+            # Include the colon to take priority over a token inside the password.
+            yield start - 1, last_at
 
 
 # Order is the tie-break for matches starting at the same index: the more specific
@@ -327,21 +351,6 @@ _PATTERNS: tuple[_Pattern, ...] = (
         _whole,
         ("eyJ",),
         boundary=_left_boundary_or_slash_ok,
-    ),
-    # Prefer the authority's last @ before a query/fragment. When there is
-    # none, accept raw ?/#, then ambiguous single-quoted punctuation in the
-    # password. Each attempt stops at the next /
-    # (or serialized-string boundary), so passwords do not need a length cap.
-    _Pattern(
-        "url_password",
-        re.compile(
-            rf"(:(?:\\?/){{2}}{_USERINFO}*+:)"
-            rf"""(?:{_URL_CHAR}+@|{_URL_SUFFIX_CHAR}+@|[^\s/"\\{{}}\[\]<>]+@)"""
-        ),
-        _url_password,
-        ("://", ":\\/\\/"),
-        boundary=None,
-        skip_base64=False,
     ),
     # Anthropic: `sk-ant-api03-…` / `sk-ant-admin01-…` / `sk-ant-oat01-…`, ~108 chars
     # of base64url after the prefix.
@@ -505,7 +514,9 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
     lower: str | None = None
     protected: tuple[list[int], list[int]] | None = None
     # (start, end, priority, replacement, name) for every accepted match.
-    found: list[tuple[int, int, int, str, str]] = []
+    found: list[tuple[int, int, int, str, str]] = [
+        (start, end, -1, ":" + REDACTED, "url_password") for start, end in _url_password_spans(text)
+    ]
     for priority, pattern in enumerate(_PATTERNS):
         if pattern.ci:
             if lower is None:

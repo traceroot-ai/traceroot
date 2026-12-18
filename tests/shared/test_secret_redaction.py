@@ -30,7 +30,7 @@ from shared.span_attributes import (
     TRUNCATED,
 )
 
-PATTERN_NAMES = {p.name for p in secret_redaction._PATTERNS}
+PATTERN_NAMES = {"url_password", *(p.name for p in secret_redaction._PATTERNS)}
 """Every name ``redact_text`` may count a redaction under."""
 
 

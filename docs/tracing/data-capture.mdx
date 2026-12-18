@@ -23,7 +23,9 @@ Capture settings prevent the selected values from being written to spans. They d
 
 The trace worker masks recognized credential formats before writing new trace and span inputs, outputs, and metadata to ClickHouse. It also scans span status messages, span error types, and trace Git repository URLs. Captured text can still contain personal data and credentials in unrecognized formats.
 
-Raw OTLP uploads are staged in object storage before this scan. Dataset test cases and evaluation results use separate storage paths. To keep sensitive content on the sending machine, disable its capture or redact it before export.
+Use percent-encoded passwords in connection URLs. Raw slashes, double quotes, backslashes and whitespace can end the URL inside captured text. With raw delimiters, a numeric password prefix can look like a port, and an `@` before a query or fragment in an HTTP URL can look like the end of the password. In a database URL with several raw `@` characters before the first slash, masking through the last `@` can also hide part of a query containing an email address. Keyword connection strings such as `Password=…` and `Pwd=…` are outside the ingest matcher.
+
+Raw OTLP uploads are staged in object storage before this scan. The trace worker does not scan dataset test cases or evaluation results, which use separate storage paths. To keep sensitive content on the sending machine, disable its capture or redact it before export.
 
 ## Disable input and output for one function
 

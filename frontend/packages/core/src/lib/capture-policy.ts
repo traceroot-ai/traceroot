@@ -66,16 +66,26 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
   ],
-  // Handle URL passwords before key/query rules can replace part of a password.
-  // Prefer an @ in the authority to one in the subsequent query or fragment.
-  // If the authority has none, allow raw ?/# in a connection password. Keep
-  // HTTP ports followed by a query, fragment or adjacent single-quoted field,
-  // which can contain email text. Prefer field boundaries inside a serialized
-  // record before interpreting the same punctuation as password characters.
+  // Keep this in sync with _url_password_spans in the ingest worker. Flat
+  // character classes bound the match to one URL without a password length cap.
   [
-    /((?:(?<![a-z0-9.+-])(https?))?:(?:\\?\/){2}[^\s/?#:@"'\\]*:)((?:[^\s/?#"'\\]|'(?![,:]'))+|(?:[^\s/"'\\]|'(?![,:]'))+|[^\s/"\\]+)@/gi,
-    (match, head, webScheme, password) =>
-      webScheme && /^[0-9]{1,5}(?:[?#]|'[,:]')/.test(password) ? match : `${head}${REDACTED}@`,
+    new RegExp(
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}([^\s/?#:"'\\{}\[\]<>]*):)([^\s/"\\]+@)`,
+      "gi",
+    ),
+    (match, head, scheme, username, tail) => {
+      const port = scheme
+        ? /^[0-9]{1,5}(?:[?#]|'[,:]')/
+        : /^[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')/;
+      if (username && port.test(tail)) return match;
+      // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
+      // have email in their query or fragment. Both can precede a quoted field.
+      const firstAt = tail.indexOf("@");
+      const afterAt = tail.slice(firstAt + 1);
+      const boundary = afterAt.search(/^https?$/i.test(scheme) ? /'[,:]'|[?#]/ : /'[,:]'/);
+      const lastAt = boundary < 0 ? tail.length - 1 : tail.lastIndexOf("@", firstAt + boundary);
+      return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
+    },
   ],
   [token(String.raw`(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}`), keepPrefix],
   // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`, and Stripe's
