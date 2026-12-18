@@ -94,9 +94,11 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   ],
   // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
   // is an ordinary word. Also as the first item of an OpenTelemetry header array
-  // (`"http.request.header.authorization": ["Basic …"]`).
+  // (`"http.request.header.authorization": ["Basic …"]`). The whitespace after
+  // `[` is matched only with the `[`, so a whitespace run has one way to match
+  // (two adjacent repeats would try every split of it).
   [
-    /(authorization["']?\s*[:=]\s*\[?\s*["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    /(authorization["']?\s*[:=]\s*(?:\[\s*)?["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
     (_m, prefix) => `${prefix}${REDACTED}`,
   ],
   // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.

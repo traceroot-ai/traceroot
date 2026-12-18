@@ -845,3 +845,17 @@ describe("secret query parameters", () => {
     expect(redactSecrets(url)).toBe(url);
   });
 });
+
+describe("redaction time", () => {
+  // A long whitespace run after the `Authorization` separator, with no `Basic`
+  // after it, is read in one pass, not once per point it could be split at.
+  it.each([
+    ["after the separator", `authorization:${" ".repeat(100_000)}x`],
+    ["before a header array", `{"authorization":${" ".repeat(100_000)}["x"]}`],
+    ["in a Python dict", `{'Authorization':${"\t".repeat(100_000)}'x'}`],
+  ])("stays fast on long whitespace %s", (_name, text) => {
+    const started = performance.now();
+    redactSecrets(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
