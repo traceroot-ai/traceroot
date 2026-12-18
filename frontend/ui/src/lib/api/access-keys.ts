@@ -2,6 +2,7 @@
  * Access Key API functions
  */
 import { fetchNextApi } from "./client";
+import { ApiError } from "./errors";
 import type { AccessKey, AccessKeyCreatedResponse, MintableAccessKeyScope } from "@/types/api";
 
 export async function getAccessKeys(projectId: string): Promise<{ access_keys: AccessKey[] }> {
@@ -18,6 +19,14 @@ export async function createAccessKey(
   const response = await fetchNextApi<AccessKeyCreatedResponse>(path, {
     method: "POST",
     body: JSON.stringify({ name: name || null, scope }),
+  }).catch((error: unknown) => {
+    if (scope === "read" && error instanceof ApiError && error.status === 405) {
+      throw new ApiError(
+        405,
+        "Read-only keys aren't available on this server yet. Reload the page and try again.",
+      );
+    }
+    throw error;
   });
   if (scope === "read" && response.scope !== "read") {
     throw new Error("The server did not confirm read-only access for this key.");

@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("./client", () => ({ fetchNextApi: vi.fn().mockResolvedValue({}) }));
 
 import { fetchNextApi } from "./client";
+import { ApiError } from "./errors";
 import { createAccessKey } from "./access-keys";
 
 beforeEach(() => {
@@ -28,12 +29,24 @@ it("uses the dedicated route for read-only creation and returns the confirmed ke
   expect(sentBody()).toEqual({ name: null, scope: "read" });
 });
 
-it("propagates an unavailable read-only route without falling back to the collection", async () => {
-  vi.mocked(fetchNextApi).mockRejectedValueOnce(new Error("Method not allowed"));
-  await expect(createAccessKey("p-1", "Exports", "read")).rejects.toThrow("Method not allowed");
+it("explains a 405 on the read-only route without falling back to the collection", async () => {
+  vi.mocked(fetchNextApi).mockRejectedValueOnce(new ApiError(405, "Unknown error"));
+  await expect(createAccessKey("p-1", "Exports", "read")).rejects.toMatchObject({
+    status: 405,
+    message: "Read-only keys aren't available on this server yet. Reload the page and try again.",
+  });
   expect(vi.mocked(fetchNextApi).mock.calls.map(([path]) => path)).toEqual([
     "/projects/p-1/api-keys/read-only",
   ]);
+});
+
+it.each([
+  ["ingest", 405],
+  ["read", 403],
+] as const)("preserves the server error for %s scope and HTTP %s", async (scope, status) => {
+  const error = new ApiError(status, "Original error");
+  vi.mocked(fetchNextApi).mockRejectedValueOnce(error);
+  await expect(createAccessKey("p-1", "Exports", scope)).rejects.toBe(error);
 });
 
 it.each([{}, { scope: "ingest" }, { scope: "admin" }])(
