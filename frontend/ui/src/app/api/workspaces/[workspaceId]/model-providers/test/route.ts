@@ -2,6 +2,7 @@ import {
   assertPublicProviderUrl,
   InvalidProviderUrlError,
   providerFetch,
+  trimTrailingSlashes,
 } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
@@ -49,11 +50,7 @@ type RouteParams = { params: Promise<{ workspaceId: string }> };
 function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
   const url = new URL(baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]);
   url.hash = "";
-  // Trim trailing slashes in one backward pass; /\/+$/ is quadratic on a long run of slashes.
-  const pathname = url.pathname;
-  let end = pathname.length;
-  while (end > 0 && pathname[end - 1] === "/") end--;
-  let path = pathname.slice(0, end);
+  let path = trimTrailingSlashes(url.pathname);
   if (adapter === "azure") {
     // Match the Azure rewrite used by the model client.
     const azureHost = [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"].some(
