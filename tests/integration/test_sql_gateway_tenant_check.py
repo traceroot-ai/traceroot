@@ -281,7 +281,9 @@ ROUND_TRIP_PROJECTS = [
 
 
 def _query_tenant_expressions(gateway: Gateway) -> dict[str, str]:
-    """Each public view's ``query_tenant`` definition, as the migrated server holds it."""
+    """Each public view's tenant expression, as the migrated server holds it. A view
+    repeats it on every table read; all of its copies must agree, so one that drifts
+    fails here before the round trip."""
     found = {}
     for view in TABLE_VIEW_MAP.values():
         ddl = gateway.admin.query(
@@ -289,9 +291,12 @@ def _query_tenant_expressions(gateway: Gateway) -> dict[str, str]:
             "WHERE database = {db:String} AND name = {v:String}",
             parameters={"db": DATABASE, "v": view},
         ).result_rows[0][0]
-        match = re.search(r" AS WITH (?P<expr>.+?) AS query_tenant SELECT ", ddl)
-        assert match, f"{view} defines no query_tenant"
-        found[view] = match.group("expr")
+        copies = re.findall(
+            r"\{project_id:String\} = (if\(match\(initialQueryID\(\), .+?, NULL\))\)", ddl
+        )
+        assert copies, f"{view} has no tenant check"
+        assert len(set(copies)) == 1, f"{view}: its tenant checks differ: {set(copies)}"
+        found[view] = copies[0]
     return found
 
 
