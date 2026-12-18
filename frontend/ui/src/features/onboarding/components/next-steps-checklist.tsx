@@ -1,14 +1,20 @@
 "use client";
 
+import { useSession } from "@/lib/auth-client";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Circle, CircleDashed } from "lucide-react";
+import { useLayout } from "@/components/layout/layout-context";
 import { buttonVariants } from "@/components/ui/button";
 import { getProjectNextSteps, type ProjectNextSteps } from "@/lib/api";
 import { useLocalStorage } from "@/lib/hooks/use-local-storage";
 import { cn } from "@/lib/utils";
 
 type StepId = keyof ProjectNextSteps;
+
+// Match the Loop detail page's cadence. A failed lookup gets two more polls.
+const LOOP_POLL_MS = 10_000;
+const LOOP_LOOKUP_RETRIES = 2;
 
 interface Step {
   id: StepId;
@@ -77,12 +83,11 @@ export const nextStepsStorageKey = (projectId: string) =>
   `traceroot:home:next-steps:v1:${projectId}`;
 
 /**
- * The project home's "Next steps": four steps from a first trace to a first eval.
+ * The project home's "Next steps": steps from a first trace to a first eval.
  *
  * A step is done when the project's own data says so, read by
  * `GET /api/projects/[projectId]/next-steps`; nothing here records progress. The
- * count is the steps done, never the ones skipped. Skipping (the two optional
- * steps) and folding the card are this browser's, per project.
+ * count is the steps done, never the ones skipped. This browser stores skips and folding per project.
  *
  * With every step done the card goes away. With every step left skipped it folds
  * to one line, which opens again to undo a skip. Read-only visitors of the demo
@@ -96,10 +101,29 @@ export function NextStepsChecklist({
   /** A read-only visitor of the demo workspace. */
   readOnly: boolean;
 }) {
-  const { data: done } = useQuery({
-    queryKey: ["project-next-steps", projectId],
-    queryFn: () => getProjectNextSteps(projectId),
-    enabled: !!projectId && !readOnly,
+  const { data: session } = useSession();
+  const { loopsEnabled } = useLayout();
+  const { data } = useQuery({
+    queryKey: ["project-next-steps", projectId, session?.user.id],
+    queryFn: async ({ client, queryKey }) => {
+      const steps = await getProjectNextSteps(projectId);
+      // Count consecutive partial responses per project and user, without hiding other steps.
+      const previous = client.getQueryData<{ loopFailures: number }>(queryKey);
+      return {
+        ...steps,
+        loopFailures: steps.loop === null ? (previous?.loopFailures ?? 0) + 1 : 0,
+      };
+    },
+    enabled: !!projectId && !readOnly && !!session?.user.id,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: ({ state: { data, error } }) => {
+      if (!loopsEnabled || !data) return false;
+      if (data.loop === null) {
+        return !error && data.loopFailures <= LOOP_LOOKUP_RETRIES ? LOOP_POLL_MS : false;
+      }
+      return data.loop?.active && !data.loop.done ? LOOP_POLL_MS : false;
+    },
   });
   const [choices, setChoices] = useLocalStorage<Choices>(nextStepsStorageKey(projectId), {
     skipped: [],
@@ -107,19 +131,53 @@ export function NextStepsChecklist({
 
   // Nothing until the steps are known: a card drawn before its data would show
   // every step as still to do, then change under the reader.
-  if (readOnly || !done) return null;
+  if (readOnly || !data) return null;
+  const loop = loopsEnabled ? data.loop : undefined;
+  const done = { ...data, loop: loop?.done ?? false };
+  const steps = NEXT_STEPS.map((step) =>
+    step.id === "signal" && loopsEnabled
+      ? {
+          ...step,
+          description:
+            "A detector or Loop can surface a pattern. A Loop can finish without finding one.",
+        }
+      : step,
+  );
+  const target = loop?.target;
+  if (done.loop || target) {
+    const suffix =
+      target === "new"
+        ? "/new?from=next-steps"
+        : target && typeof target === "object"
+          ? "/" + target.id
+          : "";
+    steps.splice(1, 0, {
+      id: "loop",
+      title: "Run your first loop",
+      optional: true,
+      description:
+        target === "new"
+          ? "Save a schedule, then select Run now."
+          : "Open a Loop, then select Run now.",
+      action: {
+        label: target === "new" ? "Create" : "Open",
+        href: (id) => `/projects/${id}/loops${suffix}`,
+      },
+    });
+  }
 
-  const doneCount = NEXT_STEPS.filter((step) => done[step.id]).length;
-  if (doneCount === NEXT_STEPS.length) return null;
+  const doneCount = steps.filter((step) => done[step.id]).length;
+  if (doneCount === steps.length) return null;
 
   const skipped = new Set(choices.skipped);
   const isLeftSkipped = (ids: Set<StepId>) =>
-    NEXT_STEPS.every((step) => done[step.id] || ids.has(step.id));
+    steps.every((step) => done[step.id] || ids.has(step.id));
   // Every step left is skipped, however it got there (the last skip, or the last
   // required step done): the card folds, and opens again to undo a skip. An
   // earlier "Show" does not hold it open, because it was about other steps.
   const settled = isLeftSkipped(skipped);
-  const settledFor = NEXT_STEPS.filter((step) => !done[step.id])
+  const settledFor = steps
+    .filter((step) => !done[step.id])
     .map((step) => step.id)
     .join(",");
   const folded = settled ? choices.reopenedFor !== settledFor : (choices.hidden ?? false);
@@ -139,7 +197,7 @@ export function NextStepsChecklist({
       <div className={cn("flex items-center gap-2 px-3 py-2", !folded && "border-b border-border")}>
         <h2 className="font-medium text-foreground">Next steps</h2>
         <span className="text-[12px] text-muted-foreground">
-          {doneCount} of {NEXT_STEPS.length} done
+          {doneCount} of {steps.length} done
         </span>
         <button
           type="button"
@@ -153,7 +211,7 @@ export function NextStepsChecklist({
 
       {!folded && (
         <ul className="divide-y divide-border">
-          {NEXT_STEPS.map((step) => (
+          {steps.map((step) => (
             <StepRow
               key={step.id}
               step={step}
@@ -211,7 +269,7 @@ function StepRow({
     <li
       data-step={step.id}
       data-state={state}
-      className="flex min-h-[37px] items-center gap-2.5 px-3 py-1.5"
+      className="flex min-h-[37px] flex-wrap items-center gap-2.5 px-3 py-1.5"
     >
       <StateIcon state={state} />
       <span className="shrink-0">{title}</span>
@@ -228,7 +286,7 @@ function StepRow({
       {step.description && state !== "done" && (
         <span
           className={cn(
-            "min-w-0 truncate text-[12px] text-muted-foreground",
+            "min-w-0 text-[12px] text-muted-foreground",
             state === "skipped" && "opacity-70",
           )}
         >

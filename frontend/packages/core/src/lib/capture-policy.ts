@@ -32,39 +32,152 @@ const SECRET_NAME =
 // `.env` files and shell exports are usually quoted, and a JSON-stringified
 // result always is; an earlier version stopped at the opening quote and let
 // `PASSWORD="…"` through.
-const SECRET_VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"',}]+)`;
+// An already-redacted value comes first, so it is matched whole and left alone
+// rather than redacted again (which would drop its quotes and break the JSON
+// the key walk just re-encoded).
+const SECRET_VALUE = `(?:\\[REDACTED\\]|"[^"]*"|'[^']*'|[^\\s"',}]+)`;
 
 /** The marker every redaction — text-pattern or key-aware — replaces a secret with. */
 export const REDACTED = "[REDACTED]";
 
-const PATTERNS: Array<[RegExp, string | ((...args: never[]) => string)]> = [
-  [/\b(gh[pousr]_)[A-Za-z0-9]{20,}/g, `$1${REDACTED}`],
-  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`.
-  [/\b(sk[-_](?:live_|test_)?)[A-Za-z0-9_-]{16,}/g, `$1${REDACTED}`],
-  [/\bAKIA[0-9A-Z]{12,}/g, `AKIA${REDACTED}`],
+const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === REDACTED;
+
+// Query parameters that carry a credential in a URL (`?api_key=…`, a signed
+// URL's `&X-Amz-Signature=…`, an OAuth callback's `?code=…`).
+const SECRET_QUERY_PARAM =
+  "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
+
+type Replacer = Parameters<string["replace"]>[1];
+
+// Left boundary for a prefixed token: what `\b` gives, plus right after an
+// escape that ends a word in serialized text — a JSON escape (`\n`, `\t`,
+// `\u003e`) or a percent escape (`%20`, `%22`). `\b` alone sees `\nsk-…` as
+// one word and lets the key through.
+const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})`;
+const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
+const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
+
+// Consume a complete Compose username expression before treating a colon as the password separator.
+const COMPOSE_USER_EXPRESSION = String.raw`\$\{[^\s{}/"'\\]*\}`;
+
+const WRAPPED_PORTS = new Map([
+  ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
+  ["(", /^[0-9]{1,5}\)\[/],
+  ["[", /^[0-9]{1,5}\]@/],
+  ["<", /^[0-9]{1,5}\|/],
+]);
+
+const PATTERNS: Array<[RegExp, Replacer]> = [
+  // A PEM private key, header to footer (or to the end of the text if the
+  // footer is missing — the block is never worth keeping partially). First, so
+  // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
+  // leave the body behind.
+  [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+  ],
+  // Keep this in sync with _url_password_spans in the ingest worker. Flat
+  // character classes bound the match to one URL without a password length cap.
+  [
+    new RegExp(
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)(?:${COMPOSE_USER_EXPRESSION}|(?!${COMPOSE_USER_EXPRESSION})[^\s/?#:"'\\])*):)([^\s/"\\]+@)`,
+      "gi",
+    ),
+    (
+      match,
+      head: string,
+      scheme: string | undefined,
+      username: string,
+      tail: string,
+      offset: number,
+      text: string,
+    ) => {
+      const port = scheme
+        ? /^[0-9]{1,5}(?:[?#]|'[,:]')/
+        : /^[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')/;
+      let schemeStart = offset + (scheme?.length ?? 0);
+      while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1])) schemeStart--;
+      const opener = text[schemeStart - 1];
+      const wrappedPort =
+        opener === "<" && !/^https?$/i.test(scheme ?? "") ? undefined : WRAPPED_PORTS.get(opener);
+      if (username && (port.test(tail) || wrappedPort?.test(tail))) return match;
+      // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
+      // have email in their query or fragment. Both can precede a quoted field.
+      const firstAt = tail.indexOf("@");
+      const afterAt = tail.slice(firstAt + 1);
+      const closingQuote = opener === "'" ? afterAt.search(/'[,:;)\]}>]/) : -1;
+      const host = closingQuote < 0 ? afterAt : afterAt.slice(0, closingQuote);
+      const boundary = host.search(
+        /^(?:https?|wss?|ftps?)$/i.test(scheme ?? "") ? /'[,:]'|[?#]/ : /'[,:]'/,
+      );
+      const lastAt = tail.lastIndexOf("@", firstAt + (boundary < 0 ? host.length : boundary));
+      return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
+    },
+  ],
+  [token(String.raw`(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}`), keepPrefix],
+  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`, and Stripe's
+  // restricted `rk_live_…` / `rk_test_…`.
+  [token(String.raw`(sk[-_](?:live_|test_)?|rk_(?:live|test)_)[A-Za-z0-9_-]{16,}`), keepPrefix],
+  // AWS access key ids: long-term `AKIA…` and temporary (STS) `ASIA…`.
+  [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
+  // Slack tokens, including the `xoxe-` refresh token.
+  [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
+  // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
+  [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],
+  [token(String.raw`(xai-)[A-Za-z0-9_]{20,}`), keepPrefix],
+  [token(String.raw`(hf_)[A-Za-z0-9]{30,}`), keepPrefix],
+  [token(String.raw`(pplx-)[A-Za-z0-9]{32,}`), keepPrefix],
+  [token(String.raw`(r8_)[A-Za-z0-9]{32,}`), keepPrefix],
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
-  [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED}`],
+  // The separator may be URL-encoded (`bearer%20…`, form `bearer+…`), and a
+  // JSON-serialised token may carry `\/` escapes, which must not end it early;
+  // nor may a URL-encoded `+`, `/`, `=` or `~` (`%2B`, `%2F`, `%3D`, `%7E`).
+  // A token stops where another `bearer <token>` starts, so a run that glues
+  // two together (`…stbearer FAKE…`) leaves neither second token behind.
+  [
+    /(bearer(?:\s+|%20|\+))(?:(?!bearer(?:\s|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/|%(?:2[BF]|3D|7E))){8,}/gi,
+    keepPrefix,
+  ],
+  // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
+  // is an ordinary word. Also as the first item of an OpenTelemetry header array
+  // (`"http.request.header.authorization": ["Basic …"]`). The whitespace after
+  // `[` is matched only with the `[`, so a whitespace run has one way to match
+  // (two adjacent repeats would try every split of it).
+  [
+    /(authorization["']?\s*[:=]\s*(?:\[\s*)?["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    (_m, prefix) => `${prefix}${REDACTED}`,
+  ],
+  // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
+  [
+    token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
+    () => `tr-${REDACTED}`,
+  ],
+  [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
+  // A JWT outside a bearer header.
+  [
+    token(String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+    () => REDACTED,
+  ],
+  [
+    new RegExp(`([?&](?:${SECRET_QUERY_PARAM})=)([^&#\\s"'<>]+)`, "gi"),
+    (match, head, value) => (isRedacted(value) ? match : `${head}${REDACTED}`),
+  ],
   // Assignment form: `API_KEY=…`, `token=…`, `export DB_PASSWORD='…'`.
   [
-    new RegExp(`\\b${SECRET_NAME}\\s*=\\s*${SECRET_VALUE}`, "gi"),
-    (_m: string, prefix: string | undefined, word: string) => `${prefix ?? ""}${word}=${REDACTED}`,
+    new RegExp(`\\b${SECRET_NAME}\\s*=\\s*(${SECRET_VALUE})`, "gi"),
+    (match, prefix, word, value) =>
+      isRedacted(value) ? match : `${prefix ?? ""}${word}=${REDACTED}`,
   ],
-  // Colon form: JSON `"password":"…"`, YAML `api_key: …`, a header `x-api-key: …`.
+  // Colon form: JSON `"password":"…"`, a Python dict `'password': '…'`, YAML
+  // `api_key: …`, a header `x-api-key: …`.
   // Results are JSON-stringified before redaction, so this is the shape most
   // allowlisted output (span attributes) arrives in.
   [
-    new RegExp(`\\b${SECRET_NAME}("?)(\\s*:\\s*)${SECRET_VALUE}`, "gi"),
-    (_m: string, prefix: string | undefined, word: string, quote: string, sep: string) =>
-      `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
-  ],
-  // `scheme://user:pass@host` — the password segment of a connection URL.
-  [/(:\/\/[^\s/:@]+:)[^@\s/]+@/g, `$1${REDACTED}@`],
-  // A PEM private key, header to footer (or to the end of the text if the
-  // footer is missing — the block is never worth keeping partially).
-  [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+    new RegExp(`\\b${SECRET_NAME}(["']?)(\\s*:\\s*)(${SECRET_VALUE})`, "gi"),
+    (match, prefix, word, quote, sep, value) =>
+      isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
   ],
 ];
 
@@ -72,20 +185,39 @@ const PATTERNS: Array<[RegExp, string | ((...args: never[]) => string)]> = [
 // above: `capArgs` walks object entries and, when a key matches, redacts the
 // WHOLE value regardless of type — a key like `password` is damning on its
 // own, unlike free text where a value shape is needed too. Matches only at
-// the end of the key, case-insensitively: folding case is what makes
-// `dbPassword`, `DB_PASSWORD` and `db-password` all match without a separate
-// branch per separator style. Deliberately narrower than SECRET_NAME above —
-// no bare `key`/`secret(s)` alternation beyond what's listed — because a
-// false positive here silently blanks an entire args field (e.g. a tool's
-// ordinary `sort_key` or `session_id` argument), not just a substring of
-// logged text.
+// the end of the key (trailing punctuation aside, so a SQL column named
+// `metadata['api_key']` counts), case-insensitively: folding case is what
+// makes `dbPassword`, `DB_PASSWORD` and `db-password` all match without a
+// separate branch per separator style. Deliberately narrower than SECRET_NAME
+// above — no bare `key` — because a false positive here silently blanks an
+// entire args field (e.g. a tool's ordinary `sort_key` or `session_id`
+// argument), not just a substring of logged text. Token counts never match:
+// they end in `tokens` or `count`, and neither do paging tokens (`next_page_token`,
+// `pageToken`), which a caller must read back to fetch the next page.
 export const CREDENTIAL_KEY =
-  /(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|auth|cookie|session|private[_-]?key|access[_-]?key|credentials?|bearer|signature)$/i;
+  /(?:password|passwd|passphrase|pwd|secret|(?<!page[_.-]?)token|(?:api|private|access|secret|signing|encryption)[_.-]?key|authorization|auth|cookies?|session|credentials?|bearer|signature)[^a-z0-9]*$/i;
 
-export function redactSecrets(text: string): string {
+/** Counts the values a redaction pass replaced. */
+export interface RedactionTally {
+  redactions: number;
+}
+
+export interface RedactOptions {
+  /** Incremented once per value replaced. */
+  tally?: RedactionTally;
+  /** When set, an object that lost a value lists the affected keys under this field. */
+  redactedKeysField?: string;
+}
+
+export function redactSecrets(text: string, tally?: RedactionTally): string {
   let out = text;
-  for (const [re, rep] of PATTERNS)
-    out = out.replace(re, rep as string & ((...a: never[]) => string));
+  for (const [re, replace] of PATTERNS) {
+    out = out.replace(re, (match, ...args) => {
+      const replaced = replace(match, ...args);
+      if (tally && replaced !== match) tally.redactions++;
+      return replaced;
+    });
+  }
   return out;
 }
 
@@ -108,24 +240,22 @@ function toText(value: unknown): string {
  * nothing to hide keeps its original whitespace. Anything that is not a JSON
  * object or array goes through the text patterns as before.
  */
-function redactText(text: string): string {
+function redactText(text: string, options: RedactOptions = {}): string {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      return redactSecrets(text);
+      return redactSecrets(text, options.tally);
     }
     if (parsed !== null && typeof parsed === "object") {
-      const redacted = safeRedactStructured(parsed);
+      const redacted = safeRedactStructured(parsed, options);
       if (redacted === REDACTED) return REDACTED;
-      const before = JSON.stringify(parsed);
-      const after = JSON.stringify(redacted);
-      return after === before ? redactSecrets(text) : redactSecrets(after);
+      return redactSecrets(redacted === parsed ? text : JSON.stringify(redacted), options.tally);
     }
   }
-  return redactSecrets(text);
+  return redactSecrets(text, options.tally);
 }
 
 /** Deeper than any tool result worth keeping; far shallower than any runtime's stack. */
@@ -139,23 +269,64 @@ const MAX_REDACT_DEPTH = 256;
  * the safe failure: a document too deep to inspect for credentials is not
  * one to keep.
  */
-function safeRedactStructured(value: unknown): unknown {
+function safeRedactStructured(value: unknown, options: RedactOptions = {}): unknown {
+  const counted = options.tally?.redactions ?? 0;
   try {
-    return redactStructured(value);
+    return redactStructured(value, options);
   } catch {
+    if (options.tally) options.tally.redactions = counted + 1;
     return REDACTED;
   }
 }
 
+/** A credential key's value, replaced unless there is nothing in it to hide. */
+function blank(value: unknown, options: RedactOptions): unknown {
+  if (value === undefined || value === null || value === "" || value === REDACTED) return value;
+  if (options.tally) options.tally.redactions++;
+  return REDACTED;
+}
+
+/**
+ * A table whose rows are positional (`columns` + `rows`, as a SQL result
+ * comes back): a cell has no key of its own, so it is judged by its column's
+ * name. Returns a copy with those cells blanked, or the table unchanged.
+ */
+function redactTableCells(
+  table: Record<string, unknown>,
+  options: RedactOptions,
+): Record<string, unknown> {
+  const { columns, rows } = table;
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return table;
+  const secret = columns.flatMap((column: unknown, index) => {
+    const name = typeof column === "string" ? column : (column as { name?: unknown })?.name;
+    return typeof name === "string" && CREDENTIAL_KEY.test(name) ? [index] : [];
+  });
+  if (secret.length === 0) return table;
+  let changed = false;
+  const redactedRows = rows.map((row: unknown) => {
+    if (!Array.isArray(row)) return row;
+    const cells = [...row];
+    for (const index of secret) {
+      cells[index] = blank(cells[index], options);
+      changed ||= cells[index] !== row[index];
+    }
+    return cells;
+  });
+  return changed ? { ...table, rows: redactedRows } : table;
+}
+
 /**
  * Key-aware redaction for a structured value (a tool result that is an object
- * or array): a credential-shaped KEY blanks its whole value whatever the type,
- * and every string leaf goes through the text patterns. The text patterns alone
+ * or array): a credential-shaped KEY blanks its whole value whatever the type
+ * (an empty or null value is left as it is), and every string leaf goes through the text patterns. The text patterns alone
  * cannot see a `dbPassword` field once its value is serialised away from its
  * key, and their assignment/colon forms deliberately require an `_`-separated
  * name, so camelCase keys need this walk. Same rule `capArgs` applies to args.
+ * Shapes that name a credential somewhere other than its own key count too: a
+ * `{key, value}` attribute-list entry is judged by `key`, and a positional
+ * table cell by its column. Returns the same value when nothing changed.
  */
-export function redactStructured(value: unknown, depth = 0): unknown {
+export function redactStructured(value: unknown, options: RedactOptions = {}, depth = 0): unknown {
   // Bounded, not just guarded: the stack size that turns a deep document into
   // a RangeError differs between runtimes, so the cut-off is a fixed depth
   // and the failure is the same everywhere. `safeRedactStructured` turns it
@@ -163,17 +334,34 @@ export function redactStructured(value: unknown, depth = 0): unknown {
   if (depth > MAX_REDACT_DEPTH) {
     throw new RangeError(`structured value nested deeper than ${MAX_REDACT_DEPTH}`);
   }
-  if (typeof value === "string") return redactText(value);
-  if (Array.isArray(value)) return value.map((v) => redactStructured(v, depth + 1));
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-        k,
-        CREDENTIAL_KEY.test(k) ? REDACTED : redactStructured(v, depth + 1),
-      ]),
-    );
+  if (typeof value === "string") return redactText(value, options);
+  if (Array.isArray(value)) {
+    const items = value.map((v) => redactStructured(v, options, depth + 1));
+    return items.some((item, i) => item !== value[i]) ? items : value;
   }
-  return value;
+  if (value === null || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>;
+  const source = redactTableCells(object, options);
+  const pairKey =
+    typeof source.key === "string" && "value" in source && CREDENTIAL_KEY.test(source.key)
+      ? source.key
+      : undefined;
+  const out: Record<string, unknown> = {};
+  const redactedKeys: string[] = [];
+  let changed = source !== object;
+  for (const [k, v] of Object.entries(source)) {
+    const named = CREDENTIAL_KEY.test(k) ? k : k === "value" ? pairKey : undefined;
+    const next = named !== undefined ? blank(v, options) : redactStructured(v, options, depth + 1);
+    if (next !== v) {
+      changed = true;
+      if (named !== undefined || typeof v === "string") redactedKeys.push(named ?? k);
+    }
+    out[k] = next;
+  }
+  if (!changed) return object;
+  const field = options.redactedKeysField;
+  if (field && redactedKeys.length > 0 && !(field in object)) out[field] = redactedKeys;
+  return out;
 }
 
 /** The marker appended to a truncated capture; it is charged to the budget too. */
@@ -227,9 +415,9 @@ export function capText(text: string, bytes: number): { text: string; truncated:
  * the key walk too). A value too deep to walk degrades whole to the marker.
  * A bare string is redacted like a leaf.
  */
-export function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redactText(value);
-  return value !== null && typeof value === "object" ? safeRedactStructured(value) : value;
+export function redactValue(value: unknown, options: RedactOptions = {}): unknown {
+  if (typeof value === "string") return redactText(value, options);
+  return value !== null && typeof value === "object" ? safeRedactStructured(value, options) : value;
 }
 
 /** What a kept result is stored as: text stays text, a structured value stays structured. */

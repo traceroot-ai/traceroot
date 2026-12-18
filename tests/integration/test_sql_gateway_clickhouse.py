@@ -15,6 +15,7 @@ layers.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Callable
 
 import pytest
@@ -41,15 +42,18 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
+# `trace_ids` is declared by the spans view only. The traces view ignores it, as
+# ClickHouse does any argument a view does not declare, so one constant serves both.
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3)"
+    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 
 def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, dict]:
     """Render as the gateway would. ``open_bounds`` renders the same query without the
-    time window, which is the reference a bounded query must agree with."""
+    time window or the trace IDs, which is the reference a bounded query must agree with."""
     if not open_bounds:
         return rewriter.scope_and_render(sql, project)
     with pytest.MonkeyPatch.context() as mp:
@@ -575,6 +579,93 @@ def test_a_non_constant_bound_is_refused(gateway, sql):
         _rows(gateway, sql, PROJECT_A)
 
 
+@pytest.mark.parametrize(
+    "project,sql",
+    [
+        (PROJECT_SEM, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'"),
+        (PROJECT_A, "SELECT span_id, name FROM spans WHERE trace_id IN ('a-t1', 'a-t2', 'b-t1')"),
+    ],
+    ids=["equality", "IN list"],
+)
+def test_a_trace_filter_reads_the_rows_it_reads_unhoisted(gateway, project, sql):
+    """The trace IDs prune the scan; they never change the answer.
+
+    The reference is the same query through a view handed no trace IDs and no window,
+    so the caller's own filter alone decides which rows come back.
+    """
+    rendered, _ = _render(sql, project)
+    assert "trace_ids = []" not in rendered, "the filter was not hoisted, so this proves nothing"
+    rows = sorted(_rows(gateway, sql, project))
+    assert rows, sql
+    assert rows == sorted(_rows(gateway, sql, project, open_bounds=True)), sql
+
+
+def test_a_self_join_reads_every_trace_on_the_side_its_filter_does_not_name(gateway):
+    """``spans.`` names the unaliased side only. Narrowing ``other`` to the same trace
+    would leave the join only the matches inside it."""
+    sql = (
+        "SELECT other.trace_id FROM spans JOIN spans AS other"
+        " ON other.span_kind = spans.span_kind WHERE spans.trace_id = 'a-t1'"
+    )
+    rows = sorted(_rows(gateway, sql, PROJECT_A))
+    assert len(_values(rows)) > 1, "every match came from the filtered trace"
+    assert rows == sorted(_rows(gateway, sql, PROJECT_A, open_bounds=True))
+
+
+def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
+    """``sem-retract``'s newest version is internal traffic. Narrowing the dedup to its
+    trace must still resolve it to that version, so its older ``source = 'user'`` version
+    cannot answer for it; the corrected ``sem-dedup`` in the same trace still reads as v2."""
+    rows = dict(
+        _rows(gateway, "SELECT span_id, name FROM spans WHERE trace_id = 'sem-user'", PROJECT_SEM)
+    )
+    assert "sem-retract" not in rows
+    assert rows["sem-dedup"] == "v2"
+
+
+def _index_columns(gw: Gateway, sql: str, project: str) -> list[tuple[str, set[str]]]:
+    """Each table read in the query's plan, with the primary-key columns its index
+    lookup uses. ``EXPLAIN indexes = 1`` lists only the key columns a condition
+    actually constrains."""
+    rendered, binds = _render(sql, project)
+    plan = gw.ro.query(f"EXPLAIN indexes = 1 {rendered}", parameters=binds or None).result_rows
+    reads: list[tuple[str, set[str]]] = []
+    index = keys_depth = None
+    for (line,) in plan:
+        text, depth = line.strip(), len(line) - len(line.lstrip())
+        if text.startswith("ReadFromMergeTree"):
+            reads.append((text, set()))
+            index = keys_depth = None
+        elif text in ("MinMax", "Partition", "PrimaryKey", "Skip"):
+            index, keys_depth = text, None
+        elif text == "Keys:" and index == "PrimaryKey":
+            keys_depth = depth
+        elif keys_depth is not None and depth > keys_depth:
+            reads[-1][1].add(text)
+        else:
+            keys_depth = None
+    return reads
+
+
+@pytest.mark.parametrize(
+    "project,sql,narrowed",
+    [
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE trace_id = 'sem-user'", True),
+        (PROJECT_A, "SELECT span_id FROM spans WHERE trace_id IN ('a-t1', 'a-t2')", True),
+        # A function of the column is not hoisted, so it filters after the dedup.
+        (PROJECT_SEM, "SELECT span_id FROM spans WHERE lower(trace_id) = 'sem-user'", False),
+    ],
+    ids=["equality", "IN list", "not hoisted"],
+)
+def test_a_hoisted_trace_filter_reaches_every_scan_s_primary_key(gateway, project, sql, narrowed):
+    """The dedup and both evaluation-exclusion sub-selects look ``trace_id`` up in the
+    primary key. Reading fewer granules than the table holds is no evidence of that,
+    because the project ID prunes as well, with or without a trace filter."""
+    reads = _index_columns(gateway, sql, project)
+    assert all(("trace_id" in columns) == narrowed for _, columns in reads), reads
+    assert len(reads) == 3, reads
+
+
 # ---------------------------------------------------------------------------
 # 7. What the views return is what the contract says
 # ---------------------------------------------------------------------------
@@ -663,7 +754,7 @@ def test_describing_an_empty_result_needs_no_privilege_the_gateway_lacks(gateway
     wrapped = f"SELECT * FROM (\n{scoped}\n) LIMIT 101"
     # The service's own helper, so a change to the statement it sends is a change
     # to what this asserts the account may run.
-    described = _described_columns(gateway.ro, wrapped, binds)
+    described = _described_columns(gateway.ro, wrapped, binds, EMPTY_PROJECT)
     assert [(c.name, c.type) for c in described] == [("span_id", "String"), ("name", "String")]
 
 
@@ -709,3 +800,52 @@ def test_describing_an_empty_result_reads_none_of_its_rows(gateway):
     )
     assert costs[describe_id] == 0
     assert costs[select_id] > 0, "the reference query read no parts, so the comparison is empty"
+
+
+# ---------------------------------------------------------------------------
+# 9. The server records the tenant query id the service sent
+# ---------------------------------------------------------------------------
+
+
+def test_the_server_records_the_tenant_query_id_the_service_sent(gateway, monkeypatch):
+    """Each statement reaches ClickHouse under the id the service built, unchanged.
+
+    The public views read the tenant from that id, so what matters is the id the server
+    holds, not the argument the service passed. Run as the read-only account over a
+    project with no rows, which sends both statements an answer can cost: the query and
+    the describe of its empty result. The query log is then read as the admin for every
+    statement that account ran with this test's marker in it, so a statement sent
+    without an id shows up as one the server named itself.
+    """
+    import rest.services.sql.service as service_module
+
+    sent: list[str] = []
+    build = service_module.tenant_query_id
+
+    def recording(project_id: str) -> str:
+        query_id = build(project_id)
+        sent.append(query_id)
+        return query_id
+
+    monkeypatch.setattr(service_module, "tenant_query_id", recording)
+    marker = f"qid_{uuid.uuid4().hex}"
+
+    result = _run(gateway, f"SELECT span_id AS {marker} FROM spans", EMPTY_PROJECT)
+    assert result.rows == []
+    assert [c.name for c in result.columns] == [marker], "the describe did not run or failed"
+
+    gateway.admin.command("SYSTEM FLUSH LOGS")
+    logged = gateway.admin.query(
+        "SELECT query_id, initial_query_id, query FROM system.query_log "
+        "WHERE type = 'QueryFinish' AND user = 'sql_gateway_ro' "
+        "AND position(query, {m:String}) > 0",
+        parameters={"m": marker},
+    ).result_rows
+
+    assert sorted(row[2].lstrip().split(None, 1)[0] for row in logged) == ["DESCRIBE", "SELECT"]
+    assert len(sent) == 2
+    assert sorted(row[0] for row in logged) == sorted(sent)
+    shape = re.compile(rf"^{re.escape(EMPTY_PROJECT)}:[0-9a-f-]{{36}}$")
+    for query_id, initial_query_id, _ in logged:
+        assert shape.fullmatch(query_id), query_id
+        assert initial_query_id == query_id

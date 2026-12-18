@@ -81,6 +81,7 @@ describe("emailLogoImg", () => {
 
 describe("renderEmailCard", () => {
   const params = {
+    header: { line1: "RESET PASSWORD", line2: "LINK EXPIRES IN 1 HOUR" },
     title: "Card title",
     bodyHtml: `<tr><td><p>body row</p></td></tr>`,
     buttonLabel: "Do the thing",
@@ -97,50 +98,46 @@ describe("renderEmailCard", () => {
     expect(html).toContain('href="https://app.example.com/do"');
     expect(html).toContain("Do the thing");
     expect(html).toContain("Why you got this.");
-    // branded logo header survives
-    expect(html).toContain('alt="traceroot"');
-  });
-
-  it("sizes the logo by its height, so a wordmark keeps its proportions", () => {
-    const logo = renderEmailCard(params).match(/<img [^>]*alt="traceroot"[^>]*>/)?.[0] ?? "";
-
-    // A fixed width as well would stretch any logo that is not exactly 143:36.
-    expect(logo).toMatch(/style="[^"]*height: 36px; width: auto;/);
-    // Outlook ignores that CSS and sizes the image from these.
-    expect(logo).toContain('width="143" height="36"');
+    // The header, with its logo and both lines, heads the card.
+    expect(html).toContain("<!-- header:start -->");
+    expect(html).toContain("RESET PASSWORD");
+    expect(html).toContain("LINK EXPIRES IN 1 HOUR");
+    expect(html.indexOf("RESET PASSWORD")).toBeLessThan(html.indexOf("Card title"));
+    expect(html).toMatch(/<head>[\s\S]*?if mso[\s\S]*?<\/head>/);
   });
 
   it("stays readable when a mail client darkens it", () => {
     const html = renderEmailCard(params);
 
-    // Clients that honor it keep the card light.
-    expect(html).toContain('<meta name="color-scheme" content="light only">');
-    // Clients that darken anyway leave images alone: the default logo brings its
-    // own white plate.
-    if (!process.env.NEXT_PUBLIC_LOGO_URL) {
-      expect(html).toContain("/images/traceroot_wordmark_email.png");
-    }
-    // The button's border, in its own color, turns into an outline on a dark card.
-    expect(html).toMatch(/background-color: #0B1015; border: 1px solid #0B1015;/);
+    // Gmail on iPhone respects light-only metadata on the original but strips it in quotes.
+    expect(html).not.toMatch(/<meta[^>]+(?:supported-)?color-schemes?[^>]+light only/i);
+    // No separate image or fixed-width graphic to split off in a quote.
+    expect(html).not.toContain("email_header_art");
+    // The teal border becomes an outline on a dark card.
+    expect(html).toMatch(/background-color: #14B8B0; border: 1px solid #14B8B0;/);
+    expect(html).toMatch(/<a [^>]*style="[^"]* color: #0B1015;[^"]*">\s*Do the thing/);
   });
 
   describe("with the logo setting", () => {
     const logoOf = (html: string) => html.match(/<img [^>]*alt="traceroot"[^>]*>/)?.[0] ?? "";
 
-    it("shows the released chart's square icon as the plated square mark", () => {
+    it("treats the released chart’s square icon as a stock header", () => {
       vi.stubEnv("NEXT_PUBLIC_LOGO_URL", `${MAIN_IMAGES}/traceroot_icon.png`);
-      const logo = logoOf(renderEmailCard(params));
+      const html = renderEmailCard(params);
 
-      expect(logo).toContain(`src="${EMAIL_STOCK_LOGOS.mark.url}"`);
-      expect(logo).toContain('width="36" height="36"');
+      expect(html).toContain("<!-- header:start -->");
+      expect(html).not.toContain(EMAIL_STOCK_LOGOS.mark.url);
     });
 
-    it("shows a deployment's own logo as configured", () => {
+    it("shows a deployment's own logo as configured, on a white header", () => {
       vi.stubEnv("NEXT_PUBLIC_LOGO_URL", "https://cdn.acme.example/logo.png");
-      const logo = logoOf(renderEmailCard(params));
+      const html = renderEmailCard(params);
+      const logo = logoOf(html);
 
       expect(logo).toContain('src="https://cdn.acme.example/logo.png"');
       expect(logo).not.toContain("width=");
+      expect(logo).toMatch(/style="[^"]*height: 36px; width: auto;/);
+      expect(html).not.toContain("/images/email_header_art_teal.png");
     });
   });
 

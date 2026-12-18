@@ -24,6 +24,8 @@ import {
 import { signupEmailError } from "@/lib/signup/email-policy";
 import type { SocialProvider } from "@/lib/social-providers";
 import { useSocialSignIn } from "../use-social-sign-in";
+import { ConnectingAssistant } from "@/features/oauth-connect";
+import { CONTINUE_PATH, type OAuthClientDisplay } from "@/lib/oauth/client-display";
 
 // The password is asked for once; the show/hide toggle is how to check it.
 const signUpSchema = z.object({
@@ -41,7 +43,14 @@ type SignUpForm = z.infer<typeof signUpSchema>;
 type SignUpClientProps = {
   socialProviders: SocialProvider[];
   emailDomainPolicyEnabled: boolean;
+  // Set when this sign-up is part of connecting an assistant (lib/oauth/client-display).
+  connection?: OAuthClientDisplay | null;
 };
+
+// Flows waiting on a new account's first project: a CLI device login and an
+// assistant's authorization. Matched by exact path, not prefix, so an unrelated
+// route like /device-settings is never funnelled into them.
+const RESUMES_AFTER_ONBOARDING = new Set(["/device", CONTINUE_PATH]);
 
 // A workspace invitation returns to the recipient-checked accept route. A CLI
 // signup first needs a workspace and project before its waiting terminal resumes.
@@ -52,11 +61,8 @@ function postSignUpDestination(callbackUrl: string): string {
   ) {
     return callbackUrl;
   }
-  // Match the /device path exactly, not by prefix: a startsWith check would also
-  // catch an unrelated future route like /device-settings and wrongly funnel a
-  // new account into the device-authorization flow.
   const [path, query = ""] = callbackUrl.split("?");
-  if (path === "/device") {
+  if (RESUMES_AFTER_ONBOARDING.has(path)) {
     return `/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`;
   }
   // Back from "Not you? Sign out" on a sign-up step: /onboarding already carries
@@ -65,14 +71,18 @@ function postSignUpDestination(callbackUrl: string): string {
   if (path === "/onboarding") {
     const handBack = new URLSearchParams(query).get("callbackUrl");
     const [handBackPath] = (handBack ?? "").split("?");
-    if (handBack && handBackPath === "/device") {
+    if (handBack && RESUMES_AFTER_ONBOARDING.has(handBackPath)) {
       return `/onboarding?callbackUrl=${encodeURIComponent(handBack)}`;
     }
   }
   return "/onboarding";
 }
 
-function SignUpContent({ socialProviders, emailDomainPolicyEnabled }: SignUpClientProps) {
+function SignUpContent({
+  socialProviders,
+  emailDomainPolicyEnabled,
+  connection = null,
+}: SignUpClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
@@ -139,9 +149,16 @@ function SignUpContent({ socialProviders, emailDomainPolicyEnabled }: SignUpClie
       }
     >
       <AuthHeader
-        title="Create your account"
-        subtitle="Start tracing and improving your AI agents."
+        title={
+          connection ? `Create an account to connect ${connection.name}` : "Create your account"
+        }
+        subtitle={
+          connection
+            ? `Then set up a project for ${connection.name} to read.`
+            : "Start tracing and improving your AI agents."
+        }
       />
+      <ConnectingAssistant client={connection} />
       <AuthProviderOptions social={social} />
       <div className="space-y-5">
         <AuthError message={error} />
