@@ -65,7 +65,7 @@ Once initialized, all Anthropic calls are captured automatically:
         ],
     )
 
-    print(next(b.text for b in response.content if b.type == "text"))
+    print(next((b.text for b in response.content if b.type == "text"), ""))
     ```
   </Tab>
   <Tab title="TypeScript">
