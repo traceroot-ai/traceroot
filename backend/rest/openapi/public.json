@@ -17013,6 +17013,11 @@
         "operationId": "ingest_traces",
         "requestBody": {
           "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            },
             "application/x-protobuf": {
               "schema": {
                 "format": "binary",

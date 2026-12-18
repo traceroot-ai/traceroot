@@ -287,8 +287,10 @@ class IngestSettings(BaseSettings):
         """An OTLP/JSON body once gunzipped: a quarter of ``max_unzipped_bytes``.
 
         Protobuf is counted on the wire before anything is built, but json.loads
-        builds every value first, at up to 75 bytes of Python per 3 bytes of
-        JSON. A quarter keeps the worst case below a protobuf batch at its budget.
+        builds every value first, at up to about 75 bytes of Python per 3 bytes of
+        JSON. At the default 8 MiB the worst body measured peaks near 210 MiB
+        before the budgets refuse it, below a protobuf batch at its budget (about
+        244 MiB); see #3675 for the measurements.
         """
         return self.max_unzipped_bytes // 4
 

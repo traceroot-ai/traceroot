@@ -357,13 +357,14 @@ class TestOtlpJsonIngest:
         s3.upload_bytes.assert_not_called()
         task.delay.assert_not_called()
 
-    def test_protobuf_of_the_same_size_is_still_accepted(self, ingest, monkeypatch):
-        client, _, _ = ingest
-        raw = _otlp_json(make_request())
-        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * (len(raw) - 1))
+    def test_protobuf_over_the_json_cap_is_still_accepted(self, ingest, monkeypatch):
+        """Only JSON gets the quarter cap: a protobuf body above it, within its own cap, is staged."""
+        client, s3, _ = ingest
+        body = make_request().SerializeToString()
+        monkeypatch.setattr(settings.ingest, "max_unzipped_bytes", 4 * (len(body) - 1))
+        assert settings.ingest.max_json_bytes < len(body) <= settings.ingest.max_unzipped_bytes
 
-        response = client.post(
-            INGEST_URL, content=make_request().SerializeToString(), headers=PROTOBUF
-        )
+        response = client.post(INGEST_URL, content=body, headers=PROTOBUF)
 
         assert response.status_code == 200
+        s3.upload_bytes.assert_called_once()
