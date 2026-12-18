@@ -1,14 +1,3 @@
-/**
- * A `read`-scoped API key against the real SDK reporting write handlers.
- *
- * None of these routes asks for a scope: `resolveApiKeyProject` derives the
- * floor from the method (`ingest` for anything but GET/HEAD), and
- * `requireEvalApiKeyProject` inherits it. This drives every dataset and
- * evaluation-run write handler with a read key and proves each one refuses it
- * with the read-only message before touching anything but the key lookup. The
- * prisma stand-in throws on any other model, so a handler that went on to read
- * or write project data would fail here rather than pass quietly.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/server", () => ({
@@ -26,6 +15,7 @@ const accessKey = vi.hoisted(() => ({ findUnique: vi.fn(), update: vi.fn() }));
 vi.mock("@/lib/server/cloud", () => ({ isCloud: () => false }));
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
+  // Throw on any model besides accessKey so refused requests fail if they touch project data.
   const prisma = new Proxy(
     {},
     {
@@ -109,8 +99,6 @@ describe("SDK reporting writes with a read-only key", () => {
   it.each(WRITES)(
     "%s gets past authorization with an ingest key",
     async (_name, method, handler) => {
-      // An ingest key is admitted, so the handler goes on to project data — which
-      // the stand-in refuses. Reaching it is the proof the key was not refused.
       accessKey.findUnique.mockResolvedValue(keyRow("ingest"));
       let outcome: unknown;
       try {
@@ -121,7 +109,6 @@ describe("SDK reporting writes with a read-only key", () => {
       if (outcome instanceof Error) {
         expect(outcome.message).toMatch(/reached prisma\./);
       } else {
-        // A handler that validates its body first answers 4xx — never the scope refusal.
         const res = outcome as { status: number; json: () => Promise<unknown> };
         expect(res.status).not.toBe(403);
       }

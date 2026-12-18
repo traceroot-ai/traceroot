@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Business-handler unit tests isolate the shared policy (covered in support/route-guard.test.ts and E2E).
 vi.mock("@/lib/support/route-guard", () => ({
   withImpersonationPolicy: (handler: unknown) => handler,
 }));
@@ -22,8 +21,6 @@ vi.mock("@/lib/request-session", () => ({
   getRequestSession: (...args: unknown[]) => getRequestSessionMock(...args),
 }));
 
-// The real auth helpers run against this fake, so the membership threshold under
-// test is the one the route actually applies.
 const memberFindUniqueMock = vi.fn();
 const keyCreateMock = vi.fn();
 const keyFindManyMock = vi.fn();
@@ -68,7 +65,6 @@ beforeEach(() => {
   keyCreateMock.mockReset();
   keyFindManyMock.mockReset();
   getRequestSessionMock.mockResolvedValue({ user: { id: "u1" } });
-  // A plain member: the lowest role that may mint any key.
   memberFindUniqueMock.mockResolvedValue({ workspaceId: "ws-1", userId: "u1", role: "MEMBER" });
   keyCreateMock.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
     ...data,
@@ -103,8 +99,6 @@ describe("POST /api/projects/[projectId]/api-keys", () => {
   it.each(["admin", "superuser", "READ"])(
     "refuses scope %s with a 400 and mints nothing",
     async (scope) => {
-      // An admin key comes only from a signed-in user's own credential, never from
-      // this route, even for a workspace admin.
       memberFindUniqueMock.mockResolvedValue({ workspaceId: "ws-1", userId: "u1", role: "ADMIN" });
 
       const res = await create({ name: "x", scope });
@@ -145,7 +139,7 @@ describe("GET /api/projects/[projectId]/api-keys", () => {
     ]);
   });
 
-  it("reports an unrecognised stored scope as ingest, the way enforcement reads it", async () => {
+  it("reports an unrecognised stored scope as ingest", async () => {
     keyFindManyMock.mockResolvedValue([
       { id: "k1", keyHint: "tr-1", name: "a", scope: "something-new", createTime: new Date() },
     ]);
