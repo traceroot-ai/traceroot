@@ -1,4 +1,4 @@
-"""Public keyset feed of project label assignments, filtered by ClickHouse trace eligibility."""
+"""Public label feed."""
 
 import asyncio
 import base64
@@ -102,9 +102,8 @@ def _label_time(value: datetime | None, param: str) -> str | None:
 async def _eligible_rows(
     rows: list[LabelFeedRow], project_id: str, billing_plan: str
 ) -> list[LabelFeedRow]:
-    """Keep rows whose trace is non-evaluation customer traffic within retention."""
+    """Drop rows whose traces are ineligible."""
     trace_ids = sorted({row.trace_id for row in rows})
-    # Empty list would drop the trace filter instead of matching nothing.
     if not trace_ids:
         return []
     try:
@@ -175,7 +174,6 @@ async def list_labels(
         None,
         min_length=1,
         max_length=MAX_LABEL_LENGTH,
-        # Label names are stored trimmed, so padded values can never match.
         pattern=r"^\S(?:.*\S)?$",
         description="Only labels with exactly this name.",
     ),
@@ -207,7 +205,6 @@ async def list_labels(
     page = await fetch_label_feed_page(auth.project_id, limit=limit, after=after, **scope)
     kept = await _eligible_rows(page.labels, auth.project_id, auth.billing_plan)
     last = page.labels[-1] if page.labels else None
-    # One top-up read caps total rows scanned per request at 2 * limit.
     if page.has_more and last is not None and len(kept) < limit:
         page = await fetch_label_feed_page(
             auth.project_id,

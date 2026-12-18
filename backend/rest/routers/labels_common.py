@@ -21,7 +21,6 @@ _T = TypeVar("_T", bound=BaseModel)
 MAX_LABEL_LENGTH = 100
 MAX_LABEL_TARGET_ID_LENGTH = 128
 LABEL_LOOKUP_TIMEOUT_S = 10
-# UTC microsecond text format returned by the label service.
 LABEL_TIME_PATTERN = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$"
 
 LabelTargetId = Annotated[
@@ -188,7 +187,7 @@ async def fetch_label_feed_page(
     created_before: str | None = None,
     after: tuple[str, str] | None = None,
 ) -> LabelFeedPage:
-    """Read one keyset page of label assignments from the Postgres control plane."""
+    """Read one keyset page of label assignments."""
     params: dict[str, str | list[str]] = {"projectId": project_id, "limit": str(limit)}
     if trace_ids:
         params["traceId"] = trace_ids

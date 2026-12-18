@@ -1,4 +1,4 @@
-"""Label ingestion for existing project labels; labels_read.py serves them back."""
+"""Public label ingestion."""
 
 from typing import Annotated
 

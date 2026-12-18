@@ -9,11 +9,9 @@ import {
 } from "@/lib/labels";
 
 const MAX_PAGE_SIZE = 500;
-// Hold back recent rows so keyset cursors do not skip uncommitted transactions.
 const HOLDBACK_SECONDS = 30;
 const HOLDBACK_INTERVAL = Prisma.raw(`interval '${HOLDBACK_SECONDS} seconds'`);
 
-// Count Unicode code points to match the Python gateway; no trimming.
 function exactText(max: number) {
   return z
     .string()
@@ -21,7 +19,6 @@ function exactText(max: number) {
     .refine((text) => [...text].length <= max);
 }
 
-// UTC timestamp(6) text preserves microsecond precision for exact keyset paging.
 const timestampSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/)
@@ -53,7 +50,6 @@ type FeedRow = {
   createTime: string;
 };
 
-/** Return a keyset page of project label assignments ordered by (create_time, id). */
 export async function GET(request: Request) {
   if (!verifyInternalSecret(request)) return errorResponse("Unauthorized", 401);
 
@@ -88,7 +84,6 @@ export async function GET(request: Request) {
     conditions.push(Prisma.sql`(create_time, id) > (${afterTime}::timestamp, ${afterId})`);
   }
 
-  // One extra row says whether the scan is exhausted without a second query.
   const rows = await prisma.$queryRaw<FeedRow[]>`
     SELECT
       id,

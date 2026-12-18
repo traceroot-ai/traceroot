@@ -15,11 +15,9 @@ function isScalarArraySchema(propSchema: ParamSchema | undefined): boolean {
   );
 }
 
-/** Substitute `{param}` placeholders in a path template with URI-encoded arg values. */
 export function fillPath(template: string, args: Record<string, unknown>): string {
   return template.replace(/\{([^{}]+)\}/g, (_match, name: string) => {
     const value = args[name];
-    // Reject empty segments so paths like `/traces/` don't redirect to list routes.
     if (value === undefined || value === null || value === "") {
       throw new Error(`Missing or empty path parameter "${name}" for path template "${template}"`);
     }
@@ -28,16 +26,10 @@ export function fillPath(template: string, args: Record<string, unknown>): strin
 }
 
 export interface DispatchOptions {
-  /** Alternative path template (extra path params beyond the schema are read from args). */
   pathOverride?: string;
   signal?: AbortSignal;
 }
 
-/**
- * Call a registry entry through `client`: fill path params, route `bodyParams` into
- * the JSON body, send remaining schema params as query params (scalar arrays as
- * repeated keys, other objects JSON-serialized, null/undefined dropped), ignore unknowns.
- */
 export async function dispatch(
   entry: RegistryEntry,
   args: Record<string, unknown>,
@@ -69,7 +61,6 @@ export async function dispatch(
     return client.request(entry.method, path, { params: query, signal: options.signal });
   }
 
-  // PATCH forwards explicit null to clear fields; POST drops null alongside undefined.
   const forwardNull = entry.method === "patch";
   const body: Record<string, unknown> = {};
   for (const name of bodyParams) {

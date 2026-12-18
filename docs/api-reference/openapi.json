@@ -4555,7 +4555,7 @@
         "type": "object"
       },
       "PublicLabel": {
-        "description": "One label assignment on a production trace or span (``span_id`` is null for trace labels).",
+        "description": "One label assignment. ``span_id`` is null for a trace label.",
         "properties": {
           "create_time": {
             "format": "date-time",

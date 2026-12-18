@@ -916,7 +916,7 @@ class PublicSignalListResponse(BaseModel):
 
 
 class PublicLabel(BaseModel):
-    """One label assignment on a production trace or span (``span_id`` is null for trace labels)."""
+    """One label assignment. ``span_id`` is null for a trace label."""
 
     id: str
     trace_id: str
