@@ -564,6 +564,23 @@ def test_adversarial_inputs_are_linear():
     assert not slow
 
 
+# A long whitespace run after the `Authorization` separator, with no scheme word
+# after it. The header patterns must read it in one pass, not once per point the
+# run could be split at (seconds at this size).
+_AUTH_SEPARATOR_WHITESPACE = {
+    "plain": lambda n: "Authorization:" + " " * n + "x",
+    "before_array": lambda n: '{"authorization":' + " " * n + '["x"]}',
+    "percent_encoded": lambda n: "Authorization%3A%20" + " " * n + "x",
+    "escaped_json": lambda n: '{\\"Authorization\\":' + "\t" * n + "x",
+}
+
+
+@pytest.mark.parametrize("name", list(_AUTH_SEPARATOR_WHITESPACE))
+def test_whitespace_after_the_authorization_separator_within_budget(name):
+    text = _AUTH_SEPARATOR_WHITESPACE[name](20_000)
+    assert _best_ms(text, runs=1) < 5 * 100
+
+
 def _tracing() -> bool:
     return sys.gettrace() is not None or "coverage" in sys.modules
 

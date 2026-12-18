@@ -232,10 +232,12 @@ _TOKEN = r"(?:[A-Za-z0-9._~+=-]|\\?/|%(?:2[BbFf]|3[Dd]|7[Ee]))"
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 # `Authorization` header up to its value, in plain, JSON, escaped-JSON or dict form,
 # also as the first item of an OpenTelemetry header array (`"…authorization": ["…`).
-_AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*\[?\s*[\\\"']*"
+# The whitespace after `[` is matched only with the `[`, so a whitespace run has
+# one way to match (two adjacent repeats would try every split of it).
+_AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*(?:\[\s*)?[\\\"']*"
 # The same, also percent-encoded (`Authorization%3A%20Bearer%20…` in a URL or form).
 _AUTH_HEADER_OR_ENCODED = (
-    r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*\[?\s*[\\\"']*"
+    r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*(?:\[\s*)?[\\\"']*"
 )
 # A URL user name: no separator (`/`, `?` or `#` ends the userinfo), quote, escape,
 # brace, bracket or angle bracket.
