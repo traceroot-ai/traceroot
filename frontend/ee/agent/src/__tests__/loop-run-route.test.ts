@@ -33,6 +33,8 @@ vi.mock("../session.js", () => ({
   executionBelongsToProject: vi.fn(),
   projectWorkspaceId: vi.fn(),
   stampTraceStatus: vi.fn(async () => {}),
+  attemptPersist: vi.fn(),
+  directPersist: vi.fn(),
 }));
 vi.mock("../agent.js", () => ({
   getOrCreateAgent: mocks.getOrCreateAgent,
@@ -177,6 +179,45 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe("durable turn tracing", () => {
+  it("attributes the historical trace to the run project and session", async () => {
+    const selfTrace = await import("../self-trace.js");
+    const traced = vi
+      .spyOn(selfTrace, "withAgentTrace")
+      .mockImplementation(async (_meta, fn) => ({ value: await fn(), trace: "disabled" }));
+    mocks.runAgent.mockImplementation(async (_agent, _message, handler) => handler.onDone());
+    const { executeDurableLoopTurn } = await import("../loop-run-route.js");
+    await executeDurableLoopTurn(
+      {
+        owner: "owner",
+        runId: "run-1",
+        loopId: "loop-1",
+        projectId: "p1",
+        sessionId: "sess-1",
+        deadline: new Date(Date.now() + 60_000),
+        model: null,
+        provider: null,
+        source: null,
+      },
+      new AbortController().signal,
+    );
+    expect(traced).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "p1",
+        kind: "loop",
+        metadata: expect.objectContaining({
+          session_id: "sess-1",
+          loop_id: "loop-1",
+          loop_run_id: "run-1",
+        }),
+      }),
+      expect.any(Function),
+      expect.any(Object),
+    );
+    traced.mockRestore();
+  });
 });
 
 describe("POST loop-runs/:runId — refusals", () => {

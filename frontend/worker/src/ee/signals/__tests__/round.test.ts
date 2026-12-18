@@ -477,7 +477,7 @@ describe("runAssignmentRound", () => {
           anchorText: "Wrong city booked",
         },
       ]);
-      // RCA stays off: the loop detector has it off.
+      // RCA follows the loop detector's enableRca, off here.
       expect(mockApply.mock.calls[0][3]).toMatchObject({ rca: false, embedding: [] });
       expect(written.map((w) => w.embedding)).toEqual([[], []]);
       expect(stats).toMatchObject({ created: 2, failed: 0 });
