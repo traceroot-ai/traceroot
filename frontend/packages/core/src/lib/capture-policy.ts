@@ -57,6 +57,9 @@ const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-
 const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
 const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
 
+// Consume a complete Compose username expression before treating a colon as the password separator.
+const COMPOSE_USER_EXPRESSION = String.raw`\$\{[^\s{}/"'\\]*\}`;
+
 const WRAPPED_PORTS = new Map([
   ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
   ["(", /^[0-9]{1,5}\)\[/],
@@ -77,7 +80,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // character classes bound the match to one URL without a password length cap.
   [
     new RegExp(
-      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)[^\s/?#:"'\\]*):)([^\s/"\\]+@)`,
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)(?:${COMPOSE_USER_EXPRESSION}|(?!${COMPOSE_USER_EXPRESSION})[^\s/?#:"'\\])*):)([^\s/"\\]+@)`,
       "gi",
     ),
     (
@@ -95,7 +98,8 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
       let schemeStart = offset + (scheme?.length ?? 0);
       while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1])) schemeStart--;
       const opener = text[schemeStart - 1];
-      const wrappedPort = WRAPPED_PORTS.get(opener);
+      const wrappedPort =
+        opener === "<" && !/^https?$/i.test(scheme ?? "") ? undefined : WRAPPED_PORTS.get(opener);
       if (username && (port.test(tail) || wrappedPort?.test(tail))) return match;
       // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
       // have email in their query or fragment. Both can precede a quoted field.

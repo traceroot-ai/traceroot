@@ -245,10 +245,13 @@ _AUTH_HEADER = r"authorization[\\\"']*\s*[:=]\s*\[?\s*[\\\"']*"
 _AUTH_HEADER_OR_ENCODED = (
     r"authorization[\\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*\[?\s*[\\\"']*"
 )
-# The first colon separates username and password, even for email-style usernames.
+# A colon inside a Compose username expression is part of the username.
 # One flat run up to the last @ bounds the scan to this URL (including JSON \/).
 # A bracketed IPv6 host cannot match the username.
-_URL_USERINFO = re.compile(r""":(?:\\?/){2}((?!\[[0-9A-Fa-f]*:)[^\s/?#:"'\\]*+):([^\s/"\\]+@)""")
+_URL_USERINFO = re.compile(
+    r""":(?:\\?/){2}((?!\[[0-9A-Fa-f]*:)(?:\$\{[^\s{}/"'\\]*+\}|[^\s/?#:"'\\])*+):"""
+    r"""([^\s/"\\]+@)"""
+)
 _URL_PORT = re.compile(r"[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')")
 _NETWORK_PORT = re.compile(r"[0-9]{1,5}(?:[?#]|'[,:]')")
 _FIELD_END = re.compile(r"'[,:]'")
@@ -289,6 +292,8 @@ def _url_password_spans(text: str) -> Iterator[tuple[int, int]]:
             scheme_start -= 1
         opener = text[scheme_start - 1] if scheme_start else ""
         wrapped_port = _WRAPPED_PORTS.get(opener)
+        if opener == "<" and scheme not in ("http", "https"):
+            wrapped_port = None
         if match[1] and (
             port.match(text, start) or (wrapped_port and wrapped_port.match(text, start))
         ):
