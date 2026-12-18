@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import { Daytona } from "@daytona/sdk";
 import {
   DaytonaError,
@@ -19,13 +20,18 @@ import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-com
  */
 let client: Daytona | null = null;
 function v2() {
-  client ??= new Daytona({
-    apiKey: process.env.DAYTONA_API_KEY,
+  if (client) return client.v2;
+  const candidate = new Daytona({
+    apiKey: process.env.DAYTONA_API_KEY?.trim() || undefined,
     // Off even if DAYTONA_OTEL_ENABLED is set: the client's HTTP spans would
     // land in the agent's own trace, which exportAgentSpan does not filter.
     otelEnabled: false,
   });
-  return client.v2;
+  // Namespace construction validates credentials. Do not cache a root whose
+  // explicit configuration failed, or a corrected environment cannot retry.
+  const api = candidate.v2;
+  client = candidate;
+  return api;
 }
 
 /** Close the shared client (shutdown only). Safe to call when none was created. */
@@ -242,34 +248,19 @@ export class DaytonaV2Executor implements Executor {
       ? AbortSignal.any([options.signal, this.lifetime.signal])
       : this.lifetime.signal;
     signal.throwIfAborted();
-    // Keep the one-request fast path for setup and ordinary calls. Teardown
-    // aborts its wait and deletes the entire sandbox. Cancellable tool calls
-    // need a process handle before they can safely cancel the client wait.
-    let result: CommandResult;
-    try {
-      result = options?.signal
-        ? await this.runCancellable(sandbox, command, signal, timeout, options.env)
-        : await sandbox.exec(command, {
-            env: options?.env,
-            // Bootstrap must work before /workspace or bash exists.
-            shell: bootstrap ? "sh" : "bash",
-            cwd: bootstrap ? undefined : this.getWorkspacePath(),
-            executionTimeoutSeconds: timeout,
-            timeoutSeconds: timeout !== undefined && timeout > 0 ? timeout + 5 : undefined,
-            signal,
-          });
-    } catch (error) {
-      // The fast path hides whether submission or a later wait failed. Never
-      // reuse its files after an uncertain outcome; setup has its own cleanup.
-      if (options?.signal || bootstrap || sandboxIsGone(error)) {
-        throw error;
-      }
-      await this.discardSandbox(sandbox);
-      throw new Error(
-        "Command completion was not confirmed; the sandbox was discarded. Download traces or repos again on the next call.",
-        { cause: error },
-      );
-    }
+    // The SDK convenience exec drops log-retention metadata. Every user
+    // command needs the handle/logs path, even without a caller signal.
+    // Bootstrap output is internal; failed setup deletes its sandbox.
+    const result: CommandResult = bootstrap
+      ? await sandbox.exec(command, {
+          env: options?.env,
+          // Bootstrap must work before /workspace or bash exists.
+          shell: "sh",
+          executionTimeoutSeconds: timeout,
+          timeoutSeconds: timeout !== undefined && timeout > 0 ? timeout + 5 : undefined,
+          signal,
+        })
+      : await this.runCommand(sandbox, command, signal, timeout, options?.env);
     if (result.reason === "timed_out") {
       return {
         ...(result.truncatedHead ? { truncatedHead: true } : {}),
@@ -296,7 +287,7 @@ export class DaytonaV2Executor implements Executor {
     };
   }
 
-  private async runCancellable(
+  private async runCommand(
     sandbox: Sandbox,
     command: string,
     signal: AbortSignal,
@@ -397,11 +388,15 @@ export class DaytonaV2Executor implements Executor {
   }
 
   async writeFile(path: string, content: string): Promise<void> {
-    await this.call((sandbox) => sandbox.fs.writeText(path, content));
+    await this.call((sandbox) =>
+      sandbox.fs.writeText(posix.resolve(this.getWorkspacePath(), path), content),
+    );
   }
 
   async readFile(path: string): Promise<string> {
-    return this.call((sandbox) => sandbox.fs.readText(path));
+    return this.call((sandbox) =>
+      sandbox.fs.readText(posix.resolve(this.getWorkspacePath(), path)),
+    );
   }
 
   isReady(): boolean {

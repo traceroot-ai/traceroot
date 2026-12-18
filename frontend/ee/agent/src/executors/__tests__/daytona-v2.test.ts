@@ -46,6 +46,25 @@ import {
 } from "../deleted-session-fence.js";
 
 const ok = (stdout = "") => ({ reason: "exited", exitCode: 0, stdout, stderr: "" });
+const completed = (
+  result: {
+    reason: string;
+    exitCode?: number;
+    signal?: string;
+    rawReason?: string;
+    stdout?: string;
+    stderr?: string;
+  } = ok(),
+) => ({
+  wait: vi.fn().mockResolvedValue(result),
+  logs: vi.fn().mockResolvedValue({
+    items: [
+      { channel: "stdout", data: result.stdout ?? "" },
+      { channel: "stderr", data: result.stderr ?? "" },
+    ],
+    eof: true,
+  }),
+});
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -62,11 +81,13 @@ describe("DaytonaV2Executor", () => {
     mockV2.create.mockResolvedValue(mockSandbox);
     mockV2.delete.mockResolvedValue(undefined);
     mockSandbox.exec.mockResolvedValue(ok());
+    mockSandbox.process.start.mockResolvedValue(completed());
     mockSandbox.process.killAll.mockResolvedValue([]);
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   describe("init()", () => {
@@ -269,6 +290,34 @@ fi
       expect(Daytona).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["", " \t\r\n"])("treats a blank environment key as unset: %j", async (key) => {
+      vi.stubEnv("DAYTONA_API_KEY", key);
+      await new DaytonaV2Executor().init();
+      expect(vi.mocked(Daytona).mock.calls[0][0]!.apiKey).toBeUndefined();
+    });
+
+    it("retries with a new root client after namespace validation fails", async () => {
+      vi.stubEnv("DAYTONA_API_KEY", "invalid");
+      vi.mocked(Daytona).mockImplementationOnce(function () {
+        return {
+          get v2() {
+            throw new Error("invalid credential configuration");
+          },
+          close: mockClose,
+        } as unknown as Daytona;
+      });
+      const executor = new DaytonaV2Executor();
+      await expect(executor.init()).rejects.toThrow("invalid credential configuration");
+      expect(mockV2.create).not.toHaveBeenCalled();
+      vi.stubEnv("DAYTONA_API_KEY", "corrected");
+      await executor.init();
+      expect(vi.mocked(Daytona).mock.calls.map(([config]) => config!.apiKey)).toEqual([
+        "invalid",
+        "corrected",
+      ]);
+      expect(executor.isReady()).toBe(true);
+    });
+
     it("keeps the client's telemetry off and the SDK's own idle limit for uploads", async () => {
       await new DaytonaV2Executor().init();
       const options = vi.mocked(Daytona).mock.calls[0][0]!;
@@ -278,34 +327,32 @@ fi
   });
 
   describe("exec()", () => {
-    it.each([undefined, 0, 600])(
-      "preserves the bash tool timeout contract: %s",
-      async (timeout) => {
+    it.each(
+      [undefined, 0, 600].flatMap((timeout) =>
+        [false, true].map((signal) => ({ timeout, signal })),
+      ),
+    )(
+      "preserves the bash tool timeout contract: $timeout, signal=$signal",
+      async ({ timeout, signal }) => {
         const executor = new DaytonaV2Executor();
         const tool = createBashTool(executor);
-        await tool.execute("fast", { label: "pwd", command: "pwd", timeout });
-        expect(mockSandbox.exec.mock.lastCall![1]).toMatchObject({
-          shell: "bash",
-          cwd: "/workspace",
-          executionTimeoutSeconds: timeout,
-          timeoutSeconds: timeout ? timeout + 5 : undefined,
-        });
-        const wait = vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 });
-        mockSandbox.process.start.mockResolvedValueOnce({
-          wait,
-          logs: vi.fn().mockResolvedValue({ items: [], eof: true }),
-        });
+        const handle = completed();
+        mockSandbox.process.start.mockResolvedValueOnce(handle);
         await tool.execute(
-          "cancellable",
+          "command",
           { label: "pwd", command: "pwd", timeout },
-          new AbortController().signal,
+          signal ? new AbortController().signal : undefined,
         );
         expect(mockSandbox.process.start.mock.lastCall![1]).toMatchObject({
           shell: "bash",
           cwd: "/workspace",
           executionTimeoutSeconds: timeout,
         });
-        expect(wait.mock.lastCall![0].timeoutSeconds).toBe(timeout ? timeout + 5 : undefined);
+        expect(handle.wait.mock.lastCall![0].timeoutSeconds).toBe(
+          timeout ? timeout + 5 : undefined,
+        );
+        // Only the two setup commands use the SDK convenience method.
+        expect(mockSandbox.exec).toHaveBeenCalledTimes(2);
       },
     );
 
@@ -325,32 +372,42 @@ fi
       await rejected;
     });
 
-    it.each([
-      [400, "PROCESS_START_FAILED"],
-      [429, "RATE_LIMITED"],
-    ])("keeps the sandbox when the server refuses a start with %s", async (statusCode, code) => {
-      const executor = new DaytonaV2Executor();
-      await executor.init();
-      const refused = new DaytonaError("refused", { source: "DAYTONA_DAEMON", code, statusCode });
-      mockSandbox.process.start.mockRejectedValueOnce(refused);
-      await expect(executor.exec("mutate", { signal: new AbortController().signal })).rejects.toBe(
-        refused,
-      );
-      expect(executor.isReady()).toBe(true);
-      expect(mockV2.delete).not.toHaveBeenCalled();
-    });
+    it.each(
+      [400, 413, 422, 429].flatMap((statusCode) =>
+        [false, true].map((signal) => ({ statusCode, signal })),
+      ),
+    )(
+      "keeps the sandbox when the server refuses a start with $statusCode, signal=$signal",
+      async ({ statusCode, signal }) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const refused = new DaytonaError("refused", {
+          source: "DAYTONA_DAEMON",
+          code: "PROCESS_START_FAILED",
+          statusCode,
+        });
+        mockSandbox.process.start.mockRejectedValueOnce(refused);
+        await expect(
+          executor.exec("mutate", signal ? { signal: new AbortController().signal } : undefined),
+        ).rejects.toBe(refused);
+        expect(executor.isReady()).toBe(true);
+        expect(mockV2.delete).not.toHaveBeenCalled();
+      },
+    );
 
-    it("quarantines a refusal that may have come after an ordinary command started", async () => {
+    it("cleans a failed wait after an ordinary command started", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockRejectedValueOnce(
-        new DaytonaError("slow down", {
-          source: "DAYTONA_API",
-          code: "RATE_LIMITED",
-          statusCode: 429,
-        }),
-      );
-      await expect(executor.exec("mutate")).rejects.toThrow(/completion was not confirmed/);
+      const waitError = new DaytonaError("slow down", {
+        source: "DAYTONA_API",
+        code: "RATE_LIMITED",
+        statusCode: 429,
+      });
+      mockSandbox.process.start.mockResolvedValueOnce({
+        wait: vi.fn().mockRejectedValue(waitError),
+      });
+      mockSandbox.process.killAll.mockRejectedValueOnce(new Error("kill refused"));
+      await expect(executor.exec("mutate")).rejects.toThrow(/cleanup was not confirmed/);
       expect(executor.isReady()).toBe(false);
       expect(mockV2.delete).toHaveBeenCalledTimes(1);
     });
@@ -370,8 +427,8 @@ fi
     it("quarantines an uncertain ordinary-command outcome", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockRejectedValueOnce(new Error("response lost"));
-      await expect(executor.exec("mutate")).rejects.toThrow(/completion was not confirmed/);
+      mockSandbox.process.start.mockRejectedValueOnce(new Error("response lost"));
+      await expect(executor.exec("mutate")).rejects.toThrow(/submission was not confirmed/);
       expect(executor.isReady()).toBe(false);
       expect(mockV2.delete).toHaveBeenCalledTimes(1);
     });
@@ -410,8 +467,7 @@ fi
           code: "BAD_REQUEST",
           statusCode: 400,
         });
-        if (cancellable) mockSandbox.process.start.mockRejectedValueOnce(malformed);
-        else mockSandbox.exec.mockRejectedValueOnce(malformed);
+        mockSandbox.process.start.mockRejectedValueOnce(malformed);
         await expect(
           executor.exec(
             "mutate",
@@ -427,17 +483,19 @@ fi
     it("keeps stdout and stderr apart and passes env and the timeout to the server", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockResolvedValueOnce({
-        reason: "exited",
-        exitCode: 7,
-        stdout: "out\n",
-        stderr: "err\n",
-      });
+      mockSandbox.process.start.mockResolvedValueOnce(
+        completed({
+          reason: "exited",
+          exitCode: 7,
+          stdout: "out\n",
+          stderr: "err\n",
+        }),
+      );
 
       const result = await executor.exec("cmd", { timeout: 30, env: { TOKEN: "t" } });
 
       expect(result).toEqual({ stdout: "out\n", stderr: "err\n", code: 7 });
-      expect(mockSandbox.exec).toHaveBeenLastCalledWith(
+      expect(mockSandbox.process.start).toHaveBeenLastCalledWith(
         "cmd",
         expect.objectContaining({
           env: { TOKEN: "t" },
@@ -450,12 +508,15 @@ fi
     it("reports a server-side timeout as exit 124 and keeps partial output", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockResolvedValueOnce({
-        reason: "timed_out",
-        signal: "KILL",
-        stdout: "partial\n",
-        stderr: "",
-      });
+      mockSandbox.process.start.mockResolvedValueOnce(
+        completed({
+          reason: "timed_out",
+          rawReason: "timed_out",
+          signal: "KILL",
+          stdout: "partial\n",
+          stderr: "",
+        }),
+      );
 
       const result = await executor.exec("sleep 99", { timeout: 2 });
 
@@ -467,12 +528,14 @@ fi
     it("says when a signal killed the command", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockResolvedValueOnce({
-        reason: "signaled",
-        signal: "KILL",
-        stdout: "",
-        stderr: "",
-      });
+      mockSandbox.process.start.mockResolvedValueOnce(
+        completed({
+          reason: "signaled",
+          signal: "KILL",
+          stdout: "",
+          stderr: "",
+        }),
+      );
 
       const result = await executor.exec("python3 big.py");
 
@@ -527,38 +590,41 @@ fi
       expect(mockSandbox.process.killAll).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps output channels across paginated logs for cancellable commands", async () => {
-      const executor = new DaytonaV2Executor();
-      await executor.init();
-      const logs = vi
-        .fn()
-        .mockResolvedValueOnce({
-          items: [{ channel: "stdout", data: "out" }],
-          nextCursor: "next",
-          eof: false,
-        })
-        .mockResolvedValueOnce({ items: [{ channel: "stderr", data: "err" }], eof: true });
-      mockSandbox.process.start.mockResolvedValueOnce({
-        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 7 }),
-        logs,
-      });
-      const result = await executor.exec("cmd", {
-        signal: new AbortController().signal,
-        timeout: 30,
-        env: { TOKEN: "dummy" },
-      });
-      expect(result).toEqual({ stdout: "out", stderr: "err", code: 7 });
-      expect(mockSandbox.process.start).toHaveBeenLastCalledWith(
-        "cmd",
-        expect.objectContaining({
-          shell: "bash",
-          executionTimeoutSeconds: 30,
+    it.each([false, true])(
+      "keeps output channels across paginated logs, signal=%s",
+      async (signal) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const logs = vi
+          .fn()
+          .mockResolvedValueOnce({
+            items: [{ channel: "stdout", data: "out" }],
+            nextCursor: "next",
+            eof: false,
+          })
+          .mockResolvedValueOnce({ items: [{ channel: "stderr", data: "err" }], eof: true });
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 7 }),
+          logs,
+        });
+        const result = await executor.exec("cmd", {
+          signal: signal ? new AbortController().signal : undefined,
+          timeout: 30,
           env: { TOKEN: "dummy" },
-        }),
-      );
-      expect(logs).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "next" }));
-      expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
-    });
+        });
+        expect(result).toEqual({ stdout: "out", stderr: "err", code: 7 });
+        expect(mockSandbox.process.start).toHaveBeenLastCalledWith(
+          "cmd",
+          expect.objectContaining({
+            shell: "bash",
+            executionTimeoutSeconds: 30,
+            env: { TOKEN: "dummy" },
+          }),
+        );
+        expect(logs).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "next" }));
+        expect(mockSandbox.process.killAll).not.toHaveBeenCalled();
+      },
+    );
 
     it("discards the sandbox when cancellation cleanup fails", async () => {
       const executor = new DaytonaV2Executor();
@@ -654,41 +720,50 @@ fi
       },
     );
 
-    it("says when the sandbox dropped the start of the output", async () => {
-      const executor = new DaytonaV2Executor();
-      await executor.init();
-      mockSandbox.process.start.mockResolvedValueOnce({
-        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
-        logs: vi.fn().mockResolvedValue({
-          items: [{ channel: "stdout", data: "tail" }],
-          eof: true,
-          truncatedHead: true,
-        }),
-      });
-      const result = await executor.exec("cat big", { signal: new AbortController().signal });
-      expect(result.stdout).toBe("tail");
-      expect(result.stderr).toMatch(/dropped the start/);
-      expect(result.truncatedHead).toBe(true);
-    });
+    it.each([false, true])(
+      "says when the sandbox dropped the start of the output, signal=%s",
+      async (signal) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
+          logs: vi.fn().mockResolvedValue({
+            items: [{ channel: "stdout", data: "tail" }],
+            eof: true,
+            truncatedHead: true,
+          }),
+        });
+        const result = await executor.exec(
+          "cat big",
+          signal ? { signal: new AbortController().signal } : undefined,
+        );
+        expect(result.stdout).toBe("tail");
+        expect(result.stderr).toMatch(/dropped the start/);
+        expect(result.truncatedHead).toBe(true);
+      },
+    );
 
-    it("keeps the lost-output warning visible after truncating a large stderr", async () => {
-      const executor = new DaytonaV2Executor();
-      await executor.init();
-      mockSandbox.process.start.mockResolvedValueOnce({
-        wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
-        logs: vi.fn().mockResolvedValue({
-          items: [{ channel: "stderr", data: "x".repeat(90_000) }],
-          eof: true,
-          truncatedHead: true,
-        }),
-      });
-      const result = await createBashTool(executor).execute(
-        "bash",
-        { label: "Read logs", command: "work" },
-        new AbortController().signal,
-      );
-      expect((result.content[0] as { text: string }).text).toContain("sandbox dropped the start");
-    });
+    it.each([false, true])(
+      "keeps the lost-output warning visible after truncating a large stderr, signal=%s",
+      async (signal) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        mockSandbox.process.start.mockResolvedValueOnce({
+          wait: vi.fn().mockResolvedValue({ reason: "exited", exitCode: 0 }),
+          logs: vi.fn().mockResolvedValue({
+            items: [{ channel: "stderr", data: "x".repeat(90_000) }],
+            eof: true,
+            truncatedHead: true,
+          }),
+        });
+        const result = await createBashTool(executor).execute(
+          "bash",
+          { label: "Read logs", command: "work" },
+          signal ? new AbortController().signal : undefined,
+        );
+        expect((result.content[0] as { text: string }).text).toContain("sandbox dropped the start");
+      },
+    );
 
     it("throws before init", async () => {
       await expect(new DaytonaV2Executor().exec("ls")).rejects.toThrow("Sandbox not initialized");
@@ -699,7 +774,7 @@ fi
     it("is forgotten, so the next tool call creates a new one", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec.mockRejectedValueOnce(
+      mockSandbox.process.start.mockRejectedValueOnce(
         new NotFoundError("unknown sandbox", { statusCode: 404, code: "NOT_FOUND" }),
       );
 
@@ -755,6 +830,21 @@ fi
   });
 
   describe("files", () => {
+    it.each([
+      ["notes/nested/a.txt", "/workspace/notes/nested/a.txt"],
+      ["./notes/../traces/a.txt", "/workspace/traces/a.txt"],
+      ["/tmp/askpass", "/tmp/askpass"],
+      ["/workspace/traces/a.txt", "/workspace/traces/a.txt"],
+    ])("uses POSIX workspace paths for %s", async (path, absolute) => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.fs.readText.mockResolvedValueOnce("hello");
+      await executor.writeFile(path, "hello");
+      expect(mockSandbox.fs.writeText).toHaveBeenCalledWith(absolute, "hello");
+      expect(await executor.readFile(path)).toBe("hello");
+      expect(mockSandbox.fs.readText).toHaveBeenCalledWith(absolute);
+    });
+
     it("writes and reads through the sandbox file API", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
@@ -780,7 +870,7 @@ fi
         password: "ghs_secret",
       });
 
-      const [command, opts] = mockSandbox.exec.mock.lastCall!;
+      const [command, opts] = mockSandbox.process.start.mock.lastCall!;
       expect(command).not.toContain(hostileRef);
       expect(command).not.toContain("ghs_secret");
       expect(opts.env).toEqual(
@@ -795,14 +885,16 @@ fi
     it("redacts the token from a failed clone's output", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();
-      mockSandbox.exec
-        .mockResolvedValueOnce(ok()) // chmod askpass
-        .mockResolvedValueOnce({
-          reason: "exited",
-          exitCode: 128,
-          stdout: "fatal: bad ghs_secret",
-          stderr: "",
-        });
+      mockSandbox.process.start
+        .mockResolvedValueOnce(completed()) // chmod askpass
+        .mockResolvedValueOnce(
+          completed({
+            reason: "exited",
+            exitCode: 128,
+            stdout: "fatal: bad ghs_secret",
+            stderr: "",
+          }),
+        );
 
       await expect(
         executor.cloneRepo("https://github.com/o/r.git", "/workspace/repos/r", {
