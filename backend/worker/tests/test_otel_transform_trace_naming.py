@@ -260,3 +260,25 @@ def test_sdk_name_version_preserved_in_metadata():
     assert meta.get("traceroot.sdk.name") == "traceroot-py"
     assert meta.get("traceroot.sdk.version") == "1.2.3"
     assert meta.get("my.custom.attr") == "keep-me"
+
+
+def test_null_intvalue_and_null_span_name_do_not_fail_transform():
+    """Malformed intValue (None / non-numeric) and explicit null span name must not crash."""
+    from worker.otel_transform import extract_attribute_value
+
+    assert extract_attribute_value({"intValue": None}) is None
+    assert extract_attribute_value({"intValue": "not-an-int"}) is None
+    assert extract_attribute_value({"intValue": "42"}) == 42
+
+    tid = _tid(0x06)
+    span = _span(
+        None,  # type: ignore[arg-type]
+        trace_id=tid,
+        span_id=_sid(0x03),
+        attributes=[{"key": "bad.int", "value": {"intValue": None}}],
+    )
+    traces, spans = transform_otel_to_clickhouse(_payload(span), project_id="proj-1")
+    assert len(spans) == 1
+    assert spans[0]["name"] == "unknown"
+    assert len(traces) == 1
+    assert traces[0]["name"] == "unknown"
