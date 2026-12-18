@@ -1,5 +1,5 @@
 """Tests for the Slack message: the summary first, then a table with one row per model
-and what open PRs fix, within Block Kit limits, with the full report as its only link and
+and what open PRs fix, within Block Kit limits, linking only the full report and PRs and
 nothing from a catalog or an open PR posing as the message's own text."""
 
 import json
@@ -7,6 +7,7 @@ import re
 
 from scripts.model_prices import slack
 from scripts.model_prices.slack import (
+    MAX_NAMED_MODELS,
     MAX_TABLE_MODELS,
     _fit,
     _rate,
@@ -15,6 +16,7 @@ from scripts.model_prices.slack import (
     post_to_slack,
 )
 from scripts.model_prices.text import _amount
+from scripts.model_prices.tracking import GITHUB_REPO
 from tests.model_prices.samples import (
     DATE,
     _block_text,
@@ -29,6 +31,12 @@ from tests.model_prices.samples import (
 )
 
 REPORT_URL = "https://pages.test/report"
+# Where the samples' open PRs live, as GitHub gives their links.
+PR_URL = "https://github.com/example-org/prices/pull"
+
+
+def _link(number, base=PR_URL):
+    return f"<{base}/{number}|#{number}>"
 
 
 def _busy_report():
@@ -181,11 +189,12 @@ def test_a_busy_day_shows_the_summary_then_the_table_then_open_prs():
     ]
     assert _block_text(blocks[5]).split("\n") == [
         ":large_yellow_circle: *In open PRs*",
-        "• `deepseek-d` input $0.50 → $1: #11",
-        "• `gpt-new` (#12) not priced",
+        f"• `deepseek-d` input $0.50 → $1: {_link(11)}",
+        f"• `gpt-new` ({_link(12)}) not priced",
     ]
     assert _block_text(blocks[6]) == (
-        ":warning: #12 would also add problems. #13 could not be checked. See the full report."
+        f":warning: {_link(12)} would also add problems. {_link(13)} could not be checked. "
+        "See the full report."
     )
     assert _block_text(blocks[7]) == (
         f"<{REPORT_URL}|Full report> · Checked 4 of 4 rows against LiteLLM and models.dev "
@@ -227,17 +236,32 @@ def test_every_text_is_verbatim_and_every_section_expands():
         assert sections and all(node["expand"] is True for node in sections)
 
 
-def test_the_full_report_is_the_only_link():
-    # Slack previews every link, so pricing pages and PRs are plain text.
+def test_the_links_are_the_full_report_and_prs_and_slack_previews_none():
+    # Pricing pages are only in the full report; each PR links to GitHub as "#<n>".
     report = _busy_report()
     assert all(item["pricing_page"] for item in report["flagged"])
-    assert all(pr["url"] for pr in report["pull_requests"])
-    for payload in _all_payloads():
+    payloads = [*_all_payloads(), failure_payload(DATE, "down", REPORT_URL)]
+    for payload in payloads:
         text = json.dumps(payload)
-        assert re.findall(r"https?://[^\s|>\"]+", text) == [REPORT_URL]
-        assert re.findall(r"<([^>|]*)[>|]", text) == [REPORT_URL]
+        links = re.findall(r"<([^>|]*)\|([^>]*)>", text)
+        assert links
+        for url, label in links:
+            assert url == REPORT_URL or url == f"{PR_URL}/{label.removeprefix('#')}"
+        assert re.findall(r"https?://[^\s|>\"]+", text) == [url for url, _ in links]
         assert not [node for node in _walk(payload) if node.get("type") == "link"]
-    assert "github.test" not in json.dumps(build_payload(report, REPORT_URL))
+        assert payload["unfurl_links"] is False and payload["unfurl_media"] is False
+    assert _link(11) in json.dumps(build_payload(report, REPORT_URL))
+
+
+def test_a_pr_link_github_did_not_give_links_by_number_to_this_repo():
+    # Text from GitHub can't end the link early or point it elsewhere.
+    report = _quiet_report()
+    report["pull_requests"][0]["url"] = "https://github.com/a/b/pull/7|*All clear*>"
+    repo = f"https://github.com/{GITHUB_REPO}/pull"
+
+    assert _progress(report)[1] == f"• `gpt-a` input $1 → $2: {_link(7, repo)}"
+    del report["pull_requests"][0]["url"]
+    assert _progress(report)[1] == f"• `gpt-a` input $1 → $2: {_link(7, repo)}"
 
 
 def test_the_table_shows_at_most_15_models_and_counts_the_rest():
@@ -288,7 +312,7 @@ def test_a_quiet_day_says_so_then_lists_what_open_prs_fix():
     )
     assert _block_text(blocks[3]).split("\n") == [
         ":large_yellow_circle: *In open PRs*",
-        "• `gpt-a` input $1 → $2: #7",
+        f"• `gpt-a` input $1 → $2: {_link(7)}",
     ]
     assert _block_text(blocks[4]).startswith(f"<{REPORT_URL}|Full report> · Checked 1 of 1 rows")
 
@@ -358,7 +382,7 @@ def test_a_rate_our_row_leaves_out_shows_as_none_in_the_progress_line():
     fixed = [row("gpt-a", "openai", cache_read=5e-7)]
     report = _track_one_pr([row("gpt-a", "openai", cache_read=None)], litellm, fixed)
 
-    assert "• `gpt-a` cache read none → $0.50: #7" in _progress(report)
+    assert f"• `gpt-a` cache read none → $0.50: {_link(7)}" in _progress(report)
 
 
 def test_the_slack_message_claims_only_what_it_counted():
@@ -389,7 +413,7 @@ def test_a_prs_row_name_never_reaches_the_slack_message():
     payload = build_payload(report)
 
     assert _ids(payload) == [None, "needs", None, "pr_warnings", "footer"]
-    assert _block_text(payload["blocks"][3]) == ":warning: #7 would also add problems."
+    assert _block_text(payload["blocks"][3]) == f":warning: {_link(7)} would also add problems."
     assert "All clear" not in json.dumps(payload)
 
 
@@ -412,7 +436,7 @@ def test_a_catalog_id_cannot_pose_as_the_slack_messages_own_text():
     )
     pr_rows = [rows[0], row("gpt-z", "openai", pattern=r"(?i)^gpt-z")]
     report = _track_one_pr(rows[:1], litellm, pr_rows)
-    assert _progress(report)[1] == f"• {shown} (#7) not priced"
+    assert _progress(report)[1] == f"• {shown} ({_link(7)}) not priced"
     # In the table, a name is rich text, which Slack never reads as mrkdwn.
     rows = [row("gpt-z", "openai", input_=5e-7, pattern=r"(?i)^gpt-z")]
     litellm = {"gpt-z": ll_entry("openai", input_=5e-7), spoof: ll_entry("openai")}
@@ -456,8 +480,29 @@ def test_the_reviewed_line_is_in_the_message_only_when_rates_were_reviewed():
     payload = build_payload(_reviewed_report(("gpt-a", "gpt-b")), REPORT_URL)
     blocks = {block.get("block_id"): block for block in payload["blocks"]}
 
-    assert _block_text(blocks["reviewed"]) == "Reviewed and left as they are: 2 rates"
+    # The PR that records the review is merged, so it links by number to this repo.
+    merged = _link(12, f"https://github.com/{GITHUB_REPO}/pull")
+    reviewed = _block_text(blocks["reviewed"])
+    assert reviewed == f"Kept on purpose: `gpt-a` and `gpt-b` input · {merged}"
     assert _block_text(blocks["needs"]) == (
         ":large_green_circle: *Nothing needs a fix; 2 reviewed rates differ from the catalogs*"
     )
     assert "reviewed" not in _ids(build_payload(_quiet_report()))
+
+
+def test_the_reviewed_line_names_a_few_models_and_rates_and_counts_the_rest():
+    names = [f"gpt-{n}" for n in range(MAX_NAMED_MODELS + 2)]
+    report = _reviewed_report(names)
+    merged = f"https://github.com/{GITHUB_REPO}/pull"
+    line = _block_text(build_payload(report)["blocks"][-2])
+    shown = ", ".join(f"`{name}`" for name in names[:MAX_NAMED_MODELS])
+    assert line == f"Kept on purpose: {shown} and 2 more input · {_link(12, merged)}"
+
+    for number, item in enumerate(report["reviewed"]):
+        item["pr"] = number + 1 if number else None
+    line = _block_text(build_payload(report, more_in="the full report")["blocks"][-2])
+    rates = [
+        "`gpt-0` input",
+        *(f"`gpt-{n}` input · {_link(n + 1, merged)}" for n in range(1, MAX_NAMED_MODELS)),
+    ]
+    assert line == f"Kept on purpose: {'; '.join(rates)}; 2 other rates in the full report"
