@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Loop, LoopRun } from "@prisma/client";
 import { Prisma } from "@prisma/client";
-import { isExpired, loopToDto, loopToPublic, runToDto, runToPublic } from "../queries.ts";
+import {
+  isExpired,
+  loopToDto,
+  loopToPublic,
+  runToDto,
+  runToPublic,
+  type LoopWithDetector,
+} from "../queries.ts";
 
 const at = new Date("2026-11-11T10:00:00Z");
 
-const loop = (over: Partial<Loop> = {}): Loop =>
+const loop = (over: Partial<Loop> = {}, enableRca = false): LoopWithDetector =>
   ({
     id: "l1",
     projectId: "p1",
@@ -31,7 +38,8 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     createTime: at,
     updateTime: at,
     ...over,
-  }) as Loop;
+    detector: { enableRca },
+  }) as LoopWithDetector;
 
 const run = (over: Partial<LoopRun> = {}): LoopRun =>
   ({
@@ -67,6 +75,11 @@ describe("a Loop's JSON shape", () => {
       nextRunAt: at.toISOString(),
       lastRunAt: at.toISOString(),
     });
+  });
+
+  it("carries its hidden detector's RCA setting", () => {
+    expect(loopToDto(loop()).enableRca).toBe(false);
+    expect(loopToDto(loop({}, true)).enableRca).toBe(true);
   });
 });
 
@@ -137,11 +150,12 @@ describe("the public API's shapes", () => {
     });
   });
 
-  it("drops a Loop's creator and shapes its last run", () => {
+  it("drops a Loop's creator and RCA setting, and shapes its last run", () => {
     const summary = { runCount: 1, avgCostUsd: null, signalCount: 0 };
     const lastRun = runToDto(run({ sessionId: "s1", metadata: meta }));
-    const shaped = loopToPublic({ ...loopToDto(loop()), ...summary, lastRun });
+    const shaped = loopToPublic({ ...loopToDto(loop({}, true)), ...summary, lastRun });
     expect(shaped).not.toHaveProperty("createdBy");
+    expect(shaped).not.toHaveProperty("enableRca");
     expect(shaped.lastRun).toEqual(runToPublic(lastRun));
     expect(loopToPublic({ ...loopToDto(loop()), ...summary, lastRun: null }).lastRun).toBeNull();
   });

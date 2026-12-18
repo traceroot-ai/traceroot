@@ -33,6 +33,27 @@ class TestQueryForwarding:
         # A setting the caps do not cover still passes through.
         assert sent["max_threads"] == 4
 
+    def test_query_id_travels_with_the_settings_the_driver_lifts_it_from(self):
+        """clickhouse-connect has no query_id argument: it takes the key out of
+        ``settings`` and sends it as the HTTP parameter, which readonly = 1 allows."""
+        internal = MagicMock()
+        client = ClickHouseClient(internal)
+        client.query("SELECT 1", query_id="proj:id")
+        internal.query.assert_called_once_with(
+            "SELECT 1", parameters=None, settings={"query_id": "proj:id"}
+        )
+
+    def test_query_id_is_not_kept_with_the_default_caps(self):
+        internal = MagicMock()
+        client = ClickHouseClient(internal, {"max_execution_time": 30})
+        client.query("SELECT 1", query_id="proj:id")
+        assert internal.query.call_args.kwargs["settings"] == {
+            "max_execution_time": 30,
+            "query_id": "proj:id",
+        }
+        client.query("SELECT 1")
+        assert internal.query.call_args.kwargs["settings"] == {"max_execution_time": 30}
+
     def test_query_defaults_pass_none(self):
         internal = MagicMock()
         client = ClickHouseClient(internal)

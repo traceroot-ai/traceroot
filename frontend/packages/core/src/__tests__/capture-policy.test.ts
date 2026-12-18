@@ -99,6 +99,21 @@ describe("redactSecrets", () => {
     );
   });
 
+  it("redacts a connection-URL password holding `@` up to its last `@`", () => {
+    expect(redactSecrets("svc://app:hun@ter2@db.internal/app")).toBe(
+      "svc://app:[REDACTED]@db.internal/app",
+    );
+  });
+
+  it("does not run a connection-URL match across JSON fields", () => {
+    // A port, then an email in a later field: the password class stops at the
+    // closing quote, so nothing between them is mistaken for `user:pass@`.
+    const json = '{"url":"http://host:8080","contact":"a@b.c"}';
+    const out = redactSecrets(json);
+    expect(out).toBe(json);
+    expect(JSON.parse(out)).toEqual({ url: "http://host:8080", contact: "a@b.c" });
+  });
+
   it("redacts a PEM private-key block, with or without its footer", () => {
     // The armor lines are built at runtime for the same reason as the Stripe
     // fixture above: a literal header followed by base64 reads as a real key.
