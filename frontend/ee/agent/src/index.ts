@@ -51,6 +51,7 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
@@ -300,6 +301,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -434,7 +437,7 @@ async function shutdown(signal: string): Promise<void> {
     // Destroy all active executors (sandbox containers) concurrently — N
     // sequential `docker rm -f` calls can outlast compose's stop grace period,
     // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
+    await Promise.all([closeCloneWorkers(), sessionExecutors.destroyAll()]);
     await prisma.$disconnect();
     console.log("[Agent] Cleanup complete");
     process.exit(0);

@@ -11,26 +11,37 @@ GitHub integration lets the traceroot Agent clone your repo in a sandbox, read t
 2. Grant access to the repositories you want to connect
 
 <Frame caption="Workspace Integrations: Connected Services with GitHub and Slack">
-  <img src="/images/integrations_v1.png" alt="Workspace Settings Integrations page with GitHub and Slack connected" />
+  <img
+    src="/images/integrations_v1.png"
+    alt="Workspace Settings Integrations page with GitHub and Slack connected"
+  />
 </Frame>
 
 ## Permissions
 
-| Permission | Access | Why |
-|-----------|--------|-----|
-| Metadata | Read-only | List repositories, collaborators, and access repository metadata (mandatory) |
-| Contents | Read and write | Clone and read source code for debugging |
-| Pull requests | Read and write | Read PR context |
-| Issues | Read and write | Read issue context for debugging |
-| Commit statuses | Read-only | Read commit statuses for trace correlation |
-| Discussions | Read-only | Read discussions and related context |
+| Permission      | Access         | Why                                                                          |
+| --------------- | -------------- | ---------------------------------------------------------------------------- |
+| Metadata        | Read-only      | List repositories, collaborators, and access repository metadata (mandatory) |
+| Contents        | Read and write | Clone and read source code for debugging                                     |
+| Pull requests   | Read and write | Read PR context                                                              |
+| Issues          | Read and write | Read issue context for debugging                                             |
+| Commit statuses | Read-only      | Read commit statuses for trace correlation                                   |
+| Discussions     | Read-only      | Read discussions and related context                                         |
 
 ## Requirements
 
 For source code correlation to work:
+
 - The traceroot GitHub App must have access to the repository
 - Traces must include git context typically auto-detected by the SDK
 
 <Note>
-  Git context is captured automatically for every span when you use the `@observe` decorator. See [Git Context](/tracing/git-context).
+  Git context is captured automatically for every span when you use the
+  `@observe` decorator. See [Git Context](/tracing/git-context).
 </Note>
+
+## Clone isolation and limits
+
+Authenticated clones run in a separate, disposable sandbox selected by the same provider configuration as the session. Only a validated archive of the repository, including its Git metadata, reaches the conversation sandbox. Tokens and the clone worker's home and global configuration stay outside it. Git commit identity, shallow history, executable bits, symbolic links and local diffs are preserved.
+
+Each clone creates one additional sandbox and adds startup and transfer time. Transfers are serialized per agent process to bound memory; other tools can continue running. A clone has a four-minute budget, a 32 MiB compressed archive limit, a 128 MiB expanded archive limit a 100,000-entry limit, and repository paths capped at 1,024 UTF-8 bytes and 128 components. Oversized or incomplete transfers fail instead of falling back to a credentialed session clone. Existing repository destinations are preserved on failure. Worker deletion is attempted with a bounded wait; runtime crashes or unconfirmed provider deletion still rely on provider expiry or reconciliation. These limits and actual provider latency should be checked before rollout.

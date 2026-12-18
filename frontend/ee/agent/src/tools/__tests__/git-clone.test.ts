@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gzipSync } from "node:zlib";
+import { packTar } from "../clone-tar.js";
 import type { Executor } from "../../executors/interface.js";
 import { buildCloneCommand } from "../../executors/git-clone-command.js";
 import { createGitCloneTool, isValidRef, isValidRepo } from "../git-clone.js";
@@ -9,6 +11,8 @@ const TOKEN = "ghs_supersecrettoken000000000000000000";
  * Executor stub that records every exec() command and cloneRepo() call, so the
  * assertions below are about exactly what would reach the sandbox.
  */
+const cloneWorkers = new WeakMap<Executor, Executor>();
+
 function stubExecutor() {
   const commands: string[] = [];
   const clones: Array<{ url: string; path: string; ref?: string; password?: string }> = [];
@@ -39,7 +43,34 @@ function stubExecutor() {
       commands.push(command);
     }),
   };
-  return { executor, commands, clones };
+  const source = gzipSync(
+    packTar([
+      { path: "repository", type: "directory" },
+      { path: "repository/.git", type: "directory" },
+    ]),
+  );
+  const worker: Executor = {
+    ...executor,
+    getWorkspacePath: () => "/worker",
+    exec: vi.fn(async (command: string) => ({
+      stdout: command.includes("du -sk")
+        ? "1"
+        : command.includes("wc -c")
+          ? String(source.length)
+          : "",
+      stderr: "",
+      code: 0,
+    })),
+    readFile: vi.fn(async () => source.toString("base64")),
+    destroy: vi.fn(async () => {}),
+  };
+  // Record credentialed clone calls on the private worker, never the session.
+  worker.cloneRepo = executor.cloneRepo;
+  executor.cloneRepo = vi.fn(async () => {
+    throw new Error("Session clone must not receive a credential");
+  });
+  cloneWorkers.set(executor, worker);
+  return { executor, commands, clones, worker };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -59,7 +90,12 @@ function stubTokenFetch() {
 async function run(params: { label: string; repo: string; ref?: string }) {
   const { executor, commands, clones } = stubExecutor();
   stubTokenFetch();
-  const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+  const tool = createGitCloneTool(
+    "ws_1",
+    "http://ui.test",
+    executor,
+    () => cloneWorkers.get(executor)!,
+  );
   const result = await tool.execute({} as never, params as never);
   const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
   return { text, commands, clones };
@@ -139,6 +175,25 @@ describe("repo validation", () => {
 });
 
 describe("git_clone tool", () => {
+  it("never hands the installation credential to the session executor", async () => {
+    const { executor } = stubExecutor();
+    stubTokenFetch();
+    const tool = createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    );
+    const result = await tool.execute(
+      {} as never,
+      { label: "x", repo: "traceroot-ai/traceroot" } as never,
+    );
+    expect(JSON.stringify(vi.mocked(executor.cloneRepo).mock.calls)).not.toContain(TOKEN);
+    expect(JSON.stringify(result.content)).toContain("Cloned");
+    expect(JSON.stringify(vi.mocked(executor.exec).mock.calls)).not.toContain(TOKEN);
+    expect(JSON.stringify(vi.mocked(executor.writeFile).mock.calls)).not.toContain(TOKEN);
+  });
+
   it("refuses a hostile ref without touching the sandbox", async () => {
     const { text, clones } = await run({
       label: "x",
@@ -168,11 +223,16 @@ describe("git_clone tool", () => {
 
   it("reports a clone failure with the token redacted", async () => {
     const { executor } = stubExecutor();
-    (executor.cloneRepo as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+    (cloneWorkers.get(executor)!.cloneRepo as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new Error(`fatal: could not read Username for 'https://x-access-token:${TOKEN}@github.com'`),
     );
     stubTokenFetch();
-    const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+    const tool = createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    );
     const result = await tool.execute(
       {} as never,
       {
@@ -192,7 +252,12 @@ describe("git_clone tool", () => {
       "fetch",
       vi.fn(async () => new Response("nope", { status: 404 })),
     );
-    const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+    const tool = createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    );
     const result = await tool.execute(
       {} as never,
       {
@@ -208,9 +273,14 @@ describe("git_clone tool", () => {
   it("leaves no credential in the sandbox once the clone is done", async () => {
     const { executor, clones } = stubExecutor();
     stubTokenFetch();
-    const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+    const tool = createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    );
     await tool.execute({} as never, { label: "x", repo: "traceroot-ai/traceroot" } as never);
-    // The token reaches the sandbox only as the clone command's environment.
+    // Only the private clone worker receives the credential; the session receives an archive.
     expect(clones).toHaveLength(1);
     expect(clones[0].password).toBe(TOKEN);
     const execCalls = (executor.exec as ReturnType<typeof vi.fn>).mock.calls;

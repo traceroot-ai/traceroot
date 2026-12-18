@@ -32,6 +32,7 @@ export function createTools(params: {
   /** Conversation session recorded as provenance on writes. */
   agentSessionId: string;
   executor: Executor;
+  createCloneExecutor?: () => Executor;
   /** The page's selected time range, the default window for dashboard reads. */
   window?: QueryWindow;
 }): AgentTool<any>[] {
@@ -65,7 +66,14 @@ export function createTools(params: {
 
   // GitHub tools (host-side, workspace-scoped — installation lives at workspace level)
   tools.push(createCheckGitHubAccessTool(params.workspaceId, internalUiUrl()));
-  tools.push(createGitCloneTool(params.workspaceId, internalUiUrl(), params.executor));
+  tools.push(
+    createGitCloneTool(
+      params.workspaceId,
+      internalUiUrl(),
+      params.executor,
+      params.createCloneExecutor,
+    ),
+  );
   tools.push(createGitHubCommitsTool(params.workspaceId, internalUiUrl()));
   tools.push(createGitHubPullsTool(params.workspaceId, internalUiUrl()));
   tools.push(createGitHubPullTool(params.workspaceId, internalUiUrl()));

@@ -1,6 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
+import { cloneInWorker } from "./isolated-clone.js";
 import { agentInternalSecret } from "../internal-secret.js";
 
 const schema = Type.Object({
@@ -50,6 +51,7 @@ export function createGitCloneTool(
   workspaceId: string,
   uiBaseUrl: string,
   executor: Executor,
+  createCloneExecutor?: () => Executor,
 ): AgentTool<typeof schema> {
   return {
     name: "git_clone",
@@ -57,7 +59,7 @@ export function createGitCloneTool(
     description:
       "Clone a GitHub repository into the sandbox. Uses the user's GitHub App installation for authentication. After cloning, use bash/read to explore the code and the github_* tools for commit and pull request history.",
     parameters: schema,
-    execute: async (_, params): Promise<AgentToolResult<undefined>> => {
+    execute: async (_, params, signal): Promise<AgentToolResult<undefined>> => {
       // Validate before touching the network or the sandbox. These values reach
       // a path on disk and (via cloneRepo) the git CLI, so reject anything
       // outside the expected character sets rather than trying to escape it.
@@ -122,16 +124,23 @@ export function createGitCloneTool(
       // 3. Ensure repos dir exists
       await executor.exec(`mkdir -p ${workDir}/repos`);
 
-      // 4. Clone. Both executors implement cloneRepo() with the same
-      // injection-safe construction (see executors/git-clone-command.ts): the
-      // URL, ref, destination and token travel via the environment, never
-      // interpolated into a shell command.
+      // 4. Authenticate only in a new private worker. The conversation sandbox
+      // receives a validated repository archive, including its Git metadata;
+      // no installation token is passed to any session executor operation.
       try {
-        await executor.cloneRepo(`https://github.com/${params.repo}.git`, clonePath, {
-          ref: params.ref,
-          username: "x-access-token",
-          password: token,
-        });
+        if (!createCloneExecutor) throw new Error("Isolated clone worker is unavailable");
+        await cloneInWorker(
+          executor,
+          createCloneExecutor,
+          `https://github.com/${params.repo}.git`,
+          clonePath,
+          {
+            ref: params.ref,
+            username: "x-access-token",
+            password: token,
+          },
+          signal,
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
