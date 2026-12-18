@@ -116,6 +116,20 @@ none of the characters counted, so an image adds nothing toward it.
 """
 
 
+def parse_span_json(text: str) -> Any:
+    """Parse a span field, returning None on malformed or overly dense JSON."""
+    # Every JSON value but the first follows "[", "," or ":". Bound the parsed
+    # tree without rejecting a long string such as an image or instructions.
+    if len(text) > _MAX_JSON_VALUES and (
+        text.count(",") + text.count(":") + text.count("[") > _MAX_JSON_VALUES
+    ):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
 @dataclass
 class AttachmentExtractionResult:
     """What one call to ``extract_attachments`` did."""
@@ -218,15 +232,8 @@ class _Extractor:
         return self._replacement(data)
 
     def _replace_json_shapes(self, text: str) -> str:
-        # Every JSON value but the first follows "[", "," or ":", so this bounds the
-        # parsed tree before it is built. Shorter text cannot hold that many.
-        if len(text) > _MAX_JSON_VALUES and (
-            text.count(",") + text.count(":") + text.count("[") > _MAX_JSON_VALUES
-        ):
-            return text
-        try:
-            parsed = json.loads(text)
-        except (ValueError, RecursionError):
+        parsed = parse_span_json(text)
+        if parsed is None:
             return text
 
         images: set[str] = set()
