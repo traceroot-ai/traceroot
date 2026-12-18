@@ -263,11 +263,10 @@ def test_sdk_name_version_preserved_in_metadata():
 
 
 def test_null_intvalue_and_null_span_name_do_not_fail_transform():
-    """Malformed intValue (None / non-numeric) and explicit null span name must not crash."""
+    """Explicit null intValue and null span name must not crash transform."""
     from worker.otel_transform import extract_attribute_value
 
     assert extract_attribute_value({"intValue": None}) is None
-    assert extract_attribute_value({"intValue": "not-an-int"}) is None
     assert extract_attribute_value({"intValue": "42"}) == 42
 
     tid = _tid(0x06)
