@@ -8,7 +8,9 @@ check here runs against the migrated server the ``gateway`` fixture builds; see
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Iterator
 
 import pytest
 import sqlglot
@@ -24,6 +26,7 @@ from tests.sql_view_guards import assert_scans_guarded
 from .conftest import (
     DATABASE,
     DIRECT_CALLS,
+    MIGRATIONS,
     OPEN_BOUNDS,
     PROJECT_A,
     PROJECT_B,
@@ -184,3 +187,193 @@ def test_the_rewriter_still_refuses_a_direct_view_call(gateway):
             f"SELECT span_id FROM spans_public_v1(project_id = '{PROJECT_B}', {OPEN_BOUNDS})",
             PROJECT_A,
         )
+
+
+# ---------------------------------------------------------------------------
+# Composite queries: every view call in one statement shares its query id
+# ---------------------------------------------------------------------------
+
+
+def _spans(arg: str) -> str:
+    return f"spans_public_v1(project_id = {{{arg}:String}}, {OPEN_BOUNDS})"
+
+
+def _traces(arg: str) -> str:
+    return f"traces_public_v1(project_id = {{{arg}:String}}, {OPEN_BOUNDS})"
+
+
+#: Statements that read project ``a`` and name project ``b`` in another part of the same
+#: query, as SQL past a validator or rewriter defect might. Each answers (what it read
+#: of ``a``, what it read of ``b``); the second item names the views each side reads,
+#: "exists" for a side that reports only whether it saw any row. Two scalar subqueries
+#: never read the same view: ClickHouse 25.2 answers both with the first one's result
+#: when they differ only in the view's arguments, with or without the tenant check.
+COMPOSITE = {
+    "join": (
+        "SELECT countIf(a.span_id != ''), countIf(b.trace_id != '') "
+        f"FROM {_spans('a')} AS a FULL OUTER JOIN {_traces('b')} AS b "
+        "ON a.trace_id = b.trace_id",
+        ("spans", "traces"),
+    ),
+    "union all": (
+        "SELECT countIf(side = 'a'), countIf(side = 'b') FROM ("
+        f"SELECT 'a' AS side FROM {_spans('a')} "
+        f"UNION ALL SELECT 'b' AS side FROM {_spans('b')})",
+        ("spans", "spans"),
+    ),
+    "in-subquery": (
+        f"SELECT (SELECT count() FROM {_spans('a')}), toUInt64(1 IN (SELECT 1 FROM {_spans('b')}))",
+        ("spans", "exists"),
+    ),
+    "scalar subquery": (
+        f"SELECT (SELECT count() FROM {_spans('a')}), (SELECT count() FROM {_traces('b')})",
+        ("spans", "traces"),
+    ),
+    "cte": (
+        f"WITH mine AS (SELECT span_id FROM {_spans('a')}), "
+        f"theirs AS (SELECT trace_id FROM {_traces('b')}) "
+        "SELECT (SELECT count() FROM mine), (SELECT count() FROM theirs)",
+        ("spans", "traces"),
+    ),
+    # The caller's alias of the views' own name does not reach inside them.
+    "outer query_tenant alias": (
+        "WITH {b:String} AS query_tenant "
+        f"SELECT (SELECT count() FROM {_spans('a')}), (SELECT count() FROM {_traces('b')})",
+        ("spans", "traces"),
+    ),
+}
+
+
+@pytest.mark.parametrize("label", sorted(COMPOSITE))
+def test_a_composite_query_reads_nothing_of_the_project_its_id_does_not_name(gateway, label):
+    """Under A's id, A's part answers in full and B's part reads nothing. The same SQL
+    under B's id shows that B's part does read B's rows when the id names B."""
+    sql, (a_side, b_side) = COMPOSITE[label]
+    binds = {"a": PROJECT_A, "b": PROJECT_B}
+
+    def seen(project: str, side: str) -> int:
+        return 1 if side == "exists" else _seeded_count(gateway.seeded, side, project)
+
+    assert seen(PROJECT_A, a_side) > 0 and seen(PROJECT_B, b_side) > 0
+    as_a = gateway.ro_query(PROJECT_A, sql, parameters=binds).result_rows
+    assert as_a == [(seen(PROJECT_A, a_side), 0)], label
+    as_b = gateway.ro_query(PROJECT_B, sql, parameters=binds).result_rows
+    assert as_b == [(0, seen(PROJECT_B, b_side))], label
+
+
+# ---------------------------------------------------------------------------
+# The query id contract, from tenant_query_id() through the views' own expression
+# ---------------------------------------------------------------------------
+
+#: Project ids the round trip must give back unchanged: ':' inside, an id that itself
+#: ends in the uuid shape, multibyte characters (whose byte and character counts
+#: differ), and lengths.
+ROUND_TRIP_PROJECTS = [
+    PROJECT_A,
+    PROJECT_SEP,
+    "a:b:c",
+    f"p:{uuid.UUID(int=0)}",
+    "проект-1",
+    "with space",
+    "x",
+    "y" * 256,
+]
+
+
+def _query_tenant_expressions(gateway: Gateway) -> dict[str, str]:
+    """Each public view's ``query_tenant`` definition, as the migrated server holds it."""
+    found = {}
+    for view in TABLE_VIEW_MAP.values():
+        ddl = gateway.admin.query(
+            "SELECT create_table_query FROM system.tables "
+            "WHERE database = {db:String} AND name = {v:String}",
+            parameters={"db": DATABASE, "v": view},
+        ).result_rows[0][0]
+        match = re.search(r" AS WITH (?P<expr>.+?) AS query_tenant SELECT ", ddl)
+        assert match, f"{view} defines no query_tenant"
+        found[view] = match.group("expr")
+    return found
+
+
+@pytest.mark.parametrize("project", ROUND_TRIP_PROJECTS)
+def test_the_views_read_back_the_project_tenant_query_id_wrote(gateway, project):
+    """The Python side builds the id and the SQL side parses it; each view's own
+    expression, evaluated under the id the service would send, gives the project back."""
+    for view, expression in _query_tenant_expressions(gateway).items():
+        query_id = tenant_query_id(project)
+        got = gateway.ro.query(f"SELECT {expression}", query_id=query_id).result_rows
+        assert got == [(project,)], (view, query_id)
+
+
+# ---------------------------------------------------------------------------
+# What the check costs, from the server's own query log
+# ---------------------------------------------------------------------------
+
+#: Statements over project ``p`` whose cost is compared with and without the check.
+COST_SHAPES = {
+    "spans count": "SELECT count() FROM {view}(project_id = {{p:String}}, " + OPEN_BOUNDS + ")",
+    "spans by name": (
+        "SELECT name, count() FROM {view}(project_id = {{p:String}}, "
+        + OPEN_BOUNDS
+        + ") GROUP BY name"
+    ),
+    "traces count": "SELECT count() FROM {view}(project_id = {{p:String}}, " + OPEN_BOUNDS + ")",
+}
+_PUBLIC = {"spans": "spans_public_v1", "traces": "traces_public_v1"}
+_CHECK_FREE = {"spans": "spans_without_tenant_check", "traces": "traces_without_tenant_check"}
+
+
+@pytest.fixture
+def check_free_views(gateway: Gateway) -> Iterator[None]:
+    """Migration 020's Down bodies, the views as they were before the check, created under
+    other names by the admin for the length of one test. No definer, no grant, and no
+    ``_public_`` in the name, so nothing the gateway can read."""
+    down = (MIGRATIONS / "020_check_tenant_in_public_sql_views.sql").read_text()
+    down = down.split("-- +goose Down")[1]
+    down = "\n".join(line for line in down.splitlines() if not line.lstrip().startswith("--"))
+    created = []
+    try:
+        for statement in (s.strip() for s in down.split(";")):
+            if not statement.startswith("CREATE VIEW"):
+                continue
+            statement = statement.replace("DEFINER = sql_gateway_writer SQL SECURITY DEFINER", "")
+            for table, view in _PUBLIC.items():
+                statement = statement.replace(f"VIEW {view}", f"VIEW {_CHECK_FREE[table]}")
+            gateway.admin.command(statement)
+            created.append(statement.split()[2])
+        assert sorted(created) == sorted(_CHECK_FREE.values())
+        yield
+    finally:
+        for view in _CHECK_FREE.values():
+            gateway.admin.command(f"DROP VIEW IF EXISTS {view}")
+
+
+def _read_rows(gateway: Gateway, query_id: str) -> int:
+    return gateway.admin.query(
+        "SELECT read_rows FROM system.query_log "
+        "WHERE type = 'QueryFinish' AND query_id = {q:String}",
+        parameters={"q": query_id},
+    ).result_rows[0][0]
+
+
+@pytest.mark.usefixtures("check_free_views")
+@pytest.mark.parametrize("shape", sorted(COST_SHAPES))
+def test_the_check_reads_what_the_view_without_it_reads_and_nothing_on_a_mismatch(gateway, shape):
+    """The check names no column, so the server folds it to a constant once per query:
+    with the id matching, the scan reads exactly the rows the check-free view reads; with
+    another tenant's id, it reads none at all rather than reading and discarding them."""
+    table = shape.split()[0]
+    binds = {"p": PROJECT_A}
+    free_id, match_id, other_id = (tenant_query_id(p) for p in (PROJECT_A, PROJECT_A, PROJECT_B))
+    free_sql = COST_SHAPES[shape].format(view=_CHECK_FREE[table])
+    checked_sql = COST_SHAPES[shape].format(view=_PUBLIC[table])
+
+    gateway.admin.query(free_sql, parameters=binds, settings={"query_id": free_id})
+    gateway.ro.query(checked_sql, parameters=binds, query_id=match_id)
+    gateway.ro.query(checked_sql, parameters=binds, query_id=other_id)
+    gateway.admin.command("SYSTEM FLUSH LOGS")
+
+    free = _read_rows(gateway, free_id)
+    assert free > 0, "the check-free view read nothing, so there is nothing to compare"
+    assert _read_rows(gateway, match_id) == free
+    assert _read_rows(gateway, other_id) == 0
