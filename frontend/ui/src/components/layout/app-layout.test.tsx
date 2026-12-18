@@ -212,6 +212,26 @@ describe("AppLayout navbar AI button", () => {
     expect(screen.queryByRole("button", { name: "AI Assistant" })).not.toBeNull();
   });
 
+  it("toggles the AI panel open and closed from the navbar button", () => {
+    function PanelState() {
+      const { aiPanelOpen } = useLayout();
+      return <output data-testid="ai-panel-state">{aiPanelOpen ? "open" : "closed"}</output>;
+    }
+    render(
+      <AppLayout>
+        <ObservabilityPageStub>
+          <PanelState />
+        </ObservabilityPageStub>
+      </AppLayout>,
+    );
+    const toggle = () => fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
+    expect(screen.getByTestId("ai-panel-state").textContent).toBe("closed");
+    toggle();
+    expect(screen.getByTestId("ai-panel-state").textContent).toBe("open");
+    toggle();
+    expect(screen.getByTestId("ai-panel-state").textContent).toBe("closed");
+  });
+
   it("hides the AI button while a viewer panel owns the AI slot", () => {
     renderLayout(true);
     expect(screen.queryByRole("button", { name: "AI Assistant" })).toBeNull();
