@@ -42,6 +42,9 @@ class FakeRedis:
                 return 1
             return 0
 
+    def close(self) -> None:
+        pass
+
 
 @pytest.fixture()
 def fake_redis(monkeypatch):
