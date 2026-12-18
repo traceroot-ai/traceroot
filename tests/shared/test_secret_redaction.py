@@ -490,6 +490,26 @@ def test_redact_records_fails_closed_per_field(monkeypatch, caplog):
     assert logged[0].exc_info is None
 
 
+@pytest.mark.parametrize(("depth", "keep_paths"), [(256, True), (257, False)])
+def test_withheld_metadata_bounds_ancestor_paths(depth, keep_paths):
+    ids = [f"{i:016x}" for i in range(depth)]
+    starts = ["1705320000000000000"] * depth
+    metadata = {
+        SPAN_IDS_PATH: ids,
+        SPAN_PATH: ["span"] * (depth + 1),
+        SPAN_STARTS_PATH: starts,
+        TRUNCATED: True,
+        CAPTURE_BUDGET_EXCEEDED: False,
+    }
+    expected = {METADATA_WITHHELD_KEY: REDACTED, TRUNCATED: True, CAPTURE_BUDGET_EXCEEDED: False}
+    if keep_paths:
+        expected.update(
+            {SPAN_IDS_PATH: ids, SPAN_PATH: [REDACTED] * (depth + 1), SPAN_STARTS_PATH: starts}
+        )
+
+    assert json.loads(secret_redaction._withhold("metadata", json.dumps(metadata))) == expected
+
+
 # --- linear time ----------------------------------------------------------------------
 
 

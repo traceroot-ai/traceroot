@@ -61,6 +61,8 @@ logger = logging.getLogger(__name__)
 REDACTED = "[REDACTED]"
 """The marker every redaction writes. Must match ``REDACTED`` in capture-policy.ts."""
 
+_MAX_FALLBACK_ANCESTORS = 256
+
 METADATA_WITHHELD_KEY = "traceroot.ingest_redaction_failed"
 """The key a fail-closed ``metadata`` value holds ``[REDACTED]`` under.
 
@@ -605,8 +607,10 @@ def _withhold(field: str, value: str) -> str:
             {k: parsed[k] for k in CAPTURE_MARKER_ATTRIBUTES if isinstance(parsed.get(k), bool)}
         )
         ids = parsed.get(SPAN_IDS_PATH)
-        if isinstance(ids, list) and all(
-            isinstance(i, str) and re.fullmatch(r"[0-9a-fA-F]{16}", i) for i in ids
+        if (
+            isinstance(ids, list)
+            and len(ids) <= _MAX_FALLBACK_ANCESTORS
+            and all(isinstance(i, str) and re.fullmatch(r"[0-9a-fA-F]{16}", i) for i in ids)
         ):
             kept[SPAN_IDS_PATH] = ids
             # The SDK includes the current span in the names and only ancestors in the IDs.
