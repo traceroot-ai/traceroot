@@ -963,3 +963,73 @@ def test_update_alert_wrong_typed_flags_are_503():
     resp = _patch("/alerts/alr-1", {"project_id": "proj-1", "threshold": 1})
 
     assert resp.status_code == 503
+
+
+_DOT_SEGMENT_WRITE_CASES = [
+    ("PATCH", "/api/v1/public/workspaces/{id}", {"name": "Beta"}, None),
+    ("PATCH", "/api/v1/public/projects/{id}", {"name": "Checkout"}, None),
+    ("PATCH", "/api/v1/public/detectors/{id}", {"project_id": "proj-1", "name": "D"}, None),
+    ("PATCH", "/api/v1/public/dashboards/{id}", {"project_id": "proj-1", "name": "Spend"}, None),
+    ("PATCH", "/api/v1/public/widgets/{id}", {"project_id": "proj-1", "title": "Cost"}, None),
+    ("PATCH", "/api/v1/public/alerts/{id}", {"project_id": "proj-1", "threshold": 1}, None),
+    (
+        "PATCH",
+        "/api/v1/public/alerts/{id}/status",
+        {"project_id": "proj-1", "status": "PAUSED"},
+        None,
+    ),
+    ("PATCH", "/api/v1/public/loops/{id}", {"project_id": "proj-1", "name": "L"}, None),
+    (
+        "PATCH",
+        "/api/v1/public/loops/{id}/status",
+        {"project_id": "proj-1", "status": "paused"},
+        None,
+    ),
+    ("POST", "/api/v1/public/loops/{id}/runs", {"project_id": "proj-1"}, None),
+    (
+        "PATCH",
+        "/api/v1/public/signals/{id}/status",
+        {"project_id": "proj-1", "status": "resolved"},
+        None,
+    ),
+    ("DELETE", "/api/v1/public/workspaces/{id}", None, {"name": "Alpha", "reason": "cleanup"}),
+    ("DELETE", "/api/v1/public/projects/{id}", None, {"reason": "cleanup"}),
+    (
+        "DELETE",
+        "/api/v1/public/detectors/{id}",
+        None,
+        {"project_id": "proj-1", "reason": "cleanup"},
+    ),
+    (
+        "DELETE",
+        "/api/v1/public/dashboards/{id}",
+        None,
+        {"project_id": "proj-1", "reason": "cleanup"},
+    ),
+    ("DELETE", "/api/v1/public/widgets/{id}", None, {"project_id": "proj-1", "reason": "cleanup"}),
+    ("DELETE", "/api/v1/public/alerts/{id}", None, {"project_id": "proj-1", "reason": "cleanup"}),
+    ("DELETE", "/api/v1/public/loops/{id}", None, {"project_id": "proj-1", "reason": "cleanup"}),
+]
+
+
+@respx.mock
+@pytest.mark.parametrize("dot_segment", ["%2e", "%2e%2e"])
+@pytest.mark.parametrize(("method", "path_template", "body", "params"), _DOT_SEGMENT_WRITE_CASES)
+def test_dot_segment_resource_id_is_404_and_never_forwarded(
+    method, path_template, body, params, dot_segment
+):
+    """Dot-segment path ids must return 404 before any internal write request is sent."""
+    _mock_account_auth()
+    write = respx.route(url__startswith=INTERNAL).mock(return_value=Response(200, json={}))
+
+    resp = _client().request(
+        method,
+        path_template.format(id=dot_segment),
+        json=body,
+        params=params,
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Not found"}
+    assert write.call_count == 0
