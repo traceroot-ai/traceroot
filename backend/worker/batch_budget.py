@@ -21,6 +21,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 
+from shared.protobuf_wire import read_varint
+
 # protobuf's default recursion limit: a message nested up to 100 levels below the
 # request decodes, and a deeper one is refused. The walk counts depth the same way,
 # from 0 at the request, so it never refuses a batch protobuf would decode.
@@ -86,22 +88,6 @@ _TABLES = _build_tables(ExportTraceServiceRequest.DESCRIPTOR)
 _ROOT = ExportTraceServiceRequest.DESCRIPTOR.full_name
 
 
-def _varint(buf: bytes, pos: int, end: int) -> tuple[int, int]:
-    result = 0
-    shift = 0
-    while True:
-        if pos >= end:
-            raise DecodeError("Truncated varint")
-        byte = buf[pos]
-        pos += 1
-        result |= (byte & 0x7F) << shift
-        if byte < 0x80:
-            return result, pos
-        shift += 7
-        if shift > 63:
-            raise DecodeError("Varint is too long")
-
-
 def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[str, int]:
     """Count what decoding ``body`` would build, refusing it past either budget.
 
@@ -129,10 +115,10 @@ def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[st
         if depth > MAX_DEPTH:
             raise DecodeError(f"Message nested deeper than {MAX_DEPTH}")
         while pos < end:
-            tag, pos = _varint(body, pos, end)
+            tag, pos = read_varint(body, pos, end)
             wire_type = tag & 7
             if wire_type == 2:
-                length, pos = _varint(body, pos, end)
+                length, pos = read_varint(body, pos, end)
                 stop = pos + length
                 if stop > end:
                     raise DecodeError("Truncated length-delimited field")
@@ -150,7 +136,7 @@ def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[st
                         walk(pos, stop, _TABLES[child], depth + 1)
                 pos = stop
             elif wire_type == 0:
-                _, pos = _varint(body, pos, end)
+                _, pos = read_varint(body, pos, end)
             elif wire_type == 1:
                 pos += 8
             elif wire_type == 5:
