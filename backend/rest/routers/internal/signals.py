@@ -144,9 +144,12 @@ def list_waiting_hits(
         },
     )
     entry_by_finding = {fid: entry for fid, entry in entries.result_rows}
+    # Each trace's start and code version, so signals can reopen by time and by version.
     starts = ch.query(
         """
-        SELECT trace_id, toUnixTimestamp64Milli(argMax(trace_start_time, ch_update_time)) AS start_ms
+        SELECT trace_id,
+               toUnixTimestamp64Milli(argMax(trace_start_time, ch_update_time)) AS start_ms,
+               argMax(git_ref, ch_update_time) AS git_ref
         FROM traces
         WHERE project_id = {project_id:String}
           AND trace_id IN {trace_ids:Array(String)}
@@ -154,7 +157,9 @@ def list_waiting_hits(
         """,
         parameters={"project_id": project_id, "trace_ids": trace_ids},
     )
-    start_by_trace = {tid: start for tid, start in starts.result_rows}
+    start_by_trace = {tid: start for tid, start, _ in starts.result_rows}
+    # An empty ref is no ref: an SDK may send "" when it cannot read the commit.
+    ref_by_trace = {tid: ref or None for tid, _, ref in starts.result_rows}
 
     data = []
     for r in rows:
@@ -170,6 +175,7 @@ def list_waiting_hits(
                 "finding_id": r["finding_id"],
                 "timestamp_ms": int(r["timestamp_ms"]),
                 "trace_start_ms": start_by_trace.get(r["trace_id"]),
+                "git_ref": ref_by_trace.get(r["trace_id"]),
                 "summary": summary if isinstance(summary, str) else "",
                 "data": entry_obj.get("data", {}),
             }

@@ -143,13 +143,17 @@ export default function SignalsPage() {
     />
   );
   // The Tracing list narrowed to one signal's traces, in the same time range.
-  const tracesHref = (signalId: string, traceId?: string) =>
+  // With a git ref, narrowed further to the traces of that code version.
+  const tracesHref = (signalId: string, traceId?: string, gitRef?: string) =>
     buildUrlWithFilters(`/projects/${projectId}/traces`, {
       dateFilter: state.dateFilter,
       customStartDate: state.customStartDate,
       customEndDate: state.customEndDate,
       extraParams: {
-        filters: serializeFiltersParam([{ field: "signal_id", op: "eq", value: signalId }])!,
+        filters: serializeFiltersParam([
+          { field: "signal_id", op: "eq", value: signalId },
+          ...(gitRef ? [{ field: "git_ref", op: "in" as const, value: [gitRef] }] : []),
+        ])!,
         ...(traceId ? { traceId } : {}),
       },
     });
@@ -407,6 +411,7 @@ export default function SignalsPage() {
             range={range}
             rangePicker={rangePicker}
             tracesHref={tracesHref(selectedSignalId)}
+            versionTracesHref={(gitRef) => tracesHref(selectedSignalId, undefined, gitRef)}
             fullscreen={fullscreen}
             onToggleFullscreen={() => setFullscreen((v) => !v)}
           />

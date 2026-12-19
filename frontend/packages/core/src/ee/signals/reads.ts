@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { pickCanonicalRca } from "./canonical-rca.ts";
+import { SYSTEM_ACTOR, SYSTEM_REOPEN_REASON } from "./constants.ts";
 import { USER_DETECTOR_WHERE } from "../../lib/detectors.ts";
 import { tzOffsetMinutes } from "../../lib/timezone.ts";
 import { isFirstLookLoop } from "../../loops/first-look.ts";
@@ -11,6 +12,8 @@ type ReadDb = Pick<
 
 /** Most recent hits and status changes returned with a signal. */
 const DETAIL_LIMIT = 50;
+/** Most git refs returned with a signal, the most recently hit first. */
+const VERSIONS_LIMIT = 20;
 const DAY_MS = 86_400_000;
 /** The window a signal's hits are counted in when the caller names none: the last 7 days. */
 const DEFAULT_RANGE_MS = 7 * DAY_MS;
@@ -359,6 +362,7 @@ export async function recentSignalHits(
       findingId: true,
       seenAt: true,
       traceStartTime: true,
+      gitRef: true,
       score: true,
       criteriaVersion: true,
       assignedAt: true,
@@ -424,7 +428,7 @@ export async function getSignal(
   const canonical = pickCanonicalRca(rcas);
   const window = readWindow(params.from, params.to, params.now);
   const tz = params.tz ?? "UTC";
-  const [hits, events, sourceFields, series, analysed] = await Promise.all([
+  const [hits, events, sourceFields, series, analysed, versions, reopen] = await Promise.all([
     recentSignalHits(db, {
       signalId: signal.id,
       from: window.from,
@@ -441,6 +445,7 @@ export async function getSignal(
         toStatus: true,
         reason: true,
         note: true,
+        gitRef: true,
         createTime: true,
       },
     }),
@@ -453,6 +458,8 @@ export async function getSignal(
           select: { traceId: true },
         })
       : null,
+    signalVersions(db, signal.id),
+    lastReopen(db, signal.id),
   ]);
   return {
     merged: false as const,
@@ -485,7 +492,49 @@ export async function getSignal(
     /** Hits per local bucket of the window, oldest first. */
     hitSeries: series,
     statusEvents: events,
+    /** Hits per git ref over the signal's life, the most recently hit first. */
+    versions,
+    /** The most recent automatic reopen and the code version of the hit behind it. */
+    lastReopen: reopen,
   };
+}
+
+/**
+ * The signal's most recent automatic reopen: when a new hit reopened it, and the
+ * code version (git ref) of that hit, null when its trace reported none. Null when
+ * no hit has ever reopened the signal. Later hits never change it, so it keeps
+ * naming the build that brought the problem back.
+ */
+export async function lastReopen(db: Pick<PrismaClient, "signalStatusEvent">, signalId: string) {
+  const event = await db.signalStatusEvent.findFirst({
+    where: { signalId, actorUserId: SYSTEM_ACTOR, reason: SYSTEM_REOPEN_REASON },
+    orderBy: { createTime: "desc" },
+    select: { gitRef: true, createTime: true },
+  });
+  return event ? { gitRef: event.gitRef, reopenedAt: event.createTime } : null;
+}
+
+/**
+ * A signal's hits per git ref over its whole life, the most recently hit ref first:
+ * where a problem started, and whether the latest deploy still has it. Hits whose
+ * trace had no ref group under `gitRef: null`.
+ */
+export async function signalVersions(db: Pick<PrismaClient, "signalHit">, signalId: string) {
+  const groups = await db.signalHit.groupBy({
+    by: ["gitRef"],
+    where: { signalId },
+    _count: { _all: true },
+    _min: { seenAt: true },
+    _max: { seenAt: true },
+    orderBy: { _max: { seenAt: "desc" } },
+    take: VERSIONS_LIMIT,
+  });
+  return groups.map((g) => ({
+    gitRef: g.gitRef,
+    hits: g._count._all,
+    firstSeenAt: g._min.seenAt,
+    lastSeenAt: g._max.seenAt,
+  }));
 }
 
 /**
