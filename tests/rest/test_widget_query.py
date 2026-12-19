@@ -257,6 +257,33 @@ def test_non_numeric_filter_value_raises():
     assert e.value.step == "filters"
 
 
+@pytest.mark.parametrize(
+    "value", ["nan", "NaN", "inf", "-inf", "Infinity", "-Infinity", "1e309", "-1e309"]
+)
+def test_non_finite_numeric_string_filter_value_raises(value):
+    """Non-finite float strings on a numeric field must raise step='filters'."""
+    filters = [{"field": "cost", "op": ">", "value": value}]
+    with pytest.raises(WidgetSpecError) as e:
+        compile_(make_spec(filters=filters, breakdown=None))
+    assert e.value.step == "filters"
+
+
+def test_finite_numeric_and_non_finite_named_string_filters_compile():
+    """Finite numeric strings bind as floats; string/keyed fields still accept literal 'nan'/'inf'."""
+    filters = [
+        {"field": "cost", "op": ">", "value": "1.5"},
+        {"field": "duration_ms", "op": ">=", "value": 250},
+        {"field": "model_name", "op": "=", "value": "nan"},
+        {"field": "metadata", "key": "tier", "op": "=", "value": "inf"},
+    ]
+    _, params = compile_(make_spec(filters=filters, breakdown=None))
+    assert params["f0"] == 1.5
+    assert params["f1"] == 250.0
+    assert params["f2"] == "nan"
+    assert params["f3k"] == "tier"
+    assert params["f3"] == "inf"
+
+
 def outer_limit(sql: str) -> int:
     """The outermost LIMIT (the row cap), not the LIMIT 1 BY inside the base SQL."""
     matches = re.findall(r"LIMIT (\d+)(?! BY)", sql)

@@ -471,3 +471,23 @@ def test_a_chunk_s_queries_overlap_rather_than_queue(monkeypatch):
     results = evaluate([make_alert(alert_id=f"a{i}") for i in range(3)])
     assert [r.error for r in results] == [None, None, None]
     assert [r.value for r in results] == [1.0, 1.0, 1.0]
+
+
+def test_non_finite_numeric_string_filter_marks_spec_error_without_blocking_siblings(fake_ch):
+    """A non-finite string filter marks that alert as spec error while sibling alerts keep order."""
+    ch = fake_ch((1.0, 2), (3.0, 4))
+    results = evaluate(
+        [
+            make_alert(alert_id="a0", filters=[{"field": "cost", "op": ">", "value": "0.5"}]),
+            make_alert(alert_id="a1", filters=[{"field": "cost", "op": ">", "value": "nan"}]),
+            make_alert(
+                alert_id="a2", filters=[{"field": "duration_ms", "op": "<=", "value": "250"}]
+            ),
+        ]
+    )
+    assert [r.alert_id for r in results] == ["a0", "a1", "a2"]
+    assert results[0].error is None and results[0].value == 1.0
+    assert results[1].error_kind == "spec" and results[1].value is None
+    assert "finite" in results[1].error
+    assert results[2].error is None and results[2].value == 3.0
+    assert len(ch.calls) == 2
