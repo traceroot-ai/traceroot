@@ -24,6 +24,19 @@ logger = logging.getLogger(__name__)
 PLACEHOLDER_TRACE_VERSION = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+def _parse_utc_datetime(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp as a UTC-aware datetime.
+
+    ClickHouse ``DateTime64`` inserts (including ``PLACEHOLDER_TRACE_VERSION`` and
+    ``ClickHouseClient``'s insert-time fallback) use UTC-aware datetimes so
+    ``clickhouse-connect`` never interprets naive values in client-local time.
+    """
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 def _json_serializer(obj: object) -> str:
     """JSON serializer for datetime objects in span dicts."""
     if isinstance(obj, datetime):
@@ -437,7 +450,7 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
 
         root_bearing_trace_ids = {s["trace_id"] for s in spans if s.get("parent_span_id") is None}
         # None falls back to the insert time; #2863 removes this by storing it on the object.
-        version = datetime.fromisoformat(received_at) if received_at else None
+        version = _parse_utc_datetime(received_at) if received_at else None
 
         # 3. Insert into ClickHouse
         if traces or spans:
