@@ -10,7 +10,6 @@ const prismaMock = vi.hoisted(() => ({
   evaluationResult: { findFirst: vi.fn() },
   evaluationRun: { findFirst: vi.fn() },
   dataset: { findFirst: vi.fn() },
-  testCase: { findFirst: vi.fn() },
 }));
 const publishMock = vi.hoisted(() => vi.fn(async (_opts: unknown) => ({}) as unknown));
 
@@ -38,9 +37,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   publishMock.mockResolvedValue({});
   prismaMock.evaluationRun.findFirst.mockResolvedValue({ datasetId: "ds1" });
-  // Default: no live originating case (so save_new_case never hits the circular guard).
-  prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: null });
-  prismaMock.testCase.findFirst.mockResolvedValue(null);
+  prismaMock.dataset.findFirst.mockResolvedValue({ key: "support" });
 });
 
 describe("saveResultToDataset — values are JSON-encoded on write", () => {
@@ -96,8 +93,6 @@ describe("saveResultToDataset — values are JSON-encoded on write", () => {
       input: "x",
       candidateOutput: null,
     });
-    prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: "dv1" });
-    prismaMock.testCase.findFirst.mockResolvedValue({ testCaseId: "tc_src" }); // live case
 
     await saveResultToDataset({
       projectId: "p1",
