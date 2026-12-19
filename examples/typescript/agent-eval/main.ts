@@ -205,6 +205,7 @@ async function main() {
     if (url) {
       console.log(`\nView the run: ${url}`);
     }
+    if (result.errored > 0) process.exitCode = 1;
   } finally {
     await TraceRoot.shutdown();
   }
