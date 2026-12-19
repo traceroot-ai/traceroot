@@ -99,16 +99,25 @@ export function useTracesExist(
 
 /**
  * Hook for fetching a single trace with its spans
+ *
+ * `source` is part of the key so it stays identical to the key the live
+ * stream writes spans into — a key without it would silently stop SSE span
+ * merging for detector and agent traces.
  */
-export function useTrace(projectId: string, traceId: string, enabled: boolean = true) {
+export function useTrace(
+  projectId: string,
+  traceId: string,
+  enabled: boolean = true,
+  source?: TraceSource,
+) {
   const { data: authSession, isPending } = useAuthSession();
   const sessionReady = !isPending && !!authSession?.user;
   const user: TraceApiUser | undefined = authSession?.user
     ? { id: authSession.user.id, email: authSession.user.email }
     : undefined;
   return useQuery({
-    queryKey: traceQueryKey(projectId, traceId),
-    queryFn: () => getTrace(projectId, traceId, "", user),
+    queryKey: traceQueryKey(projectId, traceId, source),
+    queryFn: () => getTrace(projectId, traceId, "", user, source),
     enabled: sessionReady && enabled,
   });
 }
