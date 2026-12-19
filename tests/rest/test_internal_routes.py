@@ -6,12 +6,13 @@ passes every test except the ones that hit that exact endpoint — and not every
 endpoint has one. Pin the whole table here instead.
 """
 
-from fastapi.routing import APIRoute
+from fastapi.routing import RouteContext
 from fastapi.testclient import TestClient
 
 from rest.main import app
 from rest.routers.internal.auth import verify_internal_secret
 from shared.config import settings
+from tests.rest.routes import api_routes
 
 INTERNAL_PREFIX = "/api/v1/internal/"
 
@@ -76,8 +77,8 @@ EXPECTED_ROUTES = {
 }
 
 
-def _internal_routes() -> list[APIRoute]:
-    return [r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith(INTERNAL_PREFIX)]
+def _internal_routes() -> list[RouteContext]:
+    return list(api_routes(app, INTERNAL_PREFIX))
 
 
 def test_internal_route_table_is_exactly_the_expected_set():

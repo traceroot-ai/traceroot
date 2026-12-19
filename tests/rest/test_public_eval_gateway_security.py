@@ -34,6 +34,7 @@ from rest.routers.public.deps import (
     authenticate_and_stamp_public_caller,
     authenticate_api_key,
 )
+from tests.rest.routes import api_routes
 
 UI = "http://localhost:3000"
 AUTH_HEADER = {"Authorization": "Bearer tr_sometoken"}
@@ -200,7 +201,7 @@ class TestForwardedHeaderAllowlist:
 def _eval_routes():
     return [
         r
-        for r in app.routes
+        for r in api_routes(app)
         if getattr(r, "endpoint", None) is not None
         and getattr(r.endpoint, "__module__", "") == eval_gateway.__name__
     ]

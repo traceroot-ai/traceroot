@@ -8,7 +8,6 @@ import jwt
 import pytest
 import respx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx import Response
 from jwt.algorithms import OKPAlgorithm
@@ -24,6 +23,7 @@ from rest.rate_limit import (
 )
 from rest.routers.public import deps
 from rest.routers.public.jwks_cache import JwksCache
+from tests.rest.routes import api_routes
 
 BASE_URL = "http://localhost:3000"
 JWKS_URL = f"{BASE_URL}/api/auth/jwks"
@@ -359,9 +359,8 @@ def test_the_revoke_route_is_wired_like_the_mint():
     """Hidden, on the write bucket, and behind shared account authentication."""
     routes = [
         r
-        for r in app.routes
-        if isinstance(r, APIRoute)
-        and r.path == "/api/v1/public/projects/{project_id}/api-keys/{key_id}"
+        for r in api_routes(app)
+        if r.path == "/api/v1/public/projects/{project_id}/api-keys/{key_id}"
     ]
     assert len(routes) == 1
     (route,) = routes
