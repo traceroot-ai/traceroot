@@ -101,13 +101,18 @@ def test_integrations_overview_parity() -> None:
     # Overview pages with no in-app picker card:
     no_picker_card_docs = {
         "agentid",
+        "azure-openai",
+        "bedrock",
+        "deepseek",
         "docker",
         "daytona",
+        "groq",
         "smol-machines",
         "boxlite",
         "claude-code",
         "codex",
         "harbor",
+        "pi-agent-core",
         "pi-cli",
         "exa",
         "notte",
@@ -139,8 +144,8 @@ def test_integrations_overview_parity() -> None:
     }
     py_mapped = {py_slug_aliases.get(s, s) for s in py_integrations}
 
-    # Bidirectional: Python enum entries missing from docs (groq and bedrock use provider configs without dedicated cards yet)
-    missing_py_in_docs = (py_mapped - docs_integrations) - {"bedrock", "groq"}
+    # Bidirectional: Python enum entries missing from docs
+    missing_py_in_docs = py_mapped - docs_integrations
     assert not missing_py_in_docs, (
         f"Python Integration enum entries missing from docs/integrations/overview.mdx: {sorted(missing_py_in_docs)}"
     )
@@ -170,7 +175,7 @@ def test_integrations_overview_parity() -> None:
             py_slug_aliases.get(i.replace("_", "-"), i.replace("_", "-")) for i in sdk_integrations
         }
         all_sdk_slugs |= sdk_slugs
-        missing_sdk = (sdk_slugs - docs_integrations) - {"bedrock", "groq"}
+        missing_sdk = sdk_slugs - docs_integrations
         assert not missing_sdk, (
             f"SDK README ({lang}) integrations missing from docs/integrations/overview.mdx: {sorted(missing_sdk)}"
         )
