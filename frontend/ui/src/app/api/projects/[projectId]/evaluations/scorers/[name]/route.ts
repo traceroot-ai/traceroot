@@ -73,16 +73,11 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   const runIds = new Set<string>();
   const evaluationIds = new Set<string>();
   let lastUsed: string | null = null;
-  let scoreCount = 0;
-  let errorCount = 0;
   for (const r of raw) {
     if (r.runId) runIds.add(r.runId);
     if (r.evaluationId) evaluationIds.add(r.evaluationId);
     const at = r.createTime.toISOString();
     if (!lastUsed || at > lastUsed) lastUsed = at;
-    // Rows that actually produced a value — matches ScorerRow.scoreCount's semantics.
-    if (!r.error) scoreCount += 1;
-    else errorCount += 1;
   }
 
   return successResponse({
@@ -91,8 +86,8 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
     usage: {
       runCount: runIds.size,
       evaluationCount: evaluationIds.size,
-      scoreCount,
-      errorCount,
+      scoreCount: versions.reduce((sum, v) => sum + v.scoreCount, 0),
+      errorCount: versions.reduce((sum, v) => sum + v.errorCount, 0),
       lastUsed,
     },
     source: "SDK" as const,
