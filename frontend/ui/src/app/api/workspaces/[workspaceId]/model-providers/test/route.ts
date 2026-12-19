@@ -28,6 +28,7 @@ const ADAPTER_VALUES = [
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
   LLMAdapter.TYPESAFE,
+  LLMAdapter.MISTRAL,
 ] as const;
 
 const testSchema = z.object({
@@ -59,7 +60,11 @@ function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
     }
     url.searchParams.set("api-version", "v1");
   }
-  url.pathname = path + (adapter === "anthropic" ? "/v1/messages" : "/models");
+  const CHECK_PATH: Partial<Record<LLMAdapter, string>> = {
+    anthropic: "/v1/messages",
+    mistral: "/v1/models",
+  };
+  url.pathname = path + (CHECK_PATH[adapter] ?? "/models");
   return url.href;
 }
 
