@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   rememberExecutors,
+  rememberCleanup,
   rememberLoopConsumer,
   closePreviousListener,
   registerSignalHandlers,
@@ -46,6 +47,65 @@ afterEach(() => {
 });
 
 describe("closePreviousListener", () => {
+  it("shares concurrent reload cleanup without closing the next listener", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const cleanup = vi.fn(() => {
+      entered();
+      return pending;
+    });
+    const oldListener = fakeListener();
+    const newListener = fakeListener();
+    rememberCleanup(cleanup);
+    rememberListener(oldListener);
+    const first = closePreviousListener();
+    await started;
+    const second = closePreviousListener();
+    expect(oldListener.closed()).toBe(0);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    rememberListener(newListener);
+    finish();
+    await Promise.all([first, second]);
+    expect(oldListener.closed()).toBe(1);
+    expect(newListener.closed()).toBe(0);
+    await closePreviousListener();
+    expect(newListener.closed()).toBe(1);
+  });
+
+  it("drains the previous generation's private workers once before closing its listener", async () => {
+    const events: string[] = [];
+    rememberCleanup(async () => {
+      events.push("private workers");
+      events.push("sessions");
+    });
+    rememberListener({
+      close(callback) {
+        events.push("listener");
+        callback?.();
+      },
+    });
+    await closePreviousListener();
+    await closePreviousListener();
+    expect(events).toEqual(["private workers", "sessions", "listener"]);
+  });
+
+  it("continues draining sessions after stopping the consumer rejects", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const destroy = vi.fn(async () => {});
+    rememberLoopConsumer(async () => {
+      throw new Error("consumer failed");
+    });
+    rememberExecutors({ destroyAll: destroy });
+    await closePreviousListener();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
   it("stops the previous Loop consumer once", async () => {
     const stop = vi.fn().mockResolvedValue(undefined);
     rememberLoopConsumer(stop);
