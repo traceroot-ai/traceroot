@@ -161,6 +161,17 @@ describe("Loop detail", () => {
     expect(screen.getByRole("button", { name: /Delete/ })).toBeTruthy();
   });
 
+  it("styles Run now with the dark primary ink and an offset focus ring", () => {
+    render(<LoopDetailPage />);
+    const button = screen.getByRole("button", { name: "Run now" });
+    // Dark ink on the teal fill, for the 4.5:1 label contrast.
+    expect(button.className).toContain("text-primary-ink");
+    // A ring held off the button by a background gap, for the 3:1 focus indicator.
+    expect(button.className).toContain("focus-visible:ring-2");
+    expect(button.className).toContain("focus-visible:ring-offset-2");
+    expect(button.className).toContain("focus-visible:ring-offset-background");
+  });
+
   it("goes back to the list it came from", () => {
     render(<LoopDetailPage />);
     expect(screen.getByRole("link", { name: /Loops/ }).getAttribute("href")).toBe(
