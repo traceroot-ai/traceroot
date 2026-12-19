@@ -60,12 +60,15 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
+import { createCleanup } from "./cleanup.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
   rememberListener,
   rememberLoopConsumer,
+  rememberCleanup,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -318,6 +321,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -439,6 +444,22 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 // Graceful shutdown
 let isShuttingDown = false;
 let stopLoopConsumer: () => Promise<void> = async () => undefined;
+const cleanupSandboxes = createCleanup({
+  consumer: () => stopLoopConsumer(),
+  clones: closeCloneWorkers,
+  sessions: () => sessionExecutors.destroyAll(),
+});
+// Let in-flight turns settle so their usage rows are written before
+// cleanupSandboxes destroys the sandboxes they run in. The Loop consumer stops
+// first so it claims no new turn mid-drain; cleanupSandboxes stopping it again
+// is a no-op. Each step is bounded, so the whole shutdown fits inside prod's
+// 60s stop_grace_period.
+const drainRuns = createCleanup({
+  runs: async () => {
+    await stopLoopConsumer();
+    if (!(await drainActiveRuns(abortSessionRun))) throw new Error("runs did not settle");
+  },
+});
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
@@ -446,18 +467,15 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   setAcceptingRuns(false);
   try {
-    await stopLoopConsumer();
-    // Let in-flight turns settle so their usage rows are written before exit.
-    // RUN_SETTLE_TIMEOUT_MS (10s) fits inside prod's 60s stop_grace_period
-    // with room left for destroyAll below.
-    if (!(await drainActiveRuns(abortSessionRun))) {
-      console.warn("[Agent] Some runs did not settle before shutdown; their usage may be lost");
+    try {
+      // A drain that fails or times out must not skip the sandbox cleanup.
+      await drainRuns().catch(() => {
+        console.warn("[Agent] Some runs did not settle before shutdown; their usage may be lost");
+      });
+      await cleanupSandboxes();
+    } finally {
+      await createCleanup({ database: () => prisma.$disconnect() })();
     }
-    // Destroy all active executors (sandbox containers) concurrently — N
-    // sequential `docker rm -f` calls can outlast compose's stop grace period,
-    // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
-    await prisma.$disconnect();
     console.log("[Agent] Cleanup complete");
     process.exit(0);
   } catch (error) {
@@ -480,6 +498,7 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(cleanupSandboxes);
 
   // Verify DB connection
   try {
