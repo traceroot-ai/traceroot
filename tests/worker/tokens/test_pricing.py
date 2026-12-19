@@ -2960,3 +2960,68 @@ class TestLongContextTiers:
             assert _priced(
                 "claude-haiku-4-5", input_uncached=200_000, output=1_000
             ) == pytest.approx(200_000 * card["input"] + 1_000 * card["output"])
+
+
+class _FakeCursor:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql):
+        pass
+
+    def fetchall(self):
+        return [("gpt-4o", "(?i)^(gpt-4o)$", None, None, "input", 0.0000025)]
+
+
+class _FakeConn:
+    def cursor(self):
+        return _FakeCursor()
+
+    def close(self):
+        pass
+
+
+class TestLoadCacheFailureBackoff:
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self, monkeypatch):
+        import worker.tokens.pricing as pricing
+
+        monkeypatch.setattr(pricing, "_cache", None)
+        monkeypatch.setattr(pricing, "_last_load_failure", None, raising=False)
+        self.clock = [1000.0]
+        monkeypatch.setattr(pricing.time, "monotonic", lambda: self.clock[0])
+        return pricing
+
+    def test_failed_load_is_not_retried_inside_the_backoff_window(self):
+        def boom(*args, **kwargs):
+            raise OSError("connection refused")
+
+        with patch("worker.tokens.pricing.psycopg2.connect", side_effect=boom) as connect:
+            for _ in range(100):
+                assert get_model_price("gpt-4o") is None
+
+        assert connect.call_count == 1
+
+    def test_failed_load_is_retried_after_the_backoff_window(self):
+        import worker.tokens.pricing as pricing
+
+        with patch(
+            "worker.tokens.pricing.psycopg2.connect",
+            side_effect=[OSError("connection refused"), _FakeConn()],
+        ) as connect:
+            assert get_model_price("gpt-4o") is None
+            self.clock[0] += pricing._LOAD_FAILURE_BACKOFF_SECONDS + 1
+            assert get_model_price("gpt-4o") == {"input": 0.0000025}
+
+        assert connect.call_count == 2
+
+    def test_successful_load_is_cached_for_the_process_lifetime(self):
+        with patch("worker.tokens.pricing.psycopg2.connect", return_value=_FakeConn()) as connect:
+            for _ in range(3):
+                assert get_model_price("gpt-4o") == {"input": 0.0000025}
+                self.clock[0] += 3600
+
+        assert connect.call_count == 1
