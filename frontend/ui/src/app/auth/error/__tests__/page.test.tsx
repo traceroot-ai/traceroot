@@ -6,6 +6,7 @@ let searchParams = new URLSearchParams();
 vi.mock("next/navigation", () => ({ useSearchParams: () => searchParams }));
 
 import AuthErrorPage from "../page";
+import { DISPOSABLE, RESERVED } from "@/lib/signup/email-policy";
 
 afterEach(() => {
   cleanup();
@@ -17,6 +18,15 @@ describe("AuthErrorPage", () => {
     searchParams = new URLSearchParams({ error: "account_not_linked" });
     render(<AuthErrorPage />);
     expect(screen.getByText(/this sign-in was not linked to it/)).toBeTruthy();
+  });
+
+  it.each([
+    [RESERVED.code, RESERVED.message],
+    [DISPOSABLE.code, DISPOSABLE.message],
+  ])("shows the email policy message for %s", (code, message) => {
+    searchParams = new URLSearchParams({ error: code });
+    render(<AuthErrorPage />);
+    expect(screen.getByText(message)).toBeTruthy();
   });
 
   it("falls back to a generic message for an unknown code, without echoing it", () => {

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DISPOSABLE, RESERVED } from "@/lib/signup/email-policy";
 
 const errorMessages: Record<string, string> = {
   Configuration: "There is a problem with the server configuration.",
@@ -33,6 +34,8 @@ const errorMessages: Record<string, string> = {
   email_not_verified:
     "That provider has not verified your email address. Verify it there, then sign in again.",
   unable_to_link_account: "The provider account could not be connected. Please try again.",
+  [RESERVED.code]: RESERVED.message,
+  [DISPOSABLE.code]: DISPOSABLE.message,
   Default: "An error occurred during authentication.",
 };
 

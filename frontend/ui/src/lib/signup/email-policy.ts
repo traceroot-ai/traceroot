@@ -75,11 +75,11 @@ const DISPOSABLE_DOMAINS = new Set([
   "yopmail.net",
 ]);
 
-const RESERVED = {
+export const RESERVED = {
   code: "EMAIL_DOMAIN_RESERVED",
   message: "This email domain can't receive mail. Please use a real email address.",
 };
-const DISPOSABLE = {
+export const DISPOSABLE = {
   code: "EMAIL_DOMAIN_DISPOSABLE",
   message: "Disposable email addresses aren't supported. Please use a permanent address.",
 };
