@@ -37,7 +37,7 @@ dev-autoreload: install-hooks
 ## Windows contributors: full dev env without tmux requirement.
 dev-lite: install-hooks
 	@uv run python tmux_tools/launcher.py --env-only
-	@test -d frontend/node_modules || pnpm --dir frontend install
+	@test -d frontend/node_modules || (cd frontend && pnpm install)
 	@sh scripts/with-key-lock.sh sh -c '$(PROD_COMPOSE) run --rm preflight && echo "Starting traceroot at http://localhost:3000 - Ctrl+C to stop" && APP_VERSION=$(APP_VERSION) $(PROD_COMPOSE) up --build'
 
 ## Nuclear reset: kill tmux, destroy all containers/volumes/deps. Run `make dev` to start again.
