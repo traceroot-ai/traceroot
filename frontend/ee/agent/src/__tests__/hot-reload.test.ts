@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   rememberExecutors,
+  rememberCleanup,
   closePreviousListener,
   registerSignalHandlers,
   rememberListener,
@@ -109,6 +110,33 @@ describe("rememberExecutors", () => {
     // A second reload finds nothing to destroy.
     await closePreviousListener();
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes each generation's client after its executors and only once", async () => {
+    const events: string[] = [];
+    for (const generation of [1, 2, 3]) {
+      rememberCleanup(async () => {
+        events.push(`drain-${generation}`);
+        events.push(`close-${generation}`);
+      });
+      await closePreviousListener();
+      await closePreviousListener();
+    }
+    expect(events).toEqual(["drain-1", "close-1", "drain-2", "close-2", "drain-3", "close-3"]);
+  });
+
+  it("closes the old client even when executor destruction rejects", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const close = vi.fn(async () => {});
+    rememberCleanup(async () => {
+      try {
+        throw new Error("teardown");
+      } finally {
+        await close();
+      }
+    });
+    await closePreviousListener();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("logs a teardown that fails instead of aborting the reload", async () => {

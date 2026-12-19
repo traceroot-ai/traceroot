@@ -52,7 +52,7 @@ describe("sandbox read output", () => {
     expect(output).toMatch(/Showing lines 1-\d+ of 3001/);
     expect(Buffer.byteLength(output)).toBeLessThan(DEFAULT_MAX_BYTES + 300);
     expect(Buffer.byteLength(run(execute.mock.calls[1][0]).stdout)).toBeLessThanOrEqual(
-      DEFAULT_MAX_BYTES + 1,
+      DEFAULT_MAX_BYTES + 4,
     );
   });
 
@@ -74,6 +74,26 @@ describe("sandbox read output", () => {
     expect(output).toMatch(/^界/);
     expect(output).not.toContain("\uFFFD");
     expect(output).toContain("Use offset=");
+  });
+
+  it.each(
+    ["é", "界", "😀"].flatMap((character) => [undefined, 1].map((limit) => ({ character, limit }))),
+  )("detects overflow with toolbox UTF-8 EOF decoding: %j", async ({ character, limit }) => {
+    writeFileSync(file, "a".repeat(DEFAULT_MAX_BYTES - 1) + character + "remaining");
+    execute.mockImplementation(async (command: string) => {
+      const result = spawnSync("/bin/bash", ["-c", command], {
+        env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+        timeout: 5_000,
+      });
+      if (result.error) throw result.error;
+      // Toolbox text logs omit an incomplete trailing UTF-8 character.
+      return {
+        stdout: new TextDecoder().decode(result.stdout, { stream: true }),
+        stderr: result.stderr.toString(),
+        code: result.status ?? 1,
+      };
+    });
+    expect(await read(limit === undefined ? {} : { limit })).toMatch(/^\[Line 1 exceeds/);
   });
 
   it("treats shell punctuation in filenames literally", async () => {

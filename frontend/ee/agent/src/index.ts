@@ -56,6 +56,7 @@ import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
@@ -451,6 +452,13 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(async () => {
+    try {
+      await sessionExecutors.destroyAll();
+    } finally {
+      await closeDaytonaV2Client();
+    }
+  });
 
   // Verify DB connection
   try {

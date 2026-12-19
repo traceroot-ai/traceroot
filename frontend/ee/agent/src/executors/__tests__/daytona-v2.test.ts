@@ -815,6 +815,51 @@ fi
       expect(executor.isReady()).toBe(false);
     });
 
+    it("deletes a stopped sandbox once before replacing it", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.fs.writeText.mockRejectedValueOnce(
+        new SandboxNotRunningError("stopped", { code: "SANDBOX_NOT_RUNNING", statusCode: 409 }),
+      );
+      await expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+      expect(mockV2.delete).toHaveBeenCalledWith(mockSandbox, { timeoutSeconds: 5 });
+      const replacement = { ...mockSandbox, id: "replacement" };
+      mockV2.create.mockResolvedValueOnce(replacement);
+      await executor.init();
+      expect(mockV2.create).toHaveBeenCalledTimes(2);
+      await executor.destroy();
+      expect(mockV2.delete).toHaveBeenCalledTimes(2);
+      expect(mockV2.delete).toHaveBeenLastCalledWith(replacement, { timeoutSeconds: 5 });
+    });
+
+    it("bounds stopped-sandbox deletion and deduplicates concurrent destroy", async () => {
+      vi.useFakeTimers();
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockV2.delete.mockReturnValueOnce(new Promise(() => {}));
+      mockSandbox.fs.writeText.mockRejectedValueOnce(
+        new SandboxNotRunningError("stopped", { code: "SANDBOX_NOT_RUNNING", statusCode: 409 }),
+      );
+      const rejected = expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
+      await vi.advanceTimersByTimeAsync(1);
+      await executor.destroy();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await rejected;
+      expect(mockV2.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not request deletion for a confirmed missing sandbox", async () => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      mockSandbox.fs.writeText.mockRejectedValueOnce(
+        new NotFoundError("missing", { code: "NOT_FOUND", statusCode: 404 }),
+      );
+      await expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
+      await executor.destroy();
+      expect(mockV2.delete).not.toHaveBeenCalled();
+    });
+
     it("leaves a missing file as an ordinary error", async () => {
       const executor = new DaytonaV2Executor();
       await executor.init();

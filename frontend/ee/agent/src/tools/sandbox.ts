@@ -167,13 +167,15 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       }
 
       // Bound output at the sandbox, before provider retention can drop its head.
-      // One extra line/byte lets the normal formatter detect truncation.
+      // One extra line detects line truncation. Four bytes of lookahead ensure
+      // > maxBytes survive even when text logs omit an incomplete final UTF-8
+      // character (at most three bytes of a four-byte character).
       const endLine = Math.min(
         totalFileLines,
         startLine + Math.min(limit ?? DEFAULT_MAX_LINES, DEFAULT_MAX_LINES),
       );
       const script =
-        `head -n ${endLine} < ${shellEscape(path)} | tail -n +${startLine} | head -c ${DEFAULT_MAX_BYTES + 1}\n` +
+        `head -n ${endLine} < ${shellEscape(path)} | tail -n +${startLine} | head -c ${DEFAULT_MAX_BYTES + 4}\n` +
         // head may close its pipe intentionally; retain genuine read failures.
         `statuses=("\${PIPESTATUS[@]}")\n` +
         `for status in "\${statuses[@]}"; do\n` +

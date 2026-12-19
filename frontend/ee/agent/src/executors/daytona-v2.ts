@@ -217,8 +217,15 @@ export class DaytonaV2Executor implements Executor {
       return await fn(sandbox);
     } catch (error) {
       if (!sandboxIsGone(error) || this.sandbox !== sandbox) throw error;
-      this.sandbox = null;
-      this.ready = false;
+      // A stopped sandbox still exists. Retire it through the bounded,
+      // deduplicated deletion path before allowing a replacement to be used.
+      // A confirmed NOT_FOUND needs no deletion request.
+      if (error instanceof NotFoundError && error.code === "NOT_FOUND") {
+        this.sandbox = null;
+        this.ready = false;
+      } else {
+        await this.discardSandbox(sandbox);
+      }
       console.log(
         `[DaytonaV2Executor] Sandbox ${sandbox.id} is gone; the next call creates a new one`,
       );

@@ -29,6 +29,7 @@ interface HotState {
   listener?: ReloadableListener;
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
+  cleanup?: () => Promise<void>;
 }
 
 const SLOT = "__traceRootAgentHotState";
@@ -51,6 +52,11 @@ export function rememberExecutors(executors: ExecutorPool): void {
   hotState().executors = executors;
 }
 
+/** Retain this module generation's full cleanup, including shared clients. */
+export function rememberCleanup(cleanup: () => Promise<void>): void {
+  hotState().cleanup = cleanup;
+}
+
 /**
  * Tear down what the previous execution left running: its sandbox executors,
  * then the listener holding the port, if any.
@@ -61,12 +67,16 @@ export function rememberExecutors(executors: ExecutorPool): void {
  */
 export async function closePreviousListener(): Promise<void> {
   const executors = hotState().executors;
+  const cleanup = hotState().cleanup;
   hotState().executors = undefined;
+  hotState().cleanup = undefined;
   // destroyAll also stops the previous registry's idle sweep, whose timer would
   // otherwise keep firing against a module instance nothing uses any more.
-  await executors?.destroyAll().catch((error: unknown) => {
-    console.error("[Agent] Failed to destroy the previous execution's executors:", error);
-  });
+  await Promise.resolve()
+    .then(() => (cleanup ? cleanup() : executors?.destroyAll()))
+    .catch((error: unknown) => {
+      console.error("[Agent] Failed to destroy the previous execution's executors:", error);
+    });
 
   const previous = hotState().listener;
   if (!previous) return;
