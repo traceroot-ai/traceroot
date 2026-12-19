@@ -28,10 +28,12 @@ export function formatSessionAgent(userAgent: string | null | undefined): string
 function detectBrowser(userAgent: string): string | null {
   // Order matters: Edge and Opera user-agents also contain "Chrome"/"Safari"
   // tokens for backward-compat with sites that sniff on those alone.
-  if (/Edg\//.test(userAgent)) return "Edge";
+  // On iOS every browser is WebKit and carries a Safari token; Chrome, Firefox
+  // and Edge name themselves with CriOS/FxiOS/EdgiOS (and EdgA on Android).
+  if (/Edg(?:e|A|iOS)?\//.test(userAgent)) return "Edge";
   if (/OPR\//.test(userAgent) || /Opera/.test(userAgent)) return "Opera";
-  if (/Chrome\//.test(userAgent)) return "Chrome";
-  if (/Firefox\//.test(userAgent)) return "Firefox";
+  if (/(?:Chrome|CriOS)\//.test(userAgent)) return "Chrome";
+  if (/(?:Firefox|FxiOS)\//.test(userAgent)) return "Firefox";
   if (/Safari\//.test(userAgent)) return "Safari";
   return null;
 }
