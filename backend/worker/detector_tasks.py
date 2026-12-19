@@ -552,6 +552,7 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
     if not traces_with_root:
         return
 
+    redis_client = None
     try:
         root_traces = list(traces_with_root)
         redis_client = _get_redis()
@@ -597,3 +598,10 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
             f"Failed to enqueue detector runs for project {project_id}: {e}",
             exc_info=True,
         )
+    finally:
+        close_fn = getattr(redis_client, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                logger.debug("Failed to close detector Redis client", exc_info=True)
