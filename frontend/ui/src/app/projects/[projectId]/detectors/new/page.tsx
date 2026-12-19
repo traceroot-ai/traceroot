@@ -25,6 +25,7 @@ import {
   validateTriggerConditions,
 } from "@/features/detectors/trigger-fields";
 import { SignalsCard } from "@/features/detectors/components/signals-card";
+import { DetectorModelHint } from "@/features/detectors/components/detector-model-hint";
 import { useProject } from "@/features/projects/hooks";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { ApiError } from "@/lib/api/client";
@@ -194,9 +195,11 @@ export default function NewDetectorPage() {
                   allowDecisionModels
                   field
                 />
-                <p className="mt-1 text-[12px] text-muted-foreground">
-                  Used to evaluate each trace for this detector.
-                </p>
+                <DetectorModelHint
+                  selection={modelSelection}
+                  template={selectedTemplate}
+                  prompt={prompt}
+                />
               </div>
             </div>
 

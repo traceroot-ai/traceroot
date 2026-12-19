@@ -53,3 +53,7 @@ Custom URLs must resolve only to public addresses by default. For a private mode
 <Frame caption="Model Providers: Add Provider and configured providers with masked keys">
   <img src="/images/model_providers_v1.png" alt="Settings page with Model Providers selected, showing Add Provider and Configured Providers with keys masked" />
 </Frame>
+
+## Detector judge robustness
+
+When selecting a BYOK model to evaluate [detectors](/detectors/introduction), keep in mind that prompt-injection resistance and judgment consistency vary significantly by model. Trace spans contain untrusted application text, and smaller or weaker chat models can be misled by text inside a span that frames a real defect as a test fixture, dry-run, or known false positive. For safety-critical or policy detectors, test your BYOK judge on adversarial trace payloads or use a stronger frontier or decision model.
