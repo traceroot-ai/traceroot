@@ -22,6 +22,7 @@ import {
   type ModelSelection,
 } from "@/features/ai-assistant/components/model-selector";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 
 interface DetectorPanelProps {
@@ -185,45 +186,79 @@ export function DetectorPanel({
           <span className="truncate text-[13px] text-muted-foreground">
             {detector?.name ?? detectorId}
           </span>
-          <button
-            type="button"
-            onClick={copyId}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground/60 transition-colors hover:bg-muted hover:text-muted-foreground"
-            title="Copy detector ID"
-          >
-            {detectorId}
-            {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-          </button>
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={copyId}
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground/60 transition-colors hover:bg-muted hover:text-muted-foreground"
+                  aria-label="Copy detector ID"
+                >
+                  {detectorId}
+                  {copied ? (
+                    <Check className="h-3 w-3 text-success" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Copy detector ID</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </div>
-        <div className="flex items-center gap-1">
-          {onNavigate && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onNavigate("up")}
-                disabled={!canNavigateUp}
-                className="h-7 w-7 p-0"
-                title="Previous detector"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onNavigate("down")}
-                disabled={!canNavigateDown}
-                className="h-7 w-7 p-0"
-                title="Next detector"
-              >
-                <ArrowDown className="h-4 w-4" />
-              </Button>
-            </>
-          )}
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
+        <TooltipProvider delayDuration={150}>
+          <div className="flex items-center gap-1">
+            {onNavigate && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onNavigate("up")}
+                      disabled={!canNavigateUp}
+                      className="h-7 w-7 p-0"
+                      aria-label="Previous detector"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Previous detector</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onNavigate("down")}
+                      disabled={!canNavigateDown}
+                      className="h-7 w-7 p-0"
+                      aria-label="Next detector"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Next detector</TooltipContent>
+                </Tooltip>
+              </>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onClose}
+                  className="h-7 w-7 p-0"
+                  aria-label="Close detector"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close detector</TooltipContent>
+            </Tooltip>
+          </div>
+        </TooltipProvider>
       </div>
 
       {/* Scrollable form body */}

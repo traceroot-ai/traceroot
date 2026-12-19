@@ -116,6 +116,39 @@ afterEach(() => {
 });
 
 describe("DetectorPanel", () => {
+  it("copies the detector id and navigates from the header controls", () => {
+    mocks.detector = baseDetector;
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const onNavigate = vi.fn();
+    const onClose = vi.fn();
+    const { container } = render(
+      <DetectorPanel
+        detectorId="det-1"
+        projectId="proj-1"
+        onClose={onClose}
+        onNavigate={onNavigate}
+        canNavigateUp
+        canNavigateDown
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy detector ID" }));
+    expect(writeText).toHaveBeenCalledWith("det-1");
+    // The copy icon flips to the success check once copied.
+    expect(container.querySelector(".text-success")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous detector" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next detector" }));
+    expect(onNavigate.mock.calls).toEqual([["up"], ["down"]]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close detector" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("populates the form from the loaded detector", () => {
     mocks.detector = baseDetector;
     renderPanel();
