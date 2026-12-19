@@ -59,7 +59,11 @@ function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
     }
     url.searchParams.set("api-version", "v1");
   }
-  url.pathname = path + (adapter === "anthropic" ? "/v1/messages" : "/models");
+  // OpenRouter's /models endpoint is public and returns 200 for any key; /key
+  // requires authentication and returns 401 when the key is invalid.
+  const suffix =
+    adapter === "anthropic" ? "/v1/messages" : adapter === "openrouter" ? "/key" : "/models";
+  url.pathname = path + suffix;
   return url.href;
 }
 
