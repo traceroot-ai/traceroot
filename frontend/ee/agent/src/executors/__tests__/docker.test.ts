@@ -92,6 +92,53 @@ describe("DockerExecutor.exec env handling", () => {
   });
 });
 
+describe("DockerExecutor.exec output decoding", () => {
+  /** A spawn() stub that emits the given chunks on one stream, then exits 0. */
+  function stubSpawnChunks(stream: "stdout" | "stderr", chunks: Buffer[]) {
+    spawnMock.mockImplementation(() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        kill: () => void;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      queueMicrotask(() => {
+        for (const chunk of chunks) child[stream].emit("data", chunk);
+        child.emit("close", 0);
+      });
+      return child;
+    });
+  }
+
+  it.each(["stdout", "stderr"] as const)(
+    "keeps a multi-byte character split across two %s chunks",
+    async (stream) => {
+      const executor = await readyExecutor();
+      const bytes = Buffer.from("價格 ✅");
+      // The first character is three bytes, so this cuts it in the middle.
+      stubSpawnChunks(stream, [bytes.subarray(0, 1), bytes.subarray(1)]);
+
+      const result = await executor.exec("cat prices.txt");
+
+      expect(result[stream]).toBe("價格 ✅");
+    },
+  );
+
+  it.each(["stdout", "stderr"] as const)(
+    "marks a character cut off at the end of %s instead of dropping it",
+    async (stream) => {
+      const executor = await readyExecutor();
+      stubSpawnChunks(stream, [Buffer.from("ok 價").subarray(0, 4)]);
+
+      const result = await executor.exec("head -c 4 prices.txt");
+
+      expect(result[stream]).toBe("ok \ufffd");
+    },
+  );
+});
+
 describe("DockerExecutor.cloneRepo", () => {
   it("never puts the token in any docker argv", async () => {
     const executor = await readyExecutor();
