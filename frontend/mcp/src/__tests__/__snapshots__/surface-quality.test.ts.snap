@@ -638,6 +638,13 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
           "minimum": 1,
           "type": "integer",
         },
+        "page": {
+          "default": 0,
+          "description": "0-based page index",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer",
+        },
         "search_query": {
           "description": "Search by session_id",
           "type": "string",
