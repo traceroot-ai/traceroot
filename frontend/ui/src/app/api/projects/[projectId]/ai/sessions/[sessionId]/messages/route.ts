@@ -64,7 +64,14 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     return Response.json({ error: "Invalid session ID" }, { status: 400 });
   }
 
-  const body = await request.json();
+  const rawBody = await request.json().catch(() => null);
+  if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  const body = rawBody as Record<string, unknown>;
 
   // Validate BYOK source: verify workspace actually has a configured provider
   if (body.source === ModelSource.BYOK) {
