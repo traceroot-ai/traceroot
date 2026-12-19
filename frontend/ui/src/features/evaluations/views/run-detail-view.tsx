@@ -4,7 +4,7 @@ import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader"
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
@@ -13,157 +13,22 @@ import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useSeedTraceIO } from "@/features/offline-eval/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
-import type { Span, TraceDetail } from "@/types/api";
-import type { SpanKind, SpanStatus } from "@traceroot/core";
-import { ApiError } from "@/lib/api/errors";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { useEvaluationRun } from "../hooks";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
+import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
 import { SaveTestCaseDrawer } from "../components/trace-integration";
-import type { ResultRow, RunDetail, RunRow, ScoreRow } from "../types";
+import { TryTraceAgain } from "../components/try-trace-again";
+import { buildEvalTrace, scoreValue } from "../eval-trace";
+import type { ResultRow, RunRow } from "../types";
+import { useTraceMissing } from "../use-trace-missing";
 
 /** Case/run duration; "Unknown" when unmeasured (never 0s). */
 function fmtDurationMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "Unknown";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
-}
-
-function scoreValue(s: ScoreRow): string {
-  if (s.error) return "error";
-  if (s.numericValue !== null) return String(s.numericValue);
-  if (s.boolValue !== null) return s.boolValue ? "true" : "false";
-  if (s.stringValue !== null) return s.stringValue;
-  if (s.passed !== null) return s.passed ? "pass" : "fail";
-  return "—";
-}
-
-/** Base span with the fields the trace viewer expects; `partial` overrides. */
-function evalSpan(
-  partial: Partial<Span> & Pick<Span, "span_id" | "trace_id" | "name" | "span_kind">,
-): Span {
-  return {
-    parent_span_id: null,
-    span_start_time: "1970-01-01T00:00:00.000Z",
-    span_end_time: "1970-01-01T00:00:00.000Z",
-    status: "OK" as SpanStatus,
-    status_message: null,
-    error_type: partial.status === "ERROR" ? "unknown" : "",
-    model_name: null,
-    cost: null,
-    input_tokens: null,
-    output_tokens: null,
-    total_tokens: null,
-    input: null,
-    output: null,
-    metadata: null,
-    git_source_file: null,
-    git_source_line: null,
-    git_source_function: null,
-    ...partial,
-  };
-}
-
-/**
- * The eval-shaped trace for one result, so the run detail opens into the real
- * trace viewer (span tree + span detail) — the shape the SDK reports:
- *
- *   evaluation item (root)
- *     ├─ task span      ← the candidate application's run
- *     ├─ scorer span    ← siblings of the task, one per scorer that ran
- *     └─ scorer span
- *
- * Built from the actual result + scores only (no fabricated sub-spans). This is a
- * clearly-LABELED fallback, used when a result emitted no trace or the trace it
- * reported can't be found; a result whose trace is available opens that real trace
- * directly instead. Always under the synthetic id `eval-<resultId>`, never the real
- * trace id, so nothing reads it as (or mixes it with) the real trace.
- */
-function buildEvalTrace(result: ResultRow, run: RunDetail): TraceDetail {
-  const id = `eval-${result.id}`;
-  const failed = Boolean(result.taskError);
-  const rootStatus = (failed ? "ERROR" : "OK") as SpanStatus;
-
-  // Ordered fake timestamps so the reconstructed tree is deterministic and reads in
-  // the real order: task first, then scorers (which run after it). Without distinct
-  // starts, the stable sibling sort would tie and fall back to span_id.
-  const base = new Date(result.createTime).getTime();
-  const t0 = Number.isFinite(base) ? base : 0;
-  const iso = (ms: number) => new Date(ms).toISOString();
-
-  const spans: Span[] = [
-    evalSpan({
-      span_id: `${id}-root`,
-      trace_id: id,
-      name: `${run.evaluationName} · ${result.testCaseId}`,
-      span_kind: "AGENT" as SpanKind,
-      span_start_time: iso(t0),
-      span_end_time: iso(t0 + result.scores.length + 2),
-      input: result.input,
-      output: result.candidateOutput,
-      status: rootStatus,
-      status_message: result.taskError ?? null,
-      metadata: JSON.stringify({
-        evaluation: run.evaluationName,
-        candidate_version: run.candidateVersion,
-        dataset: run.datasetName,
-        test_case: result.testCaseId,
-      }),
-    }),
-    evalSpan({
-      span_id: `${id}-task`,
-      trace_id: id,
-      parent_span_id: `${id}-root`,
-      name: "task",
-      span_kind: "SPAN" as SpanKind,
-      span_start_time: iso(t0),
-      span_end_time: iso(t0 + 1),
-      input: result.input,
-      output: result.candidateOutput,
-      cost: result.cost,
-      status: rootStatus,
-      status_message: result.taskError ?? null,
-      metadata: JSON.stringify({ step: "task" }),
-    }),
-  ];
-
-  // Scorer spans — siblings of the task, one per scorer that ran, starting after it.
-  result.scores.forEach((s, i) => {
-    spans.push(
-      evalSpan({
-        span_id: `${id}-scorer-${s.id}`,
-        trace_id: id,
-        parent_span_id: `${id}-root`,
-        name: s.scorerName,
-        span_kind: "SPAN" as SpanKind,
-        span_start_time: iso(t0 + i + 2),
-        span_end_time: iso(t0 + i + 2),
-        input: `output: ${result.candidateOutput ?? "—"}\nexpected: ${result.expectedOutput ?? "—"}`,
-        output: s.error ?? scoreValue(s),
-        status: (s.error ? "ERROR" : "OK") as SpanStatus,
-        status_message: s.error ?? null,
-        metadata: JSON.stringify({ scorer: s.scorerName, version: s.scorerVersion }),
-      }),
-    );
-  });
-
-  return {
-    trace_id: id,
-    project_id: run.evaluationId,
-    name: `${run.evaluationName} · ${result.testCaseId}`,
-    trace_start_time: result.createTime,
-    user_id: null,
-    session_id: null,
-    git_ref: null,
-    git_repo: null,
-    environment: "evaluation",
-    release: null,
-    input: result.input,
-    output: result.candidateOutput,
-    metadata: JSON.stringify({ evaluation: run.evaluationName, test_case: result.testCaseId }),
-    spans,
-  };
 }
 
 /**
@@ -203,40 +68,12 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   // clearly-labeled reconstructed trace.
   const realTraceId = openResult?.traceId ?? null;
   const realTrace = useTrace(projectId, realTraceId ?? "", !!realTraceId);
-  // A reported trace the backend can't find (404) either expired under the project's
-  // trace retention or hasn't arrived yet, and nothing here can tell which. Show the
-  // saved result, reconstructed, and say both. Every other failure (server, network,
-  // access, the plan's retention gate) goes to the real trace panel: a failed query
-  // has no data, so the panel's own query fetches it again, then shows its own error.
-  // While the trace is merely loading, the real panel stays mounted with its own
-  // loading state, so navigating between results updates in place instead of
-  // re-animating the slide-in.
-  const notFound =
-    !!realTraceId && realTrace.error instanceof ApiError && realTrace.error.status === 404;
-  // Fetching a trace that never loaded again (Try again, stepping back to its result,
-  // refocusing the window) clears its 404 and leaves it pending until the answer
-  // arrives, or paused while offline. A trace already found missing keeps its saved
-  // result and the button through that check, instead of dropping to the panel. Any other
-  // answer (the trace, or another failure) forgets it, so the real panel takes over
-  // for good: the panel's refetch of a failed trace must not bring the saved result back.
-  const [missingTraceIds, setMissingTraceIds] = React.useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  React.useEffect(() => {
-    if (!realTraceId || realTrace.isPending) return;
-    const known = missingTraceIds.has(realTraceId);
-    if (notFound && !known) {
-      setMissingTraceIds((ids) => new Set(ids).add(realTraceId));
-    } else if (!notFound && known) {
-      setMissingTraceIds((ids) => {
-        const next = new Set(ids);
-        next.delete(realTraceId);
-        return next;
-      });
-    }
-  }, [notFound, realTraceId, missingTraceIds, realTrace.isPending]);
-  const traceMissing =
-    notFound || (!!realTraceId && missingTraceIds.has(realTraceId) && realTrace.isPending);
+  // A reported trace the backend can't find is missing: show the saved result,
+  // reconstructed, and say why (see `useTraceMissing`). Every other failure goes to the
+  // real trace panel, which shows its own error. While the trace is merely loading, the
+  // real panel stays mounted with its own loading state, so navigating between results
+  // updates in place instead of re-animating the slide-in.
+  const traceMissing = useTraceMissing(realTraceId, realTrace);
   const useRealTrace = !!realTraceId && !traceMissing;
 
   // Reconstructed eval-shaped trace — the labeled fallback.
@@ -376,29 +213,11 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
                   </Button>
                 )
               : traceMissing
-                ? () => (
-                    <Button
-                      variant="outline"
-                      className="h-7 shrink-0 gap-1.5 text-[12px]"
-                      disabled={realTrace.isFetching}
-                      onClick={() => void realTrace.refetch()}
-                    >
-                      {realTrace.isFetching && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                      )}
-                      Try again
-                    </Button>
-                  )
+                ? () => <TryTraceAgain trace={realTrace} />
                 : undefined
           }
           spanExtraTags={() =>
-            useRealTrace ? null : (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1 text-xs text-warning">
-                {traceMissing
-                  ? "Reconstructed — this result's trace has expired or isn't ingested yet"
-                  : "Reconstructed — no telemetry was emitted for this result"}
-              </span>
-            )
+            useRealTrace ? null : <ReconstructedTraceTag missing={traceMissing} />
           }
         />
       )}
