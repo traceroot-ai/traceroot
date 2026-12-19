@@ -164,7 +164,7 @@ On AI SDK 7, call `registerTelemetry(new OpenTelemetry({ usage: true }))` after 
 
 ### Spans are missing in serverless functions and scripts
 
-The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which doesn't fire on `process.exit()`, on signals such as SIGINT, or in serverless runtimes that freeze the process. Await `TraceRoot.flush()` or `TraceRoot.shutdown()` before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown). In a Next.js route handler or serverless function, flush before returning the response.
+The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which doesn't fire on `process.exit()`, on signals such as SIGINT, or in serverless runtimes that freeze the process. Await `TraceRoot.flush()` or `TraceRoot.shutdown()` before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown). In a Next.js route handler or serverless function, flush before returning the response — and catch the rejection (`await TraceRoot.flush().catch(...)`), because `flush()` rejects when the export fails and an uncaught rejection would fail the request.
 
 ### Embedding usage counted twice or missing
 
