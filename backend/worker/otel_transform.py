@@ -394,7 +394,7 @@ def int32_or_none(value: Any) -> int | None:
         return None
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning("Non-numeric OTEL Int32 attribute %r; dropping", value)
         return None
     if not (-(2**31) <= parsed < 2**31):
