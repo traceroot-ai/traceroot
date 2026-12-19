@@ -28,6 +28,11 @@ interface NotificationsTabProps {
   projectId: string;
 }
 
+/** Recipients as they are saved: trimmed, with blank rows dropped. */
+function normalizeRecipients(emails: string[]): string[] {
+  return emails.map((e) => e.trim()).filter((e) => e.length > 0);
+}
+
 export function NotificationsTab({ projectId }: NotificationsTabProps) {
   const queryClient = useQueryClient();
   const { data: project, isLoading } = useProject(projectId);
@@ -40,18 +45,30 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
   const [emailAddresses, setEmailAddresses] = useState<string[]>([]);
   const [alertWindow, setAlertWindow] = useState<AlertWindow>(DEFAULT_ALERT_WINDOW);
 
+  // Each draft follows only its own saved value, so the refetch after one save
+  // keeps an unsaved edit to the other setting.
+  const savedEmailsKey = project ? JSON.stringify(project.alert_emails ?? []) : null;
+  const savedWindow = project
+    ? ((project.alert_window as AlertWindow) ?? DEFAULT_ALERT_WINDOW)
+    : null;
+
   useEffect(() => {
-    if (project) {
-      setEmailAddresses(project.alert_emails ?? []);
-      setAlertWindow((project.alert_window as AlertWindow) ?? DEFAULT_ALERT_WINDOW);
+    if (savedEmailsKey !== null) {
+      setEmailAddresses(JSON.parse(savedEmailsKey) as string[]);
     }
-  }, [project]);
+  }, [savedEmailsKey]);
+
+  useEffect(() => {
+    if (savedWindow !== null) {
+      setAlertWindow(savedWindow);
+    }
+  }, [savedWindow]);
 
   const emailsMutation = useMutation({
     mutationFn: (emails: string[]) => {
       if (!project) throw new Error("Project not found");
       return updateProject(project.workspace_id!, projectId, {
-        alert_emails: emails.map((e) => e.trim()).filter((e) => e.length > 0),
+        alert_emails: normalizeRecipients(emails),
         expected_alert_emails: project.alert_emails ?? [],
       });
     },
@@ -63,7 +80,12 @@ export function NotificationsTab({ projectId }: NotificationsTabProps) {
         queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       }
     },
-    onSuccess: () => {
+    onSuccess: (saved, emails) => {
+      // Show the list as the server saved it (blank rows dropped, the creator's
+      // automatic copy first), unless the user kept editing while the save ran.
+      setEmailAddresses((current) =>
+        current === emails ? (saved.alert_emails ?? normalizeRecipients(emails)) : current,
+      );
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
     },
   });
