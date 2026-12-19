@@ -202,7 +202,9 @@ def _eval_membership(values, op, value) -> bool:
     if op == "!=":
         return value not in values
     if op == "contains":
-        needle = str(value).lower()
+        if not isinstance(value, str):
+            return False
+        needle = value.lower()
         return any(isinstance(v, str) and needle in v.lower() for v in values)
     return False
 
@@ -242,7 +244,9 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     if op == "!=":
         return not _scalar_equals(actual, value)
     if op == "contains":
-        return isinstance(actual, str) and str(value).lower() in actual.lower()
+        if not isinstance(actual, str) or not isinstance(value, str):
+            return False
+        return value.lower() in actual.lower()
     comparator = _ORDERING_COMPARATORS.get(op)
     if comparator is None:
         return False
@@ -552,6 +556,7 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
     if not traces_with_root:
         return
 
+    redis_client = None
     try:
         root_traces = list(traces_with_root)
         redis_client = _get_redis()
@@ -597,3 +602,6 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
             f"Failed to enqueue detector runs for project {project_id}: {e}",
             exc_info=True,
         )
+    finally:
+        if redis_client is not None:
+            redis_client.close()
