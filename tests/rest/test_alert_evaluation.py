@@ -264,6 +264,19 @@ def test_unknown_measure_is_that_alert_s_error_not_a_batch_rejection(fake_ch):
     assert len(ch.calls) == 1
 
 
+@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+def test_a_non_finite_numeric_filter_string_is_that_alert_s_spec_error(fake_ch, value):
+    """float() reads "NaN"/"Infinity"; bound, the rule would silently never (or always) match."""
+    ch = fake_ch((1.0, 1))
+    filters = [{"field": "cost", "op": ">", "value": value}]
+    results = evaluate([make_alert(alert_id="bad", filters=filters), make_alert(alert_id="ok")])
+
+    assert results[0].error == "filters: Value for 'cost' must be finite"
+    assert results[0].error_kind == "spec"
+    assert results[1].error is None
+    assert len(ch.calls) == 1
+
+
 def test_unsupported_view_is_that_alert_s_error(fake_ch):
     fake_ch()
     result = evaluate([make_alert(view="TRACES")])[0]
