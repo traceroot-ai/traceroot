@@ -141,7 +141,10 @@ def _get_pg_pool():
                 from shared.config import settings
 
                 _PG_POOL = _pg_pool.ThreadedConnectionPool(
-                    1, 8, settings.database_url, connect_timeout=5
+                    1,
+                    8,
+                    settings.database_url,
+                    connect_timeout=settings.database_connect_timeout_seconds,
                 )
     return _PG_POOL
 
