@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createGunzip, gzipSync } from "node:zlib";
+import { createGunzip, createGzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import type { Executor } from "../executors/interface.js";
 import { TarReader, packTar } from "./clone-tar.js";
@@ -20,12 +20,17 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** Parse without host extraction; symlink targets stay inert. */
-export async function validateCloneArchive(archive: Buffer): Promise<Buffer> {
+export async function validateCloneArchive(archive: Buffer, signal?: AbortSignal): Promise<Buffer> {
   if (archive.length > MAX_COMPRESSED) throw new Error("Clone archive exceeds 32 MiB");
   const reader = new TarReader({ maxBytes: MAX_EXPANDED, maxEntries: 100_000 });
-  await pipeline([archive], createGunzip(), async (chunks) => {
-    for await (const chunk of chunks) reader.push(Buffer.from(chunk));
-  });
+  await pipeline(
+    [archive],
+    createGunzip(),
+    async (chunks) => {
+      for await (const chunk of chunks) reader.push(Buffer.from(chunk));
+    },
+    { signal },
+  );
   const parsed = reader.end();
   const paths = new Map<string, string>();
   for (const entry of parsed.entries) {
@@ -58,24 +63,40 @@ export async function validateCloneArchive(archive: Buffer): Promise<Buffer> {
     throw new Error("Clone archive has no Git directory");
   // Re-emit only validated entry fields: ignore vendor pax metadata (including
   // sparse-file extensions) which another extractor could interpret differently.
-  const clean = gzipSync(
-    packTar(
-      parsed.entries.map((e) => ({
-        path: e.path,
-        type: e.type as "file" | "directory" | "symlink",
-        executable: (e.mode & 0o111) !== 0,
-        ...(e.data ? { data: e.data } : {}),
-        ...(e.linkpath !== undefined ? { linkpath: e.linkpath } : {}),
-      })),
-    ),
+  const chunks: Buffer[] = [];
+  let compressedBytes = 0;
+  await pipeline(
+    [
+      packTar(
+        parsed.entries.map((e) => ({
+          path: e.path,
+          type: e.type as "file" | "directory" | "symlink",
+          executable: (e.mode & 0o111) !== 0,
+          ...(e.data ? { data: e.data } : {}),
+          ...(e.linkpath !== undefined ? { linkpath: e.linkpath } : {}),
+        })),
+      ),
+    ],
+    createGzip(),
+    async (output) => {
+      for await (const chunk of output) {
+        compressedBytes += chunk.length;
+        if (compressedBytes > MAX_COMPRESSED) throw new Error("Clone archive exceeds 32 MiB");
+        chunks.push(Buffer.from(chunk));
+      }
+    },
+    { signal },
   );
-  if (clean.length > MAX_COMPRESSED) throw new Error("Clone archive exceeds 32 MiB");
-  return clean;
+  return Buffer.concat(chunks);
+}
+
+export interface CloneResult {
+  cleanupWarning?: string;
 }
 
 let cloneQueue: Promise<void> = Promise.resolve();
 const closing = new AbortController();
-const activeClones = new Set<Promise<void>>();
+const activeClones = new Set<Promise<CloneResult>>();
 
 /** Stop clone work before shared clients or the process are closed. */
 export async function closeCloneWorkers(): Promise<void> {
@@ -90,7 +111,7 @@ export function cloneInWorker(
   destination: string,
   options: { ref?: string; username?: string; password?: string },
   callerSignal?: AbortSignal,
-): Promise<void> {
+): Promise<CloneResult> {
   const operation = queuedClone(session, createWorker, url, destination, options, callerSignal);
   activeClones.add(operation);
   void operation.finally(() => activeClones.delete(operation)).catch(() => {});
@@ -105,7 +126,7 @@ async function queuedClone(
   destination: string,
   options: { ref?: string; username?: string; password?: string },
   callerSignal?: AbortSignal,
-): Promise<void> {
+): Promise<CloneResult> {
   const signal = AbortSignal.any([
     closing.signal,
     AbortSignal.timeout(240_000),
@@ -123,7 +144,7 @@ async function queuedClone(
     throw error;
   }
   try {
-    await isolatedClone(session, createWorker, url, destination, options, signal);
+    return await isolatedClone(session, createWorker, url, destination, options, signal);
   } finally {
     release();
   }
@@ -141,7 +162,7 @@ async function isolatedClone(
   destination: string,
   options: { ref?: string; username?: string; password?: string },
   callerSignal?: AbortSignal,
-): Promise<void> {
+): Promise<CloneResult> {
   const worker = createWorker();
   if (worker === session) throw new Error("Clone worker must be isolated from the session");
   const signal = AbortSignal.any([
@@ -162,6 +183,7 @@ async function isolatedClone(
   };
   let failed = false;
   let failure: unknown;
+  let cleanupWarning: string | undefined;
   let abandon = false;
   let initializing: Promise<void> | undefined;
   try {
@@ -205,7 +227,7 @@ async function isolatedClone(
       pieces.push(bytes);
     }
     const archive = Buffer.concat(pieces);
-    const clean = await until(validateCloneArchive(archive), signal);
+    const clean = await until(validateCloneArchive(archive, signal), signal);
     const uploads = Array.from({ length: Math.ceil(clean.length / UPLOAD_CHUNK) }, (_, i) =>
       clean.subarray(i * UPLOAD_CHUNK, (i + 1) * UPLOAD_CHUNK),
     );
@@ -252,13 +274,12 @@ async function isolatedClone(
             (r.status === "fulfilled" && r.value && "code" in r.value && r.value.code !== 0),
         )
       ) {
-        failed = true;
-        failure = new Error("Clone cleanup was not confirmed");
+        cleanupWarning = "Clone cleanup was not confirmed";
       }
     } catch {
-      failed = true;
-      failure = new Error("Clone cleanup was not confirmed");
+      cleanupWarning = "Clone cleanup was not confirmed";
     }
   }
   if (failed) throw failure;
+  return cleanupWarning ? { cleanupWarning } : {};
 }

@@ -4,6 +4,7 @@ import {
   ApiError,
   INTERNAL_WRITE_BINDINGS,
   REGISTRY,
+  humanizeName,
   type ParamSchema,
   type RegistryEntry,
 } from "@traceroot-ai/tools";
@@ -258,6 +259,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     // The public schema defaults an omitted filters list; the write service
@@ -308,6 +310,7 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
       threshold: "threshold",
       renotify: "renotify",
       no_data_mode: "noDataMode",
+      channels: "channels",
     },
     valueMap: { renotify: renotifyBody, filters: filtersBody },
     resourceKey: "alert",
@@ -363,12 +366,6 @@ function requireWriteEntry(name: string): RegistryEntry & {
     throw new Error(`registry entry missing policy: ${name}`);
   }
   return { ...entry, policy };
-}
-
-/** "create_widget" -> "Create widget" for the tool's human-readable label. */
-function humanizeName(name: string): string {
-  const words = name.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** A receipt for a payload the tool cannot read a resource out of: verbatim, never guessed. */

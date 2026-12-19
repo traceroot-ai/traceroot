@@ -1,3 +1,5 @@
+import { createCleanup } from "./cleanup.js";
+
 /**
  * Reload safety for the dev runner.
  *
@@ -29,6 +31,8 @@ interface HotState {
   listener?: ReloadableListener;
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
+  stopLoopConsumer?: () => Promise<void>;
+  cleanup?: () => Promise<void>;
 }
 
 const SLOT = "__traceRootAgentHotState";
@@ -51,6 +55,15 @@ export function rememberExecutors(executors: ExecutorPool): void {
   hotState().executors = executors;
 }
 
+/** Retain this module generation's full cleanup, including private workers. */
+export function rememberCleanup(cleanup: () => Promise<void>): void {
+  hotState().cleanup = cleanup;
+}
+
+export function rememberLoopConsumer(stop: () => Promise<void>): void {
+  hotState().stopLoopConsumer = stop;
+}
+
 /**
  * Tear down what the previous execution left running: its sandbox executors,
  * then the listener holding the port, if any.
@@ -60,11 +73,21 @@ export function rememberExecutors(executors: ExecutorPool): void {
  * port while the new code believes it is serving.
  */
 export async function closePreviousListener(): Promise<void> {
+  const stopLoopConsumer = hotState().stopLoopConsumer;
+  hotState().stopLoopConsumer = undefined;
   const executors = hotState().executors;
+  const cleanup = hotState().cleanup;
   hotState().executors = undefined;
+  hotState().cleanup = undefined;
   // destroyAll also stops the previous registry's idle sweep, whose timer would
   // otherwise keep firing against a module instance nothing uses any more.
-  await executors?.destroyAll().catch((error: unknown) => {
+  const drain =
+    cleanup ??
+    createCleanup({
+      consumer: () => stopLoopConsumer?.() ?? Promise.resolve(),
+      executors: () => executors?.destroyAll() ?? Promise.resolve(),
+    });
+  await drain().catch((error: unknown) => {
     console.error("[Agent] Failed to destroy the previous execution's executors:", error);
   });
 

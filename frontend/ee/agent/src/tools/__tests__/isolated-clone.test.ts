@@ -21,6 +21,19 @@ const worker = () =>
   }) as unknown as Executor;
 
 describe("clone archive boundary", () => {
+  it("supports cancellation while validating or compressing an archive", async () => {
+    await expect(validateCloneArchive(archive(), AbortSignal.abort())).rejects.toThrow();
+    const controller = new AbortController();
+    const result = validateCloneArchive(
+      archive([
+        { path: "repository/large", type: "file", data: Buffer.alloc(8 * 1024 * 1024, 42) },
+      ]),
+      controller.signal,
+    );
+    const rejected = expect(result).rejects.toThrow();
+    setImmediate(() => controller.abort());
+    await rejected;
+  });
   it("preserves Git metadata, executable files and inert symbolic links", async () => {
     await expect(
       validateCloneArchive(
@@ -117,16 +130,56 @@ describe("private clone worker ownership", () => {
     expect(privateWorker.destroy).toHaveBeenCalled();
     expect(session.exec).toHaveBeenCalledWith(expect.stringContaining("rm -rf"), expect.anything());
   });
-  it("reports cleanup failure without dropping the other cleanup operation", async () => {
+  it("preserves the primary clone failure when cleanup also fails", async () => {
     const { cloneInWorker } = await import("../isolated-clone.js");
     const privateWorker = worker();
     const session = worker();
     vi.mocked(privateWorker.destroy).mockRejectedValue(new Error("private cleanup details"));
     await expect(cloneInWorker(session, () => privateWorker, "u", "d", {})).rejects.toThrow(
-      "Clone cleanup was not confirmed",
+      "clone refused",
     );
     expect(session.exec).toHaveBeenCalled();
   });
+  it.each(["worker", "staging"])(
+    "reports %s cleanup as a warning after publication",
+    async (which) => {
+      const { cloneInWorker } = await import("../isolated-clone.js");
+      const privateWorker = worker();
+      const session = worker();
+      const source = archive();
+      vi.mocked(privateWorker.cloneRepo).mockResolvedValue(undefined);
+      vi.mocked(privateWorker.exec).mockImplementation(async (command) => ({
+        stdout: command.startsWith("du ")
+          ? "1"
+          : command.startsWith("wc ")
+            ? String(source.length)
+            : "",
+        stderr: "",
+        code: 0,
+      }));
+      privateWorker.readFile = vi.fn(async () => source.toString("base64"));
+      session.writeFile = vi.fn(async () => {});
+      let published = false;
+      vi.mocked(session.exec).mockImplementation(async (command) => {
+        if (command.includes("&& mv ")) published = true;
+        return {
+          stdout: "",
+          stderr: "",
+          code: which === "staging" && command.startsWith("rm ") ? 1 : 0,
+        };
+      });
+      if (which === "worker")
+        vi.mocked(privateWorker.destroy).mockRejectedValue(new Error("cleanup details"));
+      const result = await cloneInWorker(session, () => privateWorker, "u", "d", {});
+      expect(published).toBe(true);
+      expect(result).toEqual({ cleanupWarning: "Clone cleanup was not confirmed" });
+      expect(privateWorker.destroy).toHaveBeenCalled();
+      expect(session.exec).toHaveBeenCalledWith(
+        expect.stringContaining("rm -rf"),
+        expect.anything(),
+      );
+    },
+  );
   it("reclaims late initialization after cancellation", async () => {
     const { cloneInWorker } = await import("../isolated-clone.js");
     const privateWorker = worker();

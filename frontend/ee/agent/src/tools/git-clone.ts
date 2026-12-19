@@ -127,9 +127,10 @@ export function createGitCloneTool(
       // 4. Authenticate only in a new private worker. The conversation sandbox
       // receives a validated repository archive, including its Git metadata;
       // no installation token is passed to any session executor operation.
+      let cleanupWarning: string | undefined;
       try {
         if (!createCloneExecutor) throw new Error("Isolated clone worker is unavailable");
-        await cloneInWorker(
+        const cloneResult = await cloneInWorker(
           executor,
           createCloneExecutor,
           `https://github.com/${params.repo}.git`,
@@ -141,6 +142,7 @@ export function createGitCloneTool(
           },
           signal,
         );
+        cleanupWarning = cloneResult.cleanupWarning;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
@@ -172,7 +174,7 @@ export function createGitCloneTool(
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state merged`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${cleanupWarning ? `\n\nWarning: ${cleanupWarning}. The checkout is available; do not retry the clone.` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
           },
         ],
         details: undefined,
