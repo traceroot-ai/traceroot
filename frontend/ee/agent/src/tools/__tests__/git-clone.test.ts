@@ -56,13 +56,22 @@ function stubTokenFetch() {
   );
 }
 
-async function run(params: { label: string; repo: string; ref?: string }) {
+async function run(
+  params: { label: string; repo: string; ref?: string },
+  options?: { readOnly?: boolean; ensureWriteAccess?: () => Promise<void> },
+) {
   const { executor, commands, clones } = stubExecutor();
-  stubTokenFetch();
-  const tool = createGitCloneTool("ws_1", "http://ui.test", executor);
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ token: TOKEN, github_username: "octocat" }), {
+        status: 200,
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const tool = createGitCloneTool("ws_1", "http://ui.test", executor, options);
   const result = await tool.execute({} as never, params as never);
   const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
-  return { text, commands, clones };
+  return { text, commands, clones, executor, fetchMock };
 }
 
 describe("ref validation", () => {
@@ -210,6 +219,95 @@ describe("git_clone tool", () => {
     for (const command of commands) {
       expect(command).not.toContain(TOKEN);
     }
+  });
+
+  it("requests a read-only token and skips gh CLI login when readOnly is true", async () => {
+    const { text, commands, clones, executor, fetchMock } = await run(
+      { label: "x", repo: "traceroot-ai/traceroot", ref: "main" },
+      { readOnly: true },
+    );
+
+    expect(clones).toHaveLength(1);
+    const [fetchUrl, fetchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(fetchUrl);
+    expect(parsed.searchParams.get("repo")).toBe("traceroot-ai/traceroot");
+    expect(parsed.searchParams.get("readOnly")).toBe("true");
+    expect((fetchInit.headers as Record<string, string>)["x-read-only"]).toBe("true");
+
+    expect(executor.writeFile).not.toHaveBeenCalledWith("/tmp/.gh_token", expect.anything());
+    for (const command of commands) {
+      expect(command).not.toContain("gh auth login");
+      expect(command).not.toContain("git config --global");
+      expect(command).not.toContain(TOKEN);
+    }
+    expect(text).not.toContain("gh pr list");
+  });
+
+  it("sets up gh CLI and omits readOnly flag when readOnly is false", async () => {
+    const { text, commands, executor, fetchMock } = await run(
+      { label: "x", repo: "traceroot-ai/traceroot", ref: "main" },
+      { readOnly: false },
+    );
+
+    const [fetchUrl, fetchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const parsed = new URL(fetchUrl);
+    expect(parsed.searchParams.get("readOnly")).toBeNull();
+    expect((fetchInit.headers as Record<string, string>)["x-read-only"]).toBeUndefined();
+
+    expect(executor.writeFile).toHaveBeenCalledWith("/tmp/.gh_token", TOKEN);
+    expect(commands.some((c) => c.includes("gh auth login"))).toBe(true);
+    expect(text).toContain("gh pr list");
+  });
+
+  it("calls ensureWriteAccess before minting token and before gh setup in write mode, and skips it in read-only mode", async () => {
+    const events: string[] = [];
+    const { executor, commands, clones } = stubExecutor();
+    const fetchMock = vi.fn(async () => {
+      events.push("fetch_token");
+      return new Response(JSON.stringify({ token: TOKEN, github_username: "octocat" }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ensureWriteAccess = vi.fn(async () => {
+      events.push("ensure_write_access");
+    });
+    const writeTool = createGitCloneTool("ws_1", "http://ui.test", executor, {
+      readOnly: false,
+      ensureWriteAccess,
+    });
+    await writeTool.execute({} as never, { label: "x", repo: "traceroot-ai/traceroot" } as never);
+
+    expect(ensureWriteAccess).toHaveBeenCalledTimes(2);
+    expect(events).toEqual(["ensure_write_access", "fetch_token", "ensure_write_access"]);
+    expect(clones).toHaveLength(1);
+    expect(commands.some((c) => c.includes("gh auth login"))).toBe(true);
+
+    // Downgrade during executor.init() prevents minting a write token.
+    const fetchAfterDowngrade = vi.fn();
+    vi.stubGlobal("fetch", fetchAfterDowngrade);
+    const { executor: unreadyExecutor } = stubExecutor();
+    unreadyExecutor.isReady = vi.fn(() => false);
+    const downgradedTool = createGitCloneTool("ws_1", "http://ui.test", unreadyExecutor, {
+      readOnly: false,
+      ensureWriteAccess: vi.fn(async () => {
+        throw new Error("downgraded");
+      }),
+    });
+    await expect(
+      downgradedTool.execute({} as never, { label: "x", repo: "traceroot-ai/traceroot" } as never),
+    ).rejects.toThrow("downgraded");
+    expect(unreadyExecutor.init).toHaveBeenCalledOnce();
+    expect(fetchAfterDowngrade).not.toHaveBeenCalled();
+
+    // Read-only mode never invokes ensureWriteAccess.
+    const roGuard = vi.fn();
+    await run(
+      { label: "x", repo: "traceroot-ai/traceroot" },
+      { readOnly: true, ensureWriteAccess: roGuard },
+    );
+    expect(roGuard).not.toHaveBeenCalled();
   });
 });
 

@@ -26,6 +26,7 @@ vi.mock("@traceroot/core", () => ({
     },
   },
   PlanType: { FREE: "free" },
+  Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
 }));
 
 const verifyInternalSecretMock = vi.fn();
@@ -40,6 +41,7 @@ function makeRequest(body: unknown) {
 }
 
 beforeEach(() => {
+  vi.unstubAllEnvs();
   vi.mocked(auth.api.getSession).mockReset();
   vi.mocked(impersonationContext).mockReset();
   projectFindUniqueMock.mockReset();
@@ -100,10 +102,39 @@ describe("POST /api/internal/validate-project-access", () => {
     expect(body).toMatchObject({
       hasAccess: true,
       role: "admin",
+      isDemoViewer: false,
       workspaceId: "ws-456",
       billingPlan: "pro",
     });
   });
+
+  it.each([
+    { role: "VIEWER", expectedDemoViewer: true },
+    { role: "MEMBER", expectedDemoViewer: true },
+    { role: "ADMIN", expectedDemoViewer: false },
+  ])(
+    "returns role and isDemoViewer=$expectedDemoViewer for demo workspace $role",
+    async ({ role, expectedDemoViewer }) => {
+      vi.stubEnv("DEMO_WORKSPACE_ID", "ws-demo");
+      projectFindUniqueMock.mockResolvedValue({
+        id: "proj-demo",
+        workspaceId: "ws-demo",
+        workspace: { billingPlan: "enterprise" },
+      });
+      memberFindUniqueMock.mockResolvedValue({ role });
+
+      const res = await POST(makeRequest({ userId: "user-1", projectId: "proj-demo" }));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body).toMatchObject({
+        hasAccess: true,
+        role,
+        isDemoViewer: expectedDemoViewer,
+        workspaceId: "ws-demo",
+      });
+    },
+  );
 
   it("falls back to the FREE plan when the workspace has no billingPlan", async () => {
     projectFindUniqueMock.mockResolvedValue({

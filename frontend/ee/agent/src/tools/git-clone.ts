@@ -48,11 +48,20 @@ export function isValidRef(ref: string): boolean {
     .every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
+export interface GitCloneToolOptions {
+  /** When true, mint a read-only GitHub token and skip gh CLI authentication. */
+  readOnly?: boolean;
+  /** Optional re-check right before minting a write token or authenticating gh CLI. */
+  ensureWriteAccess?: () => Promise<void>;
+}
+
 export function createGitCloneTool(
   workspaceId: string,
   uiBaseUrl: string,
   executor: Executor,
+  options?: GitCloneToolOptions,
 ): AgentTool<typeof schema> {
+  const readOnly = options?.readOnly ?? false;
   return {
     name: "git_clone",
     label: "Clone repository",
@@ -92,15 +101,18 @@ export function createGitCloneTool(
       }
 
       // 1. Get installation token (pass repo to resolve correct installation for org repos)
-      const tokenRes = await fetch(
-        `${uiBaseUrl}/api/github/token?repo=${encodeURIComponent(params.repo)}`,
-        {
-          headers: {
-            "x-workspace-id": workspaceId,
-            "X-Internal-Secret": agentInternalSecret(),
-          },
+      if (!readOnly) {
+        await options?.ensureWriteAccess?.();
+      }
+      const query = new URLSearchParams({ repo: params.repo });
+      if (readOnly) query.set("readOnly", "true");
+      const tokenRes = await fetch(`${uiBaseUrl}/api/github/token?${query.toString()}`, {
+        headers: {
+          "x-workspace-id": workspaceId,
+          "X-Internal-Secret": agentInternalSecret(),
+          ...(readOnly ? { "x-read-only": "true" } : {}),
         },
-      );
+      });
 
       if (!tokenRes.ok) {
         return {
@@ -150,23 +162,31 @@ export function createGitCloneTool(
       // 5. Get commit info
       const commitInfo = await executor.exec(`cd "${clonePath}" && git log -1 --format="%h %s"`);
 
-      // 6. Set up gh CLI in sandbox (install + authenticate) so agent can query PRs/issues
-      try {
-        if (executor.hasNativeGit?.()) {
-          await setupGhCliDaytona(executor, token, github_username);
-        } else {
-          await setupGhCli(executor, token, github_username);
+      // 6. Set up gh CLI in sandbox (install + authenticate) for write-capable sessions only.
+      // Read-only sessions must not authenticate gh or store any GitHub token in sandbox state.
+      if (!readOnly) {
+        await options?.ensureWriteAccess?.();
+        try {
+          if (executor.hasNativeGit?.()) {
+            await setupGhCliDaytona(executor, token, github_username);
+          } else {
+            await setupGhCli(executor, token, github_username);
+          }
+        } catch {
+          // Non-fatal — clone succeeded, gh is a nice-to-have
+          console.warn("[git_clone] Failed to set up gh CLI in sandbox");
         }
-      } catch {
-        // Non-fatal — clone succeeded, gh is a nice-to-have
-        console.warn("[git_clone] Failed to set up gh CLI in sandbox");
       }
+
+      const ghHint = readOnly
+        ? ""
+        : `\n  bash: gh pr list --repo ${params.repo} --state merged --limit 5`;
 
       return {
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  bash: gh pr list --repo ${params.repo} --state merged --limit 5`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10${ghHint}`,
           },
         ],
         details: undefined,
