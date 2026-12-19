@@ -140,7 +140,7 @@ function fixedGroup(
   detector: { name: string; owner: string },
   hit: WaitingHit,
 ): Extract<Placement, { kind: "group" }> | null {
-  if (detector.owner === "loop") return loopGroup(hit.data);
+  if (detector.owner === "loop") return loopGroup(hit.data, hit.summary);
   if (!hit.groupKey) return null;
   return {
     kind: "group",

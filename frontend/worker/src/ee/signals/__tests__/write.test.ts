@@ -13,6 +13,7 @@ type SignalRow = {
   lastSeenAt: Date;
   mergedIntoId: string | null;
   groupKey: string | null;
+  anchorText?: string;
   hitCount: number;
   criteriaVersion: number;
 };
@@ -103,6 +104,7 @@ function fakeDb(
         s.hitCount += 1;
         s.firstSeenAt = data.firstSeenAt as Date;
         s.lastSeenAt = data.lastSeenAt as Date;
+        if ("anchorText" in data) s.anchorText = data.anchorText as string;
         return s;
       },
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -367,6 +369,30 @@ describe("applyAssignment", () => {
     ]);
     const r = await applyAssignment(existing.db, hit(), group, NO_RCA);
     expect(r).toMatchObject({ outcome: "attached", signalId: "sigG" });
+
+    // Unmerged loop group refreshes anchorText; merged loop group preserves target's anchorText.
+    const loopGroupPlacement: Placement = {
+      kind: "group",
+      groupKey: "loop:source",
+      signal: { title: "T", covers: "C", excludes: "" },
+      anchorText: "44 of 45 agent runs",
+    };
+    const sigLoop = signal({ id: "sigLoop", groupKey: "loop:source", anchorText: "old" });
+    const sameLoop = fakeDb([sigLoop]);
+    await applyAssignment(sameLoop.db, hit(), loopGroupPlacement, NO_RCA);
+    expect(sigLoop.anchorText).toBe("44 of 45 agent runs");
+
+    const sigTarget = signal({
+      id: "sigTarget",
+      groupKey: "loop:other",
+      anchorText: "target anchor",
+    });
+    const mergedLoop = fakeDb([
+      signal({ id: "sigSrc", groupKey: "loop:source", mergedIntoId: "sigTarget" }),
+      sigTarget,
+    ]);
+    await applyAssignment(mergedLoop.db, hit(), loopGroupPlacement, NO_RCA);
+    expect(sigTarget.anchorText).toBe("target anchor");
   });
 
   describe("RCA", () => {

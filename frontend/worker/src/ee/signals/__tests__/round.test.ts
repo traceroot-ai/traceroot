@@ -452,8 +452,14 @@ describe("runAssignmentRound", () => {
     it("groups its hits by finding key with the finding's title and covers, never via the models", async () => {
       const models = vi.fn();
       const { backend, written } = fakeBackend([
-        row(1, { data: finding("tool-timeouts", "Tool calls time out", "Traces where a tool...") }),
-        row(2, { data: finding("wrong-city", "Wrong city booked", "Bookings for...") }),
+        row(1, {
+          summary: "12 of 20 runs timed out",
+          data: finding("tool-timeouts", "Tool calls time out", "Traces where a tool..."),
+        }),
+        row(2, {
+          summary: "",
+          data: finding("wrong-city", "Wrong city booked", "Bookings for..."),
+        }),
       ]);
       const { db } = fakeDb({ detector: loopDetector });
       const stats = await runAssignmentRound(
@@ -468,7 +474,7 @@ describe("runAssignmentRound", () => {
           kind: "group",
           groupKey: "loop:tool-timeouts",
           signal: { title: "Tool calls time out", covers: "Traces where a tool...", excludes: "" },
-          anchorText: "Tool calls time out",
+          anchorText: "12 of 20 runs timed out",
         },
         {
           kind: "group",
