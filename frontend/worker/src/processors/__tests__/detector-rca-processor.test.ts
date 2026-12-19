@@ -457,6 +457,42 @@ describe("runRcaSession", () => {
     ).rejects.toThrow(/Model overloaded/);
   });
 
+  it('throws when message_end reports stopReason "aborted", even after text streamed', async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(
+        sseBody([
+          {
+            event: "message_update",
+            data: {
+              type: "message_update",
+              assistantMessageEvent: { type: "text_delta", delta: "Partial analysis" },
+            },
+          },
+          {
+            event: "message_end",
+            data: { type: "message_end", message: { stopReason: "aborted" } },
+          },
+        ]),
+      );
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(
+      runRcaSession({
+        findingId: "f1",
+        projectId: "p1",
+        workspaceId: "ws1",
+        traceId: "t1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+        hasGitHub: false,
+        ...EXEC,
+      }),
+    ).rejects.toThrow(/aborted/);
+  });
+
   it("throws when the stream ends with no accumulated text", async () => {
     const { prisma: p } = await import("@traceroot/core");
     vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);

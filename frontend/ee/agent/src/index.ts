@@ -1,7 +1,7 @@
 import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
 import { publicErrorMessage } from "@traceroot/core/public-error";
@@ -28,7 +28,15 @@ import {
   requireInternalSecret,
 } from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
-import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
+import {
+  claimRun,
+  drainActiveRuns,
+  isAcceptingRuns,
+  releaseRun,
+  runAgentStream,
+  setAcceptingRuns,
+  waitForRunToSettle,
+} from "./run-stream.js";
 import {
   isAgentTraceEnabled,
   turnTraceId,
@@ -70,6 +78,18 @@ const app = new Hono();
 
 // Every route but the health check requires the internal credential.
 app.use("*", requireInternalSecret());
+
+// Once shutdown begins, refuse every route that starts a turn, before it
+// touches the session or its executor: a turn claimed after the drain's
+// snapshot would be cut off by exit and never write its usage row.
+const refuseTurnsWhileShuttingDown: MiddlewareHandler = async (c, next) => {
+  if (c.req.method === "POST" && !isAcceptingRuns()) {
+    return c.json({ error: "agent service is shutting down" }, 503);
+  }
+  await next();
+};
+app.use("/api/v1/projects/:projectId/sessions/:sessionId/messages", refuseTurnsWhileShuttingDown);
+app.use("/api/v1/projects/:projectId/loop-runs/:runId", refuseTurnsWhileShuttingDown);
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 const PORT = parseInt(new URL(AGENT_SERVICE_URL).port || "8100", 10);
@@ -429,13 +449,29 @@ const cleanupSandboxes = createCleanup({
   clones: closeCloneWorkers,
   sessions: () => sessionExecutors.destroyAll(),
 });
+// Let in-flight turns settle so their usage rows are written before
+// cleanupSandboxes destroys the sandboxes they run in. The Loop consumer stops
+// first so it claims no new turn mid-drain; cleanupSandboxes stopping it again
+// is a no-op. Each step is bounded, so the whole shutdown fits inside prod's
+// 60s stop_grace_period.
+const drainRuns = createCleanup({
+  runs: async () => {
+    await stopLoopConsumer();
+    if (!(await drainActiveRuns(abortSessionRun))) throw new Error("runs did not settle");
+  },
+});
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
+  setAcceptingRuns(false);
   try {
     try {
+      // A drain that fails or times out must not skip the sandbox cleanup.
+      await drainRuns().catch(() => {
+        console.warn("[Agent] Some runs did not settle before shutdown; their usage may be lost");
+      });
       await cleanupSandboxes();
     } finally {
       await createCleanup({ database: () => prisma.$disconnect() })();
