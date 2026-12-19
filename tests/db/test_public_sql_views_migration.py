@@ -45,6 +45,15 @@ ERROR_TYPE_MIGRATION = MIGRATIONS_DIR / "015_add_error_type_to_public_spans_view
 # The migration that replaced the spans view to take the trace IDs a query filters on.
 TRACE_IDS_MIGRATION = MIGRATIONS_DIR / "018_add_trace_ids_to_public_spans_view.sql"
 
+# The migration that replaced the spans view to append the exception_source_* columns.
+EXCEPTION_SOURCE_MIGRATION = MIGRATIONS_DIR / "019_add_exception_source_columns.sql"
+
+EXCEPTION_SOURCE_COLUMNS = (
+    "exception_source_file",
+    "exception_source_line",
+    "exception_source_function",
+)
+
 # The predicate 018 adds to the spans view: inside the dedup subquery and in both
 # evaluation sub-selects.
 TRACE_IDS_PREDICATE = "(empty({trace_ids:Array(String)}) OR trace_id IN {trace_ids:Array(String)})"
@@ -555,6 +564,65 @@ def test_trace_ids_migration_narrows_the_spans_view_scans_and_down_restores_it()
     )
     assert f"\n      AND {TRACE_IDS_PREDICATE}\n    ORDER BY ch_update_time DESC\n" in replaced
     assert replaced.index("{trace_ids:Array(String)}") < replaced.index("LIMIT 1 BY")
+
+    # The traces view is not this migration's to change, in either direction.
+    for section in (up, down):
+        assert TABLE_VIEW_MAP["traces"] not in section
+
+
+def test_exception_source_migration_appends_columns_and_down_restores_018():
+    """019 appends the exception_source_* columns after error_type and restates
+    the view; its Down puts back 018's view exactly, definer clause included,
+    and drops the physical columns. The traces view is not touched."""
+    up, down = _sections(EXCEPTION_SOURCE_MIGRATION)
+    previous, _ = _sections(TRACE_IDS_MIGRATION)
+    view = TABLE_VIEW_MAP["spans"]
+
+    replaced = _create_statement(up, view)
+    restored = _create_statement(down, view)
+    assert replaced, "019 Up must replace the spans view"
+    assert restored, "019 Down must restore the spans view, not drop it"
+    for statement in (replaced, restored):
+        assert re.search(r"DEFINER\s*=\s*sql_gateway_writer\s+SQL SECURITY DEFINER", statement), (
+            "019 must keep sql_gateway_writer as the spans view definer, in Up and in Down"
+        )
+
+    original = _view_select(_create_statement(previous, view), view)
+    assert _view_select(restored, view) == original, "019 Down is not the 018 spans view"
+
+    added = _view_select(replaced, view)
+    assert [e.alias_or_name for e in added.expressions] == [
+        *[e.alias_or_name for e in original.expressions],
+        *EXCEPTION_SOURCE_COLUMNS,
+    ]
+    inner = added.args["from"].this
+    if isinstance(inner, exp.Subquery):
+        inner = inner.this
+    provided = {e.alias_or_name for e in inner.expressions}
+    for column in EXCEPTION_SOURCE_COLUMNS:
+        assert column in provided, f"019 inner SELECT does not provide {column!r}"
+
+    # Stronger than the alias check: stripping the three new expressions from
+    # BOTH the outer and inner SELECT must reproduce 018's body exactly, so a
+    # drift anywhere else in 019's restated view (bounds, dedup, exclusion
+    # sub-selects) fails here the way it would in the 018 test.
+    stripped = added.copy()
+    stripped.set(
+        "expressions",
+        [e for e in stripped.expressions if e.alias_or_name not in EXCEPTION_SOURCE_COLUMNS],
+    )
+    stripped_inner = stripped.args["from"].this
+    if isinstance(stripped_inner, exp.Subquery):
+        stripped_inner = stripped_inner.this
+    stripped_inner.set(
+        "expressions",
+        [e for e in stripped_inner.expressions if e.alias_or_name not in EXCEPTION_SOURCE_COLUMNS],
+    )
+    assert stripped == original, "019 Up is not the 018 spans view plus exception_source_*"
+
+    for column in EXCEPTION_SOURCE_COLUMNS:
+        assert re.search(rf"ADD COLUMN IF NOT EXISTS {column}\b", up), column
+        assert re.search(rf"DROP COLUMN IF EXISTS {column}", down), column
 
     # The traces view is not this migration's to change, in either direction.
     for section in (up, down):

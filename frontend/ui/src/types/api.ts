@@ -170,6 +170,14 @@ export interface Span {
   git_source_file: string | null;
   git_source_line: number | null;
   git_source_function: string | null;
+  // Where the span's exception was raised, extracted at ingest from the
+  // exception event's stacktrace (issue #3909). Distinct from the
+  // git_source_* call site above. Optional: spans ingested before the
+  // exception_source_* columns, and spans whose SDK sent no stacktrace,
+  // carry no origin.
+  exception_source_file?: string | null;
+  exception_source_line?: number | null;
+  exception_source_function?: string | null;
   pending?: boolean;
 }
 

@@ -40,6 +40,12 @@ class SpanSkeletonResponse(BaseModel):
     git_source_file: str | None = None
     git_source_line: int | None = None
     git_source_function: str | None = None
+    # Where the span's exception was raised; None unless ingest extracted it
+    # from the exception event's stacktrace (issue #3909). Distinct from the
+    # git_source_* call site recorded when the span was created.
+    exception_source_file: str | None = None
+    exception_source_line: int | None = None
+    exception_source_function: str | None = None
 
 
 class SpanResponse(SpanSkeletonResponse):

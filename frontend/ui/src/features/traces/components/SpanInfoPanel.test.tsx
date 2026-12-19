@@ -145,6 +145,43 @@ describe("SpanInfoPanel - Error box source location badges", () => {
     expect(errorMessage.className).toContain("break-all");
   });
 
+  it("shows the exception origin, not the call site, when the span carries one (#3909)", () => {
+    const originSelection: TraceSelection = {
+      type: "span",
+      span: {
+        ...mockSelection.span,
+        // Call site recorded by @observe: handler() invoked fail_step here.
+        git_source_file: "repro.py",
+        git_source_line: 12,
+        git_source_function: "handler",
+        // Raise site extracted from the exception stacktrace at ingest.
+        exception_source_file: "repro.py",
+        exception_source_line: 7,
+        exception_source_function: "fail_step",
+      },
+    };
+    render(<SpanInfoPanel projectId="proj-123" trace={mockTrace} selection={originSelection} />);
+
+    expect(screen.getByText("Raised at:")).toBeTruthy();
+    // The file and :line render in nested spans, so match on joined text
+    // the way the git_source_file badge test above does.
+    const originBadge = screen.getByText((content, element) => {
+      const text = element?.textContent || "";
+      return text.replace(/\s+/g, "") === "repro.py:7" && element?.tagName.toLowerCase() === "span";
+    });
+    expect(originBadge).toBeTruthy();
+    // The call site must not be presented as the failure location.
+    expect(screen.queryByText("Called from:")).toBeNull();
+    expect(document.body.textContent).not.toContain("repro.py:12");
+  });
+
+  it("labels the git source as the call site when no exception origin was stored", () => {
+    render(<SpanInfoPanel projectId="proj-123" trace={mockTrace} selection={mockSelection} />);
+
+    expect(screen.getByText("Called from:")).toBeTruthy();
+    expect(screen.queryByText("Raised at:")).toBeNull();
+  });
+
   it("renders the error_type chip first in the badge row", () => {
     render(<SpanInfoPanel projectId="proj-123" trace={mockTrace} selection={mockSelection} />);
 

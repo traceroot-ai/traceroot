@@ -226,8 +226,9 @@ class TestInsertSpansBatch:
         assert "environment" in columns
         assert row[columns.index("environment")] == "production"
         # 3 fixed breakdown columns collapsed into one usage_details map (net -2),
-        # then source, environment, is_evaluation and error_type added.
-        assert len(columns) == 28
+        # then source, environment, is_evaluation, error_type and the three
+        # exception_source_* columns added.
+        assert len(columns) == 31
         # Addressed by name, not position: `is_evaluation` extends the row, and a
         # positional assert would silently follow the wrong column.
         assert "is_evaluation" in columns
@@ -283,6 +284,9 @@ class TestInsertSpansBatch:
             "ch_update_time",
             "environment",
             "is_evaluation",
+            "exception_source_file",
+            "exception_source_line",
+            "exception_source_function",
         ]
 
     def test_optional_fields_none(self):
