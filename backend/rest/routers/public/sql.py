@@ -85,8 +85,9 @@ class SqlBodyLimitMiddleware:
     the cap, so the rest is never read into this process. Written as raw ASGI
     rather than a ``BaseHTTPMiddleware``, which would buffer the body itself.
 
-    ``path`` is matched as the router matches a route, anchored with ``^`` and ``$``,
-    so every path that reaches a route is capped, one ending in a newline included.
+    ``path`` is anchored with ``^`` and ``$``, which also match a path ending in a newline.
+    That is at least as wide as the router's own match, so every path that reaches a route
+    is capped.
     """
 
     def __init__(
