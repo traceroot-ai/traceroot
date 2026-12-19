@@ -133,6 +133,18 @@ export function createReadTool(executor: Executor): AgentTool<any> {
         offset?: number;
         limit?: number;
       };
+      // offset and limit are line numbers. A fractional offset reaches `tail -n +N`
+      // and fails there, and a zero, negative or fractional limit is used as an
+      // Array.slice end, which drops lines from the end or returns none and then
+      // reports a wrong "more lines" count. Reject those values before touching
+      // the file, so a missing file does not hide the parameter error.
+      if (offset !== undefined && offset > 1 && !Number.isInteger(offset)) {
+        throw new Error(`offset must be a positive whole number, got ${offset}`);
+      }
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+        throw new Error(`limit must be a positive whole number, got ${limit}`);
+      }
+
       if (!executor.isReady()) {
         await executor.init();
       }
