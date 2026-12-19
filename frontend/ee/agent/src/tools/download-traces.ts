@@ -26,6 +26,29 @@ function sanitizeName(name: string): string {
 }
 
 /**
+ * Injective encoding of a non-empty identifier into a single safe POSIX path segment.
+ *
+ * `[A-Za-z0-9_-]` pass through unchanged and every other UTF-8 byte (including
+ * `%`, `.`, `/`, `\`, and shell metacharacters) is percent-encoded as `%XX`, so
+ * distinct IDs such as `a/b` (`a%2Fb`), `a_b` (`a_b`), and `a%2Fb` (`a%252Fb`)
+ * never collide and no `.`, `..`, or path separator can appear in the segment.
+ */
+export function encodePathSegment(id: string): string {
+  return Array.from(Buffer.from(id, "utf8"), (byte) => {
+    if (
+      (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x61 && byte <= 0x7a) ||
+      (byte >= 0x30 && byte <= 0x39) ||
+      byte === 0x2d ||
+      byte === 0x5f
+    ) {
+      return String.fromCharCode(byte);
+    }
+    return `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }).join("");
+}
+
+/**
  * Core helper: fetch one trace from FastAPI and write its 3 files into targetDir.
  * Used by both download_traces (writes to /workspace/traces/) and
  * download_session (writes to /workspace/sessions/{id}/traces/).
@@ -42,7 +65,7 @@ export async function downloadOneTrace(
   // The dashboard read defaults to a lightweight skeleton (#1040); the agent
   // needs full fidelity for root-cause analysis.
   // URL parsers normalize standalone dot segments even after percent-encoding.
-  if (traceId === "." || traceId === "..") {
+  if (!traceId || traceId === "." || traceId === "..") {
     throw new Error("Invalid trace ID");
   }
   const url = `${FASTAPI_URL}/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}?fields=full`;
@@ -62,7 +85,8 @@ export async function downloadOneTrace(
   const trace = await res.json();
   const spans = trace.spans || [];
   const traceName = sanitizeName(trace.name || "unnamed");
-  const traceDir = `${targetDir}/${traceId}_${traceName}`;
+  const safeTraceId = encodePathSegment(traceId);
+  const traceDir = `${targetDir}/${safeTraceId}_${traceName}`;
 
   // trace.jsonl — metadata only (no spans)
   const traceMetadata = { ...trace };
