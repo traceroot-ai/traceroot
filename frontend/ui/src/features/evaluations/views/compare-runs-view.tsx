@@ -8,7 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { EmptyState } from "@/features/offline-eval/components";
 import { ProjectBreadcrumb } from "@/features/projects/components";
-import { pctFraction, changeSentiment, SENTIMENT_CLASS } from "@/features/offline-eval/utils";
+import {
+  pctFraction,
+  changeSentiment,
+  SENTIMENT_CLASS,
+  visibleChange,
+} from "@/features/offline-eval/utils";
 import { cn } from "@/lib/utils";
 import { useEvaluationRunDetails } from "../hooks";
 import type { ResultRow, RunDetail, ScoreRow } from "../types";
@@ -95,11 +100,12 @@ function Delta({
   fmt: (n: number) => string;
   higherIsBetter: boolean;
 }) {
-  if (value === 0) return null;
+  const text = visibleChange(value, fmt);
+  if (text === null) return null;
   return (
     <span className={cn("ml-1", SENTIMENT_CLASS[changeSentiment(value, higherIsBetter)])}>
       {value > 0 ? "+" : "−"}
-      {fmt(Math.abs(value))}
+      {text}
     </span>
   );
 }
