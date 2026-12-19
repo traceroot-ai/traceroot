@@ -355,6 +355,7 @@
             "pages": [
               "integrations/agno",
               "integrations/autogen",
+              "integrations/camel",
               "integrations/claude-agent-sdk",
               "integrations/crewai",
               "integrations/dspy",
