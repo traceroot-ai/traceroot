@@ -144,6 +144,7 @@ def test_the_offered_fields_are_the_trace_list_fields_without_trace_id():
     assert _parse_offered_fields() == trace_list
     assert [c.name for c in FILTER_COLUMNS if not c.detector_trigger] == [
         "trace_id",
+        "git_ref",
         "signal_id",
         "span_kind",
         "status",

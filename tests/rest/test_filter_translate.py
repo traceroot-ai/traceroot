@@ -1003,3 +1003,26 @@ def test_a_level_with_no_lowering_raises_not_implemented_naming_the_level_and_fi
 
     assert "SPAN_WINDOW" in str(excinfo.value)
     assert "future_field" in str(excinfo.value)
+
+
+# --- git_ref (trace-level categorical) -------------------------------------
+
+
+def test_git_ref_in_is_an_inline_traces_row_predicate():
+    """A version filter reads the traces row directly, with no span scan, and binds
+    the versions as one Array parameter."""
+    params: dict = {}
+    (cond,) = build_conditions(
+        [Predicate(field="git_ref", op="in", value=["9c1e4f2", "a77d0b1"])], params
+    )
+    assert cond == "t.git_ref IN {f_git_ref_0:Array(String)}"
+    assert params["f_git_ref_0"] == ["9c1e4f2", "a77d0b1"]
+    assert "spans" not in cond
+
+
+def test_git_ref_takes_only_a_non_empty_list_of_strings():
+    for bad in ([], "9c1e4f2", [1], None):
+        with pytest.raises(ValueError):
+            build_conditions([Predicate(field="git_ref", op="in", value=bad)], {})
+    with pytest.raises(ValueError, match="operator"):
+        build_conditions([Predicate(field="git_ref", op="eq", value="9c1e4f2")], {})
