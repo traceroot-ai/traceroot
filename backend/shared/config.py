@@ -282,6 +282,18 @@ class IngestSettings(BaseSettings):
     # Repeated entries of any kind per batch (spans, events, attributes, ...), counted likewise.
     max_objects: int = Field(500_000, gt=0)
 
+    @property
+    def max_json_bytes(self) -> int:
+        """An OTLP/JSON body once gunzipped: a quarter of ``max_unzipped_bytes``.
+
+        Protobuf is counted on the wire before anything is built, but json.loads
+        builds every value first, at up to about 75 bytes of Python per 3 bytes of
+        JSON. At the default 8 MiB the worst body measured peaks near 210 MiB
+        before the budgets refuse it, below a protobuf batch at its budget (about
+        244 MiB); see #3675 for the measurements.
+        """
+        return self.max_unzipped_bytes // 4
+
 
 class WorkerSettings(BaseSettings):
     """Celery ingest worker settings.
