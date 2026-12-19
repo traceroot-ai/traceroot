@@ -1,14 +1,14 @@
 ---
 title: "CAMEL-AI Observability & Multi-Agent Tracing"
 sidebarTitle: CAMEL-AI
-description: "Trace CAMEL-AI agent steps, LLM requests, and tool executions in Python with OpenTelemetry and traceroot."
+description: "Trace CAMEL-AI agent steps, LLM calls, and tool executions in Python with OpenTelemetry and traceroot."
 ---
 
-[CAMEL-AI](https://www.camel-ai.org/) is an open-source framework for building multi-agent systems. Its traceroot integration records agent steps, model calls, tool arguments and results, and session context in Python. See the [CAMEL-AI documentation](https://docs.camel-ai.org/) for the framework's agent and model APIs. Token cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Tracing is built on OpenTelemetry and works with [traceroot Cloud](https://app.traceroot.ai), including the free plan, or [self-hosted](/developer/self-hosting) deployments.
+traceroot traces [CAMEL-AI](https://www.camel-ai.org/) agents in Python. It captures synchronous, asynchronous, and streaming [`ChatAgent`](https://docs.camel-ai.org/key_modules/agents) steps, their inputs and outputs, LLM calls, tool executions, and latency. traceroot records model token usage when available and calculates cost for models in its [pricing table](/tracing/cost-tracking#pricing-coverage). Tracing is built on OpenTelemetry. Use [traceroot Cloud](https://app.traceroot.ai), including the free plan, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
-Use Python 3.11–3.14.
+The traceroot Python SDK requires Python 3.11 or later. See the [CAMEL-AI installation guide](https://docs.camel-ai.org/get_started/installation) for the framework's supported Python versions.
 
 ```bash
 pip install traceroot camel-ai
@@ -16,9 +16,9 @@ pip install traceroot camel-ai
 
 ## Set up
 
-Create a project and copy its API key from [traceroot Cloud](https://app.traceroot.ai). The example also requires an [OpenAI API key](https://platform.openai.com/api-keys) with access to GPT-5.4 mini.
+On your project's **Tracing** page in [traceroot Cloud](https://app.traceroot.ai), select **Manual** and **Generate** to create an API key. The example requires an [OpenAI API key](https://platform.openai.com/api-keys) with access to GPT-5.4 mini.
 
-Set these environment variables before importing any CAMEL modules:
+Set these environment variables before importing CAMEL:
 
 ```bash
 export TRACEROOT_ENABLED=true
@@ -27,11 +27,11 @@ export TRACEROOT_API_KEY="your-project-api-key"
 export OPENAI_API_KEY="your-openai-api-key"
 ```
 
-`ModelFactory.create()` initializes traceroot from the environment when tracing is enabled.
+`ModelFactory.create()` initializes traceroot from the environment when tracing is enabled. Set `LANGFUSE_ENABLED=false` because that integration takes precedence if enabled.
 
-### Configure tracing explicitly
+### Optional configuration
 
-To enable native OpenAI instrumentation, call `configure_traceroot()` in your application before creating the first model or agent:
+To enable native OpenAI instrumentation, call `configure_traceroot()` before the first SDK initialization or model creation:
 
 ```python
 from camel.utils import configure_traceroot
@@ -39,9 +39,11 @@ from camel.utils import configure_traceroot
 configure_traceroot(integrations=["openai"])
 ```
 
-CAMEL also records model calls when native provider instrumentation does not capture them. On first initialization, `configure_traceroot()` accepts `api_key` and `host_url`, which override the corresponding environment variables. Passing `enabled=False` disables span export on initialization. Set `TRACEROOT_ENABLED=true` before importing CAMEL even when configuring tracing explicitly.
+When native provider instrumentation records an LLM span, CAMEL avoids emitting a duplicate. Otherwise, CAMEL records the model call itself.
 
-`get_traceroot_status()` reports the configuration state, SDK version, and API key presence without initializing the SDK or returning the key. `is_traceroot_available()` checks whether CAMEL has an enabled tracing client.
+On first initialization, `configure_traceroot()` also accepts `api_key` and `host_url` to override the corresponding environment variables, and `enabled=False` to disable span export. Later calls reuse the existing SDK client.
+
+Both status functions are available from `camel.utils` and can be called without initializing the SDK. `get_traceroot_status()` reports the SDK version, local configuration, and API key presence. `is_traceroot_available()` checks whether CAMEL has an enabled tracing client.
 
 ### Self-hosting
 
@@ -55,7 +57,7 @@ Omit the `/api/v1` suffix. Keep the other environment variables from the setup a
 
 ## Usage
 
-Create a CAMEL `ChatAgent` with a math tool. The model chooses the tool, CAMEL executes it, and the result is sent back to the model for the final answer.
+Create a [CAMEL model](https://docs.camel-ai.org/key_modules/models) with `ModelFactory` and give a `ChatAgent` the `math_add` tool from `MathToolkit`. The model selects the tool, CAMEL executes it, and the model uses the tool result to generate the answer.
 
 ```python
 import traceroot
@@ -65,45 +67,64 @@ from camel.toolkits import MathToolkit
 from camel.types import ModelPlatformType, ModelType
 from camel.utils import get_traceroot_status
 
-model = ModelFactory.create(
-    model_platform=ModelPlatformType.OPENAI,
-    model_type=ModelType.GPT_5_4_MINI,
-)
 
-status = get_traceroot_status()
-print(f"traceroot status: {status['reason']}")
-if not status["configured"]:
-    raise RuntimeError("Check your traceroot configuration.")
+def main() -> None:
+    model = ModelFactory.create(
+        model_platform=ModelPlatformType.OPENAI,
+        model_type=ModelType.GPT_5_4_MINI,
+    )
 
-try:
-    agent = ChatAgent(
-        model=model,
-        tools=[MathToolkit().math_add],
-        max_iteration=3,
-    )
-    response = agent.step(
-        "Use math_add once to add 222991 and 1111. "
-        "Return only the digits of the result."
-    )
-    if response.msg is None:
-        raise RuntimeError("Expected a final answer.")
-    print(response.msg.content)
-finally:
-    traceroot.flush()
+    status = get_traceroot_status()
+    print(f"traceroot status: {status['reason']}")
+    if not status["configured"]:
+        raise RuntimeError("Check your traceroot configuration.")
+
+    try:
+        agent = ChatAgent(
+            model=model,
+            tools=[MathToolkit().math_add],
+            max_iteration=3,
+        )
+        response = agent.step(
+            "Use math_add once to add 222991 and 1111. "
+            "Return only the digits of the result."
+        )
+        if response.msg is None:
+            raise RuntimeError("Expected a final answer.")
+        print(response.msg.content)
+    finally:
+        traceroot.flush()
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-A typical run makes two billable OpenAI requests and prints `traceroot status: ready` followed by the answer `224102`.
+Save the script as `camel_tracing.py` and run it in the same shell as the setup commands:
+
+```bash
+python camel_tracing.py
+```
+
+A successful run typically makes two OpenAI requests and prints:
+
+```text
+traceroot status: ready
+224102
+```
 
 ## Verify
 
-1. **In the traceroot UI**: Navigate to **Tracing > Traces** and open the trace rooted at `ChatAgent.step`. For a run with one tool call, expand the agent span to inspect the three child spans:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in your project. Open the trace rooted at `ChatAgent.step`. For a run with one tool call using CAMEL's model instrumentation, the trace contains four spans:
 
    ```text
    ChatAgent.step
-   ├── LLM call (selects math_add)
-   ├── math_add (222991 + 1111 = 224102)
-   └── LLM call (answers using the tool result)
+   ├── gpt-5.4-mini-2026-03-17
+   ├── math_add
+   └── gpt-5.4-mini-2026-03-17
    ```
+
+   Expand `math_add` to inspect the arguments and result. With native OpenAI instrumentation enabled, the Chat Completions requests appear as `ChatCompletion` spans instead of model-named spans.
 
 2. **Via the CLI**: Set up the [traceroot CLI](/cli/get-started) and run `traceroot traces list` to inspect recent traces from the terminal.
 
@@ -111,55 +132,59 @@ A typical run makes two billable OpenAI requests and prints `traceroot status: r
 
 | Span type | Created for | What it records |
 |---|---|---|
-| Agent | Each `ChatAgent.step()` or `ChatAgent.astep()` call | Agent ID, model type, input and output, termination reasons when present |
-| LLM | Each traced model request | Model name, input messages, output and token usage when reported by the provider |
-| Tool | Each instrumented tool execution | Tool name, arguments, result and errors |
+| Agent | Each `ChatAgent.step()` or `ChatAgent.astep()` call | Agent ID and type, model type, step input and output, termination reasons when present |
+| LLM | Each traced model request | Model name, input messages, model output, and token usage when available |
+| Tool | Each instrumented tool execution | Tool name, arguments, output, and error status |
 
-Every span records its duration. CAMEL also propagates session IDs, user IDs, metadata and tags from the active tracing context. Use [sessions](/tracing/sessions) to group related agent runs.
+Every span records its duration. CAMEL respects the `mask_tool_output` setting when recording tool results.
+
+For a standalone agent step without an existing session, CAMEL uses the agent ID as the session ID. Use [`traceroot.using_attributes()`](/tracing/sessions) to assign a shared session ID across related agent runs. CAMEL also propagates user IDs, metadata, and tags from the active tracing context.
 
 ## Limitations
 
-- The traceroot SDK is an optional dependency and must be installed separately.
-- If `LANGFUSE_ENABLED=true`, CAMEL disables its traceroot integration.
+- Custom operations outside CAMEL's instrumented execution paths can be traced using the [Python SDK](/tracing/python-sdk).
 - For streaming requests, consume or close the response before flushing. With traceroot 0.5.2, closing a native OpenAI structured stream early while retaining the stream object may delay export of its LLM span.
 
 ## Troubleshooting
 
 ### No traces arrive
 
-Check that `TRACEROOT_ENABLED=true` and `LANGFUSE_ENABLED=false` are set before importing CAMEL. Set a valid `TRACEROOT_API_KEY`. After creating the model, inspect `get_traceroot_status()["reason"]` for the configuration state (for example, `missing_api_key`, `sdk_unavailable`, or `langfuse_enabled`). A `ready` status confirms local client configuration. Verify export in the traceroot UI.
+Check that `TRACEROOT_ENABLED=true` and `LANGFUSE_ENABLED=false` are set before importing CAMEL and that `TRACEROOT_API_KEY` is configured. After creating the model, inspect `get_traceroot_status()["reason"]` for the configuration state, such as `missing_api_key`, `sdk_unavailable`, or `disabled`. A `ready` status confirms local SDK configuration. Verify trace delivery in the traceroot UI.
 
-### Provider instrumentation is missing
+### No token counts or cost
 
-Call `configure_traceroot(integrations=["openai"])` before the first model or agent is created. The first SDK initialization determines its integrations. Later calls reuse the existing SDK client.
+Check whether the model response includes token usage. For OpenAI requests, you can also enable native provider instrumentation as shown in [Optional configuration](#optional-configuration). traceroot estimates missing token counts when possible. Calculated costs require a model ID that matches the [pricing table](/tracing/cost-tracking#pricing-coverage).
 
-### Spans are missing at process exit
+### Spans are missing from short-lived processes
 
-Call `traceroot.flush()` after the agent finishes so buffered spans are exported before your script exits.
+The SDK buffers spans before export. Call `traceroot.flush()` after the agent finishes, especially in notebooks or applications that may suspend the process before buffered spans are sent.
 
 ## Run the example
 
+From the CAMEL repository root, follow the setup in `examples/observability/README_traceroot.md` and run `python examples/observability/traceroot_example.py`.
+
 <Card title="CAMEL observability example" icon="python" href="https://github.com/camel-ai/camel/tree/master/examples/observability">
-  Explore the traceroot example and setup guide in the CAMEL repository.
+  Open the CAMEL observability examples for the traceroot Python script and setup guide.
 </Card>
 
 ## FAQ
 
 <AccordionGroup>
   <Accordion title="Is CAMEL tracing based on OpenTelemetry?">
-    Yes. CAMEL uses the traceroot Python SDK to record agent and tool executions as OpenTelemetry spans. Model spans come from CAMEL's own instrumentation or the native provider instrumentation configured in the SDK. Spans are exported to traceroot so their parent-child relationships, latency, inputs and outputs can be inspected together.
+    Yes. CAMEL uses the traceroot Python SDK to record agent and tool executions as OpenTelemetry spans. LLM spans come from CAMEL's model instrumentation or enabled native provider instrumentation. The SDK exports spans to traceroot over OTLP so their parent-child relationships, inputs, outputs, and latency can be inspected together.
   </Accordion>
   <Accordion title="How is token cost calculated for CAMEL agents?">
-    traceroot uses token counts recorded on LLM spans and their model IDs to look up rates in its [pricing table](/tracing/cost-tracking#pricing-coverage). The reported usage and rates determine the cost for each model call. If a provider omits usage or the model has no matching rate, cost information may be unavailable.
+    traceroot uses token counts recorded on LLM spans or estimates missing usage when possible. It calculates the cost for each model call by matching its model ID against the [pricing table](/tracing/cost-tracking#pricing-coverage). Models without a matching price can still have token usage recorded. See [Cost Tracking](/tracing/cost-tracking) for pricing coverage and calculation details.
   </Accordion>
   <Accordion title="Can I trace CAMEL agents on the free plan or self-host traceroot?">
-    Yes. The traceroot Cloud free plan includes 50k events in total per workspace. You can use the same CAMEL tracing setup with a [self-hosted instance](/developer/self-hosting) by setting the instance's project API key and API origin. See [pricing](https://traceroot.ai/pricing) for Cloud plans and usage limits.
+    Yes. The traceroot Cloud free plan includes 50k events in total per workspace. You can use the same CAMEL tracing setup with a [self-hosted instance](/developer/self-hosting) by setting the instance's project API key and API origin. See [pricing](/getting-started/pricing-and-limits) for Cloud plans and usage limits.
   </Accordion>
 </AccordionGroup>
 
 ## Related guides
 
 - [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing](https://traceroot.ai/blog/llm-observability-pricing)
 - [traceroot pricing](https://traceroot.ai/pricing)
 
 ## Next steps
