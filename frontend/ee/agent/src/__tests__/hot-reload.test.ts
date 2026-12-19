@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   rememberExecutors,
   rememberCleanup,
+  rememberLoopConsumer,
   closePreviousListener,
   registerSignalHandlers,
   rememberListener,
@@ -46,6 +47,14 @@ afterEach(() => {
 });
 
 describe("closePreviousListener", () => {
+  it("stops the previous Loop consumer once", async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    rememberLoopConsumer(stop);
+    await closePreviousListener();
+    await closePreviousListener();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it("does nothing when no previous execution left a listener", async () => {
     await expect(closePreviousListener()).resolves.toBeUndefined();
   });
