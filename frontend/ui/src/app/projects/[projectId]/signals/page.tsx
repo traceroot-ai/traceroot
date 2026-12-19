@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { PlanType } from "@traceroot/core";
 import { DateFilterSelect } from "@/components/date-filter-select";
+import { clampDateFilter, findDateFilterOption } from "@/lib/date-filter";
 import { LoadingState } from "@/components/ui/loading-state";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { PricingDialog } from "@/ee/features/billing/PricingDialog";
@@ -143,12 +144,17 @@ export default function SignalsPage() {
     />
   );
   // The Tracing list narrowed to one signal's traces, in the same time range.
-  // With a git ref, narrowed further to the traces of that code version.
+  // With a git ref, narrowed further to the traces of that code version, over the
+  // widest range the plan keeps: a Versions row counts the signal's whole life.
   const tracesHref = (signalId: string, traceId?: string, gitRef?: string) =>
     buildUrlWithFilters(`/projects/${projectId}/traces`, {
-      dateFilter: state.dateFilter,
-      customStartDate: state.customStartDate,
-      customEndDate: state.customEndDate,
+      ...(gitRef
+        ? { dateFilter: clampDateFilter(findDateFilterOption("90d"), retention.retentionDays) }
+        : {
+            dateFilter: state.dateFilter,
+            customStartDate: state.customStartDate,
+            customEndDate: state.customEndDate,
+          }),
       extraParams: {
         filters: serializeFiltersParam([
           { field: "signal_id", op: "eq", value: signalId },

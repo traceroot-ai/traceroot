@@ -72,7 +72,9 @@ function hit(gitRef: string | null, startMs: number): WaitingHitRow {
 async function round(detectorId: string, ...hits: WaitingHitRow[]) {
   const waiting = [...hits];
   const backend: SignalsBackend = {
-    waitingHits: async () => [...waiting],
+    // As the backend query does, only hits detected since the round's start time.
+    waitingHits: async (_projectId, _detectorId, sinceMs) =>
+      waiting.filter((w) => w.timestamp_ms >= sinceMs),
     writeAssignments: async (rows: AssignmentRow[]) => {
       for (const r of rows)
         waiting.splice(
@@ -154,7 +156,7 @@ describe.skipIf(!url)("Which build reopened a signal, on Postgres", () => {
 
   it("names the build that reopened it, and a later hit from another build leaves that intact", async () => {
     const { detectorId } = await newLoop();
-    expect(await round(detectorId, hit(OLD, Date.now() - 60_000))).toMatchObject({ created: 1 });
+    expect(await round(detectorId, hit(OLD, Date.now()))).toMatchObject({ created: 1 });
     const signal = await db.signal.findFirstOrThrow({ where: { detectorId } });
     await announce();
 
@@ -181,7 +183,7 @@ describe.skipIf(!url)("Which build reopened a signal, on Postgres", () => {
 
   it("keeps today's reopen rule: an old build and a trace without a ref still reopen it", async () => {
     const { detectorId } = await newLoop();
-    await round(detectorId, hit(OLD, Date.now() - 60_000));
+    expect(await round(detectorId, hit(OLD, Date.now()))).toMatchObject({ created: 1 });
     const signal = await db.signal.findFirstOrThrow({ where: { detectorId } });
     await announce();
 
@@ -202,5 +204,26 @@ describe.skipIf(!url)("Which build reopened a signal, on Postgres", () => {
     expect(items).toEqual([expect.objectContaining({ kind: "reopened" })]);
     expect(items[0]).not.toHaveProperty("reopenedRef");
     expect(email.text).not.toContain(" · in ");
+  });
+
+  it("names the build once a retry brings the trace row the reopening hit lacked", async () => {
+    const { detectorId } = await newLoop();
+    expect(await round(detectorId, hit(OLD, Date.now()))).toMatchObject({ created: 1 });
+    const signal = await db.signal.findFirstOrThrow({ where: { detectorId } });
+    await announce();
+
+    // The trace row is not visible yet: the hit reopens the signal by its detection time.
+    const after = await resolve(signal.id);
+    const early = { ...hit(null, after), trace_start_ms: null };
+    expect(await round(detectorId, early)).toMatchObject({ reopened: 1 });
+    expect((await attribution(signal.id)).events).toEqual([{ gitRef: null }]);
+
+    // ClickHouse returns the hit again, now with its trace row: the reopen names its build.
+    await round(detectorId, { ...early, trace_start_ms: after, git_ref: REGRESSED });
+    const { detail, events, items, email } = await attribution(signal.id);
+    expect(events).toEqual([{ gitRef: REGRESSED }]);
+    expect(detail.lastReopen).toMatchObject({ gitRef: REGRESSED });
+    expect(items).toEqual([expect.objectContaining({ kind: "reopened", reopenedRef: REGRESSED })]);
+    expect(email.text).toContain(`· in ${REGRESSED.slice(0, 7)}`);
   });
 });

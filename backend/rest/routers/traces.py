@@ -267,8 +267,8 @@ async def get_filter_values(
 ):
     """Distinct values for an open-ended categorical filter field.
 
-    Only fields the registry marks as distinct-query (model_name, environment, git_ref) are
-    listable; static-enum and numeric fields are rejected.
+    Only fields the registry marks as distinct-query are listable; static-enum
+    and numeric fields are rejected.
     The field is resolved through the registry before it reaches SQL, so it can never
     be a raw client-supplied column name.
 

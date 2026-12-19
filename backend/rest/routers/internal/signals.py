@@ -144,12 +144,14 @@ def list_waiting_hits(
         },
     )
     entry_by_finding = {fid: entry for fid, entry in entries.result_rows}
-    # Each trace's start and code version, so signals can reopen by time and by version.
+    # Each trace's start and code version, so signals can reopen by time and name the version.
+    # The ref is tuple-wrapped because bare argMax skips NULLs: a trace whose latest
+    # row has no ref must read as none, as on the trace page, not as an older row's.
     starts = ch.query(
         """
         SELECT trace_id,
                toUnixTimestamp64Milli(argMax(trace_start_time, ch_update_time)) AS start_ms,
-               argMax(git_ref, ch_update_time) AS git_ref
+               tupleElement(argMax(tuple(git_ref), ch_update_time), 1) AS git_ref
         FROM traces
         WHERE project_id = {project_id:String}
           AND trace_id IN {trace_ids:Array(String)}

@@ -1079,8 +1079,6 @@ model Signal {
   // 0 at creation, +1 on every automatic reopen. Keys signal_rcas, and tells the
   // digest whether this opening was announced.
   reopenSeq         Int       @default(0) @map("reopen_seq")
-  // Set by "resolve in next version": the git refs that had hits when the signal was
-  // resolved. While non-empty, a hit from one of these refs does not reopen it.
   hitCount          Int       @default(0) @map("hit_count")
   firstSeenAt       DateTime  @map("first_seen_at") @db.Timestamp(6)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamp(6)
@@ -1189,6 +1187,7 @@ model SignalStatusEvent {
   reason      String?  @db.VarChar // RESOLVE_REASONS / DISMISS_REASONS; "new_hit" for an automatic reopen
   note        String?  @db.Text // at most SIGNAL_NOTE_MAX_LENGTH characters
   gitRef      String?  @map("git_ref") @db.VarChar // the ref of the hit behind an automatic reopen
+  runId       String?  @map("run_id") @db.VarChar // the hit (detector run) behind an automatic reopen
   createTime  DateTime @default(now()) @map("create_time") @db.Timestamp(6)
 
   signal Signal @relation(fields: [signalId], references: [id], onDelete: Cascade, onUpdate: NoAction)

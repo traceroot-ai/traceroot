@@ -113,6 +113,13 @@ export async function applyAssignment(
       if (Object.keys(late).length > 0) {
         await tx.signalHit.update({ where: { runId: hit.runId }, data: late });
       }
+      // A reopen this hit caused before its trace row was visible names its version now.
+      if (late.gitRef) {
+        await tx.signalStatusEvent.updateMany({
+          where: { signalId: done.signal.id, runId: hit.runId, gitRef: null },
+          data: { gitRef: late.gitRef },
+        });
+      }
       return {
         outcome: "duplicate",
         signalId: done.signal.id,
@@ -154,7 +161,7 @@ export async function applyAssignment(
       reopenSeq = target.reopenSeq;
       outcome = "attached";
       if (hitReopensSignal(target, hit.traceStartTime ?? hit.seenAt)) {
-        reopenSeq = await reopenSignalForHit(tx, target.id, hit.gitRef);
+        reopenSeq = await reopenSignalForHit(tx, target.id, hit);
         outcome = "reopened";
       }
       await tx.signal.update({

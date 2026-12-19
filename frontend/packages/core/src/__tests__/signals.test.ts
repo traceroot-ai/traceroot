@@ -287,11 +287,12 @@ describe("reopenSignalForHit", () => {
         reason: "new_hit",
         note: null,
         gitRef: null,
+        runId: null,
       },
     ]);
   });
 
-  it("records the code version of the hit that reopened the signal", async () => {
+  it("records the hit that reopened the signal, and its code version", async () => {
     const events: Record<string, unknown>[] = [];
     const tx = {
       signal: { update: vi.fn(async () => ({ reopenSeq: 1 })) },
@@ -299,8 +300,10 @@ describe("reopenSignalForHit", () => {
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => events.push(data)),
       },
     };
-    await reopenSignalForHit(tx as never, "sig1", "c58b0e4");
-    expect(events).toEqual([expect.objectContaining({ reason: "new_hit", gitRef: "c58b0e4" })]);
+    await reopenSignalForHit(tx as never, "sig1", { runId: "run1", gitRef: "c58b0e4" });
+    expect(events).toEqual([
+      expect.objectContaining({ reason: "new_hit", gitRef: "c58b0e4", runId: "run1" }),
+    ]);
   });
 });
 

@@ -65,6 +65,8 @@ beforeEach(() => {
   db.signalHit.groupBy.mockResolvedValue([]);
   db.signalStatusEvent.findFirst.mockResolvedValue(null);
   db.detector.findMany.mockResolvedValue([]);
+  // A signal in the project by default, so each detail test runs on its own; the 404 test overrides it.
+  db.signal.findFirst.mockResolvedValue(SIGNAL_ROW);
 });
 
 describe("POST /api/internal/project-signals", () => {
@@ -278,10 +280,11 @@ describe("POST /api/internal/project-signals", () => {
       { gitRef: null, hits: 1, firstSeenAt: null, lastSeenAt: null },
     ]);
     expect(signal.lastReopen).toEqual({ gitRef: "f9e8d7c", reopenedAt: T0.toISOString() });
-    expect(db.signalStatusEvent.findFirst.mock.calls[0][0].where).toEqual({
-      signalId: "sig-1",
-      actorUserId: "system",
-      reason: "new_hit",
+    // The latest automatic reopen, with only the fields the detail returns.
+    expect(db.signalStatusEvent.findFirst).toHaveBeenCalledWith({
+      where: { signalId: "sig-1", actorUserId: "system", reason: "new_hit" },
+      orderBy: { createTime: "desc" },
+      select: { gitRef: true, createTime: true },
     });
   });
 

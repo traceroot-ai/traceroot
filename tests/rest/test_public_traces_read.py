@@ -288,7 +288,8 @@ class TestPublicListTraceFilterValues:
         resp = client.get("/api/v1/public/traces/filter-values/git_ref", headers=AUTH_HEADER)
         assert resp.status_code == 200
         assert resp.json()["values"] == [{"value": "9c1e4f2", "count": 7}]
-        assert mock_reader.get_distinct_trace_values.call_args.kwargs["column"] == "git_ref"
+        kw = mock_reader.get_distinct_trace_values.call_args.kwargs
+        assert (kw["project_id"], kw["column"]) == ("proj-A", "git_ref")
         mock_reader.get_distinct_span_values.assert_not_called()
 
     def test_non_enumerable_field_is_400(self, client, mock_reader):

@@ -135,7 +135,11 @@ class TestWaitingHits:
         assert payload_call.kwargs["parameters"]["finding_ids"] == ["f1"]
         assert payload_call.kwargs["parameters"]["trace_ids"] == ["t1"]
         assert "argMax(trace_start_time, ch_update_time)" in trace_call.args[0]
-        assert "argMax(git_ref, ch_update_time) AS git_ref" in trace_call.args[0]
+        # NULL-preserving: the latest row's ref, even when that row has none.
+        assert (
+            "tupleElement(argMax(tuple(git_ref), ch_update_time), 1) AS git_ref"
+            in trace_call.args[0]
+        )
         assert trace_call.kwargs["parameters"] == {"project_id": "p1", "trace_ids": ["t1"]}
 
     def test_reads_a_missing_or_empty_git_ref_as_none(self, client, mock_ch):
