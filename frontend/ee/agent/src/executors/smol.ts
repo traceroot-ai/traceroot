@@ -4,25 +4,35 @@ import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-com
 
 export class SmolExecutor implements Executor {
   private machine: Machine | null = null;
+  /** Bumped by destroy(), so an init() that started earlier knows it was cancelled. */
+  private generation = 0;
 
   async init(): Promise<void> {
     console.log("[SmolExecutor] Creating machine...");
 
+    const generation = this.generation;
     const target = process.env.SMOL_TARGET === "local" ? "local" : "cloud";
     // Same base image and runtime tools as DaytonaExecutor; autoStopSeconds is its
     // autoStopInterval. A stopped machine is kept, so ttlSeconds deletes it a day
     // after creation. Both apply on the cloud and are ignored on a local machine.
-    this.machine = await Machine.create(
+    const machine = await Machine.create(
       { image: "ubuntu:24.04", network: true, autoStopSeconds: 15 * 60, ttlSeconds: 24 * 60 * 60 },
       { target },
     );
+    if (generation !== this.generation) {
+      // destroy() ran while the machine was being created and found nothing to
+      // delete, so delete the machine that arrived after it.
+      await deleteMachine(machine);
+      throw new Error("Machine creation was cancelled: the sandbox was destroyed during init()");
+    }
+    this.machine = machine;
 
     await this.setup("mkdir -p /workspace/repos /workspace/traces /workspace/notes");
     await this.setup(
       "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null",
     );
 
-    console.log(`[SmolExecutor] Machine ready: ${this.machine.name}`);
+    console.log(`[SmolExecutor] Machine ready: ${machine.name}`);
   }
 
   // A failed step deletes the machine, so the next tool call runs init() again.
@@ -72,14 +82,13 @@ export class SmolExecutor implements Executor {
   }
 
   async destroy(): Promise<void> {
+    this.generation += 1;
     if (!this.machine) return;
-    console.log(`[SmolExecutor] Deleting machine ${this.machine.name}`);
-    try {
-      await this.machine.delete();
-    } catch {
-      // Ignore errors during cleanup
-    }
+    // Cleared before the delete, so a newer init() during it keeps its machine.
+    const machine = this.machine;
     this.machine = null;
+    console.log(`[SmolExecutor] Deleting machine ${machine.name}`);
+    await deleteMachine(machine);
   }
 
   // Shared with DockerExecutor: caller-supplied values reach git only through env.
@@ -96,5 +105,17 @@ export class SmolExecutor implements Executor {
     if (result.code !== 0) {
       throw new Error(result.stdout || result.stderr || "git clone failed");
     }
+  }
+}
+
+// A machine that cannot be deleted keeps running, so name it for the operator.
+async function deleteMachine(machine: Machine): Promise<void> {
+  try {
+    await machine.delete();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[SmolExecutor] Failed to delete machine ${machine.name}; delete it by hand: ${msg}`,
+    );
   }
 }
