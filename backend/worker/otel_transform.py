@@ -174,6 +174,15 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
     "llm.model_name",
     "llm.input_messages",
     "llm.output_messages",
+    # Langfuse SDK attributes extracted into dedicated fields below.
+    # langfuse.observation.metadata.* / langfuse.trace.metadata.* are NOT
+    # listed: they have no dedicated column and belong in metadata.
+    "langfuse.observation.type",
+    "langfuse.observation.input",
+    "langfuse.observation.output",
+    "langfuse.observation.model.name",
+    "langfuse.observation.usage_details",
+    "langfuse.observation.cost_details",
 }
 
 
@@ -505,6 +514,67 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
+def _parse_langfuse_details(raw: Any) -> dict[str, Any]:
+    """Decode a Langfuse usage/cost details attribute to a dict, or {}.
+
+    The SDK writes these as a JSON string (``{"input": 18, "output": 4}``);
+    untrusted wire input, so malformed payloads degrade to no reported
+    usage instead of failing ingestion, as in parse_manual_usage.
+    """
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            logger.warning("Langfuse details attribute is not valid JSON; ignoring it")
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def parse_langfuse_usage(raw: Any) -> ReportedUsage:
+    """Map langfuse.observation.usage_details onto reported token counts."""
+    details = _parse_langfuse_details(raw)
+    return ReportedUsage(
+        input_tokens=_count_or_none(details.get("input"))
+        if _usable_token_value(details.get("input"))
+        else None,
+        output_tokens=_count_or_none(details.get("output"))
+        if _usable_token_value(details.get("output"))
+        else None,
+        cache_read_tokens=_count_or_none(details.get("cache_read_input_tokens"))
+        if _usable_token_value(details.get("cache_read_input_tokens"))
+        else None,
+        cache_write_tokens=_count_or_none(details.get("cache_creation_input_tokens"))
+        if _usable_token_value(details.get("cache_creation_input_tokens"))
+        else None,
+    )
+
+
+def parse_langfuse_cost(raw: Any) -> float | None:
+    """Total cost from langfuse.observation.cost_details, when usable.
+
+    Without a usable ``total``, sum the disjoint buckets: input and output
+    are required, and the cache buckets are added when present. A present
+    but unusable bucket makes the sum unknowable, so it degrades to no
+    reported cost rather than a silently undercounted one.
+    """
+    details = _parse_langfuse_details(raw)
+    total = _usable_cost(details.get("total"))
+    if total is not None:
+        return total
+    keys = ("input", "output", "cache_read_input_tokens", "cache_creation_input_tokens")
+    parts: list[float] = []
+    for key in keys:
+        if key not in details:
+            if key in ("input", "output"):
+                return None
+            continue
+        part = _usable_cost(details.get(key))
+        if part is None:
+            return None
+        parts.append(part)
+    return _usable_cost(sum(parts))
+
+
 def parse_input_is_net(
     attrs: dict[str, Any], *, trace_id: str | None, span_id: str | None
 ) -> bool | None:
@@ -661,6 +731,7 @@ def _is_embedding_span(attrs: dict[str, Any]) -> bool:
     return (
         str_attr(attrs.get("openinference.span.kind")).upper() == "EMBEDDING"
         or str_attr(attrs.get("gen_ai.operation.name")).lower() == "embeddings"
+        or str_attr(attrs.get("langfuse.observation.type")).lower() == "embedding"
         or _is_vercel_embedding_call(attrs)
     )
 
@@ -720,6 +791,19 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # Agent-invocation roots carry gen_ai.request.model too; decide AGENT here
     # so the model fallback below cannot flip them to LLM.
     if operation_name == "invoke_agent":
+        return SpanKind.AGENT
+
+    # Langfuse observation types (SDK v3+). Fallback convention: explicit
+    # traceroot/OpenInference types and the MCP/GenAI operation checks above
+    # keep precedence. Langfuse's retriever/evaluator/guardrail/chain-like
+    # types have no traceroot kind and fall through to the inference below,
+    # ending at SPAN.
+    langfuse_type = str_attr(attrs.get("langfuse.observation.type")).lower()
+    if langfuse_type in ("generation", "embedding"):
+        return SpanKind.LLM
+    elif langfuse_type == "tool":
+        return SpanKind.TOOL
+    elif langfuse_type == "agent":
         return SpanKind.AGENT
 
     # Infer from LLM-related attributes
@@ -954,6 +1038,7 @@ def transform_otel_to_clickhouse(
                         "gen_ai.input.messages",  # 3. GenAI semconv LLM input messages
                         "gen_ai.tool.call.arguments",  # 3. GenAI semconv tool-call arguments
                         "tool_arguments",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
+                        "langfuse.observation.input",  # 5. Langfuse SDK observation input
                     ],
                 )
                 span_output = first_present(
@@ -964,6 +1049,7 @@ def transform_otel_to_clickhouse(
                         "gen_ai.output.messages",  # 3. GenAI semconv LLM output messages
                         "gen_ai.tool.call.result",  # 3. GenAI semconv tool-call result
                         "tool_response",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
+                        "langfuse.observation.output",  # 5. Langfuse SDK observation output
                     ],
                 )
 
@@ -998,6 +1084,7 @@ def transform_otel_to_clickhouse(
                     or span_attrs.get("llm.model_name")
                     or span_attrs.get("decision.model_name")
                     or span_attrs.get("embedding.model_name")
+                    or span_attrs.get("langfuse.observation.model.name")
                     or (
                         span_attrs.get("ai.model.id")
                         if _is_vercel_embedding_call(span_attrs)
@@ -1157,6 +1244,24 @@ def transform_otel_to_clickhouse(
                                 ),
                             )
                         )
+                    if not aggregate_wrapper and not manual_counts.reported():
+                        # Langfuse usage_details is the last reported-usage
+                        # fallback: instrumentor counts and manual usage win.
+                        # Guard on the manual payload being entirely empty, not
+                        # just total-less: a cache-only manual report must not
+                        # be overwritten (and silently dropped) here.
+                        langfuse_counts = parse_langfuse_usage(
+                            span_attrs.get("langfuse.observation.usage_details")
+                        )
+                        if langfuse_counts.reported():
+                            manual_counts = langfuse_counts
+                            if not attr_counts.has_totals and input_is_net is None:
+                                # Langfuse buckets are disjoint: input excludes
+                                # the cache buckets, so it is net by definition.
+                                # Only declare that when the Langfuse counts are
+                                # the ones being priced; next to instrumentor
+                                # totals their convention governs instead.
+                                input_is_net = True
                     counts, ignored_usage = resolve_usage(attr_counts, manual_counts, input_is_net)
                     if ignored_usage:
                         logger.warning(
@@ -1298,6 +1403,10 @@ def transform_otel_to_clickhouse(
                 # without a model, so tool and API calls are costed too.
                 if not aggregate_wrapper:
                     reported_cost = _usable_cost(span_attrs.get("llm.cost.total"))
+                    if reported_cost is None:
+                        reported_cost = parse_langfuse_cost(
+                            span_attrs.get("langfuse.observation.cost_details")
+                        )
                     if reported_cost is not None:
                         span_record["cost"] = reported_cost
 
