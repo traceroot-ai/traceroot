@@ -57,7 +57,7 @@ def ingest(monkeypatch):
     monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
     ch = RecordingClickHouse()
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch.client)
-    monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+    monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
 
     def run(spans: list[dict], received_at: str | None = None) -> None:
@@ -152,7 +152,7 @@ def sinks(monkeypatch):
     monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
     ch = MagicMock()
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
-    monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+    monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
     return ch
 

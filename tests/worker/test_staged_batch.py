@@ -283,7 +283,7 @@ class TestIngestTaskReadsEveryFormat:
         """Run process_s3_traces against staged objects, with every sink mocked."""
         s3 = staged_three_ways(make_request())
         monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
-        monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+        monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
         monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
 
         def run(key: str) -> MagicMock:
