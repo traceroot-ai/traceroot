@@ -344,6 +344,12 @@ class Settings(BaseSettings):
     # (5s default) or the window can expire between two batches of a live trace.
     trace_complete_quiet_seconds: float = 10.0
 
+    # Model prices: how long a failed load from PostgreSQL is remembered before the
+    # next price lookup reconnects. Lookups run once per span at ingest, so without
+    # the wait an unreachable database is retried for every span in a batch. Costs
+    # stay unset meanwhile; 0 retries on every lookup.
+    pricing_load_retry_seconds: float = Field(10.0, ge=0, allow_inf_nan=False)
+
     # Service-specific settings
     clickhouse: ClickHouseSettings = ClickHouseSettings()
     s3: S3Settings = S3Settings()
