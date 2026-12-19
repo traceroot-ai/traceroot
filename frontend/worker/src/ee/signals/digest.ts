@@ -57,6 +57,8 @@ export interface PendingSignal {
   notifiedReopenSeq: number | null;
   notifiedHitCount: number;
   mergedIntoId: string | null;
+  /** The code version whose hit last reopened it; null when none did or the hit had no ref. */
+  reopenedRef?: string | null;
   /** Exact unreported hits visible in the same snapshot as the counts. */
   runIds: string[];
 }
@@ -70,6 +72,8 @@ export interface DigestItem {
   hitCount: number;
   /** The signal's summary. RCA results and status stay on the signal page. */
   summary: string;
+  /** On a reopened signal: the code version that brought it back, when its trace sent one. */
+  reopenedRef?: string | null;
 }
 
 export interface DigestPlan {
@@ -109,6 +113,7 @@ export function planSignalDigest(input: {
       hitCount: s.hitCount,
       kind: s.notifiedReopenSeq === null ? "new" : "reopened",
       summary: s.criteriaCovers,
+      ...(s.notifiedReopenSeq !== null && s.reopenedRef ? { reopenedRef: s.reopenedRef } : {}),
     });
   }
 
@@ -154,6 +159,9 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
            status, hit_count AS "hitCount",
            reopen_seq AS "reopenSeq", notified_reopen_seq AS "notifiedReopenSeq",
            notified_hit_count AS "notifiedHitCount", merged_into_id AS "mergedIntoId",
+           (SELECT e.git_ref FROM signal_status_events e
+            WHERE e.signal_id = signals.id AND e.reason = 'new_hit'
+            ORDER BY e.create_time DESC LIMIT 1) AS "reopenedRef",
            ARRAY(SELECT h.run_id FROM signal_hits h
                  WHERE h.signal_id = signals.id AND h.reported_at IS NULL) AS "runIds"
     FROM signals

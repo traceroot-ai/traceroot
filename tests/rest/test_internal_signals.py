@@ -51,7 +51,7 @@ class TestWaitingHits:
         mock_ch.query.side_effect = [
             _result([("r1", "t1", "f1", 1000), ("r2", "t2", "f2", 2000)], RUN_COLS),
             _result([("f1", _entry("d1", "tool timed out", {"tool": "search"}))]),
-            _result([("t1", 900)]),
+            _result([("t1", 900, "a1b2c3d")]),
         ]
         resp = client.get(
             f"{BASE}/waiting-hits",
@@ -67,6 +67,7 @@ class TestWaitingHits:
                     "finding_id": "f1",
                     "timestamp_ms": 1000,
                     "trace_start_ms": 900,
+                    "git_ref": "a1b2c3d",
                     "summary": "tool timed out",
                     "data": {"tool": "search"},
                 },
@@ -77,6 +78,7 @@ class TestWaitingHits:
                     "finding_id": "f2",
                     "timestamp_ms": 2000,
                     "trace_start_ms": None,
+                    "git_ref": None,
                     "summary": "",
                     "data": {},
                 },
@@ -133,7 +135,21 @@ class TestWaitingHits:
         assert payload_call.kwargs["parameters"]["finding_ids"] == ["f1"]
         assert payload_call.kwargs["parameters"]["trace_ids"] == ["t1"]
         assert "argMax(trace_start_time, ch_update_time)" in trace_call.args[0]
+        assert "argMax(git_ref, ch_update_time) AS git_ref" in trace_call.args[0]
         assert trace_call.kwargs["parameters"] == {"project_id": "p1", "trace_ids": ["t1"]}
+
+    def test_reads_a_missing_or_empty_git_ref_as_none(self, client, mock_ch):
+        mock_ch.query.side_effect = [
+            _result([("r1", "t1", "f1", 1000), ("r2", "t2", "f2", 2000)], RUN_COLS),
+            _result([]),
+            _result([("t1", 900, None), ("t2", 950, "")]),
+        ]
+        body = client.get(
+            f"{BASE}/waiting-hits",
+            params={"project_id": "p1", "detector_id": "d1", "since_ms": 0},
+            headers=HEADERS,
+        ).json()
+        assert [h["git_ref"] for h in body["data"]] == [None, None]
 
     def test_keeps_unparseable_data_as_text(self, client, mock_ch):
         raw = '{"detectorId":"d1","summary":"s","data":"plain text"}'

@@ -6354,6 +6354,17 @@
             "title": "Hit Count",
             "type": "integer"
           },
+          "last_reopen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignalReopen"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most recent automatic reopen and the code version that triggered it; null when no new finding has ever reopened the signal"
+          },
           "last_seen_at": {
             "format": "date-time",
             "title": "Last Seen At",
@@ -6442,6 +6453,14 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "versions": {
+            "description": "Hits per code version, the most recently hit first (up to 20)",
+            "items": {
+              "$ref": "#/components/schemas/SignalVersion"
+            },
+            "title": "Versions",
+            "type": "array"
           }
         },
         "required": [
@@ -6477,6 +6496,18 @@
             ],
             "title": "Finding Id"
           },
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code version the trace ran (its git_ref); null when it sent none",
+            "title": "Git Ref"
+          },
           "trace_id": {
             "title": "Trace Id",
             "type": "string"
@@ -6493,6 +6524,33 @@
           "trace_start_time"
         ],
         "title": "SignalHit",
+        "type": "object"
+      },
+      "SignalReopen": {
+        "description": "The most recent time a new finding reopened a resolved signal.\n\n``git_ref`` is the commit SHA or tag of the trace behind that finding, or null\nwhen the trace sent none. A later finding from another version leaves it\nunchanged until a finding reopens the signal again.",
+        "properties": {
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Ref"
+          },
+          "reopened_at": {
+            "format": "date-time",
+            "title": "Reopened At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reopened_at",
+          "git_ref"
+        ],
+        "title": "SignalReopen",
         "type": "object"
       },
       "SignalSourceDeletedLoop": {
@@ -6790,6 +6848,58 @@
           "created_at"
         ],
         "title": "SignalSummary",
+        "type": "object"
+      },
+      "SignalVersion": {
+        "description": "A signal's hits from one code version, over the signal's whole life.\n\n``git_ref`` is the commit SHA or release tag the traces reported, or null for\nthe hits whose traces reported none. ``first_seen_at`` and ``last_seen_at``\nare when the detector found those hits.",
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Ref"
+          },
+          "hits": {
+            "title": "Hits",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          }
+        },
+        "required": [
+          "git_ref",
+          "hits",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "SignalVersion",
         "type": "object"
       },
       "SpanResponse": {
@@ -16538,6 +16648,36 @@
                         "additionalProperties": false,
                         "properties": {
                           "field": {
+                            "const": "git_ref",
+                            "title": "Git ref",
+                            "type": "string"
+                          },
+                          "op": {
+                            "enum": [
+                              "in"
+                            ],
+                            "type": "string"
+                          },
+                          "value": {
+                            "items": {
+                              "maxLength": 1024,
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "op",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
                             "const": "signal_id",
                             "title": "Signal ID",
                             "type": "string"
@@ -17128,7 +17268,7 @@
     },
     "/api/v1/public/traces/filter-values/{field}": {
       "get": {
-        "description": "Distinct values for an open-ended categorical filter field.\n\nThe values-discovery companion to the typed ``filters`` parameter on the\ntrace list: the filterable field catalog lives in the generated schema,\nwhile a field's current values are dynamic per project. Only fields the\nregistry marks as distinct-query (model_name, environment) are listable;\nthe field is resolved through the registry before it reaches SQL, so it can\nnever be a raw client-supplied column name.\n\nArgs:\n    auth (DualStampedAuth): Resolved credential context (API key or user\n        session token); scopes the read to its project and stamps the\n        rate-limit identity.\n    field (str): The categorical field to enumerate.\n    start_after (datetime | None): Lower bound on span start time (active\n        window).\n    end_before (datetime | None): Upper bound on span start time (active\n        window), symmetric with ``start_after`` so options match the list's\n        window.\n\nReturns:\n    FilterValuesResponse: Distinct values ordered by descending frequency.\n\nRaises:\n    HTTPException: 400 if the field is unknown or not a distinct-query\n        categorical, 500 on a reader failure.",
+        "description": "Distinct values for an open-ended categorical filter field.\n\nThe values-discovery companion to the typed ``filters`` parameter on the\ntrace list: the filterable field catalog lives in the generated schema,\nwhile a field's current values are dynamic per project. Only fields the\nregistry marks as distinct-query (model_name, environment, git_ref) are listable;\nthe field is resolved through the registry before it reaches SQL, so it can\nnever be a raw client-supplied column name.\n\nArgs:\n    auth (DualStampedAuth): Resolved credential context (API key or user\n        session token); scopes the read to its project and stamps the\n        rate-limit identity.\n    field (str): The categorical field to enumerate.\n    start_after (datetime | None): Lower bound on span start time (active\n        window).\n    end_before (datetime | None): Upper bound on span start time (active\n        window), symmetric with ``start_after`` so options match the list's\n        window.\n\nReturns:\n    FilterValuesResponse: Distinct values ordered by descending frequency.\n\nRaises:\n    HTTPException: 400 if the field is unknown or not a distinct-query\n        categorical, 500 on a reader failure.",
         "operationId": "list_trace_filter_values",
         "parameters": [
           {

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { getSignal, listSignals, recentSignalHits } from "../ee/signals/index.ts";
+import {
+  getSignal,
+  lastReopen,
+  listSignals,
+  recentSignalHits,
+  signalVersions,
+} from "../ee/signals/index.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -19,8 +25,9 @@ function stubDb() {
     signalHit: {
       findMany: vi.fn(async () => []),
       findFirst: vi.fn(async () => null),
+      groupBy: vi.fn(async () => []),
     },
-    signalStatusEvent: { findMany: vi.fn(async () => []) },
+    signalStatusEvent: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     detector: { findMany: vi.fn(async () => [{ id: "d", name: "Failure" }]) },
     $queryRaw: vi.fn(async () => []),
   };
@@ -42,6 +49,7 @@ const HIT_SELECT = {
   findingId: true,
   seenAt: true,
   traceStartTime: true,
+  gitRef: true,
   score: true,
   criteriaVersion: true,
   assignedAt: true,
@@ -346,5 +354,98 @@ describe("a Loop's signals", () => {
         source: { kind: "loop", loopId: "loop-1", loopName: "Checkout watch", firstLook: false },
       },
     });
+  });
+});
+
+describe("signalVersions", () => {
+  it("groups a signal's lifetime hits by git ref, the most recently hit first", async () => {
+    const db = stubDb();
+    db.signalHit.groupBy.mockResolvedValue([
+      {
+        gitRef: "f9e8d7c",
+        _count: { _all: 2 },
+        _min: { seenAt: new Date("2026-10-14T09:00:00Z") },
+        _max: { seenAt: new Date("2026-10-14T10:00:00Z") },
+      },
+      {
+        gitRef: null,
+        _count: { _all: 1 },
+        _min: { seenAt: new Date("2026-10-13T08:00:00Z") },
+        _max: { seenAt: new Date("2026-10-13T08:00:00Z") },
+      },
+    ] as never);
+
+    const versions = await signalVersions(db as never, "a");
+
+    expect(db.signalHit.groupBy).toHaveBeenCalledWith({
+      by: ["gitRef"],
+      where: { signalId: "a" },
+      _count: { _all: true },
+      _min: { seenAt: true },
+      _max: { seenAt: true },
+      orderBy: { _max: { seenAt: "desc" } },
+      take: 20,
+    });
+    expect(versions).toEqual([
+      {
+        gitRef: "f9e8d7c",
+        hits: 2,
+        firstSeenAt: new Date("2026-10-14T09:00:00Z"),
+        lastSeenAt: new Date("2026-10-14T10:00:00Z"),
+      },
+      {
+        gitRef: null,
+        hits: 1,
+        firstSeenAt: new Date("2026-10-13T08:00:00Z"),
+        lastSeenAt: new Date("2026-10-13T08:00:00Z"),
+      },
+    ]);
+  });
+
+  it("is part of a signal's detail, whatever window its hits are read in", async () => {
+    const db = stubDb();
+    const result = await getSignal(db as never, {
+      projectId: "p",
+      signalId: "a",
+      from: new Date("2026-10-01T00:00:00Z"),
+      to: new Date("2026-10-02T00:00:00Z"),
+    });
+    expect(result && "versions" in result && result.versions).toEqual([]);
+    expect(db.signalHit.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { signalId: "a" } }),
+    );
+  });
+});
+
+describe("lastReopen", () => {
+  it("reads the latest automatic reopen and the ref of the hit behind it", async () => {
+    const db = stubDb();
+    const at = new Date("2026-10-14T13:04:00Z");
+    db.signalStatusEvent.findFirst.mockResolvedValue({
+      gitRef: "c58b0e4",
+      createTime: at,
+    } as never);
+
+    await expect(lastReopen(db as never, "a")).resolves.toEqual({
+      gitRef: "c58b0e4",
+      reopenedAt: at,
+    });
+    // Only reopens made by a new hit count; a person reopening the signal is not one.
+    expect(db.signalStatusEvent.findFirst).toHaveBeenCalledWith({
+      where: { signalId: "a", actorUserId: "system", reason: "new_hit" },
+      orderBy: { createTime: "desc" },
+      select: { gitRef: true, createTime: true },
+    });
+  });
+
+  it("is null for a signal no hit has reopened, and part of its detail", async () => {
+    const db = stubDb();
+    const result = await getSignal(db as never, {
+      projectId: "p",
+      signalId: "a",
+      from: new Date("2026-10-01T00:00:00Z"),
+      to: new Date("2026-10-02T00:00:00Z"),
+    });
+    expect(result && "lastReopen" in result && result.lastReopen).toBeNull();
   });
 });

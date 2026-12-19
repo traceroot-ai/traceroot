@@ -172,6 +172,16 @@ class TestFilterValues:
         assert kw["start_after"] == datetime(2026, 6, 1, 0, 0, 0)
         assert kw["end_before"] == datetime(2026, 6, 2, 0, 0, 0)
 
+    def test_git_ref_values_come_from_the_traces_table(self, client, mock_discovery):
+        """git_ref lives on the traces row, so its options are read from traces."""
+        mock_discovery.get_distinct_trace_values.return_value = [{"value": "9c1e4f2", "count": 7}]
+        resp = client.get("/api/v1/projects/p1/traces/filter-values/git_ref")
+        assert resp.status_code == 200
+        assert resp.json()["values"] == [{"value": "9c1e4f2", "count": 7}]
+        kw = mock_discovery.get_distinct_trace_values.call_args.kwargs
+        assert (kw["project_id"], kw["column"]) == ("p1", "git_ref")
+        mock_discovery.get_distinct_span_values.assert_not_called()
+
     def test_unknown_field_is_404(self, client, mock_discovery):
         resp = client.get("/api/v1/projects/p1/traces/filter-values/not_a_field")
         assert resp.status_code == 404

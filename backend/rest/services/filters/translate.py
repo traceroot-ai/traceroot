@@ -428,14 +428,18 @@ _COMPARISON_SQL = {
 
 
 def _trace_condition(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
-    """One inline predicate on the traces row for a TRACE-level (text) field.
+    """One inline predicate on the traces row for a TRACE-level field.
 
     Filters ``t.<col>`` directly — no span scan — keyed on the outer query so it lands in
     both the page and count queries. ``eq`` is an exact match; ``contains`` is a
     case-insensitive ILIKE with the search value's wildcards escaped so a literal ``%``/
-    ``_`` matches literally. The value binds as a parameter, never interpolated.
+    ``_`` matches literally; ``in`` matches any of a categorical field's values. The
+    value binds as a parameter, never interpolated.
     """
     pname = f"f_{col.name}_{idx}"
+    if pred.op == FilterOperator.IN:
+        params[pname] = pred.value
+        return f"t.{col.name} IN {{{pname}:Array({col.ch_type})}}"
     if pred.op == FilterOperator.CONTAINS:
         params[pname] = f"%{escape_ilike(pred.value)}%"
         return f"t.{col.name} ILIKE {{{pname}:String}}"

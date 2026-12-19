@@ -20,7 +20,7 @@ MEMBERSHIP_FIELDS = {"model_name", "environment", "span_kind", "status", "error_
 # column, never one registry row per key.
 KEYED_MAP_FIELDS = {"metadata"}
 AGGREGATE_FIELDS = {"cost", "total_tokens", "duration_ms", "errors"}
-TRACE_FIELDS = {"trace_id"}
+TRACE_FIELDS = {"trace_id", "git_ref"}
 # Signal: the traces holding a hit of one signal, read from signal_assignments.
 SIGNAL_FIELDS = {"signal_id"}
 

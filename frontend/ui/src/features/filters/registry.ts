@@ -52,6 +52,15 @@ export const STATIC_FILTER_FIELDS: FilterFieldDef[] = [
     enum_values: [],
   },
   {
+    field: "git_ref",
+    label: "Git ref",
+    type: "categorical",
+    level: "TRACE",
+    operators: ["in"],
+    value_source: "distinct_query",
+    enum_values: [],
+  },
+  {
     field: "signal_id",
     label: "Signal ID",
     type: "text",

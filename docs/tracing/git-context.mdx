@@ -18,6 +18,8 @@ traceroot automatically captures the git repository, commit, and the exact sourc
 
 `traceroot.git.repo` and `traceroot.git.ref` are set at the trace level. The `traceroot.git.source_*` attributes are set per span automatically by `@observe`.
 
+[Signals](/signals/introduction) also read the ref: a signal counts its findings per version, and a reopened signal names the version that brought it back. A commit SHA or release tag tells builds apart best; a branch name such as `main` stays the same from one deploy to the next.
+
 ## Configuration
 
 traceroot resolves the repository and ref independently, filling each unset value in this order:

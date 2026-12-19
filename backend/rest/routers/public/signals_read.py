@@ -30,7 +30,14 @@ from rest.rate_limit import (
 from rest.routers.internal_read_proxy import post_internal_read, service_error
 from rest.routers.public.deps import DualStampedAuth
 from rest.schemas.common import PaginationMeta
-from rest.schemas.public import PublicSignalListResponse, SignalDetail, SignalHit, SignalSummary
+from rest.schemas.public import (
+    PublicSignalListResponse,
+    SignalDetail,
+    SignalHit,
+    SignalReopen,
+    SignalSummary,
+    SignalVersion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +128,57 @@ def _recent_hits(hits: Any, source: dict[str, Any]) -> list[SignalHit]:
             trace_id=h["traceId"],
             finding_id=_detector_finding_id(h) if detector_hits else None,
             trace_start_time=h["traceStartTime"],
+            git_ref=h.get("gitRef"),
         )
         for h in hits
     ]
+
+
+def _versions(versions: Any) -> list[SignalVersion]:
+    """Map the internal route's per-version hit counts (camelCase) to the public model.
+
+    Args:
+        versions (Any): The ``versions`` list from the internal route.
+
+    Returns:
+        list[SignalVersion]: The versions, in the route's order (most recently hit first).
+
+    Raises:
+        TypeError: If the value is not a list or an item is not a mapping (the
+            caller fails closed).
+        KeyError: If an item misses a field (the caller fails closed).
+    """
+    if not isinstance(versions, list):
+        raise TypeError("versions must be a list")
+    return [
+        SignalVersion(
+            git_ref=v["gitRef"],
+            hits=v["hits"],
+            first_seen_at=v["firstSeenAt"],
+            last_seen_at=v["lastSeenAt"],
+        )
+        for v in versions
+    ]
+
+
+def _last_reopen(reopen: Any) -> SignalReopen | None:
+    """Map the internal route's most recent automatic reopen to the public model.
+
+    Args:
+        reopen (Any): The ``lastReopen`` value from the internal route, or None.
+
+    Returns:
+        SignalReopen | None: The reopen, or None when the signal was never reopened.
+
+    Raises:
+        TypeError: If the value is neither None nor a mapping (the caller fails closed).
+        KeyError: If a field is missing (the caller fails closed).
+    """
+    if reopen is None:
+        return None
+    if not isinstance(reopen, dict):
+        raise TypeError("lastReopen must be an object")
+    return SignalReopen(reopened_at=reopen["reopenedAt"], git_ref=reopen["gitRef"])
 
 
 def _detector_finding_id(hit: Any) -> str:
@@ -181,8 +236,9 @@ async def _list_signals_page(
 async def _get_signal_detail(project_id: str, signal_id: str) -> SignalDetail:
     """Fetch one signal of a project via the internal route.
 
-    A route that predates ``recentHits`` leaves it out; that reads as no hits
-    rather than failing the read. A malformed list still fails closed.
+    A route that predates ``recentHits``, ``versions`` or ``lastReopen`` leaves
+    them out; that reads as none rather than failing the read. A malformed list
+    still fails closed.
 
     Args:
         project_id (str): The project the caller's credential resolved to.
@@ -210,6 +266,8 @@ async def _get_signal_detail(project_id: str, signal_id: str) -> SignalDetail:
             resolved_at=signal["resolvedAt"],
             merged_into_id=signal["mergedIntoId"],
             recent_hits=_recent_hits(signal.get("recentHits", []), fields["source"]),
+            versions=_versions(signal.get("versions", [])),
+            last_reopen=_last_reopen(signal.get("lastReopen")),
         )
     except (KeyError, TypeError, ValidationError) as e:
         raise service_error(_SERVICE) from e
