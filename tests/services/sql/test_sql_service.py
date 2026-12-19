@@ -140,11 +140,18 @@ class TestExecutedSql:
 # ---------------------------------------------------------------------------
 
 #: The shape the public views' tenant check accepts (anything, a ':', a lowercase
-#: uuid, which it cuts off by length), narrowed to a version-4 uuid. PID itself
-#: contains ':', so the prefix is checked by equality, not split.
+#: uuid, which it cuts off by length), narrowed to a version-4 uuid. The uuid is fixed
+#: length, so the project is everything before it, ':' included when PID has one.
 _QUERY_ID_SHAPE = re.compile(
-    r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    r"(?P<project>.+):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
+
+
+def _tenant(query_id: str) -> str:
+    """The project a query id names, or a failed assertion if it has any other shape."""
+    match = _QUERY_ID_SHAPE.fullmatch(query_id)
+    assert match, query_id
+    return match.group("project")
 
 
 class TestTenantQueryId:
@@ -152,9 +159,7 @@ class TestTenantQueryId:
         client = FakeClient(rows=[["s1"]])
         _service(client).run("SELECT span_id FROM spans", PID)
         query_id = client.last["query_id"]
-        assert _QUERY_ID_SHAPE.fullmatch(query_id), query_id
-        # What the tenant check computes: everything but the last 37 characters.
-        assert query_id[:-37] == PID
+        assert _tenant(query_id) == PID
 
     def test_the_query_id_is_not_a_setting(self) -> None:
         # Sent beside the settings, never in them: the readonly = 1 account would
@@ -172,13 +177,13 @@ class TestTenantQueryId:
         service.run("SELECT span_id FROM spans", PID)
         first, second = (c["query_id"] for c in client.calls)
         assert first != second
-        assert first[:-37] == second[:-37] == PID
+        assert _tenant(first) == _tenant(second) == PID
 
     def test_the_describe_carries_the_same_project(self) -> None:
         client = FakeClient(rows=[], columns=[], describes=[("span_id", "String")])
         _service(client).run("SELECT span_id FROM spans", PID)
         executed, described = client.calls
-        assert described["query_id"][:-37] == PID
+        assert _tenant(described["query_id"]) == PID
         assert described["query_id"] != executed["query_id"]
 
     def test_an_id_already_running_is_an_opaque_server_error(
