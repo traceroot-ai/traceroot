@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { RetentionGateBanner } from "@/components/RetentionGateBanner";
 import { useLayout } from "@/components/layout/layout-context";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
@@ -12,8 +13,12 @@ import { cn } from "@/lib/utils";
 import { ReconstructedTraceTag } from "../../components/reconstructed-trace-tag";
 import { TryTraceAgain } from "../../components/try-trace-again";
 import type { CaseRow, CompareModel } from "../model";
+import { CaseDetail } from "./case-detail";
 import { useCaseTrace, type CaseTrace } from "./case-traces";
+import type { OutputMode } from "./output-modes";
 import { PairPicker } from "./pair-picker";
+import { PairMeasures, type UsageSide } from "./pair-usage";
+import { SaveToDatasetDrawer, SaveToDatasetMenu, type DatasetSave } from "./save-to-dataset";
 import type { CaseInspectorState } from "./use-case-inspector";
 
 export interface CaseInspectorProps {
@@ -36,6 +41,12 @@ export interface CaseInspectorProps {
   /** Put focus back on the case's row once the panel has closed. */
   returnFocus: (row: CaseRow) => void;
 }
+
+/** A trace the result names that has neither loaded nor failed to load yet. */
+const traceLoading = (
+  traceId: string | null | undefined,
+  trace: { data?: unknown; isError: boolean },
+) => !!traceId && !trace.data && !trace.isError;
 
 /** The baseline's trace for the panel's diff mode, or why there is none to compare with. */
 function diffTraceOf(
@@ -63,8 +74,9 @@ function diffTraceOf(
 
 /**
  * One case of the comparison in the trace panel: the candidate's trace, in diff mode
- * against the baseline's. The table stays usable behind it; clicking another row shows
- * that case here instead.
+ * against the baseline's. The root holds the case: both outputs compared, the expected
+ * output, the scores and each run's usage, with Save to dataset for the candidate's result.
+ * The table stays usable behind it; clicking another row shows that case here instead.
  */
 export function CaseInspector({
   projectId,
@@ -80,6 +92,11 @@ export function CaseInspector({
   returnFocus,
 }: CaseInspectorProps) {
   const [fullscreen, setFullscreen] = React.useState(false);
+  // What the root compares the candidate's output with, kept from case to case.
+  const [outputMode, setOutputMode] = React.useState<OutputMode>("vs_baseline");
+  // A save opened from the root stays open while the panel moves on.
+  const [save, setSave] = React.useState<DatasetSave | null>(null);
+  const saveTrigger = React.useRef<HTMLButtonElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Claim the assistant's slot while open, as the trace viewer does, so the page's assistant
@@ -107,7 +124,11 @@ export function CaseInspector({
   );
 
   // Only the open case's two traces are fetched.
-  const { trace: baselineTrace } = useCaseTrace(projectId, baselineResult, baselineRun);
+  const { fetch: baselineFetch, trace: baselineTrace } = useCaseTrace(
+    projectId,
+    baselineResult,
+    baselineRun,
+  );
   const { fetch: candidateFetch, trace: candidateTrace } = useCaseTrace(
     projectId,
     candidateResult,
@@ -120,13 +141,84 @@ export function CaseInspector({
 
   const baselineTag = tagOf(baselineId);
   const candidateTag = tagOf(candidateId);
+  const usage: [UsageSide, UsageSide] = [
+    {
+      heading: `Baseline · ${baselineTag}`,
+      dot: dotFor(baselineId),
+      result: baselineResult,
+      trace: baselineFetch.data,
+      traceLoading: traceLoading(baselineResult?.traceId, baselineFetch),
+    },
+    {
+      heading: `Candidate · ${candidateTag}`,
+      dot: dotFor(candidateId),
+      result: candidateResult,
+      trace: candidateFetch.data,
+      traceLoading: traceLoading(candidateResult?.traceId, candidateFetch),
+    },
+  ];
 
-  // With no trace of the candidate's to show, the panel says why in its place.
+  const caseDetail = (
+    <CaseDetail
+      model={model}
+      row={row}
+      pair={pair}
+      tagOf={tagOf}
+      dotFor={dotFor}
+      mode={outputMode}
+      onModeChange={setOutputMode}
+      usage={usage}
+    />
+  );
+
+  const caseTags = <PairMeasures baseline={usage[0]} candidate={usage[1]} />;
+  // The save acts on the candidate's result, not its trace, so it's offered whenever there
+  // is a result: on the trace's root, or beside the case when its trace can't be shown.
+  const saveMenu = candidateResult ? (
+    <SaveToDatasetMenu
+      ref={saveTrigger}
+      tag={candidateTag}
+      onPick={(action) => setSave({ action, result: candidateResult, run: candidateRun })}
+    />
+  ) : null;
+  // With no trace of the candidate's to show, the panel says why, above the case: the run
+  // has no result, or its trace failed to load for a reason other than being missing (a
+  // missing trace shows the result rebuilt, as run detail does).
+  const traceFailure = candidateTrace.kind === "reported" ? candidateTrace.error : null;
+  const caseWithoutTrace = (
+    <div className="space-y-3 p-4 text-[12px]">
+      <div className="flex flex-wrap items-center gap-2">
+        {caseTags}
+        {saveMenu && <div className="ml-auto">{saveMenu}</div>}
+      </div>
+      {caseDetail}
+    </div>
+  );
   const notice =
     candidateTrace.kind === "no_result" ? (
-      <p className="px-4 pt-4 text-[12px] text-muted-foreground">
-        {`${candidateTag} has no result for this case.`}
-      </p>
+      <>
+        <p className="px-4 pt-4 text-[12px] text-muted-foreground">
+          {`${candidateTag} has no result for this case.`}
+        </p>
+        {caseWithoutTrace}
+      </>
+    ) : traceFailure ? (
+      <>
+        {/* Its own row, so it doesn't stretch over the case below it. */}
+        <div className="flex border-b border-border">
+          {isRetentionError(traceFailure) ? (
+            <div className="flex-1">
+              <RetentionGateBanner projectId={projectId} detail={traceFailure.detail} />
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="text-[13px] text-destructive">{`Couldn't load ${candidateTag}'s trace`}</p>
+              <TryTraceAgain trace={candidateFetch} />
+            </div>
+          )}
+        </div>
+        {caseWithoutTrace}
+      </>
     ) : undefined;
   // A result that reported no trace, or whose trace is missing, shows the result rebuilt, as
   // run detail does. Any other failure of the candidate's trace is the panel's own to show:
@@ -140,6 +232,7 @@ export function CaseInspector({
 
   const diffBaseline: TraceDiffBaseline = {
     ...diffTraceOf(baselineTrace, baselineTag),
+    root: { tags: caseTags, body: caseDetail },
     sides: {
       baseline: { label: "Baseline", tag: baselineTag, dot: dotFor(baselineId) },
       candidate: { label: "Candidate", tag: candidateTag, dot: dotFor(candidateId) },
@@ -229,16 +322,34 @@ export function CaseInspector({
               onChange={onChangePair}
             />
           }
-          // A missing trace can be checked for again, as on run detail.
-          spanHeaderAction={
-            candidateTrace.kind === "missing"
-              ? () => <TryTraceAgain trace={candidateFetch} />
-              : undefined
-          }
+          // At the trace's root, the save; on a missing trace, a way to check for it again,
+          // as on run detail.
+          spanHeaderAction={(selection) => {
+            const retry =
+              candidateTrace.kind === "missing" ? <TryTraceAgain trace={candidateFetch} /> : null;
+            const save = selection.type === "trace" ? saveMenu : null;
+            return retry && save ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {retry}
+                {save}
+              </div>
+            ) : (
+              (retry ?? save)
+            );
+          }}
           spanExtraTags={() =>
             override ? <ReconstructedTraceTag missing={candidateTrace.kind === "missing"} /> : null
           }
         />
+        {save && (
+          <SaveToDatasetDrawer
+            projectId={projectId}
+            save={save}
+            onClose={() => setSave(null)}
+            trigger={saveTrigger}
+            fallback={contentRef}
+          />
+        )}
       </DrawerContent>
     </Drawer>
   );
