@@ -50,10 +50,10 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
-from sqlglot.optimizer.scope import build_scope
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from rest.services.sql.errors import SqlValidationError
-from rest.services.sql.schema import TABLE_VIEW_MAP
+from rest.services.sql.schema import PUBLIC_TABLES, TABLE_VIEW_MAP, column_names
 from rest.services.sql.validator import (
     is_blocked_function,
     validate,
@@ -508,6 +508,112 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
+    """Return FROM/JOIN source nodes in left-to-right order, unwrapping bracketed joins."""
+    if isinstance(node, exp.Table):
+        return [node]
+    if isinstance(node, exp.Subquery):
+        sources: list[exp.Expression] = (
+            [node]
+            if isinstance(node.this, (exp.Select, exp.Union))
+            else _ordered_source_nodes(node.this)
+        )
+        for join in node.args.get("joins") or []:
+            sources.extend(_ordered_source_nodes(join.this))
+        return sources
+    return []
+
+
+def _source_outputs_column(
+    source: exp.Table | Scope, target: str, visited: set[int] | None = None
+) -> bool:
+    """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
+    if isinstance(source, exp.Table):
+        if isinstance(source.this, exp.Identifier) and source.name.lower() in PUBLIC_TABLES:
+            return target in column_names(source.name.lower())
+        return False
+
+    seen = visited if visited is not None else set()
+    if id(source) in seen:
+        return False
+    seen.add(id(source))
+
+    parent = source.expression.parent
+    if isinstance(parent, (exp.CTE, exp.Subquery)):
+        alias = parent.args.get("alias")
+        if isinstance(alias, exp.TableAlias):
+            col_aliases = alias.args.get("columns")
+            if col_aliases:
+                return any(col.name == target for col in col_aliases)
+
+    expr = source.expression
+    while isinstance(expr, exp.Union):
+        expr = expr.this
+    if not isinstance(expr, exp.Select):
+        return False
+
+    for proj in expr.expressions:
+        if isinstance(proj, exp.Alias):
+            if proj.alias == target:
+                return True
+        elif isinstance(proj, exp.Columns):
+            return True
+        elif isinstance(proj, exp.Star):
+            excluded = {col.name for col in (proj.args.get("except") or [])}
+            if target not in excluded and any(
+                _source_outputs_column(src, target, seen) for src in source.sources.values()
+            ):
+                return True
+        elif isinstance(proj, exp.Column):
+            if isinstance(proj.this, exp.Star):
+                excluded = {col.name for col in (proj.this.args.get("except") or [])}
+                if target in excluded:
+                    continue
+                qualifier = proj.table.lower()
+                candidates = (
+                    [source.sources[qualifier]]
+                    if qualifier in source.sources
+                    else list(source.sources.values())
+                )
+                if any(_source_outputs_column(src, target, seen) for src in candidates):
+                    return True
+            elif proj.name == target:
+                return True
+    return False
+
+
+def _has_bare_time_column(where: exp.Expression | None, column: str) -> bool:
+    """True if *where* references *column* without a table qualifier."""
+    if where is None:
+        return False
+    return any(
+        isinstance(node, exp.Column) and node.name.lower() == column and not node.table
+        for node in where.walk()
+    )
+
+
+def _has_left_shadowing_source(scope: Scope, target_source: exp.Table, column: str) -> bool:
+    """True if a source joined to the left of *target_source* outputs *column*."""
+    select = scope.expression
+    if not isinstance(select, exp.Expression):
+        return False
+    from_clause = select.args.get("from")
+    ordered: list[exp.Expression] = (
+        _ordered_source_nodes(from_clause.this) if isinstance(from_clause, exp.From) else []
+    )
+    for join in select.args.get("joins") or []:
+        ordered.extend(_ordered_source_nodes(join.this))
+
+    sources_lower = {k.lower(): v for k, v in scope.sources.items()}
+    for node in ordered:
+        if node is target_source:
+            return False
+        src = sources_lower.get(node.alias_or_name.lower())
+        if src is not None and _source_outputs_column(src, column):
+            return True
+    return False
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -561,6 +667,17 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
+            if (
+                not qualified
+                and _has_bare_time_column(where, column)
+                and _has_left_shadowing_source(scope, source, column)
+            ):
+                raise SqlValidationError(
+                    f"Query filters on an unqualified `{column}` column that is also output by "
+                    f"a source joined to the left. Qualify it with a table alias (for example, "
+                    f"`{source.alias_or_name}.{column}`) so the time window can be scoped "
+                    "unambiguously."
+                )
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
